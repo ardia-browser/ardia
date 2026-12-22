@@ -691,8 +691,8 @@ int main() {
     def test_a_hosted_window_builds_its_content_setting_icons_on_demand(self):
         name = 'chromium-hosted-location-bar-children-on-demand.patch'
         patch = (REPO / 'engine/patches' / name).read_text()
-        self.assertIn(f'chromium {name} linux,win\n', (REPO / 'engine/patches/series').read_text())
-        self.assertIn(f'{name}\n', (REPO / 'scripts/windows/engine/accepted-patches.txt').read_text())
+        self.assertIn(f'chromium {name} linux,win', (REPO / 'engine/patches/series').read_text().splitlines())
+        self.assertIn(name, (REPO / 'scripts/windows/engine/accepted-patches.txt').read_text().splitlines())
         self.assertEqual(
             re.findall(r'(?m)^\+\+\+ b/(\S+)', patch),
             [
@@ -724,7 +724,7 @@ int main() {
             'only a normal window that can never show its location bar waits',
         )
         self.assertIn(
-            '      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_3_EMPHASIS);\n'
+            '      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);\n'
             '  size_t index = ',
             after,
             'the icons keep the label font Init gave them',

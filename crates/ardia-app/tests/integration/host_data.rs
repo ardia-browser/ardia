@@ -2134,12 +2134,18 @@ fn profiles_with_extension_engines(app: &AppCoordinator) -> Vec<String> {
 
 #[test]
 fn a_search_engine_saved_for_a_removed_extension_is_forgotten_after_launch() {
-    let store = fresh_store("staleengine");
     let personal = ProfileId::default_profile();
+    let unknown = ProfileId::new("");
+    forgets_saved_engines_after_launch("staleengine", &[&personal, &unknown]);
+    forgets_saved_engines_after_launch("unknownprofileengine", &[&unknown]);
+}
+
+fn forgets_saved_engines_after_launch(name: &str, profiles: &[&ProfileId]) {
+    let store = fresh_store(name);
+    let records: Vec<Value> = profiles.iter().map(|id| finder_record(id)).collect();
     store
         .dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("extensionSearchEngines", json!([finder_record(&personal)])),
+            patch: SettingsPatch::new().set("extensionSearchEngines", json!(records)),
             from_sync: false,
         })
         .unwrap();
@@ -2149,7 +2155,8 @@ fn a_search_engine_saved_for_a_removed_extension_is_forgotten_after_launch() {
     app.start();
     app.pump();
     let h = Harness { engine, app };
-    assert_eq!(profiles_with_extension_engines(&h.app), [personal.as_str()]);
+    let saved: Vec<&str> = profiles.iter().map(|id| id.as_str()).collect();
+    assert_eq!(profiles_with_extension_engines(&h.app), saved);
 
     h.pump_until(|app| profiles_with_extension_engines(app).is_empty());
 }

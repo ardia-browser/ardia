@@ -1015,8 +1015,22 @@ fn search_controls_target_the_profile_that_owns_the_extension(cx: &mut TestAppCo
         cx.run_until_parked();
     };
 
+    let row_offered = |cx: &mut TestAppContext| {
+        handle.with_view(cx, |view, _, _| {
+            let offers = |rows: Vec<&crate::settings::rows::Row>| {
+                rows.iter().any(|row| row.id == "general.searchControlled")
+            };
+            let on_page = offers(crate::settings::panes::shown_rows(view, Pane::General));
+            view.query = "extension is controlling this setting".to_owned();
+            let found = offers(crate::settings::panes::result_rows(view));
+            view.query.clear();
+            (on_page, found)
+        })
+    };
+
     select(cx, &profile(&host));
     assert_ne!(shown_profile(cx, handle), Some(owner.clone()));
+    assert_eq!(row_offered(cx), (false, false));
     assert!(!shown(
         cx,
         handle.into(),
@@ -1026,6 +1040,7 @@ fn search_controls_target_the_profile_that_owns_the_extension(cx: &mut TestAppCo
     assert!(!disabled(&host));
 
     select(cx, &owner);
+    assert_eq!(row_offered(cx), (true, true));
     assert!(shown(cx, handle.into(), "setting:general.searchControlled"));
     send(cx, handle, "settings:sub:searchController:disable");
     let profile = owner;

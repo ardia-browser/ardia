@@ -98,17 +98,16 @@ impl AppCoordinator {
     fn save_search_engines(&self, profile: &ProfileId, engines: Vec<ExtensionSearchEngine>) {
         let state = self.store().snapshot();
         let saved = &state.settings.extension_search_engines;
-        let unchanged = saved
-            .iter()
-            .filter(|e| e.profile == profile.as_str())
-            .eq(&engines);
+        let replaced = |e: &&ExtensionSearchEngine| {
+            e.profile == profile.as_str() || state.profile(&e.profile).is_none()
+        };
 
-        if unchanged {
+        if saved.iter().filter(replaced).eq(&engines) {
             return;
         }
         let next: Vec<_> = saved
             .iter()
-            .filter(|e| e.profile != profile.as_str())
+            .filter(|e| !replaced(e))
             .cloned()
             .chain(engines)
             .collect();

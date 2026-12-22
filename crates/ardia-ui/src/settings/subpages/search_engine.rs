@@ -3,6 +3,7 @@ use ardia_state::omnibox::engines::{ExtensionSearchEngine, SearchEngine};
 
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::selected_profile;
+use crate::settings::rows::System;
 
 pub fn search_profile(view: &SettingsWindowView) -> ProfileId {
     selected_profile(view).unwrap_or_else(|| view.state.last_active_profile())
@@ -23,4 +24,13 @@ pub fn default_engine(view: &SettingsWindowView) -> SearchEngine {
 pub fn controlling_extension(view: &SettingsWindowView) -> Option<&ExtensionSearchEngine> {
     view.state
         .controlling_search_extension(&search_profile(view))
+}
+
+impl SettingsWindowView {
+    pub(crate) fn rows_system(&self) -> System {
+        System {
+            search_controlled: Some(choice_locked(self)),
+            ..self.system
+        }
+    }
 }

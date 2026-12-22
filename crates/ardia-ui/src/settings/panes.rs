@@ -3585,8 +3585,9 @@ fn draws_own_header(row: &Row) -> bool {
 }
 
 pub fn shown_rows(view: &SettingsWindowView, pane: Pane) -> Vec<&'static Row> {
+    let system = view.rows_system();
     rows_for(pane)
-        .filter(|row| row.shown_in(&view.state.settings, &view.system))
+        .filter(|row| row.shown_in(&view.state.settings, &system))
         .collect()
 }
 
@@ -3716,11 +3717,7 @@ pub(super) fn page_blocks(
     }
     let p = view.look.p;
     let gap = |spaced: bool| px(if spaced { space::XXL } else { 0. });
-    let blocks = match page {
-        None => plan(&view.state.settings, &view.system, pane),
-        Some(_) => page_plan(&view.state.settings, &view.system, pane, page),
-    };
-    blocks
+    page_plan(&view.state.settings, &view.rows_system(), pane, page)
         .into_iter()
         .map(|planned| match planned {
             Planned::Links(pages) => Block {
@@ -3920,7 +3917,7 @@ pub(crate) fn result_list(view: &SettingsWindowView) -> Rc<Listed<&'static Row>>
         (
             view.query.clone(),
             SameArc(view.state.settings.clone()),
-            view.system,
+            view.rows_system(),
         ),
         |(query, settings, system)| {
             Listed::new(

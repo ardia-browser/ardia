@@ -96,8 +96,68 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SearchWidgetConfigureActivity : ComponentActivity() {
-    private var pendingUpdate: Job? = null
-    private var pendingRefresh: Job? = null
+    companion object {
+        private val editLock = Any()
+        private val pendingUpdates = mutableMapOf<Int, Job>()
+        private val pendingRefreshes = mutableMapOf<Int, Job>()
+
+        private fun enqueueUpdate(
+            app: ArdiaRustApp,
+            appWidgetId: Int,
+            change: (SearchWidgetStyle) -> SearchWidgetStyle,
+        ) {
+            lateinit var job: Job
+            synchronized(editLock) {
+                val previous = pendingUpdates[appWidgetId]
+                job = app.scope.launch {
+                    previous?.join()
+                    val result = withContext(Dispatchers.IO) {
+                        SearchWidgetStyleStore.update(app, appWidgetId, change)
+                    }
+                    when (result) {
+                        SearchWidgetSaveResult.Saved -> scheduleRefresh(app, appWidgetId)
+                        SearchWidgetSaveResult.Failed -> cancelRefresh(appWidgetId)
+                        SearchWidgetSaveResult.Unchanged -> Unit
+                    }
+                }
+                pendingUpdates[appWidgetId] = job
+            }
+            job.invokeOnCompletion {
+                synchronized(editLock) {
+                    if (pendingUpdates[appWidgetId] === job) pendingUpdates.remove(appWidgetId)
+                }
+            }
+        }
+
+        private fun scheduleRefresh(app: ArdiaRustApp, appWidgetId: Int) {
+            lateinit var job: Job
+            synchronized(editLock) {
+                pendingRefreshes.remove(appWidgetId)?.cancel()
+                job = app.scope.launch {
+                    delay(150)
+                    ArdiaWidgets.publishSearch(app, appWidgetId)
+                }
+                pendingRefreshes[appWidgetId] = job
+            }
+            job.invokeOnCompletion {
+                synchronized(editLock) {
+                    if (pendingRefreshes[appWidgetId] === job) pendingRefreshes.remove(appWidgetId)
+                }
+            }
+        }
+
+        private fun cancelRefresh(appWidgetId: Int) {
+            synchronized(editLock) { pendingRefreshes.remove(appWidgetId) }?.cancel()
+        }
+
+        private suspend fun awaitEdits(appWidgetId: Int) {
+            while (true) {
+                val pending = synchronized(editLock) { pendingUpdates[appWidgetId] } ?: break
+                pending.join()
+            }
+            synchronized(editLock) { pendingRefreshes.remove(appWidgetId) }?.cancelAndJoin()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -122,29 +182,18 @@ class SearchWidgetConfigureActivity : ComponentActivity() {
                 BackHandler { if (phase == WidgetPhase.Editing) closeEditor() }
                 when (phase) {
                     WidgetPhase.Editing -> SearchWidgetCustomizeScreen(appWidgetId, closeEditor) { change ->
-                        val previous = pendingUpdate
-                        pendingUpdate = app.scope.launch {
-                            previous?.join()
-                            val saved = withContext(Dispatchers.IO) {
-                                SearchWidgetStyleStore.update(app, appWidgetId, change)
-                            }
-                            if (saved) {
-                                pendingRefresh?.cancel()
-                                pendingRefresh = app.scope.launch {
-                                    delay(150)
-                                    ArdiaWidgets.publishSearch(app, appWidgetId)
-                                }
-                            }
-                        }
+                        enqueueUpdate(app, appWidgetId, change)
                     }
                     WidgetPhase.Submitting, WidgetPhase.Deferring, WidgetPhase.Basic -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                         LaunchedEffect(appWidgetId, phase) {
-                            pendingUpdate?.join()
-                            pendingRefresh?.cancelAndJoin()
-                            val submitted = when (phase) {
+                            awaitEdits(appWidgetId)
+                            val durable = withContext(Dispatchers.IO) {
+                                SearchWidgetStyleStore.ensureSaved(app, appWidgetId)
+                            }
+                            val submitted = durable && when (phase) {
                                 WidgetPhase.Deferring, WidgetPhase.Basic -> {
                                     val token = UUID.randomUUID().toString()
                                     deferWidgetPlacement(

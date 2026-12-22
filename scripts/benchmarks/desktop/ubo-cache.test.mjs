@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID } from "./ubo-cache.mjs";
+import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID, UBO_SNAPSHOT_KEYS, UBO_SNAPSHOT_POINTER } from "./ubo-cache.mjs";
 
 test("the engine counts as saved only when all three selfies are in both storage.local and uBO's IndexedDB", () => {
   assert.equal(engineSaved(), false);
@@ -38,21 +38,44 @@ test("the store is uBO's own extension settings folder, and its size is the sum 
   }
 });
 
-test("warm template validation enumerates keys without loading the compiled filter values", async () => {
+const storedKeys = (local, records) => {
   const request = (result) => {
     const r = { result };
     queueMicrotask(() => r.onsuccess());
     return r;
   };
-  const store = { getKey: (key) => request(UBO_ENGINE_KEYS.includes(key) ? key : undefined), get: () => assert.fail("read IndexedDB value") };
+  const store = {
+    getKey: (key) => request(key in records ? key : undefined),
+    get: (key) => (UBO_SNAPSHOT_KEYS.includes(key) ? request(records[key]) : assert.fail(`read the IndexedDB value of ${key}`)),
+  };
   const db = { objectStoreNames: { contains: () => true }, transaction: () => ({ objectStore: () => store }), close() {} };
   const indexedDB = { databases: async () => [{ name: "uBlock0CacheStorage" }], open: () => request(db) };
-  const keys = (local) => runInNewContext(STORED_KEYS, { indexedDB, chrome: { storage: { local } } });
-  const result = await keys({ getKeys: async () => ["other", ...UBO_ENGINE_KEYS], get: () => assert.fail("read storage values") });
+  return runInNewContext(STORED_KEYS, { indexedDB, chrome: { storage: { local } } });
+};
+
+test("warm template validation enumerates keys without loading the compiled filter values", async () => {
+  const records = Object.fromEntries(UBO_ENGINE_KEYS.map((key) => [key, {}]));
+  const pointerOnly = async (wanted) => (wanted === UBO_SNAPSHOT_POINTER ? {} : assert.fail("read storage values"));
+  const result = await storedKeys({ getKeys: async () => ["other", ...UBO_ENGINE_KEYS], get: pointerOnly }, records);
   assert.deepEqual([...result.local], UBO_ENGINE_KEYS);
   assert.ok(engineSaved(result));
-  assert.ok(engineSaved(await keys({ get: async (wanted) => {
+  assert.ok(engineSaved(await storedKeys({ get: async (wanted) => {
+    if (wanted === UBO_SNAPSHOT_POINTER) return {};
     assert.deepEqual([...wanted], UBO_ENGINE_KEY_SETS.flat());
     return Object.fromEntries(UBO_ENGINE_KEYS.map((key) => [key, true]));
-  } })));
+  } }, records)));
+});
+
+test("a snapshot stored once counts as saved only when the browser would load it: its pointer names the generation of all three parts", async () => {
+  const saved = async (pointer, generations) => {
+    const records = Object.fromEntries(generations.map((generation, i) => [UBO_SNAPSHOT_KEYS[i], { key: UBO_SNAPSHOT_KEYS[i], value: { generation, part: {} } }]));
+    return engineSaved(await storedKeys({ getKeys: async () => [], get: async () => (pointer === undefined ? {} : { [UBO_SNAPSHOT_POINTER]: pointer }) }, records));
+  };
+  assert.equal(await saved("g2", ["g2", "g2", "g2"]), true);
+  assert.equal(await saved("g2", ["g2", "g1", "g2"]), false);
+  assert.equal(await saved("g2", ["g1", "g1", "g1"]), false);
+  assert.equal(await saved("g2", ["g2", "g2"]), false);
+  assert.equal(await saved("g2", []), false);
+  assert.equal(await saved(undefined, ["g2", "g2", "g2"]), false);
+  assert.equal(await saved(undefined, [undefined, undefined, undefined]), false);
 });

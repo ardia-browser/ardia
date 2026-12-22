@@ -15,7 +15,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "53", gpui: "53" };
+const UBO_PATCHES = { ardiacore: "54", gpui: "54" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -78,7 +78,7 @@ test("both ubo.sh copies ship the same list fixes and run them on every compile"
   for (const [name, script] of Object.entries(scripts)) {
     assert.match(script, /"µb\.compileFilters = function\(rawText, details = \{\}\) \{\\n"\n\s+"    rawText = µb\.ardiaWithListFixes\(rawText, details\.assetKey\);\\n"\)/, name);
     assert.match(script, /compiledMagic: 174,/, `${name}: cached lists recompile with the fixes`);
-    assert.match(script, /selfieMagic: 174,/, `${name}: the engine selfie is rebuilt with the fixes`);
+    assert.match(script, /selfieMagic: 175,/, `${name}: the engine selfie is rebuilt with the fixes`);
     assert.match(script, new RegExp(`^UBO_PATCH="${UBO_PATCHES[name]}"$`, "m"), `${name}: vendored copies get re-patched`);
   }
 });
@@ -271,6 +271,295 @@ async function assertPackedSelfie(js, name) {
   }
 }
 
+const SNAPSHOT_POINTER = "ardiaSnapshotGeneration";
+const SNAPSHOT_RECORD = /^cache\/selfie\/static/;
+
+function snapshotRunner(js, name) {
+  const read = (file) => readFileSync(join(js, `${file}.js`), "utf8");
+  const between = (source, from, to) => {
+    const start = source.indexOf(from);
+    const end = source.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, `${name}: ${from.trim()}`);
+    return source.slice(start, end + to.length);
+  };
+  const cacheSource = read("cachestorage").replace(/^import .*$/gm, "").replace("export default cacheStorage;", "return cacheStorage;");
+  const storage = read("storage");
+  assert.match(storage, /^import cacheStorage from '\.\/cachestorage\.js';$/m, name);
+  const start = read("start");
+  const managed = [
+    between(storage, "{\n    const loadedListKeys = [];", "        return loadingPromise;\n    };\n}\n"),
+    between(storage, "    // As of 2018-05-31:", "µb.selfieManager = { load, create, destroy };\n").replace(/^/, "{\n") + "}\n",
+    "let lastVersionInt = 0;\nlet thisVersionInt = 0;",
+    between(start, "const onVersionReady = ", "\n};\n"),
+    between(start, "const onCacheSettingsReady = ", "\n};\n"),
+    "return { onVersionReady, onCacheSettingsReady };",
+  ].join("\n");
+  const s14e = {
+    isSerialized: (data) => typeof data === "string" && data.startsWith("packed:"),
+    serializeAsync: async (data) => `packed:${JSON.stringify(data)}`,
+    deserializeAsync: async (data) => JSON.parse(data.slice("packed:".length)),
+  };
+  const quiet = () => {};
+  const idle = async () => {
+    for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
+  };
+
+  function launch(disk, { quitAfter = Infinity, faults = {}, version = "2", selfieMagic = 175, onWrite = quiet } = {}) {
+    let writes = 0;
+    const write = (apply) => {
+      if (writes >= quitAfter) return false;
+      writes += 1;
+      apply();
+      onWrite(writes);
+      return true;
+    };
+    const answer = (value) => new Promise((done) => setImmediate(() => writes < quitAfter && done(value)));
+    const each = (keys, apply) => new Promise((done) => setImmediate(() => {
+      if (keys.every((key) => write(() => apply(key)))) done();
+    }));
+    const local = {
+      get: (wanted) => answer(Object.fromEntries([...disk.local].filter(([key]) => wanted === null || [wanted].flat().includes(key)))),
+      set: (bin) => each(Object.keys(bin), (key) => disk.local.set(key, bin[key])),
+      remove: async (keys) => faults.removal ? Promise.reject(new Error("storage.local is read-only")) : each([keys].flat(), (key) => disk.local.delete(key)),
+    };
+    let queue = Promise.resolve();
+    const transaction = () => {
+      const tx = { objectStore: () => table };
+      const work = [];
+      const request = (result) => {
+        const req = {};
+        work.push(() => req.onsuccess?.({ target: { result: result() } }));
+        return req;
+      };
+      const table = {
+        get: (key) => request(() => structuredClone(disk.idb.get(key))),
+        openKeyCursor() {
+          const keys = [...disk.idb.keys()];
+          const req = {};
+          const step = () => req.onsuccess({ target: { result: keys.length ? { key: keys[0], continue: () => (keys.shift(), step()) } : null } });
+          work.push(step);
+          return req;
+        },
+        put: (entry) => work.push(() => write(() => disk.idb.set(entry.key, structuredClone(entry)))),
+        delete: (key) => work.push(() => write(() => disk.idb.delete(key))),
+      };
+      queue = queue.then(() => new Promise((done) => setImmediate(() => {
+        if (faults.transaction) tx.onabort();
+        else if (work.every((run) => run() !== false) && writes < quitAfter) tx.oncomplete();
+        done();
+      })));
+      return tx;
+    };
+    const indexedDB = {
+      open() {
+        const req = { error: "down" };
+        setImmediate(() => {
+          if (faults.open === "error") req.onerror();
+          else if (faults.open !== "hangs") req.onsuccess({ target: { result: { transaction } } });
+        });
+        return req;
+      },
+    };
+    const timer = { off: quiet, offon: quiet };
+    const engine = { ext: null, net: null };
+    const part = (which) => ({
+      toSelfie: () => ({ rev: engine[which] }),
+      fromSelfie: (selfie) => ((engine[which] = selfie.rev), true),
+      reset: () => (engine[which] = null),
+      freeze: quiet,
+    });
+    const vAPI = {
+      app: { version, intFromVersion: Number },
+      alarms: { clear: quiet, create: quiet },
+      defer: { create: () => timer, once: () => new Promise((done) => setImmediate(done)) },
+      net: { unsuspend: quiet },
+      Net: { canSuspend: () => false },
+      storage: local,
+    };
+    const µb = {
+      hiddenSettings: { selfieDelayInSeconds: 3, cacheStorageCompressionThreshold: 65536 },
+      systemSettings: { compiledMagic: 174, selfieMagic },
+      userSettings: {},
+      inMemoryFilters: [],
+      availableFilterLists: {},
+      selfieIsInvalid: false,
+      loadRedirectResources: async () => true,
+      getAvailableLists: async () => ({ easylist: {} }),
+      getCompiledFilterList: async (assetKey) => ({ assetKey, content: disk.local.get("lists") }),
+      applyCompiledFilters: (rev) => ((engine.ext = rev), (engine.net = rev)),
+    };
+    const cache = new Function("s14e", "ubolog", "webext", "µb", "vAPI", "indexedDB", cacheSource)(s14e, quiet, { storage: { local } }, µb, vAPI, indexedDB);
+    const io = {
+      async remove(pattern) {
+        const keys = await cache.keys(new RegExp(pattern.source.replace("^", "^cache\\/")));
+        await cache.remove([...keys]);
+      },
+    };
+    const names = ["µb", "vAPI", "io", "cacheStorage", "ubolog", "staticExtFilteringEngine", "staticNetFilteringEngine", "redirectEngine", "staticFilteringReverseLookup", "logger", "broadcast", "filteringBehaviorChanged"];
+    const hooks = new Function(...names, managed)(µb, vAPI, io, cache, quiet, part("ext"), part("net"), { freeze: quiet, invalidateResourcesSelfie: quiet }, { resetLists: quiet }, { writeOne: quiet }, quiet, quiet);
+    const session = {
+      cache,
+      engine,
+      µb,
+      writes: () => writes,
+      async start() {
+        await hooks.onVersionReady((await local.get("version")).version ?? "0");
+        hooks.onCacheSettingsReady(await cache.get({ compiledMagic: 0, selfieMagic: 0 }));
+        session.fromSnapshot = await µb.selfieManager.load();
+        if (!session.fromSnapshot) await µb.loadFilterLists();
+      },
+      async changeLists(rev) {
+        µb.selfieManager.destroy();
+        await local.set({ lists: rev });
+        await µb.loadFilterLists();
+      },
+    };
+    return session;
+  }
+
+  const run = async (disk, options, actions) => {
+    const session = launch(disk, options);
+    session.done = false;
+    Promise.resolve(actions(session)).then(() => (session.done = true));
+    await idle();
+    return session;
+  };
+  return { launch, run, idle };
+}
+
+const freshDisk = (rev = "r1") => ({ local: new Map([["lists", rev]]), idb: new Map() });
+const copyDisk = (disk) => ({ local: new Map(disk.local), idb: new Map(disk.idb) });
+const snapshotRecords = (disk) => [...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key));
+const startAndSave = async (session) => {
+  await session.start();
+  await session.µb.selfieManager.create();
+};
+
+async function assertSnapshotStore(js, name) {
+  const { launch, run, idle } = snapshotRunner(js, name);
+  const saved = freshDisk();
+  await run(saved, {}, startAndSave);
+
+  const assertServes = async (disk, label, expectSnapshot) => {
+    const session = await run(disk, {}, (s) => s.start());
+    assert.ok(session.done, `${label}: the start finishes`);
+    if (expectSnapshot !== undefined) assert.equal(session.fromSnapshot, expectSnapshot, label);
+    assert.deepEqual(session.engine, { ext: disk.local.get("lists"), net: disk.local.get("lists") }, `${label}: every part filters with the current lists`);
+    if (!session.fromSnapshot) assert.deepEqual([snapshotRecords(disk), disk.local.has(SNAPSHOT_POINTER)], [[], false], `${label}: nothing unusable is left behind`);
+  };
+
+  assert.deepEqual([...saved.local.keys()].filter((key) => SNAPSHOT_RECORD.test(key)), [], `${name}: storage.local holds no snapshot`);
+  assert.equal(snapshotRecords(saved).length, 3, name);
+  await assertServes(copyDisk(saved), `${name}: a saved snapshot`, true);
+
+  const deleted = copyDisk(saved);
+  deleted.idb.clear();
+  await assertServes(deleted, `${name}: IndexedDB deleted between launches`, false);
+  const unpointed = copyDisk(saved);
+  unpointed.local.delete(SNAPSHOT_POINTER);
+  await assertServes(unpointed, `${name}: records without a pointer`, false);
+  const unmarked = copyDisk(unpointed);
+  for (const [key, entry] of unmarked.idb) if (SNAPSHOT_RECORD.test(key)) unmarked.idb.set(key, { key, value: { part: entry.value.part } });
+  await assertServes(unmarked, `${name}: neither a pointer nor generations`, false);
+
+  const replace = async (session) => {
+    await session.start();
+    await session.changeLists("r2");
+    await session.µb.selfieManager.create();
+  };
+  const resave = async (session) => {
+    await session.start();
+    session.engine.ext = session.engine.net = "never published";
+    await session.µb.selfieManager.create();
+  };
+  for (const [what, actions] of Object.entries({ replace, resave })) {
+    const total = (await run(copyDisk(saved), {}, actions)).writes();
+    assert.ok(total >= 4, `${name}: ${what} writes three records and a pointer`);
+    for (let quitAfter = 0; quitAfter < total; quitAfter++) {
+      const disk = copyDisk(saved);
+      await run(disk, { quitAfter }, actions);
+      await assertServes(disk, `${name}: quit after write ${quitAfter} of a ${what}`);
+    }
+  }
+
+  for (let at = 1; at <= 4; at++) {
+    const disk = freshDisk();
+    let armed = false;
+    const session = launch(disk, { onWrite: (n) => armed && n === armed + at && session.µb.selfieManager.destroy() });
+    await session.start();
+    await idle();
+    armed = session.writes();
+    await session.µb.selfieManager.create();
+    await idle();
+    assert.equal(session.µb.selfieIsInvalid, true, `${name}: invalidated at write ${at} of a save`);
+    assert.deepEqual([snapshotRecords(disk), disk.local.has(SNAPSHOT_POINTER)], [[], false], `${name}: an invalidation at write ${at} outlives the save it interrupted`);
+  }
+
+  const queued = freshDisk();
+  await run(queued, {}, ({ cache }) => Promise.all([cache.saveSnapshot([1, 2, 3]), cache.saveSnapshot([4, 5, 6]), cache.invalidateSnapshot()]));
+  assert.deepEqual([snapshotRecords(queued), queued.local.has(SNAPSHOT_POINTER)], [[], false], `${name}: an invalidation outlives every save queued before it`);
+
+  for (let ticks = 0, loaded = false; !loaded; ticks++) {
+    const { µb } = launch(copyDisk(saved));
+    const loading = µb.selfieManager.load().then((usable) => ((loaded = true), usable));
+    for (let i = 0; i < ticks; i++) await new Promise((done) => setImmediate(done));
+    if (loaded) break;
+    µb.selfieManager.destroy();
+    assert.equal(await loading, false, `${name}: an invalidation ${ticks} ticks into a load wins`);
+    loaded = false;
+  }
+
+  for (const faults of [{ open: "error" }, { open: "hangs" }, { transaction: true }]) {
+    const disk = freshDisk();
+    const session = await run(disk, { faults }, startAndSave);
+    assert.ok(session.done, `${name}: ${JSON.stringify(faults)} never hangs a start or a save`);
+    assert.equal(disk.local.has(SNAPSHOT_POINTER), false, `${name}: ${JSON.stringify(faults)} publishes nothing`);
+    await assertServes(disk, `${name}: the launch after ${JSON.stringify(faults)}`, false);
+  }
+
+  const refused = launch(copyDisk(saved), { faults: { removal: true } });
+  refused.µb.selfieManager.destroy();
+  await idle();
+  assert.equal(await refused.µb.selfieManager.load(), false, `${name}: a pointer that cannot be removed stays invalid for the session`);
+
+  const half = launch(freshDisk());
+  let finish;
+  half.µb.getCompiledFilterList = (assetKey) => new Promise((done) => (finish = () => done({ assetKey, content: "r1" })));
+  const loadingLists = half.µb.loadFilterLists();
+  await idle();
+  await half.µb.selfieManager.create();
+  assert.deepEqual(await half.cache.loadSnapshot(), [], `${name}: half-loaded lists are never saved`);
+  finish();
+  await loadingLists;
+  await half.µb.selfieManager.create();
+  assert.equal((await half.cache.loadSnapshot()).length, 3, `${name}: the finished lists are saved`);
+
+  const legacy = freshDisk();
+  legacy.local.set("version", "1");
+  for (const infix of ["", "Ardia2"]) {
+    for (const engine of ["Main", "ExtFilteringEngine", "NetFilteringEngine"]) {
+      const key = `cache/selfie/static${infix}${engine}`;
+      legacy.local.set(key, 'packed:{"rev":"old"}');
+      legacy.idb.set(key, { key, value: { rev: "old" } });
+    }
+  }
+  legacy.idb.set("selfieMagic", { key: "selfieMagic", value: 174 });
+  legacy.local.set("selfieMagic", "packed:174");
+  const old = (disk) => [...disk.local.keys(), ...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key) && !key.includes("Ardia3"));
+  const upgrade = (await run(copyDisk(legacy), {}, startAndSave)).writes();
+  for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
+    const disk = copyDisk(legacy);
+    await run(disk, { quitAfter }, startAndSave);
+    await run(disk, {}, startAndSave);
+    assert.deepEqual(old(disk), [], `${name}: older snapshots are gone after an upgrade that quit after write ${quitAfter}`);
+    await assertServes(disk, `${name}: the launch after an upgrade`, true);
+  }
+
+  const newer = copyDisk(saved);
+  await run(newer, { version: "3", quitAfter: 2 }, (session) => session.start());
+  assert.ok(newer.local.get("version") !== "3" || !newer.local.has(SNAPSHOT_POINTER), `${name}: a new build drops the snapshot before it records its version`);
+}
+
 test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
   for (const [name, url] of Object.entries(SCRIPTS)) {
     let built;
@@ -281,12 +570,13 @@ test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { t
       throw error;
     }
     try {
-      for (const file of ["start.js", "storage.js", "biditrie.js", "hntrie.js", "static-net-filtering.js", "s14e-serializer.js"]) execFileSync(process.execPath, ["--check", fileURLToPath(new URL(`js/${file}`, built.ext))]);
+      for (const file of ["start.js", "storage.js", "cachestorage.js", "biditrie.js", "hntrie.js", "static-net-filtering.js", "s14e-serializer.js"]) execFileSync(process.execPath, ["--check", fileURLToPath(new URL(`js/${file}`, built.ext))]);
       const start = readFileSync(new URL("js/start.js", built.ext), "utf8");
       assert.ok(!start.includes("needEmergencyUpdate") && !start.includes("updateDelay: 2000") && !start.includes("fetchDelay"), `${name}: no 2s update at launch`);
       assert.equal(start.split("updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000").length, 3, name);
       assert.match(readFileSync(new URL("js/storage.js", built.ext), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
       await assertPackedSelfie(fileURLToPath(new URL("js", built.ext)), name);
+      await assertSnapshotStore(fileURLToPath(new URL("js", built.ext)), name);
     } finally {
       built.remove();
     }

@@ -51,14 +51,8 @@ pub(crate) fn attached_host() -> Option<Rc<dyn HostLoop>> {
     HOST.with_borrow(|slot| slot.clone())
 }
 
-pub(crate) fn settle_attached_host() {
-    if let Some(host) = attached_host() {
-        host.settle_native_view_notices();
-    }
-}
-
 fn watch_host_notices(host: &Rc<dyn HostLoop>) {
-    host.watch_native_views(Box::new(handle_notice));
+    host.watch_native_views(Rc::new(handle_notice));
 }
 
 pub(crate) fn handle_notice(notice: NativeViewNotice) {
@@ -97,7 +91,6 @@ fn page_redrawn_after(previous: NativeViewFrame, placement: NativeViewFrame) -> 
 }
 
 pub(crate) fn placement_shown(shown: PlacementShown) {
-    settle_attached_host();
     if let Some((views, _)) = owner_of(shown.key) {
         static NIRI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
             std::env::var_os("NIRI_SOCKET").is_some()
@@ -542,14 +535,7 @@ impl WaylandNativeViews {
             .set((area.size.width > 0 && area.size.height > 0).then_some(area));
     }
 
-    fn settle_notices(&self) {
-        if let Some(host) = &self.host {
-            host.settle_native_view_notices();
-        }
-    }
-
     fn page_placements(&self, scene: &Scene) -> Vec<(NativeViewId, NativeViewFrame, Hsla)> {
-        self.settle_notices();
         let scale = self.scale.get();
         let mut placed: Vec<(NativeViewId, NativeViewFrame, Hsla)> = Vec::new();
         {
@@ -865,7 +851,6 @@ impl WaylandNativeViews {
     }
 
     fn place_pages(&self, placed: Vec<(NativeViewId, NativeViewFrame, Hsla)>) -> Vec<NativeViewId> {
-        self.settle_notices();
         let background = placed.first().map(|(_, _, background)| *background);
         let shown_order: Vec<NativeViewId> = placed.iter().map(|(id, _, _)| *id).collect();
         let placements: Vec<(NativeViewId, NativeViewFrame)> = placed
@@ -1196,7 +1181,6 @@ impl WaylandNativeViews {
     }
 
     fn check_page(self: &Rc<Self>, shown: PlacementShown, timer: &Rc<()>) {
-        self.settle_notices();
         let mut views = self.views.borrow_mut();
         let Some(view) = views
             .iter_mut()
@@ -1754,16 +1738,9 @@ mod tests {
     struct RecordingHost {
         tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
         placed: RefCell<Vec<(u64, NativeViewFrame, u64)>>,
-        gone: RefCell<Vec<u64>>,
     }
 
     impl HostLoop for RecordingHost {
-        fn settle_native_view_notices(&self) {
-            for page in self.gone.take() {
-                handle_notice(NativeViewNotice::Gone(page));
-            }
-        }
-
         fn watch_fd(
             &self,
             _fd: std::os::fd::RawFd,
@@ -1962,7 +1939,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_chromium_destroyed_is_let_go_before_its_surface_is_used_again() {
+    fn a_page_chromium_destroys_loses_its_subsurface_before_its_surface() {
         let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
         let connection = Connection::from_socket(client).unwrap();
         let registry_queue = connection.new_event_queue::<RegistryOnly>();
@@ -1994,9 +1971,15 @@ mod tests {
         requests_sent(&mut server);
         let placed = host.placed.borrow().len();
         let page_object = page.id().protocol_id();
+        let subsurface_object = views.views.borrow()[0]
+            .subsurface
+            .as_ref()
+            .unwrap()
+            .id()
+            .protocol_id();
 
+        handle_notice(NativeViewNotice::Gone(address as usize as u64));
         page.destroy();
-        host.gone.borrow_mut().push(address as usize as u64);
         views.place_pages(placed_at(id, 1000));
         connection.flush().unwrap();
 
@@ -2004,12 +1987,17 @@ mod tests {
         assert_eq!(host.placed.borrow().len(), placed);
         let after: Vec<(u32, u32, Vec<u32>)> = requests_sent(&mut server)
             .into_iter()
-            .filter(|(object, _, args)| *object == page_object || args.contains(&page_object))
+            .filter(|(object, _, args)| {
+                [page_object, subsurface_object].contains(object) || args.contains(&page_object)
+            })
             .collect();
         assert_eq!(
             after,
-            vec![(page_object, 0, Vec::new())],
-            "the only request naming the page is the one that destroyed it"
+            vec![
+                (subsurface_object, 0, Vec::new()),
+                (page_object, 0, Vec::new())
+            ],
+            "a compositor ends the connection if a surface goes before its subsurface"
         );
     }
 

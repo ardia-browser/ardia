@@ -4164,6 +4164,7 @@ fn offers(h: &Harness, window: &WindowId) -> Vec<Option<(String, String)>> {
 
 #[test]
 fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let h = Harness::new();
     let window = h.window();
     let first = h.open(&window, "https://one.example/");
@@ -4213,6 +4214,7 @@ fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
 
 #[test]
 fn a_private_window_never_offers_its_page_to_other_devices() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
     let (h, private, engine_tab) = private_harness();
     h.engine.emit(EngineEvent::UrlChanged {
         tab: engine_tab,

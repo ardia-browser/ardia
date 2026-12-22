@@ -116,7 +116,7 @@ test("no build script asks to rerun when a file it writes itself changes, which 
 });
 
 const uncalledFunctions = (source, callers) => {
-  const code = [source, ...callers].map(production);
+  const code = [source, ...callers].map((text) => maskLiterals(production(text)));
   return matches(code[0], /^pub fn (\w+)/gm).filter((name) => !code.some((text) => new RegExp(`(?<!\\bfn )\\b${name}\\b`).test(text)));
 };
 

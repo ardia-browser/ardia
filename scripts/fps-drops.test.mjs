@@ -153,6 +153,22 @@ test("drops show the wait before the draw only when it fits inside the gap", (t)
   assert.doesNotMatch(lines[2], /wait/);
 });
 
+test("a drop shows what its whole burst cost only when the burst numbers are consistent with the first frame", (t) => {
+  const { dir, file, reader, lines } = fixture(t);
+  mkdirSync(dir);
+  const scan = reader();
+  const burst = { burst_frames: 39, burst_missed: 22, burst_worst_gap_us: 40000 };
+  writeFileSync(file, record(start + 1, burst)
+    + record(start + 1, { activity: "scroll", ...burst, burst_missed: 0 })
+    + record(start + 1, { activity: "drag", ...burst, burst_frames: "39" })
+    + record(start + 1, { activity: "gesture", ...burst, burst_worst_gap_us: 100 })
+    + record(start + 1, { activity: "click", ...burst, burst_frames: 1, burst_missed: 3000 }));
+  scan();
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /missed 1  burst 39 frames  22 missed  worst gap 40\.00 ms$/);
+  for (const line of lines.slice(1)) assert.doesNotMatch(line, /burst|worst/);
+});
+
 test("retention delivers only fresh records at the last millisecond, including identical diagnostics", (t) => {
   const { dir, file, reader, lines } = fixture(t);
   mkdirSync(dir);
@@ -418,11 +434,15 @@ test("production uses one bounded aggregate query and displays only validated me
     assert.match(sql, /properties\['component'\] IN/);
     assert.match(sql, /GROUP BY event, surface, category, detail, hz, area/);
     assert.match(sql, /source = 'ardia-app'.*'production'/);
+    assert.match(sql, /greatest\(toFloat64OrZero\(properties\['burst_worst_gap_us'\]\), toFloat64OrZero\(properties\['frame_gap_us'\]\)\)/);
+    assert.match(sql, /median\(toFloat64OrNull\(properties\['burst_frames'\]\)\)/);
     assert.doesNotMatch(sql, /distinct_id|uuid|url|title/i);
     return [
       ["app_fps_drop", "settings", "animation", "submitted", 60, "15", 30, 33333, 5100, "settings"],
       ["app_fps_drop", "main", "animation", "displayed", 120, "3", 60, 16667, 1000, "secret"],
       ["app_fps_drop", "main", "profile_swipe", "displayed", 120, "21", 54.2, 25000, 11110, "media", 13890],
+      ["app_fps_drop", "main", "scroll", "displayed", 120, "8", 25, 40000, 3000, "", null, 38.5, 22.4],
+      ["app_fps_drop", "main", "drag", "displayed", 120, "4", 60, 16667, 3000, "", null, null, null],
       ["app_slow_frame", "main", "keyboard", "", 120, "12", null, null, 18200, "omnibox"],
       ["app_suspected_dead_click", "import", "button", "no_dispatch", 0, "2", null, null, null],
       ["app_fps_drop", "main", "secret", "displayed", 120, "10", 60, 16667, 1234],
@@ -436,7 +456,10 @@ test("production uses one bounded aggregate query and displays only validated me
   assert.match(output, /keyboard main 120 Hz  12 slow frames  p95 work 18.20 ms  omnibox/);
   assert.match(output, /profile_swipe main displayed 120 Hz  21 bursts  median 54.2 FPS  p95 gap 25.00 ms  p95 work 11.11 ms  p95 wait 13.89 ms  media/);
   assert.match(output, /import button no_dispatch  2 suspected dead clicks/);
-  assert.equal(output.split("\n").length, 5);
+  assert.match(output, /scroll main displayed 120 Hz  8 bursts  median 25.0 FPS  p95 gap 40.00 ms  p95 work 3.00 ms  median burst 39 frames 22 missed$/m);
+  assert.match(output, /drag main displayed 120 Hz  4 bursts  median 60.0 FPS  p95 gap 16.67 ms  p95 work 3.00 ms$/m);
+  assert.doesNotMatch(output.split("\n").filter((line) => !line.includes("scroll main")).join("\n"), /median burst/);
+  assert.equal(output.split("\n").length, 7);
   assert.doesNotMatch(output, /secret/);
   assert.match(await production(async () => []), /No production FPS drops/);
 });

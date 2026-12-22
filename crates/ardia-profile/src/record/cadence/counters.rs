@@ -147,7 +147,7 @@ mod tests {
             let _snapshot = LAST_COMPLETE.lock();
             submit(3);
         }
-        assert_eq!(take_fps_events(0).len(), 1);
+        assert!(take_fps_events(0).is_empty());
         let snapshot = || fps_totals()[FrameSlot::Main as usize];
         let dip = snapshot();
         assert_eq!(dip.total, dip.activity[FrameActivity::Scroll as usize]);
@@ -164,6 +164,10 @@ mod tests {
             (2, 2, 1, 1)
         );
         assert_eq!((row.elapsed_us, row.budget_us), (30_000, 20_000));
+        submit(5);
+        assert!(take_fps_events(0).is_empty());
+        submit(6);
+        assert_eq!(take_fps_events(0).len(), 1);
     }
 
     #[test]

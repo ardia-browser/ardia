@@ -1,8 +1,10 @@
+mod burst;
 mod counters;
 mod waits;
 
 use super::{Deciding, began_in_period, current_period, ns_at};
 use crate::FrameSlot;
+use burst::{Burst, DropEvent};
 pub(crate) use counters::fps_totals;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -181,79 +183,6 @@ struct Demand {
     waits: waits::FrameWaits,
 }
 
-#[derive(Clone, Copy)]
-struct DropEvent {
-    slot: FrameSlot,
-    displayed: bool,
-    activity: FrameActivity,
-    gap_us: u64,
-    missed: u64,
-    frame: Demand,
-}
-
-fn component(site: &std::panic::Location<'_>) -> &'static str {
-    let file = site.file();
-    let areas = [
-        "sidebar",
-        "window",
-        "settings",
-        "omnibox",
-        "onboarding",
-        "plugins",
-        "primitives",
-        "bookmarks_bar",
-        "ntp",
-        "media",
-        "import",
-        "alert",
-        "little_search",
-    ];
-    let mut parts = file.rsplit(['/', '\\']);
-    let leaf = parts.next().unwrap_or_default().trim_end_matches(".rs");
-    if let Some(area) = areas.iter().find(|area| **area == leaf) {
-        return area;
-    }
-    parts
-        .find_map(|part| areas.iter().find(|area| **area == part).copied())
-        .unwrap_or("ui")
-}
-
-impl DropEvent {
-    fn fields(self) -> Map<String, Value> {
-        let mut fields = Map::new();
-        fields.insert("window_kind".into(), self.slot.name().into());
-        fields.insert("activity".into(), self.activity.name().into());
-        if let Some(site) = self.frame.site {
-            fields.insert("component".into(), component(site).into());
-            fields.insert("request_line".into(), site.line().into());
-        }
-        fields.insert(
-            "target_hz".into(),
-            rate(1, self.frame.budget_ns / 1_000).into(),
-        );
-        fields.insert("work_us".into(), (self.frame.work_ns / 1_000).into());
-        if self.gap_us == 0 {
-            return fields;
-        }
-        fields.insert(
-            "fps_source".into(),
-            if self.displayed {
-                "displayed"
-            } else {
-                "submitted"
-            }
-            .into(),
-        );
-        fields.insert("fps".into(), rate(1, self.gap_us).into());
-        fields.insert("frame_gap_us".into(), self.gap_us.into());
-        let waits = self.frame.waits;
-        fields.insert("pre_draw_wait_us".into(), waits.pre_draw_us.into());
-        fields.insert("between_frames_us".into(), waits.between_frames_us.into());
-        fields.insert("missed_refreshes".into(), self.missed.into());
-        fields
-    }
-}
-
 #[cfg(test)]
 pub(super) fn reset() {
     counters::reset();
@@ -309,10 +238,32 @@ struct Stream {
     last_at: Duration,
     last: Option<Demand>,
     debt_ns: i64,
-    recovery: u8,
+    burst: Option<Burst>,
+}
+
+struct Interval {
+    frame: Demand,
+    activity: FrameActivity,
+    gap_us: u64,
+    missed: u64,
+    first: bool,
+}
+
+#[derive(Default)]
+struct Observed {
+    interval: Option<Interval>,
+    ended: Option<Burst>,
 }
 
 impl Stream {
+    fn discontinuity(&mut self) -> Observed {
+        self.debt_ns = 0;
+        Observed {
+            interval: None,
+            ended: self.burst.take(),
+        }
+    }
+
     fn queue(&mut self, id: usize, frame: Demand) {
         if self.pending[..self.len]
             .iter()
@@ -341,20 +292,14 @@ impl Stream {
         Some(frame)
     }
 
-    fn observe(
-        &mut self,
-        at: Duration,
-        frame: Option<Demand>,
-    ) -> Option<(Demand, FrameActivity, u64, u64, bool)> {
+    fn observe(&mut self, at: Duration, frame: Option<Demand>) -> Observed {
         if at <= self.last_at {
-            return None;
+            return Observed::default();
         }
         let last = std::mem::replace(&mut self.last_at, at);
         let previous = std::mem::replace(&mut self.last, frame);
         let (Some(previous), Some(frame)) = (previous, frame) else {
-            self.debt_ns = 0;
-            self.recovery = 0;
-            return None;
+            return self.discontinuity();
         };
         let gap_ns = u64::try_from((at - last).as_nanos()).unwrap_or(u64::MAX);
         if previous.budget_ns != frame.budget_ns
@@ -373,32 +318,48 @@ impl Stream {
             || (!previous.continuous && gap_ns > previous.budget_ns * 6)
             || gap_ns > MAX_INTERVAL_NS
         {
-            self.debt_ns = 0;
-            self.recovery = 0;
-            return None;
+            return self.discontinuity();
         }
         let activity = previous.activity;
         let budget = frame.budget_ns as i64;
         let elapsed = gap_ns as i64 + self.debt_ns;
         let missed = ((elapsed + budget / 2) / budget - 1).max(0);
         self.debt_ns = (elapsed - (1 + missed) * budget).clamp(-budget / 2, budget / 2);
-        let first = missed > 0 && self.recovery == 0;
-        self.recovery = if missed > 0 {
-            3
-        } else {
-            self.recovery.saturating_sub(1)
+        let gap_us = gap_ns / 1_000;
+        let missed = missed as u64;
+        let frame = Demand {
+            site: frame.site.or(previous.site),
+            waits: waits::of_ns(gap_us, frame.work_ns, previous.end_ns, frame.at_ns),
+            ..frame
         };
-        Some((
-            Demand {
-                site: frame.site.or(previous.site),
-                waits: waits::of_ns(gap_ns / 1_000, frame.work_ns, previous.end_ns, frame.at_ns),
-                ..frame
-            },
-            activity,
-            gap_ns / 1_000,
-            missed as u64,
-            first,
-        ))
+        let mut first = false;
+        let metal = self.metal;
+        let mut ended = self.burst.take_if(|burst| burst.displayed != metal);
+        if missed > 0 {
+            match &mut self.burst {
+                Some(burst) => burst.extend(gap_us, missed),
+                None => {
+                    first = true;
+                    self.burst = Some(Burst::open(frame, activity, metal, gap_us, missed));
+                }
+            }
+        } else if self
+            .burst
+            .as_mut()
+            .is_some_and(|burst| burst.settle(gap_us))
+        {
+            ended = self.burst.take();
+        }
+        Observed {
+            interval: Some(Interval {
+                frame,
+                activity,
+                gap_us,
+                missed,
+                first,
+            }),
+            ended,
+        }
     }
 }
 
@@ -425,9 +386,17 @@ impl FrameCadence {
         if self.interrupted.load(Ordering::Acquire)
             && self.interrupted.swap(false, Ordering::AcqRel)
         {
-            *stream = Stream::default();
+            self.restart(&mut stream);
         }
         Some(stream)
+    }
+
+    fn restart(&self, stream: &mut Stream) {
+        let burst = stream.burst.take();
+        *stream = Stream::default();
+        if let Some(burst) = burst {
+            self.report_burst(burst);
+        }
     }
 
     #[cfg(test)]
@@ -456,6 +425,7 @@ impl FrameCadence {
             if std::mem::take(&mut stream.active) {
                 stream.generation = stream.generation.wrapping_add(1);
             }
+            self.report_idle_burst(&mut stream);
         }
     }
 
@@ -485,13 +455,13 @@ impl FrameCadence {
             .and_then(|d| u64::try_from(d.as_nanos()).ok())
             .filter(|n| (1_000_000..=100_000_000).contains(n))
         else {
-            *stream = Stream::default();
+            self.restart(&mut stream);
             return;
         };
         let Some((at_ns, period)) =
             Self::frame_start(work.start).filter(|_| work.end >= work.start)
         else {
-            *stream = Stream::default();
+            self.restart(&mut stream);
             return;
         };
         let stamp = ns_at(work.end);
@@ -515,7 +485,7 @@ impl FrameCadence {
                 && prev.budget_ns == budget_ns
                 && prev.activity == activity
                 && stamp.saturating_sub(submitted) < 100_000_000
-        }) && self.enqueue(demand, activity, false, 0, 0)
+        }) && self.enqueue(DropEvent::slow(self.slot, demand, activity))
         {
             stream.last_slow_report = Some((demand, stamp));
         }
@@ -575,15 +545,36 @@ impl FrameCadence {
                     period: current_period(),
                 });
             }
+            self.report_idle_burst(&mut stream);
+        }
+    }
+
+    fn report_idle_burst(&self, stream: &mut Stream) {
+        if !stream.active
+            && stream.len == 0
+            && let Some(burst) = stream.burst.take()
+        {
+            self.report_burst(burst);
         }
     }
 
     fn observe(&self, stream: &mut Stream, at: Duration, demand: Option<Demand>) {
         let displayed = stream.metal;
-        let Some((frame, activity, gap_us, missed, first)) = stream.observe(at, demand) else {
+        let Observed { interval, ended } = stream.observe(at, demand);
+        let Some(_deciding) = Deciding::begin() else {
             return;
         };
-        let Some(_deciding) = Deciding::begin() else {
+        if let Some(burst) = ended {
+            self.report_burst(burst);
+        }
+        let Some(Interval {
+            frame,
+            activity,
+            gap_us,
+            missed,
+            first,
+        }) = interval
+        else {
             return;
         };
         if !began_in_period(frame.at_ns, frame.period) {
@@ -596,19 +587,15 @@ impl FrameCadence {
             first,
             displayed,
         );
-        if first {
-            self.enqueue(frame, activity, displayed, gap_us, missed);
+    }
+
+    fn report_burst(&self, burst: Burst) {
+        if began_in_period(burst.frame.at_ns, burst.frame.period) {
+            self.enqueue(burst.into_event(self.slot));
         }
     }
 
-    fn enqueue(
-        &self,
-        frame: Demand,
-        activity: FrameActivity,
-        displayed: bool,
-        gap_us: u64,
-        missed: u64,
-    ) -> bool {
+    fn enqueue(&self, event: DropEvent) -> bool {
         if !REPORTING.load(Ordering::Acquire) {
             return false;
         }
@@ -617,14 +604,7 @@ impl FrameCadence {
             && events.len() < CAPACITY
         {
             let wake = events.is_empty();
-            events.push_back(DropEvent {
-                slot: self.slot,
-                displayed,
-                activity,
-                gap_us,
-                missed,
-                frame,
-            });
+            events.push_back(event);
             drop(events);
             if wake {
                 crate::wake_reporter();
@@ -632,6 +612,14 @@ impl FrameCadence {
             return true;
         }
         false
+    }
+}
+
+impl Drop for FrameCadence {
+    fn drop(&mut self) {
+        if let Some(burst) = self.stream.get_mut().burst.take() {
+            self.report_burst(burst);
+        }
     }
 }
 
@@ -706,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dip_wakes_the_reporter_on_the_first_missed_refresh_and_counts_each_loss() {
+    fn a_dip_wakes_the_reporter_when_its_burst_ends_and_counts_each_loss() {
         let _guard = crate::tests::GLOBALS
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -733,6 +721,13 @@ mod tests {
         submit(1);
         assert!(tick(Some("a")).is_empty());
         submit(4);
+        assert!(!crate::wait_report_wake(Some(Duration::ZERO)));
+        for n in [7, 8, 9] {
+            submit(n);
+        }
+        assert!(!crate::wait_report_wake(Some(Duration::ZERO)));
+        assert!(tick(Some("a")).is_empty());
+        submit(10);
         assert!(crate::wait_report_wake(Some(Duration::ZERO)));
         let events = tick(Some("a"));
         assert_eq!(events.len(), 1);
@@ -743,25 +738,29 @@ mod tests {
         assert_eq!(fields["fps_source"], "displayed");
         assert_eq!(fields["missed_refreshes"], 1);
         assert_eq!(fields["activity"], "profile_swipe");
-        submit(7);
-        submit(8);
-        submit(9);
-        submit(10);
+        assert_eq!(fields["burst_frames"], 2);
+        assert_eq!(fields["burst_missed"], 3);
+        assert_eq!(fields["burst_worst_gap_us"], 24_999);
+        for n in [12, 13, 14] {
+            submit(n);
+        }
         assert!(tick(Some("a")).is_empty());
-        submit(12);
-        assert_eq!(tick(Some("a")).len(), 1);
+        submit(15);
+        let events = tick(Some("a"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1["burst_frames"], 1);
+        assert_eq!(events[0].1["burst_missed"], 1);
         let window = fps_totals()[FrameSlot::Main as usize];
         let row = window.total;
         assert_eq!(row, window.activity[FrameActivity::ProfileSwipe as usize]);
-        assert_eq!((row.intervals, row.missed, row.dips), (7, 4, 2));
-        for n in [13, 14, 15, 18] {
-            submit(n);
-        }
+        assert_eq!((row.intervals, row.missed, row.dips), (10, 4, 2));
+        submit(18);
         assert!(tick(Some("b")).is_empty());
         assert!(tick(Some("b")).is_empty());
         assert!(tick(None).is_empty());
         submit(19);
         submit(21);
+        cadence.end_demand();
         assert!(EVENTS.lock().is_empty());
     }
 
@@ -790,10 +789,7 @@ mod tests {
         submit(2, FrameActivity::Animation);
         cadence.displayed(0, budget);
         cadence.displayed(1, budget * 3);
-        let events = tick();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1["activity"], "profile_swipe");
-        assert_eq!(events[0].1["work_us"], 2_000);
+        assert!(tick().is_empty());
         cadence.displayed(2, budget * 4);
         submit(3, FrameActivity::Scroll);
         submit(4, FrameActivity::Keyboard);
@@ -808,6 +804,12 @@ mod tests {
         );
         assert_eq!(window.activity[FrameActivity::Animation as usize].missed, 1);
         assert_eq!(window.activity[FrameActivity::Scroll as usize].intervals, 0);
+        cadence.end_demand();
+        let events = tick();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1["activity"], "profile_swipe");
+        assert_eq!(events[0].1["work_us"], 2_000);
+        assert_eq!(events[0].1["burst_missed"], 2);
     }
 
     #[test]
@@ -840,11 +842,7 @@ mod tests {
         delayed(1, FrameActivity::ProfileSwipe, 1, 1);
         delayed(2, FrameActivity::TabDrag, 3, 2);
         cadence.displayed(2, budget * 3);
-        let events = tick();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1["activity"], "profile_swipe");
-        assert_eq!(events[0].1["work_us"], 2_000);
-        assert_eq!(events[0].1["fps_source"], "displayed");
+        assert!(tick().is_empty());
         cadence.submit(
             Some(budget),
             Some(FrameActivity::Scroll),
@@ -858,6 +856,13 @@ mod tests {
             window.activity[FrameActivity::TabDrag as usize].intervals,
             1
         );
+        cadence.end_demand();
+        let events = tick();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1["activity"], "profile_swipe");
+        assert_eq!(events[0].1["work_us"], 2_000);
+        assert_eq!(events[0].1["fps_source"], "displayed");
+        assert_eq!(events[0].1["burst_missed"], 1);
     }
 
     #[test]
@@ -1015,6 +1020,7 @@ mod tests {
         emit(FrameActivity::ProfileSwipe, 2_000);
         clock.advance(Duration::from_micros(14_666));
         emit(FrameActivity::ProfileSwipe, 2_000);
+        cadence.end_demand();
         let events = tick();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0, FPS_EVENT);
@@ -1052,6 +1058,7 @@ mod tests {
         draw(2_000);
         clock.advance(Duration::from_micros(14_000));
         draw(9_440);
+        cadence.end_demand();
         let events = tick();
         let (_, drop) = events
             .iter()
@@ -1196,6 +1203,7 @@ mod tests {
             cadence.end_demand();
             redraw(activity, continuous);
             redraw(activity, continuous);
+            cadence.end_demand();
             let events = take_fps_events(0);
             assert_eq!(events.len(), 1);
             assert_eq!(events[0].1["missed_refreshes"], 2);
@@ -1355,5 +1363,284 @@ mod tests {
         row.write(FpsTotals::default(), &mut fields, "");
         assert_eq!(fields["fps_source"], "submitted");
         assert_eq!(fields["fps"], 78.9);
+    }
+
+    #[test]
+    fn a_sustained_stutter_reports_one_event_that_describes_the_whole_burst() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let frame = |ms| {
+            clock.advance(Duration::from_millis(ms));
+            cadence.submit(
+                Some(Duration::from_millis(10)),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                None,
+            );
+        };
+        let mut reported = Vec::new();
+        let mut run = |ms| {
+            frame(ms);
+            reported.extend(take_fps_events(0));
+        };
+        run(0);
+        for round in 0..20 {
+            run(if round == 7 { 40 } else { 20 });
+            if round < 19 {
+                run(10);
+            }
+        }
+        for _ in 0..3 {
+            run(10);
+        }
+        assert_eq!(reported.len(), 1);
+        let (name, fields) = &reported[0];
+        assert_eq!(*name, FPS_EVENT);
+        assert_eq!(fields.get("burst_missed"), Some(&json!(22)));
+        assert_eq!(fields.get("burst_frames"), Some(&json!(39)));
+        assert_eq!(fields.get("burst_worst_gap_us"), Some(&json!(40_000)));
+        assert_eq!(fields["frame_gap_us"], 20_000);
+        assert_eq!(fields["fps"], 50.0);
+        assert_eq!(fields["missed_refreshes"], 1);
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.intervals, row.missed, row.dips), (42, 22, 1));
+    }
+
+    #[test]
+    fn a_burst_is_held_until_it_ends_and_ending_demand_reports_what_it_had() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let frame = |ms| {
+            clock.advance(Duration::from_millis(ms));
+            cadence.submit(
+                Some(Duration::from_millis(10)),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                None,
+            );
+        };
+        for ms in [0, 20, 10, 30, 10, 10] {
+            frame(ms);
+            assert!(take_fps_events(0).is_empty());
+        }
+        cadence.end_demand();
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        let fields = &events[0].1;
+        assert_eq!(fields.get("burst_frames"), Some(&json!(3)));
+        assert_eq!(fields.get("burst_missed"), Some(&json!(3)));
+        assert_eq!(fields.get("burst_worst_gap_us"), Some(&json!(30_000)));
+        assert_eq!(fields["frame_gap_us"], 20_000);
+        cadence.end_demand();
+        assert!(take_fps_events(0).is_empty());
+        frame(10);
+        frame(20);
+        cadence.end_demand();
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.get("burst_frames"), Some(&json!(1)));
+        assert_eq!(events[0].1.get("burst_missed"), Some(&json!(1)));
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.intervals, row.missed, row.dips), (6, 4, 2));
+    }
+
+    #[test]
+    fn a_burst_that_began_before_a_consent_change_is_never_reported() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        let mut reporter = Telemetry::new(clock.now());
+        let mut tick = |epoch| reporter.tick(Some(epoch), clock.now(), TELEMETRY_INTERVAL);
+        assert!(tick("a").is_empty());
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let frame = |ms| {
+            clock.advance(Duration::from_millis(ms));
+            cadence.submit(
+                Some(Duration::from_millis(10)),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                None,
+            );
+        };
+        frame(0);
+        frame(20);
+        frame(20);
+        assert!(tick("a").is_empty());
+        assert!(tick("b").is_empty());
+        for ms in [20, 10, 10, 10] {
+            frame(ms);
+        }
+        assert!(tick("b").is_empty());
+        frame(20);
+        frame(10);
+        cadence.end_demand();
+        let events = tick("b");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.get("burst_frames"), Some(&json!(1)));
+        assert_eq!(events[0].1.get("burst_missed"), Some(&json!(1)));
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.intervals, row.missed, row.dips), (7, 3, 2));
+    }
+
+    #[test]
+    fn a_burst_is_dropped_when_reporting_stops_and_sent_when_its_window_goes_away() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let open = || {
+            let cadence = FrameCadence::new(FrameSlot::Main);
+            for ms in [0, 20, 20] {
+                clock.advance(Duration::from_millis(ms));
+                cadence.submit(
+                    Some(Duration::from_millis(10)),
+                    Some(FrameActivity::Animation),
+                    Duration::ZERO,
+                    None,
+                );
+            }
+            cadence
+        };
+        let cadence = open();
+        report_fps(false);
+        cadence.end_demand();
+        report_fps(true);
+        assert!(take_fps_events(0).is_empty());
+        drop(open());
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1.get("burst_frames"), Some(&json!(2)));
+        assert_eq!(events[0].1.get("burst_missed"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn a_burst_worst_gap_includes_the_clean_intervals_between_its_misses() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        for ms in [0, 16, 18, 11, 10, 10, 10] {
+            clock.advance(Duration::from_millis(ms));
+            cadence.submit(
+                Some(Duration::from_millis(10)),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                None,
+            );
+        }
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        let fields = &events[0].1;
+        assert_eq!(fields["frame_gap_us"], 16_000);
+        assert_eq!(fields.get("burst_frames"), Some(&json!(3)));
+        assert_eq!(fields.get("burst_missed"), Some(&json!(2)));
+        assert_eq!(fields.get("burst_worst_gap_us"), Some(&json!(18_000)));
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.missed, row.dips), (2, 1));
+    }
+
+    #[test]
+    fn presentations_still_in_flight_when_demand_ends_report_one_burst_once_they_land() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let budget = Duration::from_millis(10);
+        let submit = |id| {
+            clock.advance(budget);
+            cadence.submit(
+                Some(budget),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                Some(id),
+            )
+        };
+        submit(1);
+        cadence.displayed(1, budget);
+        submit(2);
+        submit(3);
+        submit(4);
+        cadence.end_demand();
+        assert!(take_fps_events(0).is_empty());
+        cadence.displayed(2, budget * 3);
+        assert!(take_fps_events(0).is_empty());
+        cadence.displayed(3, budget * 5);
+        assert!(take_fps_events(0).is_empty());
+        cadence.displayed(4, budget * 6);
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        let fields = &events[0].1;
+        assert_eq!(fields["fps_source"], "displayed");
+        assert_eq!(fields.get("burst_frames"), Some(&json!(2)));
+        assert_eq!(fields.get("burst_missed"), Some(&json!(2)));
+        assert_eq!(fields.get("burst_worst_gap_us"), Some(&json!(20_000)));
+        cadence.end_demand();
+        drop(cadence);
+        assert!(take_fps_events(0).is_empty());
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.intervals, row.missed, row.dips), (3, 2, 1));
+    }
+
+    #[test]
+    fn a_burst_ends_where_the_frames_stop_being_measured_on_the_display() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let budget = Duration::from_millis(10);
+        let frame = |ms, drawable: Option<(usize, u32)>| {
+            clock.advance(Duration::from_millis(ms));
+            cadence.submit(
+                Some(budget),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                drawable.map(|(id, _)| id),
+            );
+            if let Some((id, shown)) = drawable {
+                cadence.displayed(id, budget * shown);
+            }
+        };
+        frame(10, Some((1, 1)));
+        frame(20, Some((2, 3)));
+        assert!(take_fps_events(0).is_empty());
+        frame(30, None);
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1["fps_source"], "displayed");
+        assert_eq!(events[0].1.get("burst_frames"), Some(&json!(1)));
+        assert_eq!(events[0].1.get("burst_missed"), Some(&json!(1)));
+        assert_eq!(events[0].1.get("burst_worst_gap_us"), Some(&json!(20_000)));
+        for _ in 0..3 {
+            frame(10, None);
+        }
+        let events = take_fps_events(0);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].1["fps_source"], "submitted");
+        assert_eq!(events[0].1.get("burst_frames"), Some(&json!(1)));
+        assert_eq!(events[0].1.get("burst_missed"), Some(&json!(2)));
+        assert_eq!(events[0].1.get("burst_worst_gap_us"), Some(&json!(30_000)));
     }
 }

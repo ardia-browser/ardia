@@ -11,7 +11,8 @@ Follow local FPS drops, slow frames and suspected dead clicks with usage sharing
 Defaults to ARDIA_DATA_DIR or the installed app. Press Ctrl+C to stop.
 
 node scripts/fps-drops.mjs --prod
-Show one aggregate production report covering the past hour.`;
+Show one aggregate production report covering the past hour. Each burst of missed refreshes counts once and
+is described by its slowest frame.`;
 
 const events = ["app_fps_drop", "app_slow_frame", "app_suspected_dead_click"];
 const activities = ["profile_swipe", "tab_drag", "scroll", "animation", "keyboard", "click", "pointer", "gesture", "drag", "redraw"];
@@ -65,7 +66,11 @@ function describe(event, props) {
     || !integer(frame_gap_us, 1, 2000000) || !integer(missed_refreshes, 1, 2000)) return;
   const waited = integer(pre_draw_wait_us, 0, frame_gap_us) && integer(between_frames_us, 0, pre_draw_wait_us)
     ? `  wait ${ms(pre_draw_wait_us)} ms (between frames ${ms(between_frames_us)} ms)` : "";
-  return `${activity} ${window_kind} ${fps_source}  ${fps.toFixed(1)} FPS / ${target_hz} Hz  gap ${ms(frame_gap_us)} ms  work ${ms(work_us)} ms${waited}  missed ${missed_refreshes}${site}`;
+  const { burst_frames, burst_missed, burst_worst_gap_us } = props;
+  const burst = integer(burst_frames, 1, 1000000000) && integer(burst_missed, missed_refreshes, 2000 * burst_frames)
+    && integer(burst_worst_gap_us, frame_gap_us, 2000000)
+    ? `  burst ${burst_frames} frames  ${burst_missed} missed  worst gap ${ms(burst_worst_gap_us)} ms` : "";
+  return `${activity} ${window_kind} ${fps_source}  ${fps.toFixed(1)} FPS / ${target_hz} Hz  gap ${ms(frame_gap_us)} ms  work ${ms(work_us)} ms${waited}  missed ${missed_refreshes}${burst}${site}`;
 }
 
 function diagnostic(line) {
@@ -166,15 +171,18 @@ async function queryProduction(sql) {
   return JSON.parse(await read(`${sql}\nFORMAT JSONCompact`)).data;
 }
 
+const worstGap = `nullIf(greatest(toFloat64OrZero(properties['burst_worst_gap_us']), toFloat64OrZero(properties['frame_gap_us'])), 0)`;
+
 export async function production(query = queryProduction) {
   const rows = await query(`SELECT event, properties['window_kind'] AS surface,
     if(event = 'app_suspected_dead_click', properties['control'], properties['activity']) AS category,
     multiIf(event = 'app_suspected_dead_click', properties['reason'], event = 'app_slow_frame', '', properties['fps_source']) AS detail,
     if(event = 'app_suspected_dead_click', 0, round(toFloat64OrNull(properties['target_hz']))) AS hz, count(),
-    median(toFloat64OrNull(properties['fps'])), quantile(0.95)(toFloat64OrNull(properties['frame_gap_us'])),
+    median(round(1000000 / ${worstGap}, 1)), quantile(0.95)(${worstGap}),
     quantile(0.95)(toFloat64OrNull(properties['work_us'])),
     if(event != 'app_suspected_dead_click' AND properties['component'] IN ('${components.join("','")}'), properties['component'], '') AS area,
-    quantile(0.95)(toFloat64OrNull(properties['pre_draw_wait_us']))
+    quantile(0.95)(toFloat64OrNull(properties['pre_draw_wait_us'])),
+    median(toFloat64OrNull(properties['burst_frames'])), median(toFloat64OrNull(properties['burst_missed']))
     FROM telemetry.events WHERE event IN ('${events.join("','")}') AND timestamp >= now() - INTERVAL 1 HOUR AND timestamp < now()
     AND source = 'ardia-app' AND properties['$environment'] = 'production'
     AND ((event = 'app_suspected_dead_click' AND surface IN ('${clickWindows.join("','")}')
@@ -184,7 +192,7 @@ export async function production(query = queryProduction) {
       AND (event = 'app_slow_frame' OR detail IN ('${sources.join("','")}'))))
     GROUP BY event, surface, category, detail, hz, area ORDER BY count() DESC LIMIT 20 BY event`);
   const lines = [];
-  for (const [event, window, category, detail, hz, count, fps, gap, work, area = "", wait = null] of rows) {
+  for (const [event, window, category, detail, hz, count, fps, gap, work, area = "", wait = null, frames = null, lost = null] of rows) {
     const n = Number(count);
     if (!Number.isSafeInteger(n) || n <= 0) continue;
     if (event === "app_suspected_dead_click") {
@@ -198,7 +206,9 @@ export async function production(query = queryProduction) {
       lines.push(`${category} ${window} ${hz} Hz  ${n} slow frames  p95 work ${ms(work)} ms${site}`);
     } else if (event === "app_fps_drop" && sources.includes(detail) && [fps, gap].every(Number.isFinite)) {
       const waited = Number.isFinite(wait) && wait >= 0 ? `  p95 wait ${ms(wait)} ms` : "";
-      lines.push(`${category} ${window} ${detail} ${hz} Hz  ${n} bursts  median ${fps.toFixed(1)} FPS  p95 gap ${ms(gap)} ms  p95 work ${ms(work)} ms${waited}${site}`);
+      const sized = Number.isFinite(frames) && Number.isFinite(lost) && frames >= 1 && lost >= 1
+        ? `  median burst ${Math.round(frames)} frames ${Math.round(lost)} missed` : "";
+      lines.push(`${category} ${window} ${detail} ${hz} Hz  ${n} bursts  median ${fps.toFixed(1)} FPS  p95 gap ${ms(gap)} ms  p95 work ${ms(work)} ms${waited}${sized}${site}`);
     }
   }
   return lines.length ? ["Recorded production events over the last hour", ...lines].join("\n") : "No production FPS drops, slow frames or suspected dead clicks recorded in the last hour.";

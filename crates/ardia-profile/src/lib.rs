@@ -1318,7 +1318,7 @@ mod overhead {
                         Duration::from_millis(2),
                         Some(i as usize),
                     );
-                    let miss = (i + 1).is_multiple_of(MISS_EVERY);
+                    let miss = i % MISS_EVERY == MISS_EVERY / 2;
                     at += tick * if miss { 2 } else { 1 };
                     cadence.displayed(i as usize, at);
                 });

@@ -1023,7 +1023,7 @@ impl BrowserWindowView {
                         window,
                         cx,
                     );
-                    self.site_msg(crate::site::SiteMsg::ZoomChanged(tab), window, cx);
+                    self.site_msg(crate::site::SiteMsg::ZoomCommand(tab), window, cx);
                 }
             }
             Command::DevTools

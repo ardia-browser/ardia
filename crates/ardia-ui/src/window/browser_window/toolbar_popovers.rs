@@ -139,8 +139,9 @@ impl BrowserWindowView {
             .state
             .window(self.window_id.as_str())
             .and_then(|w| w.chrome.popover.clone());
-        let promotes_bubble =
-            popover == Popover::Zoom && self.site.zoom_bubble && current.as_ref() == Some(&popover);
+        let promotes_bubble = popover == Popover::Zoom
+            && self.site.zoom_bubble()
+            && current.as_ref() == Some(&popover);
         if promotes_bubble {
             ardia_telemetry::counts::count("zoom_bubbles_kept_open");
         }

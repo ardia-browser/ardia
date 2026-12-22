@@ -588,14 +588,14 @@ fn clicking_the_zoom_indicator_under_the_bubble_keeps_the_popover_open(cx: &mut 
             .and_then(|w| w.chrome.popover.clone())
     };
     assert_eq!(open(&browser), Some(Popover::Zoom));
-    assert!(browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(browser.view(cx, |view| view.site.zoom_bubble()));
     send(&browser, cx, Msg::TogglePopover(Popover::Zoom));
     assert_eq!(
         open(&browser),
         Some(Popover::Zoom),
         "the click closed the bubble"
     );
-    assert!(!browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(!browser.view(cx, |view| view.site.zoom_bubble()));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1600));
     cx.run_until_parked();
@@ -616,7 +616,7 @@ fn command_scroll_zoom_shows_the_zoom_bubble(cx: &mut TestAppContext) {
     browser.host.zoom_by_user(browser.window.clone(), tab);
     cx.run_until_parked();
     assert_eq!(open_popover(&browser), Some(Popover::Zoom));
-    assert!(browser.view(cx, |view| view.site.zoom_bubble));
+    assert!(browser.view(cx, |view| view.site.zoom_bubble()));
     let past_close = std::time::Duration::from_millis(ZOOM_BUBBLE_TIMEOUT_MS + 100);
     motion_clock::advance(past_close);
     cx.executor().advance_clock(past_close);

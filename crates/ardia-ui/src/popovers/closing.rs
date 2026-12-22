@@ -14,6 +14,13 @@ pub struct SitePanel {
     pub anchor: Option<Rect>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SitePanelAnimation {
+    Animated,
+    InstantEntry,
+    Still,
+}
+
 #[derive(Clone, Debug)]
 struct PanelFade {
     panel: SitePanel,
@@ -21,7 +28,6 @@ struct PanelFade {
     to: f32,
     started: Instant,
     span: Duration,
-    curve: Curve,
 }
 
 impl PanelFade {
@@ -30,7 +36,6 @@ impl PanelFade {
         from: f32,
         to: f32,
         base: Duration,
-        curve: Curve,
         now: Instant,
         still: bool,
     ) -> Self {
@@ -46,7 +51,6 @@ impl PanelFade {
             to,
             started: now,
             span: Duration::from_millis(ms),
-            curve,
         }
     }
 
@@ -57,7 +61,7 @@ impl PanelFade {
         let t = (now.saturating_duration_since(self.started).as_secs_f32()
             / self.span.as_secs_f32())
         .clamp(0.0, 1.0);
-        let eased = self.curve.ease(t);
+        let eased = Curve::Enter.ease(t);
         (self.from + (self.to - self.from) * eased).clamp(0.0, 1.0)
     }
 
@@ -89,14 +93,22 @@ impl SitePanelMotion {
         &mut self,
         shown: Option<SitePanel>,
         now: Instant,
-        still: bool,
+        animation: SitePanelAnimation,
     ) -> SitePanelFrame {
+        let still = animation == SitePanelAnimation::Still;
+        let instant_entry = animation == SitePanelAnimation::InstantEntry;
         match (self.active.as_mut(), shown) {
             (Some(cur), Some(next)) if cur.matches(&next) => {
-                if cur.to < 0.5 {
+                if cur.to < 0.5 || (instant_entry && cur.running(now, still)) {
                     let at = cur.value(now, still);
-                    *cur =
-                        PanelFade::start(next, at, 1.0, duration::base(), Curve::Enter, now, still);
+                    *cur = PanelFade::start(
+                        next,
+                        at,
+                        1.0,
+                        duration::base(),
+                        now,
+                        still || instant_entry,
+                    );
                 } else {
                     cur.panel = next;
                 }
@@ -114,7 +126,6 @@ impl SitePanelMotion {
                         at,
                         0.0,
                         duration::fast(),
-                        Curve::Exit,
                         now,
                         still,
                     ));
@@ -126,9 +137,8 @@ impl SitePanelMotion {
                     recovered,
                     1.0,
                     duration::base(),
-                    Curve::Enter,
                     now,
-                    still,
+                    still || instant_entry,
                 );
             }
             (None, Some(next)) => {
@@ -141,23 +151,15 @@ impl SitePanelMotion {
                     recovered,
                     1.0,
                     duration::base(),
-                    Curve::Enter,
                     now,
-                    still,
+                    still || instant_entry,
                 ));
             }
             (Some(cur), None) => {
                 if cur.to > 0.5 {
                     let at = cur.value(now, still);
-                    *cur = PanelFade::start(
-                        cur.panel.clone(),
-                        at,
-                        0.0,
-                        duration::fast(),
-                        Curve::Exit,
-                        now,
-                        still,
-                    );
+                    *cur =
+                        PanelFade::start(cur.panel.clone(), at, 0.0, duration::fast(), now, still);
                 }
                 if !cur.running(now, still) && cur.value(now, still) <= 0.0 {
                     self.active = None;
@@ -197,7 +199,7 @@ pub fn site_panels(
     popover: Option<&Popover>,
     owner: Option<&TabId>,
     anchor: Option<Rect>,
-    immediate: bool,
+    animation: SitePanelAnimation,
     now: Instant,
     window: &mut Window,
 ) -> SitePanelFrame {
@@ -209,13 +211,17 @@ pub fn site_panels(
             owner: owner.clone(),
             anchor,
         });
-    let still = immediate || crate::sidebar::motion_clock::still();
+    let animation = if crate::sidebar::motion_clock::still() {
+        SitePanelAnimation::Still
+    } else {
+        animation
+    };
     let frame = SITE_PANELS.with(|panels| {
         panels
             .borrow_mut()
             .entry(window_key.to_owned())
             .or_default()
-            .update(shown, now, still)
+            .update(shown, now, animation)
     });
     if frame.running {
         window.request_animation_frame();
@@ -226,6 +232,7 @@ pub fn site_panels(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use SitePanelAnimation::Animated;
 
     #[test]
     fn unanchored_zoom_reopen_recovers_the_same_tab_during_a_switch() {
@@ -245,10 +252,10 @@ mod tests {
                     anchor: right_anchor,
                 };
                 let mut motion = SitePanelMotion::default();
-                motion.update(Some(left.clone()), start, false);
-                motion.update(None, switched_at, false);
-                motion.update(Some(right.clone()), switched_at, false);
-                let crossing = motion.update(Some(right.clone()), reopened_at, false);
+                motion.update(Some(left.clone()), start, Animated);
+                motion.update(None, switched_at, Animated);
+                motion.update(Some(right.clone()), switched_at, Animated);
+                let crossing = motion.update(Some(right.clone()), reopened_at, Animated);
                 let (outgoing, outgoing_progress) = crossing.leaving.unwrap();
                 let (incoming, incoming_progress) = crossing.active.unwrap();
                 assert_eq!(outgoing, left);
@@ -259,7 +266,7 @@ mod tests {
                     anchor: None,
                     ..left
                 };
-                let reopened = motion.update(Some(unanchored_left.clone()), reopened_at, false);
+                let reopened = motion.update(Some(unanchored_left.clone()), reopened_at, Animated);
                 assert_eq!(reopened.leaving, Some((right, incoming_progress)));
                 assert_eq!(reopened.active, Some((unanchored_left, outgoing_progress)));
                 assert!(reopened.active_open);
@@ -286,13 +293,13 @@ mod tests {
             anchor: Some(Rect::new(620., 8., 20., 20.)),
             ..left.clone()
         };
-        motion.update(Some(left.clone()), start, false);
-        let open = motion.update(Some(resized.clone()), moved, false);
+        motion.update(Some(left.clone()), start, Animated);
+        let open = motion.update(Some(resized.clone()), moved, Animated);
         assert_eq!(open.active, Some((resized.clone(), 1.0)));
-        let closed = motion.update(None, moved, false);
+        let closed = motion.update(None, moved, Animated);
         assert_eq!(closed.active, Some((resized.clone(), 1.0)));
         assert!(!closed.active_open);
-        let switched = motion.update(Some(right.clone()), moved, false);
+        let switched = motion.update(Some(right.clone()), moved, Animated);
         assert_eq!(switched.leaving, Some((resized, 1.0)));
         assert_eq!(switched.active, Some((right, 0.0)));
         assert!(switched.active_open);
@@ -303,17 +310,17 @@ mod tests {
             anchor: None,
             ..left
         };
-        zoom.update(Some(bubble.clone()), start, false);
+        zoom.update(Some(bubble.clone()), start, Animated);
         let anchored = SitePanel {
             anchor: Some(Rect::new(300., 8., 20., 20.)),
             ..bubble.clone()
         };
-        let promoted = zoom.update(Some(anchored.clone()), moved, false);
+        let promoted = zoom.update(Some(anchored.clone()), moved, Animated);
         assert!(promoted.leaving.is_none());
         assert_eq!(promoted.active, Some((anchored, 1.0)));
         assert!(promoted.active_open);
-        zoom.update(None, moved, false);
-        let reopened = zoom.update(Some(bubble.clone()), moved, false);
+        zoom.update(None, moved, Animated);
+        let reopened = zoom.update(Some(bubble.clone()), moved, Animated);
         assert!(reopened.leaving.is_none());
         assert_eq!(reopened.active, Some((bubble, 1.0)));
         assert!(reopened.active_open);

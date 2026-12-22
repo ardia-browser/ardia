@@ -5701,7 +5701,7 @@ impl BrowserWindowView {
                 Some(Popover::SiteControls | Popover::Extensions | Popover::Cast(..))
             )
             || popover.as_ref().is_some_and(|popover| {
-                crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble)
+                crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble())
             });
         let key = self.window_id.as_str();
         let sidebar_editor_open = crate::sidebar::search_tabs::is_open(key)
@@ -5782,7 +5782,7 @@ impl BrowserWindowView {
         }
         self.sync_toolbar_field_hover(toolbar_address_visible, &shown_tabs, window, cx);
         let report_sheet = self.report_sheet(window, cx);
-        self.ui.zoom_bubble = self.site.zoom_bubble;
+        self.ui.zoom_bubble = self.site.zoom_bubble();
         self.ui.note_window(window);
         let ui = &self.ui;
         let kept = self.sidebar_state.clone();
@@ -5893,7 +5893,8 @@ impl BrowserWindowView {
             presentation.gpui,
             active.as_ref().map(|tab| &tab.id),
             presentation.gpui.and_then(site_anchor),
-            matches!(presentation.immediate, Some(Popover::SiteControls)),
+            self.site
+                .panel_animation(presentation.gpui, presentation.immediate),
             crate::sidebar::motion_clock::now_in(cx),
             window,
         );
@@ -5980,7 +5981,7 @@ impl BrowserWindowView {
             && !command_bar_open
             && popup.is_none()
             && popover.as_ref().is_some_and(|popover| {
-                crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble)
+                crate::site::render::closes_on_outside_press(popover, self.site.zoom_bubble())
             });
         let toolbar_controls = self.split_toolbar_control_openings(
             active.as_ref(),

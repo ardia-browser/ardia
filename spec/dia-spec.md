@@ -370,7 +370,8 @@ recording: of three unpinned tabs, the two unselected close and the selected one
   off by default and with no Settings row, as `pressMotion: "bounce"` in `config.json` (`spec/config.md`).
   A New Tab card's lift and a finished live item's check mark settle on `springs.snappy` too. Since 2026-11-19,
   pressing Reload highlights the toolbar plate while the glyph stays the same size. `springs.bouncy` stays for rare, larger moves: an unread or
-  live badge appearing, import's check mark, and the sidebar's edge springing back from a resize past its limit.
+  live badge appearing and import's check mark. The sidebar's edge stretches past its limit during a resize and returns
+  at once when let go, with no animation, by the owner's choice (2026-12-22, #13920).
 - **Toast.** Every toast (Copied Current URL, New Tab Created, Undo, warnings) sits in one stack at the top centre
   of the page, `POPOVER_MARGIN` (8 pt) under the toolbar, as in Dia (`popovers/toast.rs`, 2026-12-03, #6427). The oldest
   is on top and a new one joins at the bottom, so nothing already shown moves when one arrives while there is room. At
@@ -946,8 +947,8 @@ the layout's inputs, which say what it does: `TabStrip.TabStripLayout` takes a `
 `hoverExitLayoutUnlockTask` (widths held until the pointer leaves after a close, Chrome's rule). A
 `TabStripClippingView` and a `fadeWidth` sit next to it. So: the selected tab has its own minimum, narrow tabs drop ×,
 the strip scrolls inside a clipped, faded view. Ardia (2026-11-15, `tabstrip/tokens.ts`): an even share of the room
-down to each tab's own minimum, then scrolling: 32 pt for a tab with its own favicon (favicon only below 52 pt), 64 pt
-for a tab whose favicon is shared or missing, 128 pt for the selected tab, 173 pt at most; × on hover only, and not
+down to each tab's own minimum, then scrolling: 32 pt for a tab with its own favicon (favicon only below 52 pt), 96 pt
+(64 pt until 2026-11-19; 80 pt when that lets every tab keep its title) for a tab whose favicon is shared or missing, 128 pt for the selected tab, 173 pt at most; × on hover only, and not
 below 84 pt; an 88 pt fade (to 0.25 opacity) at an edge that hides tabs; widths spring on a selection change at Dia's
 group spring (0.30 s, 0.82); drag auto-scroll within 48 pt of an edge, up to 14 pt a frame; a mouse wheel 40 pt a line.
 

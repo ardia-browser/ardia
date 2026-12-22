@@ -1035,6 +1035,7 @@ jobs:
           name: smoke-gpui-windows-${{ env.SLUG }}
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui/content-blocker.json
             ${{ runner.temp }}/smoke-gpui/features
             ${{ runner.temp }}/smoke-gpui/stdout.log
             ${{ runner.temp }}/smoke-gpui/stderr.log
@@ -1464,6 +1465,7 @@ jobs:
           name: smoke-gpui-windows-${{ env.SLUG }}
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
+            ${{ runner.temp }}/smoke-gpui/content-blocker.json
             ${{ runner.temp }}/smoke-gpui/features
             ${{ runner.temp }}/smoke-gpui/stdout.log
             ${{ runner.temp }}/smoke-gpui/stderr.log

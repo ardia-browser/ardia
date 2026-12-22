@@ -33,6 +33,7 @@ pub use self::fit::bar_height;
 use self::fit::{Spot, ZoneItem};
 use crate::content::toolbar::{ToolbarInk, ink, top_band};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
+use crate::icon_picker::symbols::{SymbolWeight, fallback_icon, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::bookmarks::edits;
@@ -40,7 +41,9 @@ use crate::pages::bookmarks::open::{self, OpenAll, OpenMode};
 use crate::primitives::controls::tooltip_raw;
 use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
+use crate::primitives::icons::symbol_icon;
 use crate::primitives::presence::Presences;
+use crate::primitives::symbol_glyphs::has_symbol_renderer;
 use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
 use crate::window::layout::{ChromeLayout, Rect};
@@ -912,14 +915,7 @@ pub fn bookmark_favicon(
 }
 
 pub fn sf(host: &dyn UiHost, name: &str, size: f32, frame: f32, color: Hsla) -> AnyElement {
-    crate::icon_picker::symbols::symbol(
-        host,
-        name,
-        size,
-        frame,
-        crate::icon_picker::symbols::SymbolWeight::Regular,
-        color,
-    )
+    sf_weighted(host, name, size, frame, SymbolWeight::Regular, color)
 }
 
 pub fn sf_semibold(
@@ -929,14 +925,28 @@ pub fn sf_semibold(
     frame: f32,
     color: Hsla,
 ) -> AnyElement {
-    crate::icon_picker::symbols::symbol(
-        host,
-        name,
-        size,
-        frame,
-        crate::icon_picker::symbols::SymbolWeight::Semibold,
-        color,
-    )
+    sf_weighted(host, name, size, frame, SymbolWeight::Semibold, color)
+}
+
+fn sf_weighted(
+    host: &dyn UiHost,
+    name: &str,
+    size: f32,
+    frame: f32,
+    weight: SymbolWeight,
+    color: Hsla,
+) -> AnyElement {
+    match fallback_icon(name) {
+        Some(fallback) if has_symbol_renderer() => div()
+            .flex_none()
+            .size(px(frame))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(symbol_icon(name.to_owned(), fallback, size, color).weight(weight))
+            .into_any_element(),
+        _ => symbol(host, name, size, frame, weight, color),
+    }
 }
 
 pub fn measure(ui: &Entity<BarUi>, key: String) -> impl IntoElement {

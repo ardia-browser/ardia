@@ -511,8 +511,9 @@ test("macOS titlebar double-click reads AppleActionOnDoubleClick safely, guards 
   assert.match(doubleClick, /stringForKey:/, "titlebar_double_click must read AppleActionOnDoubleClick via stringForKey:");
   assert.doesNotMatch(doubleClick, /persistentDomainForName:/, "titlebar_double_click must not rely solely on persistentDomainForName:");
   const zoom = functionBody(macWindow, "zoom_window") ?? "";
-  assert.match(zoom, /_zoomFill:/, "zoom_window must call _zoomFill: for Fill");
-  assert.match(zoom, /_zoomUntile:/, "zoom_window must call _zoomUntile: to restore a filled window");
+  assert.match(zoom, /let can_untile\s*=\s*fill\s*&&\s*is_filled\s*&&\s*window_can_untile\(window\)/, "zoom_window must validate _zoomUntile: only for filled Fill actions");
+  assert.match(zoom, /FillZoomOp::Fill\s*=>\s*\{[^}]*_zoomFill:/, "zoom_window must call _zoomFill: for FillZoomOp::Fill");
+  assert.match(zoom, /FillZoomOp::Untile\s*=>\s*\{[^}]*_zoomUntile:/, "zoom_window must call _zoomUntile: for FillZoomOp::Untile");
   assert.match(zoom, /frame_fills_screen/, "zoom_window must recognize tiled-margin filled frames");
   const header = withoutComments(read("crates/ardia-ui/src/sidebar/header.rs"));
   const strips = functionBody(header, "frame_drag_strips") ?? "";

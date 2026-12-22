@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -274,3 +275,11 @@ fi
         Path(f"{seen}.tool").unlink(missing_ok=True)
         self.install("other", SEEDED_LIST=str(seen))
         self.assertEqual(seen.read_text().splitlines(), [])
+
+    def test_refresh_cache_updates_timestamp_even_when_fallback_matches(self):
+        self.install("tool")
+        stale_but_valid = str(int(time.time()) - 3600)
+        (self.cache / "lists-fetched").write_text(stale_but_valid + "\n")
+        calls = self.install("tool", ARDIA_APT_REFRESH_CACHE="true")
+        self.assertIn(" update ", calls)
+        self.assertGreater(int((self.cache / "lists-fetched").read_text().strip()), int(stale_but_valid))

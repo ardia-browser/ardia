@@ -5214,4 +5214,12 @@ test("Linux release and verify apt caches fall back to warm verify and prior-epo
     verifyCache.with["restore-keys"],
     "apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-",
   );
+  const relInstall = jobs["release-packages-x64"].steps.find((step) => step.name === "Runtime and packaging tools (release)");
+  const verifyInstall = jobs["gpui-verify"].steps.find((step) => step.id === "runtime-start");
+  for (const step of [relInstall, verifyInstall]) {
+    assert.equal(
+      step.env.ARDIA_APT_REFRESH_CACHE,
+      "${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}",
+    );
+  }
 });

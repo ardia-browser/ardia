@@ -167,7 +167,7 @@ offline_install() {
 if [ "$offline" = 1 ]; then
   read -ra cache_extra <<<"${ARDIA_APT_CACHE_EXTRA:-}"
   requested=$(printf '%s\n' "$@" ${cache_extra[@]+"${cache_extra[@]}"} | LC_ALL=C sort -u)
-  if cache_matches; then
+  if [ "${ARDIA_APT_REFRESH_CACHE:-false}" != true ] && cache_matches; then
     if offline_install "$@"; then
       exit 0
     fi

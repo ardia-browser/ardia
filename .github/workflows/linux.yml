@@ -608,6 +608,7 @@ jobs:
           LANE: ${{ matrix.lane }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+          ARDIA_APT_REFRESH_CACHE: ${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         run: |
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/apt-release.status"
@@ -1316,6 +1317,7 @@ jobs:
           ARDIA_APT_EATMYDATA: "1"
           ARDIA_APT_NO_DOCS: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+          ARDIA_APT_REFRESH_CACHE: ${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         id: runtime-start
         run: |
           set -euo pipefail

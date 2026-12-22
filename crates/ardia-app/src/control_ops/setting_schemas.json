@@ -645,6 +645,15 @@
   "synced": true
  },
  {
+  "key": "showSitePreviews",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "showFullUrlInTabHoverMenu",
   "schema": {
    "type": "boolean"

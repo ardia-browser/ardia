@@ -481,6 +481,10 @@ impl UiHost for AppCoordinator {
         platform::report_player(path)
     }
 
+    fn site_previews(&self) -> Option<&dyn ardia_ui::live::preview::Provider> {
+        Some(self)
+    }
+
     fn calendar(&self) -> Option<Arc<ardia_ui::live::CalendarView>> {
         crate::calendar::hub().map(|hub| hub.view())
     }

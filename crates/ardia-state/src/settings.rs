@@ -426,6 +426,7 @@ settings! {
     show_unread_counts: "showUnreadCounts" => bool = false, any, true;
     show_top_app_badges: "showTopAppBadges" => bool = false, any, true;
     show_tab_hover_menu: "showTabHoverMenu" => bool = true, any, true;
+    show_site_previews: "showSitePreviews" => bool = false, any, false;
     show_full_url_in_tab_hover_menu: "showFullUrlInTabHoverMenu" => bool = false, any, true;
     closed_top_app_tiles: "closedTopAppTiles" => bool = true, any, true;
     top_app_folders: "topAppFolders" => bool = true, any, true;

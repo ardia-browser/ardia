@@ -11,7 +11,6 @@ use ardia_state::persistence::session::{LoadOptions, SESSION};
 use ardia_state::profiles::Profile;
 use ardia_state::{BrowserState, BrowserStore, ContainerId, ProfileId};
 use ardia_theme::ProfileColor;
-use ardia_ui::popovers::tab_menu_extras::TAB_CONTAINERS;
 use ardia_ui::settings::DeletedData;
 use serde_json::json;
 
@@ -47,12 +46,6 @@ struct Computer {
     disk: tempfile::TempDir,
     shared: bool,
     containers: Vec<ContainerId>,
-}
-
-fn shared_or_not() -> impl Iterator<Item = bool> {
-    [false, true]
-        .into_iter()
-        .filter(|shared| TAB_CONTAINERS || !shared)
 }
 
 fn side() -> ProfileId {
@@ -307,7 +300,7 @@ fn check_after_a_kill(computer: &Computer, case: &str) -> bool {
 #[test]
 fn a_kill_at_any_step_keeps_a_deleted_profile_whole_or_leaves_nothing_of_it() {
     let _scope = ControlScope::isolated();
-    for shared in shared_or_not() {
+    for shared in [false, true] {
         let (mut kept, mut gone, mut cases) = (0, 0, 0);
         for first in 0.. {
             let mut first_ended = false;
@@ -373,7 +366,7 @@ fn check_container_after_a_kill(computer: &Computer, case: &str) -> bool {
 #[test]
 fn a_kill_at_any_step_keeps_a_deleted_container_whole_or_leaves_nothing_of_it() {
     let _scope = ControlScope::isolated();
-    for shared in shared_or_not() {
+    for shared in [false, true] {
         let (mut kept, mut gone) = (0, 0);
         for first in 0.. {
             let mut first_ended = false;
@@ -441,7 +434,7 @@ fn a_container_whose_deletion_fails_once_goes_at_the_next_launch() {
             vec!["Some data of “Personal” will be deleted when you restart Ardia".to_owned()],
         ),
     ] {
-        for shared in shared_or_not() {
+        for shared in [false, true] {
             let case = format!("{answer:?}, shared {shared}");
             let computer = Computer::new(shared);
             let deleted = computer.containers[0].clone();
@@ -509,7 +502,7 @@ fn a_leftover_deletion_waits_until_the_profiles_used_since_can_be_read() {
 #[test]
 fn a_profile_that_came_back_keeps_its_data() {
     let _scope = ControlScope::isolated();
-    for shared in shared_or_not() {
+    for shared in [false, true] {
         let computer = Computer::new(shared);
         let life = Life::of(FOREVER);
         let run = computer.launch(&life);
@@ -560,7 +553,7 @@ fn a_new_profile_with_a_noted_folder_keeps_its_data_and_containers_at_the_next_l
         run.die();
         let exists = |container: &ContainerId| computer.container(container.as_str()).exists();
         assert!(own.iter().all(exists), "{id}");
-        assert_eq!(computer.is_whole(), id == side() || !TAB_CONTAINERS, "{id}");
+        assert_eq!(computer.is_whole(), id == side(), "{id}");
         let saved = computer.saved();
         assert!(saved.profiles.contains_key(&id));
         assert!(saved.persisted.data_to_delete.is_empty(), "{id}");
@@ -593,7 +586,7 @@ fn shared_data_we_said_stays_is_kept_after_its_last_user_moves_away() {
         assert!(!run.toasts().iter().any(|told| told.contains("“side”")));
         run.die();
         assert!(computer.path("Chromium/Profile work").exists());
-        assert_eq!(computer.containers_left() == 0, TAB_CONTAINERS);
+        assert_eq!(computer.containers_left(), 0);
         let saved = computer.saved();
         assert_eq!(saved.engine_profile(&ProfileId::new("work")), "");
         assert!(saved.persisted.data_to_delete.is_empty());
@@ -855,7 +848,7 @@ fn a_note_kept_for_a_newer_builds_part_asks_nothing_and_says_nothing_at_the_next
 fn a_failed_save_deletes_nothing_says_so_once_and_tries_again() {
     let _scope = ControlScope::isolated();
     let told = "Ardia couldn't save that “side” was deleted. It keeps trying, and “side” comes back if you quit before that works";
-    for shared in shared_or_not() {
+    for shared in [false, true] {
         for works_later in [false, true] {
             let computer = Computer::new(shared);
             let life = Life::of(FOREVER);

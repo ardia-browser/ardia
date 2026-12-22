@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
 
 use ardia_mobile_store::history::HistoryRow;
+use ardia_mobile_store::{SettingKey, SettingValue};
 use ardia_omnibox::bangs::Bangs;
 use ardia_omnibox::engines::{CustomSearchEngine, SearchEngine, all_engines, engine_by_id};
 use ardia_omnibox::safety::{LONGEST_QUERY, clamp_text};
@@ -36,8 +37,6 @@ pub struct CustomEngine {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SearchConfig {
-    pub engine_id: String,
-    pub custom_engines: Vec<CustomEngine>,
     pub website_first: bool,
     pub switch_to_open_tab: bool,
 }
@@ -182,11 +181,25 @@ impl Default for Pending {
     }
 }
 
+impl Inner {
+    pub(crate) fn reload_engines(&self) {
+        let mut config = self.omnibox.config.write();
+        let SettingValue::Text(chosen) = self.store.setting(SettingKey::SearchEngine) else {
+            return;
+        };
+        config.custom = self.store.custom_search_engines();
+        config.engines = all_engines(&config.custom, &[], "");
+        config.engine = engine_by_id(&config.engines, &chosen);
+        *self.omnibox.bangs.write() = None;
+    }
+}
+
 pub(crate) struct OmniboxState {
     config: RwLock<Config>,
     bangs: RwLock<Option<Arc<Bangs>>>,
     index: RwLock<Option<IncrementalIndex>>,
     build_lock: Mutex<()>,
+    pub(crate) saving: Mutex<()>,
     pending: Mutex<Pending>,
     scheduled: AtomicBool,
     closed: AtomicBool,
@@ -209,6 +222,7 @@ impl OmniboxState {
             bangs: RwLock::new(None),
             index: RwLock::new(None),
             build_lock: Mutex::new(()),
+            saving: Mutex::new(()),
             pending: Mutex::new(Pending::Rebuild),
             scheduled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -302,8 +316,8 @@ impl OmniboxState {
         if let Some(bangs) = self.bangs.read().as_ref() {
             return Arc::clone(bangs);
         }
-        let custom = self.config.read().custom.clone();
-        let built = Arc::new(Bangs::bundled().with_custom(&custom));
+        let config = self.config.read();
+        let built = Arc::new(Bangs::bundled().with_custom(&config.custom));
         *self.bangs.write() = Some(Arc::clone(&built));
         built
     }
@@ -435,30 +449,11 @@ fn with_index<R>(inner: &Inner, read: impl FnOnce(&IncrementalIndex) -> R) -> Co
 #[uniffi::export]
 impl Omnibox {
     pub fn configure(&self, config: SearchConfig) -> CoreResult<()> {
-        let custom: Vec<CustomSearchEngine> = config
-            .custom_engines
-            .into_iter()
-            .map(|engine| CustomSearchEngine {
-                id: engine.id,
-                name: engine.name,
-                keyword: engine.keyword,
-                url: engine.url,
-                brand_color: None,
-            })
-            .collect();
-        let engines = all_engines(&custom, &[], "");
-        if !engines.iter().any(|engine| engine.id == config.engine_id) {
-            return Err(CoreError::invalid("engine", InvalidReason::NotAllowed));
-        }
-        let engine = engine_by_id(&engines, &config.engine_id);
-        *self.inner.omnibox.config.write() = Config {
-            engines,
-            engine,
-            custom,
-            website_first: config.website_first,
-            switch_to_open_tab: config.switch_to_open_tab,
-        };
-        *self.inner.omnibox.bangs.write() = None;
+        let mut current = self.inner.omnibox.config.write();
+        current.website_first = config.website_first;
+        current.switch_to_open_tab = config.switch_to_open_tab;
+        drop(current);
+        self.inner.reload_engines();
         Ok(())
     }
 
@@ -523,8 +518,9 @@ impl Omnibox {
             .map_err(|_| CoreError::invalid("bangs", InvalidReason::Malformed))?;
         let (etag, bangs) = Bangs::from_document(text)
             .ok_or_else(|| CoreError::invalid("bangs", InvalidReason::Malformed))?;
-        let custom = self.inner.omnibox.config.read().custom.clone();
-        *self.inner.omnibox.bangs.write() = Some(Arc::new(bangs.with_custom(&custom)));
+        let omnibox = &self.inner.omnibox;
+        let config = omnibox.config.read();
+        *omnibox.bangs.write() = Some(Arc::new(bangs.with_custom(&config.custom)));
         Ok(etag)
     }
 

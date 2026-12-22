@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use ardia_browsing_core::adaptive_dark::{self, SiteChoice, SiteToggle, ToggleSiteError};
+use ardia_omnibox::engines::CustomSearchEngine;
 use ardia_omnibox::site_search::CustomSiteSearch;
 
 use crate::hidden_elements::{self, HiddenElement};
@@ -107,6 +108,35 @@ impl Store {
             let raw =
                 serde_json::to_string(&sites).map_err(|_| StoreError::Invalid("site searches"))?;
             Ok((Some(SettingValue::Text(raw)), out))
+        })
+    }
+
+    #[must_use]
+    pub fn custom_search_engines(&self) -> Vec<CustomSearchEngine> {
+        settings::stored_search_engines(text_of(&self.setting(SettingKey::CustomSearchEngines))).0
+    }
+
+    pub fn update_custom_search_engines<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<CustomSearchEngine>) -> T,
+    ) -> StoreResult<T> {
+        self.update_setting(SettingKey::CustomSearchEngines, |settings| {
+            let raw = settings.get(SettingKey::CustomSearchEngines);
+            let (mut engines, mut entries) = settings::stored_search_engines(text_of(&raw));
+            let out = change(&mut engines);
+            for engine in engines {
+                let entry = serde_json::to_value(engine);
+                entries.push(entry.map_err(|_| StoreError::Invalid("search engines"))?);
+            }
+            let raw = serde_json::Value::Array(entries).to_string();
+            Ok((Some(SettingValue::Text(raw)), out))
+        })
+    }
+
+    pub fn unchoose_search_engine(&self, id: &str) -> StoreResult<()> {
+        self.update_setting(SettingKey::SearchEngine, |settings| {
+            let chosen = text_of(&settings.get(SettingKey::SearchEngine)) == id;
+            Ok((chosen.then_some(SettingValue::Unset), ()))
         })
     }
 

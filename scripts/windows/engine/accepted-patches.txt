@@ -124,6 +124,7 @@ chromium-hidden-window-navigate.patch
 chromium-hosted-location-bar-children-on-demand.patch
 chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
+chromium-hosted-omnibox-keyword-provider-only.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
 chromium-html-fastpath-attribute-reuse.patch

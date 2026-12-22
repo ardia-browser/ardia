@@ -23,14 +23,29 @@ pub fn downloads_running(count: usize) -> SharedString {
     }
 }
 
-pub fn close_with_downloads(c: &Chrome, page: Rect, count: usize) -> AnyElement {
+fn downloads_warning(active: usize, cancelled: usize) -> (SharedString, &'static str) {
+    let (count, message) = match (active, cancelled) {
+        (_, 1) => (1, "Closing this window cancels it."),
+        (_, 2..) => (cancelled, "Closing this window cancels them."),
+        (0 | 1, _) => (1, "It keeps downloading after you close this window."),
+        _ => (active, "They keep downloading after you close this window."),
+    };
+    (downloads_running(count), message)
+}
+
+pub fn close_with_downloads(c: &Chrome, page: Rect) -> AnyElement {
+    let downloads = c.state.downloads.items();
+    let (title, message) = downloads_warning(
+        downloads.iter().filter(|d| d.is_active()).count(),
+        state::downloads::downloads_closing_cancels(c.state, &c.window.id),
+    );
     let body = prompt_body(
         c,
         PromptBody {
             icons: vec!["arrow.down.circle"],
             image: None,
-            title: downloads_running(count),
-            message: Some("Closing this window cancels them.".into()),
+            title,
+            message: Some(message.into()),
             detail: Vec::new(),
             buttons: vec![
                 pill(
@@ -65,4 +80,33 @@ pub fn close_with_downloads(c: &Chrome, page: Rect, count: usize) -> AnyElement 
             Some(emit_click(c, vec![Msg::ConfirmClose(false)])),
         ))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::downloads_warning;
+
+    #[test]
+    fn the_download_warning_says_what_closing_really_does() {
+        let words = |active, cancelled| {
+            let (title, message) = downloads_warning(active, cancelled);
+            format!("{title}: {message}")
+        };
+        assert_eq!(
+            words(1, 0),
+            "A download is still in progress: It keeps downloading after you close this window."
+        );
+        assert_eq!(
+            words(3, 0),
+            "3 downloads are still in progress: They keep downloading after you close this window."
+        );
+        assert_eq!(
+            words(1, 1),
+            "A download is still in progress: Closing this window cancels it."
+        );
+        assert_eq!(
+            words(5, 2),
+            "2 downloads are still in progress: Closing this window cancels them."
+        );
+    }
 }

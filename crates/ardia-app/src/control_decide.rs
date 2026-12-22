@@ -1461,7 +1461,7 @@ impl AppCoordinator {
                 };
                 let url = ardia_state::omnibox::url::resolve_input(
                     &input,
-                    &state.default_search_engine().url,
+                    &state.default_search_engine(&listed.profile_id).url,
                 );
                 let ask = OpeningAsk {
                     url,

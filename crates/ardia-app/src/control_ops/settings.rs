@@ -156,16 +156,13 @@ fn schema(_: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> 
     Ok(Value::Array(rows))
 }
 
-fn controlling_extension(settings: &Settings) -> Option<(String, String)> {
-    settings
-        .extension_search_engines
-        .iter()
-        .find(|e| e.is_default)
+fn controlling_extension(s: &BrowserState) -> Option<(String, String)> {
+    s.controlling_search_extension(&s.last_active_profile())
         .map(|e| (e.extension_id.clone(), e.extension_name.clone()))
 }
 
-fn refuse_while_extension_controls_search(settings: &Settings) -> Result<(), ControlError> {
-    match controlling_extension(settings) {
+fn refuse_while_extension_controls_search(s: &BrowserState) -> Result<(), ControlError> {
+    match controlling_extension(s) {
         Some((_, name)) => {
             let who = if name.is_empty() {
                 "An extension".to_owned()
@@ -376,7 +373,7 @@ fn apply(
     let before = now(c);
     let settings = &before.settings;
     if values.contains_key("searchEngine") {
-        refuse_while_extension_controls_search(settings)?;
+        refuse_while_extension_controls_search(&before)?;
     }
     let mut from_rules = Vec::new();
     let mut rule_problems = Vec::new();
@@ -466,9 +463,10 @@ fn reset(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 }
 
 fn engine_rows(s: &BrowserState) -> Vec<Value> {
-    let effective = s.default_search_engine().id;
-    let controlling = controlling_extension(&s.settings);
-    s.search_engines()
+    let profile = s.last_active_profile();
+    let effective = s.default_search_engine(&profile).id;
+    let controlling = controlling_extension(s);
+    s.search_engines(&profile)
         .into_iter()
         .map(|e: SearchEngine| {
             let mut row = json!({
@@ -506,7 +504,7 @@ fn engines(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError>
 fn set_default(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
     let engine = engine_of(&s, p.get("id"))?;
-    refuse_while_extension_controls_search(&s.settings)?;
+    refuse_while_extension_controls_search(&s)?;
     let id = engine["id"].as_str().unwrap_or_default().to_owned();
     c.dispatch_action(Action::UpdateSettings {
         patch: SettingsPatch::new().set("searchEngine", id.clone()),
@@ -515,7 +513,7 @@ fn set_default(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
     .map_err(|e| didnt(e.to_string()))?;
     let after = now(c);
     expect(
-        after.default_search_engine().id == id,
+        after.default_search_engine(&after.last_active_profile()).id == id,
         format!(
             "{} isn't the default.",
             engine["name"].as_str().unwrap_or_default()

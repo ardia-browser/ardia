@@ -33,7 +33,7 @@ use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 
 mod shortcut_names;
 
-use crate::settings::subpages::Preferences;
+use crate::settings::subpages::{Preferences, search_engine};
 use shortcut_names::{PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title};
 pub(crate) use shortcut_names::{conflict_names, profile_shortcut_rows};
 
@@ -2864,13 +2864,13 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         Custom::PageEngine => crate::settings::engines::page_engine_control(view),
         Custom::WebsiteEngines => crate::settings::engines::website_engines_control(view),
         Custom::SearchEngine => {
-            let engines = view.state.search_engines();
-            let current = view.state.default_search_engine().id;
+            let engines = search_engine::offered_engines(view);
+            let current = search_engine::default_engine(view).id;
             let options = engines
                 .iter()
                 .map(|e| (e.id.clone(), e.name.clone()))
                 .collect();
-            let locked = crate::settings::subpages::controlling_extension(view).is_some();
+            let locked = search_engine::choice_locked(view);
             raw_choice_popup(view, row, &current, options, 160., locked, |value| {
                 vec![set("searchEngine", value.to_owned())]
             })
@@ -3744,7 +3744,7 @@ pub(super) fn page_blocks(
                                     .title(destination.title())
                                     .when(destination == Preferences::Search, |row| {
                                         row.child(row_description(
-                                            view.state.default_search_engine().name,
+                                            search_engine::default_engine(view).name,
                                             &p,
                                         ))
                                     })

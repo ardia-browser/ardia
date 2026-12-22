@@ -129,7 +129,13 @@ fn linux_sends_the_default_to_chromiums_page_menu_on_start_and_when_it_changes()
             .set("extensionSearchEngines", extension(true))
             .set("searchEngine", "google"),
     );
-    assert_eq!(h.state().default_search_engine().name, "Example Search");
+    let state = h.state();
+    assert_eq!(
+        state
+            .default_search_engine(&state.last_active_profile())
+            .name,
+        "Example Search"
+    );
     assert_eq!(
         requests(),
         google,

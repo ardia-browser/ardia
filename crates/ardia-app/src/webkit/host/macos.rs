@@ -31,8 +31,10 @@ impl PageHost for AppCoordinator {
             .is_some_and(|t| t.live.can_go_back)
     }
 
-    fn search_engine(&self) -> (String, String) {
-        let engine = self.store().snapshot().default_search_engine();
+    fn search_engine(&self, tab: Option<&TabId>) -> (String, String) {
+        let state = self.store().snapshot();
+        let profile = tab.map_or_else(|| state.last_active_profile(), |tab| state.tab_profile(tab));
+        let engine = state.default_search_engine(&profile);
         (engine.name, engine.id)
     }
 

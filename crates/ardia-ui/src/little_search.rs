@@ -13,7 +13,9 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::{Look, ui_font};
 use crate::omnibox::labels::{clip_row_text, suggestion_labels};
-use crate::omnibox::provider_queries::{discover_providers, query_providers, window_profile};
+use crate::omnibox::provider_queries::{
+    discover_providers, query_providers, window_profile, window_search_engine,
+};
 use crate::omnibox::{
     CommandPanel, Disposition, IndexReady, Outcome, PanelKey, PanelRequest, SUGGESTION_LIMIT,
     Variant,
@@ -308,7 +310,7 @@ impl LittleSearchView {
                 cx.notify();
             }
             InputEvent::Submit(_) => {
-                let engine = self.state.default_search_engine();
+                let engine = window_search_engine(&self.state, &self.window_id);
                 let outcome = self.panel.submit(Disposition::Current, &engine, cx);
                 self.run_outcome(outcome, window, cx);
             }
@@ -327,7 +329,7 @@ impl LittleSearchView {
             return;
         }
         let state = Arc::clone(&self.state);
-        let engine = state.default_search_engine();
+        let engine = window_search_engine(&state, &self.window_id);
         let now = ardia_state::store::now_ms();
         let last = self.panel.result.items.len().saturating_sub(1);
         let outcome = match key {
@@ -375,7 +377,7 @@ impl LittleSearchView {
         if self.dismissed {
             return;
         }
-        let engine = self.state.default_search_engine();
+        let engine = window_search_engine(&self.state, &self.window_id);
         let outcome = self
             .panel
             .choose(Some(index), Disposition::Current, &engine, cx);

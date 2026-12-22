@@ -244,6 +244,9 @@ impl Tx<'_> {
             .collect();
         let settings = Arc::make_mut(&mut self.s.settings);
         settings.default_profile_id = fallback.to_string();
+        settings
+            .extension_search_engines
+            .retain(|e| e.profile != id.as_str());
         settings.never_translate_sites.shift_remove(id.as_str());
         if self.s.last_profile_id.as_ref() == Some(id) {
             self.s.last_profile_id = Some(fallback);
@@ -332,6 +335,7 @@ impl Tx<'_> {
         let mut settings = (*self.s.settings).clone();
         let mut meta = (*self.s.settings_meta).clone();
         let applied = settings.apply(&mut meta, patch, from_sync, inferring);
+        meta.remember_engine(&self.s.settings.search_engine, &settings.search_engine);
         let rejected = applied.rejected.len() + usize::from(unknown_profile);
         if rejected > 0 {
             self.out

@@ -592,8 +592,16 @@ fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mu
         snap.settings.custom_site_searches[0].brand_color.as_deref(),
         Some("#6366F1")
     );
-    assert_eq!(snap.default_search_engine().id, "google");
-    assert!(!snap.search_engines().iter().any(|e| e.keyword == "prshv"));
+    assert_eq!(
+        snap.default_search_engine(&snap.last_active_profile()).id,
+        "google"
+    );
+    assert!(
+        !snap
+            .search_engines(&snap.last_active_profile())
+            .iter()
+            .any(|e| e.keyword == "prshv")
+    );
 
     let id = snap.settings.custom_site_searches[0].id.clone();
     send(cx, handle, &format!("settings:sub:siteSearch:edit:{id}"));

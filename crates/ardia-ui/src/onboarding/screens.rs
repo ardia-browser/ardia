@@ -850,7 +850,7 @@ impl OnboardingWindowView {
         )]
         let engines: Vec<_> = self
             .state
-            .search_engines()
+            .search_engines(&self.state.last_active_profile())
             .into_iter()
             .filter(|e| copy::ENGINES.contains(&e.id.as_str()) || e.id == current)
             .collect();
@@ -1342,7 +1342,7 @@ impl OnboardingWindowView {
                 let current = s("searchEngine");
                 let name = self
                     .state
-                    .search_engines()
+                    .search_engines(&self.state.last_active_profile())
                     .into_iter()
                     .find(|e| e.id == current)
                     .map_or_else(|| "your engine".to_owned(), |e| e.name);

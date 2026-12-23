@@ -3423,6 +3423,31 @@ test("a native display answer never sends a cancel", async () => {
   assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
 });
 
+test("a throwing option getter rejects without sending a request or arming the native fallback", async () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const failure = new Error("blocked audio");
+  const constraints = {
+    video: true,
+    get audio() {
+      throw failure;
+    },
+  };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  await assert.rejects(share, (error) => error === failure);
+  assert.deepEqual(asks(), [], "no display request goes out");
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "no fallback timer stays armed");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "the native picker never opens");
+});
+
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
   const env = loadPageScript({ scriptPath: linuxScriptPath, top: false });
   const eye = vm.runInContext(EYE_PAGE, env.context);

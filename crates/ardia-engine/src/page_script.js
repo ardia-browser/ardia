@@ -190,6 +190,8 @@
       return new Promise((resolve, reject) => {
         const id = ++displaySeq;
         const options = constraints || {};
+        const windowAudio = options.windowAudio === "exclude" || options.windowAudio === "window" ? options.windowAudio : "system";
+        const message = { id, audio: !!options.audio, systemAudio: options.systemAudio !== "exclude", windowAudio, controller: controller !== undefined };
         const request = { id, self, resolve, reject, constraints: options, controller };
         displayRequests.set(id, request);
         request.timer = apply(scheduleLater, window, [
@@ -201,8 +203,7 @@
           }),
           HOST_SILENT_MS,
         ]);
-        const windowAudio = options.windowAudio === "exclude" || options.windowAudio === "window" ? options.windowAudio : "system";
-        send("displayMedia", { id, audio: !!options.audio, systemAudio: options.systemAudio !== "exclude", windowAudio, controller: controller !== undefined });
+        send("displayMedia", message);
       });
     });
     proto.getDisplayMedia = displayMediaShim;

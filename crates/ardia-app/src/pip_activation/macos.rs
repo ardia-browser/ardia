@@ -10,8 +10,12 @@ use objc2::{class, msg_send};
 use objc2_foundation::{NSArray, NSString};
 
 use crate::coordinator::AppCoordinator;
+use crate::link_activation::HOLD_LIMIT_SECONDS;
 use crate::little_handoff::recent::RecentApps;
 use crate::pip_activation::*;
+use crate::platform::link_activation::{
+    link_just_came, little_ardia_may_open, opened_little_ardia,
+};
 
 const COMMAND_FLAG: usize = 1 << 20;
 
@@ -41,6 +45,7 @@ struct Watch {
     apps_left_for: RecentApps<Retained<AnyObject>>,
     command_watch: u64,
     webkit_return: Option<(u64, f64)>,
+    little_ardia_may_open: bool,
     pending_focus: Option<u64>,
     last_key_browser: Option<objc2::rc::Weak<AnyObject>>,
 }
@@ -50,6 +55,19 @@ impl Watch {
         self.webkit_return.is_some_and(|(generation, when)| {
             generation == self.command_watch && now - when < JUST_NOW_SECONDS
         })
+    }
+
+    fn activating(&mut self, little_ardia_may_open: bool) -> Option<Leaving> {
+        self.little_ardia_may_open = little_ardia_may_open;
+        (!little_ardia_may_open).then_some(self.leaving)
+    }
+
+    fn activated(&mut self, now: f64, chromium_claimed: bool) -> Option<(u64, bool)> {
+        let claimed = chromium_claimed || self.webkit_return_pending(now);
+        self.webkit_return = None;
+        let little_ardia_may_open = std::mem::take(&mut self.little_ardia_may_open);
+        self.pending_focus = (!claimed).then_some(self.command_watch);
+        Some((self.pending_focus?, little_ardia_may_open))
     }
 }
 
@@ -269,10 +287,19 @@ fn will_become_active() {
     let Some(coordinator) = with(|w| w.coordinator.as_ref().and_then(ArcWeak::upgrade)) else {
         return;
     };
-    let (scene, _) = scene(app, with(|w| w.background), command_down, is_pip);
-    let leaving = with(|w| w.leaving);
+    let (scene, pip_key) = scene(app, with(|w| w.background), command_down, is_pip);
+    let little_ardia = scene.pip_on_this_space && little_ardia_may_open();
+    let Some(leaving) = with(|w| w.activating(little_ardia)) else {
+        if let Some(window) = opened_little_ardia() {
+            bring_forward(&window);
+        }
+        return;
+    };
     if !leaving.returns_to_browser(now, &scene, || other_window_here(app, is_pip)) {
         return;
+    }
+    if coordinator.webkit_focus_held_full_screen(pip_key, true) {
+        return claim_webkit_return(true);
     }
     let ordered: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![app, orderedWindows] };
     if let Some(browser) = ordered.and_then(|ordered| browser_past_pip(&ordered, &coordinator)) {
@@ -297,36 +324,45 @@ fn bring_forward(window: &AnyObject) {
 
 fn became_active() {
     let chromium_claimed = unsafe { ardia_pip_consume_activation() };
-    let generation = with(|watch| {
-        let webkit_claimed = watch.webkit_return_pending(uptime());
-        watch.webkit_return = None;
-        watch.pending_focus = (!chromium_claimed && !webkit_claimed).then_some(watch.command_watch);
-        watch.pending_focus
-    });
-    let Some(generation) = generation else {
+    let Some((generation, little_ardia_may_open)) =
+        with(|watch| watch.activated(uptime(), chromium_claimed))
+    else {
         return;
     };
-    main_async(move || {
-        let coordinator = with(|watch| {
-            if watch.pending_focus != Some(generation) {
-                return None;
-            }
-            watch.pending_focus = None;
-            watch.coordinator.as_ref().and_then(ArcWeak::upgrade)
-        });
-        let Some(coordinator) = coordinator else {
-            return;
-        };
-        let Some(app) = (unsafe { app().as_ref() }) else {
-            return;
-        };
-        let (scene, pip_key) = scene(app, with(|w| w.background), command_down, is_pip);
-        if let Some(ordered) = browser_candidates(app, scene, gives_focus_back, || {
-            coordinator.webkit_focus_held_full_screen(pip_key)
-        }) {
-            focus_browser_past_pip(&ordered, &coordinator);
+    main_async(move || settle_focus(generation, little_ardia_may_open));
+}
+
+fn settle_focus(generation: u64, little_ardia_may_open: bool) {
+    let coordinator = with(|watch| {
+        if watch.pending_focus != Some(generation) {
+            return None;
         }
+        watch.pending_focus = None;
+        watch.coordinator.as_ref().and_then(ArcWeak::upgrade)
     });
+    let Some(coordinator) = coordinator else {
+        return;
+    };
+    let Some(app) = (unsafe { app().as_ref() }) else {
+        return;
+    };
+    let (scene, pip_key) = scene(app, with(|w| w.background), command_down, is_pip);
+    let Some(ordered) = browser_candidates(app, scene, gives_focus_back, || {
+        !little_ardia_may_open && coordinator.webkit_focus_held_full_screen(pip_key, false)
+    }) else {
+        return;
+    };
+    let little_ardia = opened_little_ardia();
+    match past_pip(little_ardia.is_some(), little_ardia_may_open) {
+        PastPip::LittleArdia => little_ardia.iter().for_each(|window| bring_forward(window)),
+        PastPip::Wait => {
+            with(|watch| watch.pending_focus = Some(generation));
+            main_after(HOLD_LIMIT_SECONDS, move || {
+                settle_focus(generation, link_just_came());
+            });
+        }
+        PastPip::Browser => focus_browser_past_pip(&ordered, &coordinator),
+    }
 }
 
 fn browser_candidates(
@@ -447,7 +483,11 @@ impl AppCoordinator {
         }
     }
 
-    fn webkit_focus_held_full_screen(&self, pip_key_window: Option<usize>) -> bool {
+    fn webkit_focus_held_full_screen(
+        &self,
+        pip_key_window: Option<usize>,
+        activating: bool,
+    ) -> bool {
         let state = self.store().snapshot();
         let Some(window_id) = crate::menu_bridge::focused_window(&state) else {
             return false;
@@ -461,7 +501,9 @@ impl AppCoordinator {
             .map(|native| native.handle());
         crate::reconcile::shown_tabs(&state, window)
             .iter()
-            .any(|tab| crate::webkit::page::focus_fullscreen_window(tab, owner, pip_key_window))
+            .any(|tab| {
+                crate::webkit::page::focus_fullscreen_window(tab, owner, pip_key_window, activating)
+            })
     }
 }
 
@@ -587,6 +629,31 @@ mod tests {
         assert!(!watch.webkit_return_pending(11.5));
         watch.command_watch = 4;
         assert!(!watch.webkit_return_pending(10.5));
+    }
+
+    #[test]
+    fn the_browser_stays_back_for_little_ardia_until_a_wait_ends_with_nothing_open() {
+        let mut watch = Watch {
+            command_watch: 3,
+            ..Watch::default()
+        };
+        assert_eq!(watch.activating(true), None);
+        let Some((3, may_open)) = watch.activated(10.0, false) else {
+            panic!("the later step still has to check who has the keyboard");
+        };
+        assert_eq!(past_pip(false, may_open), PastPip::Wait);
+        assert_eq!(past_pip(true, may_open), PastPip::LittleArdia);
+        let no_link_came = false;
+        assert_eq!(past_pip(false, no_link_came), PastPip::Browser);
+    }
+
+    #[test]
+    fn the_answer_about_little_ardia_is_used_for_one_activation() {
+        let mut watch = Watch::default();
+        assert_eq!(watch.activating(true), None);
+        assert_eq!(watch.activated(10.0, true), None);
+        assert_eq!(watch.activating(false), Some(Leaving::default()));
+        assert_eq!(watch.activated(12.0, false), Some((0, false)));
     }
 
     #[test]

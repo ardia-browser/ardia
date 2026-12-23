@@ -172,6 +172,15 @@ pub fn little_links_possible(
             .any(|rule| rule.enabled && rule.target.open == OpenAs::LittleArdia)
 }
 
+pub fn little_ardia_may_open(
+    expected: bool,
+    activated_without_windows: impl FnOnce() -> bool,
+    little_links_possible: impl FnOnce() -> bool,
+    ordered_by_the_system: impl FnOnce() -> bool,
+) -> bool {
+    expected || activated_without_windows() && little_links_possible() && !ordered_by_the_system()
+}
+
 pub fn listed_for_activation(
     expected: bool,
     little_links_possible: impl FnOnce() -> bool,
@@ -690,6 +699,24 @@ mod tests {
             assert_eq!(asked.get(), asks, "expected={expected} possible={possible}");
             assert_eq!(on_screen.is_some(), lists == 1);
         }
+    }
+
+    #[test]
+    fn an_activation_that_says_a_link_may_come_makes_room_for_little_ardia() {
+        let may_open = |without_windows, possible, ordered_by_the_system| {
+            little_ardia_may_open(
+                false,
+                || without_windows,
+                || possible,
+                || ordered_by_the_system,
+            )
+        };
+        assert!(may_open(true, true, false));
+        assert!(!may_open(false, true, false), "a Dock click or Cmd+Tab");
+        assert!(!may_open(true, false, false), "links open as tabs");
+        assert!(!may_open(true, true, true), "Stage Manager or the Dock");
+        let unasked = || panic!("an expected Little Ardia needs no other sign");
+        assert!(little_ardia_may_open(true, unasked, unasked, unasked));
     }
 
     #[test]

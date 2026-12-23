@@ -77,6 +77,21 @@ impl Leaving {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PastPip {
+    LittleArdia,
+    Wait,
+    Browser,
+}
+
+pub fn past_pip(little_ardia_open: bool, little_ardia_may_open: bool) -> PastPip {
+    match (little_ardia_open, little_ardia_may_open) {
+        (true, _) => PastPip::LittleArdia,
+        (false, true) => PastPip::Wait,
+        (false, false) => PastPip::Browser,
+    }
+}
+
 pub fn note_hand_back(again: bool, consent: Option<&ardia_telemetry::Consent>) {
     log::info!("an activation over the Picture in Picture handed focus back (again: {again})");
     ardia_telemetry::counts::add_for(consent, "pip_activation_hand_backs", 1);

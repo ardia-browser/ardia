@@ -45,16 +45,15 @@ pub fn scrim_band(
     frame: &PeekFrame,
     g: &StageGeometry,
     area_height: f32,
-    radius: f32,
+    corners: gpui::Corners<f32>,
 ) -> gpui::Stateful<gpui::Div> {
+    use crate::window::layout::RoundEach;
     use gpui::Styled;
-    let scrim = scrim
-        .h(px(gpui_scrim_height(frame, g, area_height)))
-        .rounded_t(px(radius));
+    let scrim = scrim.h(px(gpui_scrim_height(frame, g, area_height)));
     if frame.mesh.is_some() {
-        scrim
+        scrim.round_top(corners)
     } else {
-        scrim.rounded_b(px(radius))
+        scrim.round_each(corners)
     }
 }
 

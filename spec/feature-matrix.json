@@ -1118,7 +1118,7 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
-    "roundedSidebar": {
+    "roundedCorners": {
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",

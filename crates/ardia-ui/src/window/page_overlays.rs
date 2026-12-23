@@ -29,7 +29,7 @@ use crate::scale::px;
 use crate::window::agent_mark::agent_mark;
 use crate::window::chrome::Chrome;
 use crate::window::control_pill_hide::{HideReveal, hide_button};
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, Rect, RoundEach};
 use crate::window::motion::{Curve, Motion};
 use crate::window::place_at::PlaceAt;
 
@@ -1217,15 +1217,6 @@ fn status_bubble(
         .into_any_element()
 }
 
-fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.frame.radius);
-    if c.layout.toolbar > 0.0 {
-        div.rounded_bl(corner).rounded_br(corner)
-    } else {
-        div.rounded(corner)
-    }
-}
-
 fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyElement {
     let p = c.p;
     let (selector, title, body, retry) = match gone {
@@ -1259,46 +1250,44 @@ fn crashed_page(c: &Chrome, page: Rect, tab: &TabId, gone: PageGone) -> AnyEleme
     } else {
         retry.kind(ButtonKind::Primary).into_any_element()
     };
-    pane_corners(
-        div()
-            .place_at(page)
-            .bg(p.canvas())
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .p(px(space::XXXL)),
-        c,
-    )
-    .debug_selector(move || selector.into())
-    .child(
-        div()
-            .w(px(44.0))
-            .h(px(40.0))
-            .mb(px(space::XL))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon(Icon::Warning, 30.0, p.text_secondary)),
-    )
-    .child(
-        crate::primitives::tokens::typography::TextRole::Heading
-            .apply(div())
-            .mb(px(space::S))
-            .text_color(p.text)
-            .child(title),
-    )
-    .child(
-        div()
-            .max_w(px(SAD_TAB_TEXT_WIDTH))
-            .mb(px(space::XL))
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .text_center()
-            .text_color(p.text_secondary)
-            .child(body),
-    )
-    .child(actions)
-    .into_any_element()
+    div()
+        .place_at(page)
+        .round_each(c.layout.corners_in_window(page))
+        .bg(p.canvas())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p(px(space::XXXL))
+        .debug_selector(move || selector.into())
+        .child(
+            div()
+                .w(px(44.0))
+                .h(px(40.0))
+                .mb(px(space::XL))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::Warning, 30.0, p.text_secondary)),
+        )
+        .child(
+            crate::primitives::tokens::typography::TextRole::Heading
+                .apply(div())
+                .mb(px(space::S))
+                .text_color(p.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_w(px(SAD_TAB_TEXT_WIDTH))
+                .mb(px(space::XL))
+                .text_size(px(crate::primitives::tokens::type_size::body()))
+                .text_center()
+                .text_color(p.text_secondary)
+                .child(body),
+        )
+        .child(actions)
+        .into_any_element()
 }
 
 pub fn handoff_rect(
@@ -1560,14 +1549,14 @@ fn agent_edge(c: &Chrome, page: Rect) -> AnyElement {
     div()
         .debug_selector(|| "agent-edge".into())
         .place_at(page)
-        .child(pane_corners(
+        .child(
             div()
                 .absolute()
                 .inset_0()
+                .round_each(c.layout.corners_in_window(page))
                 .border(px(AGENT_EDGE))
                 .border_color(c.p.accent.opacity(ardia_theme::tokens::agent::RING_ALPHA)),
-            c,
-        ))
+        )
         .child(edge_hole().top_0().left_0().w_full().h(px(AGENT_EDGE)))
         .child(edge_hole().bottom_0().left_0().w_full().h(px(AGENT_EDGE)))
         .child(edge_hole().top_0().left_0().h_full().w(px(AGENT_EDGE)))

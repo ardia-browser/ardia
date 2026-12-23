@@ -305,7 +305,7 @@ fn peek_page_shape(
     h.act(Action::UpdateSettings {
         patch: SettingsPatch::new()
             .set("pageFrame", frame)
-            .set("roundedSidebar", rounded),
+            .set("roundedCorners", rounded),
         from_sync: false,
     });
     let src = h.active();

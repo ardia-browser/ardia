@@ -1064,7 +1064,7 @@ pub const ROWS: &[Row] = &[
     command_bar::NEW_TAB_LAYOUT,
     command_bar::SHOW_PINNED,
     page_frame::AROUND_THE_PAGE,
-    page_frame::ROUNDED_SIDEBAR,
+    page_frame::ROUNDED_CORNERS,
     page_frame::IN_FULL_SCREEN,
     row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
         .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")

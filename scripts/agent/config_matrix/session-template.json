@@ -118,7 +118,7 @@
   "addressBarButtons": "hover",
   "pageFrame": 9,
   "borderlessMode": false,
-  "roundedSidebar": false,
+  "roundedCorners": false,
   "tabCornerRadius": null,
   "minimalismMode": false,
   "pageFrameZeroInFullScreen": false,

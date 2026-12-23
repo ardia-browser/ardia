@@ -824,7 +824,7 @@ fn a_rounded_frameless_sidebar_paints_square_corners_at_the_window_edge(cx: &mut
         host.dispatch(Action::UpdateSettings {
             patch: SettingsPatch::new()
                 .set("pageFrame", 0)
-                .set("roundedSidebar", true),
+                .set("roundedCorners", true),
             from_sync: false,
         });
     });

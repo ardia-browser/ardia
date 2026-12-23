@@ -1417,7 +1417,7 @@
   "synced": true
  },
  {
-  "key": "roundedSidebar",
+  "key": "roundedCorners",
   "schema": {
    "type": "boolean"
   },

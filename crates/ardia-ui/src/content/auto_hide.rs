@@ -10,7 +10,7 @@ use crate::content::toolbar::ink_for;
 use crate::host::UiHost;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, Rect, RoundEach};
 
 pub const STRIP_HEIGHT: f32 = 20.0;
 
@@ -268,7 +268,7 @@ pub fn collapsed_bar(
                 .top_0()
                 .w_full()
                 .h(px(height + if peek { 0.0 } else { trail }))
-                .rounded_t(px(c.layout.frame.radius))
+                .round_top(c.layout.card_corners())
                 .when_some(ink.fill, |this, fill| this.bg(fill))
                 .child(
                     div()
@@ -372,7 +372,7 @@ pub fn collapsed_bar(
                     .when_else(
                         peek,
                         |this| {
-                            this.rounded_t(px(c.layout.frame.radius))
+                            this.round_top(c.layout.card_corners())
                                 .bg(ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)))
                                 .occlude()
                                 .on_hover(move |hovered, window, _| {

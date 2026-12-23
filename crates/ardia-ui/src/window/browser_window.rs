@@ -30,7 +30,7 @@ use crate::content::held_viewport::{
 use crate::content::peek_overlay::peek_overlay;
 use crate::content::split_view::{resized, split_view};
 use crate::content::toolbar::{is_new_tab_page, shows_extension_new_tab_page};
-use crate::content::web_slot::{PageSlots, SlotCorners, placeholder, web_slot};
+use crate::content::web_slot::{PageSlots, placeholder, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::host_data::{HostLink, HostTopics};
 use crate::keybindings::{self, Dismiss, RunCommand, RunReservedCommand};
@@ -4769,13 +4769,6 @@ impl BrowserWindowView {
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.page_background();
-        let radius = layout.frame.radius;
-        let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
-        let corners = SlotCorners {
-            top,
-            bottom: radius,
-        }
-        .native();
         let raster = Raster::new(window.scale_factor());
         let live_page = layout.page();
         let held_origin = held_page.unwrap_or(live_page);
@@ -4835,13 +4828,7 @@ impl BrowserWindowView {
             };
             let shape = if is_peek {
                 self.peek_motion.frame().map_or_else(
-                    || {
-                        SlotCorners {
-                            top: radius,
-                            bottom: radius,
-                        }
-                        .native()
-                    },
+                    || gpui::Corners::all(px(layout.frame.radius)),
                     |frame| {
                         crate::content::peek_overlay::peek_native_corners(
                             &frame,
@@ -4850,7 +4837,7 @@ impl BrowserWindowView {
                     },
                 )
             } else {
-                corners
+                layout.corners_under_toolbar(pane.visible).map(|r| px(*r))
             };
             let retiring_slot = retiring_slot(&tab.id);
             let retiring = self
@@ -5090,19 +5077,11 @@ impl BrowserWindowView {
         let page = chrome.layout.page();
         let held_origin = held_page.unwrap_or(page);
         let raster = Raster::new(window.scale_factor());
-        let radius = chrome.layout.frame.radius;
-        let corners = SlotCorners {
-            top: if chrome.layout.toolbar > 0.0 {
-                0.0
-            } else {
-                radius
-            },
-            bottom: radius,
-        };
         let stock = |tab: &Arc<Tab>, rect: Rect, viewport: Rect| -> AnyElement {
             if let Some(drawn) = self.drawn_tab_body(chrome, tab, rect, false) {
                 return drawn;
             }
+            let corners = chrome.layout.corners_under_toolbar(rect);
             let (page_view, devtools) = natives.get(&tab.id).cloned().unwrap_or((None, None));
             let dt_layout = devtools.as_ref().and_then(|_| {
                 self.host
@@ -5179,7 +5158,6 @@ impl BrowserWindowView {
                     chrome,
                     split,
                     page,
-                    radius,
                     panes,
                     held.dividers,
                     self.pane_hover.as_ref(),
@@ -6486,10 +6464,7 @@ impl BrowserWindowView {
                 |this, prompts| this.child(prompts),
             )
             .when_some(peek_tab.as_ref(), |this, tab| {
-                let peek_corners = SlotCorners {
-                    top: layout.frame.radius,
-                    bottom: layout.frame.radius,
-                };
+                let peek_corners = gpui::Corners::all(layout.frame.radius);
                 let live = match natives.get(&tab.id).and_then(|(page, _)| page.clone()) {
                     Some(view) => div().size_full().child(view).into_any_element(),
                     None => placeholder(&chrome, tab, peek_corners),

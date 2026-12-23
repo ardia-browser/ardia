@@ -113,7 +113,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "addressBarButtons",
     "addressBarAction",
     "borderlessMode",
-    "roundedSidebar",
+    "roundedCorners",
     "tabCornerRadius",
     "minimalismMode",
     "minimalismPinnedIcons",

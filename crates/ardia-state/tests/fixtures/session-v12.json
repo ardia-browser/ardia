@@ -832,7 +832,7 @@
   "bookmarksImportDismissed": false,
   "copyUrlHintsShown": 0,
   "borderlessMode": false,
-  "roundedSidebar": false,
+  "roundedCorners": false,
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,
   "cliControl": true,

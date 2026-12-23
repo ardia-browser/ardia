@@ -60,7 +60,7 @@ fn cards_round_only_in_a_window_whose_settings_leave_it_no_frame() {
         let mut state = with_windows(false);
         let settings = Arc::make_mut(&mut state.settings);
         settings.page_frame = 9.0;
-        settings.rounded_sidebar = true;
+        settings.rounded_corners = true;
         edit(settings);
         let minimalism = state.minimalism_in(window);
         state.settings.rounds_frameless_cards(minimalism)
@@ -77,7 +77,7 @@ fn cards_round_only_in_a_window_whose_settings_leave_it_no_frame() {
         assert!(!rounds(
             |s| {
                 s.page_frame = 0.0;
-                s.rounded_sidebar = false;
+                s.rounded_corners = false;
             },
             window
         ));

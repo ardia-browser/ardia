@@ -269,7 +269,9 @@ fn floated(
 }
 
 #[gpui::test]
-fn a_rounded_sidebar_curves_away_from_the_window_edge_it_stays_flush_with(cx: &mut TestAppContext) {
+fn a_rounded_hidden_sidebar_curves_away_from_the_window_edge_it_stays_flush_with(
+    cx: &mut TestAppContext,
+) {
     let settings = ardia_state::settings::SettingsPatch::new;
     for side in ["left", "right"] {
         for frameless in [
@@ -281,7 +283,7 @@ fn a_rounded_sidebar_curves_away_from_the_window_edge_it_stays_flush_with(cx: &m
             assert_eq!(square.corners, [0.0; 4], "{side}: square until asked");
             assert_eq!(square.material, square.panel, "{side}");
 
-            let round = floated(cx, frameless.set("roundedSidebar", true), side);
+            let round = floated(cx, frameless.set("roundedCorners", true), side);
             assert_eq!(round.panel, square.panel, "{side}: the rows stay put");
             assert_eq!(round.page_radius, 0.0, "{side}: the page stays square");
             assert!(round.card_radius > 0.0, "{side}");
@@ -304,7 +306,7 @@ fn a_rounded_sidebar_curves_away_from_the_window_edge_it_stays_flush_with(cx: &m
 
         let framed = settings().set("pageFrame", 9);
         let before = floated(cx, framed.clone(), side);
-        let after = floated(cx, framed.set("roundedSidebar", true), side);
+        let after = floated(cx, framed.set("roundedCorners", true), side);
         assert_eq!(after.material, before.material, "{side}: framed windows");
         assert_eq!(after.corners, before.corners, "{side}: framed windows");
     }

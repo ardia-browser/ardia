@@ -345,7 +345,7 @@ pub fn peek_overlay(
                 .left_0()
                 .top_0()
                 .w_full()
-                .map(|this| peek_warp::scrim_band(this, &f, &g, area.h, radius))
+                .map(|this| peek_warp::scrim_band(this, &f, &g, area.h, c.layout.card_corners()))
                 .bg(hsla(ardia_theme::tokens::SHADE).opacity(scrim))
                 .opacity(f.scrim_alpha.clamp(0.0, 1.0))
                 .when(scrim_shown, |this| match over_pages {

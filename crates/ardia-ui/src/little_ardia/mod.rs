@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::content::toolbar::is_new_tab_page;
-use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
+use crate::content::web_slot::{PageSlots, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
@@ -1275,6 +1275,12 @@ impl LittleArdiaWindowView {
             .unwrap_or(0.0);
         let card_top_radius = radius.max(LITTLE_ARDIA_TOP_RADIUS).max(corner - headroom);
         let card_bottom_radius = radius.max(corner);
+        let card_corners = gpui::Corners {
+            top_left: card_top_radius,
+            top_right: card_top_radius,
+            bottom_right: card_bottom_radius,
+            bottom_left: card_bottom_radius,
+        };
         let base: ChromeLayout = chrome_layout(LayoutInput {
             width,
             height,
@@ -1338,11 +1344,7 @@ impl LittleArdiaWindowView {
                     window,
                     cx,
                 );
-                let shape = SlotCorners {
-                    top: card_top_radius,
-                    bottom: card_bottom_radius,
-                }
-                .native();
+                let shape = card_corners.map(|radius| px(*radius));
                 let scale = crate::scale::current();
                 let dt_size = [card.w * scale, card.h * scale];
                 let dt_layout = devtools
@@ -1465,10 +1467,7 @@ impl LittleArdiaWindowView {
                 page,
                 devtools,
                 dt_layout,
-                SlotCorners {
-                    top: card_top_radius,
-                    bottom: card_bottom_radius,
-                },
+                card_corners,
                 page_slots.as_ref(),
             ),
             None => div().into_any_element(),

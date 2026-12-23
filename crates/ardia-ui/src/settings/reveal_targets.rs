@@ -102,7 +102,7 @@ mod tests {
             Some("appearance.pageFrame")
         );
         assert_eq!(
-            target("appearance.roundedSidebar", &settings, &system).map(|row| row.id),
+            target("appearance.roundedCorners", &settings, &system).map(|row| row.id),
             Some("appearance.pageFrame")
         );
         assert_eq!(

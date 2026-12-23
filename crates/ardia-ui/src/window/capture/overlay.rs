@@ -12,7 +12,7 @@ use crate::primitives::tokens::type_size;
 use crate::scale::px;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
-use crate::window::layout::Rect;
+use crate::window::layout::{Rect, RoundEach};
 use crate::window::page_overlays::{
     HAIRLINE, HudShape, NOTICE_HEIGHT, STATUS_HEIGHT, hud_plate, window_colors,
 };
@@ -56,16 +56,6 @@ fn page_px(points: f32) -> gpui::Pixels {
     gpui::px(points)
 }
 
-fn pane_corners<E: Styled>(element: E, c: &Chrome) -> E {
-    let corner = px(c.layout.frame.radius);
-    let element = element.rounded_bl(corner).rounded_br(corner);
-    if c.layout.toolbar > 0.0 {
-        element
-    } else {
-        element.rounded_tl(corner).rounded_tr(corner)
-    }
-}
-
 impl BrowserWindowView {
     pub(crate) fn capture_layer(
         &self,
@@ -75,6 +65,7 @@ impl BrowserWindowView {
     ) -> AnyElement {
         let pane = scene.pane;
         let size = pane_points(pane);
+        let corners = c.layout.corners_in_window(pane);
         div()
             .id("capture-overlay")
             .debug_selector(|| "capture-overlay".into())
@@ -106,25 +97,25 @@ impl BrowserWindowView {
             .on_key_down(
                 cx.listener(|view, event: &KeyDownEvent, _, cx| view.capture_key(event, cx)),
             )
-            .child(pane_corners(
+            .child(
                 img(ImageSource::Render(Arc::clone(&scene.picture)))
                     .absolute()
                     .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Fill)
-                    .grayscale(true),
-                c,
-            ))
-            .child(pane_corners(
+                    .grayscale(true)
+                    .round_each(corners),
+            )
+            .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(crate::primitives::theme_bridge::hsla(
-                        ardia_theme::tokens::media::BACKDROP,
+                    .bg(
+                        crate::primitives::theme_bridge::hsla(ardia_theme::tokens::media::BACKDROP)
+                            .opacity(crate::primitives::tokens::opacity::MARKER),
                     )
-                    .opacity(crate::primitives::tokens::opacity::MARKER)),
-                c,
-            ))
+                    .round_each(corners),
+            )
             .children(scene.lens.map(|shown| lens(c, &scene.picture, shown, size)))
             .child(hint(c, scene.blocks_hint))
             .child(input_tracker(pane, cx))

@@ -43,7 +43,7 @@ use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_fa
 use crate::primitives::presence::Presences;
 use crate::primitives::tokens::space;
 use crate::window::chrome::{Chrome, TabDrag};
-use crate::window::layout::{ChromeLayout, Rect};
+use crate::window::layout::{ChromeLayout, Rect, RoundEach};
 
 pub const MANY_LINKS: usize = 15;
 pub const FOLDER_MANY: &str = "This folder has a lot of bookmarks.";
@@ -988,7 +988,7 @@ pub struct BarView {
     tree: Option<Arc<BookmarkTree>>,
     width: f32,
     ink: ToolbarInk,
-    top_radius: f32,
+    corners: gpui::Corners<f32>,
     import_dismissed: bool,
     window_handle: AnyWindowHandle,
 }
@@ -1325,7 +1325,7 @@ impl RenderOnce for BarView {
             .relative()
             .w_full()
             .h(px(fit::HEIGHT))
-            .rounded_t(px(self.top_radius))
+            .round_top(self.corners)
             .when_some(ink.fill, |this, fill| this.bg(fill))
             .flex()
             .items_center()

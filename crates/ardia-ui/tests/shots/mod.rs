@@ -570,12 +570,20 @@ pub fn main() {
             frameless_cards::film_the_hidden_sidebar_sliding_out_of_a_frameless_window,
         ),
         (
+            "frameless-page",
+            frameless_cards::film_the_page_beside_the_docked_sidebar,
+        ),
+        (
+            "frameless-split",
+            frameless_cards::shoot_the_split_beside_the_docked_sidebar,
+        ),
+        (
             "frameless-peek",
             frameless_cards::shoot_peek_in_a_frameless_window,
         ),
         (
-            "settings-rounded-sidebar",
-            frameless_cards::shoot_the_rounded_sidebar_row_in_settings,
+            "settings-rounded-corners",
+            frameless_cards::shoot_the_rounded_corners_row_in_settings,
         ),
         ("overlay-top", overlay_stage::shoot_the_top_corner_overlays),
         ("overlay-centre", overlay_stage::shoot_the_centred_overlays),

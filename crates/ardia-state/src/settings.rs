@@ -484,7 +484,7 @@ settings! {
     container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
-    rounded_sidebar: "roundedSidebar" => bool = false, any, true;
+    rounded_corners: "roundedCorners" => bool = false, any, true;
     tab_corner_radius: "tabCornerRadius" => Option<f64> = None, tab_corners, true;
     minimalism_mode: "minimalismMode" => bool = false, any, true;
     minimalism_pinned_icons: "minimalismPinnedIcons" => MinimalismPinnedIcons = MinimalismPinnedIcons::Letters, any, true;
@@ -691,7 +691,7 @@ impl Settings {
     }
 
     pub fn rounds_frameless_cards(&self, minimalism: bool) -> bool {
-        self.rounded_sidebar && (minimalism || self.frameless())
+        self.rounded_corners && (minimalism || self.frameless())
     }
 
     pub fn frame_rules(&self, full_screen: bool, tabs_hidden: bool) -> FrameRules {

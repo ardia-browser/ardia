@@ -172,7 +172,7 @@ impl BrowserWindowView {
         );
     }
 
-    fn selected_tabs(&self) -> Vec<TabId> {
+    pub(super) fn selected_tabs(&self) -> Vec<TabId> {
         self.state
             .window(self.window_id.as_str())
             .map(|w| w.chrome.selection.clone())

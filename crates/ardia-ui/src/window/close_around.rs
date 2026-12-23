@@ -49,5 +49,15 @@ impl BrowserWindowView {
             window,
             cx,
         );
+        if !self.selected_tabs().is_empty() {
+            self.dispatch(
+                Action::SelectTabs {
+                    window: self.window_id.clone(),
+                    tabs: Vec::new(),
+                },
+                window,
+                cx,
+            );
+        }
     }
 }

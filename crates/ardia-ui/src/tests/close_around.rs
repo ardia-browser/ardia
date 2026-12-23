@@ -88,6 +88,11 @@ fn a_selection_is_kept_whole(cx: &mut TestAppContext) {
             .select_tabs(cx, vec![row.tabs[3].clone(), row.tabs[1].clone()]);
         row.browser.run(cx, command);
         assert_eq!(row.left(), left, "{command}");
+        let state = row.browser.state();
+        assert!(
+            window_of(&row.browser, &state).chrome.selection.is_empty(),
+            "{command} ends the selection, so the next Close Tab closes one tab"
+        );
     }
 }
 

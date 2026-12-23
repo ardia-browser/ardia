@@ -137,6 +137,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "openLinksInApps",
     "littleArdiaOpensNewTabLinks",
     "littleArdiaShortcutFromAnyApp",
+    "littleArdiaStaysOnTop",
     "littleArdiaSize",
     "omniboxProviders",
     "launchActions",

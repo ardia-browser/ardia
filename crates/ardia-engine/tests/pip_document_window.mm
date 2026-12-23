@@ -533,6 +533,95 @@ static void CheckVideoCaptions() {
   [window close];
 }
 
+@interface ACPiPSpaceStandIn : NSWindow
+@property(nonatomic) BOOL elsewhere;
+@property(nonatomic) BOOL forcedVisible;
+@property(nonatomic) BOOL panelDuringBehaviorChange;
+@property(nonatomic) BOOL sawBehaviorCleared;
+@property(nonatomic) BOOL panelWhenShown;
+@property(nonatomic) int behaviorChanges;
+@property(nonatomic) int hides;
+@property(nonatomic) int shows;
+@end
+
+@implementation ACPiPSpaceStandIn
+- (BOOL)isVisible {
+  return self.forcedVisible || super.isVisible;
+}
+- (BOOL)isOnActiveSpace {
+  return !self.elsewhere;
+}
+- (void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior {
+  self.behaviorChanges++;
+  self.panelDuringBehaviorChange = [self _isNonactivatingPanel];
+  if (!(behavior & NSWindowCollectionBehaviorCanJoinAllSpaces)) self.sawBehaviorCleared = YES;
+  [super setCollectionBehavior:behavior];
+}
+- (void)orderOut:(id)sender {
+  self.hides++;
+}
+- (void)orderFrontRegardless {
+  self.shows++;
+  self.panelWhenShown = [self _isNonactivatingPanel];
+}
+@end
+
+static void CheckPiPJoinsFullScreenSpaces() {
+  ACPiPSpaceStandIn *fresh = [[ACPiPSpaceStandIn alloc] initWithContentRect:NSMakeRect(40, 40, 320, 180)
+                                                                  styleMask:NSWindowStyleMaskBorderless
+                                                                    backing:NSBackingStoreBuffered
+                                                                      defer:NO];
+  fresh.releasedWhenClosed = NO;
+  fresh.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorManaged;
+  fresh.behaviorChanges = 0;
+  fresh.panelDuringBehaviorChange = NO;
+  ardia_pip::JoinFullScreenSpaces(fresh);
+  Expect(fresh.behaviorChanges == 1 && fresh.panelDuringBehaviorChange,
+         "JoinFullScreenSpaces marks the window as a nonactivating panel before AppKit reads collectionBehavior");
+  Expect((fresh.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces) &&
+             (fresh.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) &&
+             !(fresh.collectionBehavior & (NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorManaged)),
+         "JoinFullScreenSpaces clears MoveToActiveSpace and Managed and sets CanJoinAllSpaces and FullScreenAuxiliary");
+  [fresh close];
+
+  ACPiPSpaceStandIn *stranded = [[ACPiPSpaceStandIn alloc] initWithContentRect:NSMakeRect(40, 40, 320, 180)
+                                                                     styleMask:NSWindowStyleMaskBorderless
+                                                                       backing:NSBackingStoreBuffered
+                                                                         defer:NO];
+  stranded.releasedWhenClosed = NO;
+  stranded.forcedVisible = YES;
+  stranded.hasShadow = YES;
+  stranded.elsewhere = YES;
+  ardia_pip::JoinFullScreenSpaces(stranded);
+  ArdiaPiPController *controller = [[ArdiaPiPController alloc] initWithWindow:stranded];
+  stranded.hides = 0;
+  stranded.shows = 0;
+  stranded.sawBehaviorCleared = NO;
+  stranded.panelWhenShown = NO;
+  [controller activeSpaceChanged];
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.75, false);
+  Expect(stranded.sawBehaviorCleared && stranded.hides == 1 && stranded.shows == 1 && stranded.panelWhenShown,
+         "a PiP window left behind on a Space switch re-syncs collectionBehavior and orders onto the active Space");
+  Expect(ardia_pip::JoinsFullScreenSpaces(stranded),
+         "a recovered PiP window still joins all full-screen Spaces");
+
+  stranded.hasShadow = NO;
+  stranded.hides = 0;
+  stranded.shows = 0;
+  [controller activeSpaceChanged];
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.75, false);
+  Expect(stranded.hides == 0 && stranded.shows == 0,
+         "a PiP window fading out is not ordered back in on a Space switch");
+
+  stranded.sawBehaviorCleared = NO;
+  stranded.behaviorChanges = 0;
+  [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidExitFullScreenNotification object:fresh];
+  Expect(stranded.sawBehaviorCleared && stranded.behaviorChanges >= 2 && ardia_pip::JoinsFullScreenSpaces(stranded),
+         "exiting full screen on a browser window re-syncs collectionBehavior on the PiP window");
+  [controller detach];
+  [stranded close];
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -580,6 +669,7 @@ int main() {
     CheckResizingKeepsWindowEdge();
     CheckTuckedWindowKeepsItsPlace();
     CheckScreenChangeSkipsVisibleFrame();
+    CheckPiPJoinsFullScreenSpaces();
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;
   }

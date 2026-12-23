@@ -219,7 +219,8 @@ bool Attach(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {
     controller.host = host;
     [view attachCaptionOverlay:controller.overlay];
     [controller roundCorners];
-    JoinFullScreenSpaces(window);
+    if (fresh) JoinFullScreenSpaces(window);
+    else SyncFullScreenSpaces(window);
     PreventActivation(window);
     [view keepBrowserKeyOnEntry:window];
     if (fresh) NoteGesture(@"video window=%ld size=%.0fx%.0f", (long)window.windowNumber, NSWidth(window.frame), NSHeight(window.frame));

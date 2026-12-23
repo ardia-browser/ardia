@@ -313,7 +313,7 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val allGroups by browser.store.groups.collectAsState()
     val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
     val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.size ?: line.size, activeGroup?.name)
+    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.count { id -> line.any { it.id == id } } ?: line.size, activeGroup?.name)
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
         PageBar(
             sharedBackground = true,

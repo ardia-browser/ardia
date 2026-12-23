@@ -440,7 +440,7 @@ fun BrowsingBar(
         allGroups,
     ) {
         val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }
-        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.size ?: line.size, activeGroup?.name)
+        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.count { id -> line.any { it.id == id } } ?: line.size, activeGroup?.name)
     }
     val collapses = (settings[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true
     val scrollTracker = remember(tab.id) { ScrollFoldTracker() }

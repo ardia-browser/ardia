@@ -861,7 +861,7 @@ pub fn blocker_label(blocker: Option<SiteBlocker>, blocked: u32) -> String {
     }
 }
 
-pub fn site_origin(url: &str) -> Option<String> {
+fn exact_http_origin(url: &str) -> Option<(&'static str, String, Option<&str>)> {
     let trimmed = url.trim();
     let lower = trimmed.get(..8).unwrap_or(trimmed).to_ascii_lowercase();
     let scheme = if lower.starts_with("https://") {
@@ -871,18 +871,48 @@ pub fn site_origin(url: &str) -> Option<String> {
     } else {
         return None;
     };
-    let host = host_of(trimmed);
-    if host.is_empty() {
+    let rest = &trimmed[scheme.len() + 3..];
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.is_empty()
+        || host_port
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
         return None;
     }
-    let rest = &trimmed[scheme.len() + 3..];
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    let port = authority
-        .rsplit_once(':')
-        .filter(|(_, port)| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()))
-        .map(|(_, port)| port)
-        .filter(|port| !matches!((scheme, *port), ("https", "443") | ("http", "80")));
+    let (raw_host, port) = if let Some(after_open) = host_port.strip_prefix('[') {
+        let end = after_open.find(']')?;
+        let bracketed = &host_port[..end + 2];
+        let tail = &host_port[end + 2..];
+        let port = match tail {
+            "" => None,
+            rest => Some(rest.strip_prefix(':')?),
+        };
+        (bracketed, port)
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (host_port, None),
+        }
+    };
+    if raw_host.is_empty() || raw_host.contains(':') && !raw_host.starts_with('[') {
+        return None;
+    }
+    let port = match port {
+        None | Some("") => None,
+        Some(p)
+            if p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0) =>
+        {
+            (!matches!((scheme, p), ("https", "443") | ("http", "80"))).then_some(p)
+        }
+        Some(_) => return None,
+    };
+    Some((scheme, raw_host.to_ascii_lowercase(), port))
+}
+
+pub fn site_origin(url: &str) -> Option<String> {
+    let (scheme, host, port) = exact_http_origin(url)?;
     Some(match port {
         Some(port) => format!("{scheme}://{host}:{port}"),
         None => format!("{scheme}://{host}"),
@@ -1192,12 +1222,15 @@ pub fn hidden_element_title(selector: &str) -> String {
 }
 
 pub fn hiding_host(url: &str) -> Option<String> {
-    site_origin(url)?;
-    let host = host_of(url).to_ascii_lowercase();
-    let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
-    host.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-        .then_some(host)
+    let (_, host, _) = exact_http_origin(url)?;
+    let valid = !host.is_empty()
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains("..")
+        && host
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+    valid.then_some(host)
 }
 
 pub fn covers_host(rule_host: &str, host: &str) -> bool {
@@ -1452,8 +1485,20 @@ mod tests {
             Some("https://a.example")
         );
         assert_eq!(
+            site_origin("https://www.Example.com/call").as_deref(),
+            Some("https://www.example.com")
+        );
+        assert_eq!(
+            site_origin("https://www.example.com:443/call").as_deref(),
+            Some("https://www.example.com")
+        );
+        assert_eq!(
             site_origin("http://a.example:8080/x").as_deref(),
             Some("http://a.example:8080")
+        );
+        assert_eq!(
+            site_origin("https://[::1]:8443/x").as_deref(),
+            Some("https://[::1]:8443")
         );
         assert_eq!(site_origin("ardia://settings"), None);
     }
@@ -1502,8 +1547,17 @@ mod tests {
         );
         assert_eq!(
             hiding_host("https://www.Example.com/a").as_deref(),
-            Some("example.com")
+            Some("www.example.com")
         );
+        assert_eq!(
+            hiding_host("https://www.github.io/a").as_deref(),
+            Some("www.github.io")
+        );
+        assert_eq!(
+            hiding_host("https://www.co.uk/a").as_deref(),
+            Some("www.co.uk")
+        );
+        assert!(covers_host("example.com", "www.example.com"));
         assert!(covers_host("example.com", "news.example.com"));
         assert!(!covers_host("example.com", "badexample.com"));
         assert!(parse_hiding_filter("example.com##.ad", false).is_some());

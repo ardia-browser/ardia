@@ -7,6 +7,7 @@
   const USER_TYPES = new Set(["text", "email", "tel", ""]);
   const USERNAME_HINT = /\b(user(?:name)?|email|login|account|identifier)\b/i;
   const FIELD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+  const EMBEDDED_TAGS = new Set(["IFRAME", "FRAME", "OBJECT", "EMBED"]);
   let host = null;
   let root = null;
   let anchor = null;
@@ -38,23 +39,67 @@
     return null;
   };
 
-  const codeField = () => [...document.querySelectorAll('input[autocomplete="one-time-code"]')].find(visible) || null;
+  const safeFormAction = (form) => {
+    if (!form) return true;
+    const raw =
+      typeof form.getAttribute === "function"
+        ? form.getAttribute("action")
+        : typeof form.action === "string"
+          ? form.action
+          : null;
+    if (raw === null || raw === undefined) return true;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return true;
+    try {
+      const base = typeof location.href === "string" && location.href ? location.href : `${ORIGIN}/`;
+      const resolved = new URL(trimmed, base);
+      return (resolved.protocol === "https:" || resolved.protocol === "http:") && resolved.origin === ORIGIN;
+    } catch {
+      return false;
+    }
+  };
+
+  const codeField = (scope = document) =>
+    [...scope.querySelectorAll('input[autocomplete="one-time-code"]')].find(
+      (input) => visible(input) && (scope === document ? !input.form : input.form === scope),
+    ) || null;
 
   const planFor = (field) => {
-    const password = field && field.type === "password" ? field : passwordsIn((field && field.form) || document)[0] || null;
-    const username = password ? usernameFor(password) : null;
-    const form = field ? field.form || null : password ? password.form || null : null;
-    return { generation, field, form, username, password, code: codeField() };
+    if (field) {
+      if (!visible(field)) return null;
+      const form = field.form || null;
+      if (!safeFormAction(form)) return null;
+      let password = null;
+      if (field.type === "password") {
+        password = field;
+      } else if (form) {
+        password = passwordsIn(form)[0] || null;
+      } else {
+        password = passwordsIn(document).find((input) => !input.form && usernameFor(input) === field) || null;
+      }
+      const username = password ? usernameFor(password) : null;
+      if (!password && !(USER_TYPES.has(field.type) && isClearUsername(field))) return null;
+      return { generation, field, form, username, password, code: codeField(form || document) };
+    }
+    const active = document.activeElement;
+    if (active && EMBEDDED_TAGS.has(active.tagName)) return null;
+    const passwords = passwordsIn(document).filter((input) => safeFormAction(input.form || null));
+    if (passwords.length !== 1) return null;
+    const password = passwords[0];
+    const form = password.form || null;
+    return { generation, field: null, form, username: usernameFor(password), password, code: codeField(form || document) };
   };
 
   const fieldLike = (element) => !!element && (FIELD_TAGS.has(element.tagName) || element.isContentEditable === true);
 
   const intact = (plan) => {
-    if (plan.generation !== generation) return false;
+    if (!plan || plan.generation !== generation) return false;
+    if (!safeFormAction(plan.form)) return false;
     const fields = [plan.field, plan.username, plan.password].filter(Boolean);
     if (fields.length === 0) return false;
     if (!fields.every((input) => input.isConnected && visible(input) && (input.form || null) === plan.form)) return false;
     const active = document.activeElement;
+    if (active && EMBEDDED_TAGS.has(active.tagName)) return false;
     if (!fieldLike(active) || fields.includes(active)) return true;
     return plan.form !== null && active.form === plan.form;
   };
@@ -246,13 +291,19 @@
     if (sender.id !== chrome.runtime.id || !message) return;
     if (message.type === "identify") {
       const field = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
-      offer = { request: ++offers, field, plan: planFor(field) };
+      const plan = planFor(field);
+      if (!plan) {
+        offer = null;
+        sendResponse({ origin: location.origin, request: null });
+        return;
+      }
+      offer = { request: ++offers, field, plan };
       sendResponse({ origin: location.origin, request: offer.request });
       return;
     }
     if (message.type !== "fill" || message.expectOrigin !== location.origin) return;
     const pending = offer;
-    if (!pending || message.request !== pending.request) return;
+    if (!pending || !pending.plan || message.request !== pending.request) return;
     offer = null;
     if (pending.field && document.activeElement !== pending.field) return;
     fill({ ok: true, username: message.username, password: message.password, totp: message.totp }, pending.plan);

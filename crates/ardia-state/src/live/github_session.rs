@@ -340,6 +340,7 @@ pub fn map_pulls_page(page: &PullsPage, filters: LiveFilters) -> Vec<LiveItem> {
                         stack: None,
                     }),
                     doc: None,
+                    issue: None,
                 }
             })
             .collect()
@@ -425,6 +426,7 @@ mod tests {
             LiveFilters {
                 authored: true,
                 review_requests: true,
+                ..LiveFilters::default()
             },
         );
         assert_eq!(items.len(), 2);
@@ -534,6 +536,7 @@ mod tests {
             LiveFilters {
                 authored: false,
                 review_requests: true,
+                ..LiveFilters::default()
             },
         );
         assert_eq!(only_review.len(), 1);
@@ -544,6 +547,7 @@ mod tests {
             LiveFilters {
                 authored: true,
                 review_requests: false,
+                ..LiveFilters::default()
             },
         );
         assert_eq!(only_authored.len(), 1);

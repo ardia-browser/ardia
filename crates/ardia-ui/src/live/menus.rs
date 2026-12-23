@@ -36,6 +36,7 @@ fn source_groups(kind: LiveFolderKind) -> &'static [LiveSourceId] {
             LiveSourceId::Confluence,
             LiveSourceId::Gdrive,
         ],
+        LiveFolderKind::Issues => &[LiveSourceId::Jira],
     }
 }
 
@@ -125,7 +126,23 @@ pub fn live_folder_menu(
             sources: None,
         })
     };
-    let filters = pr.then(|| {
+    let issues = folder.kind == LiveFolderKind::Issues;
+    let [repos_title, show_all_title, hide_all_title, show_new_title] = if issues {
+        [
+            "Projects",
+            "Show All Projects",
+            "Hide All Projects",
+            "Show New Projects",
+        ]
+    } else {
+        [
+            "Repositories",
+            "Show All Repositories",
+            "Hide All Repositories",
+            "Show New Repositories",
+        ]
+    };
+    let filters = (pr || issues).then(|| {
         let f = folder.filters;
         let hidden: Vec<&String> = folder.hidden_repos.iter().collect();
         let repo_entries: Vec<MenuEntry> = repos
@@ -152,7 +169,7 @@ pub fn live_folder_menu(
                     .entry()
             })
             .collect();
-        let mut hide_all = MenuItem::new("repos:none", "Hide All Repositories")
+        let mut hide_all = MenuItem::new("repos:none", hide_all_title)
             .enabled(repos.iter().any(|r| !hidden.contains(&&r.0)))
             .msg(Msg::Count("live_repo_menu_picks"))
             .msg(Msg::Count("live_repo_hide_alls"));
@@ -163,7 +180,7 @@ pub fn live_folder_menu(
                 hidden: true,
             }));
         }
-        let mut show_new_repos = MenuItem::new("repos:new", "Show New Repositories")
+        let mut show_new_repos = MenuItem::new("repos:new", show_new_title)
             .checked(folder.show_new_repos)
             .msg(Msg::Count("live_repo_menu_picks"));
         if folder.show_new_repos {
@@ -171,14 +188,14 @@ pub fn live_folder_menu(
         }
         let repos_menu = MenuEntry::Submenu(crate::popovers::context_menu::Submenu {
             key: "repos".into(),
-            title: "Repositories".into(),
+            title: repos_title.into(),
             icon: None,
             symbol: None,
             enabled: !repos.is_empty(),
             verbatim: false,
             children: sections(vec![
                 vec![
-                    MenuItem::new("repos:all", "Show All Repositories")
+                    MenuItem::new("repos:all", show_all_title)
                         .enabled(!hidden.is_empty())
                         .msg(Msg::Count("live_repo_menu_picks"))
                         .msg(live(LiveCommand::ShowAllRepos { folder: id.clone() }))
@@ -200,56 +217,97 @@ pub fn live_folder_menu(
                 ],
             ]),
         });
-        MenuEntry::submenu(
-            "filters",
-            "Filters",
-            None,
-            sections(vec![
-                vec![
-                    MenuItem::new("filter:authored", "Created by Me")
-                        .checked(f.authored)
-                        .msg(filters_with(LiveFilters {
-                            authored: !f.authored,
-                            ..f
-                        }))
-                        .entry(),
-                    MenuItem::new("filter:reviewRequests", "Awaiting My Review")
-                        .checked(f.review_requests)
-                        .msg(filters_with(LiveFilters {
-                            review_requests: !f.review_requests,
-                            ..f
-                        }))
-                        .entry(),
-                    repos_menu,
-                    MenuItem::new("filter:query", "Custom Filter…")
-                        .checked(!folder.query.is_empty())
-                        .msg(Msg::People(PeopleMsg::FilterLiveFolder(id.clone())))
-                        .entry(),
-                ],
-                vec![
-                    MenuItem::new("option:groupStacks", "Group Stacked Pull Requests")
-                        .checked(folder.group_stacks)
-                        .msg(live(LiveCommand::SetOptions {
-                            folder: id.clone(),
-                            group_stacks: Some(!folder.group_stacks),
-                            show_completed: None,
-                            filters: None,
-                            sources: None,
-                        }))
-                        .entry(),
-                    MenuItem::new("option:showCompleted", "Show Completed")
-                        .checked(folder.show_completed)
-                        .msg(live(LiveCommand::SetOptions {
-                            folder: id.clone(),
-                            group_stacks: None,
-                            show_completed: Some(!folder.show_completed),
-                            filters: None,
-                            sources: None,
-                        }))
-                        .entry(),
-                ],
-            ]),
-        )
+        let pick = |key: &'static str, title: &'static str, on: bool, next: LiveFilters| {
+            MenuItem::new(key, title)
+                .checked(on)
+                .msg(filters_with(next))
+                .entry()
+        };
+        let picks = if issues {
+            vec![
+                pick(
+                    "filter:assigned",
+                    "Assigned to Me",
+                    f.assigned,
+                    LiveFilters {
+                        assigned: !f.assigned,
+                        ..f
+                    },
+                ),
+                pick(
+                    "filter:authored",
+                    "Created by Me",
+                    f.authored,
+                    LiveFilters {
+                        authored: !f.authored,
+                        ..f
+                    },
+                ),
+                pick(
+                    "filter:watching",
+                    "Watching",
+                    f.watching,
+                    LiveFilters {
+                        watching: !f.watching,
+                        ..f
+                    },
+                ),
+                repos_menu,
+            ]
+        } else {
+            vec![
+                pick(
+                    "filter:authored",
+                    "Created by Me",
+                    f.authored,
+                    LiveFilters {
+                        authored: !f.authored,
+                        ..f
+                    },
+                ),
+                pick(
+                    "filter:reviewRequests",
+                    "Awaiting My Review",
+                    f.review_requests,
+                    LiveFilters {
+                        review_requests: !f.review_requests,
+                        ..f
+                    },
+                ),
+                repos_menu,
+                MenuItem::new("filter:query", "Custom Filter…")
+                    .checked(!folder.query.is_empty())
+                    .msg(Msg::People(PeopleMsg::FilterLiveFolder(id.clone())))
+                    .entry(),
+            ]
+        };
+        let options = if pr {
+            vec![
+                MenuItem::new("option:groupStacks", "Group Stacked Pull Requests")
+                    .checked(folder.group_stacks)
+                    .msg(live(LiveCommand::SetOptions {
+                        folder: id.clone(),
+                        group_stacks: Some(!folder.group_stacks),
+                        show_completed: None,
+                        filters: None,
+                        sources: None,
+                    }))
+                    .entry(),
+                MenuItem::new("option:showCompleted", "Show Completed")
+                    .checked(folder.show_completed)
+                    .msg(live(LiveCommand::SetOptions {
+                        folder: id.clone(),
+                        group_stacks: None,
+                        show_completed: Some(!folder.show_completed),
+                        filters: None,
+                        sources: None,
+                    }))
+                    .entry(),
+            ]
+        } else {
+            Vec::new()
+        };
+        MenuEntry::submenu("filters", "Filters", None, sections(vec![picks, options]))
     });
     let source_items: Vec<MenuEntry> = source_groups(folder.kind)
         .iter()
@@ -474,6 +532,47 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     #[test]
+    fn issue_folders_filter_by_how_tickets_relate_to_you_and_by_project() {
+        use crate::popovers::context_menu::find;
+        let mut s = LiveState::default();
+        let f = s.create_folder("li".into(), "p", LiveFolderKind::Issues, None, 0);
+        let menu = live_folder_menu(&s, &f, &WindowId::new("w"), false);
+        let Some(MenuEntry::Submenu(filters)) = find(&menu, &["Filters"]) else {
+            panic!("an Issues folder has Filters");
+        };
+        assert_eq!(
+            titles(&filters.children),
+            ["Assigned to Me", "Created by Me", "Watching", "Projects"]
+        );
+        let Some(MenuEntry::Item(assigned)) = find(&filters.children, &["Assigned to Me"]) else {
+            panic!("Assigned to Me is an item");
+        };
+        assert!(assigned.checked);
+        assert!(assigned.msgs.contains(&live(LiveCommand::SetOptions {
+            folder: f,
+            group_stacks: None,
+            show_completed: None,
+            filters: Some(LiveFilters {
+                assigned: false,
+                ..LiveFilters::default()
+            }),
+            sources: None,
+        })));
+        let Some(MenuEntry::Submenu(projects)) = find(&filters.children, &["Projects"]) else {
+            panic!("Projects is a submenu");
+        };
+        assert_eq!(
+            titles(&projects.children),
+            [
+                "Show All Projects",
+                "Hide All Projects",
+                "-",
+                "Show New Projects"
+            ]
+        );
+    }
+
+    #[test]
     fn folder_and_item_menus_follow_the_old_order() {
         let mut s = LiveState::default();
         let f = s.create_folder("lf".into(), "p", LiveFolderKind::PullRequests, None, 0);
@@ -506,6 +605,7 @@ mod tests {
             section: None,
             pr: None,
             doc: None,
+            issue: None,
         };
         s.apply_fetch(
             &f,
@@ -586,6 +686,7 @@ mod tests {
             section: None,
             pr: None,
             doc: None,
+            issue: None,
         };
         s.apply_fetch(
             &f,

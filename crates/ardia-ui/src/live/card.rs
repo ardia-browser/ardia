@@ -191,6 +191,17 @@ pub fn review_text(review: ReviewState, section: Option<PullRequestSection>) -> 
 }
 
 pub fn doc_meta(item: &LiveItem) -> String {
+    if let Some(issue) = &item.issue {
+        return [
+            issue.key.as_str(),
+            issue.issue_type.as_str(),
+            issue.status.as_str(),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    }
     let doc = item.doc.as_ref();
     [
         doc.map(|d| d.kind.clone()),
@@ -206,6 +217,9 @@ pub fn doc_meta(item: &LiveItem) -> String {
 
 pub fn edited_text(item: &LiveItem, now: i64) -> Option<String> {
     (item.updated_at > 0).then(|| {
+        if item.issue.is_some() {
+            return format!("Updated {}", ago(item.updated_at, now));
+        }
         let by = item
             .doc
             .as_ref()
@@ -763,7 +777,7 @@ pub fn live_item_card(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyEl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardia_state::live::{DocumentInfo, LiveSourceId};
+    use ardia_state::live::{DocumentInfo, IssueInfo, IssueSection, LiveSourceId};
 
     #[test]
     fn copy_matches_the_old_card() {
@@ -792,6 +806,7 @@ mod tests {
                 edited_by: Some("Mira".into()),
                 place: None,
             }),
+            issue: None,
         };
         assert_eq!(doc_meta(&item), "Document · Document");
         assert_eq!(
@@ -799,6 +814,24 @@ mod tests {
             Some("Edited 5 min ago by Mira")
         );
         assert_eq!(card_width(&item), DOC_WIDTH);
+        let ticket = LiveItem {
+            source: LiveSourceId::Jira,
+            doc: None,
+            issue: Some(IssueInfo {
+                key: "ARD-12".into(),
+                section: IssueSection::Assigned,
+                status: "In Progress".into(),
+                issue_type: "Bug".into(),
+                project: Some("Ardia".into()),
+            }),
+            ..item
+        };
+        assert_eq!(doc_meta(&ticket), "ARD-12 · Bug · In Progress");
+        assert_eq!(
+            edited_text(&ticket, 1 + 5 * 60_000).as_deref(),
+            Some("Updated 5 min ago")
+        );
+        assert_eq!(card_width(&ticket), DOC_WIDTH);
     }
 
     #[test]

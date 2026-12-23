@@ -11,11 +11,12 @@ use crate::settings::panes::Block;
 use super::parts::{RowSpec, block, command, group, section_header};
 use crate::primitives::tokens::space;
 
-pub const ACCOUNTS: [LiveSourceId; 5] = [
+pub const ACCOUNTS: [LiveSourceId; 6] = [
     LiveSourceId::Github,
     LiveSourceId::Bitbucket,
     LiveSourceId::Notion,
     LiveSourceId::Confluence,
+    LiveSourceId::Jira,
     LiveSourceId::Gdrive,
 ];
 
@@ -413,6 +414,7 @@ fn account_row(
         LiveSourceId::Bitbucket => "automations.bitbucket",
         LiveSourceId::Notion => "automations.notion",
         LiveSourceId::Confluence => "automations.confluence",
+        LiveSourceId::Jira => "automations.jira",
         LiveSourceId::Gdrive => "automations.gdrive",
     };
     if source == LiveSourceId::Github && account.is_none() {
@@ -506,6 +508,7 @@ pub fn blocks(view: &SettingsWindowView) -> Vec<Block> {
                 "automations.bitbucket",
                 "automations.notion",
                 "automations.confluence",
+                "automations.jira",
                 "automations.gdrive",
             ],
             group(&p, accounts),

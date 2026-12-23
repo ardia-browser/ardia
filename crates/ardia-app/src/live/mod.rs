@@ -63,6 +63,7 @@ fn source_slot(source: LiveSourceId) -> usize {
         LiveSourceId::Notion => 2,
         LiveSourceId::Confluence => 3,
         LiveSourceId::Gdrive => 4,
+        LiveSourceId::Jira => 5,
     }
 }
 
@@ -92,9 +93,9 @@ pub struct LiveHub {
     github_auth: Mutex<GithubAuth>,
     github_ui: Mutex<()>,
     github_generation: AtomicU64,
-    source_generations: [AtomicU64; 5],
+    source_generations: [AtomicU64; LiveSourceId::ALL.len()],
     github_connect_seq: AtomicU64,
-    account_seqs: [AtomicU64; 5],
+    account_seqs: [AtomicU64; LiveSourceId::ALL.len()],
     account_writes: Mutex<()>,
     github_paused_until: AtomicI64,
     jobs: Mutex<Option<Sender<crate::counted::Counted<Job>>>>,
@@ -264,13 +265,7 @@ impl LiveHub {
             let state = Arc::make_mut(&mut guard);
             let out = change(state);
             if state.accounts != before_accounts {
-                for src in [
-                    LiveSourceId::Github,
-                    LiveSourceId::Bitbucket,
-                    LiveSourceId::Notion,
-                    LiveSourceId::Confluence,
-                    LiveSourceId::Gdrive,
-                ] {
+                for src in LiveSourceId::ALL {
                     if state.accounts.get(&src) != before_accounts.get(&src) {
                         self.bump_source_gen(src);
                     }
@@ -728,7 +723,7 @@ impl LiveHub {
             }
             LiveSourceId::Confluence => {
                 let email = user.unwrap_or_default().trim().to_owned();
-                let base = sources::confluence_site(site.unwrap_or_default())?;
+                let base = sources::atlassian_site(site.unwrap_or_default())?;
                 let (me, _) = net.request(
                     "GET",
                     &format!(
@@ -741,6 +736,30 @@ impl LiveHub {
                 self.update(true, |s| {
                     s.config.confluence_site = base.clone();
                     s.config.confluence_email = email.clone();
+                });
+                sources::account(
+                    me.get("accountId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    me.get("displayName")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    None,
+                    now,
+                )
+            }
+            LiveSourceId::Jira => {
+                let email = user.unwrap_or_default().trim().to_owned();
+                let base = sources::atlassian_site(site.unwrap_or_default())?;
+                let (me, _) = net.request(
+                    "GET",
+                    &format!("{}/rest/api/3/myself", self.endpoints.jira(&base)),
+                    &[("Authorization", sources::basic(&email, token))],
+                    None,
+                )?;
+                self.update(true, |s| {
+                    s.config.jira_site = base;
+                    s.config.jira_email = email;
                 });
                 sources::account(
                     me.get("accountId")
@@ -870,6 +889,7 @@ impl LiveHub {
             LiveSourceId::Notion => (sources::fetch_notion(net, state), false),
             LiveSourceId::Confluence => (sources::fetch_confluence(net, state), false),
             LiveSourceId::Gdrive => (sources::fetch_drive(net, state, now), false),
+            LiveSourceId::Jira => (sources::fetch_jira(net, state, folder), false),
         }
     }
 
@@ -1056,10 +1076,14 @@ impl LiveHub {
             return;
         }
         let from_failed = |it: &LiveItem| failed.iter().any(|(s, _)| *s == it.source);
-        let listed_by_filters = |it: &LiveItem| match it.section {
-            Some(
-                ardia_state::live::PullRequestSection::Review
-                | ardia_state::live::PullRequestSection::Team,
+        let listed_by_filters = |it: &LiveItem| match (&it.issue, it.section) {
+            (Some(issue), _) => folder.filters.shows_issues(issue.section),
+            (
+                None,
+                Some(
+                    ardia_state::live::PullRequestSection::Review
+                    | ardia_state::live::PullRequestSection::Team,
+                ),
             ) => folder.filters.review_requests,
             _ => folder.filters.authored,
         };

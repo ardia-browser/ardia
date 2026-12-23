@@ -133,6 +133,7 @@
   "automations.bitbucket": ["pull requests", "connect"],
   "automations.notion": ["documents", "connect"],
   "automations.confluence": ["documents", "atlassian", "connect"],
+  "automations.jira": ["issues", "tickets", "atlassian", "connect"],
   "automations.gdrive": ["documents", "docs", "connect"],
   "automations.linkRules": ["arc", "air traffic control", "atc", "links from other apps", "route links", "open links in profile", "default browser", "work profile", "rule", "add rule", "tab group", "group", "link rules", "hooks", "hooks.json", "link.opening", "automation", "link hooks from hooks.json"],
   "automations.testLink": ["air traffic control", "atc", "test", "preview", "check", "try a link"],

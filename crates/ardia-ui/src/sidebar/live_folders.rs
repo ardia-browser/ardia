@@ -1626,6 +1626,7 @@ mod ui_tests {
                 section: Some(ardia_state::live::PullRequestSection::Review),
                 pr: None,
                 doc: None,
+                issue: None,
             }],
             &HashMap::new(),
             1,

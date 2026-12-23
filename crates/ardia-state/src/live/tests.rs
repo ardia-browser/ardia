@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::documents::{map_bitbucket, map_confluence, map_drive, map_notion};
+use super::documents::{jira_jql, map_bitbucket, map_confluence, map_drive, map_jira, map_notion};
 use super::github::{
     CheckTone, PrBadge, detail_nodes, details_query, latest_checks, listing_of, parse_rfc3339,
     pr_badge, pr_item, sectioned, summarize_checks, with_stacks,
@@ -31,6 +31,7 @@ fn item(id: &str, source: LiveSourceId) -> LiveItem {
         section: None,
         pr: None,
         doc: None,
+        issue: None,
     }
 }
 
@@ -660,6 +661,169 @@ fn status_and_error_copy() {
         parse_rfc3339("2026-09-25T11:00:00+02:00"),
         Some(1_790_326_800_000)
     );
+    assert_eq!(
+        parse_rfc3339("2026-09-25T11:00:00.000+0200"),
+        Some(1_790_326_800_000)
+    );
+    assert_eq!(
+        parse_rfc3339("2026-09-25T04:00:00.000-0500"),
+        Some(1_790_326_800_000)
+    );
+}
+
+#[test]
+fn jira_issues_land_in_assigned_created_and_watching() {
+    let items = map_jira(
+        &fixture("jira-search.json"),
+        "https://acme.atlassian.net/",
+        "acc-1",
+        LiveFilters::default(),
+    );
+    let sections: Vec<IssueSection> = items
+        .iter()
+        .filter_map(|it| it.issue.as_ref().map(|i| i.section))
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            IssueSection::Assigned,
+            IssueSection::Created,
+            IssueSection::Watching,
+        ]
+    );
+    assert_eq!(items[0].id, "jira:10042");
+    assert_eq!(items[0].url, "https://acme.atlassian.net/browse/ARD-12");
+    assert_eq!(items[0].title, "Fix sidebar flicker");
+    assert_eq!(items[0].updated_at, 1_790_326_800_000);
+    let issue = items[0].issue.as_ref().expect("an issue");
+    assert_eq!(issue.status, "In Progress");
+    assert_eq!(issue.issue_type, "Bug");
+    assert_eq!(issue.project.as_deref(), Some("Ardia"));
+    assert_eq!(items[2].title, "OPS-7");
+}
+
+#[test]
+fn created_by_me_follows_the_creator_and_not_the_reporter() {
+    let search = json!({"issues": [
+        {"id": "1", "key": "ARD-1", "fields": {"summary": "Filed for a customer", "creator": {"accountId": "acc-1"}, "reporter": {"accountId": "customer"}}},
+        {"id": "2", "key": "ARD-2", "fields": {"summary": "Filed on my behalf", "creator": {"accountId": "agent"}, "reporter": {"accountId": "acc-1"}}},
+    ]});
+    let sections: Vec<(String, IssueSection)> = map_jira(
+        &search,
+        "https://acme.atlassian.net",
+        "acc-1",
+        LiveFilters::default(),
+    )
+    .into_iter()
+    .filter_map(|it| it.issue.map(|i| (i.key, i.section)))
+    .collect();
+    assert_eq!(
+        sections,
+        [
+            ("ARD-1".to_owned(), IssueSection::Created),
+            ("ARD-2".to_owned(), IssueSection::Watching),
+        ]
+    );
+}
+
+#[test]
+fn issue_folders_list_assigned_first_then_created_then_watching() {
+    let mut s = LiveState::default();
+    let f = s.create_folder("lf".into(), "p", LiveFolderKind::Issues, None, 0);
+    let mut items = map_jira(
+        &fixture("jira-search.json"),
+        "https://acme.atlassian.net",
+        "acc-2",
+        LiveFilters::default(),
+    );
+    order_items(&mut items);
+    let keys: Vec<&str> = items
+        .iter()
+        .filter_map(|it| it.issue.as_ref().map(|i| i.key.as_str()))
+        .collect();
+    assert_eq!(keys, ["ARD-13", "ARD-12", "OPS-7"]);
+    let rows = folder_rows(&s.folders[&f], &items, "w-1", &s.show_all, PAGE_SIZE);
+    let headers: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| match r {
+            FolderRow::Header { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(headers, ["Created by Me", "Watching"]);
+    assert_eq!(rows.len(), 5);
+}
+
+#[test]
+fn issue_filters_shape_the_query_and_move_tickets_to_the_next_section_they_fit() {
+    let all = LiveFilters::default();
+    assert_eq!(
+        jira_jql(all).as_deref(),
+        Some(
+            "(assignee = currentUser() OR creator = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
+        )
+    );
+    let not_assigned = LiveFilters {
+        assigned: false,
+        ..all
+    };
+    assert_eq!(
+        jira_jql(not_assigned).as_deref(),
+        Some(
+            "(creator = currentUser() OR watcher = currentUser()) AND statusCategory != Done ORDER BY updated DESC"
+        )
+    );
+    let nothing = LiveFilters {
+        assigned: false,
+        authored: false,
+        watching: false,
+        ..all
+    };
+    assert_eq!(jira_jql(nothing), None);
+
+    let sections = |filters| -> Vec<(String, IssueSection)> {
+        map_jira(
+            &fixture("jira-search.json"),
+            "https://acme.atlassian.net",
+            "acc-1",
+            filters,
+        )
+        .into_iter()
+        .filter_map(|it| it.issue.map(|i| (i.key, i.section)))
+        .collect()
+    };
+    assert_eq!(
+        sections(not_assigned),
+        [
+            ("ARD-12".to_owned(), IssueSection::Watching),
+            ("ARD-13".to_owned(), IssueSection::Created),
+            ("OPS-7".to_owned(), IssueSection::Watching),
+        ]
+    );
+    let only_assigned = LiveFilters {
+        authored: false,
+        watching: false,
+        ..all
+    };
+    assert_eq!(
+        sections(only_assigned),
+        [("ARD-12".to_owned(), IssueSection::Assigned)]
+    );
+
+    let saved: LiveFilters =
+        serde_json::from_value(json!({"authored": false, "reviewRequests": true})).expect("old");
+    assert!(saved.assigned && saved.watching && !saved.authored);
+}
+
+#[test]
+fn issues_group_by_project_like_pull_requests_group_by_repository() {
+    let items = map_jira(
+        &fixture("jira-search.json"),
+        "https://acme.atlassian.net",
+        "acc-1",
+        LiveFilters::default(),
+    );
+    assert_eq!(repo_key(&items[0]).as_deref(), Some("jira:Ardia"));
 }
 
 #[test]

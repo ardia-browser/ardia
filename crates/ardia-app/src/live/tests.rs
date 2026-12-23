@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ardia_state::live::{LiveCommand, LiveFolderKind, LiveSourceId};
+use ardia_state::live::{IssueSection, LiveCommand, LiveFolderKind, LiveSourceId};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, NewTab};
 use serde_json::{Value, json};
@@ -32,6 +32,130 @@ fn github_stub() -> Arc<StubTransport> {
             reply(200, json!({"data": {"nodes": [pr.clone()]}}))
         }
     }))
+}
+
+#[test]
+fn jira_connects_and_lists_issues_by_how_they_relate_to_you() {
+    let dir = tempfile::tempdir().expect("dir");
+    let issues = json!({"issues": [{"id": "1", "key": "ARD-1", "fields": {"summary": "Mine", "assignee": {"accountId": "acc-1"}, "updated": "2026-01-02T00:00:00.000+0000"}}, {"id": "2", "key": "ARD-2", "fields": {"summary": "Filed", "creator": {"accountId": "acc-1"}, "updated": "2026-01-03T00:00:00.000+0000"}}]});
+    let transport = StubTransport::new(Box::new(move |_, url, _| {
+        if url.ends_with("/jira/rest/api/3/myself") {
+            reply(
+                200,
+                json!({"accountId": "acc-1", "displayName": "Octo Dev"}),
+            )
+        } else if url.contains("/jira/rest/api/3/search/jql?") {
+            reply(200, issues.clone())
+        } else {
+            reply(404, json!({}))
+        }
+    }));
+    let hub = hub_with(dir.path(), transport, None);
+    hub.connect(
+        LiveSourceId::Jira,
+        "token",
+        Some("me@acme.test"),
+        Some("acme.atlassian.net/"),
+    )
+    .expect("connected");
+    let live = hub.snapshot();
+    assert_eq!(live.accounts[&LiveSourceId::Jira].login, "acc-1");
+    assert_eq!(live.config.jira_site, "https://acme.atlassian.net");
+    let folder = hub.update(false, |s| {
+        s.create_folder("f1".into(), "default", LiveFolderKind::Issues, None, 1)
+    });
+    hub.refresh_folder(&folder, true);
+    let live = hub.snapshot();
+    let items = &live.items[&folder];
+    let listed: Vec<(&str, Option<IssueSection>)> = items
+        .iter()
+        .map(|it| (it.title.as_str(), it.issue.as_ref().map(|i| i.section)))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Mine", Some(IssueSection::Assigned)),
+            ("Filed", Some(IssueSection::Created)),
+        ]
+    );
+}
+
+#[test]
+fn jira_refuses_a_plain_http_site_before_sending_the_token() {
+    let dir = tempfile::tempdir().expect("dir");
+    let transport = StubTransport::new(Box::new(|_, _, _| {
+        reply(
+            200,
+            json!({"accountId": "acc-1", "displayName": "Octo Dev"}),
+        )
+    }));
+    let hub = hub_with(dir.path(), transport.clone(), None);
+    let refused = hub
+        .connect(
+            LiveSourceId::Jira,
+            "token",
+            Some("me@acme.test"),
+            Some("http://acme.atlassian.net"),
+        )
+        .expect_err("refused");
+    assert_eq!(refused.message, sources::SITE_NEEDS_HTTPS);
+    assert!(transport.calls.lock().is_empty());
+    assert!(hub.snapshot().config.jira_site.is_empty());
+}
+
+#[test]
+fn jira_follows_the_next_pages_up_to_a_bounded_number() {
+    let page = |n: usize, last: bool| {
+        json!({
+            "issues": [{"id": n.to_string(), "key": format!("ARD-{n}"), "fields": {"summary": format!("Ticket {n}"), "assignee": {"accountId": "acc-1"}}}],
+            "nextPageToken": format!("p{}", n + 1),
+            "isLast": last,
+        })
+    };
+    let listed = |last_page: Option<usize>| {
+        let dir = tempfile::tempdir().expect("dir");
+        let transport = StubTransport::new(Box::new(move |_, url, _| {
+            if url.ends_with("/jira/rest/api/3/myself") {
+                return reply(200, json!({"accountId": "acc-1"}));
+            }
+            let n = url
+                .split("nextPageToken=p")
+                .nth(1)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(1);
+            reply(200, page(n, last_page == Some(n)))
+        }));
+        let hub = hub_with(dir.path(), transport.clone(), None);
+        hub.connect(
+            LiveSourceId::Jira,
+            "token",
+            Some("me@acme.test"),
+            Some("acme.atlassian.net"),
+        )
+        .expect("connected");
+        let folder = hub.update(false, |s| {
+            s.create_folder("f1".into(), "default", LiveFolderKind::Issues, None, 1)
+        });
+        hub.refresh_folder(&folder, true);
+        let searches = transport
+            .calls
+            .lock()
+            .iter()
+            .filter(|call| call.1.contains("/search/jql?"))
+            .count();
+        let titles: Vec<String> = hub.snapshot().items[&folder]
+            .iter()
+            .map(|it| it.title.clone())
+            .collect();
+        (searches, titles)
+    };
+    assert_eq!(
+        listed(Some(2)),
+        (2, vec!["Ticket 1".to_owned(), "Ticket 2".to_owned()])
+    );
+    let (searches, titles) = listed(None);
+    assert_eq!(searches, sources::JIRA_MAX_PAGES);
+    assert_eq!(titles.len(), sources::JIRA_MAX_PAGES);
 }
 
 fn hub_with(
@@ -1247,24 +1371,18 @@ fn confluence_setup_refuses_anything_but_https_before_it_sends_or_saves() {
     let dir = tempfile::tempdir().expect("dir");
     let (hub, transport) = confluence_hub(dir.path());
     for (site, message) in [
-        ("http://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
-        ("HTTP://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
-        (
-            "  hTTp://wiki.example.com/ ",
-            sources::CONFLUENCE_NEEDS_HTTPS,
-        ),
-        ("http:wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
-        ("ht\ttp://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
-        ("ftp://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
-        ("https://", sources::CONFLUENCE_NEEDS_HTTPS),
+        ("http://wiki.example.com", sources::SITE_NEEDS_HTTPS),
+        ("HTTP://wiki.example.com", sources::SITE_NEEDS_HTTPS),
+        ("  hTTp://wiki.example.com/ ", sources::SITE_NEEDS_HTTPS),
+        ("http:wiki.example.com", sources::SITE_NEEDS_HTTPS),
+        ("ht\ttp://wiki.example.com", sources::SITE_NEEDS_HTTPS),
+        ("ftp://wiki.example.com", sources::SITE_NEEDS_HTTPS),
+        ("https://", sources::SITE_NEEDS_HTTPS),
         (
             "https://me:pw@wiki.example.com",
-            sources::CONFLUENCE_ADDRESS_HAS_SIGN_IN,
+            sources::SITE_ADDRESS_HAS_SIGN_IN,
         ),
-        (
-            "me@wiki.example.com",
-            sources::CONFLUENCE_ADDRESS_HAS_SIGN_IN,
-        ),
+        ("me@wiki.example.com", sources::SITE_ADDRESS_HAS_SIGN_IN),
     ] {
         let refused = connect_confluence(&hub, site).expect_err(site);
         assert_eq!(refused.message, message, "{site}");

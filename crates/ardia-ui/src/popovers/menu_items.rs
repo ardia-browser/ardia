@@ -1893,6 +1893,15 @@ pub fn sidebar_menu_with(
                             name: None,
                         }))
                         .entry(),
+                    MenuItem::new("newLiveFolder:issues", "Issues")
+                        .icon(Icon::Target)
+                        .msg(Msg::Live(LiveCommand::CreateFolder {
+                            window: window.id.clone(),
+                            kind: LiveFolderKind::Issues,
+                            sources: None,
+                            name: None,
+                        }))
+                        .entry(),
                 ],
             )
         }))

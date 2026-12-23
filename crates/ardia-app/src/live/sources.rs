@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use ardia_state::live::documents::{
-    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_notion,
-    notion_search_body,
+    CONFLUENCE_CQL, DRIVE_QUERY, JIRA_FIELDS, jira_jql, map_bitbucket, map_confluence, map_drive,
+    map_jira, map_notion, notion_search_body,
 };
 use ardia_state::live::github::{
     self as gh, DETAILS_PAGE, Listing, SEARCH_AUTHORED, SEARCH_DIRECT, SEARCH_REVIEW,
@@ -132,6 +132,10 @@ impl Endpoints {
 
     pub fn confluence(&self, site: &str) -> String {
         self.pick("/confluence", site.trim_end_matches('/'))
+    }
+
+    pub fn jira(&self, site: &str) -> String {
+        self.pick("/jira", site.trim_end_matches('/'))
     }
 
     pub fn google_auth(&self) -> String {
@@ -1502,12 +1506,11 @@ pub fn fetch_notion(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveE
     Ok(map_notion(&pages, users.as_ref(), workspace.as_deref()))
 }
 
-pub const CONFLUENCE_NEEDS_HTTPS: &str =
+pub const SITE_NEEDS_HTTPS: &str =
     "Use an address that starts with https://, like https://your-team.atlassian.net";
-pub const CONFLUENCE_ADDRESS_HAS_SIGN_IN: &str =
-    "Leave the user name and password out of the address";
+pub const SITE_ADDRESS_HAS_SIGN_IN: &str = "Leave the user name and password out of the address";
 
-pub fn confluence_site(typed: &str) -> Result<String, LiveError> {
+pub fn atlassian_site(typed: &str) -> Result<String, LiveError> {
     let refused = |message| LiveError::new(LiveErrorKind::NotConfigured, message);
     let typed = typed.trim();
     let names_a_scheme = typed
@@ -1521,15 +1524,15 @@ pub fn confluence_site(typed: &str) -> Result<String, LiveError> {
     let url = Url::parse(&address)
         .ok()
         .filter(|url| url.scheme() == "https")
-        .ok_or_else(|| refused(CONFLUENCE_NEEDS_HTTPS))?;
+        .ok_or_else(|| refused(SITE_NEEDS_HTTPS))?;
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(refused(CONFLUENCE_ADDRESS_HAS_SIGN_IN));
+        return Err(refused(SITE_ADDRESS_HAS_SIGN_IN));
     }
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveError> {
-    let site = confluence_site(&state.config.confluence_site)?;
+    let site = atlassian_site(&state.config.confluence_site)?;
     let auth = basic(
         &state.config.confluence_email,
         &net.secret(state, LiveSourceId::Confluence)?,
@@ -1541,6 +1544,65 @@ pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, L
     );
     let (json, _) = net.request("GET", &url, &[("Authorization", auth)], None)?;
     Ok(map_confluence(&json, &site))
+}
+
+pub const JIRA_PAGE_SIZE: usize = 100;
+pub const JIRA_MAX_PAGES: usize = 3;
+
+pub fn fetch_jira(
+    net: &Net,
+    state: &LiveState,
+    folder: &LiveFolder,
+) -> Result<Vec<LiveItem>, LiveError> {
+    let Some(jql) = jira_jql(folder.filters) else {
+        return Ok(Vec::new());
+    };
+    if state.config.jira_site.is_empty() {
+        return Err(LiveError::new(
+            LiveErrorKind::NotConfigured,
+            "No Jira site connected",
+        ));
+    }
+    let site = atlassian_site(&state.config.jira_site)?;
+    let auth = basic(
+        &state.config.jira_email,
+        &net.secret(state, LiveSourceId::Jira)?,
+    );
+    let search = format!(
+        "{}/rest/api/3/search/jql?maxResults={JIRA_PAGE_SIZE}&fields={JIRA_FIELDS}&jql={}",
+        net.endpoints.jira(&site),
+        encode(&jql)
+    );
+    let mut issues = Vec::new();
+    let mut next: Option<String> = None;
+    for _ in 0..JIRA_MAX_PAGES {
+        let url = match &next {
+            Some(token) => format!("{search}&nextPageToken={}", encode(token)),
+            None => search.clone(),
+        };
+        let (page, _) = net.request("GET", &url, &[("Authorization", auth.clone())], None)?;
+        if let Some(found) = page.get("issues").and_then(Value::as_array) {
+            issues.extend(found.iter().cloned());
+        }
+        next = page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|_| page.get("isLast").and_then(Value::as_bool) != Some(true))
+            .map(str::to_owned);
+        if next.is_none() {
+            break;
+        }
+    }
+    let me = state
+        .accounts
+        .get(&LiveSourceId::Jira)
+        .map_or("", |a| a.login.as_str());
+    Ok(map_jira(
+        &json!({ "issues": issues }),
+        &site,
+        me,
+        folder.filters,
+    ))
 }
 
 #[derive(Clone, Debug, PartialEq)]

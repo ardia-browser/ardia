@@ -83,9 +83,17 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
         } else if let Some(at) = rest.rfind(['+', '-']).filter(|at| *at >= 5) {
             let (clock, zone) = rest.split_at(at);
             let sign = if zone.starts_with('-') { -1 } else { 1 };
-            let mut z = zone[1..].split(':');
-            let hours: i64 = z.next()?.parse().ok()?;
-            let minutes: i64 = z.next().unwrap_or("0").parse().ok()?;
+            let zone = &zone[1..];
+            let (hours, minutes) = match zone.split_once(':') {
+                Some(parts) => parts,
+                None => zone.split_at_checked(zone.len().min(2))?,
+            };
+            let hours: i64 = hours.parse().ok()?;
+            let minutes: i64 = if minutes.is_empty() {
+                0
+            } else {
+                minutes.parse().ok()?
+            };
             (clock, sign * (hours * 60 + minutes))
         } else {
             (rest, 0)
@@ -180,6 +188,7 @@ pub fn pr_item(raw: &Value, section: Option<PullRequestSection>) -> Option<LiveI
         section,
         pr: Some(pr),
         doc: None,
+        issue: None,
     })
 }
 

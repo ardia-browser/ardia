@@ -3,9 +3,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use ardia_state::live::{
-    CheckState as StateCheck, CompletionState, FolderState, LiveCommand as StateCommand,
-    LiveErrorKind, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
-    Mergeable as StateMergeable, PullRequestSection, ReviewState,
+    CheckState as StateCheck, CompletionState, FolderState, IssueSection,
+    LiveCommand as StateCommand, LiveErrorKind, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId,
+    LiveState, Mergeable as StateMergeable, PullRequestSection, ReviewState,
 };
 use ardia_state::{ProfileId, WindowId};
 
@@ -26,11 +26,19 @@ pub fn source(id: LiveSourceId) -> LiveSource {
         LiveSourceId::Notion => LiveSource::Notion,
         LiveSourceId::Confluence => LiveSource::Confluence,
         LiveSourceId::Gdrive => LiveSource::Gdrive,
+        LiveSourceId::Jira => LiveSource::Jira,
     }
 }
 
-fn section(section: Option<PullRequestSection>, kind: LiveFolderKind) -> Option<Section> {
-    match (kind, section) {
+fn section(it: &LiveItem, kind: LiveFolderKind) -> Option<Section> {
+    if let Some(issue) = &it.issue {
+        return Some(match issue.section {
+            IssueSection::Assigned => Section::Assigned,
+            IssueSection::Created => Section::Created,
+            IssueSection::Watching => Section::Watching,
+        });
+    }
+    match (kind, it.section) {
         (LiveFolderKind::Documents, _) => Some(Section::Documents),
         (_, Some(PullRequestSection::Review)) => Some(Section::Review),
         (_, Some(PullRequestSection::Team)) => Some(Section::Team),
@@ -53,7 +61,7 @@ pub fn item(it: &LiveItem, kind: LiveFolderKind) -> Item {
         url: it.url.clone(),
         title: it.title.clone(),
         icon: it.icon.clone(),
-        section: section(it.section, kind),
+        section: section(it, kind),
         pr: it.pr.as_ref().map(|pr| PullRequest {
             repo: pr.repo.clone(),
             draft: pr.draft,
@@ -98,6 +106,7 @@ pub fn folder(f: &LiveFolder) -> Folder {
         kind: match f.kind {
             LiveFolderKind::PullRequests => FolderKind::PullRequests,
             LiveFolderKind::Documents => FolderKind::Documents,
+            LiveFolderKind::Issues => FolderKind::Issues,
         },
         sources: f.sources.iter().map(|s| source(*s)).collect(),
         collapsed: f.collapsed,
@@ -183,6 +192,9 @@ pub fn folder_data(live: &LiveState, f: &LiveFolder, paused_minutes: Option<i64>
             Section::Review,
             Section::Team,
             Section::Documents,
+            Section::Assigned,
+            Section::Created,
+            Section::Watching,
         ]
         .into_iter()
         .flat_map(|s| {
@@ -348,6 +360,7 @@ mod tests {
             section: Some(PullRequestSection::Review),
             pr: None,
             doc: None,
+            issue: None,
         };
         live.apply_fetch(
             &id,

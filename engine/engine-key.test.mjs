@@ -1911,9 +1911,9 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
 
       fetchPromisorObjects([blob], { cwd: cloneDir, attempts: 1 })
 
-      const content = spawnSync('git', ['--no-lazy-fetch', 'cat-file', '-p', blob], {
+      const content = spawnSync('git', ['cat-file', '-p', blob], {
         cwd: cloneDir,
-        env: gitEnv,
+        env: { ...gitEnv, GIT_NO_LAZY_FETCH: '1' },
         encoding: 'utf8',
       })
       assert.equal(content.status, 0, content.stderr)

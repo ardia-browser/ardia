@@ -383,7 +383,8 @@ fun TabDeck(
                         if (reduceMotion) {
                             fadeIn(tween(120)) togetherWith fadeOut(tween(120))
                         } else {
-                            fadeIn(tween(160)) togetherWith fadeOut(tween(150, delayMillis = 120))
+                            val incoming = if (targetState.first) fadeIn(tween(160)) else androidx.compose.animation.EnterTransition.None
+                            incoming togetherWith fadeOut(tween(180, delayMillis = 100))
                         }
                     },
                     label = "deckGroupsMorph",
@@ -654,7 +655,7 @@ private fun Modifier.fadeUngroupedTab(
     if (!enabled) return this
     return with(scope) {
         this@fadeUngroupedTab.animateEnterExit(
-            enter = fadeIn(tween(200, delayMillis = 80)),
+            enter = fadeIn(tween(300, easing = androidx.compose.animation.core.LinearEasing)),
             exit = fadeOut(tween(160)),
             label = "ungroupedTab",
         )

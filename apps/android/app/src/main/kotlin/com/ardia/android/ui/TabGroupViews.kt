@@ -375,7 +375,11 @@ private fun DeckGroupCard(
                     }
                 }
             }
-            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(group.name, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(TabGroupWords.tabCount(group.tabIds.size), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
             }

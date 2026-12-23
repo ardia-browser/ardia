@@ -1134,7 +1134,7 @@ jobs:
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
           export MACOSX_DEPLOYMENT_TARGET
-          ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app --message-format=json-render-diagnostics > "$RUNNER_TEMP/bundle.jsonl"
+          ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app --bin ardia --features bin --message-format=json-render-diagnostics > "$RUNNER_TEMP/bundle.jsonl"
           python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.warm-bundle.outcome == 'success'
         continue-on-error: true

@@ -512,6 +512,7 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(warmSave.with.main_scope, "main-${{ steps.env.outputs.lock }}-${{ steps.env.outputs.xcode_build }}-${{ steps.bundle-day.outputs.day }}");
   assert.equal(warmSave.with.crates, "ardia-app");
   const prune = 'python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"';
+  assert.ok(warmBundle.run.includes("cargo build --locked -p ardia-app --bin ardia --features bin --message-format=json-render-diagnostics"), "warm-bundle builds the ardia binary with the bin feature");
   assert.ok(warmBundle.run.includes(prune), "warm-bundle prunes the warmed bundle cache");
   const build = bundle.steps.find((step) => step.env?.GPUI_BUNDLE_MESSAGES);
   assert.equal(build.env.GPUI_BUNDLE_MESSAGES, "${{ steps.env.outputs.save == 'true' && format('{0}/bundle.jsonl', runner.temp) || '' }}");

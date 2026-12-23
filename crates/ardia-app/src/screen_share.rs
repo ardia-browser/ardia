@@ -15,6 +15,7 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 
 mod bar;
 mod native;
+mod native_fallback;
 mod popups;
 
 const MAX_PENDING: usize = 16;
@@ -329,27 +330,6 @@ impl AppCoordinator {
         }
     }
 
-    fn call_engine_frame(&self, engine_tab: EngineTabId, frame: &str, kind: &str, json: String) {
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        let command = if frame.is_empty() {
-            TabCommand::CallPage {
-                kind: kind.into(),
-                json,
-            }
-        } else {
-            TabCommand::CallFrame {
-                frame: frame.into(),
-                kind: kind.into(),
-                json,
-            }
-        };
-        if let Err(problem) = engine.tab_command(engine_tab, command) {
-            log::debug!("{engine_tab} didn't take {kind}: {problem}");
-        }
-    }
-
     fn share_page_message(&self, tab: &TabId, popup: Option<EngineTabId>, message: &PageMessage) {
         match message.kind.as_str() {
             "displayMediaHello" => {
@@ -372,14 +352,7 @@ impl AppCoordinator {
                 let Some(page_id) = display_id(&data) else {
                     return;
                 };
-                if let Some(page) = popup.or_else(|| self.engine_tab(tab)) {
-                    self.call_engine_frame(
-                        page,
-                        &message.frame_id,
-                        "displayMediaSeen",
-                        json!({ "id": page_id }).to_string(),
-                    );
-                }
+                self.acknowledge_display_request(tab, popup, message, page_id);
                 let refuse = || {
                     if let Some(page) = popup.or_else(|| self.engine_tab(tab)) {
                         self.answer_engine_page(page, &message.frame_id, page_id, None, false);
@@ -471,23 +444,7 @@ impl AppCoordinator {
                 }
                 self.signal.emit(HostTopics::PAGE);
             }
-            "displayMediaCancel" => {
-                let Some(data) = message.data() else {
-                    return;
-                };
-                let Some(page_id) = display_id(&data) else {
-                    return;
-                };
-                let dropped = self.take_requests(|shown, held| {
-                    held.popup == popup
-                        && (popup.is_some() || shown == tab)
-                        && held.frame == message.frame_id
-                        && held.page_id == page_id
-                });
-                if !dropped.is_empty() {
-                    self.signal.emit(HostTopics::PAGE);
-                }
-            }
+            "displayMediaCancel" => self.cancel_display_request(Some(tab), popup, message),
             _ => {}
         }
     }
@@ -521,15 +478,6 @@ impl AppCoordinator {
             frame,
             "displayMedia",
             json!({ "id": page_id, "sourceId": source, "audio": audio }).to_string(),
-        );
-    }
-
-    fn answer_native_display_page(&self, page: EngineTabId, frame: &str, page_id: u32) {
-        self.call_engine_frame(
-            page,
-            frame,
-            "displayMedia",
-            json!({ "id": page_id, "native": true }).to_string(),
         );
     }
 
@@ -2630,7 +2578,7 @@ mod tests {
         pump_share(&app);
         assert!(
             app.display_request_for(&tab).is_none(),
-            "a replayed request and cancel leave no picker"
+            "a late request and cancel leave no picker"
         );
         assert!(display_answers_to(&engine, page, "frame-1").is_empty());
     }

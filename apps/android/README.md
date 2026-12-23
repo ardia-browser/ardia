@@ -78,7 +78,9 @@ field, hidden, and screen readers get only what was typed (#13688).
 ## Tabs in use
 
 A page counts as using the camera or microphone from the moment it is allowed to until its document ends, even
-after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855).
+after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855). Such a page, or one
+playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
+isn't heard (#13833).
 
 ## System entry points
 
@@ -87,6 +89,12 @@ Links signed with the key in `no_backup/link-key` act right away. Unsigned `ardi
 field. The Mac Tabs widget and `ardia://mac-tabs` follow `ardia_sync_offered`. The share sheet and widgets read
 `files/System/snapshot.json`. Sends the sheet couldn't finish stay in the `ardia-share-sends` preferences and retry
 when sync next connects, for up to a day. Expo's snapshot, queue and pinned page shortcuts carry over.
+
+## Copied and shared links
+
+`copyLink`, `shareLink` and the tab export in `ui/` drop trackers with the core's `cleanUrl`, the desktop's rule. If the
+core can't load, the link goes out as it is. `conventions.test.mjs` lists every place that writes to the clipboard or
+share sheet on both phones and fails on a new one.
 
 ## Release
 

@@ -27,11 +27,14 @@ import {
   extractDesktopSettings,
   extractMobileActions,
   extractMobileSettings,
+  extractUnreadPhoneSettings,
   needErrors,
   readMatrix,
   refusalErrors,
   repositoryUnmetNeeds,
   resolveWorkspaceCrates,
+  uncalledActionErrors,
+  unreadSettingErrors,
   validateParity,
 } from "./parity-check.mjs";
 
@@ -43,6 +46,18 @@ test("repository feature-matrix.json matches desktop settings, commands, mobile 
   assert.ok(counts.commands > 0);
   assert.ok(counts.mobileSettings > 0);
   assert.ok(counts.mobileActions > 0);
+});
+
+test("a phone can't share a command whose core action it only matches on and never calls", () => {
+  const commands = { cleanUpTabs: { iphone: "shared", android: "shared", mobileAction: "RunAutoArchive" } };
+  const called = { iphone: "if case .day = interval { run(.runAutoArchive(interval: day)) }", android: "apply(TabAction.RunAutoArchive(day))" };
+  assert.deepEqual(uncalledActionErrors(commands, called), []);
+  const matched = { iphone: "case .archive(ids: _), .runAutoArchive: true\ncase let .runAutoArchive(interval, inUse): true", android: "is\n TabAction.RunAutoArchive -> true" };
+  assert.deepEqual(uncalledActionErrors(commands, matched), [
+    'Command "cleanUpTabs" is shared on iphone, but no iphone code calls RunAutoArchive',
+    'Command "cleanUpTabs" is shared on android, but no android code calls RunAutoArchive',
+  ]);
+  assert.deepEqual(uncalledActionErrors({ cleanUpTabs: { ...commands.cleanUpTabs, iphone: "tracked:#1", android: "tracked:#1" } }, matched), []);
 });
 
 test("validateParity rejects unregistered desktop settings and commands", () => {
@@ -223,6 +238,21 @@ test("an issue the pull request closes counts as closed, even when it leaves the
   const answering = (pullRequest) => ({ repository: "o/n", token: "t", request: async () => ({ status: 200, json: async () => ({ data: { repository: { pullRequest } } }) }) });
   assert.deepEqual(await issuesClosedBy(7, answering({ closingIssuesReferences: { nodes: [{ number: 1, repository: { nameWithOwner: "O/n" } }, { number: 4, repository: { nameWithOwner: "o/other" } }] } })), [1]);
   await assert.rejects(issuesClosedBy(7, answering(null)), /didn't find pull request #7/);
+});
+
+test("an iPhone setting that nothing reads can't be claimed as working", () => {
+  const unread = extractUnreadPhoneSettings("  static let unreadSettings: Set<SettingsKey> = [.barTint, .collapseBottomBar]\n");
+  assert.deepEqual(unread, ["barTint", "collapseBottomBar"]);
+  const settings = {
+    tint: { iphone: "implemented", mobileKey: "settings.barTint" },
+    collapse: { iphone: "tracked:#1", mobileKey: "settings.collapseBottomBar" },
+    clarity: { iphone: "shared", mobileKey: "settings.glassClarity" },
+    desktop: { iphone: "desktop-only:mac-window-chrome" },
+  };
+  const errors = unreadSettingErrors(settings, unread);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /"tint" claims "implemented" on iphone, but the app never reads settings\.barTint/);
+  assert.throws(() => extractUnreadPhoneSettings("nothing here"), /unreadSettings/);
 });
 
 test("extractors parse settings, commands, mobile actions, and Cargo.toml dependencies", () => {

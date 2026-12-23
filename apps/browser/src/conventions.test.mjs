@@ -25,7 +25,7 @@ import {
 } from "../scripts/conventions/houseRules.mjs";
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "../scripts/conventions/scanners.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "expiring-skip", "docker-digest"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
@@ -473,6 +473,9 @@ function houseRules(path, src, lang, parts, add, markers) {
     }
     add("bare-sleep", path, sleeps);
   }
+  if (/^scripts\/release\/[^/]+\.test\.mjs$/.test(path)) {
+    for (const part of parts) if (part.lang === "js" && part.src === src) add("test-folder", path, [...part.code.matchAll(/\bmkdtemp(?:Sync)?\s*\(/g)].length);
+  }
   if (TEST_FILE.test(path)) {
     for (const part of parts) if (part.lang === "js") add("bash-rc", path, jsRcShells(part.code, part.codeAndStrings));
   }
@@ -892,6 +895,14 @@ if (ARGS.includes("--expired")) {
     assert.equal(locks('if ! mkdir -p "$out"; then exit 1; fi\n'), 0);
     assert.equal(locks('mkdir "$dir"\nmkdir -p "$out" || exit 1\n'), 0);
     assert.equal(locks('lockf -s -k -t 60 "$out/.swap.lockf" mv "$a" "$b"\n'), 0);
+  });
+  test("a release test that makes its own temporary folder counts, since testFolder deletes it at the end (#14622)", () => {
+    const own = (src, path = "scripts/release/hello.test.mjs") => violationsOf(path, src)["test-folder"] ?? 0;
+    assert.equal(own('const dir = mkdtempSync(join(tmpdir(), "hello-"));\n'), 1);
+    assert.equal(own('const dir = await mkdtemp(join(tmpdir(), "hello-"));\nconst more = fs.mkdtempSync(dir);\n'), 2);
+    assert.equal(own('import { mkdtempSync } from "node:fs";\nconst dir = testFolder("hello-");\nconst text = "mkdtempSync(";\n'), 0);
+    assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/lib/hello.test.mjs"), 0);
+    assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/release/hello.mjs"), 0);
   });
   test("a cd straight into mktemp's output counts, since a failed mktemp leaves the script in the checkout (#14590)", () => {
     const folders = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mktemp-cd"] ?? 0;
@@ -1417,6 +1428,61 @@ if (ARGS.includes("--expired")) {
     assert.ok(nodes.length > 5);
     const [first] = nodes;
     assert.deepEqual(nodes.filter(({ image }) => image !== first.image).map(({ path, image }) => `${path}: ${image}, not ${first.image}`), []);
+  });
+  test("the phone apps copy and share a page's address only through the link cleaner (#13385)", () => {
+    const sinks = /asteboard(?:\.general)?\.(?:urls?|strings?|items) = |\.(?:setItems|addItems|setObjects|setItemProviders)\(|forPasteboardType:|\bUIActivityViewController\(|\bShareLink\(|\bShareActivityView\(|\bTextShare\.present\(|\bshare\(text: S|\.setPrimaryClip\(|\bClipData\.new\w+\(|\bputExtra\(Intent\.EXTRA_(?:TEXT|STREAM),|\b(?:copy|share)Text\(context,|\bLocalClipboard|\bactions\.cleanLink = |\bUIAction\(title: String\(localized: "Share"\)/;
+    const roots = ["apps/iphone/App", "apps/iphone/Extensions", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources", "apps/android/app/src/main"];
+    const paths = git(["ls-files", "-z", "--", ...roots]).toString().split("\0").filter((path) => /\.(?:swift|kt)$/.test(path));
+    assert.ok(paths.length > 300);
+    const sinkOf = (path, line) => {
+      const [sink] = line.match(sinks) ?? [];
+      return sink && `${posix.basename(path)} ${sink.trim()}${/clean(?:Link|ShareItems)\(/.test(line) ? " cleaned" : ""}`;
+    };
+    const sinksIn = (path, text) => text.split("\n").map((line) => sinkOf(path, line)).filter(Boolean);
+    const found = paths.flatMap((path) => sinksIn(path, readFileSync(REPO + path, "utf8")));
+    const allowed = [
+      "AppUpdates.kt .setPrimaryClip(",
+      "BrowseForMeScreen.kt copyText(context,",
+      "BrowseForMeScreen.kt shareText(context,",
+      "DeckCardInteractions.swift UIActivityViewController(",
+      'DeckCardMenu.swift UIAction(title: String(localized: "Share") cleaned',
+      "DeckRoot.swift actions.cleanLink = cleaned",
+      "DownloadsList.swift ShareLink(",
+      "DuoBrowsing.swift TextShare.present(",
+      "LinkPasteboard.swift .setItems(",
+      "LinkPasteboard.swift asteboard.url =",
+      "LinkRow.swift ShareLink( cleaned",
+      "LiveServices.swift UIActivityViewController(",
+      "LiveServices.swift share(text: S",
+      "LiveServices.swift share(text: S",
+      "PageMenu.kt .setPrimaryClip(",
+      "PageMenu.kt ClipData.newPlainText( cleaned",
+      "PageMenu.kt putExtra(Intent.EXTRA_TEXT, cleaned",
+      "PageMenuRoot.swift ShareActivityView( cleaned",
+      "PageOverlayLayers.swift TextShare.present(",
+      "ResearchView.swift asteboard.general.string =",
+      "SearchStage.swift asteboard.general.string =",
+      "SettingsPanes.kt putExtra(Intent.EXTRA_TEXT,",
+      "ShareActivityView.swift UIActivityViewController(",
+      "SummaryCard.kt .setPrimaryClip(",
+      "SummaryCard.kt copyText(context,",
+      "SummaryCard.kt putExtra(Intent.EXTRA_TEXT,",
+      "SummaryCard.kt shareText(context,",
+      "TextShare.swift UIActivityViewController(",
+      'WebTab.swift UIAction(title: String(localized: "Share")',
+    ];
+    const unlisted = (writes) => {
+      const left = [...allowed];
+      return writes.filter((sink) => {
+        const at = left.indexOf(sink);
+        if (at >= 0) left.splice(at, 1);
+        return at < 0;
+      }).sort();
+    };
+    const again = sinksIn("LinkPasteboard.swift", "      pasteboard.url = rawURL");
+    assert.deepEqual(unlisted([...allowed, ...again]), again, "a second write of a listed kind needs its own line");
+    assert.deepEqual(unlisted(allowed.slice(1)), []);
+    assert.deepEqual(unlisted(found), [], "Copy and share page links with LinkPasteboard and core.cleanLink on iPhone, copyLink and shareLink on Android. List a write here only if it can't carry a page's address, or cleans it");
   });
   test("Android code saves a core with shutdown(), because close() returns before the last changes are written", () => {
     const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "apps/android/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);

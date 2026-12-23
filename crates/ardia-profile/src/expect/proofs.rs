@@ -10,6 +10,7 @@ fn any_token(minted: &[Option<Token>; STEPS]) -> Option<Token> {
 }
 
 #[kani::proof]
+#[kani::solver(kissat)]
 #[kani::unwind(18)]
 fn every_expectation_ends_at_most_once_without_leaks() {
     let mut registry = Registry::new();

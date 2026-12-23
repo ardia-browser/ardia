@@ -16,6 +16,7 @@ string_enum!(Command {
     ClearRecentlyClosed = "clearRecentlyClosed",
     FocusCommandBar = "focusCommandBar",
     ShowActions = "showActions",
+    OpenResultInBackground = "openResultInBackground",
     CloseTab = "closeTab",
     CloseAllTabs = "closeAllTabs",
     CloseDuplicateTabs = "closeDuplicateTabs",
@@ -427,6 +428,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         .keys(&["⌘L", "⌃F5"])
         .window(),
     spec(Command::ShowActions, "Show Command Bar Actions").window_off(),
+    spec(
+        Command::OpenResultInBackground,
+        "Open Command Bar Result in Background Tab",
+    )
+    .window_off(),
     spec(Command::CloseTab, "Close Tab")
         .symbol("xmark")
         .keys(&["⌘W"])

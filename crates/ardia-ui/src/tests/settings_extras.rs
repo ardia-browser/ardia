@@ -146,6 +146,32 @@ fn settings_lists_and_records_a_shortcut_for_each_profile(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn settings_records_shift_return_only_for_command_bar_results(cx: &mut TestAppContext) {
+    use ardia_state::shortcuts::{Platform, Shortcut};
+
+    let host = MockUiHost::fresh();
+    let handle = settings(cx, host.clone());
+    send(cx, handle, "keyboardShortcuts");
+    for (id, recorded) in [
+        ("openResultInBackground", true),
+        ("showActions", true),
+        ("newTab", false),
+    ] {
+        handle.with_view(cx, |view, window, cx| {
+            let rows = crate::settings::panes::shortcut_entries(view);
+            assert!(rows.iter().any(|row| row.id.as_ref() == id), "{id}");
+            let msg = Msg::Recording(Some(SharedString::new_static(id)));
+            view.handle(msg, window, cx);
+        });
+        cx.simulate_keystrokes(handle.into(), "shift-enter");
+        cx.run_until_parked();
+        let map = host.store().snapshot().shortcut_map(Platform::current());
+        let shift_return = Shortcut::parse_glyphs("⇧↩").expect("keys");
+        assert_eq!(map.bindings(id).contains(&shift_return), recorded, "{id}");
+    }
+}
+
+#[gpui::test]
 fn settings_records_side_buttons_for_the_profile_commands(cx: &mut TestAppContext) {
     use gpui::{MouseButton, NavigationDirection};
 

@@ -364,7 +364,7 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| spec.offered_on(platform) && !needs_a_window(spec.command))
-        .filter(|spec| spec.command != Command::ShowActions)
+        .filter(|spec| !spec.command.acts_on_bar_result())
         .filter(|spec| {
             !incognito
                 || !matches!(

@@ -530,7 +530,7 @@ pub fn mouse_action_for(id: &str, flags: u64) -> Box<dyn Action> {
 
 fn contexts_for(id: &str) -> &'static [&'static str] {
     match Command::parse_id(id) {
-        Some((Command::ShowActions, _)) => &[BAR_CONTEXT],
+        Some((command, _)) if command.acts_on_bar_result() => &[BAR_CONTEXT],
         Some((command, _)) if command.is_app_wide() => &[APP_CONTEXT],
         Some((command, _)) if command.allowed_in_little_ardia() => {
             &[BROWSER_CONTEXT, LITTLE_CONTEXT]

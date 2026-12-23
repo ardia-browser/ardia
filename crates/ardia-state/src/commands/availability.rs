@@ -66,6 +66,11 @@ pub fn offers_video_tour() -> bool {
 }
 
 impl Command {
+    pub fn acts_on_bar_result(self) -> bool {
+        use Command::*;
+        matches!(self, ShowActions | OpenResultInBackground)
+    }
+
     pub fn acts_on_peek(self) -> bool {
         use Command::*;
         matches!(

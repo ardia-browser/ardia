@@ -243,3 +243,55 @@ fn the_list_opens_under_the_sidebar_address_field(cx: &mut TestAppContext) {
         Variant::Dropdown,
     );
 }
+
+#[gpui::test]
+fn own_shortcuts_run_on_the_highlighted_result(cx: &mut TestAppContext) {
+    for background in ["⇧↩", "⌘J"] {
+        let browser = bar_with_results(cx);
+        rebind(&browser, cx, "openResultInBackground", Some(background));
+        let press = if background == "⌘J" {
+            "cmd-j"
+        } else {
+            "shift-enter"
+        };
+        for open_list_first in [false, true] {
+            let (active, tabs) = (browser.active(), browser.tab_count());
+            if !browser.view(cx, |view| view.panel.is_open()) {
+                browser.keys(cx, "cmd-l");
+                browser.typed(cx, "example");
+            }
+            if open_list_first {
+                browser.keys(cx, "cmd-k");
+                assert!(actions_open(&browser, cx));
+            }
+            browser.keys(cx, press);
+            assert_eq!(browser.tab_count(), tabs + 1, "{background}");
+            assert_eq!(browser.active(), active, "{background}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
+    let browser = bar_with_results(cx);
+    let keys = |cx: &mut TestAppContext, action: RowAction| {
+        browser.view(cx, |view| {
+            let (_, row) = view.panel.actions_row().expect("the list is open");
+            action.keys(row, &view.state)
+        })
+    };
+    browser.keys(cx, "cmd-k");
+    assert_eq!(keys(cx, RowAction::CopyUrl), None);
+    browser.keys(cx, "escape");
+    browser.typed(cx, ".org");
+    browser.keys(cx, "cmd-k");
+    assert_eq!(keys(cx, RowAction::Open).as_deref(), Some("↩"));
+    assert_eq!(keys(cx, RowAction::OpenInSplitView).as_deref(), Some("⌥↩"));
+    assert_eq!(keys(cx, RowAction::OpenInBackground), None);
+    assert_eq!(keys(cx, RowAction::CopyUrl).as_deref(), Some("⇧⌘C"));
+    browser.keys(cx, "cmd-shift-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("https://example.org"));
+    rebind(&browser, cx, "openResultInBackground", Some("⇧↩"));
+    assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⇧↩"));
+}

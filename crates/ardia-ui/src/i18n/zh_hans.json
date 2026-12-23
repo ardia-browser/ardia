@@ -1403,6 +1403,7 @@
  "Open Bookmark": "打开书签",
  "Open Chromium Settings": "打开 Chromium 设置",
  "Open Command Bar": "打开命令栏",
+ "Open Command Bar Result in Background Tab": "在后台标签页中打开命令栏结果",
  "Show Command Bar Actions": "显示命令栏结果的操作",
  "Open Extension": "打开扩展程序",
  "Open File…": "打开文件…",

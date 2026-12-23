@@ -578,8 +578,9 @@ fun DeckBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BarIconButton(
-                    vector = if (searching) ArdiaSymbols.xmark else ArdiaSymbols.magnifyingglass,
-                    label = if (searching) "Close Search" else "Search Tabs",
+                    vector = if (searching) ArdiaSymbols.arrowRight else ArdiaSymbols.magnifyingglass,
+                    flipped = searching,
+                    label = if (searching) "Back" else "Search Tabs",
                     onClick = {
                         if (searching) onQuery("")
                         searching = !searching
@@ -587,7 +588,7 @@ fun DeckBar(
                     size = 20.dp,
                 )
                 if (searching || fraction > 0f) {
-                    Box(Modifier.weight(1f).padding(end = 16.dp).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.weight(1f).padding(end = if (query.isEmpty()) 16.dp else 0.dp).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
                         BasicTextField(
                             value = query,
@@ -602,6 +603,9 @@ fun DeckBar(
                             }),
                             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
                         )
+                    }
+                    if (searching && query.isNotEmpty()) {
+                        BarIconButton(ArdiaSymbols.xmark, "Clear text", { onQuery("") }, size = 20.dp)
                     }
                 }
             }

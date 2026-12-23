@@ -1178,6 +1178,16 @@ mod tests {
             "search received a hidden keystroke"
         );
         assert!(!focused(cx), "release notes left search focused");
+        browser.update(cx, |_, window, cx| {
+            let contexts = window.context_stack();
+            let keys = crate::tests::support::leak(crate::tests::support::chord("cmd-t"));
+            let new_tab = gpui::Keystroke::parse(keys).unwrap();
+            assert!(
+                crate::keybindings::reserved_command_for(&new_tab, &contexts, cx).is_some()
+                    || contexts.iter().any(|entry| entry.contains("BrowserWindow")),
+                "shortcuts are dead while the release notes are open: {contexts:?}"
+            );
+        });
         browser.keys(cx, "escape");
         settle_postcard(&browser, cx);
         assert!(browser.bounds(cx, "ntp-notes-page").is_none());

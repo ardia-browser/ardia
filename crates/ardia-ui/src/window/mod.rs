@@ -41,6 +41,7 @@ pub mod place_at;
 pub mod preview_hooks;
 pub mod profile_pager;
 pub mod retiring_page;
+pub(crate) mod root_focus;
 pub(crate) mod root_wake;
 pub mod saved_frame;
 pub mod sidebar_peek;

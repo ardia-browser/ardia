@@ -136,6 +136,7 @@ chromium-console-flood-limit.patch
 chromium-value-store-bloom-filter.patch
 chromium-selection-direction-fast-return.patch
 chromium-html-fastpath-sectioning-tags.patch
+chromium-split-view-needs-new-active-tab.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch

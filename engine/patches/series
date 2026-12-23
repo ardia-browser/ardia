@@ -202,6 +202,7 @@ chromium chromium-console-flood-limit.patch
 chromium chromium-value-store-bloom-filter.patch
 chromium chromium-selection-direction-fast-return.patch
 chromium chromium-html-fastpath-sectioning-tags.patch
+chromium chromium-split-view-needs-new-active-tab.patch
 
 layer engine/chromium
 layer engine/ardiacore mac

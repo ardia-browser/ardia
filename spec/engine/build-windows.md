@@ -522,6 +522,7 @@ a Windows build needs.
 | `chromium-value-store-bloom-filter.patch` | applies | OS-neutral | Shared; Windows extension settings open through the same `LazyLevelDb` with the same Bloom filter |
 | `chromium-selection-direction-fast-return.patch` | applies | OS-neutral | Shared; Windows renderers send the same selection bounds IPC through `WebFrameWidgetImpl::GetSelectionBoundsInWindow`, so a cleared selection skips the same forced layout as on macOS and Linux |
 | `chromium-html-fastpath-sectioning-tags.patch` | applies | OS-neutral | Shared; keeps `innerHTML` and `template.innerHTML` with sectioning, heading, `hr` and phrasing tags on Blink's fast fragment parser on Windows as on macOS and Linux |
+| `chromium-split-view-needs-new-active-tab.patch` | applies | OS-neutral | Shared; the Windows host keeps such a new tab in the background until the app shows it |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

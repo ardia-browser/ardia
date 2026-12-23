@@ -28,7 +28,7 @@
         overscroll-behavior: none;
         background: #262a33;
         color: #ece8f2;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-family: "Helvetica Neue", Arial, sans-serif;
       }
       #desktop {
         position: fixed;
@@ -59,6 +59,13 @@
         box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
         pointer-events: none;
         z-index: 3;
+      }
+      html.embed,
+      html.embed body {
+        overscroll-behavior-y: auto;
+      }
+      html.embed #window:not(:fullscreen) > canvas {
+        touch-action: pan-y pinch-zoom !important;
       }
       html.embed,
       html.embed body,
@@ -174,6 +181,7 @@
 
       const params = new URLSearchParams(location.search);
       const embedded = params.has("embed") && params.get("embed") !== "0";
+      const sidebarAddress = embedded && params.get("address") === "sidebar";
       if (embedded) document.documentElement.classList.add("embed");
 
       const frame = document.getElementById("window");
@@ -318,6 +326,11 @@
       let reportedError = false;
       let readyTimer = 0;
 
+      const reportLayout = () => notifyParent({
+        type: "ardia-demo:ready",
+        sidebarAddress: frame.querySelector("canvas")?.dataset.trafficLightOrigin === "18 17",
+      });
+
       const markReady = () => {
         if (reportedReady) return;
         reportedReady = true;
@@ -325,7 +338,8 @@
         window.__ardiaDemoReadyMs = Math.round(performance.now() - started);
         loading.classList.add("hidden");
         setTimeout(() => loading.remove(), 250);
-        notifyParent({ type: "ardia-demo:ready" });
+        reportLayout();
+        window.ardiaWarmPages?.();
       };
 
       const markError = message => {
@@ -336,18 +350,27 @@
         notifyParent({ type: "ardia-demo:error", message });
       };
 
-      const markEngaged = () => {
+      const markEngaged = event => {
         if (reportedEngaged || !reportedReady) return;
+        if (event.type === "pointerdown" && event.pointerType === "touch") return;
         reportedEngaged = true;
         notifyParent({ type: "ardia-demo:engaged" });
       };
 
-      window.addEventListener("pointerdown", markEngaged, { capture: true, passive: true });
-      window.addEventListener("keydown", markEngaged, { capture: true, passive: true });
+      if (embedded && window.parent !== window) {
+        window.addEventListener("wheel", event => {
+          if (event.ardiaPhase || document.fullscreenElement || event.target.closest?.("[data-page]")) return;
+          if (Math.abs(event.deltaY) >= Math.abs(event.deltaX)) event.stopImmediatePropagation();
+        }, { capture: true, passive: true });
+      }
+      const activationEvents = ["pointerdown", "pointerup", "keydown", "wheel"];
+      for (const type of activationEvents) {
+        window.addEventListener(type, markEngaged, { capture: true, passive: true });
+      }
       window.addEventListener("message", event => {
         if (event.source !== window.parent || event.origin !== location.origin) return;
         if (event.data && event.data.type === "ardia-demo:hello") {
-          if (reportedReady) notifyParent({ type: "ardia-demo:ready" });
+          if (reportedReady) reportLayout();
           else if (reportedError) notifyParent({ type: "ardia-demo:error", message: status.textContent || "failed" });
         }
       });
@@ -364,14 +387,43 @@
       const WASM_PATH = "./ardia_web_demo_bg.28f573f2.wasm";
       const WASM_INTEGRITY = "sha256-KPVz8kL7a3v8L1knPFXtYNobSZoh2N9Xj5uQtD2MhXM=";
 
+      async function selectSidebarAddress(canvas) {
+        if (WASM_PATH !== "./ardia_web_demo_bg.28f573f2.wasm" || canvas?.dataset.trafficLightOrigin !== "18 23") return;
+        const painted = () => new Promise(resolve => {
+          const start = performance.now();
+          const check = now => now - start >= 50 ? resolve() : requestAnimationFrame(check);
+          requestAnimationFrame(check);
+        });
+        const click = async (x, y, button = 0) => {
+          for (const type of ["pointermove", "pointerdown", "pointerup"]) {
+            canvas.dispatchEvent(new PointerEvent(type, {
+              view: window, bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+              clientX: x, clientY: y, button: type === "pointermove" ? -1 : button,
+              buttons: type === "pointerdown" ? (button === 2 ? 2 : 1) : 0,
+            }));
+          }
+          await painted();
+        };
+        const sidebarGap = [132, 117];
+        const browserLayout = [280, 331];
+        const addressBarInSidebar = [466, 466];
+        loading.style.pointerEvents = "none";
+        await painted();
+        await click(...sidebarGap, 2);
+        await click(...browserLayout);
+        await click(...addressBarInSidebar);
+        if (canvas.dataset.trafficLightOrigin !== "18 17") await click(2, 2);
+      }
+
       readyTimer = window.setTimeout(() => {
         if (!reportedReady) markError("Timed out initializing WebAssembly GPUI renderer");
       }, 30000);
 
       try {
         await init({ module_or_path: fetch(WASM_PATH, { integrity: WASM_INTEGRITY }) });
-        const hideWhenReady = () => {
+        const hideWhenReady = async () => {
           if (window.__ardiaDemoReady) {
+            if (sidebarAddress) await selectSidebarAddress(frame.querySelector("canvas"));
             markReady();
           } else if (!reportedError) {
             requestAnimationFrame(hideWhenReady);

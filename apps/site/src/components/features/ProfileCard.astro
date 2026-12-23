@@ -1,0 +1,261 @@
+---
+import SiteIcon from "./SiteIcon.astro";
+
+const profiles = [
+  {
+    name: "Personal",
+    pinned: ["gmail", "youtube", "spotify"],
+    tabs: [
+      { site: "youtube", title: "Aurora from the Space Station" },
+      { site: "notion", title: "Iceland in February" },
+      { site: "netflix", title: "Netflix" },
+    ],
+  },
+  {
+    name: "Work",
+    pinned: ["gmail", "linear", "github"],
+    tabs: [
+      { site: "github", title: "Add winter poster #482" },
+      { site: "figma", title: "Winter poster" },
+      { site: "linear", title: "WEB-214 Winter poster" },
+    ],
+  },
+  {
+    name: "Side project",
+    pinned: ["github", "figma", "notion"],
+    tabs: [
+      { site: "figma", title: "App icon ideas" },
+      { site: "github", title: "Fix the weather widget" },
+      { site: "notion", title: "What to build next" },
+    ],
+  },
+] as const;
+---
+
+<article class="feature profiles" aria-labelledby="profiles-title" data-profiles data-profile="0">
+  <h3 id="profiles-title">Profiles</h3>
+  <p>Swipe from home to work. Each has its own tabs, logins and color.</p>
+  <div class="stage" data-profile-stage aria-hidden="true">
+    <div class="wash home"></div>
+    <div class="wash work" data-profile-layer="1"></div>
+    <div class="wash side" data-profile-layer="2"></div>
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="names">{profiles.map(({ name }) => <b>{name}</b>)}</div>
+    <div class="track" data-profile-track>
+      {profiles.map(({ pinned, tabs }) => (
+        <div class="profile">
+          <div class="tiles">{pinned.map((site) => <span><SiteIcon site={site} /></span>)}</div>
+          {tabs.map(({ site, title }, index) => <div class:list={["row", { current: index === 0 }]}><SiteIcon site={site} />{title}</div>)}
+        </div>
+      ))}
+    </div>
+    <div class="dots">{profiles.map(() => <i></i>)}</div>
+    <div class="fingers" data-profile-fingers><i></i><i></i></div>
+  </div>
+</article>
+
+<style>
+  .stage {
+    --u: 1px;
+    position: relative;
+    flex: 1;
+    align-self: stretch;
+    isolation: isolate;
+    min-height: 0;
+    margin: 18px 0 calc(-1 * var(--pad));
+    overflow: hidden;
+    border-radius: 14px 14px 0 0;
+    font: 400 0.8125rem/1.3 "Inter", "Inter Fallback", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+    touch-action: pan-y;
+    overscroll-behavior-x: contain;
+  }
+  .stage[data-held] {
+    cursor: grabbing;
+  }
+  .stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 0.5px rgb(15 24 44 / 0.3);
+    pointer-events: none;
+  }
+  .wash {
+    position: absolute;
+    inset: 0;
+  }
+  .wash[data-profile-layer] {
+    opacity: 0;
+  }
+  .home {
+    background: radial-gradient(ellipse 110% 80% at 0% 100% in oklab, #c0a0ff, transparent 96%), linear-gradient(130deg in oklab, #ffa3b7, #ffd9a4);
+  }
+  .work {
+    background: radial-gradient(ellipse 110% 80% at 0% 100% in oklab, #007875, transparent 96%), linear-gradient(130deg in oklab, #2a1550, #134eb2);
+  }
+  .side {
+    background: radial-gradient(ellipse 110% 80% at 0% 100% in oklab, #64d5ee, transparent 96%), linear-gradient(130deg in oklab, #e2f681, #68e5ad);
+  }
+  .lights {
+    position: absolute;
+    top: 17px;
+    left: 18px;
+    z-index: 1;
+    display: flex;
+    gap: 9px;
+  }
+  .lights i {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #ec6b60;
+    box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.18);
+  }
+  .lights i:nth-child(2) {
+    background: #f4bf4f;
+  }
+  .lights i:nth-child(3) {
+    background: #61c554;
+  }
+  .track {
+    position: relative;
+    display: flex;
+    height: 100%;
+  }
+  .profile {
+    --ink: #3a1626;
+    flex: 0 0 100%;
+    padding: 46px 10px 0;
+    color: var(--ink);
+  }
+  .profile:nth-child(2) {
+    --ink: #eef4ff;
+  }
+  .profile:nth-child(3) {
+    --ink: #10392c;
+  }
+  .names {
+    position: absolute;
+    top: 0;
+    left: 92px;
+    display: grid;
+    align-items: center;
+    height: 46px;
+    color: #3a1626;
+    font-weight: 600;
+  }
+  .names b {
+    grid-area: 1 / 1;
+    font-weight: inherit;
+    opacity: 0;
+    transition: opacity 220ms ease;
+  }
+  .names b:nth-child(2) {
+    color: #eef4ff;
+  }
+  .names b:nth-child(3) {
+    color: #10392c;
+  }
+  .profiles[data-profile="0"] .names b:nth-child(1),
+  .profiles[data-profile="1"] .names b:nth-child(2),
+  .profiles[data-profile="2"] .names b:nth-child(3) {
+    opacity: 1;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: calc(6 * var(--u));
+    margin-bottom: calc(6 * var(--u));
+  }
+  .tiles span,
+  .current {
+    background: rgb(255 255 255 / 0.42);
+    box-shadow: inset 0 0 0 0.5px rgb(15 24 44 / 0.1), inset 0 0.5px 0 rgb(255 255 255 / 0.6);
+  }
+  .tiles span {
+    display: grid;
+    place-items: center;
+    height: calc(38 * var(--u));
+    border-radius: calc(10 * var(--u));
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--u));
+    height: calc(34 * var(--u));
+    margin-bottom: calc(3 * var(--u));
+    padding: 0 calc(10 * var(--u));
+    border-radius: calc(10 * var(--u));
+    white-space: nowrap;
+  }
+  .row :global(.site-icon) {
+    flex: none;
+  }
+  .current {
+    background: rgb(255 255 255 / 0.72);
+    font-weight: 500;
+  }
+  .profile:nth-child(2) :is(.tiles span, .current) {
+    background: rgb(255 255 255 / 0.17);
+    box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.16);
+  }
+  .profile:nth-child(2) :global(.site-icon path[fill="#1f2328"]),
+  .profile:nth-child(2) :global(.site-icon path[fill="#191919"]) {
+    fill: #fff;
+  }
+  .profile:nth-child(2) :global(.site-icon path[fill="#5e6ad2"]) {
+    fill: #a5adf5;
+  }
+  .dots {
+    position: absolute;
+    bottom: 9px;
+    left: 0;
+    display: flex;
+    justify-content: center;
+    gap: calc(7 * var(--u));
+    width: 100%;
+  }
+  .dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #fff;
+    opacity: 0.45;
+    transition: opacity 260ms ease;
+  }
+  .profiles[data-profile="0"] .dots i:nth-child(1),
+  .profiles[data-profile="1"] .dots i:nth-child(2),
+  .profiles[data-profile="2"] .dots i:nth-child(3) {
+    opacity: 1;
+  }
+  .fingers {
+    position: absolute;
+    bottom: 34px;
+    left: 0;
+    display: flex;
+    gap: 9px;
+    opacity: 0;
+    transition: opacity 220ms ease;
+  }
+  .fingers[data-shown] {
+    opacity: 1;
+  }
+  .fingers i {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.5);
+    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.95), 0 3px 12px rgb(15 24 44 / 0.3);
+    transform: scale(1.22);
+    transition: transform 200ms var(--ease-out);
+  }
+  .fingers i:first-child {
+    translate: 0 7px;
+  }
+  .fingers[data-pressed] i {
+    transform: none;
+  }
+</style>

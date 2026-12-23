@@ -1,3 +1,4 @@
+mod look;
 mod profiles;
 
 use std::sync::Arc;
@@ -404,6 +405,7 @@ pub const SIDEBAR_SYMBOLS: &[(&str, &str)] = &[
     ("reopen", "clock.arrow.circlepath"),
     ("newGroup", "folder.badge.plus"),
     ("addShared", "person.2"),
+    ("editTheme", "paintpalette"),
     ("closeDuplicates", "square.on.square"),
     ("closeAll", "xmark"),
 ];
@@ -1919,12 +1921,7 @@ pub fn sidebar_menu_with(
             true,
         )])
         .collect(),
-        vec![MenuEntry::submenu(
-            "browserLayout",
-            "Browser Layout",
-            Some(Icon::SidebarLeft),
-            browser_layout_items(state, window),
-        )],
+        look::look_section(state, window),
         vec![
             {
                 let duplicates = crate::sidebar::overflow_menu::duplicate_tabs(state, window);

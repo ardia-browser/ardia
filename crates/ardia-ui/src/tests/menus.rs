@@ -284,6 +284,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Sort Tabs",
             "-",
             "Browser Layout",
+            "Edit Theme…",
             "-",
             "Close Duplicate Tabs",
             "Close All Tabs",
@@ -307,12 +308,13 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_incognito_sidebar_menu_has_no_live_folder(cx: &mut TestAppContext) {
+fn the_incognito_sidebar_menu_has_no_live_folder_or_theme(cx: &mut TestAppContext) {
     let browser = Browser::open_kind(cx, ardia_state::windows::WindowKind::Incognito, |_| {});
     let state = browser.state();
     let window = window_of(&browser, &state);
     let sidebar = sidebar_menu(&state, &window);
     assert!(!titles(&sidebar).contains(&"New Live Folder".to_owned()));
+    assert!(!titles(&sidebar).contains(&"Edit Theme…".to_owned()));
 }
 
 fn pins(msg: &Msg) -> bool {

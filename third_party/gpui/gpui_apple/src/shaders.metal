@@ -593,8 +593,9 @@ float4 sample_minified(texture2d<float> atlas, sampler linear_sampler,
   float4 total = float4(0.);
   for (float y = 0.; y < taps.y; y += 1.) {
     for (float x = 0.; x < taps.x; x += 1.) {
-      float2 texel_center = floor((first_tap + float2(x, y) * tap_step) * atlas_size) + 0.5;
-      float4 tap = atlas.sample(linear_sampler, texel_center / atlas_size, level(0.));
+      float2 tap_texel = (first_tap + float2(x, y) * tap_step) * atlas_size;
+      float2 snapped_texel = select(tap_texel, floor(tap_texel) + 0.5, taps > 1.);
+      float4 tap = atlas.sample(linear_sampler, snapped_texel / atlas_size, level(0.));
       total += float4(tap.rgb * tap.a, tap.a);
     }
   }

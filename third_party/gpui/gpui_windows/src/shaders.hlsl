@@ -1379,8 +1379,9 @@ float4 sample_minified(float2 tile_position, float4 footprint) {
     float4 total = 0.0;
     [loop] for (float y = 0.0; y < taps.y; y += 1.0) {
         [loop] for (float x = 0.0; x < taps.x; x += 1.0) {
-            float2 texel_center = floor((first_tap + float2(x, y) * tap_step) * atlas_size) + 0.5;
-            float4 tap = t_sprite.SampleLevel(s_sprite, texel_center / atlas_size, 0.0);
+            float2 tap_texel = (first_tap + float2(x, y) * tap_step) * atlas_size;
+            float2 snapped_texel = taps > 1.0 ? floor(tap_texel) + 0.5 : tap_texel;
+            float4 tap = t_sprite.SampleLevel(s_sprite, snapped_texel / atlas_size, 0.0);
             total += float4(tap.rgb * tap.a, tap.a);
         }
     }

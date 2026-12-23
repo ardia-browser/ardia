@@ -1467,8 +1467,9 @@ fn sample_minified(tile_position: vec2<f32>, footprint: vec4<f32>) -> vec4<f32> 
     var total = vec4<f32>(0.0);
     for (var y = 0.0; y < taps.y; y += 1.0) {
         for (var x = 0.0; x < taps.x; x += 1.0) {
-            let texel_center = floor((first_tap + vec2<f32>(x, y) * tap_step) * atlas_size) + 0.5;
-            let texel = textureSampleLevel(t_sprite, s_sprite, texel_center / atlas_size, 0.0);
+            let tap_texel = (first_tap + vec2<f32>(x, y) * tap_step) * atlas_size;
+            let snapped_texel = select(tap_texel, floor(tap_texel) + 0.5, taps > vec2<f32>(1.0));
+            let texel = textureSampleLevel(t_sprite, s_sprite, snapped_texel / atlas_size, 0.0);
             total += vec4<f32>(texel.rgb * texel.a, texel.a);
         }
     }

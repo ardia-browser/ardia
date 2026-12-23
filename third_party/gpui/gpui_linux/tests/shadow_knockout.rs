@@ -173,7 +173,17 @@ fn drawn_row(
     side: i32,
     texel: fn(i32) -> [u8; 4],
 ) -> Vec<u8> {
-    let bytes: Vec<u8> = (0..side * side).flat_map(|i| texel(i % side)).collect();
+    let texels = (0..side * side).map(|i| texel(i % side)).collect();
+    drawn_rows(renderer, image, (side, side), texels).swap_remove(8)
+}
+
+fn drawn_rows(
+    renderer: &mut WgpuHeadlessRenderer,
+    image: usize,
+    (width, height): (i32, i32),
+    texels: Vec<[u8; 4]>,
+) -> Vec<Vec<u8>> {
+    let bytes = texels.concat();
     let tile = renderer
         .sprite_atlas()
         .get_or_insert_with(
@@ -184,7 +194,7 @@ fn drawn_row(
             }),
             &mut || {
                 Ok(Some((
-                    size(DevicePixels(side), DevicePixels(side)),
+                    size(DevicePixels(width), DevicePixels(height)),
                     Cow::Borrowed(&bytes),
                 )))
             },
@@ -221,8 +231,37 @@ fn drawn_row(
         .render_scene_to_image(&scene, window)
         .expect("image scene rendered");
     (0..DRAWN_SIDE as u32)
-        .map(|x| shown.get_pixel(x, 8).0[0])
+        .map(|y| {
+            (0..DRAWN_SIDE as u32)
+                .map(|x| shown.get_pixel(x, y).0[0])
+                .collect()
+        })
         .collect()
+}
+
+#[test]
+fn an_image_shrunk_one_way_stays_smooth_where_it_is_stretched() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    let [unshrunk, shrunk] = [(9_007, DRAWN_SIDE), (9_008, 64)].map(|(image, width)| {
+        let texels = (0..width * 2)
+            .map(|i| if i < width { [0, 0, 0, 255] } else { [255; 4] })
+            .collect();
+        let rows = drawn_rows(&mut renderer, image, (width, 2), texels);
+        let between_texel_centers = &rows[4..12];
+        between_texel_centers
+            .iter()
+            .map(|row| row[8])
+            .collect::<Vec<u8>>()
+    });
+    assert!(
+        unshrunk
+            .iter()
+            .zip(&shrunk)
+            .all(|(a, b)| a.abs_diff(*b) <= 1),
+        "unshrunk {unshrunk:?}, shrunk {shrunk:?}"
+    );
 }
 
 #[test]

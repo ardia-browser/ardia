@@ -263,7 +263,7 @@ fn word_id(segment: &str) -> Option<&str> {
 
 pub fn meeting_of(url: &str) -> Option<(MeetingProvider, String)> {
     let (scheme, h, port, p) = split_url(url)?;
-    if scheme != "https" || port.is_some_and(|port| port != "443") {
+    if scheme != "https" || port.is_some_and(|port| port != "443") || !h.is_ascii() {
         return None;
     }
     if h == "meet.google.com" {
@@ -849,6 +849,12 @@ mod tests {
         assert_eq!(
             related_links(&e),
             vec!["https://docs.example.com/x".to_owned()]
+        );
+        let mut unicode = event(0, 1);
+        unicode.notes = Some("Agenda https://bücher.example/notes".into());
+        assert_eq!(
+            related_links(&unicode),
+            vec!["https://bücher.example/notes".to_owned()]
         );
     }
 

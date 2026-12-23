@@ -21,26 +21,52 @@ pub(super) fn split_url(url: &str) -> Option<(&'static str, String, Option<&str>
     {
         return None;
     }
-    let (raw_host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => {
-            if p.is_empty()
-                || !p.chars().all(|c| c.is_ascii_digit())
-                || p.parse::<u16>().ok().filter(|n| *n > 0).is_none()
-            {
-                return None;
-            }
-            (h, Some(p))
+    let (raw_host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let end = after_open.find(']')?;
+        let bracketed = &authority[..end + 2];
+        let tail = &authority[end + 2..];
+        let port = match tail {
+            "" => None,
+            rest => Some(rest.strip_prefix(':')?),
+        };
+        (bracketed, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
         }
-        None => (authority, None),
     };
-    let host = raw_host.to_ascii_lowercase();
-    let host_ok = !host.is_empty()
-        && !host.starts_with('.')
-        && !host.ends_with('.')
-        && !host.contains("..")
-        && host
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+    let port = match port {
+        None => None,
+        Some(p)
+            if !p.is_empty()
+                && p.chars().all(|c| c.is_ascii_digit())
+                && p.parse::<u16>().ok().filter(|n| *n > 0).is_some() =>
+        {
+            Some(p)
+        }
+        Some(_) => return None,
+    };
+    let host = raw_host.to_lowercase();
+    let host_ok = if host.starts_with('[') {
+        host.ends_with(']')
+            && host.len() > 2
+            && host[1..host.len() - 1]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    } else {
+        !host.is_empty()
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && !host.contains("..")
+            && host.chars().all(|c| {
+                !c.is_ascii()
+                    || c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || c == '.'
+                    || c == '-'
+            })
+    };
     if !host_ok {
         return None;
     }

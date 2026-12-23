@@ -7,6 +7,7 @@ use ardia_ui::plugins::disclosure::{AccessItem, AccessToggle, Blast, ToggleState
 use serde::{Deserialize, Serialize};
 
 use super::capabilities::Capability;
+use super::contributions::ExtensionDecl;
 pub use super::grant_set::{Activation, Grant, GrantSet};
 use super::manifest::ManifestV3;
 use crate::state_files::{self, Saved};
@@ -563,6 +564,34 @@ fn listed(items: &[String], limit: usize) -> String {
     }
 }
 
+fn names_a_site(pattern: &str) -> bool {
+    let Some(("*" | "http" | "https", rest)) = pattern.split_once("://") else {
+        return false;
+    };
+    let host = rest.split(['/', ':']).next().unwrap_or_default();
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"*.-".contains(&byte);
+    let named = host.split('.').filter(|label| !matches!(*label, "" | "*"));
+    host.bytes().all(plain) && named.count() > 1
+}
+
+fn extension_details(extension: &ExtensionDecl) -> Vec<String> {
+    let name = &extension.name;
+    let mut details = Vec::new();
+    let mut sites: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for permission in &extension.permissions {
+        match permission.split_once(": ") {
+            Some((key, site)) if names_a_site(site) => {
+                sites.entry(key).or_default().push(site.to_owned());
+            }
+            _ => details.push(format!("{name}: {permission}")),
+        }
+    }
+    for (key, sites) in sites {
+        details.push(format!("{name}: {key}: {}", listed(&sites, 6)));
+    }
+    details
+}
+
 pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
     let contributions = &manifest.contributions;
     let mut items = Vec::new();
@@ -585,10 +614,10 @@ pub fn page_items(manifest: &ManifestV3) -> Vec<AccessItem> {
         });
     }
     for extension in &contributions.extensions {
-        for permission in &extension.permissions {
+        for detail in extension_details(extension) {
             items.push(AccessItem {
                 blast: Blast::PageScripts,
-                detail: format!("{}: {permission}", extension.name),
+                detail,
             });
         }
     }
@@ -709,6 +738,78 @@ mod tests {
             "{lines:?}"
         );
         assert!(!texts(what_it_gets(&declared, false)).contains(&CONTROLS_ARDIA_LINE.to_owned()));
+    }
+
+    fn extension_lines(permissions: &[String]) -> Vec<String> {
+        let mut declared = manifest("{}");
+        declared.contributions.extensions = vec![ExtensionDecl {
+            name: "bangs".into(),
+            path: "bangs.crx".into(),
+            crx: true,
+            permissions: permissions.to_vec(),
+        }];
+        page_items(&declared)
+            .into_iter()
+            .map(|item| item.detail)
+            .collect()
+    }
+
+    #[test]
+    fn an_extension_with_many_sites_lists_six_and_counts_the_rest() {
+        let mut permissions: Vec<String> = (0..190)
+            .map(|n| format!("host_permissions: *://*.site{n:03}.com/search*"))
+            .collect();
+        permissions.push("permissions: storage".into());
+        permissions.push("permissions: webRequest".into());
+        let lines = extension_lines(&permissions);
+        assert_eq!(
+            lines[1..],
+            [
+                "bangs: permissions: storage",
+                "bangs: permissions: webRequest",
+                "bangs: host_permissions: *://*.site000.com/search*, *://*.site001.com/search*, *://*.site002.com/search*, *://*.site003.com/search*, *://*.site004.com/search*, *://*.site005.com/search* and 184 more",
+            ]
+        );
+    }
+
+    #[test]
+    fn access_that_names_no_site_is_never_counted_away() {
+        let fillers: [fn(usize) -> String; 6] = [
+            |n| format!("*://*.site{n:02}.com/*"),
+            |n| format!("*://*/!{n:02}"),
+            |n| format!("*://*/*.{n:02}"),
+            |n| format!("*://a{n:02}/*"),
+            |n| format!("http://localhost:30{n:02}/*"),
+            |n| format!("file:///a{n:02}/*"),
+        ];
+        for broad in [
+            "<all_urls>",
+            "*://*/*",
+            "http://*/*",
+            "https://*/*",
+            "https://*:443/*",
+            "https://*.com/*",
+            "https://*.com./*",
+            "https://*.com.\u{ad}/*",
+            "https://*.com.%C2%AD/*",
+            "https://*.%C2%AD.%C2%AD/*",
+            "file:///*",
+            "file://any.host/*",
+        ] {
+            for key in ["host_permissions", "permissions", "content_scripts.matches"] {
+                for filler in fillers {
+                    let mut permissions: Vec<String> =
+                        (0..40).map(|n| format!("{key}: {}", filler(n))).collect();
+                    permissions.push(format!("{key}: {broad}"));
+                    permissions.sort();
+                    let shown = extension_lines(&permissions).join(" ");
+                    assert!(
+                        shown.split([' ', ',']).any(|word| word == broad),
+                        "{broad} is hidden: {shown}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -59,7 +59,10 @@ switch. Its page's **What it gets** lists everything it declares, grouped by bla
 (Subprocesses, Filesystem, Network, CDP DevTools, Engine & Browser State, Browser & Tabs, Chrome &
 Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboard, plus Private
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
-says it has no special access. Installing an official plugin turns it on.
+says it has no special access. A bundled extension's lists of sites show six patterns each and count the
+rest, so the question before a plugin turns on stays short enough to answer. Access that names no
+plain domain, such as `<all_urls>` or `*://*.com/*`, is always shown. Installing an official plugin
+turns it on.
 
 Official plugins follow Ardia's pinned catalog (`apps/browser/official-plugins.json`). When Ardia
 launches with a newer pin for an official plugin you installed, it updates it in the background:

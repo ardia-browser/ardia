@@ -36,8 +36,9 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab, TabId, WindowId};
 use gpui::{
-    AnyWindowHandle, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point,
+    AnyWindowHandle, AppContext as _, Context, HeadlessAppContext, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
+    PlatformInput, Point, Render, Styled as _, Window,
 };
 
 use ardia_ui::mock::MockUiHost;
@@ -58,6 +59,37 @@ fn headless() -> HeadlessAppContext {
         .expect("the bundled fonts load");
     cx.update(bind_global_keybindings);
     cx
+}
+
+struct Word;
+
+impl Render for Word {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .size_full()
+            .bg(gpui::white())
+            .text_color(gpui::black())
+            .font_family(ardia_ui::look::ui_font())
+            .child("Ardia")
+    }
+}
+
+fn assert_text_draws() {
+    let mut cx = headless();
+    let handle = cx
+        .open_window(gpui::size(gpui::px(120.), gpui::px(40.)), |_, cx| {
+            cx.new(|_| Word)
+        })
+        .expect("a window");
+    cx.run_until_parked();
+    let image = cx
+        .capture_screenshot(handle.into())
+        .expect("an offscreen render");
+    let paper = image.get_pixel(0, 0);
+    assert!(
+        image.pixels().any(|pixel| pixel != paper),
+        "a test word drew no ink, so every picture would be missing its text: check that gpui_platform has a text system on this OS and that the interface font loads"
+    );
 }
 
 fn shots_dir() -> PathBuf {
@@ -295,6 +327,7 @@ fn roll(shot: &mut Shot, film: Film) {
 
 pub fn main() {
     if let Ok(mode) = std::env::var("ARDIA_GOLDENS") {
+        assert_text_draws();
         golden::run(&mode);
         return;
     }
@@ -304,6 +337,7 @@ pub fn main() {
         eprintln!("{hint}");
         return;
     }
+    assert_text_draws();
     let films: &[(&str, fn())] = &[
         ("design-review", design_review::shoot),
         (

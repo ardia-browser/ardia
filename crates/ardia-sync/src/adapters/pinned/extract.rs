@@ -366,7 +366,49 @@ pub fn extract_pinned(
 ) -> Option<Extraction> {
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
-    let values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut refused: HashSet<String> = values
+        .iter()
+        .filter(|(k, v)| {
+            k.starts_with(PIN_TAB)
+                && v.get("u")
+                    .and_then(Value::as_str)
+                    .is_some_and(super::refused_address)
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    refused.extend(cx.base_keys(PIN_TAB).into_iter().filter(|key| {
+        !values.contains_key(key)
+            && cx.base(key).is_some_and(|value| {
+                value
+                    .get("u")
+                    .and_then(Value::as_str)
+                    .is_some_and(super::refused_address)
+            })
+    }));
+    values.retain(|k, _| !refused.contains(k));
+    let mut refused_groups = HashSet::new();
+    for key in &refused {
+        let Some(id) = key.strip_prefix(PIN_TAB) else { continue };
+        let member = format!("{PIN_NEST_TAB}{id}");
+        let nested = cx.base(&member);
+        if nested.is_some() && !values.contains_key(&member) {
+            refused_groups.insert(member);
+        }
+        let mut group = nested
+            .or_else(|| cx.base(key))
+            .and_then(|value| value.get("g")?.as_str().map(str::to_owned));
+        let mut visited = HashSet::new();
+        while let Some(id) = group.filter(|id| visited.insert(id.clone())) {
+            let outer = format!("{PIN_GROUP}{id}");
+            let inner = format!("{PIN_NEST_GROUP}{id}");
+            group = cx
+                .base(&inner)
+                .and_then(|value| value.get("p")?.as_str().map(str::to_owned));
+            refused_groups.extend([outer, inner].into_iter().filter(|key| !values.contains_key(key)));
+        }
+    }
+    refused.extend(refused_groups);
     let chosen = choices(&s, profile);
     let republished: HashSet<String> = cx
         .state()
@@ -405,7 +447,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || refused.contains(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

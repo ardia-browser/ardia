@@ -198,6 +198,10 @@ pub const PIN_NEST_TAB: &str = "pinn:t:";
 pub const GROUP_LOOK: &str = "pgc:";
 pub const NO_BOX: &str = "none";
 pub const PIN_ORDER: &str = "pord:g:";
+pub fn refused_address(u: &str) -> bool {
+    !u.is_empty()
+        && !url::Url::parse(u).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
+}
 pub const PIN_ROW: &str = "pinrow:";
 pub const ROW: i64 = 1;
 pub const TILE: i64 = 0;
@@ -489,4 +493,48 @@ fn until_joined(
 pub fn prepare_scope(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
     open_tabs::prepare(cx, profile, state);
     keep_folds(cx, profile, state);
+}
+
+#[derive(Clone, Debug)]
+struct PinValue {
+    g: Option<String>,
+    u: String,
+    t: Option<String>,
+    i: Option<String>,
+    ti: String,
+    pos: String,
+}
+
+#[derive(Clone, Debug)]
+struct Look {
+    n: String,
+    i: Option<String>,
+    c: Option<Value>,
+    pos: Option<String>,
+    p: Option<String>,
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn pin_value(v: &Value) -> PinValue {
+    PinValue {
+        g: text(v, "g"),
+        u: ardia_state::tabs::app_new_tab_address(text(v, "u").unwrap_or_default()),
+        t: text(v, "t"),
+        i: text(v, "i"),
+        ti: text(v, "ti").unwrap_or_default(),
+        pos: text(v, "pos").unwrap_or_default(),
+    }
+}
+
+fn look_value(v: &Value) -> Look {
+    Look {
+        n: text(v, "n").unwrap_or_default(),
+        i: text(v, "i"),
+        c: v.get("c").cloned(),
+        pos: text(v, "pos"),
+        p: text(v, "p"),
+    }
 }

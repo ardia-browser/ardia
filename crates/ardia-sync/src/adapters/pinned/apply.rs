@@ -14,56 +14,13 @@ use serde_json::{Map, Value, json};
 
 use super::homes::{member_home, row_home};
 use super::small::arrange_window;
+use super::{Look, PinValue, look_value, pin_value, text};
 use super::{
     GROUP_LOOK, PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ORDER, PIN_ROW, PIN_TAB, ROW,
     anchor_in, home_window, looked_color, marked_tile, new_group_id, new_tab_id, pin_sync,
     synced_home, tab_mut,
 };
 use crate::adapters::CycleContext;
-
-#[derive(Clone, Debug)]
-struct PinValue {
-    g: Option<String>,
-    u: String,
-    t: Option<String>,
-    i: Option<String>,
-    ti: String,
-    pos: String,
-}
-
-#[derive(Clone, Debug)]
-struct Look {
-    n: String,
-    i: Option<String>,
-    c: Option<Value>,
-    pos: Option<String>,
-    p: Option<String>,
-}
-
-fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
-fn pin_value(v: &Value) -> PinValue {
-    PinValue {
-        g: text(v, "g"),
-        u: ardia_state::tabs::app_new_tab_address(text(v, "u").unwrap_or_default()),
-        t: text(v, "t"),
-        i: text(v, "i"),
-        ti: text(v, "ti").unwrap_or_default(),
-        pos: text(v, "pos").unwrap_or_default(),
-    }
-}
-
-fn look_value(v: &Value) -> Look {
-    Look {
-        n: text(v, "n").unwrap_or_default(),
-        i: text(v, "i"),
-        c: v.get("c").cloned(),
-        pos: text(v, "pos"),
-        p: text(v, "p"),
-    }
-}
 
 #[derive(Clone, Debug)]
 struct Slot {
@@ -462,10 +419,28 @@ pub fn pinned_state(
                     && x.tab_ids.iter().any(|t| t == id)
             })
     };
+    let mut refused_members = HashSet::new();
     for (k, v) in visible {
         if let Some(key) = k.strip_prefix(PIN_TAB) {
             let value = pin_value(v);
             let id = tid(&mut ids, &s, profile, key);
+            let grouped = pinned_member.contains(id.as_str());
+            let refused_local = s.tabs.get(id.as_str()).is_some_and(|tab| {
+                let address = if grouped {
+                    Some(tab.url.as_str())
+                } else if tab.pin.is_some() {
+                    tab.pinned_url.as_deref().filter(|url| !url.is_empty()).or(Some(&tab.url))
+                } else {
+                    None
+                };
+                address.is_some_and(super::refused_address)
+            });
+            if refused_local || super::refused_address(&value.u) {
+                if grouped {
+                    refused_members.insert(id);
+                }
+                continue;
+            }
             if let Some(g) = &value.g {
                 if !listed(g) && retained_in(&s, &id, g) {
                     continue;
@@ -940,6 +915,12 @@ pub fn pinned_state(
                 .iter()
                 .filter(|id| s.tabs.contains_key(id.as_str()))
                 .map(|id| TabId::new(id.as_str()))
+                .chain(
+                    g.tab_ids
+                        .iter()
+                        .filter(|id| refused_members.contains(id.as_str()))
+                        .cloned(),
+                )
                 .collect(),
             None => g
                 .tab_ids

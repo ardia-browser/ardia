@@ -304,12 +304,12 @@ struct DeckTabCleanupTests {
     model.followSpace = { id, _ in followed.append(id) }
     let link = try core.validateExternalUrl("https://background.example/", source: .typed)
 
-    #expect(model.openPage(link, openerId: "demo-2", inBackground: true))
+    model.openPageInBackground(link, isPrivate: false, openerId: "demo-2")
     #expect(model.tabs.selectedId == "demo-2")
     #expect(followed.isEmpty)
 
     core.refusesSelect.withLock { $0 = true }
-    #expect(model.openPage(link, openerId: "demo-2", inBackground: true))
+    model.openPageInBackground(link, isPrivate: false, openerId: "demo-2")
     #expect(model.selectedTab?.url == "https://background.example/")
     #expect(followed == [model.tabs.selectedId])
     #expect(model.shell.surface == .browsing)

@@ -58,7 +58,6 @@ build scripts and docs aren't shipped and aren't scanned.
 | Images the provider links (Notion page icons, GitHub and Bitbucket avatars, such as GitHub's avatar host) | Icons and avatars in Live Folder rows, pull request previews and Connected accounts, loaded from the address the provider's reply gives | The app's own client | Yes | Live Folders don't run in private windows | App-wide | No Chromium cookies | You connect an account and its items are shown | Disconnect the account | `crates/ardia-app/src/shell/images.rs` |
 | Your Confluence site (user-chosen) | Live Folders for Confluence, over HTTPS only: setup refuses an `http://` address, and a site saved with one gets no request until you connect again | The app's own client | Yes | Refused in private windows | App-wide | The token you granted | You connect it | Disconnect it | `crates/ardia-app/src/live/sources.rs` |
 | `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` (Google Drive sync) | Sync through your own Google Drive instead of a folder: sealed, end-to-end encrypted files in the app's hidden Drive folder, and signing in to it (the consent page opens as a page in your default browser). Google sees the account, opaque file names, sizes and times, never the contents or keys | The app's own client, redirects refused | Yes | Private windows never sync | Each profile you choose to sync | The Drive token you granted, no cookies | Mac builds with Drive sync configured, and you pick Use Google Drive… | Turn off sync in Settings › General › Sync | `crates/ardia-sync/src/drive.rs`, `crates/ardia-sync/src/drive/oauth.rs` |
-| `relay.ardia.dev`, or the `wss://` relay you name when pairing | Remote Control: a paired device runs `ardia` commands on this browser. Every message is end-to-end encrypted between the two devices; the relay sees host and device ids, sizes and times | A direct WebSocket over TLS, outside Chromium | No | Not tied to a window | App-wide | No cookies; tokens derived from the pairing secret | Off until you turn on both program control and `cliRemoteControl` and pair a device | Turn either setting off, or remove the paired devices | `crates/ardia-app/src/remote_control_host/store.rs`, `crates/ardia-app/src/remote_control_host/mod.rs` |
 | Hosts a plugin contacts (plugin-chosen) | A plugin's `ardia/net` fetch (`http`/`https`), WebSocket (`ws`/`wss`), and TCP socket calls; the manifest's `net` list is a user disclosure, not an enforced host allowlist | `reqwest` (fetches) / runtime sockets (WebSocket, TCP) | Fetches honor `HTTP_PROXY`/`HTTPS_PROXY` env vars; WebSocket and TCP connect directly | Not tied to a window | App-wide | Only what the plugin sends | The plugin has the network permission and you installed it | Remove or turn off the plugin | `crates/ardia-app/src/plugins/v3/host/net/fetch.rs`, `crates/ardia-app/src/plugins/v3/host/net/websocket/handshake.rs` |
 | Your omnibox provider's host (user-chosen) | A suggestion provider you added in config | The window profile's Chromium network context, as search suggestions | Yes, plus extension and policy proxies | Off | Per profile cache | None | You approve the provider | Remove it from config | `crates/ardia-ui/src/omnibox/provider_queries.rs`, `crates/ardia-app/src/ntp_extras.rs` |
 | `chromeuxreport.googleapis.com` | Real-user field metrics for the origin a `devtools.perfTrace` call traced, read from the tab after the trace ends: only the origin, never a path or query, with the caller's own API key; skipped when the page changed origin during the trace | The app's own client | Yes | Never for a private window's page | Not tied to a profile | None; the API key the caller passed | Only when a control-socket caller sets `includeFieldData` and gives `fieldDataKey`; off otherwise | Don't pass `includeFieldData` | `crates/ardia-app/src/control_ops/perf.rs` |
@@ -74,10 +73,13 @@ its own icon to another host, such as its image host, and Ardia follows that, as
 
 - iPhone (`apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift`): `https://<host>/apple-touch-icon.png`, then
   `https://<host>/favicon.ico`, with no cookies, and only from public addresses. Answers stay in the app's own
-  `Caches/SiteIcons`, 8 MB at most, until you clear the cache or your data. In
+  `Caches/SiteIcons`, 8 MB at most, until you clear the cache or your data, or history is deleted (below). In
   Incognito the app requests no icon and stores none. It shows an icon regular tabs already loaded in this run, or a letter.
 - Android (`apps/android/app/src/main/kotlin/com/ardia/android/ui/Pieces.kt`): the icon the page names, or
   `/favicon.ico` on its host, with no cookies. Incognito icons stay in memory.
+- When history is deleted on the phone, by sync or by age, and at each launch, both apps delete the stored icons of sites
+  they no longer show: no remaining visit, open regular or archived tab, bookmark, Reading List item, synced pin or tab.
+  Android also keeps them for sites with a saved permission (`crates/ardia-mobile/src/listed_icons.rs`).
 
 ### Private windows and other profiles
 
@@ -188,6 +190,9 @@ Pages, links and patterns: Ardia opens these only as pages you navigate to, or m
   stored without a scheme, and Ardia never contacts one by itself. The list's own refresh is the `services.helium.imput.net` row above.
 - Onboarding's suggested sites (bundled icons, nothing fetched): `app.slack.com`, `calendar.google.com`,
   `docs.google.com`, `linear.app`, `outlook.office.com`.
+- Sites shown in ardia.dev's web demo (`crates/ardia-web-demo/src/seed/sites.rs`), which isn't part of the app:
+  `www.instagram.com`, `excalidraw.com`, `caniuse.com`, `www.typescriptlang.org`, `tailwindcss.com`, `www.airbnb.com`,
+  `www.themoviedb.org`, `news.ycombinator.com`, `rust-lang.org`, `vite.dev`, `react.dev`.
 - Links Ardia opens as pages: `chromewebstore.google.com` and `chrome.google.com` (an extension's store page),
   `accounts.google.com` (Google's sign-in page for Live Folders, opened in a tab), `www.atlassian.com`,
   `your-team.atlassian.net` (a placeholder), `crbug.com`.

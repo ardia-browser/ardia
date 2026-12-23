@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaDeck
 import ArdiaDesign
+import ArdiaSettings
 import ArdiaShell
 import Foundation
 import Observation
@@ -328,7 +329,8 @@ public final class LiveDeckSource: DeckSource {
   }
 
   public func restoreClosed(id: String) -> Bool {
-    finish(run(.restoreArchived(id: id)))
+    guard (try? runtime.client?.tabs.fetchArchivedWaiting(id: id)) != nil else { return false }
+    return finish(run(.restoreArchived(id: id, selecting: true)))
   }
 
   @discardableResult
@@ -354,5 +356,24 @@ public final class LiveDeckSource: DeckSource {
     guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(inUse: inUse, nowMs: now) }) else { return [] }
     _ = finish(true)
     return change.endedPageIds
+  }
+
+  public func archiveInactiveTabs() -> Bool {
+    guard case .text(let raw) = runtime.client?.settings.get(key: .autoArchiveInterval), let interval = Self.archiveInterval(raw),
+      let change = try? runtime.applyMobile(.runAutoArchive(interval: interval, inUse: Array(tabsInUse())), nowMs: wallClockMs())
+    else { return false }
+    return finish(!change.endedPageIds.isEmpty)
+  }
+
+  nonisolated static func archiveInterval(_ raw: String) -> AutoArchiveInterval? {
+    switch TabArchiveInterval(rawValue: raw) {
+    case .oneHour: .oneHour
+    case .fourHours: .fourHours
+    case .twelveHours: .twelveHours
+    case .day: .day
+    case .threeDays: .threeDays
+    case .week: .week
+    case .never, nil: nil
+    }
   }
 }

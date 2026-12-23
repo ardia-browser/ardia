@@ -130,6 +130,7 @@ pub(crate) struct EngineTabState {
     pub theme_stale: bool,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
+    pub opened_here: Option<crate::stopped_loads::OpenedHere>,
 }
 
 #[derive(Default)]
@@ -349,7 +350,6 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
-    pub remote_control: crate::remote_control::RemoteControlBook,
     pub handoffs: crate::handoff::HandoffBook,
     pub cli_active_tab: crate::cli_active_tab::SentActive,
     pub prompts: PromptBook,
@@ -386,6 +386,7 @@ pub struct Bridge {
     pub engine_made_unshown: HashSet<WindowId>,
     pub engine_made: HashSet<WindowId>,
     pub engine_popups: HashSet<WindowId>,
+    pub opening_extension_popups: HashSet<WindowId>,
     pub(crate) page_first: crate::page_first::PageFirstWindows,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,
@@ -402,6 +403,7 @@ pub struct Bridge {
     #[cfg(test)]
     pub import_batches_refused: usize,
     pub import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub import_asked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub import_browsers: Option<Vec<ardia_ui::host_data::ImportBrowser>>,
     pub import_browser_scans: u64,
     pub sync_status: SyncStatus,

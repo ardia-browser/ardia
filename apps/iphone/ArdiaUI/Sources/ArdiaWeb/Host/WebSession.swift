@@ -346,6 +346,7 @@ public final class WebSession {
     configuration.allowsPictureInPictureMediaPlayback = true
     configuration.allowsAirPlayForMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = .audio
+    configuration.ignoresViewportScaleLimits = true
     configuration.upgradeKnownHostsToHTTPS = true
     configuration.preferences = preferences
     configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
@@ -433,7 +434,11 @@ public final class WebSession {
     do {
       let validated = try model.core.validateExternalUrl(url.absoluteString, source: .page)
       let openerId = peek.flatMap { $0.tab === tab ? $0.sourceID : nil } ?? tab.id
-      model.openPage(validated, isPrivate: tab.isPrivate, openerId: openerId, inBackground: background)
+      if background {
+        model.openPageInBackground(validated, isPrivate: tab.isPrivate, openerId: openerId)
+      } else {
+        model.openPage(validated, isPrivate: tab.isPrivate, openerId: openerId)
+      }
     } catch {
       model.toasts.show(.noAppCanOpen())
     }
@@ -454,8 +459,9 @@ public final class WebSession {
   }
 
   func copyLink(_ url: URL, isPrivate: Bool) {
-    LinkPasteboard.copy(url, isPrivate: isPrivate)
-    model?.toasts.show(.copiedLink())
+    guard let model else { return }
+    LinkPasteboard.copy(model.core.cleanLink(url), isPrivate: isPrivate)
+    model.toasts.show(.copiedLink())
   }
 
   func share(_ url: URL) {

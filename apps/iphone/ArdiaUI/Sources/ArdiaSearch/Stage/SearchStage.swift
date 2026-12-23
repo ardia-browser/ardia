@@ -67,7 +67,13 @@ struct SearchStage: View {
     GeometryReader { proxy in
       let bar = commandBarPlacement(container: proxy)
       let safeTop = max(screenSpace.safeInsets.top - proxy.frame(in: .global).minY, 0)
-      let rows = SearchGeometry.phoneRows(container: proxy.size, height: fieldHeight, safeTop: safeTop, pinsReserve: pinsReserve)
+      let pinsAbove = SearchGeometry.pinsFitAboveField(container: proxy.size, height: fieldHeight, safeTop: safeTop)
+      let rows = SearchGeometry.phoneRows(
+        container: proxy.size,
+        height: fieldHeight,
+        safeTop: safeTop,
+        pinsReserve: pinsAbove ? pinsReserve : 0
+      )
       let field = bar.map { CGRect(x: $0.left, y: $0.top, width: $0.width, height: fieldHeight) }
         ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, rows: rows)
       let lead = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
@@ -77,7 +83,7 @@ struct SearchStage: View {
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
           } else {
-            phonePanel(container: proxy.size, field: field, rows: rows)
+            phonePanel(container: proxy.size, field: field, rows: rows, pinsAbove: pinsAbove)
               .offset(y: reduceMotion ? 0 : (lead.minY - field.minY) * (1 - morph))
               .simultaneousGesture(dismissDrag(height: proxy.size.height, overList: true))
           }
@@ -161,11 +167,11 @@ struct SearchStage: View {
     return clarity.glass.tint(GlassTokens.searchPanelCloud.resolved(for: fieldScheme).color)
   }
 
-  private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat) -> some View {
+  private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat, listsPins: Bool) -> some View {
     SearchCompanion(
       query: query,
       width: width,
-      allowsPins: opened && commandBar,
+      allowsPins: opened && listsPins,
       menusLive: machine.phase == .open,
       fontScale: fontScale,
       placement: placement,
@@ -178,11 +184,11 @@ struct SearchStage: View {
     )
   }
 
-  private func phonePanel(container: CGSize, field: CGRect, rows: CGFloat) -> some View {
+  private func phonePanel(container: CGSize, field: CGRect, rows: CGFloat, pinsAbove: Bool) -> some View {
     let gap = SearchGeometry.panelInset
     let tuck = SearchGeometry.keyboardTuck
     let panel = RoundedRectangle(cornerRadius: SearchGeometry.keyboardCornerRadius, style: .continuous)
-    let showsPins = query.showsPins && opened
+    let showsPins = query.showsPins && opened && pinsAbove
     return VStack(spacing: 0) {
       if showsPins {
         SearchPinsRow(
@@ -198,7 +204,7 @@ struct SearchStage: View {
         .transition(.opacity)
       }
       Color.clear.frame(height: SearchGeometry.aboveField + field.height + SearchGeometry.belowField)
-      companion(width: container.width, placement: .phone, inset: gap, listTop: 0)
+      companion(width: container.width, placement: .phone, inset: gap, listTop: 0, listsPins: !pinsAbove)
         .frame(height: rows)
     }
     .frame(width: container.width)
@@ -217,7 +223,7 @@ struct SearchStage: View {
   private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {
     let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
     let below = max(bar.maxHeight - field.height - SearchGeometry.fieldGap, 0)
-    return companion(width: bar.width, placement: .commandBar, inset: Spacing.page, listTop: Spacing.tight)
+    return companion(width: bar.width, placement: .commandBar, inset: Spacing.page, listTop: Spacing.tight, listsPins: true)
       .opacity(companionOpacity(height: height))
       .allowsHitTesting(machine.isLive)
       .frame(width: bar.width, height: below)

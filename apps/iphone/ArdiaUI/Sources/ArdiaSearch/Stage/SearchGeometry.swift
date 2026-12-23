@@ -20,6 +20,8 @@ nonisolated enum SearchGeometry {
   static let belowField: CGFloat = Spacing.hairline
   static let phoneTopMargin: CGFloat = 88
   static let phoneRowsHeight: CGFloat = 5.5 * RowMetrics.minHeight
+  static let phoneRowsFloor: CGFloat = 2 * RowMetrics.minHeight
+  static let phoneShortTopMargin: CGFloat = Spacing.tight
   static let tuckDrop: CGFloat = 36
   static let hostLeading: CGFloat = 13
   static let noAnchorWidthShare: CGFloat = 0.6
@@ -36,8 +38,17 @@ nonisolated enum SearchGeometry {
   }
 
   static func phoneRows(container: CGSize, height: CGFloat, safeTop: CGFloat, pinsReserve: CGFloat) -> CGFloat {
-    let available = container.height - safeTop - phoneTopMargin - height - aboveField - belowField - pinsReserve
-    return max(min(phoneRowsHeight, available), 0)
+    let available = roomForRows(container: container, height: height, safeTop: safeTop) - pinsReserve
+    if available >= phoneRowsFloor { return min(phoneRowsHeight, available) }
+    return max(min(phoneRowsFloor, available + phoneTopMargin - phoneShortTopMargin), 0)
+  }
+
+  static func pinsFitAboveField(container: CGSize, height: CGFloat, safeTop: CGFloat) -> Bool {
+    roomForRows(container: container, height: height, safeTop: safeTop) - pinsReserve(hasPins: true) >= phoneRowsFloor
+  }
+
+  private static func roomForRows(container: CGSize, height: CGFloat, safeTop: CGFloat) -> CGFloat {
+    container.height - safeTop - phoneTopMargin - height - aboveField - belowField
   }
 
   static func fieldFrame(container: CGSize, height: CGFloat, rows: CGFloat) -> CGRect {

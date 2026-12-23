@@ -598,6 +598,19 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
+  @Test func `a short landscape screen keeps two rows and moves the pins into the list`() {
+    let landscape = CGSize(width: 874, height: 181)
+    let height = SearchGeometry.fieldHeight(fontScale: 1)
+    #expect(!SearchGeometry.pinsFitAboveField(container: landscape, height: height, safeTop: 0))
+    let rows = SearchGeometry.phoneRows(container: landscape, height: height, safeTop: 0, pinsReserve: 0)
+    #expect(rows == SearchGeometry.phoneRowsFloor)
+    #expect(SearchGeometry.fieldFrame(container: landscape, height: height, rows: rows).minY >= SearchGeometry.aboveField)
+    let small = CGSize(width: 375, height: 407)
+    #expect(SearchGeometry.pinsFitAboveField(container: small, height: height, safeTop: 20))
+    let reserve = SearchGeometry.pinsReserve(hasPins: true)
+    #expect(SearchGeometry.phoneRows(container: small, height: height, safeTop: 20, pinsReserve: reserve) > SearchGeometry.phoneRowsFloor)
+  }
+
   @Test func `a tap catches the folding field where it is drawn, not the band it travels through`() {
     let plus = CGRect(x: 120, y: 800, width: 160, height: 48)
     let lowered = CGRect(x: 8, y: 770, width: 386, height: 52)

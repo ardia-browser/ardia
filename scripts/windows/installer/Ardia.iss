@@ -51,10 +51,6 @@ Source: "{#RetiredList}"; DestName: "retired-shell.txt"; Flags: dontcopy
 #ifdef KeptList
 Source: "{#KeptList}"; DestName: "kept-files.txt"; Flags: dontcopy
 #endif
-Source: "{#Source}\Ardia.exe"; Flags: dontcopy
-Source: "{#Source}\ArdiaApp.dll"; Flags: dontcopy
-Source: "{#Source}\chrome_elf.dll"; Flags: dontcopy
-Source: "{#Source}\chrome.dll"; Flags: dontcopy
 Source: "{#Source}\*"; DestDir: "{code:NewFilesFolder}"; Flags: recursesubdirs createallsubdirs ignoreversion
 #ifdef ShellManifest
 Source: "{#ShellManifest}"; DestDir: "{code:NewFilesFolder}"; DestName: "ardia-{#Shell}-files.txt"; Flags: ignoreversion
@@ -245,30 +241,29 @@ begin
   if not IsAppControlBlock(Result) then Result := 0;
 end;
 
-function NewFilesBlock: Integer;
+function NewFilesBlock(Folder: String): Integer;
 var
   Names: TArrayOfString;
   I: Integer;
 begin
   Result := 0;
   Names := ['Ardia.exe', 'ArdiaApp.dll', 'chrome_elf.dll', 'chrome.dll'];
-  try
-    for I := 0 to GetArrayLength(Names) - 1 do
+  for I := 0 to GetArrayLength(Names) - 1 do
+  begin
+    if not FileExists(Folder + '\' + Names[I]) then
     begin
-      ExtractTemporaryFile(Names[I]);
-      Result := ImageBlock(ExpandConstant('{tmp}\') + Names[I]);
-      DeleteFile(ExpandConstant('{tmp}\') + Names[I]);
-      if Result <> 0 then
-      begin
-        Log('Windows blocks ' + Names[I] + ' (error ' + IntToStr(Result) + '), so nothing is installed');
-        Exit;
-      end;
+      Log('The new ' + Names[I] + ' was not unpacked, so nothing is installed');
+      Result := -1;
+      Exit;
     end;
-    Log('No app-control block was found for the new files');
-  except
-    Log('The new files could not be checked before installing: ' + GetExceptionMessage);
-    Result := -1;
+    Result := ImageBlock(Folder + '\' + Names[I]);
+    if Result <> 0 then
+    begin
+      Log('Windows blocks ' + Names[I] + ' (error ' + IntToStr(Result) + '), so nothing is installed');
+      Exit;
+    end;
   end;
+  Log('No app-control block was found for the new files');
 end;
 
 function ArdiaRuns(Launcher: String): Boolean;
@@ -318,7 +313,8 @@ const
   DiskText = 'Setup could not check the new files, so nothing was installed or changed. Make sure this PC has free disk space, then run this installer again.';
 
 var
-  UpdateKnown, IsUpdate, SwapRefused: Boolean;
+  UpdateKnown, IsUpdate, SwapRefused, Installing: Boolean;
+  RefusedText: String;
 
 function StagingFolder: String;
 begin
@@ -609,12 +605,37 @@ begin
     Result := ExtractFileDir(Result);
 end;
 
+procedure RefuseInstall(Why: String);
+begin
+  SwapRefused := True;
+  RefusedText := Why;
+  SuppressibleMsgBox(Why, mbError, MB_OK, IDOK);
+  WizardForm.Close;
+end;
+
+function BlockText(Block: Integer): String;
+begin
+  if Block < 0 then
+    Result := DiskText
+  else
+    Result := 'Windows would block this version of Ardia (Windows error ' + IntToStr(Block) + '), so nothing was installed or changed. Running this installer again will not help while the block is on. See ardia.dev/docs/windows-blocked';
+end;
+
 procedure PutNewFilesInPlace;
 var
   Names: TStringList;
-  Replaced: Integer;
+  Replaced, Block: Integer;
   Done, OldKept, OldComplete: Boolean;
 begin
+  Installing := False;
+  Block := NewFilesBlock(NewFilesFolder(''));
+  if Block <> 0 then
+  begin
+    if UpdatesAnInstall then StagingCleared;
+    if RelaunchAsked then ReopenAfterBlock(Block);
+    RefuseInstall(BlockText(Block));
+    Exit;
+  end;
   if not UpdatesAnInstall then Exit;
   Names := TStringList.Create;
   try
@@ -656,7 +677,6 @@ begin
   finally
     Names.Free;
   end;
-  SwapRefused := True;
   if not OldComplete then
     Log('Update: the old version is not complete yet, so Ardia stays closed and the next setup finishes the way back')
   else if RelaunchAsked and OldKept then
@@ -664,15 +684,14 @@ begin
   else if RelaunchAsked then
     ReopenAfterBlock(-1);
   if OldKept then
-    SuppressibleMsgBox(InUseText, mbError, MB_OK, IDOK)
+    RefuseInstall(InUseText)
   else
-    SuppressibleMsgBox(DiskText, mbError, MB_OK, IDOK);
-  WizardForm.Close;
+    RefuseInstall(DiskText);
 end;
 
 function NoFileUnlessRefused(Param: String): String;
 begin
-  if SwapRefused and WizardSilent then RaiseException(InUseText);
+  if SwapRefused and WizardSilent then RaiseException(RefusedText);
   Result := ExpandConstant('{tmp}\no-such-file');
 end;
 
@@ -699,17 +718,20 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Waited, Block: Integer;
+  Waited: Integer;
+  Blocked: Boolean;
   FreeBytes, TotalBytes: Int64;
 begin
   Result := '';
   Waited := 0;
-  while RelaunchAsked and AppBlocksUpdate and (Waited < 30000) do
+  Blocked := RelaunchAsked and AppBlocksUpdate;
+  while Blocked and (Waited < 30000) do
   begin
     Sleep(250);
     Waited := Waited + 250;
+    Blocked := AppBlocksUpdate;
   end;
-  if RelaunchAsked and AppBlocksUpdate then
+  if Blocked then
   begin
     Log('Ardia was still running, or another program kept its files from being replaced, for 30 s, so the update stops without changing it');
     Result := InUseText;
@@ -734,13 +756,6 @@ begin
     Exit;
   end;
 #endif
-  Block := NewFilesBlock;
-  if Block = 0 then Exit;
-  if Block < 0 then
-    Result := DiskText
-  else
-    Result := 'Windows would block this version of Ardia (Windows error ' + IntToStr(Block) + '), so nothing was installed or changed. Running this installer again will not help while the block is on. See ardia.dev/docs/windows-blocked';
-  if RelaunchAsked then ReopenAfterBlock(Block);
 end;
 
 const
@@ -1210,6 +1225,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  Installing := CurStep = ssInstall;
   if SwapRefused then Exit;
 #ifdef RetiredList
   if CurStep = ssInstall then
@@ -1219,6 +1235,13 @@ begin
 #endif
   if CurStep = ssPostInstall then
     UpdateLoginItems;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if not Installing or SwapRefused or not RelaunchAsked or not VersionComplete then Exit;
+  Log('Setup stopped before all new files were unpacked, so the installed Ardia stays');
+  ReopenAfterBlock(-1);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

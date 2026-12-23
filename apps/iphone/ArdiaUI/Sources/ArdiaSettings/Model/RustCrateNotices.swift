@@ -19,10 +19,11 @@ nonisolated struct RustCrateNotices: Decodable, Sendable {
   let crates: [Crate]
   let texts: [LicenseText]
 
-  static let bundled = Result { try RustCrateNotices(bundle: .module) }
+  static let core = Result { try RustCrateNotices(resource: "RustCrateNotices", bundle: .module) }
+  static let phonon = Result { try RustCrateNotices(resource: "PhononCrateNotices", bundle: .module) }
 
-  init(bundle: Bundle) throws {
-    guard let url = bundle.url(forResource: "RustCrateNotices", withExtension: "json") else {
+  init(resource: String, bundle: Bundle) throws {
+    guard let url = bundle.url(forResource: resource, withExtension: "json") else {
       throw CocoaError(.fileNoSuchFile)
     }
     self = try JSONDecoder().decode(RustCrateNotices.self, from: Data(contentsOf: url))

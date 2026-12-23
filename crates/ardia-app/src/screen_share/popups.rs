@@ -1,5 +1,11 @@
 use super::*;
 
+impl ShareState {
+    pub(crate) fn is_popup(&self, tab: EngineTabId) -> bool {
+        self.popups.contains_key(&tab)
+    }
+}
+
 impl AppCoordinator {
     pub(crate) fn note_share_popup(
         &self,
@@ -42,6 +48,7 @@ impl AppCoordinator {
         if idle {
             crate::screen_capture::clear_thumbs();
         }
+        self.publish_tab_uses();
         self.signal.emit(HostTopics::PAGE);
     }
 
@@ -201,6 +208,7 @@ impl AppCoordinator {
                 me.end_idle_popup_share(popup, &ids)
             });
         }
+        self.publish_tab_uses();
         self.signal.emit(HostTopics::PAGE);
     }
 

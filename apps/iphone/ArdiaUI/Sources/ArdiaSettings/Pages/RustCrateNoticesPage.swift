@@ -3,7 +3,8 @@ import ArdiaDesign
 import SwiftUI
 
 struct RustCrateNoticesPage: View {
-  static let title = String(localized: "Rust Libraries")
+  let title: String
+  let footer: String
   let notices: RustCrateNotices
 
   var body: some View {
@@ -23,11 +24,11 @@ struct RustCrateNoticesPage: View {
           }
         }
       } footer: {
-        Text("Ardia’s core is built from these Rust libraries. Tap one to read its license.")
+        Text(footer)
           .textRole(.tiny)
       }
     }
-    .settingsChrome(Self.title)
+    .settingsChrome(title)
   }
 }
 

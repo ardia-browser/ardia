@@ -516,7 +516,6 @@ fun TabDeck(
             if (reduceMotion || activeTransition != null) directEntry.snapTo(1f)
             else if (directEntry.value < 1f) directEntry.animateTo(1f, tween(180, easing = EmphasizedDecelerate))
         }
-        val barProgress = flying?.pose?.barProgress(transitionProgress)
         val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)
         BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
@@ -526,9 +525,9 @@ fun TabDeck(
                     modifier = Modifier
                         .then(if (exiting) Modifier.zIndex(1f) else Modifier.clearAndSetSemantics {})
                         .graphicsLayer {
-                            val fraction = barProgress ?: 0f
-                            alpha = 1f - fraction
-                            translationY = 4.dp.toPx() * fraction
+                            val visibility = flying.pose.barAlpha(1f - transitionProgress)
+                            alpha = visibility
+                            translationY = 4.dp.toPx() * (1f - visibility)
                         },
                 )
             }
@@ -569,7 +568,7 @@ fun TabDeck(
                 modifier = Modifier
                     .then(if (exiting) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer {
-                        val fraction = barProgress ?: if (exiting) 0f else directEntry.value
+                        val fraction = flying?.pose?.barAlpha(transitionProgress) ?: if (exiting) 0f else directEntry.value
                         alpha = fraction
                         translationY = 6.dp.toPx() * (1f - fraction)
                     },

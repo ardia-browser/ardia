@@ -401,50 +401,20 @@ impl Tx<'_> {
                 t.pin_key = (key != id.as_str()).then_some(key);
             }
         }
-        if let Some(info) = &entry.group {
-            let existing = self
-                .s
-                .groups
-                .get(&info.id)
-                .filter(|g| g.window_id == window)
-                .map(|g| g.id.clone());
-            match existing {
-                Some(group) => {
-                    let mut holders = groups::ancestors(&self.s.groups, group.as_str());
-                    holders.insert(0, group);
-                    for holder in holders {
-                        if let Some(g) = self.group_mut(&holder) {
-                            g.tab_ids.push(id.clone());
-                        }
-                    }
-                    if let Some(at) = index
-                        && let Some(w) = self.window_mut(&window)
-                    {
-                        w.tab_ids.retain(|t| *t != id);
-                        w.tab_ids.insert(at.min(w.tab_ids.len()), id.clone());
+        if entry.group.is_some() {
+            if let Some(group) = self.reopened_holder(&id, entry) {
+                let mut holders = groups::ancestors(&self.s.groups, group.as_str());
+                holders.insert(0, group);
+                for holder in holders {
+                    if let Some(g) = self.group_mut(&holder) {
+                        g.tab_ids.push(id.clone());
                     }
                 }
-                None if info.auto_ungroup && !info.pinned => {}
-                None => {
-                    let gid = if self.s.groups.contains_key(&info.id) {
-                        self.ids.group()
-                    } else {
-                        info.id.clone()
-                    };
-                    let profile = self.s.tabs[&id].profile_id.clone();
-                    let mut group = TabGroup::new(
-                        gid.clone(),
-                        window.clone(),
-                        profile,
-                        vec![id.clone()],
-                        self.now,
-                    );
-                    group.name = info.name.clone();
-                    group.icon = info.icon.clone();
-                    group.color = info.color;
-                    group.pinned = info.pinned;
-                    Arc::make_mut(&mut self.s.groups).insert(gid, Arc::new(group));
-                    self.out.changes.note(Topics::GROUPS, false);
+                if let Some(at) = index
+                    && let Some(w) = self.window_mut(&window)
+                {
+                    w.tab_ids.retain(|t| *t != id);
+                    w.tab_ids.insert(at.min(w.tab_ids.len()), id.clone());
                 }
             }
             self.reorder_window(&window);
@@ -452,6 +422,54 @@ impl Tx<'_> {
         self.activate(&id);
         self.reopened_into_emptied(&id);
         Ok(id)
+    }
+
+    fn reopened_holder(&mut self, tab: &TabId, entry: &ClosedTab) -> Option<GroupId> {
+        let tab = self.s.tabs.get(tab).cloned()?;
+        let lineage: Vec<_> = entry.group.iter().chain(&entry.parents).collect();
+        let gone = lineage
+            .iter()
+            .position(|info| {
+                self.s
+                    .groups
+                    .get(&info.id)
+                    .is_some_and(|g| g.window_id == tab.window_id && g.profile_id == tab.profile_id)
+            })
+            .unwrap_or(lineage.len());
+        let mut holder = lineage.get(gone).map(|info| info.id.clone());
+        if gone == 0 {
+            return holder;
+        }
+
+        let mut groups = (*self.s.groups).clone();
+        for (depth, info) in lineage[..gone].iter().enumerate().rev() {
+            let dissolves = info.auto_ungroup && !info.pinned;
+            let parent_lives_elsewhere = depth > 0 && self.s.groups.contains_key(&info.id);
+            if dissolves || parent_lives_elsewhere {
+                continue;
+            }
+
+            let id = TabGroup::reopened_id(&groups, &info.id, self.ids);
+            let mut group = TabGroup::new(
+                id.clone(),
+                tab.window_id.clone(),
+                tab.profile_id.clone(),
+                Vec::new(),
+                self.now,
+            );
+            group.name = info.name.clone();
+            group.icon = info.icon.clone();
+            group.color = info.color;
+            group.pinned = holder
+                .as_ref()
+                .and_then(|parent| groups.get(parent))
+                .map_or(info.pinned, |parent| parent.pinned);
+            group.parent_id = holder.replace(id.clone());
+            groups.insert(id, Arc::new(group));
+        }
+        self.set_groups(groups);
+
+        holder
     }
 
     pub(super) fn reopened_into_emptied(&mut self, tab: &TabId) {

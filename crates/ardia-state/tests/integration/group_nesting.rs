@@ -428,3 +428,176 @@ fn reopening_an_older_copy_keeps_the_live_chromium_group_as_import_target() {
         check_invariants(&w.state);
     }
 }
+
+struct Nest {
+    window: ardia_state::WindowId,
+    tabs: [ardia_state::TabId; 3],
+    trip: ardia_state::GroupId,
+    hotels: ardia_state::GroupId,
+}
+
+fn trip_with_hotels(w: &mut World, kind: ardia_state::windows::WindowKind) -> Nest {
+    let window = w
+        .act(Action::OpenWindow {
+            kind,
+            profile: None,
+            url: Some("https://start.test/".into()),
+            frame: None,
+        })
+        .window
+        .expect("a window");
+    let a = w.open_tab(&window, "a.com");
+    let b = w.open_tab(&window, "b.com");
+    let c = w.open_tab(&window, "c.com");
+    let trip = group(w, &[&a, &b, &c], "Trip");
+    let hotels = group(w, &[&b, &c], "Hotels");
+    assert_eq!(w.state.groups[&hotels].parent_id.as_ref(), Some(&trip));
+
+    Nest {
+        window,
+        tabs: [a, b, c],
+        trip,
+        hotels,
+    }
+}
+
+fn reopen_into_the_nest(w: &mut World, nest: &Nest, closed: usize) {
+    for _ in 0..closed {
+        w.act(Action::ReopenClosed {
+            window: Some(nest.window.clone()),
+        });
+        check_invariants(&w.state);
+
+        if let Some(hotels) = w.state.groups.get(&nest.hotels) {
+            assert_eq!(hotels.parent_id.as_ref(), Some(&nest.trip));
+        }
+    }
+
+    let trip = &w.state.groups[&nest.trip];
+    let hotels = &w.state.groups[&nest.hotels];
+    assert_eq!(w.state.groups.len(), 2);
+    assert_eq!((trip.name.as_str(), trip.tab_ids.len()), ("Trip", 3));
+    assert_eq!((hotels.name.as_str(), hotels.tab_ids.len()), ("Hotels", 2));
+}
+
+#[test]
+fn a_reopened_tab_brings_its_group_back_inside_the_open_parent() {
+    let mut w = World::new();
+    let nest = trip_with_hotels(&mut w, ardia_state::windows::WindowKind::Main);
+    let before = w.urls(&nest.window);
+    w.close(&[&nest.tabs[1]]);
+    w.close(&[&nest.tabs[2]]);
+    assert!(!w.state.groups.contains_key(&nest.hotels));
+
+    reopen_into_the_nest(&mut w, &nest, 2);
+    assert_eq!(w.urls(&nest.window), before);
+}
+
+#[test]
+fn reopening_every_tab_of_a_closed_nest_brings_the_whole_nest_back() {
+    let mut w = World::new();
+    let nest = trip_with_hotels(&mut w, ardia_state::windows::WindowKind::Main);
+    let before = w.urls(&nest.window);
+    for tab in &nest.tabs {
+        w.close(&[tab]);
+    }
+    assert!(w.state.groups.is_empty());
+
+    reopen_into_the_nest(&mut w, &nest, 3);
+    assert_eq!(w.urls(&nest.window), before);
+}
+
+#[test]
+fn reopening_a_private_windows_closed_group_brings_the_whole_nest_back() {
+    let mut w = World::new();
+    let nest = trip_with_hotels(&mut w, ardia_state::windows::WindowKind::Incognito);
+    let before = w.urls(&nest.window);
+    w.act(Action::CloseGroup {
+        group: nest.trip.clone(),
+    });
+    assert!(w.state.groups.is_empty());
+
+    reopen_into_the_nest(&mut w, &nest, 3);
+    assert_eq!(w.urls(&nest.window), before);
+}
+
+#[test]
+fn a_tab_reopened_from_a_dissolved_group_returns_to_the_open_parent() {
+    let mut w = World::new();
+    let nest = trip_with_hotels(&mut w, ardia_state::windows::WindowKind::Main);
+    let before = w.urls(&nest.window);
+    w.act(Action::UpdateGroup {
+        group: nest.hotels.clone(),
+        patch: ardia_state::GroupPatch {
+            auto_ungroup: Some(true),
+            ..Default::default()
+        },
+    });
+    w.close(&[&nest.tabs[2]]);
+    assert!(!w.state.groups.contains_key(&nest.hotels));
+
+    w.act(Action::ReopenClosed {
+        window: Some(nest.window.clone()),
+    });
+    check_invariants(&w.state);
+    assert_eq!(w.state.groups.len(), 1);
+    assert_eq!(w.state.groups[&nest.trip].tab_ids.len(), 3);
+    assert_eq!(w.urls(&nest.window), before);
+}
+
+#[test]
+fn a_group_reopened_inside_a_pinned_parent_takes_the_parents_pin() {
+    let mut w = World::new();
+    let nest = trip_with_hotels(&mut w, ardia_state::windows::WindowKind::Main);
+    w.close(&[&nest.tabs[1]]);
+    w.close(&[&nest.tabs[2]]);
+    w.act(Action::UpdateGroup {
+        group: nest.trip.clone(),
+        patch: ardia_state::GroupPatch {
+            pinned: Some(true),
+            ..Default::default()
+        },
+    });
+    assert!(w.state.groups[&nest.trip].pinned);
+
+    reopen_into_the_nest(&mut w, &nest, 2);
+    assert!(w.state.groups[&nest.hotels].pinned);
+
+    for tab in &w.state.groups[&nest.hotels].tab_ids {
+        let tab = &w.state.tabs[tab];
+        assert_eq!(tab.pinned_url.as_deref(), Some(tab.url.as_str()));
+    }
+}
+
+#[test]
+fn reopening_tabs_does_not_copy_a_parent_that_moved_to_another_window() {
+    let mut w = World::new();
+    let here = w.open();
+    let there = w.open();
+    let a = w.open_tab(&here, "a.com");
+    let b = w.open_tab(&here, "b.com");
+    let c = w.open_tab(&here, "c.com");
+    let trip = group(&mut w, &[&a, &b, &c], "Trip");
+    group(&mut w, &[&b], "Hotels");
+    group(&mut w, &[&c], "Flights");
+    w.close(&[&b]);
+    w.close(&[&c]);
+    w.act(Action::MoveGroupToWindow {
+        group: trip.clone(),
+        window: there.clone(),
+    });
+
+    for _ in 0..2 {
+        w.act(Action::ReopenClosed {
+            window: Some(here.clone()),
+        });
+        check_invariants(&w.state);
+    }
+
+    assert_eq!(w.state.groups.len(), 3);
+    assert_eq!(w.state.groups[&trip].window_id, there);
+    for name in ["Hotels", "Flights"] {
+        let group = &w.state.groups[&named(&w, name)];
+        assert_eq!((&group.window_id, &group.parent_id), (&here, &None));
+    }
+}

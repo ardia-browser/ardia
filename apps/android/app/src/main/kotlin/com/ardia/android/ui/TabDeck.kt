@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +85,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
@@ -516,9 +519,28 @@ fun TabDeck(
             if (reduceMotion || activeTransition != null) directEntry.snapTo(1f)
             else if (directEntry.value < 1f) directEntry.animateTo(1f, tween(180, easing = EmphasizedDecelerate))
         }
+        var switcherWidth by remember { mutableIntStateOf(0) }
         val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)
         BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
+                val morph = flying.pose.barMorph(transitionProgress)
+                Box(
+                    Modifier
+                        .layout { measurable, constraints ->
+                            val start = constraints.maxWidth
+                            val end = switcherWidth.takeIf { it > 0 } ?: start
+                            val width = (start + (end - start) * morph).roundToInt()
+                            val height = (Bar.height + (Bar.touchTarget - Bar.height) * morph).roundToPx()
+                            val child = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
+                            layout(width, height) { child.place(0, 0) }
+                        }
+                        .graphicsLayer {
+                            alpha = 1f - flying.pose.barAlpha(transitionProgress)
+                            shape = CircleShape
+                            shadowElevation = 2.dp.toPx()
+                        }
+                        .background(barFill(), CircleShape),
+                )
                 DeckTransitionPageBar(
                     browser = browser,
                     tab = flying.tab,
@@ -532,6 +554,7 @@ fun TabDeck(
                 )
             }
             DeckBar(
+                switcherModifier = Modifier.onSizeChanged { switcherWidth = it.width },
                 segment = activeSegment,
                 hasGroups = normalGroups.isNotEmpty(),
                 normalCount = normalTabs.size,

@@ -72,9 +72,14 @@ data class DeckTransitionPose(
         return max(pageCornerDp + (cardCornerDp - pageCornerDp) * t, 0f)
     }
 
+    fun barMorph(progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     fun barAlpha(progress: Float): Float {
         val t = ((progress - 0.42f) / 0.52f).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
+        return barMorph(t)
     }
 
     fun chromeAlpha(progress: Float): Float =
@@ -311,6 +316,7 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.size ?: line.size, activeGroup?.name)
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
         PageBar(
+            sharedBackground = true,
             model = model,
             recentTabs = emptyList(),
             onTabs = browser::showDeck,

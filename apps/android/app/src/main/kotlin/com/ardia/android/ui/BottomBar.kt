@@ -190,6 +190,7 @@ fun PageBar(
     onSwipeUp: () -> Unit,
     pager: TabSwipeController? = null,
     modifier: Modifier = Modifier,
+    sharedBackground: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
@@ -198,6 +199,7 @@ fun PageBar(
     val swipeAt = with(density) { 72.dp.toPx() }
     val upAt = with(density) { 36.dp.toPx() }
     BarSurface(
+        plain = sharedBackground,
         modifier = modifier.pointerInput(Unit) {
             var travelled = 0f
             detectVerticalDragGestures(
@@ -470,6 +472,7 @@ fun DeckBar(
     onReopen: () -> Unit,
     onCloseAll: () -> Unit,
     modifier: Modifier = Modifier,
+    switcherModifier: Modifier = Modifier,
 ) {
     val incognito = segment == DeckSegment.Incognito
     val scheme = MaterialTheme.colorScheme
@@ -564,6 +567,7 @@ fun DeckBar(
             }
             Spacer(Modifier.weight(1f))
             DeckSegmentedPill(
+                modifier = switcherModifier,
                 segment = segment,
                 hasGroups = hasGroups,
                 normalCount = normalCount,
@@ -616,6 +620,7 @@ fun DeckBar(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeckSegmentedPill(
+    modifier: Modifier,
     segment: DeckSegment,
     hasGroups: Boolean,
     normalCount: Int,
@@ -694,7 +699,7 @@ private fun DeckSegmentedPill(
     val resizeSpec = if (reduceMotion) tween<androidx.compose.ui.unit.IntSize>(150) else spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
     Box {
         Surface(
-            modifier = Modifier.height(Bar.touchTarget),
+            modifier = modifier.height(Bar.touchTarget),
             shape = CircleShape,
             color = barFill(),
             shadowElevation = 2.dp,

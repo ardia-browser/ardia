@@ -8,7 +8,7 @@ use ardia_ui::sidebar::dock_drag::{dock_drop_index, drag_range, shift_of};
 use ardia_ui::sidebar::header::{
     INDICATOR_ICON_MIN_WIDTH, IndicatorShape, indicator_shape, toggle_x,
 };
-use ardia_ui::sidebar::update_button::{Fit, appear_level, fit_for};
+use ardia_ui::sidebar::update_button::appear_level;
 use proptest::prelude::*;
 
 proptest! {
@@ -37,19 +37,9 @@ proptest! {
     }
 
     #[test]
-    fn update_button_fit_is_monotonic_in_room_and_appear_level_bounded(
-        room_a in 0.0f32..400.0,
-        extra in 0.0f32..200.0,
-        label_slot in 10.0f32..120.0,
-        keep in 0.0f32..200.0,
+    fn update_button_appear_level_stays_bounded(
         delta in -2.0f32..3.0,
     ) {
-        let room_b = room_a + extra;
-        let fit_a = fit_for(room_a, label_slot, keep);
-        let fit_b = fit_for(room_b, label_slot, keep);
-        if fit_a == Fit::Label {
-            prop_assert_eq!(fit_b, Fit::Label, "wider room regressed from Label to Icon");
-        }
         let level = appear_level(delta);
         prop_assert!(level.is_finite() && (0.0..=1.0).contains(&level));
     }

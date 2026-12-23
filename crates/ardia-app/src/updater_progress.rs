@@ -49,6 +49,7 @@ pub struct SwitchCheck {
     channel: Option<UpdateChannel>,
     version: Option<String>,
     user_asked: bool,
+    download_failed: bool,
     resume: bool,
 }
 
@@ -97,6 +98,18 @@ impl SwitchCheck {
 
     pub fn user_asked(&self) -> bool {
         self.user_asked
+    }
+
+    pub fn download_failed(&self) -> bool {
+        self.download_failed
+    }
+
+    pub fn version_outside_pending(&self) -> Option<&str> {
+        self.version.as_deref().filter(|_| match self.phase {
+            Some(SwitchPhase::Found) => true,
+            Some(SwitchPhase::Failed) => self.download_failed,
+            _ => false,
+        })
     }
 
     pub fn take_resume(&mut self) -> bool {
@@ -198,6 +211,8 @@ impl SwitchCheck {
                     } else {
                         SwitchPhase::UpToDate
                     });
+                } else if self.phase == Some(SwitchPhase::Failed) && self.download_failed {
+                    *self = SwitchCheck::default();
                 }
             }
             SwitchEvent::Finished { failed, .. } => {
@@ -207,6 +222,7 @@ impl SwitchCheck {
                         SwitchPhase::Checking | SwitchPhase::Downloading | SwitchPhase::Installing
                     )
                 ) {
+                    self.download_failed = failed && self.phase != Some(SwitchPhase::Checking);
                     self.phase = failed.then_some(SwitchPhase::Failed);
                 } else if self.phase == Some(SwitchPhase::Waiting) {
                     self.resume = true;

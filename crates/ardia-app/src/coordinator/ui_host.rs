@@ -1451,6 +1451,10 @@ impl UiHost for AppCoordinator {
         crate::updater::pending_update()
     }
 
+    fn update_notice(&self) -> Option<ardia_ui::host::UpdateNotice> {
+        crate::updater::update_notice()
+    }
+
     fn plugin_detail(&self, name: &str) -> Option<ardia_ui::host::PluginDetail> {
         let v3 = self.plugins_v3();
         let mut detail = plugin_route(v3.as_ref()).detail(name)?;

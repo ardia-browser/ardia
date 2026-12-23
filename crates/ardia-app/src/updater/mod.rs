@@ -9,6 +9,7 @@ mod channel;
 #[path = "desktop/lifecycle.rs"]
 pub mod lifecycle;
 mod menu_check;
+mod notice;
 mod pending;
 mod schedule;
 mod skip;
@@ -16,6 +17,7 @@ pub(crate) mod staged_copies;
 mod staging;
 
 pub use channel::*;
+pub(crate) use notice::update_notice;
 pub use pending::*;
 use schedule::{arm_tick, deferred_start};
 pub use schedule::{prepare_start_with, scheduled_tick};
@@ -195,6 +197,7 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
                 .signal
                 .emit(ardia_ui::host_data::HostTopics::UPDATES);
             menu_check::answer(&coordinator);
+            notice::time_up_to_date();
         }
     });
     let scratch = coordinator.config.scratch;
@@ -208,6 +211,9 @@ pub(crate) fn start_for(coordinator: &std::sync::Arc<crate::coordinator::AppCoor
 }
 
 pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) {
+    if matches!(command, UpdateCommand::Check | UpdateCommand::Install) {
+        notice::reopen();
+    }
     match command {
         UpdateCommand::SetAutomatic(on) => {
             with(isolated, background, |updater| updater.set_automatic(on))
@@ -217,7 +223,11 @@ pub(crate) fn command(isolated: bool, background: bool, command: UpdateCommand) 
         }
         UpdateCommand::Check => with(isolated, background, Updater::check_now),
         UpdateCommand::PrepareInstall => prepare_install(),
-        UpdateCommand::Install => with(isolated, background, Updater::install_now),
+        UpdateCommand::Install => {
+            notice::note_restart();
+            with(isolated, background, Updater::install_now)
+        }
+        UpdateCommand::CloseNotice => notice::close(),
     }
 }
 
@@ -538,6 +548,7 @@ impl Updater {
 }
 
 pub fn check_for_updates_from_menu(coordinator: &crate::coordinator::AppCoordinator) {
+    notice::reopen();
     prepare_install();
     let (scratch, background) = (
         coordinator.config().scratch,

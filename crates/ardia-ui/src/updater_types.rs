@@ -102,3 +102,63 @@ impl PendingUpdate {
         )
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UpdateNotice {
+    Checking,
+    UpToDate,
+    Available,
+    Downloading {
+        progress: Option<f32>,
+        restarts: bool,
+    },
+    Preparing {
+        restarts: bool,
+    },
+    Ready {
+        closed: bool,
+    },
+    Restarting,
+    CheckFailed,
+    DownloadFailed,
+}
+
+impl UpdateNotice {
+    pub fn of_pending(update: &PendingUpdate, restarts: bool) -> Self {
+        match update.stage {
+            _ if update.downloaded => Self::Ready { closed: false },
+            UpdateStage::Available => Self::Available,
+            UpdateStage::Downloading { .. } => Self::Downloading {
+                progress: update.progress(),
+                restarts,
+            },
+            UpdateStage::Extracting { .. } => Self::Preparing { restarts },
+            UpdateStage::Ready => Self::Ready { closed: false },
+        }
+    }
+
+    pub fn closable(self) -> bool {
+        !matches!(self, Self::Checking | Self::Restarting)
+    }
+
+    pub fn same_closing(self, other: Self) -> bool {
+        let under_way = |notice| {
+            matches!(
+                notice,
+                Self::Downloading { .. } | Self::Preparing { .. } | Self::DownloadFailed
+            )
+        };
+        (under_way(self) && under_way(other))
+            || std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    pub fn after_closing(self, closed: Option<Self>) -> Option<Self> {
+        match (self, closed) {
+            (Self::Ready { .. }, Some(closed)) if self.same_closing(closed) => {
+                Some(Self::Ready { closed: true })
+            }
+            (_, Some(closed)) if self.same_closing(closed) => None,
+            _ => Some(self),
+        }
+    }
+}

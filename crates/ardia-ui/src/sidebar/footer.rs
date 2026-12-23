@@ -21,7 +21,9 @@ use crate::sidebar::header::{
     reserve_downloads_space, window_drag,
 };
 use crate::sidebar::pager::with_pager;
-use crate::sidebar::update_button;
+use crate::sidebar::update_button::{self, Spot};
+use crate::sidebar::update_close;
+use crate::sidebar::update_row;
 use crate::window::chrome::Chrome;
 
 mod row_fit;
@@ -320,38 +322,31 @@ pub fn dots_shown(c: &Chrome) -> bool {
         && c.window.kind != WindowKind::Incognito
 }
 
-pub fn footer_update_fit(c: &Chrome) -> update_button::Fit {
-    use update_button::Fit;
-    let dots = if dots_shown(c) {
-        c.state.profile_order.len() as f32 * switcher_cell(false)
-    } else {
-        0.0
-    };
-    let room = c.layout.sidebar_width - 2.0 * footer_side_room_for(c, Fit::Label);
-    if room >= dots { Fit::Label } else { Fit::Icon }
-}
-
 pub fn footer_side_room(c: &Chrome) -> f32 {
-    footer_side_room_for(c, footer_update_fit(c))
+    side_room_with(c, in_footer_update(c))
 }
 
-fn footer_side_room_for(c: &Chrome, fit: update_button::Fit) -> f32 {
+fn side_room_with(c: &Chrome, update: bool) -> f32 {
     let downloads = downloads_in_footer(c) && reserve_downloads_space(c);
-    let update = if in_footer_update(c) {
-        update_button::slot(c, fit)
+    if downloads || update {
+        side_room_beside_downloads()
     } else {
-        0.0
-    };
-    match (downloads, update > 0.0) {
-        (false, false) => sidebar::INSET,
-        (true, false) => side_room_beside_downloads(),
-        (false, true) => footer_downloads_inset() + update,
-        (true, true) => side_room_beside_downloads() + update,
+        sidebar::INSET
     }
 }
 
 fn in_footer_update(c: &Chrome) -> bool {
-    downloads_in_footer(c) && update_button::pending(c).is_some()
+    downloads_in_footer(c)
+        && update_button::shown(c, Spot::Sidebar).is_some()
+        && (!dots_shown(c) || {
+            let profiles = vec![None; c.state.profile_order.len()];
+            let room = room_between_corners(c.layout.sidebar_width, side_room_with(c, true));
+            fitted_cells(&profiles, room, 1.0 / crate::scale::current()).is_some()
+        })
+}
+
+fn room_between_corners(width: f32, side_room: f32) -> f32 {
+    width - 2.0 * side_room
 }
 
 fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
@@ -370,7 +365,11 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         .collect();
     let pixel = 1.0 / crate::scale::current();
     let active = ids.iter().position(|id| *id == c.window.profile_id);
-    let room = dots_row_room(width, side_room);
+    let room = if in_footer_update(c) {
+        room_between_corners(width, side_room)
+    } else {
+        dots_row_room(width, side_room)
+    };
     let icons = switcher_icons(saved, active, room, pixel);
     let Some(widths) = fitted_cells(&icons, room, pixel) else {
         with_footer(&key, |s| s.reorder = None);
@@ -700,10 +699,14 @@ fn stock_height(c: &Chrome) -> f32 {
 }
 
 pub fn footer_height(c: &Chrome) -> f32 {
-    stock_height(c) + plugin_band(c)
+    stock_height(c) + plugin_band(c) + update_row::band(c)
 }
 
 pub fn footer(c: &Chrome, position: f32) -> Option<AnyElement> {
+    update_row::above(c, foot(c, position))
+}
+
+fn foot(c: &Chrome, position: f32) -> Option<AnyElement> {
     let band = plugin_band(c);
     if band <= 0.0 {
         return stock_footer(c, position);
@@ -737,6 +740,7 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
     let footer_downloads = has_downloads(c) && downloads_in_footer(c);
     let footer_update = in_footer_update(c);
     let side_room = footer_side_room(c);
+    let flight = update_close::flight(c).filter(|_| plugin_band(c) <= 0.0);
     let emit = c.emit.clone();
     Some(
         window_drag(div())
@@ -773,22 +777,24 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
                         .child(dots(c, side_room, position)),
                 )
             })
-            .when(footer_downloads || footer_update, |this| {
+            .when(footer_downloads, |this| {
                 this.child(
                     div()
                         .absolute()
                         .left(px(footer_downloads_inset()))
                         .bottom(px(footer_downloads_inset()))
                         .h(px(DOWNLOADS_SIZE))
-                        .flex()
-                        .items_center()
-                        .gap(px(update_button::GAP))
-                        .when(footer_downloads, |this| {
-                            this.child(downloads_button(c, ButtonSpot::Footer))
-                        })
-                        .when(footer_update, |this| {
-                            this.children(update_button::update_button(c, footer_update_fit(c)))
-                        }),
+                        .child(downloads_button(c, ButtonSpot::Footer)),
+                )
+            })
+            .when(footer_update, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(footer_downloads_inset()))
+                        .bottom(px(footer_downloads_inset()))
+                        .h(px(DOWNLOADS_SIZE))
+                        .children(update_button::corner_button(c, flight)),
                 )
             })
             .into_any_element(),

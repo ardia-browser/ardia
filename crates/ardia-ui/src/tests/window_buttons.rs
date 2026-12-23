@@ -1087,7 +1087,7 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
             sidebar.contains(&maximize.center()),
             "{case}: the left buttons sit in the sidebar {maximize:?} in {sidebar:?}"
         );
-        for selector in ["update-button", "downloads-button"] {
+        for selector in ["update-row", "downloads-button"] {
             let action = browser
                 .bounds(cx, selector)
                 .unwrap_or_else(|| panic!("{case}: {selector} is still offered"));

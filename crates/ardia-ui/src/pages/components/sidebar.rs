@@ -346,7 +346,7 @@ impl Gallery {
         } else {
             update_button::Fit::Label
         };
-        let button = update_button::update_button(&chrome, fit);
+        let button = update_button::update_button(&chrome, update_button::Spot::Bar, fit);
         let p = &look.p;
         let stages = Segmented::new("gallery-update-stage", stage, p)
             .option("Available", None)

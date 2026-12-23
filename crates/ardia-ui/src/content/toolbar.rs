@@ -1661,14 +1661,27 @@ fn stock_pane_bar(
     let tabs_shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
     let update_fit = toolbar_update_fit(
         plan.field_width,
-        crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Fit::Label),
-        crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Fit::Icon),
+        crate::sidebar::update_button::slot(
+            c,
+            crate::sidebar::update_button::Spot::Bar,
+            crate::sidebar::update_button::Fit::Label,
+        ),
+        crate::sidebar::update_button::slot(
+            c,
+            crate::sidebar::update_button::Spot::Bar,
+            crate::sidebar::update_button::Fit::Icon,
+        ),
     )
     .filter(|fit| {
         leading
             && !folded
             && (!pane.in_split
-                || plan.field_width - crate::sidebar::update_button::slot(c, *fit)
+                || plan.field_width
+                    - crate::sidebar::update_button::slot(
+                        c,
+                        crate::sidebar::update_button::Spot::Bar,
+                        *fit,
+                    )
                     >= badges.field_min(row) + row.field_button)
     });
     let targets = edge_motion::EdgeTargets {
@@ -1683,11 +1696,18 @@ fn stock_pane_bar(
     if !pane.in_split {
         plan.field_width = (plan.field_width + targets.reserve - edge.reserve).max(0.0);
     }
-    let update = update_fit
-        .filter(|_| edge.update > 0.0)
-        .and_then(|fit| crate::sidebar::update_button::update_button_shown(c, fit, edge.update));
+    let update = update_fit.filter(|_| edge.update > 0.0).and_then(|fit| {
+        crate::sidebar::update_button::update_button_shown(
+            c,
+            crate::sidebar::update_button::Spot::Bar,
+            fit,
+            edge.update,
+        )
+    });
     let update_room = update_fit.filter(|_| update.is_some()).map(|fit| {
-        let slot = crate::sidebar::update_button::slot(c, fit) * edge.update;
+        let slot =
+            crate::sidebar::update_button::slot(c, crate::sidebar::update_button::Spot::Bar, fit)
+                * edge.update;
         plan.field_width -= slot;
         let left = plan.field_left + plan.field_width + crate::sidebar::update_button::GAP;
         (left, slot - crate::sidebar::update_button::GAP)
@@ -1877,7 +1897,12 @@ fn stock_pane_bar(
                 .w(px(room.max(0.0)))
                 .overflow_hidden()
                 .on_mouse_down(MouseButton::Right, window_menu::control_press)
-                .top(px(row.center - crate::sidebar::update_button::HEIGHT / 2.0))
+                .top(px(
+                    row.center - crate::sidebar::update_button::ICON_BOX / 2.0
+                ))
+                .h(px(crate::sidebar::update_button::ICON_BOX))
+                .flex()
+                .items_center()
                 .child(button),
         );
     }

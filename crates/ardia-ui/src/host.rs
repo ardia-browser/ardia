@@ -72,6 +72,7 @@ pub enum UpdateCommand {
     Check,
     PrepareInstall,
     Install,
+    CloseNotice,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1123,6 +1124,11 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         None
     }
 
+    fn update_notice(&self) -> Option<UpdateNotice> {
+        self.pending_update()
+            .map(|update| UpdateNotice::of_pending(&update, false))
+    }
+
     fn plugin_detail(&self, name: &str) -> Option<PluginDetail> {
         let _ = name;
         None
@@ -1811,7 +1817,7 @@ pub struct PinnedBackdrop {
 }
 
 pub use crate::updater_types::{
-    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateNotice, UpdateStage, UpdaterReport,
 };
 
 #[derive(Clone, Debug, PartialEq)]

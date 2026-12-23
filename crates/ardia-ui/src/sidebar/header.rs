@@ -31,6 +31,7 @@ pub use crate::sidebar::header_room::indicator_room;
 use crate::sidebar::header_room::{
     centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
 };
+use crate::sidebar::update_button::{self, Fit, Spot};
 pub use downloads_button::downloads_button;
 pub use press_to_drag::PressToDrag;
 
@@ -114,14 +115,14 @@ fn header_actions_crowded(c: &Chrome) -> bool {
     if overhang.max(corner) <= 0.0 || c.layout.strip.is_some() {
         return false;
     }
-    let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
+    let update = update_button::width(c, Spot::Sidebar, Fit::Icon);
     let downloads = if reserve_downloads_space(c) {
         DOWNLOADS_SIZE
     } else {
         0.0
     };
     let gap = if update > 0.0 && downloads > 0.0 {
-        crate::sidebar::update_button::GAP
+        update_button::GAP
     } else {
         0.0
     };
@@ -879,12 +880,10 @@ pub fn header(c: &Chrome) -> AnyElement {
     let sides = if centred { 2.0 } else { 1.0 };
     let menu_room = header_menu_room(c);
     let actions_here = !downloads_in_footer(c);
-    let update_slot = |fit| {
-        if actions_here {
-            crate::sidebar::update_button::slot(c, fit)
-        } else {
-            0.0
-        }
+    let update_slot = if actions_here {
+        update_button::slot(c, Spot::Sidebar, Fit::Icon)
+    } else {
+        0.0
     };
     let overhang = if centred {
         0.0
@@ -899,23 +898,14 @@ pub fn header(c: &Chrome) -> AnyElement {
     } - menu_room
         - overhang
         - corner_room;
-    let fit = crate::sidebar::update_button::fit_for(
-        buttons_room,
-        sides * update_slot(crate::sidebar::update_button::Fit::Label),
-        if profile_shown && indicator_wanted(c) {
-            INDICATOR_ICON_WIDTH
-        } else {
-            0.0
-        },
-    );
     let update = actions_here
-        .then(|| crate::sidebar::update_button::update_button(c, fit))
+        .then(|| update_button::update_button(c, Spot::Sidebar, Fit::Icon))
         .flatten();
-    let room = buttons_room - sides * update_slot(fit);
+    let room = buttons_room - sides * update_slot;
     let leading = if centred {
         centred_leading(
             if actions_here {
-                crate::sidebar::update_button::width(c, fit)
+                update_button::width(c, Spot::Sidebar, Fit::Icon)
             } else {
                 0.0
             },

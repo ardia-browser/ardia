@@ -234,6 +234,8 @@ impl CubicBezier {
     pub const HOVER_CARD: Self = Self::new(0.25, 0.46, 0.45, 0.94);
     pub const EASE_IN_OUT_SINE: Self = Self::new(0.37, 0.0, 0.63, 1.0);
     pub const EASE_OUT_STRONG: Self = Self::new(0.33, 1.0, 0.68, 1.0);
+    pub const FOLD_ACROSS: Self = Self::new(0.45, 0.0, 0.15, 1.0);
+    pub const FOLD_DOWN: Self = Self::new(0.7, 0.0, 0.2, 1.0);
 
     pub const fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
         Self { x1, y1, x2, y2 }

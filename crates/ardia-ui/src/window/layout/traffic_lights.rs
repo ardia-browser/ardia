@@ -1,5 +1,6 @@
 use super::{ChromeLayout, LayoutInput};
 use crate::chrome_slots::SlotId;
+use crate::host::UpdateNotice;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::caption_buttons::platform;
 use ardia_state::model::EffectiveLayout;
@@ -126,7 +127,7 @@ impl ChromeLayout {
         if self.lights_in_toolbar()
             && !private
             && view.state.profile_order.len() < 2
-            && view.host.pending_update().is_none()
+            && view.host.update_notice() != Some(UpdateNotice::Ready { closed: true })
             && crate::pages::downloads::shown_downloads(&view.state, &view.window_id)
                 .items
                 .is_empty()

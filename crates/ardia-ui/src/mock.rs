@@ -35,6 +35,7 @@ mod find;
 mod new_tab;
 mod plugins;
 mod profiles;
+mod updates;
 
 pub const ZOOM_LEVELS: [f64; 17] = [
     0.25,
@@ -383,6 +384,7 @@ struct Recorded {
     official_plugins_calls: usize,
     updater: Option<crate::host::UpdaterState>,
     pending_update: Option<crate::host::PendingUpdate>,
+    update_notice: Option<crate::host::UpdateNotice>,
     staged: Staged,
     plugin_details: Vec<crate::host::PluginDetail>,
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
@@ -818,15 +820,6 @@ impl MockUiHost {
         let state = self.store.snapshot();
         self.media.lock().apply(&state, tab, report, now_ms);
         self.signal.emit(crate::host_data::HostTopics::PAGE);
-    }
-
-    pub fn set_updater(&self, updater: Option<crate::host::UpdaterState>) {
-        self.recorded.lock().updater = updater;
-    }
-
-    pub fn set_pending_update(&self, pending: Option<crate::host::PendingUpdate>) {
-        self.recorded.lock().pending_update = pending;
-        self.signal.emit(crate::host_data::HostTopics::UPDATES);
     }
 
     pub fn stage(&self, edit: impl FnOnce(&mut Staged)) {
@@ -1544,6 +1537,10 @@ impl UiHost for MockUiHost {
 
     fn pending_update(&self) -> Option<crate::host::PendingUpdate> {
         self.recorded.lock().pending_update.clone()
+    }
+
+    fn update_notice(&self) -> Option<crate::host::UpdateNotice> {
+        self.recorded_notice()
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {

@@ -55,6 +55,8 @@ pub mod tidy_tabs;
 pub mod tile_letters;
 pub mod tile_transition;
 pub mod update_button;
+pub mod update_close;
+pub mod update_row;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

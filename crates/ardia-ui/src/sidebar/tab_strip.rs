@@ -4311,11 +4311,20 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     } else {
         crate::sidebar::update_button::Fit::Label
     };
-    let update = crate::sidebar::update_button::update_button(c, fit);
+    let update = crate::sidebar::update_button::update_button(
+        c,
+        crate::sidebar::update_button::Spot::Bar,
+        fit,
+    );
     let controls = 96.0
         + downloads * (CONTROLS_GAP + crate::sidebar::header::DOWNLOADS_SIZE)
         + if update.is_some() {
-            CONTROLS_GAP + crate::sidebar::update_button::width(c, fit)
+            CONTROLS_GAP
+                + crate::sidebar::update_button::width(
+                    c,
+                    crate::sidebar::update_button::Spot::Bar,
+                    fit,
+                )
         } else {
             0.0
         };

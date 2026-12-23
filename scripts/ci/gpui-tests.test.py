@@ -434,7 +434,12 @@ class CoverageTest(unittest.TestCase):
             ("gpui_apple", "gpui_apple", ("lib",), Path("gpui_apple"), self.reports),
             ("ardia-engine", "integration", ("test",), Path("integration"), self.reports),
         ]
-        with patch.object(gpui, "list_libtests", side_effect=[[], engine_names, [], apple_names]):
+        listings = {"integration": engine_names, "gpui_apple": apple_names}
+        with patch.object(
+            gpui,
+            "list_libtests",
+            side_effect=lambda exe, _dir, *, ignored=False, **_kw: [] if ignored else listings[exe.name],
+        ):
             jobs, expected, _ = gpui.macos_libtest_jobs(standard, ["ardia-engine", "gpui_apple"])
         self.assertEqual(len(expected), len(apple_names) + len(engine_names))
         by_names = {tuple(job.names): job for job in jobs}

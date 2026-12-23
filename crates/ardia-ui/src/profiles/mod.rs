@@ -1,4 +1,5 @@
 pub mod create;
+pub mod icon_image;
 pub mod layer;
 pub mod menu;
 
@@ -222,29 +223,37 @@ pub fn profile_badge(host: &dyn UiHost, profile: &Profile, size: f32) -> AnyElem
     let swatch = hsla(ardia_theme::profile_accent(profile.look()));
     let edge = badge_edge(size);
     let white = hsla(ardia_theme::tokens::system::BADGE_INK);
-    let body = match (
-        icon_symbol(profile.icon.as_deref()),
-        profile.icon.as_deref(),
-    ) {
-        (Some(name), _) => symbol(
-            host,
-            name,
-            size * tokens::BADGE_SYMBOL_SCALE,
-            size,
-            SymbolWeight::Semibold,
-            white,
-        ),
-        (None, Some(emoji)) => div()
-            .text_size(px(size * tokens::BADGE_EMOJI_SCALE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(white)
-            .child(SharedString::from(emoji.to_owned()))
+    let body = if let Some(image) = profile
+        .icon_image
+        .as_deref()
+        .and_then(|payload| icon_image::badge_image(payload, size))
+    {
+        image
+    } else {
+        match (
+            icon_symbol(profile.icon.as_deref()),
+            profile.icon.as_deref(),
+        ) {
+            (Some(name), _) => symbol(
+                host,
+                name,
+                size * tokens::BADGE_SYMBOL_SCALE,
+                size,
+                SymbolWeight::Semibold,
+                white,
+            ),
+            (None, Some(emoji)) => div()
+                .text_size(px(size * tokens::BADGE_EMOJI_SCALE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white)
+                .child(SharedString::from(emoji.to_owned()))
+                .into_any_element(),
+            (None, None) => BadgeInitial {
+                letter: SharedString::from(badge_initial(&profile.name)),
+                side: size,
+            }
             .into_any_element(),
-        (None, None) => BadgeInitial {
-            letter: SharedString::from(badge_initial(&profile.name)),
-            side: size,
         }
-        .into_any_element(),
     };
     div()
         .flex_none()

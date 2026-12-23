@@ -23,7 +23,9 @@ use crate::sidebar::header::{
 use crate::sidebar::pager::with_pager;
 use crate::sidebar::update_button;
 use crate::window::chrome::Chrome;
+use mark::mark;
 
+mod mark;
 mod row_fit;
 
 pub use row_fit::{fitted_cells, switcher_icons};
@@ -273,45 +275,6 @@ fn tooltip_above(c: &Chrome, name: SharedString, cell: f32, key: String) -> AnyE
     .into_any_element()
 }
 
-fn mark(
-    host: &dyn crate::host::UiHost,
-    icon: Option<&str>,
-    cell: f32,
-    color: gpui::Hsla,
-    opacity: f32,
-) -> AnyElement {
-    if let Some(name) = crate::icon_picker::symbols::icon_symbol(icon) {
-        return div()
-            .opacity(opacity)
-            .child(crate::icon_picker::symbols::symbol(
-                host,
-                name,
-                SWITCHER_ICON,
-                SWITCHER_ICON_CELL_MIN,
-                crate::icon_picker::symbols::SymbolWeight::Semibold,
-                color,
-            ))
-            .into_any_element();
-    }
-    match icon {
-        Some(text) => div()
-            .w(px(cell.min(SWITCHER_ICON_CELL)))
-            .flex()
-            .justify_center()
-            .text_size(px(SWITCHER_ICON))
-            .line_height(px(SWITCHER_ICON_CELL))
-            .text_color(color)
-            .opacity(opacity)
-            .child(SharedString::from(text.to_owned()))
-            .into_any_element(),
-        None => div()
-            .size(px(dot_size(cell)))
-            .rounded_full()
-            .bg(color.opacity(opacity))
-            .into_any_element(),
-    }
-}
-
 pub fn dots_shown(c: &Chrome) -> bool {
     c.state.settings.show_profile_dots
         && !crate::sidebar::header::minimal_parts_hidden(c)
@@ -559,6 +522,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
             .on_drop(move |drag: &crate::window::chrome::TabDrag, window, cx| {
                 dot_drop.dropped(drag, window, cx)
             })
+            .on_drop(mark::drop_image(emit.clone(), id.clone()))
             .on_mouse_down(MouseButton::Right, {
                 let emit = c.emit.clone();
                 let id = id.clone();
@@ -600,6 +564,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                     })
                     .child(mark(
                         c.host.as_ref(),
+                        profile,
                         icon.as_deref(),
                         cell,
                         p.mark,

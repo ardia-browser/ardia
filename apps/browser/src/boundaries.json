@@ -1915,6 +1915,36 @@
       ]
     },
     {
+      "id": "rust-external-drop:ardia-ui/src/profiles/layer/image.rs",
+      "source": "other-app",
+      "guard": "A file dropped on the Create Profile icon is read only from that path through process_path, which refuses non-files, files over 20 MiB, and unsupported or damaged images, and leaves the create form unchanged on error",
+      "checks": [
+        "crates/ardia-ui/src/profiles/icon_image.rs#a_missing_or_huge_file_is_rejected",
+        "crates/ardia-ui/src/profiles/icon_image.rs#unsupported_and_damaged_files_are_rejected"
+      ],
+      "count": 1
+    },
+    {
+      "id": "rust-external-drop:ardia-ui/src/settings/profile_icon.rs",
+      "source": "other-app",
+      "guard": "A file dropped on the Settings profile badge is handed to PeopleMsg::DropProfileImage, which reads only that path through process_path and leaves the profile icon unchanged on error",
+      "checks": [
+        "crates/ardia-ui/src/profiles/icon_image.rs#a_missing_or_huge_file_is_rejected",
+        "crates/ardia-ui/src/profiles/icon_image.rs#unsupported_and_damaged_files_are_rejected"
+      ],
+      "count": 1
+    },
+    {
+      "id": "rust-external-drop:ardia-ui/src/sidebar/footer/mark.rs",
+      "source": "other-app",
+      "guard": "A file dropped on a sidebar profile switcher icon is handed to PeopleMsg::DropProfileImage, which reads only that path through process_path and leaves the profile icon unchanged on error",
+      "checks": [
+        "crates/ardia-ui/src/profiles/icon_image.rs#a_missing_or_huge_file_is_rejected",
+        "crates/ardia-ui/src/profiles/icon_image.rs#unsupported_and_damaged_files_are_rejected"
+      ],
+      "count": 1
+    },
+    {
       "id": "rust-external-drop:ardia-ui/src/window/file_drop.rs",
       "source": "other-app",
       "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ardia-ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
@@ -2056,6 +2086,16 @@
       "guard": "Port of sync-adapter:profileAdapters.ts#profilesAdapter: profile records decoded before use",
       "checks": [
         "crates/ardia-sync/src/adapters/app.rs#impl Adapter for ProfilesAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/profile_images.rs#ProfileImagesAdapter",
+      "source": "sync",
+      "guard": "Profile icon image records decoded before use: a missing or null payload clears the image, a string is kept only when icon_image_payload_ok accepts it, and any other shape is ignored",
+      "checks": [
+        "crates/ardia-sync/src/adapters/profile_images.rs#impl Adapter for ProfileImagesAdapter",
+        "crates/ardia-sync/src/adapters/profile_images.rs#image_records_keep_valid_payloads_and_ignore_unknown_shapes",
+        "crates/ardia-state/src/profiles.rs#icon_image_round_trips_and_leaves_plain_profiles_alone"
       ]
     },
     {
@@ -4006,6 +4046,20 @@
         "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_fetch_icon_avif_transcode_and_lifecycle",
         "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath",
         "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
+      ],
+      "detected": false
+    },
+    {
+      "id": "profile-icon:image-file",
+      "source": "import",
+      "guard": "A profile icon image the user picks or drops is read only from that path, refused above 20 MiB, decoded as PNG, JPEG, WebP, SVG, or HEIC, center-cropped to a square, downscaled to 256 pixels, and stored as a PNG no larger than 400,000 base64 characters; damaged, empty, or unsupported files leave the profile icon unchanged and show a short error",
+      "checks": [
+        "crates/ardia-ui/src/profiles/icon_image.rs#a_square_image_keeps_its_pixels_and_downscales_when_large",
+        "crates/ardia-ui/src/profiles/icon_image.rs#landscape_and_portrait_images_are_center_cropped_to_square",
+        "crates/ardia-ui/src/profiles/icon_image.rs#transparent_pixels_survive_and_opaque_images_stay_opaque",
+        "crates/ardia-ui/src/profiles/icon_image.rs#svg_is_rasterized_and_center_cropped",
+        "crates/ardia-ui/src/profiles/icon_image.rs#unsupported_and_damaged_files_are_rejected",
+        "crates/ardia-ui/src/profiles/icon_image.rs#a_missing_or_huge_file_is_rejected"
       ],
       "detected": false
     },

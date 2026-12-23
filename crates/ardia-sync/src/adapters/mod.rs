@@ -5,6 +5,7 @@ pub mod extensions;
 pub mod history;
 pub mod passwords;
 pub mod pinned;
+pub mod profile_images;
 pub mod settings;
 pub mod tabs;
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub const DEVICE: &str = "dev:";
 pub const DEVICE_TABS: &str = "tabs:";
 pub const PROFILE: &str = "prof:";
 pub const PROFILE_THEME: &str = "pth:";
+pub const PROFILE_IMAGE: &str = "pim:";
 pub const PROFILE_TOP_APPS: &str = "pta:";
 pub const PROFILE_OPEN_TABS: &str = "ptab:";
 pub const BOOKMARK: &str = "bm:";
@@ -557,6 +559,9 @@ fn app_adapter_list(cx: &CycleContext) -> Vec<Box<dyn Adapter>> {
     list.push(Box::new(app::SharedDataAdapter::new(cx)));
     list.push(from_session(Box::new(app::ProfilesAdapter::new(cx))));
     list.push(from_session(Box::new(app::ProfileThemesAdapter::new(cx))));
+    list.push(from_session(Box::new(
+        profile_images::ProfileImagesAdapter::new(cx),
+    )));
     list.push(from_session(Box::new(app::ProfileFlagAdapter::top_apps(
         cx,
     ))));

@@ -756,7 +756,7 @@ pub const ROWS: &[Row] = &[
     row("profiles.name", Profiles, "This profile", "Name", Control::Custom(C::ProfileName))
         .keys("profile name rename"),
     row("profiles.icon", Profiles, "This profile", "Icon", Control::Custom(C::ProfileIcon))
-        .keys("profile icon emoji symbol"),
+        .keys("profile icon emoji symbol image photo"),
     row("profiles.syncThisProfile", Profiles, "This profile", "Sync this profile", Control::Custom(C::ProfileSync))
         .keys("sync profile sync")
         .when(When::SyncOn, "Turn on Sync to use this"),

@@ -19,6 +19,7 @@ pub mod mini_window;
 mod navigation;
 pub mod panes;
 mod platform_rows;
+pub mod profile_icon;
 pub mod profiles;
 pub mod reveal_targets;
 pub mod rows;
@@ -1302,7 +1303,7 @@ impl SettingsWindowView {
             NativeMenuItem::new("rename", "Rename…", "pencil"),
             NativeMenuItem::new(
                 "icon",
-                if found.icon.is_some() {
+                if found.icon.is_some() || found.icon_image.is_some() {
                     "Change Icon…"
                 } else {
                     "Add Icon…"

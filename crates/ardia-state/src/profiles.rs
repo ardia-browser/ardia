@@ -96,6 +96,26 @@ fn lenient_seen_color<'de, D: Deserializer<'de>>(
     }))
 }
 
+pub const ICON_IMAGE_MAX: usize = 400_000;
+
+pub fn icon_image_payload_ok(payload: &str) -> bool {
+    !payload.is_empty()
+        && payload.len() <= ICON_IMAGE_MAX
+        && payload
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
+fn lenient_icon_image<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .filter(|payload| icon_image_payload_ok(payload))
+        .map(str::to_owned))
+}
+
 fn present_theme<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<Arc<ProfileTheme>>>, D::Error> {
@@ -235,6 +255,12 @@ pub struct Profile {
     pub icon: Option<String>,
     #[serde(
         default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_icon_image"
+    )]
+    pub icon_image: Option<String>,
+    #[serde(
+        default,
         skip_serializing_if = "json::is_false",
         serialize_with = "json::serialize_true",
         deserialize_with = "json::true_flag"
@@ -326,6 +352,7 @@ impl Profile {
             name: name.into(),
             color: ColorChoice::Preset(color),
             icon: None,
+            icon_image: None,
             switcher_dot: false,
             created_at,
             data_id: None,
@@ -375,6 +402,8 @@ impl Profile {
     pub fn switcher_icon(&self) -> Option<&str> {
         if self.switcher_dot {
             None
+        } else if self.icon_image.is_some() {
+            Some(self.icon.as_deref().unwrap_or(""))
         } else {
             self.icon.as_deref()
         }
@@ -417,7 +446,7 @@ impl Profile {
     }
 
     pub fn with_legacy_dots(mut self, legacy_icons_shown: Option<bool>) -> Self {
-        if legacy_icons_shown == Some(false) && self.icon.is_some() {
+        if legacy_icons_shown == Some(false) && (self.icon.is_some() || self.icon_image.is_some()) {
             self.switcher_dot = true;
         }
         self
@@ -536,6 +565,105 @@ mod tests {
             None
         );
         assert_eq!(p.with_legacy_dots(Some(true)).switcher_icon(), Some("💼"));
+    }
+
+    #[test]
+    fn icon_image_round_trips_and_leaves_plain_profiles_alone() {
+        let plain: Profile =
+            serde_json::from_value(json!({"id": "p", "name": "x", "color": "blue"})).unwrap();
+        assert_eq!(plain.icon_image, None);
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("iconImage")
+                .is_none()
+        );
+        let pictured: Profile = serde_json::from_value(json!({
+            "id": "p", "name": "x", "color": "blue", "icon": "💼", "iconImage": "abcd"
+        }))
+        .unwrap();
+        assert_eq!(pictured.icon.as_deref(), Some("💼"));
+        assert_eq!(pictured.icon_image.as_deref(), Some("abcd"));
+        assert_eq!(pictured.switcher_icon(), Some("💼"));
+        let back: Profile =
+            serde_json::from_value(serde_json::to_value(&pictured).unwrap()).unwrap();
+        assert_eq!(back.icon_image, pictured.icon_image);
+        let bad: Profile = serde_json::from_value(json!({
+            "id": "p", "name": "x", "color": "blue", "iconImage": "not valid!!"
+        }))
+        .unwrap();
+        assert_eq!(bad.icon_image, None);
+        let mut dotted = pictured;
+        dotted.switcher_dot = true;
+        assert_eq!(dotted.switcher_icon(), None);
+        let only_image: Profile = serde_json::from_value(json!({
+            "id": "p", "name": "x", "color": "blue", "iconImage": "abcd"
+        }))
+        .unwrap();
+        assert_eq!(only_image.switcher_icon(), Some(""));
+        assert!(only_image.with_legacy_dots(Some(false)).switcher_dot);
+    }
+
+    #[test]
+    fn removing_an_image_keeps_the_previous_icon() {
+        let store = crate::store::BrowserStore::in_memory(
+            crate::state::BrowserState::from_session(
+                crate::persistence::session::SessionData::fresh(
+                    crate::persistence::session::LoadOptions::default(),
+                ),
+                1,
+            ),
+            crate::ids::IdGen::with_launch("icon-image"),
+        );
+        let id = ProfileId::new(crate::ids::DEFAULT_PROFILE_ID);
+        store
+            .dispatch(crate::Action::UpdateProfile {
+                profile: id.clone(),
+                patch: crate::ProfilePatch {
+                    icon: Some(Some("💼".into())),
+                    ..crate::ProfilePatch::default()
+                },
+            })
+            .unwrap();
+        store
+            .dispatch(crate::Action::UpdateProfile {
+                profile: id.clone(),
+                patch: crate::ProfilePatch {
+                    icon_image: Some(Some("abcd".into())),
+                    ..crate::ProfilePatch::default()
+                },
+            })
+            .unwrap();
+        let pictured = store.snapshot();
+        let profile = pictured.profile(id.as_str()).unwrap();
+        assert_eq!(profile.icon.as_deref(), Some("💼"));
+        assert_eq!(profile.icon_image.as_deref(), Some("abcd"));
+        store
+            .dispatch(crate::Action::UpdateProfile {
+                profile: id.clone(),
+                patch: crate::ProfilePatch {
+                    icon_image: Some(None),
+                    ..crate::ProfilePatch::default()
+                },
+            })
+            .unwrap();
+        let restored = store.snapshot();
+        let profile = restored.profile(id.as_str()).unwrap();
+        assert_eq!(profile.icon.as_deref(), Some("💼"));
+        assert_eq!(profile.icon_image, None);
+        store
+            .dispatch(crate::Action::UpdateProfile {
+                profile: id.clone(),
+                patch: crate::ProfilePatch {
+                    icon_image: Some(Some("bad!!".into())),
+                    ..crate::ProfilePatch::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            store.snapshot().profile(id.as_str()).unwrap().icon_image,
+            None
+        );
     }
 
     #[test]

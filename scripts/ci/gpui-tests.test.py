@@ -6123,7 +6123,12 @@ class WindowsArchiveTest(unittest.TestCase):
         self.put("base/Cargo.toml", (
             '[package]\nname="base"\nversion="0.1.0"\nedition="2021"\n[features]\nalt=[]\n'
         ).encode())
-        self.put("base/src/lib.rs", b"pub fn val() -> u32 { 1 }\n#[test] fn base_t() { assert_eq!(val(), 1); }\n")
+        self.put("base/src/lib.rs", (
+            '#[cfg(feature = "alt")] mod alt_only;\n'
+            'pub fn val() -> u32 { 1 }\n'
+            '#[test] fn base_t() { assert_eq!(val(), 1); }\n'
+        ).encode())
+        self.put("base/src/alt_only.rs", b"pub fn alt_val() -> u32 { 1 }\n")
         self.put("mid/Cargo.toml", (
             '[package]\nname="mid"\nversion="0.1.0"\nedition="2021"\n'
             '[dependencies]\nbase={path="../base"}\n[dev-dependencies]\nbase={path="../base",features=["alt"]}\n'
@@ -6131,7 +6136,8 @@ class WindowsArchiveTest(unittest.TestCase):
         self.put("mid/src/lib.rs", b"pub fn val() -> u32 { base::val() }\n#[test] fn mid_t() { assert_eq!(val(), 1); }\n")
         self.put("mid/tests/mid_int.rs", b"#[test] fn int_t() { assert_eq!(mid::val(), 1); }\n")
         self.put("top/Cargo.toml", (
-            '[package]\nname="top"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nbase={path="../base"}\n'
+            '[package]\nname="top"\nversion="0.1.0"\nedition="2021"\n'
+            '[dependencies]\nbase={path="../base",features=["alt"]}\n'
         ).encode())
         self.put("top/src/lib.rs", b"pub fn val() -> u32 { base::val() }\n")
         self.put("untouched/Cargo.toml", b'[package]\nname="untouched"\nversion="0.1.0"\nedition="2021"\n')
@@ -6147,7 +6153,7 @@ class WindowsArchiveTest(unittest.TestCase):
             for line in cargo(cmd).splitlines():
                 message = json.loads(line)
                 gpui.collect_artifacts(message, active)
-                if message["reason"] == "compiler-artifact" and not message["fresh"]:
+                if message["reason"] == "compiler-artifact" and not message["fresh"] and message.get("executable"):
                     rebuilt.append((message["target"]["name"], tuple(message["target"]["kind"])))
             return active, rebuilt
 
@@ -6167,21 +6173,45 @@ class WindowsArchiveTest(unittest.TestCase):
             untouched_exe = exe_for(untouched_art, "untouched")
 
             top_art, _ = build("top")
+            future = gpui.time.time() + 5
+            unused_base = self.root / "base/src/unused.rs"
+            unused_base.write_text("pub fn never_compiled() {}\n")
+            os.utime(unused_base, (future, future))
             gpui.prune_stale_artifacts(top_art, test_cache=True)
             for path in (base_exe, mid_exe, mid_int_exe, untouched_exe):
-                self.assertTrue(path.exists(), f"fresh binary pruned without source change: {path}")
+                self.assertTrue(path.exists(), f"fresh binary pruned for uncompiled file: {path}")
+            _, base_rebuilt = build("base")
+            self.assertEqual(base_rebuilt, [])
 
-            unused = self.root / "untouched/src/unused.rs"
-            unused.write_text("pub fn never_compiled() {}\n")
-            future = gpui.time.time() + 5
-            os.utime(unused, (future, future))
+            alt_only = self.root / "base/src/alt_only.rs"
+            alt_only.write_text("pub fn alt_val() -> u32 { 2 }\n")
+            os.utime(alt_only, (future + 2, future + 2))
+            top_alt, _ = build("top")
+            for path in top_alt:
+                if path.suffix == ".rlib" and path.is_file():
+                    os.utime(path, (future + 3, future + 3))
+            gpui.prune_stale_artifacts(top_alt, test_cache=True)
+            self.assertTrue(base_exe.exists(), "non-alt base test must stay cached when only alt_only.rs changes")
+            _, base_rebuilt_after_alt = build("base")
+            self.assertEqual(base_rebuilt_after_alt, [])
+            for path in (mid_exe, mid_int_exe):
+                self.assertFalse(path.exists(), f"alt-dependent stale binary survived rebuild: {path}")
+
+            mid_art, _ = build("mid")
+            mid_exe = exe_for(mid_art, "mid")
+            mid_int_exe = exe_for(mid_art, "mid_int")
+
             changed = self.root / "base/src/lib.rs"
-            changed.write_text("pub fn val() -> u32 { 2 }\n#[test] fn base_t() { assert_eq!(val(), 2); }\n")
-            os.utime(changed, (future, future))
+            changed.write_text(
+                '#[cfg(feature = "alt")] mod alt_only;\n'
+                'pub fn val() -> u32 { 2 }\n'
+                '#[test] fn base_t() { assert_eq!(val(), 2); }\n'
+            )
+            os.utime(changed, (future + 6, future + 6))
             top_after, _ = build("top")
             for path in top_after:
                 if path.suffix == ".rlib" and path.is_file():
-                    os.utime(path, (future + 1, future + 1))
+                    os.utime(path, (future + 7, future + 7))
             gpui.prune_stale_artifacts(top_after, test_cache=True)
             for path in (base_exe, mid_exe, mid_int_exe):
                 self.assertFalse(path.exists(), f"stale binary survived rebuild: {path}")

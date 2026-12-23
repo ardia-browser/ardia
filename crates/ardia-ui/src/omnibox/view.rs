@@ -36,7 +36,7 @@ use crate::omnibox::pulse::{
 use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
 use crate::primitives::controls::{CommandOptionLook, IconButton, PillButton, level_shadow};
-use crate::primitives::favicon::{Favicon, favicon_of, render_favicon};
+use crate::primitives::favicon::{Favicon, favicon_of, favicon_of_image, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::ListRow;
 use crate::primitives::suggestion;
@@ -460,24 +460,23 @@ fn tile_favicon(c: &Chrome, favicon: Favicon, selected: bool) -> (Favicon, Optio
     };
     let photo = matches!(favicon, Favicon::Emoji(_) | Favicon::Template { .. })
         || crate::primitives::favicon::drawn_image(&favicon, c.p).is_some();
-    let white = selected && photo;
-    let fill = if white {
-        hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE)
-    } else {
-        c.p.text.opacity(opacity::WASH)
-    };
+    let white = (selected && photo).then_some(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
+    let fill = white.map_or(c.p.text.opacity(opacity::WASH), hsla);
     let under = crate::sidebar::row_look::surfaces_under(c.look, &[c.p.ntp_bar, fill]);
     let chip = crate::sidebar::row_look::favicon_lift_on(c.look, &favicon, under).chip;
-    let tile = chip.map(hsla).or(white.then_some(fill));
-    (favicon, tile)
+    let tile = match (chip, white) {
+        (Some(chip), Some(white)) => Some(chip.over(white)),
+        (chip, white) => chip.or(white),
+    };
+    (favicon, tile.map(hsla))
 }
 
-fn extension_image(c: &Chrome, s: &Suggestion) -> bool {
+fn extension_favicon(c: &Chrome, s: &Suggestion) -> Option<Favicon> {
     let Suggestion::Extension { id, .. } = s else {
-        return false;
+        return None;
     };
     let extensions = c.host.extensions(&c.window.id);
-    extensions.find(id).is_some_and(|x| x.icon.is_some())
+    favicon_of_image(extensions.find(id)?.icon.as_ref()?)
 }
 
 fn row_tile(c: &Chrome, index: usize, s: &Suggestion, ink: Option<Hsla>) -> AnyElement {
@@ -504,8 +503,8 @@ fn row_tile(c: &Chrome, index: usize, s: &Suggestion, ink: Option<Hsla>) -> AnyE
             (render_favicon(&favicon, ROW_ICON_BOX, p), tile)
         }
         None => {
-            let white = ink.is_some() && extension_image(c, s);
-            let tile = white.then(|| hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE));
+            let tile = extension_favicon(c, s)
+                .and_then(|favicon| tile_favicon(c, favicon, ink.is_some()).1);
             (suggestion_icon(c, s, tint), tile)
         }
     };

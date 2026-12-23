@@ -327,41 +327,58 @@ fn a_one_colour_site_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &m
     }
 }
 
+fn solid_png(shade: u8) -> Arc<gpui::Image> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([shade, shade, shade, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("a png");
+    Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        png.into_inner(),
+    ))
+}
+
 #[gpui::test]
-fn an_extension_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &mut TestAppContext) {
+fn a_selected_extension_icon_sits_on_a_tile_it_shows_against(cx: &mut TestAppContext) {
     let _theme = base_theme_here(None);
-    let browser = Browser::open_with(cx, |host| {
-        host.set_extensions(vec![crate::host_data::ExtensionItem {
-            id: "fixture".into(),
-            name: "Fixture".into(),
-            icon: Some(Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Svg,
-                br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>"#.to_vec(),
-            ))),
-            enabled: true,
-            has_action: true,
-            ..Default::default()
-        }]);
-    });
-    show_results(&browser, "fixture", cx);
-    let at = browser
-        .view(cx, |view| {
-            view.panel.result.items.iter().position(|item| {
-                matches!(
-                    item,
-                    ardia_state::omnibox::suggest::Suggestion::Extension { .. }
-                )
-            })
-        })
-        .expect("the extension is a result");
-    while browser.view(cx, |view| view.panel.selected_index()) != at {
-        browser.keys(cx, "down");
-    }
-    browser.redraw(cx);
-    let icon = super::support::leak(format!("suggestion-icon-{at}"));
-    let tile = fill_of(&browser, cx, icon);
     let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
-    assert!(same(tile, white), "{tile:?}");
+    for (appearance, shade) in [("dark", 0), ("light", 0), ("dark", 255), ("light", 255)] {
+        let browser = Browser::open_with(cx, |host| {
+            host.set_extensions(vec![crate::host_data::ExtensionItem {
+                id: "fixture".into(),
+                name: "Fixture".into(),
+                icon: Some(solid_png(shade)),
+                enabled: true,
+                has_action: true,
+                ..Default::default()
+            }]);
+        });
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        show_results(&browser, "fixture", cx);
+        let at = browser
+            .view(cx, |view| {
+                view.panel.result.items.iter().position(|item| {
+                    matches!(
+                        item,
+                        ardia_state::omnibox::suggest::Suggestion::Extension { .. }
+                    )
+                })
+            })
+            .expect("the extension is a result");
+        while browser.view(cx, |view| view.panel.selected_index()) != at {
+            browser.keys(cx, "down");
+        }
+        browser.redraw(cx);
+        let icon = super::support::leak(format!("suggestion-icon-{at}"));
+        let tile = fill_of(&browser, cx, icon);
+        if shade == 0 {
+            assert!(same(tile, white), "{appearance}: {tile:?}");
+        } else {
+            let faint = tile.a < 0.9 || tile.l > 0.6;
+            assert!(!faint, "{appearance}: a white icon on {tile:?}");
+        }
+        close(&browser, cx);
+    }
 }
 
 #[gpui::test]

@@ -29,6 +29,7 @@ use ardia_state::omnibox::providers::{
     ExtensionCandidate, ExtensionOpen, PluginProvider, ProviderConfig, ProviderRow,
     ProviderSection, QUERY_SLOT, ROWS_PER_PROVIDER, match_provider_rows, provider_configs,
 };
+use ardia_state::omnibox::scope_home::scope_home_url;
 use ardia_state::omnibox::site_search::{
     KeyModifiers, KeywordProvider, ScopeKey, ScopeSources, SearchScope, SiteSearchKey,
     SiteSearchKeyState, keyword_by_space, keyword_scope_with_hosts, offered_site_search_with_hosts,
@@ -625,7 +626,13 @@ impl CommandPanel {
     }
 
     pub fn go_enabled(&self) -> bool {
-        !self.variant.hero() || !self.typed.trim().is_empty() || self.previewing()
+        !self.variant.hero()
+            || !self.typed.trim().is_empty()
+            || self.previewing()
+            || self
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope_home_url(scope, &self.scope_from).is_some())
     }
 
     pub fn list_shown(&self) -> bool {
@@ -1361,7 +1368,13 @@ impl CommandPanel {
                 return Outcome::Stay;
             }
             if let Some(scope) = &self.scope {
-                return self.go(scoped_search_url(scope, &text, engine), disposition);
+                let home = text
+                    .trim()
+                    .is_empty()
+                    .then(|| scope_home_url(scope, &self.scope_from))
+                    .flatten();
+                let url = home.unwrap_or_else(|| scoped_search_url(scope, &text, engine));
+                return self.go(url, disposition);
             }
             let url = resolve_input(&text, &engine.url);
             return self.go(preserve_chrome_scheme(&text, url), disposition);
@@ -3073,6 +3086,74 @@ mod tests {
             Suggestion::Search { query, suggested: true, .. } if query == "git rebase"
         )));
         assert_eq!(panel.shown_completion(), "");
+    }
+
+    #[gpui::test]
+    fn enter_with_an_empty_site_search_opens_the_address_or_the_site(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use ardia_state::actions::Action;
+        let ids = ardia_state::IdGen::with_launch("empty-site-search");
+        let mut s = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1_000);
+        let win = s
+            .apply(
+                Action::OpenWindow {
+                    kind: ardia_state::windows::WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                2_000,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let engine = s.default_search_engine();
+        let type_text = |panel: &mut CommandPanel, text: &str, cx: &mut gpui::App| {
+            panel
+                .input
+                .update(cx, |input, cx| input.set_text(text.to_owned(), false, cx));
+            panel.refresh(&s, &win, Edit::default(), 20_000, cx);
+        };
+        for variant in [Variant::Hero, Variant::Panel] {
+            for (typed, query, opens) in [
+                (
+                    "github.com/mantrakp04/ardia",
+                    "",
+                    "https://github.com/mantrakp04/ardia",
+                ),
+                (
+                    "github.com/mantrakp04/ardia",
+                    "  ",
+                    "https://github.com/mantrakp04/ardia",
+                ),
+                ("google", "", "https://www.google.com/"),
+                (
+                    "github.com/mantrakp04/ardia",
+                    "gpui",
+                    "https://github.com/search?q=gpui",
+                ),
+            ] {
+                let mut panel = cx.update(CommandPanel::new);
+                panel.open = true;
+                panel.variant = variant;
+                cx.update(|cx| type_text(&mut panel, typed, cx));
+                cx.update(|cx| panel.tab_key(&s, &win, false, 20_000, cx));
+                assert!(panel.scope.is_some(), "{typed}");
+                assert!(panel.go_enabled(), "{typed}");
+                cx.update(|cx| type_text(&mut panel, query, cx));
+                let outcome = cx.update(|cx| panel.enter(false, false, false, false, &engine, cx));
+                assert_eq!(
+                    outcome,
+                    Outcome::Go {
+                        url: opens.to_owned(),
+                        disposition: Disposition::Current
+                    },
+                    "{typed} then {query:?}"
+                );
+            }
+        }
     }
 
     #[gpui::test]

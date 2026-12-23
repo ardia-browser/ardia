@@ -436,10 +436,11 @@ impl BrowserWindowView {
             }
             Outcome::Switch { tab, .. } => {
                 self.dismiss_bar(window, cx);
-                let forward =
-                    crate::switch_tab::window_to_bring_forward(&self.host.store().snapshot(), &tab);
-                self.dispatch(Action::ActivateTab { tab }, window, cx);
-                crate::switch_tab::bring_forward(self.host.as_ref(), forward);
+                let host = std::sync::Arc::clone(&self.host);
+                let window_id = self.window_id.clone();
+                crate::switch_tab::switch_from_bar(host.as_ref(), &window_id, tab, |action| {
+                    self.dispatch(action, window, cx);
+                });
             }
             Outcome::Go { url, disposition } => self.go_from_bar(url, disposition, window, cx),
         }

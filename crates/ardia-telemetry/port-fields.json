@@ -529,6 +529,8 @@
     "usage_counts.state_file_restored_from_backup": "Reads of a small state file (automation approvals, an isolated secrets store) that found it unreadable after a crash or truncation and used its last good copy instead of starting empty; the good copy is then written back, so a file normally counts once",
     "usage_counts.status_bubbles_dropped_on_tab_switch": "Link status bubbles taken away at once because their pane switched to another tab, instead of lingering over the new page",
     "usage_counts.strip_selected_kept_in_view": "Times the top tab strip scrolled to keep the selected tab in view after a group opened or closed, the window was resized or tabs beside it changed",
+    "usage_counts.switch_to_tab_blank_tab_discards_refused": "Times Switch to Tab from an untouched blank tab left the blank tab open because it had navigated, or the target tab moved or closed, before the discard ran",
+    "usage_counts.switch_to_tab_discards_blank_tab": "Times Switch to Tab in the command bar or New Tab page discarded the untouched blank tab it was opened from",
     "usage_counts.sync_applies_waited": "Profile sync passes that left a profile's synced history, bookmarks, extensions or passwords waiting because that profile isn't open in the engine yet (counted once per waiting profile pass)",
     "usage_counts.sync_apply_steps_dropped": "Repeated copies of the same synced change, left by an earlier launch, that sync dropped from its saved state, keeping one",
     "usage_counts.sync_cold_inits_pending_at_quit": "Quits that began while sync was still starting cold (reading sync.json and building the engine), so the drain waited for it",

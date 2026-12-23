@@ -154,14 +154,14 @@ test("every root test lands exactly once with balanced work including shard one'
   }
 });
 
-test("Checks forwards the planned matrix and falls back to four free runners", () => {
+test("Checks forwards the planned matrix and falls back to four runners", () => {
   const { changes, repo } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs;
   assert.equal(
     changes.outputs.repo_shards,
     "${{ steps.shard-plan.outcome == 'success' && ((steps.shard-plan.outputs.repo_shards == '[1]' && '[1]') || (steps.shard-plan.outputs.repo_shards == '[1,2]' && '[1, 2]') || (steps.shard-plan.outputs.repo_shards == '[1,2,3]' && '[1, 2, 3]') || '[1, 2, 3, 4]') || '[1, 2, 3, 4]' }}",
   );
   assert.equal(repo.strategy.matrix.shard, "${{ fromJSON(needs.changes.outputs.repo_shards || '[1, 2, 3, 4]') }}");
-  assert.equal(repo["runs-on"], "ubuntu-24.04");
+  assert.equal(repo["runs-on"], "blacksmith-4vcpu-ubuntu-2404");
   assert.equal(repo.name, "repository, vouch and stale tests (${{ matrix.shard }}/${{ strategy.job-total }})");
   const { env } = repo.steps.find((step) => step.run?.includes("node scripts/ci/select-root-tests.mjs --run"));
   assert.equal(env.SHARD, "${{ matrix.shard }}");

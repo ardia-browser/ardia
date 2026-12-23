@@ -48,6 +48,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   private static let tabsChangeLimit = 32
 
   private let state = Mutex(State())
+  private let omniboxConfigLock = Mutex(())
   private let flushDelay: Duration
   private let rulesCache: ContentRulesCache
   private let opener: Opener
@@ -135,7 +136,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       state.withLock { $0.legacySettled = true }
     }
     await clearLeftFromLastSession(client)
-    configureOmnibox(client, customEngines: [])
+    configureOmnibox(client)
     guard install(client) else {
       try? await client.close()
       return CoreOpenReport(phase: .closed, legacy: legacy, openDuration: openDuration)
@@ -263,11 +264,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     switch event {
     case .settingsChanged(let keys) where keys.contains(where: { $0 == .searchEngine || $0 == .searchSuggestions || $0 == .switchToOpenTabs }):
       if let client {
-        configureOmnibox(client, customEngines: syncView?.search?.customEngines ?? [])
+        configureOmnibox(client)
       }
     case .resync:
       if let client {
-        configureOmnibox(client, customEngines: syncView?.search?.customEngines ?? [])
+        configureOmnibox(client)
       }
     default:
       break
@@ -355,13 +356,31 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   public var syncView: SyncView? { state.withLock { $0.syncView } }
 
   func setSyncView(_ view: SyncView?) {
-    state.withLock { $0.syncView = view }
-    if let client, let search = view?.search {
-      configureOmnibox(client, customEngines: search.customEngines)
+    omniboxConfigLock.withLock { _ in
+      let client = state.withLock { state -> CoreClient? in
+        state.syncView = view
+        return state.client
+      }
+      if let client, let search = view?.search {
+        configureOmniboxLocked(client, customEngines: search.customEngines)
+      }
+    }
+  }
+
+  func configureOmnibox(_ client: CoreClient) {
+    omniboxConfigLock.withLock { _ in
+      let customEngines = state.withLock { $0.syncView?.search?.customEngines ?? [] }
+      configureOmniboxLocked(client, customEngines: customEngines)
     }
   }
 
   func configureOmnibox(_ client: CoreClient, customEngines: [CustomEngine]) {
+    omniboxConfigLock.withLock { _ in
+      configureOmniboxLocked(client, customEngines: customEngines)
+    }
+  }
+
+  private func configureOmniboxLocked(_ client: CoreClient, customEngines: [CustomEngine]) {
     var engine = "google"
     if case .text(let id) = client.settings.get(key: .searchEngine) { engine = id }
     if case .bool(let on) = client.settings.get(key: .searchSuggestions) { setRemoteSuggestions(on) }

@@ -70,6 +70,7 @@ class CoreStore internal constructor(
     private val groupState = MutableStateFlow(readGroups())
     val groups: StateFlow<List<TabGroup>> = groupState.asStateFlow()
 
+    private val settingsLock = Any()
     private val explicitState = MutableStateFlow<Set<SettingKey>>(emptySet())
     val explicitSettings: StateFlow<Set<SettingKey>> = explicitState.asStateFlow()
     private val settingState = MutableStateFlow(readSettings())
@@ -114,11 +115,9 @@ class CoreStore internal constructor(
                         val patched = event.change?.let(tabsCache::patch)
                         if (patched != null) publishSnapshot(patched) else refreshTabs()
                     }
-                    is CoreEvent.SettingsChanged -> {
-                        val next = readSettings()
-                        if (SettingKey.SEARCH_ENGINE in event.keys || SettingKey.SWITCH_TO_OPEN_TABS in event.keys) configureSearch(next)
-                        settingState.value = next
-                    }
+                    is CoreEvent.SettingsChanged -> syncSettings(
+                        SettingKey.SEARCH_ENGINE in event.keys || SettingKey.SWITCH_TO_OPEN_TABS in event.keys,
+                    )
                     is CoreEvent.HistoryChanged -> historyState.value += 1
                     is CoreEvent.IconsUnlisted -> unlistedIconsState.value += 1
                     is CoreEvent.BookmarksChanged -> bookmarkState.value += 1
@@ -166,8 +165,7 @@ class CoreStore internal constructor(
     private fun refreshAll() {
         tabsCache.invalidate()
         refreshTabs()
-        settingState.value = readSettings()
-        configureSearch()
+        syncSettings(reconfigureSearch = true)
         historyState.value += 1
         unlistedIconsState.value += 1
         bookmarkState.value += 1
@@ -237,13 +235,26 @@ class CoreStore internal constructor(
 
     fun number(key: SettingKey): Double? = (setting(key) as? SettingValue.Number)?.v1
 
+    private fun syncSettings(reconfigureSearch: Boolean) {
+        synchronized(settingsLock) {
+            val next = readSettings()
+            if (reconfigureSearch) configureSearchLocked(next)
+            settingState.value = next
+        }
+    }
+
     fun set(key: SettingKey, value: SettingValue) {
-        try {
-            settings.set(key, value)
-            settingState.value = readSettings()
-            if (key == SettingKey.SEARCH_ENGINE || key == SettingKey.SWITCH_TO_OPEN_TABS) configureSearch()
-        } catch (error: CoreException) {
-            Log.w(TAG, "settings.set ${key.name} failed: $error")
+        synchronized(settingsLock) {
+            try {
+                settings.set(key, value)
+                val next = readSettings()
+                if (key == SettingKey.SEARCH_ENGINE || key == SettingKey.SWITCH_TO_OPEN_TABS) {
+                    configureSearchLocked(next)
+                }
+                settingState.value = next
+            } catch (error: CoreException) {
+                Log.w(TAG, "settings.set ${key.name} failed: $error")
+            }
         }
     }
 
@@ -253,9 +264,15 @@ class CoreStore internal constructor(
 
     fun setNumber(key: SettingKey, value: Double) = set(key, SettingValue.Number(value))
 
-    fun configureSearch(values: Map<SettingKey, SettingValue> = settingState.value) {
-        val engine = (values[SettingKey.SEARCH_ENGINE] as? SettingValue.Text)?.v1 ?: text(SettingKey.SEARCH_ENGINE) ?: "google"
-        val switchToOpenTab = (values[SettingKey.SWITCH_TO_OPEN_TABS] as? SettingValue.Bool)?.v1 ?: flag(SettingKey.SWITCH_TO_OPEN_TABS, true)
+    fun configureSearch(values: Map<SettingKey, SettingValue>? = null) {
+        synchronized(settingsLock) {
+            configureSearchLocked(values ?: settingState.value)
+        }
+    }
+
+    private fun configureSearchLocked(values: Map<SettingKey, SettingValue>) {
+        val engine = ((values[SettingKey.SEARCH_ENGINE] ?: settings.get(SettingKey.SEARCH_ENGINE)) as? SettingValue.Text)?.v1 ?: "google"
+        val switchToOpenTab = ((values[SettingKey.SWITCH_TO_OPEN_TABS] ?: settings.get(SettingKey.SWITCH_TO_OPEN_TABS)) as? SettingValue.Bool)?.v1 ?: true
         val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = switchToOpenTab)
         try {
             omnibox.configure(config)

@@ -233,13 +233,16 @@ struct CoreRuntimeTests {
     let reopenedSettings = LiveSettings(runtime: reopened, sync: reopenedSync, vault: reopenedVault, bundledLists: [], offers: SettingsOffers())
     reopenedSettings.reload()
     #expect(!reopenedSettings.bool(.switchToOpenTabs))
+    var events = reopened.mobileEvents().makeAsyncIterator()
     reopenedSettings.set(.switchToOpenTabs, to: .bool(true))
+    while let event = await events.next() {
+      if case .settingsChanged(let keys) = event, keys.contains(.switchToOpenTabs) { break }
+    }
     #expect(reopenedSettings.bool(.switchToOpenTabs))
     let toggledOn = try await reopenedOmnibox.suggest("swift.org", options: options)
     #expect(firstPageTabId(toggledOn.items) == swiftTab)
 
     let client = try #require(reopened.client)
-    var events = reopened.mobileEvents().makeAsyncIterator()
     try client.settings.set(key: .switchToOpenTabs, value: .bool(false))
     while let event = await events.next() {
       if case .settingsChanged(let keys) = event, keys.contains(.switchToOpenTabs) { break }

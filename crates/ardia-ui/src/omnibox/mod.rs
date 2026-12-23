@@ -11,6 +11,7 @@ pub mod motion;
 pub mod organize;
 pub mod provider_queries;
 pub mod pulse;
+pub mod row_actions;
 mod selection;
 mod start_rows;
 #[cfg(test)]
@@ -164,6 +165,7 @@ pub enum PanelMsg {
     SiteControls,
     RowsHovered(bool),
     Copying,
+    RowActions(row_actions::RowActionsMsg),
 }
 
 #[derive(Clone, Debug)]
@@ -189,6 +191,8 @@ pub enum Outcome {
     },
     Command(String),
     Copy(String),
+    CopyAndDismiss(String),
+    Background(String),
     Remove(String),
     Bookmarklet(String),
     Extension {
@@ -268,6 +272,7 @@ pub struct CommandPanel {
     freed_rows_key: Option<String>,
     counted_held_key: Option<String>,
     page_url_copied: bool,
+    pub row_actions: Option<row_actions::RowActions>,
 }
 
 fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandAction> {
@@ -359,6 +364,7 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| spec.offered_on(platform) && !needs_a_window(spec.command))
+        .filter(|spec| spec.command != Command::ShowActions)
         .filter(|spec| {
             !incognito
                 || !matches!(
@@ -536,6 +542,7 @@ impl CommandPanel {
             freed_rows_key: None,
             counted_held_key: None,
             page_url_copied: false,
+            row_actions: None,
         }
     }
 
@@ -633,6 +640,7 @@ impl CommandPanel {
     }
 
     fn reset_bar(&mut self) {
+        self.row_actions = None;
         self.pending_index = None;
         self.typed.clear();
         self.edited = false;

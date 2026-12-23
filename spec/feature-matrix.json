@@ -2254,6 +2254,13 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "showActions": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "showHiddenElements": {
       "macos": "shared",
       "windows": "shared",

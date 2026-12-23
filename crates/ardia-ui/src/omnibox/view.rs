@@ -1,3 +1,4 @@
+mod actions;
 mod layout;
 mod slots;
 mod suggestions;
@@ -575,27 +576,6 @@ fn go_button(c: &Footer, compact: bool, icon_only: bool) -> AnyElement {
         .into_any_element()
 }
 
-fn bottom_row(c: &Footer, [left, right]: [f32; 2], add: AnyElement, go: AnyElement) -> AnyElement {
-    let hero = c.hero;
-    let live = c.live;
-    div()
-        .flex_none()
-        .flex()
-        .items_end()
-        .pl(px(left))
-        .pr(px(right))
-        .pb(px(footer_edge(hero)))
-        .h(px(footer_height(hero)))
-        .child(add)
-        .child(div().flex_1().min_w(px(COMPACT_PAD)))
-        .child(dictate_button(
-            c,
-            if live { "command-mic" } else { "ntp-mic" },
-        ))
-        .child(go)
-        .into_any_element()
-}
-
 fn site_controls_button(c: &Chrome) -> AnyElement {
     let emit = c.emit.clone();
     IconButton::new("command-site-controls", Icon::Info, c.p)
@@ -665,8 +645,10 @@ fn body(
             panel.and_then(|p| suggestion_list(c, p, variant)),
             |this, list| this.child(list),
         )
-        .when(show_footer, |this| {
-            this.child(layout::footer(c, hero, width, panel))
+        .map(|this| match panel.filter(|_| !show_footer) {
+            Some(panel) => this.relative().children(actions::menu(c, panel)),
+            None if show_footer => this.child(layout::footer(c, hero, width, panel)),
+            None => this,
         });
     div().flex().flex_col().child(field_row).child(rows)
 }
@@ -765,6 +747,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let next_emit = c.emit.clone();
     let previous_emit = c.emit.clone();
     let copy_emit = c.emit.clone();
+    let actions_open = panel.actions_open();
     let leaves_scope = panel.scope.is_some() && panel.typed().is_empty();
     let look = super::motion::look();
     let live = look.as_ref().is_none_or(|look| look.live);
@@ -791,6 +774,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     };
     shell
         .debug_selector(|| "command-panel".into())
+        .key_context(crate::keybindings::BAR_CONTEXT)
         .opacity_group()
         .absolute()
         .left(px(left))
@@ -810,7 +794,9 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .capture_action(move |_: &AcceptCompletion, window, cx| {
                     cx.stop_propagation();
-                    tab_emit.send(Msg::Panel(PanelMsg::Key(PanelKey::Tab)), window, cx);
+                    if !actions_open {
+                        tab_emit.send(Msg::Panel(PanelMsg::Key(PanelKey::Tab)), window, cx);
+                    }
                 })
                 .capture_action(move |_: &NextLine, window, cx| {
                     cx.stop_propagation();

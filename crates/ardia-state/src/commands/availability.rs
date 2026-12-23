@@ -65,6 +65,34 @@ pub fn offers_video_tour() -> bool {
     Command::VideoTour.refusal().is_none()
 }
 
+impl Command {
+    pub fn acts_on_peek(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            FocusCommandBar | Reload | ForceReload | Stop | Back | Forward
+        ) || matches!(
+            self,
+            ZoomIn | ZoomOut | ZoomReset | DevTools | ToggleDevTools
+        ) || matches!(
+            self,
+            JavaScriptConsole | InspectElements | ViewSource | HideElement
+        ) || matches!(
+            self,
+            ToggleMute | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
+        ) || matches!(
+            self,
+            SavePage | InstallPageAsApp | OpenInApp | PrintWithSystemDialog
+        ) || matches!(
+            self,
+            ToggleReader | ToggleAdaptiveDarkModeForSite | FindInPage
+        ) || matches!(
+            self,
+            FindAndReplace | UseSelectionForFind | FindNext | FindPrevious
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

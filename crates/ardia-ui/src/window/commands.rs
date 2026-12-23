@@ -831,6 +831,13 @@ impl BrowserWindowView {
                 cx,
             ),
             Command::FocusCommandBar => self.open_panel_by_key(window, cx),
+            Command::ShowActions => self.panel_msg(
+                crate::omnibox::PanelMsg::RowActions(
+                    crate::omnibox::row_actions::RowActionsMsg::Toggle,
+                ),
+                window,
+                cx,
+            ),
             Command::SearchTabs => {
                 if ardia_state::strip_mode::even_strip(&self.state, self.window_id.as_str()) {
                     ardia_telemetry::counts::count("tab_strip_list_opens_from_shortcut");

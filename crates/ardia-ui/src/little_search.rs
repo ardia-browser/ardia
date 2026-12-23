@@ -407,6 +407,8 @@ impl LittleSearchView {
                 self.host.run_app_command(self.window_id.clone(), &id);
             }
             Outcome::Stay
+            | Outcome::Background(_)
+            | Outcome::CopyAndDismiss(_)
             | Outcome::Go { .. }
             | Outcome::Switch { .. }
             | Outcome::Bookmarklet(_)

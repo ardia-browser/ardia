@@ -15,6 +15,7 @@ string_enum!(Command {
     RestoreClosed = "restoreClosed",
     ClearRecentlyClosed = "clearRecentlyClosed",
     FocusCommandBar = "focusCommandBar",
+    ShowActions = "showActions",
     CloseTab = "closeTab",
     CloseAllTabs = "closeAllTabs",
     CloseDuplicateTabs = "closeDuplicateTabs",
@@ -425,6 +426,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::FocusCommandBar, "Open Command Bar")
         .keys(&["⌘L", "⌃F5"])
         .window(),
+    spec(Command::ShowActions, "Show Command Bar Actions").window_off(),
     spec(Command::CloseTab, "Close Tab")
         .symbol("xmark")
         .keys(&["⌘W"])
@@ -847,32 +849,6 @@ impl Command {
         &COMMANDS[self as usize]
     }
 
-    pub fn acts_on_peek(self) -> bool {
-        use Command::*;
-        matches!(
-            self,
-            FocusCommandBar | Reload | ForceReload | Stop | Back | Forward
-        ) || matches!(
-            self,
-            ZoomIn | ZoomOut | ZoomReset | DevTools | ToggleDevTools
-        ) || matches!(
-            self,
-            JavaScriptConsole | InspectElements | ViewSource | HideElement
-        ) || matches!(
-            self,
-            ToggleMute | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
-        ) || matches!(
-            self,
-            SavePage | InstallPageAsApp | OpenInApp | PrintWithSystemDialog
-        ) || matches!(
-            self,
-            ToggleReader | ToggleAdaptiveDarkModeForSite | FindInPage
-        ) || matches!(
-            self,
-            FindAndReplace | UseSelectionForFind | FindNext | FindPrevious
-        )
-    }
-
     pub fn id(self) -> &'static str {
         self.key()
     }
@@ -942,6 +918,7 @@ mod tests {
         assert_eq!(Command::parse_id("nope"), None);
         assert!(Command::OpenSettings.is_app_wide());
         assert!(!Command::CloseAllTabs.allowed_in_little_ardia());
+        assert!(!Command::ShowActions.allowed_in_little_ardia());
         assert_eq!(
             Command::ToggleMinimalism.spec().toggles,
             Some("minimalismMode")

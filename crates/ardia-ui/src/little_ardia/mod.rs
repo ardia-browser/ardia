@@ -474,7 +474,7 @@ impl LittleArdiaWindowView {
 
     fn run_panel_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
-            Outcome::Stay => {}
+            Outcome::Stay | Outcome::Background(_) | Outcome::CopyAndDismiss(_) => {}
             Outcome::Close => self.dismiss_open_panel(window, cx),
             Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Outcome::Remove(url) => {
@@ -713,6 +713,7 @@ impl LittleArdiaWindowView {
             | PanelMsg::SwitchTo(_)
             | PanelMsg::OpenFile
             | PanelMsg::Dictate
+            | PanelMsg::RowActions(_)
             | PanelMsg::SiteControls => Outcome::Stay,
         };
         self.run_panel_outcome(outcome, window, cx);

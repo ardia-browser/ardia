@@ -33,6 +33,7 @@ pub const BROWSER_CONTEXT: &str = "BrowserWindow";
 pub const SWITCHER_CONTEXT: &str = "TabSwitcher";
 pub const SWITCHER_KEYS: [&str; 6] = ["escape", "enter", "left", "right", "cmd-w", "ctrl-w"];
 pub const LITTLE_CONTEXT: &str = "LittleArdia";
+pub const BAR_CONTEXT: &str = "CommandPanel";
 pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
 pub const DEVTOOLS_CONTEXT: &str = "DockedDevTools";
 pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
@@ -529,6 +530,7 @@ pub fn mouse_action_for(id: &str, flags: u64) -> Box<dyn Action> {
 
 fn contexts_for(id: &str) -> &'static [&'static str] {
     match Command::parse_id(id) {
+        Some((Command::ShowActions, _)) => &[BAR_CONTEXT],
         Some((command, _)) if command.is_app_wide() => &[APP_CONTEXT],
         Some((command, _)) if command.allowed_in_little_ardia() => {
             &[BROWSER_CONTEXT, LITTLE_CONTEXT]
@@ -539,13 +541,9 @@ fn contexts_for(id: &str) -> &'static [&'static str] {
 }
 
 fn predicates() -> Vec<(&'static str, Rc<KeyBindingContextPredicate>)> {
-    [APP_CONTEXT, BROWSER_CONTEXT, LITTLE_CONTEXT]
+    [APP_CONTEXT, BROWSER_CONTEXT, LITTLE_CONTEXT, BAR_CONTEXT]
         .into_iter()
-        .filter_map(|name| {
-            KeyBindingContextPredicate::parse(name)
-                .ok()
-                .map(|predicate| (name, Rc::new(predicate)))
-        })
+        .filter_map(|name| Some((name, Rc::new(KeyBindingContextPredicate::parse(name).ok()?))))
         .collect()
 }
 
@@ -1923,6 +1921,7 @@ mod tests {
         assert_eq!(contexts_for("closeAllTabs"), &[BROWSER_CONTEXT]);
         assert_eq!(contexts_for("reload"), &[BROWSER_CONTEXT, LITTLE_CONTEXT]);
         assert!(contexts_for("nope").is_empty());
+        assert_eq!(contexts_for("showActions"), &[BAR_CONTEXT]);
     }
 
     #[test]

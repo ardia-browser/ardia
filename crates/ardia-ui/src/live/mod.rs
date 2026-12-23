@@ -225,7 +225,7 @@ fn split_url(url: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..end];
     let host = authority.rsplit('@').next().unwrap_or_default();
     let host = host
@@ -863,6 +863,25 @@ mod tests {
             related_links(&e),
             vec!["https://docs.example.com/x".to_owned()]
         );
+    }
+
+    #[test]
+    fn a_link_is_named_after_the_host_it_opens() {
+        for url in [
+            r"https://evil.example\@meet.google.com/abc-defg-hij",
+            r"https://evil.example\@zoom.us/j/123456789",
+            r"https://evil.example\@teams.microsoft.com/l/meetup-join/19",
+            r"https://evil.example\@acme.webex.com/meet/pat",
+            "https://evil.example/abc-defg-hij?@meet.google.com",
+            "https://evil.example/abc-defg-hij#@meet.google.com",
+        ] {
+            let mut e = event(0, 1);
+            e.location = Some(url.into());
+            assert_eq!(join_link(&e), None, "{url}");
+        }
+        assert!(!is_calendar_url(
+            r"https://evil.example\@calendar.google.com/"
+        ));
     }
 
     #[test]

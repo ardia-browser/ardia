@@ -14,6 +14,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeckGeometryTest {
+    @Test
+    fun returningFromGroupsKeepsTheAllTabsStackPosition() = kotlinx.coroutines.runBlocking {
+        val all = DeckStackPosition()
+        val scroll = all.scroll(selectedIndex = 2, lastIndex = 2)
+        scroll.snapTo(0f)
+        val group = DeckStackPosition()
+        assertEquals(0f, group.scroll(0, 0).value, 0f)
+        assertEquals(0f, all.scroll(2, 2).value, 0f)
+        scroll.snapTo(1f)
+        assertEquals(1f, all.scroll(2, 2).value, 0f)
+    }
+
     private val phone = DeckGeometry.of(width = 1080f, height = 2400f, bandTop = 300f, bandBottom = 2100f, statusHeight = 90f, density = 3f)
 
     @Test

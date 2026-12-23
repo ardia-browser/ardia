@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <map>
-#include <set>
 #include <memory>
 #include <string>
 #include <utility>
@@ -239,32 +238,29 @@ class ExtensionsState : public ProfileState {
       return Finish(id, std::move(reply), true);
     }
     content::WebContents* tab = PromptTab(profile());
-    if (!tab) {
-      return reply.Error("Open a window to re-enable this extension");
-    }
-    const int key = ++next_key_;
-    std::unique_ptr<extensions::InstallPromptDelegate> prompt =
-        ManagementDelegate(profile())->SetEnabledFunctionDelegate(
-            tab, profile(), extension,
-            base::BindOnce(&ExtensionsState::Prompted,
-                           weak_factory_.GetWeakPtr(), key, id,
-                           std::move(reply)));
-    if (!answered_.erase(key)) {
-      kept_.emplace(key, std::unique_ptr<void, void (*)(void*)>(
-                             prompt.release(), [](void* p) {
-                               delete static_cast<
-                                   extensions::InstallPromptDelegate*>(p);
-                             }));
-    }
+    auto data = std::make_unique<extensions::InstallPromptData>(
+        ExtensionInstallPrompt::GetReEnablePromptTypeForExtension(profile(),
+                                                                  extension));
+    auto prompt =
+        tab ? std::make_unique<ExtensionInstallPrompt>(tab, std::move(data))
+            : std::make_unique<ExtensionInstallPrompt>(
+                  profile(), gfx::NativeWindow(), std::move(data));
+    ExtensionInstallPrompt* raw = prompt.get();
+    const int key = Keep(std::move(prompt));
+    raw->ShowDialog(
+        base::BindOnce(&ExtensionsState::Prompted, weak_factory_.GetWeakPtr(),
+                       key, id, std::move(reply)),
+        extension, nullptr,
+        ExtensionInstallPrompt::GetDefaultShowDialogCallback());
   }
 
-  void Prompted(int key, std::string id, Reply reply, bool allowed) {
-    if (kept_.count(key)) {
-      Drop(key);
-    } else {
-      answered_.insert(key);
-    }
-    Finish(id, std::move(reply), allowed);
+  void Prompted(int key,
+                std::string id,
+                Reply reply,
+                ExtensionInstallPrompt::DoneCallbackPayload payload) {
+    Drop(key);
+    Finish(id, std::move(reply),
+           payload.result == ExtensionInstallPrompt::Result::ACCEPTED);
   }
 
   void Finish(const std::string& id, Reply reply, bool allowed) {
@@ -279,7 +275,6 @@ class ExtensionsState : public ProfileState {
   }
 
   std::map<int, std::unique_ptr<void, void (*)(void*)>> kept_;
-  std::set<int> answered_;
   int next_key_ = 0;
   base::WeakPtrFactory<ExtensionsState> weak_factory_{this};
 };

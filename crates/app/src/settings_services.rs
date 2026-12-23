@@ -6,6 +6,7 @@ mod secure_dns;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use engine::EngineProfileId;
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 use state::ProfileId;
@@ -59,6 +60,12 @@ impl SettingsValues {
     }
 }
 
+struct TurningOn {
+    call: u64,
+    profile: Option<EngineProfileId>,
+    id: String,
+}
+
 #[derive(Default)]
 pub struct SettingsServices {
     values: SettingsValues,
@@ -68,9 +75,35 @@ pub struct SettingsServices {
     #[cfg(test)]
     held: Option<Vec<oneshot::Sender<Option<Value>>>>,
     unlocked: HashMap<ProfileId, Instant>,
+    turning_on: Vec<TurningOn>,
+    turned_on: u64,
 }
 
 impl SettingsServices {
+    pub(crate) fn turn_on_extension(&mut self, profile: Option<EngineProfileId>, id: &str) -> u64 {
+        self.turned_on += 1;
+        self.turning_on.push(TurningOn {
+            call: self.turned_on,
+            profile,
+            id: id.to_owned(),
+        });
+        self.turned_on
+    }
+
+    fn extension_answered(&mut self, call: u64) {
+        self.turning_on.retain(|known| known.call != call);
+    }
+
+    pub(crate) fn turning_on_extension(&self, profile: Option<EngineProfileId>, id: &str) -> bool {
+        self.turning_on
+            .iter()
+            .any(|known| known.profile == profile && known.id == id)
+    }
+
+    pub(crate) fn stop_turning_on_extensions(&mut self) {
+        self.turning_on.clear();
+    }
+
     fn begin_read(&mut self, query: &SettingsQuery) -> u64 {
         self.reads += 1;
         self.newest_reads.insert(query.clone(), self.reads);
@@ -652,6 +685,20 @@ impl AppCoordinator {
         {
             return refused("Not authenticated");
         }
+        let turning_on = match &call {
+            SettingsCall::SetExtensionEnabled {
+                id, enabled: true, ..
+            } => {
+                let engine_profile = self.engine_profile(&profile);
+                let mut bridge = self.bridge.lock();
+                Some(
+                    bridge
+                        .settings_services
+                        .turn_on_extension(engine_profile, id),
+                )
+            }
+            _ => None,
+        };
         let (answer, reply) = oneshot::channel();
         let carry_profile = self.store().snapshot().engine_profile(&profile);
         let me = self.weak();
@@ -833,6 +880,9 @@ impl AppCoordinator {
                 | SettingsCall::ChooseUnpackedExtension(_) => Err("unreachable".to_owned()),
             };
             if let Some(me) = me.upgrade() {
+                if let Some(call) = turning_on {
+                    me.bridge.lock().settings_services.extension_answered(call);
+                }
                 if result.is_ok() && !stale.is_empty() {
                     me.refresh_settings_values(stale);
                 }

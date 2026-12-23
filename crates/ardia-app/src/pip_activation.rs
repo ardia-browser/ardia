@@ -79,16 +79,26 @@ impl Leaving {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PastPip {
+    KeyWindow,
     LittleArdia,
     Wait,
     Browser,
 }
 
-pub fn past_pip(little_ardia_open: bool, little_ardia_may_open: bool) -> PastPip {
-    match (little_ardia_open, little_ardia_may_open) {
-        (true, _) => PastPip::LittleArdia,
-        (false, true) => PastPip::Wait,
-        (false, false) => PastPip::Browser,
+pub fn past_pip(
+    another_window_is_key: bool,
+    little_ardia_open: bool,
+    little_ardia_may_open: bool,
+) -> PastPip {
+    match (
+        another_window_is_key,
+        little_ardia_open,
+        little_ardia_may_open,
+    ) {
+        (true, _, _) => PastPip::KeyWindow,
+        (_, true, _) => PastPip::LittleArdia,
+        (_, _, true) => PastPip::Wait,
+        (_, _, false) => PastPip::Browser,
     }
 }
 

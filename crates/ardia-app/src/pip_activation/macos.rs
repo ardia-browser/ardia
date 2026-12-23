@@ -173,18 +173,7 @@ fn observe_keys() {
                 return;
             };
             let coordinator = with(|w| w.coordinator.as_ref().and_then(ArcWeak::upgrade));
-            let main_browser = coordinator.is_some_and(|coordinator| {
-                coordinator
-                    .window_of_native(Retained::as_ptr(&window) as usize)
-                    .is_some_and(|id| {
-                        coordinator
-                            .store()
-                            .snapshot()
-                            .window(id.as_str())
-                            .is_some_and(|w| w.kind.shows_sidebar())
-                    })
-            });
-            if main_browser {
+            if coordinator.is_some_and(|coordinator| is_browser(&coordinator, &window)) {
                 with(|w| w.last_key_browser = Some(objc2::rc::Weak::from_retained(&window)));
             }
         });
@@ -295,7 +284,9 @@ fn will_become_active() {
         }
         return;
     };
-    if !leaving.returns_to_browser(now, &scene, || other_window_here(app, is_pip)) {
+    if !leaving.returns_to_browser(now, &scene, || other_window_here(app, is_pip))
+        || another_window_is_key(app, is_pip, |key| is_browser(&coordinator, key))
+    {
         return;
     }
     if coordinator.webkit_focus_held_full_screen(pip_key, true) {
@@ -315,6 +306,15 @@ fn other_window_here(app: &AnyObject, is_pip: impl Fn(&AnyObject) -> bool) -> bo
             can_be_main && !is_pip(&w) && visible(&w) && on_active_space(&w)
         })
     })
+}
+
+fn another_window_is_key(
+    app: &AnyObject,
+    is_pip: impl Fn(&AnyObject) -> bool,
+    is_browser: impl Fn(&AnyObject) -> bool,
+) -> bool {
+    let key: Option<Retained<AnyObject>> = unsafe { msg_send![app, keyWindow] };
+    key.is_some_and(|key| visible(&key) && !is_pip(&key) && !is_browser(&key))
 }
 
 fn bring_forward(window: &AnyObject) {
@@ -353,7 +353,14 @@ fn settle_focus(generation: u64, little_ardia_may_open: bool) {
         return;
     };
     let little_ardia = opened_little_ardia();
-    match past_pip(little_ardia.is_some(), little_ardia_may_open) {
+    let another_window_is_key =
+        another_window_is_key(app, is_pip, |key| is_browser(&coordinator, key));
+    match past_pip(
+        another_window_is_key,
+        little_ardia.is_some(),
+        little_ardia_may_open,
+    ) {
+        PastPip::KeyWindow => {}
         PastPip::LittleArdia => little_ardia.iter().for_each(|window| bring_forward(window)),
         PastPip::Wait => {
             with(|watch| watch.pending_focus = Some(generation));
@@ -420,11 +427,7 @@ fn browser_past_pip(
         .iter()
         .filter(|w| {
             let mini: bool = unsafe { msg_send![&**w, isMiniaturized] };
-            visible(w)
-                && !mini
-                && coordinator
-                    .window_of_native(Retained::as_ptr(w) as usize)
-                    .is_some_and(|id| browser_kind(coordinator, &id))
+            visible(w) && !mini && is_browser(coordinator, w)
         })
         .collect();
     let shown: Vec<BrowserShown> = browsers
@@ -462,12 +465,16 @@ fn focus_browser_past_pip(ordered: &NSArray<AnyObject>, coordinator: &AppCoordin
     });
 }
 
-fn browser_kind(coordinator: &AppCoordinator, window: &ardia_state::WindowId) -> bool {
+fn is_browser(coordinator: &AppCoordinator, window: &AnyObject) -> bool {
     coordinator
-        .store()
-        .snapshot()
-        .window(window.as_str())
-        .is_some_and(|w| w.kind.shows_sidebar())
+        .window_of_native(window as *const AnyObject as usize)
+        .is_some_and(|id| {
+            coordinator
+                .store()
+                .snapshot()
+                .window(id.as_str())
+                .is_some_and(|w| w.kind.shows_sidebar())
+        })
 }
 
 impl AppCoordinator {
@@ -641,10 +648,39 @@ mod tests {
         let Some((3, may_open)) = watch.activated(10.0, false) else {
             panic!("the later step still has to check who has the keyboard");
         };
-        assert_eq!(past_pip(false, may_open), PastPip::Wait);
-        assert_eq!(past_pip(true, may_open), PastPip::LittleArdia);
+        assert_eq!(past_pip(false, false, may_open), PastPip::Wait);
+        assert_eq!(past_pip(false, true, may_open), PastPip::LittleArdia);
         let no_link_came = false;
-        assert_eq!(past_pip(false, no_link_came), PastPip::Browser);
+        assert_eq!(past_pip(false, false, no_link_came), PastPip::Browser);
+    }
+
+    #[test]
+    fn a_window_picked_in_the_dock_menu_keeps_the_keyboard() {
+        let settings = probe(Queries {
+            elsewhere: true,
+            ..Queries::default()
+        });
+        let picked = another_window_is_key(&settings, |_| false, |_| false);
+        assert!(picked);
+        assert_eq!(past_pip(picked, false, false), PastPip::KeyWindow);
+        assert_eq!(past_pip(picked, true, true), PastPip::KeyWindow);
+    }
+
+    #[test]
+    fn the_pip_a_browser_window_or_a_hidden_window_is_not_another_window_with_the_keyboard() {
+        let shown = probe(Queries::default());
+        assert!(!another_window_is_key(&shown, |_| true, |_| false));
+        assert!(!another_window_is_key(&shown, |_| false, |_| true));
+        let hidden = probe(Queries {
+            hidden: true,
+            ..Queries::default()
+        });
+        assert!(!another_window_is_key(&hidden, |_| false, |_| false));
+        let no_key = probe(Queries {
+            keyless: true,
+            ..Queries::default()
+        });
+        assert!(!another_window_is_key(&no_key, |_| false, |_| false));
     }
 
     #[test]

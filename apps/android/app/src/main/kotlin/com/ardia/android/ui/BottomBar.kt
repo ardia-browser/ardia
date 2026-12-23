@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -489,130 +491,147 @@ fun DeckBar(
             searching = false
         }
     }
-    LaunchedEffect(searching) {
+    val searchState = rememberSearchBarState()
+    LaunchedEffect(searching, reduceMotion) {
         if (searching) focusRequester.requestFocus()
+        when {
+            reduceMotion -> searchState.snapTo(if (searching) 1f else 0f)
+            searching -> searchState.animateToExpanded()
+            searchState.progress > 0f -> searchState.animateToCollapsed()
+        }
     }
-    Row(
+    BoxWithConstraints(
         modifier = modifier.fillMaxWidth().height(Bar.height),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Bar.gap),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        if (searching) {
-            Surface(
-                modifier = Modifier.weight(1f).height(Bar.height),
-                shape = CircleShape,
-                color = barFill(),
-                shadowElevation = 2.dp,
+        val fraction = searchState.progress
+        val expandedWidth = maxWidth - Bar.touchTarget - Bar.gap
+        if (fraction < 1f) {
+            Row(
+                modifier = Modifier.fillMaxWidth().graphicsLayer {
+                    alpha = (1f - fraction * 2f).coerceAtLeast(0f)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Bar.gap),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
-                        BasicTextField(
-                            value = query,
-                            onValueChange = onQuery,
-                            singleLine = true,
-                            textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
-                            cursorBrush = SolidColor(scheme.secondary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                if (query.isEmpty()) searching = false
-                            }),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
-                        )
-                    }
-                    if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
-                }
-            }
-            Surface(
-                modifier = Modifier.size(Bar.touchTarget),
-                shape = CircleShape,
-                color = barFill(),
-                shadowElevation = 2.dp,
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .clickable {
-                            onQuery("")
-                            searching = false
+                Spacer(Modifier.size(Bar.touchTarget))
+                Spacer(Modifier.weight(1f))
+                DeckSegmentedPill(
+                    modifier = switcherModifier,
+                    segment = segment,
+                    hasGroups = hasGroups,
+                    normalCount = normalCount,
+                    privateCount = privateCount,
+                    reduceMotion = reduceMotion,
+                    sharedBackground = sharedBackground,
+                    onSelect = onSelectSegment,
+                    onCloseIncognito = onCloseIncognito,
+                )
+                Spacer(Modifier.weight(1f))
+                Box {
+                    Surface(
+                        modifier = Modifier.size(Bar.touchTarget),
+                        shape = CircleShape,
+                        color = if (sharedBackground) Color.Transparent else (barLook.plusTint ?: barFill()),
+                        shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .searchAnchor(SearchOrigin.Deck)
+                                .clip(CircleShape)
+                                .combinedClickable(onClick = onNewTab, onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    plusMenu = true
+                                })
+                                .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Symbol(ArdiaSymbols.plus, size = 20.dp, tint = scheme.onSurfaceVariant)
                         }
-                        .semantics { contentDescription = "Close Search" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Symbol(ArdiaSymbols.xmark, size = 20.dp, tint = scheme.onSurfaceVariant)
+                    }
+                    ExpressiveMenu(
+                        expanded = plusMenu,
+                        onDismissRequest = { plusMenu = false },
+                        containerColor = plusMenuFill(),
+                    ) {
+                        if (incognito) {
+                            menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
+                        } else {
+                            menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
+                        }
+                        if (canReopen && !incognito) menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
+                        menuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
+                    }
                 }
             }
-        } else {
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Surface(
-                modifier = Modifier.size(Bar.touchTarget),
+                modifier = Modifier
+                    .width(Bar.touchTarget + (expandedWidth - Bar.touchTarget) * fraction)
+                    .height(Bar.touchTarget + (Bar.height - Bar.touchTarget) * fraction)
+                    .then(
+                        if (searching) Modifier else Modifier
+                            .clip(CircleShape)
+                            .clickable { searching = true }
+                            .semantics { contentDescription = "Search Tabs" }
+                    ),
                 shape = CircleShape,
                 color = if (sharedBackground) Color.Transparent else barFill(),
                 shadowElevation = if (sharedBackground) 0.dp else 2.dp,
             ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .clickable { searching = true }
-                        .semantics { contentDescription = "Search Tabs" },
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(start = 14.dp + 2.dp * fraction, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Symbol(ArdiaSymbols.magnifyingglass, size = 20.dp, tint = scheme.onSurfaceVariant)
+                    if (searching || fraction > 0f) {
+                        Box(Modifier.weight(1f).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                            BasicTextField(
+                                value = query,
+                                enabled = searching,
+                                onValueChange = onQuery,
+                                singleLine = true,
+                                textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
+                                cursorBrush = SolidColor(scheme.secondary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    if (query.isEmpty()) searching = false
+                                }),
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
+                            )
+                        }
+                        if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            DeckSegmentedPill(
-                modifier = switcherModifier,
-                segment = segment,
-                hasGroups = hasGroups,
-                normalCount = normalCount,
-                privateCount = privateCount,
-                reduceMotion = reduceMotion,
-                sharedBackground = sharedBackground,
-                onSelect = onSelectSegment,
-                onCloseIncognito = onCloseIncognito,
-            )
-            Spacer(Modifier.weight(1f))
-            Box {
+            if (searching || fraction > 0f) {
                 Surface(
-                    modifier = Modifier.size(Bar.touchTarget),
+                    modifier = Modifier.size(Bar.touchTarget).graphicsLayer { alpha = fraction },
                     shape = CircleShape,
-                    color = if (sharedBackground) Color.Transparent else (barLook.plusTint ?: barFill()),
-                    shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+                    color = barFill(),
+                    shadowElevation = 2.dp,
                 ) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .searchAnchor(SearchOrigin.Deck)
                             .clip(CircleShape)
-                            .combinedClickable(onClick = onNewTab, onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                plusMenu = true
-                            })
-                            .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
+                            .clickable(enabled = searching) {
+                                onQuery("")
+                                searching = false
+                            }
+                            .semantics { contentDescription = "Close Search" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Symbol(ArdiaSymbols.plus, size = 20.dp, tint = scheme.onSurfaceVariant)
+                        Symbol(ArdiaSymbols.xmark, size = 20.dp, tint = scheme.onSurfaceVariant)
                     }
-                }
-                ExpressiveMenu(
-                    expanded = plusMenu,
-                    onDismissRequest = { plusMenu = false },
-                    containerColor = plusMenuFill(),
-                ) {
-                    if (incognito) {
-                        menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
-                    } else {
-                        menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
-                    }
-                    if (canReopen && !incognito) menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
-                    menuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
                 }
             }
         }

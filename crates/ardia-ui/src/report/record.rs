@@ -20,6 +20,8 @@ use crate::primitives::tokens::space;
 
 pub const PAGES_WARNING: &str = "Pages and Picture in Picture videos can show private things like email, messages or bank details. Only include them if nothing sensitive is on screen. Tab names, addresses and what Ardia itself shows about a page, like suggestions and media controls, always show. WebKit pages with audio or video, where streaming services play, stay black. You'll watch it before it's sent.";
 pub const PRIVATE_NOTE: &str = "Pages always stay hidden when you record a private window. Tab names and addresses still show.";
+pub const PRIVATE_TRACE_NOTE: &str =
+    "Close private windows to record a performance trace. Traces include all open windows.";
 pub const LOCKED_NOTE: &str = "Applies to the next recording ·";
 pub const SECTION_PAD: f32 = ardia_theme::tokens::space::L;
 pub const SECTION_GAP: f32 = ardia_theme::tokens::space::ML;
@@ -226,17 +228,23 @@ fn recorded_row(
 
 fn trace_row(host: &Arc<dyn UiHost>, view: &ReportView, locked: bool, p: &Palette) -> AnyElement {
     let host = Arc::clone(host);
-    let failed = view.trace == super::state::TraceState::Failed;
+    let blocked = view.private_window || view.any_private_window;
+    let failed = !blocked && view.trace == super::state::TraceState::Failed;
+    let detail = if blocked {
+        PRIVATE_TRACE_NOTE.to_owned()
+    } else {
+        view.trace.status_text()
+    };
     Checkbox::new(
         "report-trace",
-        view.draft.trace,
+        view.draft.trace && !blocked,
         "Record a performance trace",
         p,
     )
-    .disabled(locked)
+    .disabled(locked || blocked)
     .on_toggle(move |on, _, _| host.report_command(ReportCommand::SetTrace(on)))
     .with_detail(small(
-        view.trace.status_text(),
+        detail,
         if failed {
             p.destructive
         } else {

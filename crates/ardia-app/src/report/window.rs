@@ -14,6 +14,17 @@ impl ReportHub {
         })
     }
 
+    pub(super) fn any_private_window(&self) -> bool {
+        self.store.as_ref().is_some_and(|store| {
+            let state = store.snapshot();
+            state
+                .windows
+                .values()
+                .any(|w| w.kind == WindowKind::Incognito || w.profile_id.is_incognito())
+                || state.tabs.values().any(|t| t.profile_id.is_incognito())
+        })
+    }
+
     pub(super) fn recorded_window_closed(&self, view: &ReportView) -> bool {
         matches!(view.recording, RecordingState::Recording { .. })
             && self

@@ -792,6 +792,7 @@ impl ReportHub {
                 }
                 let page = self.page_address(&window);
                 let private_window = self.window_is_private(&window);
+                let any_private_window = private_window || self.any_private_window();
                 let sharing = self
                     .data_dir
                     .as_deref()
@@ -805,6 +806,10 @@ impl ReportHub {
                     v.attached_open = false;
                     v.can_record = crate::recorder::can_record();
                     v.private_window = private_window;
+                    v.any_private_window = any_private_window;
+                    if any_private_window {
+                        v.draft.trace = false;
+                    }
                 });
                 ardia_telemetry::capture(
                     crate::report_telemetry::REPORT_SHEET_OPENED_EVENT,
@@ -852,11 +857,24 @@ impl ReportHub {
                     v.draft.include_pages = on;
                 }
             }),
-            ReportCommand::SetTrace(on) => self.set(|v| {
-                if v.recording.recorded().is_none() && v.draft.kind == ReportKind::Slow {
-                    v.draft.trace = on;
-                }
-            }),
+            ReportCommand::SetTrace(on) => {
+                let any_private = self.any_private_window();
+                let has_store = self.store.is_some();
+                self.set(|v| {
+                    if has_store {
+                        v.any_private_window = v.private_window || any_private;
+                    }
+                    let blocked = v.private_window || v.any_private_window;
+                    if v.recording.recorded().is_none()
+                        && v.draft.kind == ReportKind::Slow
+                        && !blocked
+                    {
+                        v.draft.trace = on;
+                    } else if blocked {
+                        v.draft.trace = false;
+                    }
+                });
+            }
             ReportCommand::SetWatching(on) => self.set(|v| {
                 v.watching = on && v.recording.recorded().is_some();
                 if v.watching {
@@ -930,15 +948,21 @@ impl ReportHub {
             return None;
         }
         self.discard_recording();
+        let any_private =
+            view.private_window || view.any_private_window || self.any_private_window();
         let include_pages = view.draft.include_pages && !view.private_window;
         self.set(|v| {
             v.recording = RecordingState::Starting;
             v.attached_open = false;
             v.preview = false;
             v.watching = false;
+            v.any_private_window = any_private;
+            if any_private {
+                v.draft.trace = false;
+            }
         });
         let dir = self.ensure_draft_dir();
-        if view.draft.kind == ReportKind::Slow && view.draft.trace {
+        if view.draft.kind == ReportKind::Slow && view.draft.trace && !any_private {
             self.start_trace();
         }
         Some(RecordPlan {
@@ -989,7 +1013,15 @@ impl ReportHub {
                 }
             });
         }
-        if view.trace == TraceState::Tracing && seconds >= f64::from(TRACE_MAX_SECONDS) {
+        if view.trace == TraceState::Tracing
+            && (view.private_window || view.any_private_window || self.any_private_window())
+        {
+            self.set(|v| {
+                v.any_private_window = true;
+                v.draft.trace = false;
+            });
+            self.discard_trace();
+        } else if view.trace == TraceState::Tracing && seconds >= f64::from(TRACE_MAX_SECONDS) {
             self.finish_trace();
         }
     }
@@ -1723,6 +1755,35 @@ mod tests {
         hub.command(ReportCommand::DiscardRecording);
         hub.command(ReportCommand::SetIncludePages(false));
         assert!(hub.view().draft.include_pages);
+    }
+
+    #[test]
+    fn private_windows_block_and_discard_performance_traces() {
+        let dir = tempfile::tempdir().expect("dir");
+        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let hub = opened(
+            dir.path(),
+            Some(Arc::new(DirectTracer(Arc::clone(&engine)))),
+        );
+        hub.command(ReportCommand::SetKind(ReportKind::Slow));
+        hub.set(|v| v.any_private_window = true);
+        hub.command(ReportCommand::SetTrace(true));
+        assert!(!hub.view().draft.trace);
+        let _ = hub.plan_recording().expect("plan");
+        assert_eq!(hub.view().trace, TraceState::None);
+        assert!(!engine.is_tracing());
+        hub.command(ReportCommand::DiscardRecording);
+
+        hub.set(|v| v.any_private_window = false);
+        hub.command(ReportCommand::SetTrace(true));
+        assert!(hub.view().draft.trace);
+        let _ = hub.plan_recording().expect("plan");
+        assert_eq!(hub.view().trace, TraceState::Tracing);
+        assert!(engine.is_tracing());
+        hub.set(|v| v.any_private_window = true);
+        hub.recording_tick(1.0);
+        assert_eq!(hub.view().trace, TraceState::None);
+        assert!(!engine.is_tracing());
     }
 
     #[test]

@@ -271,9 +271,15 @@ async fn record(
     duration: Duration,
     reload: bool,
     serving: &Serving,
+    private_open: impl Fn() -> bool,
 ) -> Result<Recording, ControlError> {
     let mut events = Vec::new();
     let mut truncated = false;
+    if private_open() {
+        return Err(refused(
+            "Performance traces can't be recorded while a private window is open.",
+        ));
+    }
     inspection
         .send(
             "Tracing.start",
@@ -286,15 +292,38 @@ async fn record(
             .send("Page.reload", json!({ "ignoreCache": false }))
             .await?;
     }
-    let _ = timer(duration).await;
+    let started_recording = Instant::now();
+    let mut saw_private = private_open();
+    while !saw_private && started_recording.elapsed() < duration {
+        let remaining = duration.saturating_sub(started_recording.elapsed());
+        let _ = timer(remaining.min(POLL)).await;
+        if inspection.is_closed() {
+            return Err(failed(SESSION_ENDED));
+        }
+        if private_open() {
+            saw_private = true;
+            break;
+        }
+    }
     if inspection.is_closed() {
         return Err(failed(SESSION_ENDED));
+    }
+    if saw_private {
+        let _ = inspection.send("Tracing.end", json!({})).await;
+        return Err(refused(
+            "Performance traces can't be recorded while a private window is open.",
+        ));
     }
     absorb(&mut events, &mut truncated, inspection.events().await?);
     inspection.send("Tracing.end", json!({})).await?;
     let started = Instant::now();
     let mut finished = None;
     while finished.is_none() && started.elapsed() < COMPLETE_TIMEOUT {
+        if private_open() {
+            return Err(refused(
+                "Performance traces can't be recorded while a private window is open.",
+            ));
+        }
         let Ok(batch) = inspection.events().await else {
             break;
         };
@@ -302,6 +331,11 @@ async fn record(
         if finished.is_none() {
             let _ = timer(POLL).await;
         }
+    }
+    if private_open() {
+        return Err(refused(
+            "Performance traces can't be recorded while a private window is open.",
+        ));
     }
     let complete = finished.is_some();
     if finished.as_ref().and_then(|f| f.get("dataLossOccurred")) == Some(&Value::Bool(true)) {
@@ -321,6 +355,11 @@ async fn record(
 
 fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
+    if super::devtools::any_private_window(&state) {
+        return done(Err(refused(
+            "Performance traces can't be recorded while a private window is open.",
+        )));
+    }
     let tab = or_done!(tab_of(&state, params.get("tab")), done);
     let reload = params.get("reload") == Some(&Value::Bool(true));
     let duration_ms = params
@@ -368,8 +407,21 @@ fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             let coordinator = serving.still()?;
             let inspection = Inspection::open(&coordinator, &tab).await?;
             drop(coordinator);
+            let private_open = || {
+                weak.upgrade()
+                    .is_some_and(|c| super::devtools::any_private_window(&c.store().snapshot()))
+            };
             let recorded = match serving.still() {
-                Ok(_) => record(&inspection, Duration::from_millis(duration_ms), reload, &serving).await,
+                Ok(_) => {
+                    record(
+                        &inspection,
+                        Duration::from_millis(duration_ms),
+                        reload,
+                        &serving,
+                        private_open,
+                    )
+                    .await
+                }
                 Err(problem) => Err(problem),
             };
             inspection.close();

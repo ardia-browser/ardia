@@ -278,6 +278,12 @@ fn devtools_send(
     engine.call_service("ac_cli_devtools_send", profile, &args.to_string())
 }
 
+pub(crate) fn any_private_window(state: &ardia_state::BrowserState) -> bool {
+    state.windows.values().any(|w| {
+        w.kind == ardia_state::windows::WindowKind::Incognito || w.profile_id.is_incognito()
+    }) || state.tabs.values().any(|t| t.profile_id.is_incognito())
+}
+
 fn send(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let session = session_of(&params);
     let owned = or_done!(owned_session(connection, session), done);
@@ -291,6 +297,11 @@ fn send(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         })(),
         done
     );
+    if command.method == "Tracing.start" && any_private_window(&c.store().snapshot()) {
+        return done(Err(refused(
+            "Tracing can't start while a private window is open.",
+        )));
+    }
     let Some(engine) = c.engine() else {
         return done(Err(failed(STOPPED)));
     };
@@ -428,6 +439,13 @@ async fn batch_send(
 
 fn batch(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let commands = or_done!(batch_commands(&params), done);
+    if commands.iter().any(|cmd| cmd.method == "Tracing.start")
+        && any_private_window(&c.store().snapshot())
+    {
+        return done(Err(refused(
+            "Tracing can't start while a private window is open.",
+        )));
+    }
     let session = session_of(&params);
     let (parallel, stop_on_error) = or_done!(batch_mode(&params), done);
     let Some(engine) = c.engine() else {

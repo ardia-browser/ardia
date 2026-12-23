@@ -359,7 +359,7 @@ impl TraceState {
             TraceState::Saving => "Saving the trace…".into(),
             TraceState::Failed => "The trace couldn't be recorded.".into(),
             TraceState::None => format!(
-                "Records what the engine does for up to {} seconds while you record.",
+                "Records what the engine does across all open windows for up to {} seconds while you record.",
                 super::TRACE_MAX_SECONDS
             ),
         }
@@ -398,6 +398,7 @@ pub struct ReportView {
     pub sharing: bool,
     pub can_record: bool,
     pub private_window: bool,
+    pub any_private_window: bool,
     pub recording: RecordingState,
     pub trace: TraceState,
     pub watching: bool,

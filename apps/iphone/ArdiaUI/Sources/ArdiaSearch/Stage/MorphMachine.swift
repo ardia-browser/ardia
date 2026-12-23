@@ -27,6 +27,7 @@ nonisolated struct MorphMachine: Equatable {
 
   var isFolding: Bool { phase == .closing }
   var isLive: Bool { phase == .opening || phase == .open }
+  var tracksLayout: Bool { phase == .open || (phase == .opening && generation == 0) }
   var acceptsInput: Bool { phase != .departing && phase != .gone }
 
   mutating func close() -> Effect {

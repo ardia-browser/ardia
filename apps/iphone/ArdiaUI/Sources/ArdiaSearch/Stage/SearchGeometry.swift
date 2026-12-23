@@ -43,6 +43,12 @@ nonisolated enum SearchGeometry {
     return max(min(phoneRowsFloor, available + phoneTopMargin - phoneShortTopMargin), 0)
   }
 
+  static func phoneLayout(container: CGSize, height: CGFloat, safeTop: CGFloat, pinsReserve: CGFloat) -> PhoneSearchLayout {
+    let pinsAbove = pinsFitAboveField(container: container, height: height, safeTop: safeTop)
+    let rows = phoneRows(container: container, height: height, safeTop: safeTop, pinsReserve: pinsAbove ? pinsReserve : 0)
+    return PhoneSearchLayout(rows: rows, pinsAbove: pinsAbove)
+  }
+
   static func pinsFitAboveField(container: CGSize, height: CGFloat, safeTop: CGFloat) -> Bool {
     roomForRows(container: container, height: height, safeTop: safeTop) - pinsReserve(hasPins: true) >= phoneRowsFloor
   }
@@ -81,5 +87,14 @@ nonisolated enum SearchGeometry {
       width: max(lead.width + (field.width - lead.width) * progress, 0),
       height: max(lead.height + (field.height - lead.height) * progress, 0)
     )
+  }
+}
+
+nonisolated struct PhoneSearchLayout: Equatable, Sendable {
+  let rows: CGFloat
+  let pinsAbove: Bool
+
+  static func shown(live: PhoneSearchLayout, landed: PhoneSearchLayout?, tracks: Bool) -> PhoneSearchLayout {
+    tracks ? live : landed ?? live
   }
 }

@@ -598,6 +598,25 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
+  @Test func `a fold keeps the layout search landed in while the keyboard leaves`() {
+    let height = SearchGeometry.fieldHeight(fontScale: 1)
+    let reserve = SearchGeometry.pinsReserve(hasPins: true)
+    let landed = SearchGeometry.phoneLayout(container: CGSize(width: 874, height: 181), height: height, safeTop: 0, pinsReserve: reserve)
+    let live = SearchGeometry.phoneLayout(container: CGSize(width: 874, height: 402), height: height, safeTop: 0, pinsReserve: reserve)
+    #expect(landed != live)
+    #expect(PhoneSearchLayout.shown(live: live, landed: landed, tracks: false) == landed)
+    #expect(PhoneSearchLayout.shown(live: live, landed: landed, tracks: true) == live)
+    #expect(PhoneSearchLayout.shown(live: live, landed: nil, tracks: false) == live)
+    var machine = MorphMachine()
+    #expect(machine.tracksLayout)
+    _ = machine.close()
+    #expect(!machine.tracksLayout)
+    _ = machine.reopen()
+    #expect(!machine.tracksLayout)
+    _ = machine.settled(machine.generation)
+    #expect(machine.tracksLayout)
+  }
+
   @Test func `every pin the core offers fits the phone row`() {
     for screen in [320, 375, 402] as [CGFloat] {
       #expect(PinMetrics.columns(width: screen - 2 * PinMetrics.side, limit: PinMetrics.phoneColumns) == 5)

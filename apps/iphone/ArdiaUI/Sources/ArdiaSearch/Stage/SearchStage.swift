@@ -20,6 +20,7 @@ struct SearchStage: View {
   @State private var crossfade: Double = 0
   @State private var closeEpoch: Int?
   @State private var restingAnchor: RestingAnchor?
+  @State private var landedLayout: PhoneSearchLayout?
   @State private var backdropShown = false
   @State private var wantsFocus = true
   @State private var drag: CGFloat = 0
@@ -67,23 +68,20 @@ struct SearchStage: View {
     GeometryReader { proxy in
       let bar = commandBarPlacement(container: proxy)
       let safeTop = max(screenSpace.safeInsets.top - proxy.frame(in: .global).minY, 0)
-      let pinsAbove = SearchGeometry.pinsFitAboveField(container: proxy.size, height: fieldHeight, safeTop: safeTop)
-      let rows = SearchGeometry.phoneRows(
-        container: proxy.size,
-        height: fieldHeight,
-        safeTop: safeTop,
-        pinsReserve: pinsAbove ? pinsReserve : 0
-      )
+      let live = SearchGeometry.phoneLayout(container: proxy.size, height: fieldHeight, safeTop: safeTop, pinsReserve: pinsReserve)
+      let tracks = machine.tracksLayout
+      let layout = PhoneSearchLayout.shown(live: live, landed: landedLayout, tracks: tracks)
       let field = bar.map { CGRect(x: $0.left, y: $0.top, width: $0.width, height: fieldHeight) }
-        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, rows: rows)
-      let lead = SearchGeometry.leadFrame(anchor: anchorFrame, field: field)
+        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, rows: layout.rows)
+      let stageLeft = proxy.frame(in: .global).minX
+      let lead = SearchGeometry.leadFrame(anchor: anchorFrame?.offsetBy(dx: -stageLeft, dy: 0), field: field)
       ZStack(alignment: .bottom) {
         backdrop
         ZStack(alignment: .topLeading) {
           if let bar {
             commandPanel(bar, field: field, height: proxy.size.height)
           } else {
-            phonePanel(container: proxy.size, field: field, rows: rows, pinsAbove: pinsAbove)
+            phonePanel(container: proxy.size, field: field, rows: layout.rows, pinsAbove: layout.pinsAbove)
               .offset(y: reduceMotion ? 0 : (lead.minY - field.minY) * (1 - morph))
               .simultaneousGesture(dismissDrag(height: proxy.size.height, overList: true))
           }
@@ -100,6 +98,9 @@ struct SearchStage: View {
         .opacity(departing ? 0 : 1)
         .allowsHitTesting(machine.acceptsInput)
         .incognitoGlassScheme(incognito)
+      }
+      .onChange(of: tracks ? live : nil, initial: true) { _, landed in
+        if let landed { landedLayout = landed }
       }
     }
     .ignoresSafeArea(.container, edges: commandBar ? DuoMetrics.commandBarIgnoredEdges(in: screenSpace) : .top)

@@ -159,6 +159,19 @@ impl AppCoordinator {
                     self.answer_native_display_page(popup, &message.frame_id, page_id);
                 }
             }
+            None if message.kind == "displayMediaCancel" => {
+                let Some(page_id) = message.data().as_ref().and_then(display_id) else {
+                    return;
+                };
+                let dropped = self.take_requests(|_, held| {
+                    held.popup == Some(popup)
+                        && held.frame == message.frame_id
+                        && held.page_id == page_id
+                });
+                if !dropped.is_empty() {
+                    self.signal.emit(HostTopics::PAGE);
+                }
+            }
             None => {}
         }
     }

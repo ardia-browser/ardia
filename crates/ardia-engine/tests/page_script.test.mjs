@@ -3374,6 +3374,55 @@ test("a host that acknowledges the request keeps the native picker closed and st
   assert.deepEqual(await share, { native: true });
 });
 
+test("a host that never answers gets a cancel for the request before the native picker opens", async () => {
+  const stream = { nativeStream: true };
+  const seenAtNative = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      seenAtNative.push(env.messages.filter((m) => m.kind.startsWith("displayMedia")).map((m) => m.kind));
+      return Promise.resolve(stream);
+    },
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.runDueTimers(1000);
+  const cancels = env.messages.filter((m) => m.kind === "displayMediaCancel").map((m) => m.data);
+  assert.deepEqual(cancels, [{ id }], "the timer cancels the abandoned request with its id");
+  assert.deepEqual(seenAtNative, [["displayMedia", "displayMediaCancel"]], "the cancel goes out before the native picker opens");
+  assert.equal(await share, stream);
+});
+
+test("an acknowledged request never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMediaSeen", JSON.stringify({ id }));
+  env.runDueTimers(1000);
+  env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
+test("a native display answer never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMedia", JSON.stringify({ id, native: true }));
+  env.runDueTimers(1000);
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
   const env = loadPageScript({ scriptPath: linuxScriptPath, top: false });
   const eye = vm.runInContext(EYE_PAGE, env.context);

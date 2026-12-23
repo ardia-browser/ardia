@@ -4,7 +4,9 @@ pub mod frame;
 pub mod held_rows;
 pub mod hero;
 mod index;
+mod learning;
 pub(crate) use index::IndexReady;
+use index::{same_redirects, same_weak};
 pub mod key_loss;
 pub mod labels;
 pub mod motion;
@@ -63,15 +65,7 @@ struct IndexKey {
     data_store: String,
     history: Option<Arc<History>>,
     bookmarks: Option<Weak<BookmarkTree>>,
-    redirects: Option<Weak<TypedRedirects>>,
-}
-
-fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
-    match (seen, current) {
-        (None, None) => true,
-        (Some(seen), Some(current)) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(current)),
-        _ => false,
-    }
+    redirects: Option<Arc<TypedRedirects>>,
 }
 
 impl IndexKey {
@@ -87,7 +81,7 @@ impl IndexKey {
             data_store,
             history: history.cloned(),
             bookmarks: bookmarks.map(Arc::downgrade),
-            redirects: redirects.map(Arc::downgrade),
+            redirects: redirects.cloned(),
         }
     }
 
@@ -101,7 +95,7 @@ impl IndexKey {
         self.profile == *profile
             && self.data_store == data_store
             && same_weak(&self.bookmarks, bookmarks)
-            && same_weak(&self.redirects, redirects)
+            && same_redirects(self.redirects.as_ref(), redirects, data_store)
     }
 }
 
@@ -264,6 +258,7 @@ pub struct CommandPanel {
     open: bool,
     shown_rows_key: Option<String>,
     waiting_rows: Option<WaitingRows>,
+    picked: Option<ardia_state::omnibox::picks::ChosenRow>,
     pointer_over_rows: bool,
     freed_rows_key: Option<String>,
     counted_held_key: Option<String>,
@@ -532,6 +527,7 @@ impl CommandPanel {
             open: false,
             shown_rows_key: None,
             waiting_rows: None,
+            picked: None,
             pointer_over_rows: false,
             freed_rows_key: None,
             counted_held_key: None,
@@ -1090,6 +1086,7 @@ impl CommandPanel {
         if let Some(engine) = &scoped_engine {
             options.engine = engine;
         }
+        options.learned = state.learned_pick(&profile, &self.typed, now);
         self.session.suggest(
             &self.typed,
             index,
@@ -1354,6 +1351,7 @@ impl CommandPanel {
         if chosen.is_some() || self.scope.is_none() {
             let via = chosen.as_ref().and_then(|s| self.result.via_of(s));
             chosen::track_suggestion_chosen(chosen.as_ref(), via);
+            self.note_pick(chosen.as_ref());
         }
         let Some(s) = chosen else {
             let text = self.text_for_go(cx);

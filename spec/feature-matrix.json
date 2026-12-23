@@ -139,6 +139,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "learned-picks": {
+      "title": "Command bar learns the page picked for what was typed",
+      "core": "ardia-omnibox",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#15632",
+      "android": "tracked:#15632"
+    },
     "link-peek": {
       "title": "Link Peek overlay",
       "core": "platform-native",

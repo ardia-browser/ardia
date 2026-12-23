@@ -378,6 +378,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(pick) = self.panel.take_pick(&self.state, &self.window_id) {
+            self.host.dispatch(pick);
+        }
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_panel(window, cx),

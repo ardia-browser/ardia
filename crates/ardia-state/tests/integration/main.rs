@@ -29,6 +29,7 @@ mod hot_path_scale;
 mod last_profile_tab;
 mod launch_unloaded;
 mod layout_restore;
+mod learned_picks;
 mod lifecycle;
 mod load_keeps_tabs;
 mod minimalism_layout;

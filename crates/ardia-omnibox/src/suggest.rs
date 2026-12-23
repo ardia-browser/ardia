@@ -5,6 +5,7 @@ mod groups;
 pub use groups::{GroupMatch, matching_groups};
 mod history;
 mod incremental;
+mod learned;
 pub use incremental::IncrementalIndex;
 mod matches;
 mod page_key;
@@ -12,6 +13,7 @@ mod page_use;
 mod ranked;
 mod session;
 mod top;
+mod via;
 use matches::{Planes, QueryFilter};
 pub use page_key::{document_key, page_key, route_of, with_root_slash};
 use page_key::{plain_fragment, with_host_case};
@@ -23,6 +25,8 @@ use std::ops::Range;
 use std::sync::Arc;
 pub use top::best_by_key;
 use top::{Descending, Top};
+pub use via::SuggestionVia;
+use via::shown_via;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 use memchr::memmem::Finder;
@@ -32,6 +36,7 @@ use crate::TabId;
 use crate::bangs::{BangMatch, Bangs};
 use crate::calc::calculate;
 use crate::engines::SearchEngine;
+use crate::picks::LearnedPick;
 use crate::providers::{
     ExtensionCandidate, ExtensionOpen, ProviderSection, extension_suggestions,
     global_provider_rows, provider_scope_rows,
@@ -143,35 +148,6 @@ pub struct SuggestionResult {
     pub via: Vec<(String, SuggestionVia)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SuggestionVia {
-    Literal,
-    RenamedTab,
-    EngineSite,
-    SearchFirstInline,
-    SpacedAddress,
-    OpenTab,
-    LeadingTab,
-    MatchingTab,
-    PathSegment,
-}
-
-impl SuggestionVia {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SuggestionVia::Literal => "literal",
-            SuggestionVia::RenamedTab => "renamed_tab",
-            SuggestionVia::EngineSite => "engine_site",
-            SuggestionVia::SearchFirstInline => "search_first_inline",
-            SuggestionVia::SpacedAddress => "spaced_address",
-            SuggestionVia::OpenTab => "open_tab",
-            SuggestionVia::LeadingTab => "leading_tab",
-            SuggestionVia::MatchingTab => "matching_tab",
-            SuggestionVia::PathSegment => "path_segment",
-        }
-    }
-}
-
 impl SuggestionResult {
     pub fn via_of(&self, chosen: &Suggestion) -> Option<SuggestionVia> {
         let key = chosen.key();
@@ -180,22 +156,6 @@ impl SuggestionResult {
             .find(|(at, _)| *at == key)
             .map(|(_, via)| *via)
     }
-}
-
-fn shown_via(
-    items: &[Suggestion],
-    tagged: &[(Suggestion, SuggestionVia)],
-) -> Vec<(String, SuggestionVia)> {
-    let mut shown: Vec<(String, SuggestionVia)> = Vec::new();
-    for item in items {
-        if let Some((_, via)) = tagged.iter().rev().find(|(s, _)| s == item) {
-            let key = item.key();
-            if !shown.iter().any(|(at, _)| *at == key) {
-                shown.push((key, *via));
-            }
-        }
-    }
-    shown
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -369,6 +329,7 @@ pub struct SuggestOptions<'a> {
     pub scope: Option<&'a SearchScope>,
     pub extensions: &'a [ExtensionCandidate],
     pub providers: &'a [ProviderSection],
+    pub learned: Option<LearnedPick<'a>>,
 }
 
 impl<'a> SuggestOptions<'a> {
@@ -392,6 +353,7 @@ impl<'a> SuggestOptions<'a> {
             scope: None,
             extensions: &[],
             providers: &[],
+            learned: None,
         }
     }
 }
@@ -690,7 +652,8 @@ pub fn build_suggestions(
     options: &SuggestOptions<'_>,
 ) -> SuggestionResult {
     let tabs = Tabs::new(index, tabs.iter().copied(), options.current_tab, false);
-    suggest(raw, index, &tabs, options, None)
+    let result = suggest(raw, index, &tabs, options, None);
+    learned::lead(result, raw, index, &tabs, options)
 }
 
 fn suggest(

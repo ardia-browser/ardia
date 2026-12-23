@@ -51,7 +51,8 @@ impl<T> SuggestionSession<T> {
         options: &SuggestOptions<'_>,
     ) -> SuggestionResult {
         self.prepare(index, source, tabs, options.current_tab);
-        suggest(raw, index, &self.tabs, options, Some(&mut self.queries))
+        let result = suggest(raw, index, &self.tabs, options, Some(&mut self.queries));
+        learned::lead(result, raw, index, &self.tabs, options)
     }
 }
 

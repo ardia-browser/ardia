@@ -4,8 +4,9 @@ use crate::primitives::text_input::Edit;
 use ardia_profile::expect::{self, Kind};
 use ardia_profile::gate::{Gate, Held, hold};
 use ardia_state::history::History;
+use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::{BrowserState, TabId, WindowId};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 pub(crate) struct IndexReady;
 
@@ -48,6 +49,28 @@ impl Drop for SubmitWait {
         if let Some(window) = self.0.take() {
             expect::cancel_window(Kind::SubmitNavigate, window);
         }
+    }
+}
+
+pub(super) fn same_weak<T>(seen: &Option<Weak<T>>, current: Option<&Arc<T>>) -> bool {
+    match (seen, current) {
+        (None, None) => true,
+        (Some(seen), Some(current)) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(current)),
+        _ => false,
+    }
+}
+
+pub(super) fn same_redirects(
+    seen: Option<&Arc<TypedRedirects>>,
+    current: Option<&Arc<TypedRedirects>>,
+    data_store: &str,
+) -> bool {
+    match (seen, current) {
+        (None, None) => true,
+        (Some(seen), Some(current)) => {
+            Arc::ptr_eq(seen, current) || seen.same_rows(current, data_store)
+        }
+        _ => false,
     }
 }
 

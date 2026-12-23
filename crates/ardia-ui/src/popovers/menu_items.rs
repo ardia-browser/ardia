@@ -463,7 +463,7 @@ struct Facts {
     group: Option<GroupId>,
     split: Option<ardia_state::SplitId>,
     incognito: bool,
-    across: bool,
+    layout: TabLayout,
     active: bool,
 }
 
@@ -478,7 +478,7 @@ fn facts(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> Facts {
         group: state.group_of(tab.id.as_str()).map(|g| g.id.clone()),
         split: state.split_of(tab.id.as_str()).map(|s| s.id.clone()),
         incognito: tab.profile_id.is_incognito(),
-        across: state.tab_layout(window.id.as_str()) == TabLayout::Top,
+        layout: state.tab_layout(window.id.as_str()),
         active: window.active_tab() == Some(&tab.id),
     }
 }
@@ -900,13 +900,8 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     if f.housed {
         return Vec::new();
     }
-    let layout = if f.across {
-        TabLayout::Top
-    } else {
-        TabLayout::Sidebar
-    };
     let close = |key: &'static str, command: Command, tabs: &[TabId]| {
-        MenuItem::new(key, close_around::title(command, layout))
+        MenuItem::new(key, close_around::title(command, f.layout))
             .enabled(!tabs.is_empty())
             .shortcut(hint_when(f.active, state, command.id()))
             .msg(store(Action::CloseTabs {

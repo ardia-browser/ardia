@@ -1,12 +1,13 @@
 use ardia_state::TabId;
 use ardia_state::commands::Command;
 use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::tabs_around::TabsAround;
 use gpui::TestAppContext;
 
 use super::support::{Browser, setting, window_of};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, find};
 use crate::popovers::menu_items::{multi_tab_menu, tab_or_selection};
-use crate::window::close_around::{CLOSE_AROUND, tabs_to_close, title};
+use crate::window::close_around::{CLOSE_AROUND, title};
 
 struct Row {
     browser: Browser,
@@ -140,6 +141,7 @@ fn the_tab_menu_closes_what_the_command_closes(cx: &mut TestAppContext) {
     for layout in [TabLayout::Sidebar, TabLayout::Top] {
         row.browser.set_tab_layout(cx, layout);
         let state = row.browser.state();
+        let around = TabsAround::current(&state, row.browser.window.as_str());
         for command in CLOSE_AROUND {
             let item = row.menu_item(&["Close Tabs", title(command, layout)]);
             let Some(crate::msg::Msg::Store(ardia_state::Action::CloseTabs { tabs, .. })) =
@@ -147,11 +149,7 @@ fn the_tab_menu_closes_what_the_command_closes(cx: &mut TestAppContext) {
             else {
                 panic!("{command:?}: {:?}", item.msgs);
             };
-            assert_eq!(
-                *tabs,
-                tabs_to_close(&state, row.browser.window.as_str(), command),
-                "{command:?}"
-            );
+            assert_eq!(*tabs, around.closed_by(command), "{command:?}");
         }
     }
     assert_eq!(

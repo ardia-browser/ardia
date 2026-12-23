@@ -1,6 +1,5 @@
-use std::collections::HashSet;
-
 use crate::TabId;
+use crate::commands::Command;
 use crate::state::BrowserState;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,24 +14,18 @@ impl TabsAround {
         if kept.is_empty() {
             return Self::default();
         }
-        let kept: HashSet<&TabId> = kept.iter().collect();
-        let list: Vec<&TabId> = state
+        let list: Vec<TabId> = state
             .view_tabs(window, None)
-            .into_iter()
-            .map(|t| &t.id)
-            .filter(|id| !state.in_pinned_container(id.as_str()))
+            .iter()
+            .filter(|t| !state.in_pinned_container(t.id.as_str()))
+            .map(|t| t.id.clone())
             .collect();
-        let owned = |tabs: &[&TabId]| tabs.iter().map(|&id| id.clone()).collect::<Vec<_>>();
         let first = list.iter().position(|id| kept.contains(id));
         let last = list.iter().rposition(|id| kept.contains(id));
         Self {
-            others: list
-                .iter()
-                .filter(|id| !kept.contains(*id))
-                .map(|&id| id.clone())
-                .collect(),
-            above: first.map(|at| owned(&list[..at])).unwrap_or_default(),
-            below: last.map(|at| owned(&list[at + 1..])).unwrap_or_default(),
+            above: first.map_or_else(Vec::new, |at| list[..at].to_vec()),
+            below: last.map_or_else(Vec::new, |at| list[at + 1..].to_vec()),
+            others: list.into_iter().filter(|id| !kept.contains(id)).collect(),
         }
     }
 
@@ -40,14 +33,21 @@ impl TabsAround {
         let Some(w) = state.window(window) else {
             return Self::default();
         };
-        if w.chrome.selection.len() > 1 {
-            return Self::kept(state, window, &w.chrome.selection);
+        let kept = if w.chrome.selection.len() > 1 {
+            w.chrome.selection.as_slice()
+        } else {
+            w.active_tab().map_or(&[][..], std::slice::from_ref)
+        };
+        Self::kept(state, window, kept)
+    }
+
+    pub fn closed_by(&self, command: Command) -> &[TabId] {
+        match command {
+            Command::CloseOtherTabs => &self.others,
+            Command::CloseTabsAbove => &self.above,
+            Command::CloseTabsBelow => &self.below,
+            _ => &[],
         }
-        Self::kept(
-            state,
-            window,
-            w.active_tab().map_or(&[], std::slice::from_ref),
-        )
     }
 }
 

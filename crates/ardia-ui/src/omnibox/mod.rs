@@ -296,14 +296,14 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             icon: spec_symbol(Command::TidyPins, None),
         });
     }
-    let layout = state.tab_layout(window);
+    let around = ardia_state::tabs_around::TabsAround::current(state, window);
     for command in close_around::CLOSE_AROUND {
-        if close_around::tabs_to_close(state, window, command).is_empty() {
+        if around.closed_by(command).is_empty() {
             continue;
         }
         rows.push(CommandAction {
             id: command.id().to_owned(),
-            title: close_around::title(command, layout).to_owned(),
+            title: close_around::title(command, state.tab_layout(window)).to_owned(),
             keywords: keyword_strings(command.id()),
             hint: None,
             icon: spec_symbol(command, None),
@@ -2255,14 +2255,15 @@ mod tests {
 
         let browser = Browser::open(cx);
         let window = browser.window.clone();
+        let closes_around = |action: &CommandAction| {
+            close_around::CLOSE_AROUND
+                .iter()
+                .any(|command| command.id() == action.id)
+        };
         let around = |browser: &Browser| -> Vec<String> {
             window_actions(&browser.state(), Some(window.as_str()))
                 .into_iter()
-                .filter(|a| {
-                    close_around::CLOSE_AROUND
-                        .iter()
-                        .any(|command| command.id() == a.id)
-                })
+                .filter(closes_around)
                 .map(|a| a.title)
                 .collect()
         };
@@ -2279,17 +2280,10 @@ mod tests {
                 .any(|title| title.contains("to the"))
         );
 
-        let mut before = base_actions(Platform::current(), false);
-        let mut after = before.clone();
-        for action in window_actions(&browser.state(), Some(window.as_str())) {
-            if !close_around::CLOSE_AROUND
-                .iter()
-                .any(|command| command.id() == action.id)
-            {
-                before.push(action.clone());
-            }
-            after.push(action);
-        }
+        let mut after = base_actions(Platform::current(), false);
+        after.extend(window_actions(&browser.state(), Some(window.as_str())));
+        let mut before = after.clone();
+        before.retain(|action| !closes_around(action));
         let first_for = |query: &str, actions: &[CommandAction]| {
             match_actions(query, actions, 1)
                 .first()

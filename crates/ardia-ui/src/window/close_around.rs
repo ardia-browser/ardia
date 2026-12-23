@@ -1,7 +1,7 @@
+use ardia_state::Action;
 use ardia_state::commands::Command;
 use ardia_state::model::TabLayout;
 use ardia_state::tabs_around::TabsAround;
-use ardia_state::{Action, BrowserState, TabId};
 use gpui::{Context, Window};
 
 use crate::window::browser_window::BrowserWindowView;
@@ -20,16 +20,6 @@ pub fn title(command: Command, layout: TabLayout) -> &'static str {
     }
 }
 
-pub fn tabs_to_close(state: &BrowserState, window: &str, command: Command) -> Vec<TabId> {
-    let around = TabsAround::current(state, window);
-    match command {
-        Command::CloseOtherTabs => around.others,
-        Command::CloseTabsAbove => around.above,
-        Command::CloseTabsBelow => around.below,
-        _ => Vec::new(),
-    }
-}
-
 impl BrowserWindowView {
     pub(super) fn close_tabs_around(
         &mut self,
@@ -37,13 +27,14 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tabs = tabs_to_close(&self.state, self.window_id.as_str(), command);
+        let around = TabsAround::current(&self.state, self.window_id.as_str());
+        let tabs = around.closed_by(command);
         if tabs.is_empty() {
             return;
         }
         self.dispatch(
             Action::CloseTabs {
-                tabs,
+                tabs: tabs.to_vec(),
                 last_closes_window: false,
             },
             window,

@@ -195,7 +195,9 @@
         request.timer = apply(scheduleLater, window, [
           guard(() => {
             const pending = displayRequests.get(id);
-            if (pending) runNative(pending);
+            if (!pending) return;
+            send("displayMediaCancel", { id });
+            runNative(pending);
           }),
           HOST_SILENT_MS,
         ]);

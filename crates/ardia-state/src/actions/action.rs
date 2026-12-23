@@ -86,6 +86,8 @@ pub enum Action {
         frame: Option<Frame>,
     },
     OpenLastWindowOrNew,
+    /// Restore the closed last window without reusing an existing window.
+    RestoreLastWindow,
     FocusWindow {
         window: WindowId,
     },

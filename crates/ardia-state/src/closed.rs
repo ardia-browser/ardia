@@ -488,6 +488,10 @@ pub struct ClosedLists {
 }
 
 impl ClosedLists {
+    pub fn last_session_window(&self) -> Option<&ClosedWindow> {
+        self.windows.last().filter(|w| w.last_window)
+    }
+
     pub fn snapshots(&self) -> impl Iterator<Item = &TabSnapshot> {
         self.tabs
             .iter()

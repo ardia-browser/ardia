@@ -525,6 +525,7 @@ impl<'a> Tx<'a> {
                 .open_torn_off_window(&tabs, frame)
                 .and_then(|(window, blank)| self.move_torn_off(&tabs, &window, &blank)),
             Action::OpenLastWindowOrNew => self.open_last_window_or_new().map(|_| ()),
+            Action::RestoreLastWindow => self.restore_last_window().map(|_| ()),
             Action::FocusWindow { window } => self.focus_window(&window),
             Action::SetWindowFrame {
                 window,

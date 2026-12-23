@@ -508,17 +508,21 @@ impl Tx<'_> {
             self.out.window = Some(open.clone());
             return Ok(open);
         }
-        match self
+        if self.s.closed.last_session_window().is_some() {
+            self.restore_last_window()
+        } else {
+            self.open_window(WindowKind::Main, None, None, None)
+        }
+    }
+
+    pub(super) fn restore_last_window(&mut self) -> Result<WindowId, ActionError> {
+        let entry = self
             .s
             .closed
-            .windows
-            .last()
-            .filter(|c| c.last_window)
+            .last_session_window()
             .cloned()
-        {
-            Some(entry) => self.restore_window(&entry, WindowRestore::Session),
-            None => self.open_window(WindowKind::Main, None, None, None),
-        }
+            .ok_or(ActionError::Invalid("there is no last window to restore"))?;
+        self.restore_window(&entry, WindowRestore::Session)
     }
 
     pub(super) fn park_pins(&mut self, w: &BrowserWindow) {

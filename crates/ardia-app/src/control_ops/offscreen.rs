@@ -2,7 +2,7 @@ use crate::platform::offscreen as host;
 
 use std::time::{Duration, Instant};
 
-use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect, WindowCommand};
+use ardia_engine::{Adoption, EngineTabId, EngineWindowId, Rect};
 use ardia_state::actions::Action;
 use ardia_state::{TabId, WindowId};
 use serde_json::{Value, json};

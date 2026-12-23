@@ -53,6 +53,7 @@ impl AppCoordinator {
         let shown = state
             .focus_order
             .iter()
+            .chain(&*state.window_order)
             .find(|w| {
                 !unshown.contains(*w) && state.window(w.as_str()).is_some_and(|w| w.kind.has_tabs())
             })

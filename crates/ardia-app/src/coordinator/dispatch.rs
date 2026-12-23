@@ -40,6 +40,7 @@ impl AppCoordinator {
             | Action::RestoreClosed { .. }
             | Action::DeleteContainer { .. }
             | Action::OpenLastWindowOrNew
+            | Action::RestoreLastWindow
             | Action::ShareProfileData { .. } => Intent::of(&action, self),
             _ => Intent::None,
         };
@@ -464,7 +465,8 @@ impl Intent {
             | Action::OpenBackgroundWindow { .. } => Intent::ShowsProfile,
             Action::ReopenClosed { .. }
             | Action::RestoreClosed { .. }
-            | Action::OpenLastWindowOrNew => Intent::MayRevealProfile(
+            | Action::OpenLastWindowOrNew
+            | Action::RestoreLastWindow => Intent::MayRevealProfile(
                 coordinator
                     .store
                     .read(crate::password_app_pairing::shown_profiles),

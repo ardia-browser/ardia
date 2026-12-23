@@ -291,3 +291,28 @@ test("a $badfilter rule cancels its compacted URLhaus rule through the compiled 
     "||github.com/badactor/kit/blob/main/run.sh^$document",
   );
 });
+
+test("a stale bundled load cannot overwrite a newer live extraction", async () => {
+  const { µb: donor } = loadGhdoc(scripts.gpui);
+  donor.ardiaGhDocExtract("||github.com/Bad/One^$document");
+  const validBin = donor.ardiaGhDoc.table.buffer.slice(0);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { µb } = loadGhdoc(scripts.gpui, {
+    fetchImpl: async () => {
+      await gate;
+      return { ok: true, arrayBuffer: async () => validBin };
+    },
+  });
+  const pending = µb.ardiaGhDocLoadPrebuilt();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  µb.ardiaGhDocExtract("||github.com/Live/Only^$document");
+  release();
+  assert.equal(await pending, false);
+  assert.equal(µb.ardiaGhDoc.count, 1);
+  assert.equal(
+    µb.ardiaGhDocTest("https://github.com/Live/Only"),
+    "||github.com/live/only^$document",
+  );
+  assert.equal(µb.ardiaGhDocTest("https://github.com/Bad/One"), "");
+});

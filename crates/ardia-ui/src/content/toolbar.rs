@@ -2240,7 +2240,7 @@ mod tests {
     #[test]
     fn the_field_runs_to_the_card_edge_when_nothing_trails_it() {
         let alone = trailing_layout(&toolbar::REGULAR, 0, 10.0);
-        assert!((alone.field_right - 6.2).abs() < 1e-4);
+        assert!((alone.field_right - 6.0).abs() < 1e-4);
         let round = trailing_layout(&toolbar::REGULAR, 0, 16.0);
         assert!((round.field_right - 8.0).abs() < 1e-4);
         let plan = plain(&toolbar::REGULAR, 1300.0, 10.0, true, false, 0);
@@ -2248,7 +2248,7 @@ mod tests {
             plan.field_left,
             toolbar::ICON_CENTERS[3] + toolbar::REGULAR.button / 2.0 + 4.0
         );
-        assert!((plan.field_left + plan.field_width - (1300.0 - 6.2)).abs() < 1e-3);
+        assert!((plan.field_left + plan.field_width - (1300.0 - 6.0)).abs() < 1e-3);
     }
 
     #[test]

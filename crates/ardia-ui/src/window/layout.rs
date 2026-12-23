@@ -922,14 +922,14 @@ mod tests {
             assert_eq!(layout.frame.radius, radius);
         }
         let layout = chrome_layout(input(EffectiveLayout::Sidebar, 9.0));
-        assert_eq!(layout.toolbar, 41.0);
+        assert_eq!(layout.toolbar, 42.0);
         assert_eq!(layout.header, 46.0);
         assert_eq!(layout.first_row_top, 54.0);
         assert_eq!(layout.lights, Some([25.0, 30.0]));
         assert_eq!(layout.controls, layout.lights);
         assert_eq!(layout.sidebar, Some(Rect::new(0.0, 0.0, 190.0, 949.0)));
         assert!(layout.resize.is_some());
-        assert_eq!(layout.page().y, 50.0);
+        assert_eq!(layout.page().y, 51.0);
         let mut full = input(EffectiveLayout::Sidebar, 9.0);
         full.full_screen = true;
         let full = chrome_layout(full);

@@ -487,8 +487,8 @@ pub mod toolbar {
     }
 
     pub const REGULAR: ToolbarRow = ToolbarRow {
-        height: 41.0,
-        center: 21.2,
+        height: 42.0,
+        center: 21.0,
         button: crate::tokens::icon_button::TOOLBAR.box_size,
         button_radius: crate::tokens::radius::TOOLBAR,
         field: 30.0,
@@ -639,6 +639,18 @@ pub mod split_target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toolbar_controls_sit_whole_points_from_both_edges_with_equal_gaps() {
+        for row in [toolbar::REGULAR, toolbar::COMPACT] {
+            for control in [row.field, row.button, row.extension_button] {
+                let above = row.center - control / 2.0;
+                let below = row.height - above - control;
+                assert_eq!(above, below, "{control} pt control in {row:?}");
+                assert_eq!(above.fract(), 0.0, "{control} pt control in {row:?}");
+            }
+        }
+    }
 
     #[test]
     fn frame_rules_follow_borderless_and_full_screen_flags() {

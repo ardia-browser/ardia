@@ -419,7 +419,7 @@ fn the_browser_window_mounts_lays_out_and_closes(cx: &mut TestAppContext) {
 
     let (sb, card) = (b.rect(cx, "sidebar"), b.rect(cx, "content-card"));
     assert_eq!((sb.origin.x, sb.size.width), (px(0.), px(190.)));
-    assert!(card.origin == point(px(190.), px(9.)) && b.rect(cx, "toolbar").size.height == px(41.));
+    assert!(card.origin == point(px(190.), px(9.)) && b.rect(cx, "toolbar").size.height == px(42.));
     assert_eq!(lights, Some(point(px(18.), px(23.))));
 
     let window = b.window.clone();

@@ -20,6 +20,7 @@ struct SearchPinsRow: View {
   let pins: [OmniboxPin]
   let width: CGFloat
   let columnLimit: Int
+  let incognito: Bool
   let menusLive: Bool
   let actions: SearchPinActions
 
@@ -78,7 +79,7 @@ struct SearchPinsRow: View {
     return Group {
       switch pin.kind {
       case .link(let url):
-        Favicon(image: nil, pageURL: url, size: PinMetrics.icon)
+        Favicon(image: nil, pageURL: url, isPrivate: incognito, size: PinMetrics.icon)
       case .folder:
         Image(systemName: "folder.fill")
           .font(.title3)

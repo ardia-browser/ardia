@@ -76,7 +76,8 @@ runtime's `lib/ardia/ardia-launch` through `ProgramsV3/cli/.browser-launcher`. M
 managed link. An isolated `cliBinDir` links directly to its own CLI. Both PATH orders and shells that cached the old path reach the same launcher.
 A different system program named `ardia` still blocks linking. Systems without Ardia's launcher keep a direct CLI link.
 
-Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. A command such as `ardia tabs`
+Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. The command answers its own flags
+`ardia --help`, `ardia -h` and `ardia --version`, alone or after shared options, as on macOS. A command such as `ardia tabs`
 checks `$ARDIA_CLI_HOME/current/bin/ardia` first when `ARDIA_CLI_HOME` is set, then
 `$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia` when `ARDIA_DATA_DIR` is set, then the legacy
 `${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli/current/bin/ardia` (when `ARDIA_CLI_HOME` is unset), and finally
@@ -141,7 +142,10 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
     the page logged during it without having turned on `Runtime` or `Log` first. Pass the reply's `next` as `after`
     and its `generation` as `generation`: when the tab's contents were replaced (a new ring) or the watermark is past
     the ring's end, the read starts over with `reset: true` instead of skipping entries. `withheld` counts entries
-    from frames the policy says DevTools may not inspect, which are never returned.
+    from frames the policy says DevTools may not inspect, which are never returned. A page's process sends
+    at most 5,000 warnings and errors in one second, and the ring takes at most 10,000 from the whole tab, which only
+    a page with frames in several processes can reach. The rest of that second is left out, and one warning entry says
+    how many.
   - `Ardia.focusedFrameOrigin {expectedOrigin?}` → `{focused, origin, opaque, secure, frameId, documentId, mainFrame,
     precursorOrigin?, matches?}`: the focused frame's committed origin as the browser process knows it, never what the
     page says, with `matches` against `expectedOrigin`, which must be a bare http or https origin (an opaque origin never matches). It is a check at one moment,

@@ -169,7 +169,7 @@ struct SearchRowView: View, Equatable {
         .foregroundStyle(ink(SearchInk.secondary))
         .accessibilityHidden(true)
     } else {
-      Favicon(image: nil, pageURL: row.pageURL, size: min(tile, RowMetrics.tile * DynamicTypeCap.chrome))
+      Favicon(image: nil, pageURL: row.pageURL, isPrivate: incognito, size: min(tile, RowMetrics.tile * DynamicTypeCap.chrome))
     }
   }
 

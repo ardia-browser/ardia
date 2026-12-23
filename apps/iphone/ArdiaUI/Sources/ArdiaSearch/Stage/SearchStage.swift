@@ -189,6 +189,7 @@ struct SearchStage: View {
           pins: query.idle.pins,
           width: container.width - 2 * gap,
           columnLimit: PinMetrics.phoneColumns,
+          incognito: query.incognito,
           menusLive: machine.phase == .open,
           actions: pinActions
         )

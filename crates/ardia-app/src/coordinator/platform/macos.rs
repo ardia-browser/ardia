@@ -7,6 +7,10 @@ use crate::coordinator::{AppCoordinator, EngineSide};
 pub(crate) use crate::main_thread::mac::app_active;
 pub(crate) use crate::meadow::mac::cover_screen;
 pub(crate) use crate::recorder::start as report_record;
+pub(crate) use window_sight::of as window_sight;
+
+#[path = "../../window_sight/macos.rs"]
+mod window_sight;
 
 impl Drop for EngineSide {
     fn drop(&mut self) {
@@ -137,13 +141,13 @@ impl AppCoordinator {
             .flatten()
             .find_map(|native| {
                 let engine_window = self.hosted_engine_window(native)?;
-                self.bridge.lock().windows.by_right(&engine_window).cloned()
+                self.engine_windows.get(&engine_window)
             })
     }
 
     pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
         let id = self.hosted_engine_window(native)?;
-        self.bridge.try_lock()?.windows.by_right(&id).cloned()
+        self.engine_windows.get(&id)
     }
 
     fn hosted_engine_window(&self, native: usize) -> Option<EngineWindowId> {

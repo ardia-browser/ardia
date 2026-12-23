@@ -481,6 +481,7 @@ internal fun BrowsingBar(
     val model = remember(
         state.url,
         tab.url,
+        tab.id,
         state.title,
         state.favicon,
         state.faviconUrl,

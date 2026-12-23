@@ -68,8 +68,8 @@ test("a cached template of an app that ships uBO's compiled engine passes at its
   const problems = (uboStoreMB, uboBlobsMB, uboSeeded = true) =>
     entryProblems({ key, made: new Date(now - HOUR).toISOString(), record: { uboSeeded, sizes: { uboStoreMB, uboBlobsMB, uboLogMB: 0 }, components } }, key, { now });
   assert.deepEqual(problems(15.6, 9.9), []);
-  assert.match(problems(12.9, 9.9).join(), /uBO's store is 12\.9 MB, outside 13–85 MB/);
-  assert.match(problems(15.6, 7.9).join(), /uBO's IndexedDB blobs are 7\.9 MB, outside 8–40 MB/);
+  assert.match(problems(4.9, 9.9).join(), /uBO's store is 4\.9 MB, outside 5–85 MB/);
+  assert.match(problems(15.6, 3.9).join(), /uBO's IndexedDB blobs are 3\.9 MB, outside 4–40 MB/);
   assert.equal(problems(15.6, 9.9, false).length, 2);
 });
 

@@ -66,7 +66,7 @@ test("a copy that never gets its components is thrown away and made again, four 
 
 test("a template saved mid-write is refused, a settled one passes", () => {
   assert.deepEqual(templateProblems(good), []);
-  const midWrite = { sizes: { uboStoreMB: 96.0, uboBlobsMB: 7.8, uboLogMB: 3.4 }, components: good.components };
+  const midWrite = { sizes: { uboStoreMB: 96.0, uboBlobsMB: 3.8, uboLogMB: 3.4 }, components: good.components };
   assert.equal(templateProblems(midWrite).length, 3);
   assert.equal(templateProblems({ ...midWrite, uboSeeded: true }).length, 3);
   assert.match(templateProblems({ ...good, components: { PKIMetadata: { version: null, checked: true } } })[0], /PKIMetadata isn't installed/);
@@ -90,10 +90,10 @@ test("an app that ships uBO's compiled engine keeps no compiled lists, so its se
   assert.match(unseeded, /store is 15\.6 MB, outside 25–85 MB/);
   assert.match(unseeded, /blobs are 9\.9 MB, outside 15–40 MB/);
   assert.match(templateProblems({ ...seeded(22), uboSeeded: false }).join(), /outside 25–85 MB/);
-  assert.match(templateProblems(seeded(12.9, 9.9)).join(), /store is 12\.9 MB, outside 13–85 MB/);
-  assert.match(templateProblems(seeded(85.1, 9.9)).join(), /store is 85\.1 MB, outside 13–85 MB/);
-  assert.match(templateProblems(seeded(15.6, 7.9)).join(), /blobs are 7\.9 MB, outside 8–40 MB/);
-  assert.match(templateProblems(seeded(15.6, 40.1)).join(), /blobs are 40\.1 MB, outside 8–40 MB/);
+  assert.match(templateProblems(seeded(4.9, 9.9)).join(), /store is 4\.9 MB, outside 5–85 MB/);
+  assert.match(templateProblems(seeded(85.1, 9.9)).join(), /store is 85\.1 MB, outside 5–85 MB/);
+  assert.match(templateProblems(seeded(15.6, 3.9)).join(), /blobs are 3\.9 MB, outside 4–40 MB/);
+  assert.match(templateProblems(seeded(15.6, 40.1)).join(), /blobs are 40\.1 MB, outside 4–40 MB/);
   assert.deepEqual(sidesProblems([seeded(22), withStore(31.2)]), []);
   assert.deepEqual(sidesProblems([seeded(15.6, 9.9), seeded(22)]), []);
 });

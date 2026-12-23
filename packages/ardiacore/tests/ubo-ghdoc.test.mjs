@@ -11,10 +11,15 @@ const SCRIPTS = {
 };
 
 const ghdocBlockOf = (script) => /^ghdoc_table = r'''\n([\s\S]*?)^'''$/m.exec(script)?.[1];
+const uboPatchOf = (script) => /^UBO_PATCH="(\d+)"/m.exec(script)?.[1];
 
-function loadGhdoc(script, { fetchImpl, cached } = {}) {
-  const source = ghdocBlockOf(script);
-  assert.ok(source, "ubo.sh has the ghdoc_table block");
+function loadGhdoc(script, { fetchImpl, cached, staticNetFilteringEngine, sfp, CompiledListWriter } = {}) {
+  const rawSource = ghdocBlockOf(script);
+  assert.ok(rawSource, "ubo.sh has the ghdoc_table block");
+  const source = rawSource.replace(
+    "const ardiaGhDocMagic = 'ghdoc1';",
+    `const ardiaGhDocMagic = 'ghdoc1-${uboPatchOf(script)}';`,
+  );
   const written = [];
   const io = {
     async fromCache(key) {
@@ -24,7 +29,10 @@ function loadGhdoc(script, { fetchImpl, cached } = {}) {
       written.push({ key, value });
     },
   };
-  const vAPI = { getURL: (rel) => `chrome-extension://test/${rel}` };
+  const vAPI = {
+    getURL: (rel) => `chrome-extension://test/${rel}`,
+    webextFlavor: { env: [] },
+  };
   const µb = {
     availableFilterLists: {
       "urlhaus-1": { off: false, entryCount: 3000, entryUsedCount: 3000 },
@@ -41,6 +49,12 @@ function loadGhdoc(script, { fetchImpl, cached } = {}) {
     Number,
     Math,
     String,
+    Set,
+    Array,
+    staticNetFilteringEngine,
+    sfp,
+    CompiledListWriter,
+    getTrustedTokens: () => new Set(["trusted"]),
   });
   vm.runInContext(source, context, { timeout: 5000 });
   return { µb, written };
@@ -54,6 +68,9 @@ test("both ubo.sh copies ship the same URLhaus GitHub document table patch", () 
     assert.match(script, /def prebuild_urlhaus\(\):/, name);
     assert.match(script, /await µb\.ardiaGhDocRestore\(\);/, name);
     assert.match(script, /µb\.ardiaGhDocTest\(fctxt\.url\)/, name);
+    assert.match(script, /µb\.loadFilterLists\(\)\.then\(\( \) => µb\.ardiaGhDocRestore\(\)\)/, name);
+    assert.ok(script.includes("const ardiaGhDocMagic = 'ghdoc1-%s';\" % (sys.argv[3] if len(sys.argv) > 3 else '0')"), name);
+    assert.match(script, /this\.ardiaBadFilterLines = new Set\(\);/, name);
   }
 });
 
@@ -175,4 +192,88 @@ test("patched uBlock Origin prebuilds ardia-ghdoc.bin and matches bundled GitHub
   } finally {
     built.remove();
   }
+});
+
+test("an empty compaction never poisons the cache and a zero-count cache falls back to prebuilt", async () => {
+  const { µb, written } = loadGhdoc(scripts.gpui);
+  µb.ardiaGhDocCompile("! Title: no github rules here\n||example.com/ad.js^$document", "urlhaus-1");
+  assert.equal(µb.ardiaGhDoc.count, 0);
+  assert.equal(written.length, 0);
+
+  const { µb: donor } = loadGhdoc(scripts.gpui);
+  donor.ardiaGhDocExtract("||github.com/Bad/One^$document");
+  const validBin = donor.ardiaGhDoc.table.buffer.slice(0);
+  const magic = `ghdoc1-${uboPatchOf(scripts.gpui)}`;
+  const { µb: restored } = loadGhdoc(scripts.gpui, {
+    cached: { "compiled/ardia-ghdoc-urlhaus-1": { magic, table: new Uint32Array(0), count: 0 } },
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => validBin }),
+  });
+  await restored.ardiaGhDocRestore();
+  assert.equal(restored.ardiaGhDoc.count, 1);
+
+  const { µb: cachedHit } = loadGhdoc(scripts.gpui, {
+    cached: {
+      "compiled/ardia-ghdoc-urlhaus-1": {
+        magic,
+        table: donor.ardiaGhDoc.table.slice(0),
+        count: donor.ardiaGhDoc.count,
+      },
+    },
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await cachedHit.ardiaGhDocRestore();
+  assert.equal(cachedHit.ardiaGhDoc.count, 1);
+});
+
+test("a $badfilter rule cancels its compacted URLhaus rule through the compiled BAD probe", async () => {
+  const badRule = "||github.com/badactor/kit/blob/main/run.sh^$document,badfilter";
+  class AstFilterParser {
+    constructor() {}
+    parse(line) { this.raw = line; }
+    isFilter() { return true; }
+    isNetworkFilter() { return true; }
+    finish() {}
+  }
+  class Writer {
+    constructor() { this.blocks = new Map(); }
+    select(id) {
+      if (this.blocks.has(id) === false) this.blocks.set(id, []);
+      this.block = this.blocks.get(id);
+    }
+    push(args) { this.block.push(JSON.stringify(args)); }
+  }
+  const staticNetFilteringEngine = {
+    ardiaBadFilterLines: new Set([JSON.stringify([badRule])]),
+    MAX_TOKEN_LENGTH: 128,
+    createCompiler() {
+      return {
+        start() {},
+        finish() {},
+        compile(parser, writer) {
+          writer.select("NETWORK_FILTERS:BAD");
+          writer.push([parser.raw]);
+        },
+      };
+    },
+  };
+  const { µb } = loadGhdoc(scripts.gpui, {
+    staticNetFilteringEngine,
+    sfp: { AstFilterParser },
+    CompiledListWriter: Writer,
+  });
+  µb.ardiaGhDocExtract([
+    "||github.com/BadActor/Kit/blob/main/run.sh^$document",
+    "||github.com/BadActor/Kit/blob/main/safe.sh^$document",
+  ].join("\n"));
+  assert.equal(µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"), "");
+  assert.equal(
+    µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/safe.sh"),
+    "||github.com/badactor/kit/blob/main/safe.sh^$document",
+  );
+  staticNetFilteringEngine.ardiaBadFilterLines.clear();
+  await µb.ardiaGhDocRestore();
+  assert.equal(
+    µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"),
+    "||github.com/badactor/kit/blob/main/run.sh^$document",
+  );
 });

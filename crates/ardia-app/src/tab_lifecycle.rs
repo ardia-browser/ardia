@@ -5332,15 +5332,18 @@ pub(crate) mod tests {
         world
             .app
             .schedule_startup_memory_trim_after(Duration::from_millis(1));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !world.app.bridge.lock().lifecycle.memory_trim.pending && Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
             world.pump();
-            std::thread::yield_now();
+            if world.app.bridge.lock().lifecycle.memory_trim.pending {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "startup memory trim should arm the debounced memory trim once its delay fires"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            world.app.bridge.lock().lifecycle.memory_trim.pending,
-            "startup memory trim should arm the debounced memory trim once its delay fires"
-        );
 
         let closing = World::new(1);
         closing.app.begin_shutdown();

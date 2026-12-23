@@ -8,7 +8,7 @@ UBO_VERSION="1.77.4-5"
 UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="52"
+UBO_PATCH="53"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 py="$(command -v python3 || command -v python)"
@@ -833,11 +833,13 @@ const ardiaGhDocFeed = (h, c) => {
     }
     const trimmed = m === n ? table : table.slice(0, m * 4);
     µb.ardiaGhDoc = { table: trimmed, count: m };
-    Promise.resolve(io.toCache(ardiaGhDocCacheKey, {
-        magic: ardiaGhDocMagic,
-        table: trimmed,
-        count: m,
-    })).catch(( ) => {});
+    if ( m !== 0 ) {
+        Promise.resolve(io.toCache(ardiaGhDocCacheKey, {
+            magic: ardiaGhDocMagic,
+            table: trimmed,
+            count: m,
+        })).catch(( ) => {});
+    }
     return keep.join('\n');
 };
 
@@ -876,6 +878,43 @@ const ardiaGhDocFeed = (h, c) => {
     return false;
 };
 
+µb.ardiaGhDocBadfilterCache = new Map();
+µb.ardiaGhDocIsBadfiltered = function(rule) {
+    const cached = µb.ardiaGhDocBadfilterCache.get(rule);
+    if ( cached !== undefined ) { return cached; }
+    let bad = false;
+    try {
+        const snfe = staticNetFilteringEngine;
+        const badLines = snfe.ardiaBadFilterLines;
+        if ( badLines instanceof Set && badLines.size !== 0 ) {
+            const writer = new CompiledListWriter();
+            const parser = new sfp.AstFilterParser({
+                trustedSource: true,
+                maxTokenLength: snfe.MAX_TOKEN_LENGTH,
+                nativeCssHas: vAPI.webextFlavor.env.includes('native_css_has'),
+                canFilterResponseBody: µb.canFilterResponseData,
+                trustedTokens: getTrustedTokens(),
+            });
+            const compiler = snfe.createCompiler(parser);
+            compiler.start(writer);
+            parser.parse(`${rule},badfilter`);
+            if ( parser.isFilter() && parser.isNetworkFilter() ) {
+                compiler.compile(parser, writer);
+            }
+            compiler.finish(writer);
+            parser.finish();
+            const badBlock = writer.blocks.get('NETWORK_FILTERS:BAD');
+            if ( badBlock instanceof Array && badBlock.length !== 0 ) {
+                bad = badBlock.every(line => badLines.has(line));
+            }
+        }
+    } catch {
+        bad = false;
+    }
+    µb.ardiaGhDocBadfilterCache.set(rule, bad);
+    return bad;
+};
+
 µb.ardiaGhDocTest = function(url) {
     if ( µb.ardiaGhDoc === null ) { return ''; }
     if ( µb.availableFilterLists?.[ardiaGhDocListKey]?.off === true ) { return ''; }
@@ -903,7 +942,8 @@ const ardiaGhDocFeed = (h, c) => {
         ardiaGhDocFeed(h, rest.charCodeAt(j - 1));
         if ( j !== rest.length && ardiaGhDocIsSep(rest.charCodeAt(j)) === false ) { continue; }
         if ( µb.ardiaGhDocHas(h) ) {
-            return `||${matchedHost}${rest.slice(0, j)}^$document`;
+            const rule = `||${matchedHost}${rest.slice(0, j)}^$document`;
+            if ( µb.ardiaGhDocIsBadfiltered(rule) === false ) { return rule; }
         }
     }
     return '';
@@ -929,6 +969,7 @@ const ardiaGhDocFeed = (h, c) => {
 };
 
 µb.ardiaGhDocRestore = async function() {
+    µb.ardiaGhDocBadfilterCache.clear();
     if ( µb.availableFilterLists?.[ardiaGhDocListKey]?.off === true ) {
         µb.ardiaGhDoc = null;
         return;
@@ -940,7 +981,7 @@ const ardiaGhDocFeed = (h, c) => {
             cached.magic === ardiaGhDocMagic &&
             cached.table instanceof Uint32Array &&
             Number.isInteger(cached.count) &&
-            cached.count >= 0 &&
+            cached.count > 0 &&
             cached.count * 4 === cached.table.length
         ) {
             µb.ardiaGhDoc = { table: cached.table, count: cached.count };
@@ -951,6 +992,10 @@ const ardiaGhDocFeed = (h, c) => {
     µb.ardiaGhDocSyncCounts();
 };
 '''
+ghdoc_table = ghdoc_table.replace(
+    "const ardiaGhDocMagic = 'ghdoc1';",
+    "const ardiaGhDocMagic = 'ghdoc1-%s';" % (sys.argv[3] if len(sys.argv) > 3 else '0'),
+)
 patch("js/storage.js",
       "µb.compileFilters = function(rawText, details = {}) {\n",
       ghdoc_table.lstrip("\n") +
@@ -976,6 +1021,26 @@ patch("js/storage.js",
       "                entry.ardiaGhCountAdded = extraGh;\n"
       "            }\n"
       "        }\n")
+patch("js/messaging.js",
+      "    case 'reloadAllFilters':\n"
+      "        µb.loadFilterLists().then(( ) => { callback(); });\n"
+      "        return;\n",
+      "    case 'reloadAllFilters':\n"
+      "        µb.loadFilterLists().then(( ) => µb.ardiaGhDocRestore()).then(( ) => { callback(); });\n"
+      "        return;\n")
+patch("js/static-net-filtering.js",
+      "StaticNetFilteringEngine.prototype.reset = function() {\n"
+      "    this.processedFilterCount = 0;\n",
+      "StaticNetFilteringEngine.prototype.reset = function() {\n"
+      "    this.processedFilterCount = 0;\n"
+      "    this.ardiaBadFilterLines = new Set();\n")
+patch("js/static-net-filtering.js",
+      "StaticNetFilteringEngine.prototype.freeze = function() {\n"
+      "    const unserialize = CompiledListReader.unserialize;\n",
+      "StaticNetFilteringEngine.prototype.freeze = function() {\n"
+      "    if ( (this.ardiaBadFilterLines instanceof Set) === false ) { this.ardiaBadFilterLines = new Set(); }\n"
+      "    for ( const line of this.badFilters ) { this.ardiaBadFilterLines.add(line); }\n"
+      "    const unserialize = CompiledListReader.unserialize;\n")
 patch("js/messaging.js",
       "        netFilterCount: staticNetFilteringEngine.getFilterCount(),\n",
       "        netFilterCount: staticNetFilteringEngine.getFilterCount() + (\n"

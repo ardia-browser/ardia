@@ -6062,10 +6062,16 @@ class WindowsArchiveTest(unittest.TestCase):
     def test_windows_zstd_stages_in_workspace_with_long_window_and_clears_ready_on_retry(self):
         zstd_wrapper = (gpui.REPO / ".github/actions/rust-env/windows/zstd").read_text(encoding="utf-8")
         cache_sh = (gpui.REPO / ".github/actions/rust-env/windows-cache.sh").read_text(encoding="utf-8")
-        self.assertIn("zstd.exe --long=27 -q", zstd_wrapper)
+        save_wrapper = (gpui.REPO / ".github/actions/rust-cache-save/windows/zstd").read_text(encoding="utf-8")
+        self.assertIn("-T0 -dcq --long=27", zstd_wrapper)
+        self.assertIn("-T0 -dcqf --long=27", zstd_wrapper)
         self.assertIn('base="$GITHUB_WORKSPACE/.cargo-cache-restore"', zstd_wrapper)
         self.assertIn('rm -rf "$ready"', zstd_wrapper)
         self.assertIn(".cargo-cache-restore/ready", cache_sh)
+        self.assertIn("-T0 -1 --long=27", cache_sh)
+        self.assertNotIn("-T0 -3 --long=27", cache_sh)
+        self.assertIn("exec zstd.exe -T0 --fast=100", save_wrapper)
+        self.assertIn("exec zstd.exe -7 --long=27", save_wrapper)
         if not shutil.which("zstd") or not shutil.which("tar"):
             return
         with tempfile.TemporaryDirectory() as tmp:
@@ -6085,15 +6091,39 @@ class WindowsArchiveTest(unittest.TestCase):
             payload = root / "payload"
             (payload / "target").mkdir(parents=True)
             (payload / "target/marker.txt").write_text("ok")
-            outer = root / "outer"
-            (outer / "target").mkdir(parents=True)
+            outer_zst = root / "outer_zst"
+            (outer_zst / "target").mkdir(parents=True)
             subprocess.run(
-                f'"{tar_bin}" -cf - -C "{payload}" target | zstd --long=27 -q > "{outer}/target/cargo-cache.tar.zst"',
+                f'"{tar_bin}" -cf - -C "{payload}" target | zstd -T0 -1 --long=27 -q > "{outer_zst}/target/cargo-cache.tar.zst"',
                 shell=True, check=True,
             )
-            archive = root / "outer.tar.zst"
+            archive_zst = root / "outer-zst.tar.zst"
             subprocess.run(
-                f'"{tar_bin}" -cf - -C "{outer}" target/cargo-cache.tar.zst | zstd -q > "{archive}"',
+                f'"{tar_bin}" -cf - -C "{outer_zst}" target/cargo-cache.tar.zst | zstd -T0 --fast=100 -q > "{archive_zst}"',
+                shell=True, check=True,
+            )
+            outer_plain = root / "outer_plain"
+            (outer_plain / "target").mkdir(parents=True)
+            subprocess.run(
+                f'"{tar_bin}" -cf "{outer_plain}/target/cargo-cache.tar" -C "{payload}" target',
+                shell=True, check=True,
+            )
+            archive_plain = root / "outer-plain.tar.zst"
+            subprocess.run(
+                f'"{tar_bin}" -cf - -C "{outer_plain}" target/cargo-cache.tar | zstd -q > "{archive_plain}"',
+                shell=True, check=True,
+            )
+            archive_uncompressed = root / "outer-uncompressed.tar"
+            subprocess.run(
+                f'"{tar_bin}" -cf "{archive_uncompressed}" -C "{outer_plain}" target/cargo-cache.tar',
+                shell=True, check=True,
+            )
+            outer_corrupt = root / "outer_corrupt"
+            (outer_corrupt / "target").mkdir(parents=True)
+            (outer_corrupt / "target/cargo-cache.tar.zst").write_bytes(b"\x28\xb5\x2f\xfdcorrupt-payload")
+            archive_corrupt_inner = root / "outer-corrupt-inner.tar.zst"
+            subprocess.run(
+                f'"{tar_bin}" -cf - -C "{outer_corrupt}" target/cargo-cache.tar.zst | zstd -q > "{archive_corrupt_inner}"',
                 shell=True, check=True,
             )
             env = {
@@ -6106,14 +6136,168 @@ class WindowsArchiveTest(unittest.TestCase):
                 "ARDIA_PACKED_CACHE": "true",
             }
             script = str(gpui.REPO / ".github/actions/rust-env/windows/zstd")
-            for attempt in range(2):
-                with archive.open("rb") as stream:
-                    proc = subprocess.run(["bash", script, "-d"], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-                self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
-                if b"Streaming outer Cargo cache" in proc.stderr:
+            for label, archive in (("tar-zstd-v2", archive_zst), ("tar-v1", archive_plain)):
+                for attempt in range(2):
+                    with archive.open("rb") as stream:
+                        proc = subprocess.run(["bash", script, "-d"], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                    self.assertEqual(proc.returncode, 0, f"{label} attempt {attempt}: {proc.stderr.decode('utf-8', 'replace')}")
+                    self.assertIn(b"Streaming outer Cargo cache", proc.stderr, label)
                     ready = workspace / ".cargo-cache-restore/ready"
-                    self.assertTrue((ready / "target/marker.txt").is_file(), f"attempt {attempt}")
-                    self.assertEqual([p.name for p in ready.iterdir()], ["target"], f"attempt {attempt}")
+                    self.assertTrue((ready / "target/marker.txt").is_file(), f"{label} attempt {attempt}")
+                    self.assertEqual((ready / "target/marker.txt").read_text(), "ok", label)
+                    self.assertEqual([p.name for p in ready.iterdir()], ["target"], f"{label} attempt {attempt}")
+                    self.assertEqual([p.name for p in (workspace / ".cargo-cache-restore").iterdir()], ["ready"], label)
+            with archive_uncompressed.open("rb") as stream:
+                fallback_env = {**env, "ZSTD_BIN": ""}
+                proc = subprocess.run(["bash", script, "-d"], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=fallback_env)
+            self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+            self.assertIn(b"Streaming outer Cargo cache directly into", proc.stderr)
+            self.assertEqual((workspace / ".cargo-cache-restore/ready/target/marker.txt").read_text(), "ok")
+            with archive_corrupt_inner.open("rb") as stream:
+                bad = subprocess.run(["bash", script, "-d"], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual([p.name for p in (workspace / ".cargo-cache-restore").iterdir()], ["ready"])
+
+    def test_windows_cache_unpack_propagates_failing_native_tar_status_after_drain(self):
+        if not shutil.which("zstd") or not shutil.which("tar"):
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            workspace = root / "ws"
+            (workspace / "target").mkdir(parents=True)
+            sys32 = root / "System32"
+            sys32.mkdir()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            tar_bin = shutil.which("bsdtar") or shutil.which("tar")
+            (bin_dir / "zstd.exe").symlink_to(shutil.which("zstd"))
+            cygpath = bin_dir / "cygpath"
+            cygpath.write_text(f"#!/usr/bin/env bash\necho '{root}'\n")
+            cygpath.chmod(0o755)
+            failing_native_tar = sys32 / "tar.exe"
+            failing_native_tar.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [[ ${1:-} == --version ]]; then echo 'bsdtar'; exit 0; fi\n"
+                "exit 2\n"
+            )
+            failing_native_tar.chmod(0o755)
+            payload = root / "payload"
+            (payload / "target").mkdir(parents=True)
+            (payload / "target/marker.txt").write_text("fallback-ok")
+            archive = workspace / "target/cargo-cache.tar.zst"
+            subprocess.run(
+                f'"{tar_bin}" -cf - -C "{payload}" target | zstd -T0 -1 --long=27 -q > "{archive}"',
+                shell=True, check=True,
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GITHUB_WORKSPACE": str(workspace),
+                "RUNNER_TEMP": str(root / "temp"),
+                "SYSTEMROOT": str(root),
+                "CACHE_PATHS": "target\n",
+            }
+            cache_sh = str(gpui.REPO / ".github/actions/rust-env/windows-cache.sh")
+            proc = subprocess.run(["bash", cache_sh, "unpack"], cwd=workspace, capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue((workspace / "target/marker.txt").is_file())
+            self.assertEqual((workspace / "target/marker.txt").read_text(), "fallback-ok")
+            self.assertFalse(archive.exists())
+            outer_zst = root / "outer.tar.zst"
+            outer_stage = root / "outer_stage"
+            (outer_stage / "target").mkdir(parents=True)
+            subprocess.run(
+                f'"{tar_bin}" -cf - -C "{payload}" target | zstd -T0 -1 --long=27 -q > "{outer_stage}/target/cargo-cache.tar.zst"',
+                shell=True, check=True,
+            )
+            subprocess.run(
+                f'"{tar_bin}" -cf - -C "{outer_stage}" target/cargo-cache.tar.zst | zstd -T0 --fast=100 -q > "{outer_zst}"',
+                shell=True, check=True,
+            )
+            zstd_script = str(gpui.REPO / ".github/actions/rust-env/windows/zstd")
+            restore_env = {**env, "ARDIA_WINDOWS_CACHE_RESTORE": "true", "ARDIA_PACKED_CACHE": "true"}
+            with outer_zst.open("rb") as stream:
+                restore = subprocess.run(["bash", zstd_script, "-d"], stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=restore_env)
+            self.assertNotEqual(restore.returncode, 0)
+            self.assertFalse((workspace / ".cargo-cache-restore/ready").exists())
+            cache_text = (gpui.REPO / ".github/actions/rust-env/windows-cache.sh").read_text(encoding="utf-8")
+            self.assertIn("/E /IS /IT /MT:8", cache_text)
+            fail_zstd = bin_dir / "fail-zstd"
+            fail_zstd.write_text("#!/usr/bin/env bash\nexit 3\n")
+            fail_zstd.chmod(0o755)
+            pack_env = {**env, "ZSTD_BIN": str(fail_zstd), "WINDOWS_CACHE_ZSTD": "true"}
+            failed_pack = subprocess.run(["bash", cache_sh, "pack"], cwd=workspace, capture_output=True, text=True, env=pack_env)
+            self.assertNotEqual(failed_pack.returncode, 0)
+            self.assertEqual((workspace / "target/marker.txt").read_text(), "fallback-ok")
+            self.assertEqual(list(workspace.glob(".cargo-cache-pack.*")), [])
+
+    def test_windows_cache_same_drive_relative_paths_use_mv_and_cross_drive_uses_robocopy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            workspace = root / "ws"
+            workspace.mkdir()
+            home = root / "home"
+            home.mkdir()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            robocopy_log = root / "robocopy.log"
+            cygpath = bin_dir / "cygpath"
+            cygpath.write_text(
+                "#!/usr/bin/env bash\n"
+                "mode=$1\n"
+                "path=$2\n"
+                f"if [[ $mode == -u ]]; then echo '{root}'; exit 0; fi\n"
+                "if [[ $mode == -w ]]; then echo \"$path\"; exit 0; fi\n"
+                "if [[ $mode == -aw ]]; then\n"
+                f"  if [[ $path == '{home}'* ]]; then\n"
+                f"    rel=${{path#'{home}'}}\n"
+                "    printf 'C:%s\\n' \"$(printf '%s' \"$rel\" | tr '/' '\\\\')\"\n"
+                "  elif [[ $path == /* ]]; then\n"
+                "    printf 'D:%s\\n' \"$(printf '%s' \"$path\" | tr '/' '\\\\')\"\n"
+                "  else\n"
+                "    printf 'd:\\\\ws\\\\%s\\n' \"$(printf '%s' \"$path\" | tr '/' '\\\\')\"\n"
+                "  fi\n"
+                "  exit 0\n"
+                "fi\n"
+                "echo \"$path\"\n"
+            )
+            cygpath.chmod(0o755)
+            robocopy = bin_dir / "robocopy.exe"
+            robocopy.write_text(
+                "#!/usr/bin/env bash\n"
+                f"printf '%s\\n' \"$*\" >> '{robocopy_log}'\n"
+                "exit 1\n"
+            )
+            robocopy.chmod(0o755)
+            ready = workspace / ".cargo-cache-restore/ready"
+            (ready / "target").mkdir(parents=True)
+            (ready / "target/marker.txt").write_text("same-drive")
+            (ready / ".cargo/registry/index").mkdir(parents=True)
+            (ready / ".cargo/registry/index/entry").write_text("cross-drive")
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GITHUB_WORKSPACE": str(workspace),
+                "RUNNER_TEMP": str(root / "temp"),
+                "SYSTEMROOT": str(root),
+                "HOME": str(home),
+                "CACHE_PATHS": "target\n",
+            }
+            cache_sh = str(gpui.REPO / ".github/actions/rust-env/windows-cache.sh")
+            proc = subprocess.run(["bash", cache_sh, "unpack"], cwd=workspace, capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual((workspace / "target/marker.txt").read_text(), "same-drive")
+            self.assertFalse(robocopy_log.exists())
+            (ready / ".cargo/registry/index").mkdir(parents=True, exist_ok=True)
+            (ready / ".cargo/registry/index/entry").write_text("cross-drive")
+            cross_env = {**env, "CACHE_PATHS": "~/.cargo/registry/index\n"}
+            proc_cross = subprocess.run(["bash", cache_sh, "unpack"], cwd=workspace, capture_output=True, text=True, env=cross_env)
+            self.assertEqual(proc_cross.returncode, 0, proc_cross.stderr)
+            self.assertTrue(robocopy_log.is_file())
+            logged = robocopy_log.read_text()
+            self.assertIn("/E /IS /IT /MT:8", logged)
+            self.assertIn("d:\\ws\\", logged)
+            self.assertIn("C:\\.cargo\\registry\\index", logged)
 
     def test_sticky_retention_covers_host_cross_and_verifier_targets_without_following_links(self):
         protected = self.put("cargo/registry/keep")

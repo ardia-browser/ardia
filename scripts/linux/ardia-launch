@@ -323,10 +323,49 @@ if [[ -f "$here/libardia_app.so" ]]; then
   fi
   [[ "$platform_chosen" == wayland && -f "$here/libwayland-client.so.0" ]] && set -- --ardia-shared-wayland-display "$@"
 fi
+
+appimage_mount_in_use() {
+  [[ -n "$(find /proc -mindepth 2 -maxdepth 2 -name exe -lname "$here/*" -print -quit 2>/dev/null)" ]]
+}
+
+close_inherited_descriptors() {
+  local path descriptor
+  for path in "/proc/$BASHPID/fd/"*; do
+    descriptor=${path##*/}
+    ((descriptor > 2)) && exec {descriptor}>&-
+  done
+}
+
+wake_appimage_runtime_until_unmounted() {
+  local deadline=$((SECONDS + 5))
+  while ((SECONDS < deadline)) && [[ -d "$here" ]]; do
+    [[ -e "$here/uncached-$RANDOM" ]]
+    sleep 0.1
+  done
+}
+
+keep_appimage_mounted_until_done() {
+  trap '' HUP INT QUIT
+  read -r
+  local deadline=$((SECONDS + 60))
+  while ((SECONDS < deadline)) && appimage_mount_in_use; do sleep 0.1; done
+  close_inherited_descriptors
+  wake_appimage_runtime_until_unmounted
+}
+
+run_browser() {
+  if [[ -n "${APPDIR:-}" ]]; then
+    local open_while_browser_runs
+    exec {open_while_browser_runs}> >(keep_appimage_mounted_until_done <&0 >/dev/null 2>&1 &)
+    wait $!
+  fi
+  exec "$@"
+}
+
 for argument in "$@"; do
   [[ "$argument" == -- ]] && break
   if [[ "$argument" == --no-sandbox ]]; then
-    exec "$browser" "--ardia-sandbox-decision=Ardia was started with --no-sandbox" "$@"
+    run_browser "$browser" "--ardia-sandbox-decision=Ardia was started with --no-sandbox" "$@"
   fi
 done
 
@@ -336,7 +375,7 @@ if [[ -f /.flatpak-info && "${FLATPAK_ID:-}" == dev.ardia.Ardia ]]; then
 fi
 
 if userns_ready || setuid_ready; then
-  exec "$browser" "$@"
+  run_browser "$browser" "$@"
 fi
 
 installer=$(readlink -f -- "$here/../../install.sh" 2>/dev/null || true)

@@ -810,6 +810,12 @@ python3 scripts/linux/package.py \
   Command Line plugin's copy at `${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui/ProgramsV3/cli/current/bin/ardia`. Where this
   launcher is the system `ardia`, Ardia links `~/.local/bin/ardia` to the same launcher (`spec/cli.md`), so both
   PATH orders reach the launcher and the browser still opens bare, for URLs, files, `--incognito` and `--new-window`.
+  In an AppImage the launcher leaves a detached watcher behind before it becomes the browser (`ardia`). The watcher
+  inherits the runtime's keepalive pipe, blocks on a second pipe that only the browser holds open, and once the browser
+  is gone waits up to 60 s for every process started from the image to exit. So the image stays mounted for the
+  crashpad handlers that outlive the browser; without it they died with SIGBUS on their next page-in (#4893).
+  Last, it closes its descriptors and looks up missing names in the mount until it's gone: the runtime can miss its own
+  stop signal while it waits for a request, and would otherwise stay mounted.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/ardia` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.

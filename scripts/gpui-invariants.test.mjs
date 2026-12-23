@@ -1253,6 +1253,15 @@ function rawSettingsMenu(path, text) {
   return /\.\s*show_menu\s*\(/.test(code);
 }
 
+test("a menu at the pointer belongs to the window it opened from, so it shows over an app in full screen", () => {
+  const popup = functionBody(production(read(`${app}/native_ui/macos.rs`)), "popup");
+  const atMouse = functionBody(production(read("third_party/gpui/gpui_macos/src/fast/menu.rs")), "present_popup_at_mouse");
+  assert.match(popup, /gpui_macos::present_popup_at_mouse\(&menu\)/);
+  assert.doesNotMatch(popup, /popUpMenuPositioningItem/);
+  assert.match(atMouse, /keyWindow\(\)[^]*?isOnActiveSpace\(\)[^]*?contentView\(\)/);
+  assert.match(atMouse, /convertPointFromScreen\(mouse\)[^]*?popUpMenuPositioningItem_atLocation_inView\(None, point, Some\(&view\)\)/);
+});
+
 test("Settings and theme editors route native menus through the fitted fallback", () => {
   const editors = ["theme_editor", "ntp/personalize", "onboarding/mod"].map((name) => `${ui}/${name}.rs`);
   const paths = [...rust(`${ui}/settings`), ...rust(`${ui}/theme_editor`), ...editors];

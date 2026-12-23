@@ -457,10 +457,10 @@ pub fn password_manager_apps_note(
             "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their desktop apps."
         }
         Platform::Mac if in_applications => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, add Ardia once: in the 1Password app, open Settings › Browser › Add Browser and choose Ardia."
+            "1Password, Bitwarden, KeePassXC, Proton Pass and Strongbox extensions connect to their Mac apps. For 1Password, add Ardia once: in the 1Password app, open Settings › Browser › Add Browser and choose Ardia."
         }
         Platform::Mac => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, move Ardia to your Applications folder and reopen it (1Password only connects to browsers there), then in the 1Password app open Settings › Browser › Add Browser and choose it."
+            "1Password, Bitwarden, KeePassXC, Proton Pass and Strongbox extensions connect to their Mac apps. For 1Password, move Ardia to your Applications folder and reopen it (1Password only connects to browsers there), then in the 1Password app open Settings › Browser › Add Browser and choose it."
         }
     }
 }

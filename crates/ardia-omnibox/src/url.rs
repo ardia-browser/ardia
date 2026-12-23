@@ -1,6 +1,9 @@
 mod app_route;
+mod authority;
 
 pub use app_route::{AppRoute, app_url_route};
+pub(crate) use authority::{split_authority, web_origin};
+use authority::{split_authority_of, without_dropped_whitespace};
 
 use crate::go_link::is_go_link;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -177,17 +180,6 @@ fn starts_with_ci(text: &str, prefix: &str) -> bool {
 
 pub(crate) fn web_tail(url: &str) -> Option<&str> {
     strip_prefix_ci(url, "https://").or_else(|| strip_prefix_ci(url, "http://"))
-}
-
-pub(crate) fn split_authority(rest: &str) -> (&str, &str) {
-    rest.find(['/', '?', '#'])
-        .and_then(|at| rest.split_at_checked(at))
-        .unwrap_or((rest, ""))
-}
-
-pub(crate) fn web_origin(url: &str) -> Option<(&str, &str)> {
-    let (_, tail) = split_authority(web_tail(url)?);
-    url.split_at_checked(url.len() - tail.len())
 }
 
 pub fn scheme_of(input: &str) -> Option<&str> {
@@ -684,17 +676,17 @@ pub fn app_url_origin(url: &str) -> Option<String> {
 }
 
 pub fn host_of(url: &str) -> String {
-    let Some(scheme) = scheme_of(url.trim()) else {
+    let url = without_dropped_whitespace(url.trim());
+    let Some(scheme) = scheme_of(&url) else {
         return String::new();
     };
     let Some(rest) = url
-        .trim()
         .strip_prefix(scheme)
         .and_then(|rest| rest.strip_prefix("://"))
     else {
         return String::new();
     };
-    let (authority, _) = split_authority(rest);
+    let (authority, _) = split_authority_of(scheme, rest);
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -725,18 +717,18 @@ pub fn url_for_display(url: &str) -> String {
     if let Some(app) = app_url_for_display(url) {
         return app;
     }
+    let url = &*without_dropped_whitespace(url);
     let rest = scheme_of(url)
-        .and_then(|scheme| url.strip_prefix(scheme))
-        .and_then(|tail| tail.strip_prefix("://"))
-        .map_or(url, |after| {
-            let (authority, _) = split_authority(after);
+        .and_then(|scheme| Some((scheme, url.strip_prefix(scheme)?.strip_prefix("://")?)))
+        .map_or(url, |(scheme, after)| {
+            let (authority, _) = split_authority_of(scheme, after);
             authority
                 .rfind('@')
                 .and_then(|at| after.get(at + 1..))
                 .unwrap_or(after)
         });
     let (host, tail) = rest
-        .find(['/', '?', '#', ':'])
+        .find(['/', '\\', '?', '#', ':'])
         .and_then(|at| rest.split_at_checked(at))
         .unwrap_or((rest, ""));
     let shown = format!("{}{tail}", display_host(host));

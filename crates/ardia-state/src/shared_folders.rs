@@ -2349,6 +2349,27 @@ mod tests {
     }
 
     #[test]
+    fn a_link_with_a_backslash_names_its_real_site_and_keeps_its_file() {
+        let url = r"https://evil.example\@github.com/login";
+        assert!(is_shareable_url(url));
+        let remote = RemoteLevel {
+            entries: vec![link("Login.webloc", url, Some("idl"))],
+            manifest: None,
+            manifest_pending: false,
+        };
+        let merged = merge_folder(&[], &[], &remote);
+        let [TargetEntry::Link(arrived)] = merged.level.entries.as_slice() else {
+            panic!("{:?}", merged.level.entries);
+        };
+        assert_eq!(arrived.url, url);
+        assert_eq!(ardia_omnibox::url::host_of(&arrived.url), "evil.example");
+        let planned = plan_files(&merged.level, &[], 1);
+        assert!(!planned.ops.iter().any(|op| {
+            matches!(op, FolderOp::Write { path, .. } | FolderOp::Delete { path, .. } if path != MANIFEST)
+        }));
+    }
+
+    #[test]
     fn deletions_and_renames_follow_the_three_way_rule() {
         let base = vec![
             BaseEntry::Link {

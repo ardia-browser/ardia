@@ -274,7 +274,7 @@ impl Candidate {
         let title_lower = clip(title, MAX_INDEXED_TITLE).to_lowercase();
         let host_lower = shown
             .lower
-            .split(['/', '?', '#'])
+            .split(['/', '\\', '?', '#'])
             .next()
             .unwrap_or("")
             .to_owned();
@@ -528,7 +528,7 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
     let host = c
         .shown
         .display
-        .split(['/', '?', '#'])
+        .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or("")
         .to_owned();
@@ -568,7 +568,8 @@ fn typed_end(text: &str, q: &str) -> Option<usize> {
 }
 
 fn address_break(text: &str) -> Option<usize> {
-    text.bytes().position(|b| matches!(b, b'/' | b'?' | b'#'))
+    text.bytes()
+        .position(|b| matches!(b, b'/' | b'\\' | b'?' | b'#'))
 }
 
 fn path_start(display: &str) -> Option<usize> {

@@ -37,7 +37,7 @@ fn kept_aside_bytes(storage_root: &Path) -> u64 {
         .map(|entry| entry.path());
     std::iter::once(storage_root.to_path_buf())
         .chain(profiles)
-        .flat_map(|scope| state_files::kept_aside(&scope.join(STORAGE_FILE)))
+        .flat_map(|scope| state_files::kept_aside(&scope.join(STORAGE_FILE)).unwrap_or_default())
         .filter_map(|copy| std::fs::symlink_metadata(copy).ok())
         .filter(|meta| meta.file_type().is_file())
         .map(|meta| meta.len())

@@ -778,6 +778,7 @@ mod tests {
 
     fn copies(dir: &Path) -> Vec<Vec<u8>> {
         state_files::kept_aside(&dir.join(STORAGE_FILE))
+            .unwrap()
             .iter()
             .map(|copy| std::fs::read(copy).unwrap())
             .collect()

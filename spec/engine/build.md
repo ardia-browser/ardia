@@ -322,6 +322,11 @@ for unused hover cards. It enables `DeferSpellcheckInitialization` to start the 
 and `OnlyUseWindowResizeHelperOnResize` to keep the full pre-commit wait limited to live resize.
 Explicit feature switches take precedence.
 
+Every desktop launch parses passkey CBOR and chunked HTTP replies with Chromium's Rust code (`UseRustCborParser`,
+`UseRustCborWriter`, `HttpChunkedDecoderInRust`), which Chromium 159 compiles in but leaves off. The Rust image
+decoders (`RustyJpegFeature`, `RustyIcoFeature`) stay off on purpose: in 159 they draw truncated JPEGs differently and
+report the wrong size for a multi-size icon that loads slowly.
+
 `LazyKeyedServiceInstantiation` defers services such as autofill until first use. The default and a bare enable
 keep all three extension parameters off so extension services still start with the profile. An explicit disable,
 field trial or parameter list takes precedence.

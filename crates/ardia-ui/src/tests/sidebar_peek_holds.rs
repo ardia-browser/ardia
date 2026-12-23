@@ -446,7 +446,6 @@ fn an_outside_press_uncovers_the_first_bookmark_after_a_profile_switch(cx: &mut 
 #[gpui::test]
 fn dismissing_an_empty_peek_preserves_hover_and_the_next_empty_window(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let sharing = sharing_on("empty-peek-press-page");
     let browser = empty_window_holding_its_peek(cx);
     let at = page_background(&browser, cx);
     let inside = browser.drawn(cx, "peek-sidebar").center();
@@ -461,10 +460,6 @@ fn dismissing_an_empty_peek_preserves_hover_and_the_next_empty_window(cx: &mut T
     browser.click_at(cx, at);
     settles(&browser, cx);
     assert!(!peeking(&browser));
-    assert_eq!(
-        sharing.take_one("sidebar_empty_window_peek_press_closes"),
-        1
-    );
     peek_then_leave(&browser, cx, |_, _| {});
     assert!(!peeking(&browser));
     let page = browser.new_tab(cx, "https://example.com/");
@@ -500,7 +495,6 @@ fn clicking_just_outside_either_sidebar_closes_it_without_another_move(cx: &mut 
 #[gpui::test]
 fn pressing_the_sidebar_or_its_resize_edge_keeps_the_empty_peek(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let sharing = sharing_on("empty-peek-press-sidebar");
     let browser = empty_window_holding_its_peek(cx);
     let panel = browser.drawn(cx, "peek-sidebar");
     let handle = browser.drawn(cx, "sidebar-resize");
@@ -513,10 +507,6 @@ fn pressing_the_sidebar_or_its_resize_edge_keeps_the_empty_peek(cx: &mut TestApp
         assert!(peeking(&browser));
         assert!(browser.view(cx, |view| view.sidebar_edge.empty.shown));
     }
-    assert_eq!(
-        sharing.take_one("sidebar_empty_window_peek_press_closes"),
-        0
-    );
 }
 
 #[gpui::test]

@@ -224,7 +224,6 @@ impl BrowserWindowView {
         self.ui.peek_hover = false;
         self.ui.url_hover = false;
         self.ui.url_buttons_hover = false;
-        ardia_telemetry::counts::count("sidebar_empty_window_peek_press_closes");
         self.update_peek(window, cx);
     }
 

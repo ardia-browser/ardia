@@ -129,6 +129,15 @@ fn renamed_tab(state: &BrowserState, s: &Suggestion) -> Option<String> {
     (!name.trim().is_empty()).then(|| clip_row_text(name))
 }
 
+fn full_address(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    format!("{scheme}://{host}{tail}")
+}
+
 pub fn row_texts(state: &BrowserState, items: &[Suggestion]) -> Vec<(String, Option<String>)> {
     let labels: Vec<_> = items
         .iter()
@@ -148,11 +157,19 @@ pub fn row_texts(state: &BrowserState, items: &[Suggestion]) -> Vec<(String, Opt
             let Some(url) = page_url(s).filter(|_| switches_tab(s)) else {
                 return (title.clone(), accessory.clone());
             };
-            let twin = items.iter().zip(&labels).any(|(other, (named, _))| {
-                named == title && page_url(other).is_some_and(|other| other != url)
-            });
-            let address = clip_row_text(&display_url(&url));
-            if !twin || address == *title {
+            let twins: Vec<_> = items
+                .iter()
+                .zip(&labels)
+                .filter(|(_, (named, _))| named == title)
+                .filter_map(|(other, _)| page_url(other).filter(|other| *other != url))
+                .collect();
+            let short = display_url(&url);
+            let address = if twins.iter().any(|twin| display_url(twin) == short) {
+                clip_row_text(&full_address(&url))
+            } else {
+                clip_row_text(&short)
+            };
+            if twins.is_empty() || address == *title {
                 return (title.clone(), None);
             }
             if *title == display_host(&host_of(&url)) {
@@ -450,7 +467,7 @@ mod tests {
     fn open_tabs_that_would_read_the_same_show_what_tells_them_apart() {
         type Tabs = &'static [(&'static str, &'static str)];
         type Shown = &'static [(&'static str, Option<&'static str>)];
-        let rows: [(Tabs, Shown); 4] = [
+        let rows: [(Tabs, Shown); 7] = [
             (
                 &[
                     ("127.0.0.1:8898/4.html", "http://127.0.0.1:8898/4.html"),
@@ -483,6 +500,40 @@ mod tests {
                     ("Inbox", "https://a.example"),
                 ],
                 &[("Inbox", None), ("Inbox", None)],
+            ),
+            (
+                &[
+                    ("http://example.com/", "http://example.com/"),
+                    ("https://example.com/", "https://example.com/"),
+                    ("https://www.example.com/", "https://me:pw@www.example.com/"),
+                ],
+                &[
+                    ("http://example.com/", None),
+                    ("https://example.com/", None),
+                    ("https://www.example.com/", None),
+                ],
+            ),
+            (
+                &[
+                    ("https://example.com/docs", "https://example.com/docs"),
+                    ("https://example.com/docs/", "https://example.com/docs/"),
+                ],
+                &[
+                    ("https://example.com/docs", None),
+                    ("https://example.com/docs/", None),
+                ],
+            ),
+            (
+                &[
+                    ("Docs", "https://example.com/docs"),
+                    ("Docs", "https://example.com/docs/"),
+                    ("Docs", "https://example.com/more"),
+                ],
+                &[
+                    ("Docs", Some("https://example.com/docs")),
+                    ("Docs", Some("https://example.com/docs/")),
+                    ("Docs", Some("example.com/more")),
+                ],
             ),
         ];
         for (tabs, shown) in rows {

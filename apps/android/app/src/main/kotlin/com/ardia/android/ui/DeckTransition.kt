@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -40,6 +41,8 @@ import com.ardia.design.Corners
 import com.ardia.mobile.Tab
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+internal val TabPictureScale: ContentScale = ContentScale.FillWidth
 
 data class DeckRect(
     val left: Float,
@@ -67,6 +70,16 @@ data class DeckTransitionPose(
     fun cornerDp(progress: Float): Float {
         val t = if (progress.isFinite()) progress else 0f
         return max(pageCornerDp + (cardCornerDp - pageCornerDp) * t, 0f)
+    }
+
+    fun barMorph(progress: Float): Float {
+        val t = progress.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    fun barAlpha(progress: Float): Float {
+        val t = ((progress - 0.42f) / 0.52f).coerceIn(0f, 1f)
+        return barMorph(t)
     }
 
     fun chromeAlpha(progress: Float): Float =
@@ -273,13 +286,13 @@ fun DeckFlyingCard(
             if (statusHeightPx > 0.5f) {
                 Box(Modifier.fillMaxWidth().height(statusHeightDp).background(tone ?: scheme.surface))
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                 val shown = picture
                 if (shown != null) {
                     Image(
                         bitmap = shown,
                         contentDescription = null,
-                        contentScale = ContentScale.Crop,
+                        contentScale = TabPictureScale,
                         alignment = Alignment.TopCenter,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -297,10 +310,13 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val page by browser.shownPage.collectAsState()
     val matchingPage = page?.takeIf { it.id == tab.id }
     val state = matchingPage?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
+    val allGroups by browser.store.groups.collectAsState()
     val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }
+    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.count { id -> line.any { it.id == id } } ?: line.size, activeGroup?.name)
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
         PageBar(
+            sharedBackground = true,
             model = model,
             recentTabs = emptyList(),
             onTabs = browser::showDeck,

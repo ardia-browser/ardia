@@ -13,6 +13,14 @@ nonisolated public enum DeckCopy {
 
   public static func movedToSpace(_ name: String) -> String { "Moved to \(name)" }
 
+  public static func tabCount(_ count: Int) -> String {
+    switch count {
+    case 0: tabs
+    case 1: "1 Tab"
+    default: "\(count) Tabs"
+    }
+  }
+
   public static func noResultsMessage(_ query: String) -> String {
     "Check the spelling or try a new search for “\(query)”."
   }

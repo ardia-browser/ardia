@@ -4,10 +4,14 @@ import CoreGraphics
 nonisolated public struct DeckPageKey: Hashable, Sendable {
   public let side: DeckSide
   public let spaceID: String?
+  public let showingGroups: Bool
+  public let groupID: String?
 
-  public init(side: DeckSide, spaceID: String?) {
+  public init(side: DeckSide, spaceID: String?, showingGroups: Bool = false, groupID: String? = nil) {
     self.side = side
     self.spaceID = side.isIncognito ? nil : spaceID
+    self.showingGroups = side.isIncognito ? false : showingGroups
+    self.groupID = side.isIncognito ? nil : groupID
   }
 }
 

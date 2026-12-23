@@ -36,6 +36,7 @@ struct PageBar: View {
   let presentation: BarPresentation
   let pillShift: CGFloat
   let tabCount: Int
+  var tabGroupName: String? = nil
   let recentTabs: [RecentTab]
   let tint: RGBA?
   let lineColor: RGB
@@ -101,8 +102,8 @@ struct PageBar: View {
       navButton
         .frame(width: nav.width, height: nav.height, alignment: geometry.strip == nil ? .center : .bottom)
         .overlay(alignment: geometry.strip == nil ? .leading : .bottom) {
-          PullGhost(fold: fold) { bar in
-            PullLeadingGhost(spaces: bar.spaces, incognito: incognito)
+          PullGhost(fold: fold) { _ in
+            PullLeadingGhost()
               .frame(width: geometry.control, height: geometry.control)
               .offset(y: geometry.pullGhostDrop)
           }
@@ -129,8 +130,10 @@ struct PageBar: View {
   }
 
   private var tabsButton: some View {
-    Button(action: actions.openDeck) {
-      TabCountGlyph(count: tabCount)
+    let isGroup = tabGroupName != nil
+    let label = tabGroupName.map { String(localized: "Tab Group, \($0)") } ?? String(localized: "Tabs")
+    return Button(action: actions.openDeck) {
+      TabCountGlyph(count: tabCount, isGroup: isGroup)
         .foregroundStyle(.primary)
         .frame(width: geometry.control, height: geometry.control)
         .contentShape(.rect)
@@ -140,9 +143,9 @@ struct PageBar: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .roundMenuPreview()
     .contextMenu { tabsMenu }
-    .accessibilityLabel(String(localized: "Tabs"))
+    .accessibilityLabel(label)
     .accessibilityShowsLargeContentViewer {
-      Label(String(localized: "Tabs"), systemImage: "square.on.square")
+      Label(label, systemImage: isGroup ? "rectangle.stack" : "square.on.square")
     }
     .accessibilityValue(tabCount == 1 ? String(localized: "1 tab") : String(localized: "\(tabCount) tabs"))
     .accessibilityHint(String(localized: "Touch and hold for tab options."))
@@ -397,15 +400,8 @@ private struct PullGhost<Ghost: View>: View {
 }
 
 private struct PullLeadingGhost: View {
-  let spaces: Bool
-  var incognito = false
-
   var body: some View {
-    if spaces {
-      Image(systemName: "laptopcomputer").font(.system(size: BarGlyph.deckGhost, weight: .medium))
-    } else {
-      IncognitoEyes(isOpen: !incognito, size: 20)
-    }
+    Image(systemName: "magnifyingglass").font(.system(size: BarGlyph.deckGhost, weight: .medium))
   }
 }
 
@@ -417,7 +413,7 @@ struct DeckRaisedStandIn: View {
 
   var body: some View {
     if let frame = geometry.deckRaisedButton, let bar = deckTransition?.bar, bar.handed {
-      PullLeadingGhost(spaces: bar.spaces, incognito: incognito)
+      PullLeadingGhost()
         .fontWeight(.medium)
         .foregroundStyle(.primary)
         .frame(width: frame.width, height: frame.height)
@@ -432,16 +428,19 @@ struct DeckRaisedStandIn: View {
 
 private struct PullSearchGhost: View {
   var body: some View {
-    HStack(spacing: Spacing.tight) {
-      Image(systemName: "magnifyingglass")
-        .font(.system(size: BarGlyph.deckSearch, weight: .medium))
-        .foregroundStyle(.primary)
-      Text(String(localized: "Search Tabs"))
-        .font(.callout)
-        .foregroundStyle(Color(uiColor: .placeholderText))
+    HStack(spacing: Spacing.medium) {
+      Image(systemName: "eyes")
+        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
+        .foregroundStyle(SemanticColor.supporting.scheme.style)
+      Image(systemName: "square.on.square")
+        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
+        .foregroundStyle(SemanticColor.text.scheme.style)
+      Image(systemName: "rectangle.stack")
+        .font(.system(size: BarGlyph.deckGhost, weight: .medium))
+        .foregroundStyle(SemanticColor.supporting.scheme.style)
     }
     .padding(.horizontal, Spacing.page)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: .center)
   }
 }
 
@@ -457,7 +456,6 @@ private enum BarGlyph {
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
   static let deckGhost: CGFloat = 18
-  static let deckSearch: CGFloat = 14
 }
 
 private struct MorphID: ViewModifier {

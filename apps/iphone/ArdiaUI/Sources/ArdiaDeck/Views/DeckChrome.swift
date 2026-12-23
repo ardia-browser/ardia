@@ -6,7 +6,7 @@ import SwiftUI
 struct DeckChrome: View {
   let deck: DeckModel
   let geometry: DeckGeometry
-  let onIncognito: () -> Void
+  let onSelectSegment: (DeckSegment) -> Void
   let onNewTab: (Bool) -> Void
   var headerOpacity: CGFloat = 1
   var barOpacity: CGFloat = 1
@@ -21,7 +21,7 @@ struct DeckChrome: View {
     let strip = keyboard > 0 ? nil : geometry.strip
     let sides = strip?.sides(edge: geometry.insets.edge) ?? EdgeInsets(top: 0, leading: side, bottom: 0, trailing: side)
     VStack(spacing: 0) {
-      DeckHeaderRow(deck: deck, onIncognito: onIncognito)
+      DeckHeaderRow(deck: deck)
         .frame(height: HitTarget.minimum)
         .padding(.top, geometry.safeTop + 26 - HitTarget.minimum / 2)
         .opacity(headerOpacity)
@@ -35,7 +35,7 @@ struct DeckChrome: View {
           .offset(y: strip?.raise ?? 0)
           .padding(sides)
       }
-      DeckBottomBar(deck: deck, gap: geometry.insets.gap, strip: strip, raisedHandedOff: strip != nil && raisedHandedOff, onIncognito: onIncognito, onNewTab: onNewTab)
+      DeckBottomBar(deck: deck, gap: geometry.insets.gap, strip: strip, raisedHandedOff: strip != nil && raisedHandedOff, onSelectSegment: onSelectSegment, onNewTab: onNewTab)
         .opacity(barOpacity)
         .padding(.bottom, keyboard > 0 ? keyboard + geometry.insets.gap : geometry.insets.bottom)
         .padding(sides)

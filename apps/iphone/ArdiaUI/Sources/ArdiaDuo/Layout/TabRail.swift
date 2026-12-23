@@ -4,10 +4,9 @@ import SwiftUI
 
 nonisolated public enum TabRail {
   public static let minimumStrip: CGFloat = 60
-  public static let statusClearance: CGFloat = 108
   public static let item: CGFloat = 44
   public static let pitch: CGFloat = 52
-  public static let bottomGap: CGFloat = 12
+  public static let edgeGap: CGFloat = 12
   public static let glyph: CGFloat = 22
 
   public static func frame(space: ScreenSpace, layout: ScreenLayout) -> CGRect? {
@@ -17,8 +16,10 @@ nonisolated public enum TabRail {
     let strip = max(insets.leading, insets.trailing)
     guard strip >= minimumStrip else { return nil }
     let x = insets.trailing >= insets.leading ? screen.width - strip : 0
-    let top = insets.top + statusClearance
-    let bottom = screen.height - bottomGap
+    let column = CGRect(x: x, y: 0, width: strip, height: screen.height)
+    let statusBottom = space.occlusions.filter(column.intersects).map(\.maxY).max() ?? 0
+    let top = max(statusBottom, insets.top + edgeGap)
+    let bottom = screen.height - edgeGap
     guard bottom - top >= item * 2 else { return nil }
     return CGRect(x: x, y: top, width: strip, height: bottom - top)
   }

@@ -1473,7 +1473,10 @@ fn sample_minified(tile_position: vec2<f32>, footprint: vec4<f32>) -> vec4<f32> 
             total += vec4<f32>(texel.rgb * texel.a, texel.a);
         }
     }
-    return vec4<f32>(total.rgb / max(total.a, 0.00001), total.a / (taps.x * taps.y));
+    if (total.a == 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(total.rgb / total.a, total.a / (taps.x * taps.y));
 }
 
 @vertex

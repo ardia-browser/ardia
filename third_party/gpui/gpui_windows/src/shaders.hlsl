@@ -1385,7 +1385,10 @@ float4 sample_minified(float2 tile_position, float4 footprint) {
             total += float4(tap.rgb * tap.a, tap.a);
         }
     }
-    return float4(total.rgb / max(total.a, 0.00001), total.a / (taps.x * taps.y));
+    if (total.a == 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    return float4(total.rgb / total.a, total.a / (taps.x * taps.y));
 }
 
 PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {

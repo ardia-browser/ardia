@@ -1,11 +1,21 @@
 package com.ardia.android.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -13,16 +23,21 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -35,16 +50,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -53,14 +74,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -71,13 +97,23 @@ import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.LocalReduceMotion
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
 fun tabCountLabel(count: Int): String = if (count > 99) "99+" else count.toString()
+
+fun deckTabCountLabel(count: Int): String = when (count) {
+    0 -> "Tabs"
+    1 -> "1 Tab"
+    else -> "$count Tabs"
+}
+
+enum class DeckSegment { Incognito, Normal, Groups }
 
 @Composable
 fun BoxScope.BarPlace(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
@@ -134,6 +170,7 @@ data class PageBarModel(
     val canGoForward: Boolean,
     val progress: Float,
     val loading: Boolean,
+    val tabGroupName: String? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -187,18 +224,34 @@ fun PageBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = false, radius = 20.dp),
                     )
-                    .semantics { contentDescription = "Tabs, ${model.tabCount} ${if (model.tabCount == 1) "tab" else "tabs"}" },
+                    .semantics {
+                        val unit = if (model.tabCount == 1) "tab" else "tabs"
+                        contentDescription = if (model.tabGroupName != null) {
+                            "Tab Group, ${model.tabGroupName}, ${model.tabCount} $unit"
+                        } else {
+                            "Tabs, ${model.tabCount} $unit"
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                        .height(20.dp)
-                        .border(2.dp, scheme.onSurfaceVariant, Corners.control)
-                        .padding(horizontal = 2.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
                 ) {
-                    Text(tabCountLabel(model.tabCount), style = MaterialType.labelSmall, color = scheme.onSurfaceVariant)
+                    if (model.tabGroupName != null) {
+                        Box(Modifier.width(10.dp).height(1.5.dp).clip(CircleShape).background(scheme.onSurfaceVariant))
+                        Box(Modifier.width(15.dp).height(1.5.dp).clip(CircleShape).background(scheme.onSurfaceVariant))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                            .height(20.dp)
+                            .border(2.dp, scheme.onSurfaceVariant, Corners.control)
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(tabCountLabel(model.tabCount), style = MaterialType.labelSmall, color = scheme.onSurfaceVariant)
+                    }
                 }
             }
             ExpressiveMenu(expanded = tabsMenu, onDismissRequest = { tabsMenu = false }) {
@@ -403,12 +456,14 @@ fun FoldingPageBar(
 
 @Composable
 fun DeckBar(
-    incognito: Boolean,
+    segment: DeckSegment,
+    hasGroups: Boolean,
+    normalCount: Int,
     query: String,
     onQuery: (String) -> Unit,
     privateCount: Int,
     canReopen: Boolean,
-    onIncognito: () -> Unit,
+    onSelectSegment: (DeckSegment) -> Unit,
     onCloseIncognito: () -> Unit,
     onNewTab: () -> Unit,
     onNewIncognitoTab: () -> Unit,
@@ -416,91 +471,356 @@ fun DeckBar(
     onCloseAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val incognito = segment == DeckSegment.Incognito
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
-    var incognitoMenu by remember { mutableStateOf(false) }
+    val reduceMotion = LocalReduceMotion.current
+    var searching by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
     val barLook = LocalBarLook.current
-    BarSurface(modifier) {
-        Box {
-            Box(
-                Modifier
-                    .size(Bar.touchTarget)
-                    .clip(CircleShape)
-                    .combinedClickable(
-                        onClick = onIncognito,
-                        onLongClick = if (privateCount > 0) ({
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            incognitoMenu = true
-                        }) else null,
-                    )
-                    .semantics { contentDescription = "Incognito, ${if (incognito) "On" else "Off"}" },
-                contentAlignment = Alignment.Center,
+    LaunchedEffect(segment) {
+        if (searching) {
+            onQuery("")
+            searching = false
+        }
+    }
+    LaunchedEffect(searching) {
+        if (searching) focusRequester.requestFocus()
+    }
+    Row(
+        modifier = modifier.fillMaxWidth().height(Bar.height),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Bar.gap),
+    ) {
+        if (searching) {
+            Surface(
+                modifier = Modifier.weight(1f).height(Bar.height),
+                shape = CircleShape,
+                color = barFill(),
+                shadowElevation = 2.dp,
             ) {
-                IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQuery,
+                            singleLine = true,
+                            textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
+                            cursorBrush = SolidColor(scheme.secondary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                if (query.isEmpty()) searching = false
+                            }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
+                        )
+                    }
+                    if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
+                }
             }
-            ExpressiveMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }) {
-                menuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
+            Surface(
+                modifier = Modifier.size(Bar.touchTarget),
+                shape = CircleShape,
+                color = barFill(),
+                shadowElevation = 2.dp,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .clickable {
+                            onQuery("")
+                            searching = false
+                        }
+                        .semantics { contentDescription = "Close Search" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Symbol(ArdiaSymbols.xmark, size = 20.dp, tint = scheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            Surface(
+                modifier = Modifier.size(Bar.touchTarget),
+                shape = CircleShape,
+                color = barFill(),
+                shadowElevation = 2.dp,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .clickable { searching = true }
+                        .semantics { contentDescription = "Search Tabs" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Symbol(ArdiaSymbols.magnifyingglass, size = 20.dp, tint = scheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            DeckSegmentedPill(
+                segment = segment,
+                hasGroups = hasGroups,
+                normalCount = normalCount,
+                privateCount = privateCount,
+                reduceMotion = reduceMotion,
+                onSelect = onSelectSegment,
+                onCloseIncognito = onCloseIncognito,
+            )
+            Spacer(Modifier.weight(1f))
+            Box {
+                Surface(
+                    modifier = Modifier.size(Bar.touchTarget),
+                    shape = CircleShape,
+                    color = barLook.plusTint ?: barFill(),
+                    shadowElevation = 2.dp,
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .searchAnchor(SearchOrigin.Deck)
+                            .clip(CircleShape)
+                            .combinedClickable(onClick = onNewTab, onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                plusMenu = true
+                            })
+                            .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol(ArdiaSymbols.plus, size = 20.dp, tint = scheme.onSurfaceVariant)
+                    }
+                }
+                ExpressiveMenu(
+                    expanded = plusMenu,
+                    onDismissRequest = { plusMenu = false },
+                    containerColor = plusMenuFill(),
+                ) {
+                    if (incognito) {
+                        menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
+                    } else {
+                        menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
+                    }
+                    if (canReopen && !incognito) menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
+                    menuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DeckSegmentedPill(
+    segment: DeckSegment,
+    hasGroups: Boolean,
+    normalCount: Int,
+    privateCount: Int,
+    reduceMotion: Boolean,
+    onSelect: (DeckSegment) -> Unit,
+    onCloseIncognito: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var incognitoMenu by remember { mutableStateOf(false) }
+    val segments = if (hasGroups) {
+        listOf(DeckSegment.Incognito, DeckSegment.Normal, DeckSegment.Groups)
+    } else {
+        listOf(DeckSegment.Incognito, DeckSegment.Normal)
+    }
+    val segmentBounds = remember { mutableStateMapOf<DeckSegment, Pair<Float, Float>>() }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubCenterPx by remember { mutableFloatStateOf(0f) }
+    var hasPlaced by remember { mutableStateOf(false) }
+    val indicatorLeft = remember { Animatable(0f) }
+    val indicatorWidth = remember { Animatable(0f) }
+
+    val activeBounds = segmentBounds[segment]
+    val minLeft = segments.firstOrNull()?.let { segmentBounds[it]?.first } ?: 0f
+    val maxRight = segments.lastOrNull()?.let { segmentBounds[it]?.let { (l, w) -> l + w } } ?: 0f
+    val targetWidth = activeBounds?.second ?: 0f
+    val targetLeft = if (scrubbing && targetWidth > 0f && maxRight > minLeft) {
+        (scrubCenterPx - targetWidth / 2f).coerceIn(minLeft, (maxRight - targetWidth).coerceAtLeast(minLeft))
+    } else {
+        activeBounds?.first ?: 0f
+    }
+
+    LaunchedEffect(targetLeft, targetWidth, scrubbing, reduceMotion) {
+        if (targetWidth <= 0f) return@LaunchedEffect
+        if (!hasPlaced) {
+            indicatorLeft.snapTo(targetLeft)
+            indicatorWidth.snapTo(targetWidth)
+            hasPlaced = true
+        } else if (scrubbing) {
+            indicatorLeft.snapTo(targetLeft)
+            launch { indicatorWidth.animateTo(targetWidth, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessHigh)) }
+        } else if (reduceMotion) {
+            indicatorLeft.snapTo(targetLeft)
+            indicatorWidth.snapTo(targetWidth)
+        } else {
+            val spec = spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+            launch { indicatorLeft.animateTo(targetLeft, spec) }
+            launch { indicatorWidth.animateTo(targetWidth, spec) }
+        }
+    }
+
+    val currentSegments by rememberUpdatedState(segments)
+    val currentSegment by rememberUpdatedState(segment)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentHaptics by rememberUpdatedState(haptics)
+
+    fun selectAt(x: Float) {
+        scrubCenterPx = x
+        val list = currentSegments
+        if (list.isEmpty()) return
+        val hit = list.firstOrNull { item ->
+            val bounds = segmentBounds[item] ?: return@firstOrNull false
+            x >= bounds.first && x <= bounds.first + bounds.second
+        } ?: list.minByOrNull { item ->
+            val bounds = segmentBounds[item] ?: return@minByOrNull Float.MAX_VALUE
+            abs(x - (bounds.first + bounds.second / 2f))
+        } ?: return
+        if (hit != currentSegment) {
+            currentHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            currentOnSelect(hit)
+        }
+    }
+
+    val resizeSpec = if (reduceMotion) tween<androidx.compose.ui.unit.IntSize>(150) else spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+    Box {
+        Surface(
+            modifier = Modifier.height(Bar.touchTarget),
+            shape = CircleShape,
+            color = barFill(),
+            shadowElevation = 2.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(3.dp)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                scrubbing = true
+                                selectAt(offset.x)
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                selectAt(change.position.x)
+                            },
+                            onDragEnd = { scrubbing = false },
+                            onDragCancel = { scrubbing = false },
+                        )
+                    },
+            ) {
+                if (hasPlaced && indicatorWidth.value > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .offset { IntOffset(indicatorLeft.value.roundToInt(), 0) }
+                            .width(with(density) { indicatorWidth.value.toDp() })
+                            .background(scheme.secondaryContainer, CircleShape),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .animateContentSize(animationSpec = resizeSpec),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    segments.forEach { item ->
+                        val isSelected = segment == item
+                        val showLabel = !hasGroups
+                        val label = when (item) {
+                            DeckSegment.Normal -> deckTabCountLabel(normalCount)
+                            DeckSegment.Groups -> "Groups"
+                            DeckSegment.Incognito -> "Incognito"
+                        }
+                        val spokenLabel = when (item) {
+                            DeckSegment.Normal -> deckTabCountLabel(normalCount)
+                            DeckSegment.Groups -> "Tab Groups"
+                            DeckSegment.Incognito -> "Incognito"
+                        }
+                        val contentColor = if (isSelected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .defaultMinSize(minWidth = if (showLabel) 88.dp else 52.dp)
+                                .onPlaced { coords ->
+                                    segmentBounds[item] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        if (item != segment) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelect(item)
+                                        }
+                                    },
+                                    onLongClick = if (item == DeckSegment.Incognito && privateCount > 0) ({
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        incognitoMenu = true
+                                    }) else null,
+                                )
+                                .padding(horizontal = if (showLabel) 18.dp else 16.dp)
+                                .semantics {
+                                    contentDescription = spokenLabel
+                                    selected = isSelected
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            if (showLabel) {
+                                Text(
+                                    text = label,
+                                    style = MaterialType.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = contentColor,
+                                    maxLines = 1,
+                                )
+                            } else {
+                                when (item) {
+                                    DeckSegment.Normal -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                                .height(20.dp)
+                                                .border(2.dp, contentColor, Corners.control)
+                                                .padding(horizontal = 2.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(tabCountLabel(normalCount), style = MaterialType.labelSmall, color = contentColor)
+                                        }
+                                    }
+                                    DeckSegment.Groups -> {
+                                        Symbol(ArdiaSymbols.squareStack, size = 20.dp, tint = contentColor)
+                                    }
+                                    DeckSegment.Incognito -> {
+                                        Symbol(ArdiaSymbols.eyes, size = 20.dp, tint = contentColor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ExpressiveMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }) {
+            menuItem(
+                text = { Text("Close Incognito Tabs", color = scheme.error) },
+                leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) },
+                onClick = {
                     incognitoMenu = false
                     onCloseIncognito()
-                })
-            }
-        }
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(Bar.field)
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHigh)
-                .padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Symbol(ArdiaSymbols.magnifyingglass, tint = scheme.onSurfaceVariant)
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
-                    cursorBrush = SolidColor(scheme.secondary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { }),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search Tabs" },
-                )
-            }
-            if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
-        }
-        Box {
-            Box(
-                Modifier
-                    .size(Bar.touchTarget)
-                    .searchAnchor(SearchOrigin.Deck)
-                    .clip(CircleShape)
-                    .then(barLook.plusTint?.let { Modifier.background(it) } ?: Modifier)
-                    .combinedClickable(onClick = onNewTab, onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        plusMenu = true
-                    })
-                    .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Symbol(ArdiaSymbols.plus, tint = scheme.onSurfaceVariant)
-            }
-            ExpressiveMenu(
-                expanded = plusMenu,
-                onDismissRequest = { plusMenu = false },
-                containerColor = plusMenuFill(),
-            ) {
-                if (incognito) {
-                    menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
-                } else {
-                    menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { plusMenu = false; onNewIncognitoTab() })
-                }
-                if (canReopen && !incognito) menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { plusMenu = false; onReopen() })
-                menuItem(text = { Text(if (incognito) "Close All Incognito Tabs" else "Close All Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = { plusMenu = false; onCloseAll() })
-            }
+                },
+            )
         }
     }
 }

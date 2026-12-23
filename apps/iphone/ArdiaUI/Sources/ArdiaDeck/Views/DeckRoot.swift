@@ -35,7 +35,7 @@ public struct DeckRoot: View {
         driver: driver,
         openingTab: openingTab,
         actions: actions,
-        onIncognito: toggleSide,
+        onSelectSegment: selectSegment,
         onNewTab: newTab
       )
       .ignoresSafeArea(.container)
@@ -164,8 +164,12 @@ public struct DeckRoot: View {
     }
   }
 
-  private func toggleSide() {
-    withAnimation(reduceMotion ? Motion.fade : nil) { controller.deck.slideSide(reduceMotion: reduceMotion) }
+  private func selectSegment(_ segment: DeckSegment) {
+    let morphs = segment == .groups || controller.deck.showingGroups
+    let animation: Animation? = morphs
+      ? (reduceMotion ? Motion.fade : .spring(response: 0.36, dampingFraction: 0.88))
+      : (reduceMotion ? Motion.fade : nil)
+    withAnimation(animation) { controller.deck.selectSegment(segment, reduceMotion: reduceMotion) }
     app.haptics.play(.selection)
     app.isIncognito = controller.deck.side.isIncognito
   }

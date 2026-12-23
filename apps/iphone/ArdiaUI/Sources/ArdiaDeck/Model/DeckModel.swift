@@ -21,6 +21,8 @@ public final class DeckModel {
   public private(set) var recentlyClosed: [DeckTab] = []
   public private(set) var duplicateCount = 0
   public private(set) var side: DeckSide = .normal
+  public private(set) var showingGroups = false
+  public private(set) var activeGroupID: String?
   public private(set) var query = ""
   public var layout: DeckLayoutMode
   public var confirmation: DeckConfirmation?
@@ -88,7 +90,33 @@ public final class DeckModel {
 
   public var hasIncognitoTabs: Bool { snapshot.privateCount > 0 }
 
-  public var pageKey: DeckPageKey { DeckPageKey(side: side, spaceID: snapshot.currentSpace?.id) }
+  public var normalGroups: [TabGroupEntry] { snapshot.groups(on: .normal) }
+
+  public var activeGroup: TabGroupEntry? {
+    guard showingGroups, let activeGroupID else { return nil }
+    return normalGroups.first { $0.id == activeGroupID }
+  }
+
+  public var filteredGroups: [TabGroupEntry] {
+    let groups = normalGroups
+    guard isSearching else { return groups }
+    let byID = Dictionary(snapshot.tabs(on: .normal).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return groups.filter { group in
+      if group.name.localizedCaseInsensitiveContains(needle) { return true }
+      return group.tabIDs.contains { id in byID[id]?.matches(needle) == true }
+    }
+  }
+
+  public var activeSegment: DeckSegment {
+    if side.isIncognito { return .incognito }
+    if showingGroups { return .groups }
+    return .normal
+  }
+
+  public var pageKey: DeckPageKey {
+    DeckPageKey(side: side, spaceID: snapshot.currentSpace?.id, showingGroups: showingGroups, groupID: side.isIncognito ? nil : activeGroupID)
+  }
 
   public var isPageMoving: Bool { isSpacePaging || leaving != nil }
 
@@ -112,6 +140,14 @@ public final class DeckModel {
     let wasIDs = tabs.map(\.id)
     let drawn = holding && layout == .stack ? drawnRelatives() : [:]
     snapshot = source.snapshot
+    let groups = snapshot.groups(on: .normal)
+    if let id = activeGroupID, !groups.contains(where: { $0.id == id }) {
+      activeGroupID = nil
+    }
+    if showingGroups, groups.isEmpty {
+      showingGroups = false
+      activeGroupID = nil
+    }
     let next = filtered()
     tabs = next
     let nextIDs = next.map(\.id)
@@ -200,10 +236,15 @@ public final class DeckModel {
     let shown = snapshot.tabs(on: side)
     let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let searching = isSearching
+    let scopedGroup = side == .normal && showingGroups ? activeGroupID : nil
     return TabGroupLayout.arranged(shown.map(\.id), groups: snapshot.groups).compactMap { slot in
       guard var tab = byID[slot.tabID] else { return nil }
       tab.groupID = slot.group?.id
       tab.groupName = slot.group?.name
+      if let scopedGroup {
+        guard slot.group?.id == scopedGroup else { return nil }
+        return tab.matches(query) ? tab : nil
+      }
       if !searching, slot.group?.isCollapsed == true { return nil }
       return tab.matches(query) ? tab : nil
     }
@@ -224,6 +265,13 @@ public final class DeckModel {
     if let selectedID, let group = source.snapshot.groups.first(where: { $0.isCollapsed && $0.tabIDs.contains(selectedID) }) {
       source.perform(.setGroupCollapsed(id: group.id, collapsed: false))
       groupRevision += 1
+    }
+    if let selectedID, let group = source.snapshot.groups.first(where: { !$0.isPrivate && $0.tabIDs.contains(selectedID) }) {
+      showingGroups = true
+      activeGroupID = group.id
+    } else {
+      showingGroups = false
+      activeGroupID = nil
     }
     reload(holding: false)
     let ids = tabs.map(\.id)
@@ -256,13 +304,72 @@ public final class DeckModel {
   public func switchSide(to next: DeckSide? = nil, animated: Bool = true) {
     let target = next ?? side.toggled
     guard target != side else { return }
-    savedScroll[side] = CGFloat(scroll.target)
+    if !showingGroups { savedScroll[side] = CGFloat(scroll.target) }
     side = target
+    showingGroups = false
+    activeGroupID = nil
     query = ""
     snapshot = source.snapshot
     tabs = filtered()
     let restored = savedScroll[target] ?? DeckGeometry.initialScroll(count: tabs.count)
     scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))
+  }
+
+  public func selectSegment(_ segment: DeckSegment, reduceMotion: Bool) {
+    if segment == .groups, normalGroups.isEmpty { return }
+    let current = activeSegment
+    guard segment != current || (segment == .groups && activeGroupID != nil) else { return }
+    let order: [DeckSegment] = [.incognito, .normal, .groups]
+    let from = order.firstIndex(of: current) ?? 0
+    let to = order.firstIndex(of: segment) ?? 0
+    let outgoing = !reduceMotion && !isSpacePaging && !showingGroups && segment != .groups
+      ? leavingPage(placement: to > from ? -1 : 1)
+      : nil
+    if !showingGroups { savedScroll[side] = CGFloat(scroll.target) }
+    switch segment {
+    case .incognito:
+      side = .incognito
+      showingGroups = false
+      activeGroupID = nil
+    case .normal:
+      side = .normal
+      showingGroups = false
+      activeGroupID = nil
+    case .groups:
+      side = .normal
+      showingGroups = true
+      activeGroupID = nil
+    }
+    query = ""
+    snapshot = source.snapshot
+    if !showingGroups {
+      tabs = filtered()
+      let restored = savedScroll[side] ?? DeckGeometry.initialScroll(count: tabs.count)
+      scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))
+    }
+    if let outgoing, pageKey != outgoing.key { slide(from: outgoing) }
+  }
+
+  public func openGroup(_ id: String) {
+    guard normalGroups.contains(where: { $0.id == id }) else { return }
+    side = .normal
+    showingGroups = true
+    activeGroupID = id
+    query = ""
+    tabs = filtered()
+    scroll.set(Double(DeckGeometry.initialScroll(count: tabs.count)))
+  }
+
+  public func closeGroup() {
+    guard activeGroupID != nil else { return }
+    activeGroupID = nil
+    query = ""
+  }
+
+  public func closeTabGroup(_ group: TabGroupEntry) {
+    guard !group.tabIDs.isEmpty, source.perform(.close(ids: group.tabIDs)) else { return }
+    app.haptics.play(.impact)
+    refresh()
   }
 
   @discardableResult
@@ -679,6 +786,7 @@ public final class DeckModel {
     let keeps = side == .normal && !isSearching
     if keeps { spaceScroll[current.id] = CGFloat(scroll.target) }
     savedScroll[.normal] = nil
+    activeGroupID = nil
     guard source.perform(.selectSpace(id: space.id)) else { return }
     if keeps, scroll.isAnimating { settle(spaceID: current.id) } else if settlingSpace?.id == space.id { settlingSpace = nil }
     app.syncedLook = space.look

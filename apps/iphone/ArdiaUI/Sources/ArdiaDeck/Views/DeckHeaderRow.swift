@@ -5,22 +5,59 @@ import SwiftUI
 
 struct DeckHeaderRow: View {
   let deck: DeckModel
-  let onIncognito: () -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
     GlassEffectContainer(spacing: GlassTokens.deckHeaderSpacing) {
       HStack(spacing: GlassTokens.deckHeaderSpacing) {
-        DeckSpaceSwitcher(deck: deck)
+        if let group = deck.activeGroup {
+          DeckGroupBackPill(name: group.name) {
+            withAnimation(reduceMotion ? Motion.fade : .spring(response: 0.36, dampingFraction: 0.88)) {
+              deck.closeGroup()
+            }
+          }
+        } else {
+          DeckSpaceSwitcher(deck: deck)
+        }
         Spacer(minLength: Spacing.tight)
         if deck.snapshot.syncOn {
-          DeckIncognitoSwitch(deck: deck, size: HitTarget.minimum, action: onIncognito)
+          DeckSyncedTabsButton(incognito: incognito)
         }
         DeckMoreMenu(incognito: incognito)
       }
     }
     .incognitoGlassScheme(incognito)
+  }
+}
+
+private struct DeckGroupBackPill: View {
+  let name: String
+  let action: () -> Void
+
+  @Environment(\.glassClarity) private var clarity
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        Image(systemName: "chevron.left")
+          .font(.system(size: TextRole.tiny.referenceSize, weight: .semibold))
+          .foregroundStyle(SemanticColor.supporting.scheme.style)
+        Text(name)
+          .textRole(.label)
+          .foregroundStyle(SemanticColor.text.scheme.style)
+          .lineLimit(1)
+      }
+      .padding(.leading, Spacing.small)
+      .padding(.trailing, Spacing.page)
+      .frame(height: HitTarget.minimum)
+      .contentShape(.capsule)
+      .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
+    }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .accessibilityLabel("Back to Tab Groups")
   }
 }
 
@@ -149,34 +186,26 @@ struct DeckMoreMenu: View {
   }
 }
 
-struct DeckIncognitoSwitch: View {
-  let deck: DeckModel
-  let size: CGFloat
-  let action: () -> Void
-  @Environment(\.glassClarity) private var clarity
+struct DeckSyncedTabsButton: View {
+  let incognito: Bool
+
+  @Environment(AppModel.self) private var app
 
   var body: some View {
-    let on = deck.side.isIncognito
-    Button(action: action) {
-      IncognitoEyes(isOpen: !on, size: 20)
-        .fontWeight(.medium)
-        .foregroundStyle(SemanticColor.text.scheme.style)
-        .frame(width: size, height: size)
-        .contentShape(.circle)
-    }
-    .buttonStyle(.ardiaGlyphOnGlass)
-    .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: on), clarity: clarity, in: .circle)
-    .incognitoGlassScheme(on)
-    .contextMenu {
-      if deck.hasIncognitoTabs {
-        Button("Close Incognito Tabs", systemImage: "xmark", role: .destructive) { deck.requestCloseIncognito() }
+    Button {
+      app.present(.spaces, from: .spaces)
+    } label: {
+      DeckGlassCircle(size: HitTarget.minimum, incognito: incognito, tint: nil) {
+        Image(systemName: "laptopcomputer")
+          .fixedFont(.init(size: 16, weight: .medium))
+          .dynamicTypeSize(.large)
+          .foregroundStyle(SemanticColor.text.scheme.style)
+          .presentationSource(.spaces)
       }
     }
-    .roundMenuPreview()
-    .accessibilityLabel(DeckCopy.incognito)
-    .accessibilityHint(on ? "Shows your tabs." : "Shows your Incognito tabs.")
-    .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
-    .accessibilityAction(named: "Close Incognito Tabs") { deck.requestCloseIncognito() }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .accessibilityLabel("Spaces")
+    .accessibilityHint("Shows your Mac’s spaces.")
   }
 }
 #endif

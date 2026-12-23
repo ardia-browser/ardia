@@ -350,7 +350,15 @@ fun FrameLayout.adopt(view: View?) {
     addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 }
 
-fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: String?, isPrivate: Boolean, tabCount: Int): PageBarModel {
+fun barModel(
+    browser: Browser,
+    state: PageState,
+    tabUrl: String,
+    tabFavicon: String?,
+    isPrivate: Boolean,
+    tabCount: Int,
+    tabGroupName: String? = null,
+): PageBarModel {
     val url = state.url ?: tabUrl
     val display = runCatching { displayUrl(url) }.getOrNull()
     val host = display?.hostUnicode?.takeIf { it.isNotEmpty() }?.removePrefix("www.") ?: shownHost(url)
@@ -365,6 +373,7 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
         canGoForward = state.canGoForward,
         progress = state.progress,
         loading = state.isLoading,
+        tabGroupName = tabGroupName,
     )
 }
 
@@ -408,6 +417,7 @@ fun BrowsingBar(
     val snapshot by browser.snapshot.collectAsState()
     val tab = snapshot.selected() ?: return
     val settings by browser.store.settingValues.collectAsState()
+    val allGroups by browser.store.groups.collectAsState()
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
@@ -428,8 +438,10 @@ fun BrowsingBar(
         state.security,
         tab.isPrivate,
         line.size,
+        allGroups,
     ) {
-        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+        val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }
+        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.size ?: line.size, activeGroup?.name)
     }
     val collapses = (settings[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true
     val scrollTracker = remember(tab.id) { ScrollFoldTracker() }

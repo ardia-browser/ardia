@@ -11,7 +11,7 @@ struct DeckSurface: View {
   let driver: DeckStackDriver
   let openingTab: DeckTab?
   let actions: DeckCardActions
-  let onIncognito: () -> Void
+  let onSelectSegment: (DeckSegment) -> Void
   let onNewTab: (Bool) -> Void
 
   @Environment(\.colorScheme) private var scheme
@@ -33,7 +33,7 @@ struct DeckSurface: View {
           .frame(width: geometry.width, height: geometry.height)
           .clipShape(DeckUncovered(covers: transition.covers))
       }
-      DeckChromeLayer(deck: deck, transition: transition, geometry: geometry, onIncognito: onIncognito, onNewTab: onNewTab)
+      DeckChromeLayer(deck: deck, transition: transition, geometry: geometry, onSelectSegment: onSelectSegment, onNewTab: onNewTab)
     }
     .environment(\.colorScheme, incognito ? .dark : scheme)
     .frame(width: geometry.width, height: geometry.height)
@@ -85,46 +85,51 @@ struct DeckSurface: View {
   private func currentPage(shift: CGFloat) -> some View {
     ZStack {
       Group {
-        switch deck.layout {
-        case .stack:
-          DeckStackView(
-            deck: deck,
-            geometry: geometry,
-            thumbnails: thumbnails,
-            hiddenID: hiddenID,
-            openingID: openingTab?.id,
-            openingProgress: openingTab == nil ? 0 : transition.progress,
-            pullProgress: hiddenID == nil ? 1 : transition.progress,
-            pulledPose: hiddenID == nil || reduceMotion ? nil : transition.pose,
-            pulledUnderlay: DeckPull.underlay(covers: transition.covers),
-            tuckReveal: transition.tuckReveal,
-            shift: shift,
-            morph: morph,
-            actions: actions
-          )
-          .contentShape(.rect)
-          .gesture(
-            DeckPanGesture(
-              shouldBegin: { point in driver.shouldBegin(at: unshifted(point), deck: deck, geometry: geometry) },
-              onTouch: { point in driver.press(at: point.map(unshifted), deck: deck, geometry: geometry) },
-              onTap: { point in tap(at: unshifted(point)) },
-              onEvent: { event in driver.handle(unshifted(event), deck: deck, geometry: geometry, reduceMotion: reduceMotion) }
+        if deck.showingGroups, deck.activeGroupID == nil {
+          DeckGroupsView(deck: deck, geometry: geometry, thumbnails: thumbnails, morph: morph)
+            .offset(x: shift)
+        } else {
+          switch deck.layout {
+          case .stack:
+            DeckStackView(
+              deck: deck,
+              geometry: geometry,
+              thumbnails: thumbnails,
+              hiddenID: hiddenID,
+              openingID: openingTab?.id,
+              openingProgress: openingTab == nil ? 0 : transition.progress,
+              pullProgress: hiddenID == nil ? 1 : transition.progress,
+              pulledPose: hiddenID == nil || reduceMotion ? nil : transition.pose,
+              pulledUnderlay: DeckPull.underlay(covers: transition.covers),
+              tuckReveal: transition.tuckReveal,
+              shift: shift,
+              morph: morph,
+              actions: actions
             )
-          )
-        case .grid:
-          DeckGridView(
-            deck: deck,
-            geometry: geometry,
-            thumbnails: thumbnails,
-            openingID: openingTab?.id,
-            morph: morph,
-            actions: actions
-          )
-          .id(deck.pageKey)
-          .offset(x: shift)
+            .contentShape(.rect)
+            .gesture(
+              DeckPanGesture(
+                shouldBegin: { point in driver.shouldBegin(at: unshifted(point), deck: deck, geometry: geometry) },
+                onTouch: { point in driver.press(at: point.map(unshifted), deck: deck, geometry: geometry) },
+                onTap: { point in tap(at: unshifted(point)) },
+                onEvent: { event in driver.handle(unshifted(event), deck: deck, geometry: geometry, reduceMotion: reduceMotion) }
+              )
+            )
+          case .grid:
+            DeckGridView(
+              deck: deck,
+              geometry: geometry,
+              thumbnails: thumbnails,
+              openingID: openingTab?.id,
+              morph: morph,
+              actions: actions
+            )
+            .id(deck.pageKey)
+            .offset(x: shift)
+          }
         }
       }
-      if deck.tabs.isEmpty {
+      if deck.tabs.isEmpty, !(deck.showingGroups && deck.activeGroupID == nil) {
         DeckEmptyState(side: deck.side, query: deck.query, hasGroups: !deck.groups.isEmpty)
           .position(x: geometry.width / 2 + shift, y: geometry.cardCenterY - 64)
           .allowsHitTesting(false)
@@ -232,13 +237,13 @@ private struct DeckChromeLayer: View {
   let deck: DeckModel
   let transition: DeckPullTransition
   let geometry: DeckGeometry
-  let onIncognito: () -> Void
+  let onSelectSegment: (DeckSegment) -> Void
   let onNewTab: (Bool) -> Void
 
   var body: some View {
     let chrome = chromeOpacity
     let bar = barOpacity
-    DeckChrome(deck: deck, geometry: geometry, onIncognito: onIncognito, onNewTab: onNewTab, headerOpacity: chrome, barOpacity: bar)
+    DeckChrome(deck: deck, geometry: geometry, onSelectSegment: onSelectSegment, onNewTab: onNewTab, headerOpacity: chrome, barOpacity: bar)
       .allowsHitTesting(chrome > 0.99)
       .accessibilityHidden(chrome < 0.99)
   }

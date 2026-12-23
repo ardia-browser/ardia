@@ -1160,4 +1160,66 @@ struct DeckModelTests {
     #expect(deck.pressing["t3"]?.isAnimating == true)
     #expect(deck.pressing["t3"]?.target == 0)
   }
+
+  @Test func `tab count copy formats zero, singular, and plural counts`() {
+    #expect(DeckCopy.tabCount(0) == "Tabs")
+    #expect(DeckCopy.tabCount(1) == "1 Tab")
+    #expect(DeckCopy.tabCount(4) == "4 Tabs")
+  }
+
+  @Test func `selecting groups segment lists groups, opening one filters tabs, and ungrouping falls back`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+    #expect(deck.activeSegment == .normal)
+
+    deck.selectSegment(.groups, reduceMotion: true)
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+    #expect(deck.filteredGroups.map(\.id) == [group.id])
+
+    deck.openGroup(group.id)
+    #expect(deck.activeGroupID == group.id)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2"])
+
+    deck.selectSegment(.incognito, reduceMotion: true)
+    #expect(deck.activeSegment == .incognito)
+    #expect(!deck.showingGroups)
+    #expect(deck.side == .incognito)
+
+    deck.openGroup(group.id)
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.activeGroupID == group.id)
+
+    deck.ungroupTabGroup(id: group.id)
+    #expect(deck.activeSegment == .normal)
+    #expect(!deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+    #expect(deck.filteredGroups.isEmpty)
+  }
+
+  @Test func `entering the deck on a grouped tab opens that tab group screen directly`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+
+    deck.enter(focusing: "t2")
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.showingGroups)
+    #expect(deck.activeGroupID == group.id)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2"])
+
+    deck.enter(focusing: "t3")
+    #expect(deck.activeSegment == .normal)
+    #expect(!deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+  }
+
+  @Test func `closing a tab group closes all its tabs and removes the group`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+
+    deck.closeTabGroup(group)
+    #expect(deck.normalGroups.isEmpty)
+    #expect(deck.snapshot.tabs(on: .normal).map(\.id) == ["t3", "t4", "t5"])
+  }
 }

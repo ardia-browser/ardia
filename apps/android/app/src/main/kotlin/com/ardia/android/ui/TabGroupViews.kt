@@ -1,16 +1,29 @@
 package com.ardia.android.ui
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,18 +41,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.TabGroupLayout
 import com.ardia.android.browse.TabGroupWords
-import com.ardia.android.browse.addToTabGroup
 import com.ardia.android.browse.createTabGroup
-import com.ardia.android.browse.removeFromTabGroups
+import com.ardia.android.browse.parseTone
 import com.ardia.android.browse.renameTabGroup
 import com.ardia.android.browse.setTabGroupCollapsed
 import com.ardia.android.browse.ungroupTabGroup
@@ -105,25 +127,6 @@ internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, onDismiss: (
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(TabGroupWords.cancel) } },
     )
-}
-
-@Composable
-internal fun TabGroupMenu(expanded: Boolean, onDismiss: () -> Unit, browser: Browser, tab: Tab, groups: List<TabGroup>, onNewGroup: (Tab) -> Unit) {
-    val current = groups.firstOrNull { tab.id in it.tabIds }
-    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        menuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
-        groups.filter { it.id != current?.id }.forEach { group ->
-            menuItem(
-                text = { Text(TabGroupWords.addTo(group.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
-                onClick = { onDismiss(); browser.addToTabGroup(group.id, listOf(tab.id)) },
-            )
-        }
-        if (current != null) {
-            nextGroup()
-            menuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
-        }
-    }
 }
 
 @Composable
@@ -208,6 +211,187 @@ private fun TabGroupRow(browser: Browser, group: TabGroup, shape: Shape, onRenam
             TextButton(onClick = { browser.ungroupTabGroup(group.id) }) {
                 Text(TabGroupWords.ungroup, style = MaterialType.labelLarge, color = scheme.primary)
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun DeckGroupsGrid(
+    browser: Browser,
+    groups: List<TabGroup>,
+    tabsById: Map<String, Tab>,
+    grid: TabGridGeometry,
+    topPadding: Dp,
+    bottomPadding: Dp,
+    pictureRevision: Long,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpenGroup: (TabGroup) -> Unit,
+    onRenameGroup: (TabGroup) -> Unit,
+    onUngroup: (TabGroup) -> Unit,
+    onCloseGroup: (TabGroup) -> Unit,
+) {
+    val rows = remember(groups) { groups.chunked(2) }
+    val scroll = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(
+                start = grid.side.dp,
+                end = grid.side.dp,
+                top = topPadding,
+                bottom = bottomPadding,
+            ),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
+            ) {
+                row.forEach { group ->
+                    val members = group.tabIds.mapNotNull { tabsById[it] }
+                    DeckGroupCard(
+                        browser = browser,
+                        group = group,
+                        tabs = members,
+                        cardWidth = grid.columnWidth.dp,
+                        cardHeight = grid.faceHeight.dp,
+                        corner = grid.corner.dp,
+                        pictureRevision = pictureRevision,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onOpen = { onOpenGroup(group) },
+                        onRename = { onRenameGroup(group) },
+                        onUngroup = { onUngroup(group) },
+                        onCloseAll = { onCloseGroup(group) },
+                    )
+                }
+                if (row.size == 1) {
+                    Box(Modifier.width(grid.columnWidth.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
+@Composable
+private fun DeckGroupCard(
+    browser: Browser,
+    group: TabGroup,
+    tabs: List<Tab>,
+    cardWidth: Dp,
+    cardHeight: Dp,
+    corner: Dp,
+    pictureRevision: Long,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onUngroup: () -> Unit,
+    onCloseAll: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    var menu by remember(group.id) { mutableStateOf(false) }
+    val stacked = remember(tabs) { tabs.takeLast(3) }
+    val count = stacked.size
+    val stackLead = 24.dp
+    val peekStep = 12.dp
+    val faceWidth = (cardWidth - stackLead).coerceAtLeast(80.dp)
+    val ratio = faceWidth.value / cardWidth.value.coerceAtLeast(1f)
+    val faceHeight = (cardHeight.value * ratio).dp
+    val cardCorner = (corner.value * ratio).dp
+    val totalLead = peekStep * (count - 1).coerceAtLeast(0)
+    val centerShift = (stackLead - totalLead) / 2
+    Box {
+        Column(
+            modifier = Modifier
+                .width(cardWidth)
+                .clip(Corners.of(cardCorner))
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    },
+                )
+                .semantics {
+                    contentDescription = "${group.name}, ${TabGroupWords.tabCount(group.tabIds.size)}"
+                },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.width(cardWidth).height(faceHeight),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                stacked.forEachIndexed { index, tab ->
+                    val depth = count - 1 - index
+                    val scale = 1f - depth * 0.06f
+                    val scaledWidth = (faceWidth.value * scale).dp
+                    val scaledHeight = (faceHeight.value * scale).dp
+                    val scaledCorner = (cardCorner.value * scale).dp
+                    val trailing = peekStep * depth + centerShift + (faceWidth - scaledWidth)
+                    val shape = Corners.of(scaledCorner)
+                    var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
+                    LaunchedEffect(tab.snapshotFile, pictureRevision) {
+                        picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
+                    }
+                    val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
+                    val tone = parseTone(tab.themeColor)?.let { Color(it) }
+                    with(sharedTransitionScope) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = trailing)
+                                .size(scaledWidth, scaledHeight)
+                                .zIndex(index.toFloat())
+                                .sharedElement(
+                                    sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    boundsTransform = { _, _ ->
+                                        androidx.compose.animation.core.spring(
+                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
+                                        )
+                                    },
+                                )
+                                .graphicsLayer {
+                                    shadowElevation = (if (depth == 0) 8.dp else 4.dp).toPx()
+                                    this.shape = shape
+                                    clip = true
+                                }
+                                .border(0.5.dp, scheme.onSurface.copy(alpha = 0.08f), shape),
+                        ) {
+                            val bmp = picture
+                            if (bmp != null) {
+                                Image(bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                TabFace(tab, title, tone)
+                            }
+                            if (depth > 0) {
+                                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = depth * 0.07f)))
+                            }
+                        }
+                    }
+                }
+            }
+            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(group.name, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(TabGroupWords.tabCount(group.tabIds.size), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            menuItem(text = { Text(TabGroupWords.rename) }, leadingIcon = { Symbol(ArdiaSymbols.characterCursorIbeam) }, onClick = { menu = false; onRename() })
+            menuItem(text = { Text(TabGroupWords.ungroup) }, leadingIcon = { Symbol(ArdiaSymbols.squareStack) }, onClick = { menu = false; onUngroup() })
+            nextGroup()
+            menuItem(
+                text = { Text("Close All Tabs", color = scheme.error) },
+                leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) },
+                onClick = { menu = false; onCloseAll() },
+            )
         }
     }
 }

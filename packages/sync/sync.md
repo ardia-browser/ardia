@@ -661,7 +661,9 @@ Saved passwords are Chrome's (its password manager).
 - **All or nothing.** A list reaches the adapter only when the engine answered with one. On the Mac one password that
   doesn't decrypt fails Chrome's whole read (`SkipUndecryptablePasswords` is off there, and nothing is deleted:
   Chrome never clears undecryptable passwords when `--user-data-dir` is set, which ArdiaHost always sets), and the
-  engine refuses to read at all with that feature on. A store error, the profile going away mid-read, no reply within
+  engine refuses to read or write at all with that feature on. On Windows, where Chrome turns it on,
+  `chromium-win-strict-login-list.patch` makes the read all or nothing instead, so the engine reads and writes with
+  it on (`PasswordReadsCanBePartial`). A store error, the profile going away mid-read, no reply within
   30 s or a malformed entry all give `null`, so the cycle skips passwords and nothing is tombstoned.
 - **Refused writes rest.** If the engine refuses every password a cycle tries to write, the cycle doesn't wait for them to
   land. After three such cycles in a row it leaves the same changes alone for ten minutes. They stay waiting and aren't

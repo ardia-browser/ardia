@@ -179,7 +179,7 @@ function fullRunner(t) {
     writeFileSync(join(root, path), text);
   };
   const probe = (name, seconds, meets = "") => `import os, time, unittest\nclass T(unittest.TestCase):\n    def test_probe(self):\n        with open(os.environ["FIXTURE_PROBE"], "a") as log:\n            log.write(f"start ${name} {time.time()}\\n")\n        if "${meets}" and os.environ.get("FIXTURE_MEET") == "1":\n            deadline = time.monotonic() + 60\n            while "start ${meets} " not in open(os.environ["FIXTURE_PROBE"]).read():\n                self.assertLess(time.monotonic(), deadline, "${meets} never started beside ${name}")\n                time.sleep(0.02)\n        else:\n            time.sleep(${seconds})\n        with open(os.environ["FIXTURE_PROBE"], "a") as log:\n            log.write(f"end ${name} {time.time()}\\n")\n`;
-  put("engine/chromium/src/chrome/browser/ardia/tests/test_chromium.py", probe("chromium", 0.3, "module"));
+  put("engine/chromium/src/chrome/browser/ardia/tests/test_chromium.py", probe("chromium", 1.5, "module"));
   put("engine/ardiacore-linux/tests/test_module.py", probe("module", 0.3));
   put("engine/ardiacore-linux/tests/test_broken.py", "import os, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertNotEqual(os.environ.get('FIXTURE_BREAK'), '1')\n");
   put("engine/ardiacore-linux/tests/test_vanish.py", "import os, signal, subprocess, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        if os.environ.get('FIXTURE_VANISH') == '1':\n            wrapper = int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(os.getppid())]).strip())\n            os.kill(wrapper, signal.SIGKILL)\n");
@@ -191,7 +191,7 @@ function fullRunner(t) {
     const probe = join(root, `probe-${(runs += 1)}.log`);
     const run = spawnSync("bash", [join(root, "scripts/engine/linux-fixtures.sh"), "--jobs", String(jobs), "--logs", join(root, `logs-${runs}`)], {
       encoding: "utf8",
-      env: { ...process.env, FIXTURE_PROBE: probe, ...env },
+      env: { ...process.env, FIXTURE_PROBE: probe, FIXTURE_MEET: "", ...env },
     });
     const times = {};
     for (const line of (run.status === null ? "" : readFileSync(probe, "utf8")).trim().split("\n").filter(Boolean)) {

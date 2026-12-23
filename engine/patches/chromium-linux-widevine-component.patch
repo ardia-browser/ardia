@@ -1,49 +1,50 @@
 --- a/components/component_updater/component_updater_service.cc
 +++ b/components/component_updater/component_updater_service.cc
-@@ -61,6 +61,7 @@ constexpr auto kNetworkUpdatableComponents =
-         "efniojlnjndmcbiieegkicadnoecjjef",
+@@ -62,6 +62,7 @@ constexpr auto kNetworkUpdatableComponents =
          "giekcmmlnklenlaomppkphknjmnnpneh",
          "hfnkpimlhhgieaddgfemjhofmfblmnib",
+         "jflookgnkcckhobaglndicnbbgbonegd",
 +        "oimompecagnajdejgnnjijobebaeigek",
      });
  
  }  // namespace
 --- a/components/component_updater/component_updater_service_unittest.cc
 +++ b/components/component_updater/component_updater_service_unittest.cc
-@@ -767,10 +767,11 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
-   const std::string crl_set = "hfnkpimlhhgieaddgfemjhofmfblmnib";
+@@ -768,10 +768,12 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
    const std::string pki_metadata = "efniojlnjndmcbiieegkicadnoecjjef";
+   const std::string safety_tips = "jflookgnkcckhobaglndicnbbgbonegd";
    const std::string ssl_error_assistant = "giekcmmlnklenlaomppkphknjmnnpneh";
 +  const std::string widevine_cdm = "oimompecagnajdejgnnjijobebaeigek";
    const std::string denied = "jebgalgnebhfojomionfpkfelancnnkf";
    const std::string unregistered = "ihfokbkgjpifnbbojhneepfflplebdkc";
    for (const std::string& id :
--       {crl_set, denied, pki_metadata, ssl_error_assistant}) {
-+       {crl_set, denied, pki_metadata, ssl_error_assistant, widevine_cdm}) {
+-       {crl_set, denied, pki_metadata, safety_tips, ssl_error_assistant}) {
++       {crl_set, denied, pki_metadata, safety_tips, ssl_error_assistant,
++        widevine_cdm}) {
      ASSERT_TRUE(component_updater().RegisterComponent(ComponentRegistration(
          id, {}, base::ToVector(update_client::jebg_hash), base::Version("1.0"),
          {}, {}, nullptr, base::MakeRefCounted<MockInstaller>(), false, true,
-@@ -794,12 +795,12 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
+@@ -795,12 +797,12 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
    std::move(crx_data_callback)
        .Run(
            {denied, crl_set, unregistered, pki_metadata, denied,
--           ssl_error_assistant},
-+           ssl_error_assistant, widevine_cdm},
+-           ssl_error_assistant, safety_tips},
++           ssl_error_assistant, safety_tips, widevine_cdm},
            base::BindLambdaForTesting(
                [&](const std::vector<std::optional<update_client::CrxComponent>>&
                        result) { crxs = result; }));
  
--  ASSERT_EQ(6u, crxs.size());
-+  ASSERT_EQ(7u, crxs.size());
+-  ASSERT_EQ(7u, crxs.size());
++  ASSERT_EQ(8u, crxs.size());
    EXPECT_FALSE(crxs[0]);
    ASSERT_TRUE(crxs[1]);
    EXPECT_EQ(crl_set, crxs[1]->app_id);
-@@ -809,6 +810,8 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
-   EXPECT_FALSE(crxs[4]);
-   ASSERT_TRUE(crxs[5]);
+@@ -812,6 +814,8 @@ TEST_F(ComponentUpdaterTest, OnlySecurityComponentsReachUpdateClient) {
    EXPECT_EQ(ssl_error_assistant, crxs[5]->app_id);
-+  ASSERT_TRUE(crxs[6]);
-+  EXPECT_EQ(widevine_cdm, crxs[6]->app_id);
+   ASSERT_TRUE(crxs[6]);
+   EXPECT_EQ(safety_tips, crxs[6]->app_id);
++  ASSERT_TRUE(crxs[7]);
++  EXPECT_EQ(widevine_cdm, crxs[7]->app_id);
  }
  
  TEST_F(ComponentUpdaterTest, Cancel) {

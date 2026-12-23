@@ -32,8 +32,6 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PORTAL_INTERFACE: &str = "org.freedesktop.portal.Notification";
 const ACTIVATION_WAIT: Duration = Duration::from_secs(5);
 const CLOSE_ATTEMPTS: usize = 3;
-const MAX_WITHDRAWALS: usize = MAX_TRACKED * 4;
-const MAX_IN_FLIGHT_CLOSES: usize = 16;
 const MAX_ICON_BYTES: u64 = 1024 * 1024;
 static NEXT_ACTION: AtomicU32 = AtomicU32::new(1);
 static NEXT_PORTAL_ID: AtomicU32 = AtomicU32::new(1);
@@ -141,28 +139,11 @@ impl Tracked {
         }
     }
 
-    fn queue_withdrawal(&mut self, server: u32, id: String) {
-        if !self.withdrawals.contains_key(&server) && self.withdrawals.len() >= MAX_WITHDRAWALS {
-            let drop_server = self
-                .withdrawals
-                .keys()
-                .copied()
-                .filter(|candidate| !self.closing_requests.contains_key(candidate))
-                .min()
-                .or_else(|| self.withdrawals.keys().copied().min());
-            if let Some(evicted) = drop_server {
-                self.withdrawals.remove(&evicted);
-                self.closing_requests.remove(&evicted);
-            }
-        }
-        self.withdrawals.insert(server, id);
-    }
-
     fn defer_withdrawal(&mut self, server: u32) {
         if let Some(index) = self.shown.iter().position(|entry| entry.server == server)
             && let Some(entry) = self.shown.remove(index)
         {
-            self.queue_withdrawal(server, entry.id);
+            self.withdrawals.insert(server, entry.id);
         }
     }
 
@@ -195,7 +176,7 @@ impl Tracked {
         let server = shown.server;
         self.forget_server(server);
         if withdraw {
-            self.queue_withdrawal(server, shown.id);
+            self.withdrawals.insert(server, shown.id);
             return None;
         }
         if let Some(previous) = self.server_of(&shown.id) {
@@ -1181,7 +1162,6 @@ async fn withdrawals_loop(
         Timer,
     }
 
-    let mut running = [0usize; 2];
     let mut tasks = futures::stream::FuturesUnordered::new();
     let mut channel_open = true;
     loop {
@@ -1215,11 +1195,7 @@ async fn withdrawals_loop(
                         finished.push(server);
                         continue;
                     };
-                    if running[idx] == MAX_IN_FLIGHT_CLOSES {
-                        continue;
-                    }
                     due.remove(&server);
-                    running[idx] += 1;
                     let claim = NEXT_WITHDRAWAL.fetch_add(1, Ordering::Relaxed);
                     tracked.closing_requests.insert(server, claim);
                     let shared = shared.clone();
@@ -1290,7 +1266,6 @@ async fn withdrawals_loop(
                 }
             }
             Event::Done(Some((backend, server, outcome))) => {
-                running[backend.index()] -= 1;
                 if outcome == CloseOutcome::Superseded {
                     continue;
                 }
@@ -1356,12 +1331,6 @@ async fn close_server(
     CloseOutcome::Finished
 }
 
-enum EvictionAttempt {
-    Closed(zbus::Result<()>),
-    SlotReleased,
-    TimedOut,
-}
-
 enum Slot {
     Available,
     Evicted(Backend),
@@ -1413,39 +1382,30 @@ fn reserve_slot(
         let attempt = async_io::block_on(within_wait(
             remaining.min(shared.eviction_wait),
             futures_lite::future::or(
-                async { EvictionAttempt::Closed(close(connection, backend, &owner, server).await) },
+                async { Some(close(connection, backend, &owner, server).await) },
                 async {
                     loop {
                         shared.slot_signal.changed_since(seen).await;
                         if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
-                            return EvictionAttempt::SlotReleased;
+                            return None;
                         }
                         seen = shared.slot_signal.generation();
                     }
                 },
             ),
         ))
-        .unwrap_or(EvictionAttempt::TimedOut);
-        if matches!(attempt, EvictionAttempt::SlotReleased)
-            || cancelled.cancelled()
-            || shared.active_count() < MAX_TRACKED
-        {
-            return Ok(Slot::Available);
-        }
+        .flatten();
         let mut tracked = tracker.lock();
         match attempt {
-            EvictionAttempt::Closed(Ok(())) => {
+            Some(Ok(())) => {
                 tracked.forget_server(server);
                 return Ok(Slot::Available);
             }
-            EvictionAttempt::Closed(Err(zbus::Error::MethodError(..))) => {
-                tracked.demote_eviction_candidate(server);
-            }
-            EvictionAttempt::Closed(Err(_)) | EvictionAttempt::TimedOut => {
+            Some(Err(zbus::Error::MethodError(..))) => tracked.demote_eviction_candidate(server),
+            _ => {
                 tracked.defer_withdrawal(server);
                 return Ok(Slot::Evicted(backend));
             }
-            EvictionAttempt::SlotReleased => unreachable!(),
         }
     }
     if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
@@ -3185,49 +3145,70 @@ mod tests {
         assert!(!recv_in(&report, SHORT_WAIT).failed);
         {
             let t = env.tracked(Desktop);
-            assert_eq!(t.server_of("0"), Some(2000));
-            assert_eq!(t.server_of("1"), None);
-            assert!(t.withdrawals.is_empty());
+            assert_eq!((t.server_of("0"), t.server_of("1")), (None, None));
+            assert_eq!(t.closing_servers(None), [2000]);
         }
         env.call(Desktop, "FinishClose");
     }
 
     #[test]
-    fn withdrawal_queue_cap_drops_oldest_unclaimed_entry_first() {
-        let mut t = Tracked::default();
-        for server in 1..=(MAX_WITHDRAWALS as u32) {
-            t.queue_withdrawal(server, format!("w-{server}"));
+    fn a_portal_eviction_is_settled_when_another_removal_frees_the_slot() {
+        for closed_first in [true, false] {
+            let env = Env::single(Portal, false);
+            let (conn, _) = env.adopt_and_fill(Portal, 2000);
+            env.call(Portal, "HoldClose");
+            let shared = env.notifier.shared.clone();
+            let reserve = std::thread::spawn(move || {
+                reserve_slot(&shared, &conn, "new", &PostCancellation::default())
+            });
+            env.heard.remove_portal(&portal_id(2000));
+            env.tracked(Portal).suppress(&["1".into()]);
+            if closed_first {
+                env.call(Portal, "FinishClose");
+            } else {
+                env.notifier.shared.slot_signal.notify();
+            }
+            let slot = reserve.join().unwrap().unwrap();
+            let t = env.tracked(Portal);
+            assert_eq!(t.server_of("0"), None);
+            if closed_first {
+                assert!(matches!(slot, Slot::Available));
+                assert_eq!(t.closing_servers(None), [2001]);
+            } else {
+                assert!(matches!(slot, Slot::Evicted(Portal)));
+                assert_eq!(t.closing_servers(None), [2000, 2001]);
+            }
         }
-        t.closing_requests.insert(1, 99);
-        t.queue_withdrawal(MAX_WITHDRAWALS as u32 + 1, "overflow-1".into());
-        assert_eq!(t.withdrawals.len(), MAX_WITHDRAWALS);
-        assert!(t.withdrawals.contains_key(&1));
-        assert!(!t.withdrawals.contains_key(&2));
-        assert!(t.withdrawals.contains_key(&(MAX_WITHDRAWALS as u32 + 1)));
-
-        for &server in t.withdrawals.keys() {
-            t.closing_requests.insert(server, 100);
-        }
-        t.queue_withdrawal(MAX_WITHDRAWALS as u32 + 2, "overflow-2".into());
-        assert_eq!(t.withdrawals.len(), MAX_WITHDRAWALS);
-        assert!(!t.withdrawals.contains_key(&1));
-        assert!(!t.closing_requests.contains_key(&1));
-        assert!(t.withdrawals.contains_key(&(MAX_WITHDRAWALS as u32 + 2)));
     }
 
     #[test]
-    fn overdue_removals_behind_a_full_batch_of_retired_ids_are_still_sent() {
+    fn a_long_withdrawal_backlog_keeps_every_removal() {
+        let mut t = Tracked::default();
+        let removals = 0..MAX_TRACKED as u32 * 5;
+        for server in removals.clone() {
+            t.add(&server.to_string(), server, false, Vec::new(), false);
+            t.defer_withdrawal(server);
+        }
+        assert_eq!(t.closing_servers(None), removals.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn shutdown_sends_every_removal_while_all_close_replies_are_held() {
         let env = Env::single(Desktop, false);
-        let conn = env.conn();
-        env.adopt(&conn, Desktop);
-        env.tracked(Desktop).queue_withdrawal(2000, "live".into());
-        let mut withdrawals =
-            Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn).unwrap();
-        let retired = 1..=MAX_TRACKED as u32;
-        let servers: Vec<u32> = retired.chain([2000]).collect();
-        withdrawals.schedule_servers(Desktop, &servers, Instant::now());
-        env.heard.close_in(SHORT_WAIT, 2000);
-        env.wait_withdrawals(Desktop);
+        env.post_notify(&note("first"), false);
+        env.fill(Desktop, 1..MAX_TRACKED, 2000, false, false);
+        env.call(Desktop, "HoldAllCloses");
+        let ids: Vec<String> = (1..MAX_TRACKED).map(|slot| slot.to_string()).collect();
+        env.notifier.remove(&ids);
+        drop(env.notifier);
+        let mut sent: Vec<u32> = (1..MAX_TRACKED)
+            .map(|_| match env.heard.recv_in(SHORT_WAIT) {
+                Heard::Close(server) => server,
+                other => panic!("expected a close, got {other:?}"),
+            })
+            .collect();
+        sent.sort_unstable();
+        assert_eq!(sent, (2001..2000 + MAX_TRACKED as u32).collect::<Vec<_>>());
     }
 
     #[test]
@@ -3238,13 +3219,13 @@ mod tests {
         let mut withdrawals =
             Withdrawals::start(env.notifier.shared.clone(), Arc::default(), conn.clone()).unwrap();
         env.call(Desktop, "HoldClose");
-        env.tracked(Desktop).queue_withdrawal(42, "old".into());
+        env.tracked(Desktop).withdrawals.insert(42, "old".into());
         withdrawals.schedule(Desktop, Instant::now());
         env.heard.close(42);
         env.call(Desktop, "ReleaseAndClick");
         let replacement = env.spawn(Desktop);
         env.adopt(&conn, Desktop);
-        env.tracked(Desktop).queue_withdrawal(42, "new".into());
+        env.tracked(Desktop).withdrawals.insert(42, "new".into());
         withdrawals.schedule(Desktop, Instant::now());
         replacement.close_in(SHORT_WAIT, 42);
         env.wait_withdrawals(Desktop);
@@ -3260,7 +3241,7 @@ mod tests {
         let service = &env.notifier.shared.state(Desktop).service;
         std::thread::scope(|scope| {
             let mut tracked = env.tracked(Desktop);
-            tracked.queue_withdrawal(42, "closing".into());
+            tracked.withdrawals.insert(42, "closing".into());
             scope.spawn(|| withdrawals.schedule_servers(Desktop, &[42], Instant::now()));
             wait_until(CALL_WAIT, || service.is_locked());
             std::thread::sleep(Duration::from_millis(50));

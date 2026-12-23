@@ -49,7 +49,9 @@ impl RowAction {
                 shift,
                 ..Modifiers::NONE
             };
-            Some(Shortcut::new(Key::Enter, held).format(platform))
+            let keys = Shortcut::new(Key::Enter, held);
+            let free = state.shortcut_map(platform).holders(&keys).is_empty();
+            free.then(|| keys.format(platform))
         };
         match self {
             RowAction::Open | RowAction::SwitchToTab => enter(false, false),
@@ -81,9 +83,7 @@ pub struct RowActions {
 }
 
 pub fn actions_for(row: &Suggestion, can_split: bool) -> Vec<RowAction> {
-    if matches!(row, Suggestion::Calc { .. })
-        || row.url().is_none_or(|url| url.starts_with("javascript:"))
-    {
+    if matches!(row, Suggestion::Calc { .. }) || row.url().is_none_or(super::is_bookmarklet) {
         return Vec::new();
     }
     let open = match row {
@@ -350,7 +350,12 @@ mod tests {
             icon: None,
         };
         assert!(actions_for(&command, true).is_empty());
-        assert!(actions_for(&page("javascript:void(0)", false), true).is_empty());
+        for script in ["javascript:void(0)", "JavaScript:alert(1)", " javascript:1"] {
+            assert!(
+                actions_for(&page(script, false), true).is_empty(),
+                "{script}"
+            );
+        }
     }
 
     #[test]

@@ -186,6 +186,23 @@ function bindInput(surface, send, signal) {
 }
 
 export function connectPage(container, key, source) {
+  function showFallback(message) {
+    const notice = document.createElement("section");
+    notice.style.cssText =
+      "display:grid;place-content:center;gap:12px;height:100%;padding:24px;color:#0f182c;font:16px/1.5 Helvetica Neue,Arial,sans-serif;text-align:center";
+    const link = document.createElement("a");
+    link.href = source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.style.color = "#2f5dbd";
+    link.textContent = "Open " + new URL(source).hostname + " in a new tab";
+    notice.append(message, link);
+    container.replaceChildren(notice);
+  }
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+    showFallback("This site does not allow embedding in a web demo.");
+    return () => {};
+  }
   const url = new URL(
     `/demo/session/${encodeURIComponent(key)}`,
     location.href,

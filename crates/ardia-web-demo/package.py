@@ -41,12 +41,18 @@ with tempfile.TemporaryDirectory(dir=directory) as staging:
         r'const WASM_INTEGRITY = ".*?";', f'const WASM_INTEGRITY = "{integrity}";', html
     )
     html = re.sub(
-        r'import init from ".*?";',
+        r'import init(?:\s*,\s*\{[^}]*\})? from ".*?";',
         f'import init, {{ name_page, restart_story, show_change }} from "./local/ardia_web_demo.{version}.js";',
         html,
     )
     html = re.sub(
         r"      async function selectSidebarAddress.*?      readyTimer =",
+        "      readyTimer =",
+        html,
+        flags=re.DOTALL,
+    )
+    html = re.sub(
+        r"function modifiers\(event\).*?      readyTimer =",
         "      readyTimer =",
         html,
         flags=re.DOTALL,

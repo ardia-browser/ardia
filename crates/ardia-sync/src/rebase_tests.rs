@@ -729,3 +729,82 @@ fn stale_share_cleanup_only_targets_the_confirmed_version() {
     assert!(ignores_share(&scopes[APP_SCOPE]));
     assert!(!super::links::removed_record_keys(&doc, &scopes, &state).contains(&share));
 }
+
+#[test]
+fn restoring_an_older_session_does_not_publish_deleted_profiles_again() {
+    for remove_from_sync in [false, true] {
+        let (_folder, mut a, work, original, path) = work_mac("restore-a");
+        let b = mac("restore-b");
+        join(&b, &path, &a.words());
+        let offers = || {
+            b.engine
+                .published()
+                .view
+                .remote_profiles
+                .into_iter()
+                .filter(|p| p.name == "Work")
+                .map(|p| p.sync_id)
+                .collect::<BTreeSet<_>>()
+        };
+        let mut expected = BTreeSet::from([original.clone()]);
+        assert_eq!(offers(), expected);
+        let older = session(&a);
+        del_profile(&a.store, &work);
+        a.cycles(3);
+        if remove_from_sync {
+            assert!(a.engine.remove_remote_profile(&original));
+            expected.clear();
+            a.cycles(3);
+        }
+        b.cycles(2);
+        assert_eq!(offers(), expected);
+        let latest = session(&a);
+
+        relaunch(&mut a, older, "restore-old");
+        a.cycles(3);
+        b.cycles(2);
+        assert_eq!(offers(), expected);
+        assert!(a.store.snapshot().profiles.contains_key(&work));
+
+        relaunch(&mut a, latest, "restore-latest");
+        a.cycles(3);
+        b.cycles(2);
+        assert_eq!(offers(), expected);
+
+        let replacement = create_profile(&a.store, "Work");
+        a.cycles(3);
+        b.cycles(2);
+        let new_id = sync_id(&a, &replacement).unwrap();
+        assert_ne!(new_id, original);
+        expected.insert(new_id);
+        assert_eq!(offers(), expected);
+    }
+}
+
+#[test]
+fn a_restored_profile_stays_local_until_explicitly_enabled() {
+    let (_folder, mut a, work, original, _) = work_mac("local-a");
+    let older = session(&a);
+    del_profile(&a.store, &work);
+    a.cycles(3);
+    relaunch(&mut a, older, "local-restored");
+    let replacement = create_profile(&a.store, "Work");
+    a.cycles(3);
+    assert!(sync_id(&a, &replacement).is_some());
+    let saved = session(&a);
+    relaunch(&mut a, saved, "local-saved");
+    a.cycles(3);
+    assert!(
+        a.engine
+            .published()
+            .profiles
+            .contains(&(work.clone(), false))
+    );
+    assert!(sync_id(&a, &work).is_none());
+    assert!(a.engine.set_profile_synced(&work, true));
+    a.cycles(3);
+    let enabled = sync_id(&a, &work).unwrap();
+    assert_ne!(enabled, original);
+    assert_ne!(Some(enabled), sync_id(&a, &replacement));
+    assert!(a.engine.published().profiles.contains(&(work, true)));
+}

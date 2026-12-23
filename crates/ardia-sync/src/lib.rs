@@ -1901,7 +1901,7 @@ impl SyncEngine {
                     link.extra.shift_remove("retire");
                 }
                 if !self.host.state().profiles.contains_key(&profile) {
-                    doc.profiles.shift_remove(&profile_id);
+                    profile_sync::unlink_deleted_profile(&mut doc, &profile);
                     if let Some(Value::Object(sends)) = doc.extra.get_mut("sends") {
                         sends.shift_remove(&scope);
                     }

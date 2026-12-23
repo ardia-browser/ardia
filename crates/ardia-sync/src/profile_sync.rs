@@ -4,9 +4,22 @@ use serde_json::Value;
 pub const RETIRE: &str = "retire";
 pub const TABS_RETIRE: &str = "tabsRetire";
 
+fn deleted_key(profile: &ProfileId) -> String {
+    format!("deletedProfile:{}", profile.as_str())
+}
+
+pub(super) fn unlink_deleted_profile(doc: &mut SyncDoc, profile: &ProfileId) {
+    doc.profiles.shift_remove(profile.as_str());
+    doc.extra.insert(deleted_key(profile), Value::Bool(true));
+}
+
+pub(super) fn was_deleted(doc: &SyncDoc, profile: &ProfileId) -> bool {
+    doc.extra.contains_key(&deleted_key(profile))
+}
+
 pub fn mark_profile_synced(doc: &mut SyncDoc, profile: &ProfileId, on: bool) -> bool {
     let Some(link) = doc.profiles.get_mut(profile.as_str()) else {
-        return false;
+        return on && doc.extra.shift_remove(&deleted_key(profile)).is_some();
     };
     link.enabled = on;
     if on {

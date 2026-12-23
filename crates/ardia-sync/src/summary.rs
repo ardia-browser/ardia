@@ -187,6 +187,16 @@ impl Published {
                 .profiles
                 .iter()
                 .map(|(k, l)| (ProfileId::new(k.as_str()), l.enabled))
+                .chain(
+                    state
+                        .profile_order
+                        .iter()
+                        .filter(|id| {
+                            !doc.profiles.contains_key(id.as_str())
+                                && super::profile_sync::was_deleted(doc, id)
+                        })
+                        .map(|id| (id.clone(), false)),
+                )
                 .collect(),
             view,
             search_engine_synced: scopes.get(APP_SCOPE).is_some_and(|app| {

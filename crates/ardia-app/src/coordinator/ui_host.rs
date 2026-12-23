@@ -1660,6 +1660,10 @@ impl UiHost for AppCoordinator {
         self.install_prompt_for(window_id)
     }
 
+    fn settings_extension_install(&self) -> Option<ardia_ui::host_data::ExtensionInstallView> {
+        self.install_prompt_for_settings()
+    }
+
     fn tab_capture(&self, tab_id: &TabId) -> Option<ardia_ui::host_data::CaptureBadge> {
         self.capture_badge_for(tab_id)
     }
@@ -1794,6 +1798,18 @@ impl UiHost for AppCoordinator {
 
     fn settings_pane_shown(&self, pane: Option<&'static str>) {
         self.note_settings_pane(pane);
+    }
+
+    fn settings_closed(&self) {
+        while let Some(install) = self.install_prompt_for_settings() {
+            self.answer_install(&install.request_id, false);
+        }
+        self.bridge
+            .lock()
+            .settings_services
+            .stop_turning_on_extensions();
+        self.signal
+            .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

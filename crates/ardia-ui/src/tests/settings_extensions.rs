@@ -63,6 +63,59 @@ fn the_extensions_more_menu_offers_link_and_unpacked(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn turning_an_extension_on_asks_in_the_settings_window(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    host.set_settings_extension_install(Some(crate::host_data::ExtensionInstallView {
+        request_id: "install1".into(),
+        name: "Reader".into(),
+        kind: "re-enable".into(),
+        icon: None,
+        permissions: vec!["Read your browsing history".into()],
+    }));
+    cx.run_until_parked();
+    assert!(shown(cx, handle.into(), "install-permissions"));
+    click(cx, handle.into(), "install-accept");
+    assert!(
+        host.calls()
+            .contains(&crate::mock::HostCall::ResolveInstall(
+                "install1".into(),
+                true
+            ))
+    );
+}
+
+#[gpui::test]
+fn escape_declines_the_question_before_it_closes_another_sheet(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    host.reply_to_settings(
+        "ChooseUnpackedExtension",
+        json!({"name": "Tidy", "path": "/tmp/tidy", "warnings": []}),
+    );
+    host.set_menu_pick(Some(Some("unpacked".into())));
+    click(cx, handle.into(), "settings-pane:Profiles");
+    send(cx, handle, "settings:sub:ext:more");
+    assert!(sheet(cx, handle).is_some());
+    host.set_settings_extension_install(Some(crate::host_data::ExtensionInstallView {
+        request_id: "install1".into(),
+        name: "Reader".into(),
+        kind: "re-enable".into(),
+        icon: None,
+        permissions: Vec::new(),
+    }));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(handle.into(), "escape");
+    cx.run_until_parked();
+    assert!(
+        host.calls()
+            .contains(&crate::mock::HostCall::ResolveInstall(
+                "install1".into(),
+                false
+            ))
+    );
+    assert!(sheet(cx, handle).is_some());
+}
+
+#[gpui::test]
 fn a_bad_store_link_shows_the_old_error_dialog(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     host.reply_to_settings(

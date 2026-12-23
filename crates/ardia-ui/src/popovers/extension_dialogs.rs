@@ -4,7 +4,8 @@ use gpui::{
 };
 
 use crate::host_data::{ExtensionInstallView, ExtensionList};
-use crate::msg::Msg;
+use crate::look::Palette;
+use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
 use crate::primitives::list::ListRow;
@@ -20,7 +21,10 @@ pub const NO_PERMISSIONS: &str = "This extension requires no special permissions
 pub const PIN_SUBTITLE: &str = "Pinned extensions appear in the toolbar, next to the address.";
 
 pub fn install_dialog(c: &Chrome, install: &ExtensionInstallView) -> AnyElement {
-    let p = c.p;
+    install_sheet(c.emit, install, c.p)
+}
+
+pub fn install_sheet(emit: &Emit, install: &ExtensionInstallView, p: &Palette) -> AnyElement {
     let cancel = Msg::ResolveInstall {
         request: install.request_id.clone(),
         accepted: false,
@@ -85,7 +89,7 @@ pub fn install_dialog(c: &Chrome, install: &ExtensionInstallView) -> AnyElement 
     }
     Dialog::sheet("extension-install", SheetSize::S, p)
         .selector("extension-install")
-        .on_dismiss(c.emit.dismiss(cancel.clone()))
+        .on_dismiss(emit.dismiss(cancel.clone()))
         .children(body)
         .child(dialog_actions(
             None,
@@ -93,12 +97,12 @@ pub fn install_dialog(c: &Chrome, install: &ExtensionInstallView) -> AnyElement 
             [
                 PushButton::new("install-cancel", "Cancel", p)
                     .selector("install-cancel")
-                    .on_click(c.emit.click(cancel))
+                    .on_click(emit.click(cancel))
                     .into_any_element(),
                 PushButton::new("install-accept", install.action(), p)
                     .selector("install-accept")
                     .kind(ButtonKind::Primary)
-                    .on_click(c.emit.click(accept))
+                    .on_click(emit.click(accept))
                     .into_any_element(),
             ],
             p,

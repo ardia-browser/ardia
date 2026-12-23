@@ -376,6 +376,7 @@ fun TabDeck(
         }
     }
     val onNewGroup: (Tab) -> Unit = remember { { naming = GroupNaming.creating(it) } }
+    val reduceMotion = LocalReduceMotion.current
     val activeTransition = transition.active
     val transitionProgress = transition.currentProgress()
     val hiddenTabId = transition.hiddenTabId
@@ -549,18 +550,25 @@ fun TabDeck(
                 pictureRevision = pictureRevision,
             )
         }
-        val deckBarAlpha = if (flying == null) 1f else transitionProgress.coerceIn(0f, 1f)
+        val directEntry = remember { Animatable(if (activeTransition == null && !reduceMotion) 0f else 1f) }
+        LaunchedEffect(reduceMotion, activeTransition != null) {
+            if (reduceMotion || activeTransition != null) directEntry.snapTo(1f)
+            else if (directEntry.value < 1f) directEntry.animateTo(1f, tween(180, easing = EmphasizedDecelerate))
+        }
+        val barProgress = flying?.pose?.barProgress(transitionProgress)
         val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)
         BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
                 DeckTransitionPageBar(
                     browser = browser,
                     tab = flying.tab,
-                    modifier = if (exiting) {
-                        Modifier.zIndex(1f).graphicsLayer { alpha = 1f - deckBarAlpha }
-                    } else {
-                        Modifier.clearAndSetSemantics {}
-                    },
+                    modifier = Modifier
+                        .then(if (exiting) Modifier.zIndex(1f) else Modifier.clearAndSetSemantics {})
+                        .graphicsLayer {
+                            val fraction = barProgress ?: 0f
+                            alpha = 1f - fraction
+                            translationY = 4.dp.toPx() * fraction
+                        },
                 )
             }
             DeckBar(
@@ -598,7 +606,13 @@ fun TabDeck(
                 onNewIncognitoTab = browser::newIncognitoTab,
                 onReopen = browser::reopenLastClosed,
                 onCloseAll = browser::closeAll,
-                modifier = if (exiting) Modifier.clearAndSetSemantics {} else Modifier.graphicsLayer { alpha = deckBarAlpha },
+                modifier = Modifier
+                    .then(if (exiting) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        val fraction = barProgress ?: if (exiting) 0f else directEntry.value
+                        alpha = fraction
+                        translationY = 6.dp.toPx() * (1f - fraction)
+                    },
             )
         }
     }

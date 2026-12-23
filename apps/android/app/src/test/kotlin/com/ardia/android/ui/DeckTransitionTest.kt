@@ -33,6 +33,20 @@ class DeckTransitionTest {
     )
 
     @Test
+    fun bottomBarCrossfadeIsBoundedMonotonicAndReversible() {
+        assertEquals(0f, pose.barProgress(-0.1f), 0f)
+        assertEquals(1f, pose.barProgress(1.1f), 0f)
+        var previous = 0f
+        for (step in 0..1000) {
+            val progress = step / 1000f
+            val fraction = pose.barProgress(progress)
+            assertTrue(fraction in previous..1f)
+            assertEquals(1f - fraction, pose.barProgress(1f - progress), 0.00001f)
+            previous = fraction
+        }
+    }
+
+    @Test
     fun poseInterpolatesFrameCornerAndShadowBetweenPageAndCard() {
         assertEquals(page, pose.frame(0f))
         assertEquals(card, pose.frame(1f))

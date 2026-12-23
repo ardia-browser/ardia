@@ -1465,6 +1465,15 @@ mod tests {
             hiding_host("https://www.co.uk/a").as_deref(),
             Some("www.co.uk")
         );
+        assert_eq!(
+            hiding_host("https://example.com./a").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            hiding_host("https://www.github.io./a").as_deref(),
+            Some("www.github.io")
+        );
+        assert_eq!(hiding_host("https://example.com../a"), None);
         assert!(covers_host("example.com", "www.example.com"));
         assert!(covers_host("example.com", "news.example.com"));
         assert!(!covers_host("example.com", "badexample.com"));

@@ -60,6 +60,7 @@ pub fn site_origin(url: &str) -> Option<String> {
 
 pub fn hiding_host(url: &str) -> Option<String> {
     let (_, host, _) = exact_http_origin(url)?;
+    let host = host.strip_suffix('.').unwrap_or(&host).to_owned();
     let valid = !host.is_empty()
         && !host.starts_with('.')
         && !host.ends_with('.')

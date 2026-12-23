@@ -89,6 +89,7 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
         "toggleMute:site",
         &["mute site", "unmute site", "silence site"],
     ),
+    ("toggleReader", &["hide reader", "reader mode"]),
     ("copyUrl", &["copy link"]),
     ("copyUrlAsMarkdown", &["markdown link"]),
     ("bookmarkPage", &["add bookmark", "bookmark"]),

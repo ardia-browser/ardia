@@ -228,7 +228,7 @@ private fun SettingsSearch(query: String, onQuery: (String) -> Unit) {
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .settingsMargins()
             .padding(vertical = 8.dp)
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(Corners.pill)
             .background(scheme.surfaceBright)
             .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -253,7 +253,7 @@ private fun SettingsSearch(query: String, onQuery: (String) -> Unit) {
             )
         }
         if (query.isNotEmpty()) {
-            BarIconButton(ArdiaSymbols.xmarkCircleFill, "Clear Search", { onQuery("") }, size = 16.dp, width = 28.dp)
+            BarIconButton(ArdiaSymbols.xmarkCircleFill, "Clear Search", { onQuery("") }, size = 16.dp)
         }
     }
 }

@@ -457,4 +457,22 @@ test("command fill refuses cross-origin forms, focused iframes, unrelated inputs
   assert.equal(typeof scopedOffer.request, "number");
   scoped.send({ type: "fill", expectOrigin: ORIGIN, request: scopedOffer.request, username: "octo", password: "secret", totp: "654321" });
   assert.deepEqual([userA.value, passA.value, alienOtp.value], ["octo", "secret", ""]);
+
+  const otpOnly = new Page(ORIGIN);
+  const otpForm = otpOnly.form();
+  const otpInput = otpOnly.input(otpForm, "text");
+  otpInput.autocomplete = "one-time-code";
+  otpOnly.focus(otpInput);
+  const otpOffer = otpOnly.send({ type: "identify" }) as { request: number };
+  assert.equal(typeof otpOffer.request, "number");
+  otpOnly.send({ type: "fill", expectOrigin: ORIGIN, request: otpOffer.request, username: "octo", password: "secret", totp: "987654" });
+  assert.equal(otpInput.value, "987654");
+
+  const crossOtp = new Page(ORIGIN);
+  const badOtpForm = crossOtp.form();
+  badOtpForm.attrs.set("action", "https://evil.example/otp");
+  const badOtp = crossOtp.input(badOtpForm, "text");
+  badOtp.autocomplete = "one-time-code";
+  crossOtp.focus(badOtp);
+  assert.equal((crossOtp.send({ type: "identify" }) as { request: number | null }).request, null);
 });

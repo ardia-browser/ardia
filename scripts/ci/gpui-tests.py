@@ -617,15 +617,76 @@ def hashed_cargo_output(unit, name, suffix):
     return folder / f"{name.replace('-', '_')}-{digest}{suffix}"
 
 
+def package_source_mtime(metadata):
+    manifest = Path(metadata["manifest_path"])
+    root = manifest.parent
+    newest = 0
+    files = [manifest, root / "build.rs"]
+    roots = set()
+    for target in metadata.get("targets", ()):
+        if any(kind in ("lib", "rlib", "proc-macro", "cdylib", "dylib") for kind in target.get("kind", ())):
+            src = Path(target["src_path"])
+            files.append(src)
+            if src.parent != root and src.parent.is_dir():
+                roots.add(src.parent)
+    src_dir = root / "src"
+    if src_dir.is_dir():
+        roots.add(src_dir)
+    for path in files:
+        if path.is_file() and not path.is_symlink():
+            newest = max(newest, path.stat().st_mtime_ns)
+    for directory in roots:
+        for base, _, names in os.walk(directory, followlinks=False):
+            for name in names:
+                path = Path(base) / name
+                if not path.is_symlink():
+                    try:
+                        newest = max(newest, path.stat().st_mtime_ns)
+                    except OSError:
+                        pass
+    return newest
+
+
+def workspace_library_closures(workspace):
+    direct = {}
+    for package, metadata in workspace.items():
+        direct[package] = {
+            dep["name"] for dep in metadata.get("dependencies", ())
+            if dep.get("kind") in (None, "build") and dep["name"] in workspace and dep["name"] != package
+        }
+    closures = {}
+    for package in workspace:
+        seen = set()
+        pending = list(direct[package])
+        while pending:
+            dep = pending.pop()
+            if dep in seen:
+                continue
+            seen.add(dep)
+            pending.extend(direct.get(dep, ()))
+        closures[package] = seen
+    return closures
+
+
 def outdated_test_binaries(units, providers, current, active, declared):
+    if not declared:
+        return
     linked = {}
+    rebuilt_libs = {}
     for unit in current:
         (_, package, target, _, _), fingerprint, _ = units[unit]
-        if package in declared and target.startswith("lib-") and len(providers[fingerprint]) == 1:
+        if package in declared and target.startswith("lib-"):
             library = hashed_cargo_output(unit, "lib" + target[4:], ".rlib")
             if library in active and library.is_file():
-                linked[fingerprint] = library.stat().st_mtime_ns
+                mtime = library.stat().st_mtime_ns
+                if len(providers[fingerprint]) == 1:
+                    linked[fingerprint] = mtime
+                if mtime > rebuilt_libs.get(package, 0):
+                    rebuilt_libs[package] = mtime
+    if not linked and not rebuilt_libs:
+        return
     referenced = {dep for _, _, deps in units.values() for dep in deps}
+    candidates = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
         if unit in current or fingerprint in referenced or package not in declared or not target.startswith(TEST_TARGETS):
@@ -633,9 +694,40 @@ def outdated_test_binaries(units, providers, current, active, declared):
         name = next(target[len(prefix):] for prefix in TEST_TARGETS if target.startswith(prefix))
         binary = hashed_cargo_output(unit, name, ".exe" if sys.platform == "win32" else "")
         if binary.is_file() and not binary.is_symlink():
-            modified = binary.stat().st_mtime_ns
-            if any(linked.get(dep, 0) > modified for dep in dependencies):
-                yield unit
+            candidates.append((unit, package, target, dependencies, binary.stat().st_mtime_ns))
+    if not candidates:
+        return
+    closures = {}
+    closure_source_mtime = {}
+    if rebuilt_libs:
+        workspace = workspace_packages()
+        closures = workspace_library_closures(workspace)
+        source_mtime = {}
+
+        def pkg_mtime(pkg):
+            if pkg not in source_mtime:
+                metadata = workspace.get(pkg)
+                source_mtime[pkg] = package_source_mtime(metadata) if metadata else 0
+            return source_mtime[pkg]
+
+        for pkg in rebuilt_libs:
+            if pkg in workspace:
+                closure_source_mtime[pkg] = max(
+                    (pkg_mtime(item) for item in (pkg, *closures.get(pkg, ()))),
+                    default=0,
+                )
+    for unit, package, target, dependencies, modified in candidates:
+        transitive = cargo_dependency_closure(units, providers, [unit]) - {unit}
+        if any(linked.get(dep, 0) > modified for dep in dependencies) or any(
+            linked.get(units[dep_unit][1], 0) > modified for dep_unit in transitive
+        ):
+            yield unit
+            continue
+        watched = set(closures.get(package, ()))
+        if target.startswith(("test-lib-", "test-integration-test-")):
+            watched.add(package)
+        if any(rebuilt_libs.get(pkg, 0) > modified and closure_source_mtime.get(pkg, 0) > modified for pkg in watched):
+            yield unit
 
 
 def propagate_stale_dependencies(units, providers, current, reasons, variants):

@@ -520,6 +520,41 @@ fn option_characters_are_resolved_without_a_menu_equivalent() {
 }
 
 #[test]
+fn a_page_keeps_the_keys_given_to_command_bar_results() {
+    use ardia_engine::macos::menu::MenuContext;
+    use ardia_state::shortcuts::{Platform, Shortcut, set_override};
+
+    for id in ["showActions", "openResultInBackground"] {
+        for (glyphs, chord) in [("⌘K", "cmd-k"), ("⌥J", "alt-j")] {
+            let keys = Shortcut::parse_glyphs(glyphs).unwrap();
+            let mut state = ardia_state::BrowserState::default();
+            let shortcuts = &mut std::sync::Arc::make_mut(&mut state.settings).shortcuts;
+            set_override(shortcuts, id, Some(&keys));
+            let map = state.shortcut_map(Platform::Mac);
+            assert_eq!(map.command_for(&keys), Some(id));
+            assert!(
+                !crate::mac_switcher_keys::option_character_command(id, &keys),
+                "{id} takes {glyphs} from the page"
+            );
+            for windowless in [false, true] {
+                let mut bar = native::menu_bar(&MenuContext::default());
+                native::apply_shortcuts_on(
+                    &mut bar,
+                    &map,
+                    &ardia_state::shortcuts::ShiftLayer::us(),
+                    windowless,
+                );
+                let held = native::commands_with_keys(&bar);
+                assert!(
+                    !held.iter().any(|(_, _, key)| key == chord),
+                    "{id} holds {glyphs} in the menu"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn keys_moved_in_settings_move_in_the_menu_a_focused_page_uses() {
     use ardia_engine::macos::menu::MenuContext;
     use ardia_state::shortcuts::{Platform, Shortcut, set_override};
@@ -634,7 +669,7 @@ fn custom_keys_replace_aliases_and_can_claim_another_commands_default() {
 }
 
 #[test]
-fn every_command_reaches_the_menu_bar_once_it_has_a_key() {
+fn every_command_but_the_bar_only_ones_reaches_the_menu_bar_once_it_has_a_key() {
     use ardia_engine::macos::menu::MenuContext;
     use ardia_state::shortcuts::{Platform, Shortcut, ShortcutMap, default_sources, set_override};
 
@@ -674,7 +709,10 @@ fn every_command_reaches_the_menu_bar_once_it_has_a_key() {
                 )
                 .collect();
             rows.dedup();
-            rows != [*id]
+            let bar_only = ardia_state::commands::Command::parse_id(id)
+                .is_some_and(|(command, _)| command.acts_on_bar_result());
+            let expected: &[&str] = if bar_only { &[] } else { &[*id] };
+            rows != expected
         })
         .collect();
     assert_eq!(wrong, Vec::<&str>::new());

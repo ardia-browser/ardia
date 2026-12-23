@@ -352,7 +352,7 @@ private fun DeckGroupCard(
                                     sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                                     animatedVisibilityScope = animatedVisibilityScope,
                                     boundsTransform = { _, _ ->
-                                        androidx.compose.animation.core.tween(240, easing = EmphasizedDecelerate)
+                                        deckGroupBoundsSpec()
                                     },
                                 )
                                 .graphicsLayer {

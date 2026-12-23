@@ -383,7 +383,7 @@ fun TabDeck(
                         if (reduceMotion) {
                             fadeIn(tween(120)) togetherWith fadeOut(tween(120))
                         } else {
-                            fadeIn(tween(240, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(180, easing = EmphasizedAccelerate))
+                            fadeIn(tween(160)) togetherWith fadeOut(tween(150, delayMillis = 120))
                         }
                     },
                     label = "deckGroupsMorph",
@@ -639,6 +639,26 @@ fun TabDeck(
         }
     }
     naming?.let { GroupNameDialog(browser, it) { naming = null } }
+}
+
+internal fun deckGroupBoundsSpec() = tween<androidx.compose.ui.geometry.Rect>(
+    durationMillis = 300,
+    easing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.2f, 1f),
+)
+
+@Composable
+private fun Modifier.fadeUngroupedTab(
+    scope: AnimatedVisibilityScope,
+    enabled: Boolean,
+): Modifier {
+    if (!enabled) return this
+    return with(scope) {
+        this@fadeUngroupedTab.animateEnterExit(
+            enter = fadeIn(tween(200, delayMillis = 80)),
+            exit = fadeOut(tween(160)),
+            label = "ungroupedTab",
+        )
+    }
 }
 
 internal class DeckStackPosition {
@@ -909,6 +929,7 @@ private fun GridTile(
     Column(
         modifier
             .fillMaxWidth()
+            .fadeUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
             .graphicsLayer {
                 translationX = swipe.value
                 alpha = if (hidden) 0f else TabGridGeometry.swipeFade(swipe.value / density, g.columnWidth)
@@ -965,13 +986,13 @@ private fun GridTile(
             }
         }
         Box(Modifier.fillMaxWidth()) {
-            val sharedModifier = if (sharedTransitionScope != null) {
+            val sharedModifier = if (sharedTransitionScope != null && groupName != null) {
                 with(sharedTransitionScope) {
                     Modifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         boundsTransform = { _, _ ->
-                            tween(240, easing = EmphasizedDecelerate)
+                            deckGroupBoundsSpec()
                         },
                     )
                 }
@@ -1117,19 +1138,20 @@ private fun DeckCard(
         Modifier
             .offset { IntOffset(g.leading(relative()).roundToInt(), (g.cardTop + liftOffset.value).roundToInt() - (headerHeight + headerGap).roundToPx()) }
             .zIndex(z)
+            .fadeUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
             .graphicsLayer { alpha = if (hidden) 0f else (1f + liftOffset.value / fadeReach).coerceIn(0f, 1f) },
     ) {
         Column {
             DeckHeader(tab = tab, title = title, visible = visible, width = cardWidth, height = headerHeight, onClose = onClose)
             Spacer(Modifier.height(headerGap))
-            val sharedModifier = if (sharedTransitionScope != null) {
+            val sharedModifier = if (sharedTransitionScope != null && groupName != null) {
                 with(sharedTransitionScope) {
                     Modifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         renderInOverlayDuringTransition = false,
                         boundsTransform = { _, _ ->
-                            tween(240, easing = EmphasizedDecelerate)
+                            deckGroupBoundsSpec()
                         },
                     )
                 }

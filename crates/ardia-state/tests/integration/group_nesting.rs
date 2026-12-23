@@ -601,3 +601,223 @@ fn reopening_tabs_does_not_copy_a_parent_that_moved_to_another_window() {
         assert_eq!((&group.window_id, &group.parent_id), (&here, &None));
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Moved {
+    Nowhere,
+    ToAnotherWindow,
+    ToAnotherProfile,
+}
+
+const LEVELS: [&str; 3] = ["Trip", "Hotels", "Rooms"];
+
+fn holders_of(w: &World, tab: &ardia_state::TabId) -> Vec<ardia_state::GroupId> {
+    let mut holders: Vec<_> = w
+        .state
+        .groups
+        .values()
+        .filter(|g| g.tab_ids.contains(tab))
+        .map(|g| g.id.clone())
+        .collect();
+    holders.sort_by_key(|g| ardia_state::groups::depth(&w.state.groups, g.as_str()));
+    holders
+}
+
+fn set_pinned(w: &mut World, group: &ardia_state::GroupId, pinned: bool) {
+    w.act(Action::UpdateGroup {
+        group: group.clone(),
+        patch: ardia_state::GroupPatch {
+            pinned: Some(pinned),
+            ..Default::default()
+        },
+    });
+}
+
+fn reopen_a_nest(closed: usize, auto: usize, was_pinned: bool, pinned: bool, moved: Moved) {
+    let case = format!("{closed} closed, auto {auto:03b}, {was_pinned} to {pinned}, {moved:?}");
+    let mut w = World::new();
+    let there = w.open();
+    let here = w.open();
+    let profile = w.default_profile();
+    let other = w.create_profile("Other");
+    let loose = w.open_tab(&here, "loose.test");
+    let tabs: Vec<_> = (0..6)
+        .map(|i| w.open_tab(&here, &format!("t{i}.test")))
+        .collect();
+
+    let ids: Vec<_> = LEVELS
+        .iter()
+        .enumerate()
+        .map(|(level, name)| group(&mut w, &tabs[level * 2..].iter().collect::<Vec<_>>(), name))
+        .collect();
+    set_pinned(&mut w, &ids[0], was_pinned);
+    for (level, id) in ids.iter().enumerate() {
+        w.act(Action::UpdateGroup {
+            group: id.clone(),
+            patch: ardia_state::GroupPatch {
+                auto_ungroup: Some(auto & (1 << level) != 0),
+                ..Default::default()
+            },
+        });
+    }
+
+    w.act(Action::ActivateTab { tab: loose });
+    let mut lineages = Vec::new();
+    for tab in tabs.iter().rev().take(closed) {
+        let url = w.state.tabs[tab].url.clone();
+        let lineage = holders_of(&w, tab);
+        w.close(&[tab]);
+        if was_pinned {
+            w.act(Action::RemoveClosedPin { tab: tab.clone() });
+        }
+        check_invariants(&w.state);
+        assert!(!w.state.tabs.contains_key(tab), "{case}: {url} closed");
+
+        let entry = w
+            .state
+            .closed
+            .tabs
+            .iter()
+            .find(|c| c.tab.url == url && !c.pinned_tile)
+            .map(|c| c.id.clone())
+            .expect("a closed entry");
+        lineages.push((url, entry, lineage));
+    }
+
+    if let Some(root) = ids.iter().find(|id| w.state.groups.contains_key(*id)) {
+        set_pinned(&mut w, root, pinned);
+    }
+    if let Some(root) = ids.iter().find(|id| w.state.groups.contains_key(*id)) {
+        match moved {
+            Moved::Nowhere => {}
+            Moved::ToAnotherWindow => {
+                w.act(Action::MoveGroupToWindow {
+                    group: root.clone(),
+                    window: there.clone(),
+                });
+            }
+            Moved::ToAnotherProfile => {
+                w.act(Action::MoveGroupToProfile {
+                    group: root.clone(),
+                    profile: other,
+                    background: true,
+                    place: None,
+                });
+            }
+        }
+        check_invariants(&w.state);
+    }
+    let homes: Vec<_> = ids
+        .iter()
+        .map(|id| w.state.groups.get(id).map(|g| g.window_id.clone()))
+        .collect();
+
+    for (url, entry, lineage) in lineages.iter().rev() {
+        let back = w
+            .act(Action::RestoreClosed {
+                id: entry.clone(),
+                window: Some(here.clone()),
+            })
+            .tab
+            .expect("a reopened tab");
+        check_invariants(&w.state);
+        assert_eq!(&w.state.tabs[&back].url, url, "{case}");
+
+        let expected: Vec<_> = lineage
+            .iter()
+            .filter(|id| {
+                let level = ids.iter().position(|i| i == *id).unwrap();
+                let dissolves = auto & (1 << level) != 0 && !was_pinned;
+                match &homes[level] {
+                    Some(home) if *home == here => true,
+                    Some(_) => !dissolves && lineage.last() == Some(id),
+                    None => !dissolves,
+                }
+            })
+            .map(|id| LEVELS[ids.iter().position(|i| i == id).unwrap()])
+            .collect();
+        let holders = holders_of(&w, &back);
+        let names: Vec<_> = holders
+            .iter()
+            .map(|id| w.state.groups[id].name.as_str())
+            .collect();
+        assert_eq!(names, expected, "{case}: groups around {url}");
+
+        let joins_open = ids
+            .iter()
+            .zip(&homes)
+            .any(|(id, home)| lineage.contains(id) && home.as_ref() == Some(&here));
+        let pin = if joins_open { pinned } else { was_pinned };
+        for id in &holders {
+            let group = &w.state.groups[id];
+            assert_eq!(group.pinned, pin, "{case}: pin of {}", group.name);
+        }
+
+        for (name, home) in LEVELS.iter().zip(&homes) {
+            if home.as_ref().is_some_and(|home| *home != here) {
+                continue;
+            }
+            let copies = w
+                .state
+                .groups
+                .values()
+                .filter(|g| g.name == *name && g.window_id == here && g.profile_id == profile)
+                .count();
+            assert!(copies <= 1, "{case}: {copies} copies of {name}");
+        }
+    }
+}
+
+#[test]
+fn reopened_tabs_find_their_groups_in_every_state_of_a_nest() {
+    for closed in 1..=6 {
+        for auto in 0..1 << LEVELS.len() {
+            for (was_pinned, pinned) in [(false, false), (false, true), (true, false), (true, true)]
+            {
+                for moved in [
+                    Moved::Nowhere,
+                    Moved::ToAnotherWindow,
+                    Moved::ToAnotherProfile,
+                ] {
+                    reopen_a_nest(closed, auto, was_pinned, pinned, moved);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_group_reopened_past_the_nesting_limit_folds_into_its_parent() {
+    let limit = ardia_state::groups::MAX_GROUP_DEPTH;
+    let mut w = World::new();
+    let win = w.open();
+    let loose = w.open_tab(&win, "loose.test");
+    let tabs: Vec<_> = (0..=limit)
+        .map(|i| w.open_tab(&win, &format!("t{i}.test")))
+        .collect();
+    let chain: Vec<_> = (0..=limit)
+        .map(|level| {
+            let members: Vec<_> = tabs[level..].iter().collect();
+            group(&mut w, &members, &format!("Level {level}"))
+        })
+        .collect();
+    let side = group(&mut w, &[&loose], "Side");
+    w.close(&[&tabs[limit]]);
+    assert!(!w.state.groups.contains_key(&chain[limit]));
+    w.act(Action::MoveGroup {
+        group: chain[0].clone(),
+        before: None,
+        pinned: false,
+        parent: Some(side.clone()),
+    });
+
+    let back = w
+        .act(Action::ReopenClosed { window: Some(win) })
+        .tab
+        .expect("a reopened tab");
+    check_invariants(&w.state);
+
+    let mut expected = vec![side];
+    expected.extend_from_slice(&chain[..limit]);
+    assert_eq!(holders_of(&w, &back), expected);
+}

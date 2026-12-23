@@ -10,6 +10,8 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_extensions_sync_internal.h"
@@ -18,6 +20,8 @@
 #include "extensions/browser/api/storage/settings_namespace.h"
 #include "extensions/browser/api/storage/storage_area_namespace.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
+#include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/install_prefs_helper.h"
 #include "extensions/browser/management_policy.h"
 #include "extensions/common/api/storage.h"
 #include "extensions/common/extension.h"
@@ -56,14 +60,20 @@ StorageFrontend* SyncStorage(Profile* profile) {
   return frontend;
 }
 
-void OnRead(Reply reply, StorageFrontend::GetResult result) {
+void OnRead(Reply reply,
+            std::optional<std::string> installed,
+            StorageFrontend::GetResult result) {
   if (!result.status.success || !result.data) {
     reply.Send(base::DictValue().Set("state", "failed"));
     return;
   }
-  reply.Send(base::DictValue()
-                 .Set("state", "ok")
-                 .Set("values", std::move(*result.data)));
+  base::DictValue out;
+  out.Set("state", "ok");
+  out.Set("values", std::move(*result.data));
+  if (installed) {
+    out.Set("installed", *installed);
+  }
+  reply.Send(std::move(out));
 }
 
 class SettingsWrite : public base::RefCounted<SettingsWrite> {
@@ -160,9 +170,17 @@ AC_PROFILE_CALL(ac_extension_settings_read,
   if (!frontend) {
     return call.TakeReply().Send(base::DictValue().Set("state", "failed"));
   }
+  const base::Time first_install = extensions::GetFirstInstallTime(
+      extensions::ExtensionPrefs::Get(profile), id);
+  std::optional<std::string> installed_at;
+  if (!first_install.is_null()) {
+    installed_at = base::NumberToString(
+        first_install.InMillisecondsSinceUnixEpoch());
+  }
   frontend->GetValues(
       extension, extensions::StorageAreaNamespace::kSync, std::nullopt,
-      base::BindOnce(&ardia::OnRead, call.TakeReply()));
+      base::BindOnce(&ardia::OnRead, call.TakeReply(),
+                     std::move(installed_at)));
 }
 
 AC_PROFILE_CALL(ac_extension_settings_write,

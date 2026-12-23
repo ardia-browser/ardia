@@ -10,6 +10,8 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/crx_file/id_util.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
+#include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/install_prefs_helper.h"
 #include "extensions/browser/management_policy.h"
 #include "extensions/common/extension.h"
 
@@ -37,6 +39,7 @@ struct FakeStorage {
   bool remove_fails = false;
   bool set_fails = false;
   bool drop_profile_on_remove = false;
+  int64_t first_install_ms = 1700000000000;
   Profile* profile = nullptr;
   base::DictValue stored;
   std::vector<std::string> ops;
@@ -70,6 +73,15 @@ bool IdIsValid(std::string_view id) {
 namespace extensions {
 bool ManagementPolicy::UserMayModifySettings(const Extension*, std::u16string*) const {
   return policy_allows;
+}
+
+ExtensionPrefs* ExtensionPrefs::Get(content::BrowserContext*) {
+  static ExtensionPrefs prefs;
+  return &prefs;
+}
+
+base::Time GetFirstInstallTime(const ExtensionPrefs*, const ExtensionId&) {
+  return base::Time(storage.first_install_ms);
 }
 
 StorageFrontend* StorageFrontend::Get(content::BrowserContext*) {
@@ -258,6 +270,20 @@ void ReadReturnsValues() {
   Expect(read.ok && StateOf(read) == "ok", scenario, "read succeeds");
   const base::DictValue* values = read.result.FindDict("values");
   Expect(values && values->FindString("theme") && *values->FindString("theme") == "dark", scenario, "read returns values");
+  const std::string* installed = read.result.FindString("installed");
+  Expect(installed && *installed == "1700000000000", scenario, "read carries the first install time");
+}
+
+void UnknownInstallTimeLeavesItOut() {
+  const std::string scenario = "unknown install time";
+  Profile profile;
+  Reset(profile);
+  AddExtension(kId);
+  storage.first_install_ms = 0;
+  ardia::Outcome read;
+  Read(profile, kId, &read);
+  Expect(read.ok && StateOf(read) == "ok", scenario, "read succeeds");
+  Expect(!read.result.Find("installed"), scenario, "unknown install time leaves installed out");
 }
 
 void ReadFailureHasNoValues() {
@@ -270,6 +296,7 @@ void ReadFailureHasNoValues() {
   Read(profile, kId, &read);
   Expect(read.ok && StateOf(read) == "failed", scenario, "read failure says failed");
   Expect(!read.result.Find("values"), scenario, "read failure carries no values");
+  Expect(!read.result.Find("installed"), scenario, "read failure carries no installed time");
 }
 
 void DisabledExtensionWorks() {
@@ -412,6 +439,7 @@ int main() {
   PolicyManagedExtensionIsKept();
   NoStoragePermissionIsKept();
   ReadReturnsValues();
+  UnknownInstallTimeLeavesItOut();
   ReadFailureHasNoValues();
   DisabledExtensionWorks();
   WriteRemovesThenSets();

@@ -119,6 +119,10 @@ function ciTimeout(dir) {
   assert.match(readFileSync(join(dir, "bin/timeout"), "utf8"), /^#!\/usr\/bin\/env python3/);
 }
 const made = [];
+function withSigns(dir, signs) {
+  const script = join(dir, "repo", skill, "signed-carryover.sh");
+  writeFileSync(script, readFileSync(script, "utf8").replace(/^github_signs=".*"$/m, `github_signs="${signs.join(" ")}"`));
+}
 function setUp({ old = "gpui", item = false, hasTimeout = Boolean(realPath("timeout")) } = {}) {
   const dir = testFolder("signed-carry-");
   made.push(dir);
@@ -172,6 +176,8 @@ function runBash(args, { env, timeout = 60_000 }) {
     const timer = setTimeout(() => {
       timedOut = true;
       try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      child.stdout.destroy();
+      child.stderr.destroy();
     }, timeout);
     child.on("error", (error) => {
       clearTimeout(timer);
@@ -495,11 +501,6 @@ test("the tests refuse a machine nobody named, a wrong name and a claim to be CI
   assert.equal(refusal({ env: runner, host: "x", user: "runner", signs: true }), false);
   assert.equal(refusal({ env: { SIGNED_CARRY_TEST_HOST: "instabox-lubeman-1" }, host: "instabox-lubeman-1", user: "admin", signs: false }), false);
 });
-
-function withSigns(dir, signs) {
-  const script = join(dir, "repo", skill, "signed-carryover.sh");
-  writeFileSync(script, readFileSync(script, "utf8").replace(/^github_signs=".*"$/m, `github_signs="${signs.join(" ")}"`));
-}
 
 test("any one file of a GitHub runner is enough, but only for the user runner", allowed, async () => {
   assert.ok(githubSigns.filter((sign) => sign.startsWith("/Users/runner/") || sign.startsWith("/opt/hca/")).length > 1, "a nightly must not depend on one path");

@@ -370,7 +370,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("page_window_drag/macos.rs queued", "data"),
     ("plugins/v3/event_journal.rs disk_tx", "data"),
     ("plugins/v3/event_journal.rs events", "data"),
-    ("plugins/v3/event_journal.rs pending_wipes", "data"),
+    ("plugins/v3/event_journal/disk.rs pending_wipes", "data"),
     ("plugins/v3/host/cdp.rs closed_unseen", "data"),
     ("plugins/v3/inspector/audit.rs entries", "data"),
     ("plugins/v3/inspector/ledger.rs tail", "data"),
@@ -902,6 +902,7 @@ fn declared_queue(line: &str) -> Option<String> {
     let kept = line
         .trim_start()
         .trim_start_matches("pub(crate) ")
+        .trim_start_matches("pub(super) ")
         .trim_start_matches("pub ");
     if kept.starts_with("let ") || kept.contains("fn ") || kept.starts_with("//") {
         return None;
@@ -1020,6 +1021,12 @@ fn an_injected_queue_without_a_token_is_caught_and_a_carried_one_is_not() {
             "injected.rs queued_fetches".to_owned(),
             "injected.rs pending_queue".to_owned()
         ]
+    );
+    let shared =
+        "pub(super) struct Disk {\n    pub(super) pending_wipes: Arc<Mutex<Vec<String>>>,\n}\n";
+    assert_eq!(
+        raw_queues("injected.rs", shared),
+        vec!["injected.rs pending_wipes".to_owned()]
     );
     let aliased = "type Unbound =\n    std::collections::VecDeque<(u64, Vec<Event>)>;\ntype Carried = std::collections::VecDeque<(\n    u64,\n    Vec<crate::counted::Counted<Event>>,\n)>;\n";
     assert_eq!(

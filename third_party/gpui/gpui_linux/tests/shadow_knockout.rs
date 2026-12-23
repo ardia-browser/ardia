@@ -1,8 +1,11 @@
 #![cfg(any(target_os = "linux", target_os = "freebsd"))]
 
+use std::borrow::Cow;
+
 use gpui::{
-    Bounds, ContentMask, Corners, DevicePixels, PlatformHeadlessRenderer as _, Point, Quad, Rgba,
-    ScaledPixels, Scene, Shadow, point, size,
+    AtlasKey, Bounds, ContentMask, Corners, DevicePixels, ImageId, PlatformHeadlessRenderer as _,
+    Point, PolychromeSprite, Quad, RenderImageParams, Rgba, ScaledPixels, Scene, Shadow, point,
+    size,
 };
 use gpui_wgpu::WgpuHeadlessRenderer;
 
@@ -62,21 +65,27 @@ fn knocked_out_shadow_scene(shadowed: bool, knocked_out: bool) -> Scene {
     scene
 }
 
-#[test]
-fn a_knocked_out_shadow_leaves_its_element_untouched_and_shades_only_outside() {
-    assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
-    assert_eq!(std::mem::offset_of!(Shadow, knockout), 27 * 4);
-    let mut renderer = match WgpuHeadlessRenderer::new() {
-        Ok(renderer) => renderer,
+fn headless_renderer() -> Option<WgpuHeadlessRenderer> {
+    match WgpuHeadlessRenderer::new() {
+        Ok(renderer) => Some(renderer),
         Err(error) => {
             assert!(
                 std::env::var_os("CI").is_none()
                     || std::env::var_os("ARDIA_ALLOW_NO_GPU_TESTS").is_some(),
-                "wgpu shadow knockout pixel test requires a headless renderer in CI: {error:#}"
+                "wgpu pixel tests require a headless renderer in CI: {error:#}"
             );
             eprintln!("skipped: no wgpu adapter ({error:#})");
-            return;
+            None
         }
+    }
+}
+
+#[test]
+fn a_knocked_out_shadow_leaves_its_element_untouched_and_shades_only_outside() {
+    assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
+    assert_eq!(std::mem::offset_of!(Shadow, knockout), 27 * 4);
+    let Some(mut renderer) = headless_renderer() else {
+        return;
     };
     let window = size(DevicePixels(96), DevicePixels(80));
     let bare = renderer
@@ -154,4 +163,112 @@ fn every_wgsl_variant_validates_with_shadow_knockout_and_matches_shadow_word_lay
             .validate(&module)
             .unwrap_or_else(|err| panic!("{name} wgsl failed validation: {err}"));
     }
+}
+
+const DRAWN_SIDE: i32 = 16;
+
+fn drawn_row(
+    renderer: &mut WgpuHeadlessRenderer,
+    image: usize,
+    side: i32,
+    texel: fn(i32) -> [u8; 4],
+) -> Vec<u8> {
+    let bytes: Vec<u8> = (0..side * side).flat_map(|i| texel(i % side)).collect();
+    let tile = renderer
+        .sprite_atlas()
+        .get_or_insert_with(
+            AtlasKey::Image(RenderImageParams {
+                image_id: ImageId(image),
+                frame_index: 0,
+                half_float: false,
+            }),
+            &mut || {
+                Ok(Some((
+                    size(DevicePixels(side), DevicePixels(side)),
+                    Cow::Borrowed(&bytes),
+                )))
+            },
+        )
+        .expect("image uploaded")
+        .expect("image tile");
+    let bounds = Bounds {
+        origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+        size: size(
+            ScaledPixels(DRAWN_SIDE as f32),
+            ScaledPixels(DRAWN_SIDE as f32),
+        ),
+    };
+    let mut scene = Scene::default();
+    scene.insert_primitive(Quad {
+        bounds,
+        content_mask: ContentMask { bounds },
+        background: gpui::white().into(),
+        ..Default::default()
+    });
+    scene.insert_primitive(PolychromeSprite {
+        order: 0,
+        pad: 0,
+        grayscale: false.into(),
+        bounds,
+        content_mask: ContentMask { bounds },
+        corner_radii: Corners::default(),
+        tile,
+        opacity: 1.,
+    });
+    scene.finish();
+    let window = size(DevicePixels(DRAWN_SIDE), DevicePixels(DRAWN_SIDE));
+    let shown = renderer
+        .render_scene_to_image(&scene, window)
+        .expect("image scene rendered");
+    (0..DRAWN_SIDE as u32)
+        .map(|x| shown.get_pixel(x, 8).0[0])
+        .collect()
+}
+
+#[test]
+fn a_shrunk_image_averages_its_texels_instead_of_skipping_them() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    for (image, side) in [(9_001, 64), (9_002, 256)] {
+        let row = drawn_row(&mut renderer, image, side, |x| {
+            let level = if x % 4 == 0 { 255 } else { 0 };
+            [level, level, level, 255]
+        });
+        assert!(
+            row.iter().all(|level| (62..=66).contains(level)),
+            "{side}px image: {row:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shrunk_image_takes_no_color_from_transparent_texels() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    for (image, side) in [(9_003, 48), (9_005, 64), (9_006, 80)] {
+        let row = drawn_row(&mut renderer, image, side, |x| {
+            if x % 2 == 0 { [255; 4] } else { [0; 4] }
+        });
+        assert!(
+            row.iter().all(|level| *level >= 253),
+            "{side}px image: {row:?}"
+        );
+    }
+}
+
+#[test]
+fn an_image_drawn_at_its_own_size_keeps_its_texels() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    let row = drawn_row(&mut renderer, 9_004, DRAWN_SIDE, |x| {
+        let level = if x % 2 == 0 { 255 } else { 0 };
+        [level, level, level, 255]
+    });
+    let expected: Vec<u8> = (0..DRAWN_SIDE)
+        .map(|x| if x % 2 == 0 { 255 } else { 0 })
+        .collect();
+    assert_eq!(row, expected);
 }

@@ -1351,9 +1351,41 @@ struct PolychromeSpriteFragmentInput {
     float4 position: SV_Position;
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
+    nointerpolation float4 footprint: TEXCOORD2;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
+
+static const float MAX_MINIFICATION_TAPS = 16.0;
+
+float4 minification_footprint(float2 drawn_size, AtlasTile tile) {
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 texels_per_pixel = float2(tile.bounds.size) / max(drawn_size, 1.0);
+    bool shrinks_past_half = any(texels_per_pixel > 2.02);
+    float2 taps = shrinks_past_half ? clamp(ceil(texels_per_pixel - 0.01), 1.0, MAX_MINIFICATION_TAPS) : float2(1.0, 1.0);
+    return float4(texels_per_pixel / atlas_size, taps);
+}
+
+float4 sample_minified(float2 tile_position, float4 footprint) {
+    float2 taps = footprint.zw;
+    if (all(taps == 1.0)) {
+        return t_sprite.SampleLevel(s_sprite, tile_position, 0.0);
+    }
+    float2 atlas_size;
+    t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
+    float2 tap_step = footprint.xy / taps;
+    float2 first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
+    float4 total = 0.0;
+    [loop] for (float y = 0.0; y < taps.y; y += 1.0) {
+        [loop] for (float x = 0.0; x < taps.x; x += 1.0) {
+            float2 texel_center = floor((first_tap + float2(x, y) * tap_step) * atlas_size) + 0.5;
+            float4 tap = t_sprite.SampleLevel(s_sprite, texel_center / atlas_size, 0.0);
+            total += float4(tap.rgb * tap.a, tap.a);
+        }
+    }
+    return float4(total.rgb / max(total.a, 0.00001), total.a / (taps.x * taps.y));
+}
 
 PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
     float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
@@ -1369,11 +1401,12 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     bool simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
+    output.footprint = minification_footprint(sprite.bounds.size, sprite.tile);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = t_sprite.Sample(s_sprite, input.tile_position);
+    float4 color = sample_minified(input.tile_position, input.footprint);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }

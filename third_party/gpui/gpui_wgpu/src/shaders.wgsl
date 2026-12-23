@@ -1443,6 +1443,36 @@ struct PolySpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
     @location(2) @interpolate(flat) opacity: f32,
+    @location(3) @interpolate(flat) footprint: vec4<f32>,
+}
+
+const MAX_MINIFICATION_TAPS: f32 = 16.0;
+
+fn minification_footprint(drawn_size: vec2<f32>, tile: AtlasTile) -> vec4<f32> {
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let texels_per_pixel = vec2<f32>(tile.bounds.size) / max(drawn_size, vec2<f32>(1.0));
+    let shrinks_past_half = any(texels_per_pixel > vec2<f32>(2.02));
+    let taps = select(vec2<f32>(1.0), clamp(ceil(texels_per_pixel - 0.01), vec2<f32>(1.0), vec2<f32>(MAX_MINIFICATION_TAPS)), shrinks_past_half);
+    return vec4<f32>(texels_per_pixel / atlas_size, taps);
+}
+
+fn sample_minified(tile_position: vec2<f32>, footprint: vec4<f32>) -> vec4<f32> {
+    let taps = footprint.zw;
+    if (all(taps == vec2<f32>(1.0))) {
+        return textureSampleLevel(t_sprite, s_sprite, tile_position, 0.0);
+    }
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let tap_step = footprint.xy / taps;
+    let first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
+    var total = vec4<f32>(0.0);
+    for (var y = 0.0; y < taps.y; y += 1.0) {
+        for (var x = 0.0; x < taps.x; x += 1.0) {
+            let texel_center = floor((first_tap + vec2<f32>(x, y) * tap_step) * atlas_size) + 0.5;
+            let texel = textureSampleLevel(t_sprite, s_sprite, texel_center / atlas_size, 0.0);
+            total += vec4<f32>(texel.rgb * texel.a, texel.a);
+        }
+    }
+    return vec4<f32>(total.rgb / max(total.a, 0.00001), total.a / (taps.x * taps.y));
 }
 
 @vertex
@@ -1457,12 +1487,13 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     out.opacity = sprite.opacity;
+    out.footprint = minification_footprint(sprite.bounds.size, sprite.tile);
     return out;
 }
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    var color = textureSample(t_sprite, s_sprite, input.tile_position);
+    var color = sample_minified(input.tile_position, input.footprint);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(color, input.opacity);
     }

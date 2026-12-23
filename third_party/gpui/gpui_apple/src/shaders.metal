@@ -463,6 +463,8 @@ float blurred_rounded_rect(float2 center_to_point, PreparedBlurredRoundedRect pr
   return scale * (erf7(s_inv * (min_edge + d)) - erf7(s_inv * d));
 }
 
+constant float MAX_MINIFICATION_TAPS = 16.;
+
 vertex UberInput uber_vertex(
     uint vertex_id [[vertex_id]], uint instance [[instance_id]],
     constant UberSlot *slots [[buffer(2)]],
@@ -492,6 +494,15 @@ vertex UberInput uber_vertex(
     float2 tile_origin = float2(float(quad.aux0 & 0xffffu), float(quad.aux0 >> 16));
     float2 tile_size = float2(float(quad.aux1 & 0xffffu), float(quad.aux1 >> 16));
     output.tile_position = (tile_origin + unit * tile_size) * pass->inv_tex_sizes[tex_index];
+    if (kind == Poly) {
+      float2 drawn_size = float2(quad.bounds.size.width, quad.bounds.size.height);
+      float2 texels_per_pixel = tile_size / max(drawn_size, 1.);
+      bool shrinks_past_half = any(texels_per_pixel > 2.02);
+      float2 taps = shrinks_past_half
+          ? clamp(ceil(texels_per_pixel - 0.01), 1., MAX_MINIFICATION_TAPS)
+          : float2(1.);
+      output.extra0 = float4(texels_per_pixel * pass->inv_tex_sizes[tex_index], taps);
+    }
   } else if (kind == ShadowKind) {
     constant ShadowExtra &shadow = slots[pass->extra_base + quad.aux1].shadow;
     if (shadow.blur_radius != 0.) {
@@ -570,13 +581,35 @@ float4 shade_wave(UberInput input, constant UberQuad &underline) {
   return input.color * float4(1., 1., 1., alpha);
 }
 
+float4 sample_minified(texture2d<float> atlas, sampler linear_sampler,
+                       float2 tile_position, float4 footprint) {
+  float2 taps = footprint.zw;
+  if (all(taps == 1.)) {
+    return atlas.sample(linear_sampler, tile_position);
+  }
+  float2 atlas_size = float2(atlas.get_width(), atlas.get_height());
+  float2 tap_step = footprint.xy / taps;
+  float2 first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
+  float4 total = float4(0.);
+  for (float y = 0.; y < taps.y; y += 1.) {
+    for (float x = 0.; x < taps.x; x += 1.) {
+      float2 texel_center = floor((first_tap + float2(x, y) * tap_step) * atlas_size) + 0.5;
+      float4 tap = atlas.sample(linear_sampler, texel_center / atlas_size, level(0.));
+      total += float4(tap.rgb * tap.a, tap.a);
+    }
+  }
+  return float4(total.rgb / max(total.a, 0.00001), total.a / (taps.x * taps.y));
+}
+
 float4 shade_sprite(UberInput input, constant UberSlot *slots, texture2d<float> atlas) {
   constexpr sampler linear_sampler(mag_filter::linear, min_filter::linear);
   uint kind = input.kind_flags & 7u;
   if (kind == Mono && (input.kind_flags & 256u) != 0u && any(input.clip_distance < float4(0.))) {
     return float4(0.);
   }
-  float4 color = atlas.sample(linear_sampler, input.tile_position);
+  float4 color = kind == Poly
+      ? sample_minified(atlas, linear_sampler, input.tile_position, input.extra0)
+      : atlas.sample(linear_sampler, input.tile_position);
   if (kind == Mono) {
     return float4(input.color.rgb, input.color.a * color.a);
   }

@@ -56,6 +56,7 @@ NS_ASSUME_NONNULL_END
 
 extern "C" bool ardia_pip_user_in_another_app(void);
 extern "C" bool ardia_pip_is_video_window(void *_Nullable window);
+extern "C" bool ardia_pip_activation_claimed(void);
 extern "C" bool ardia_pip_consume_activation(void);
 
 namespace ardia_host {

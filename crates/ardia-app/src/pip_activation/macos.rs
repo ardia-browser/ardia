@@ -17,6 +17,7 @@ const COMMAND_FLAG: usize = 1 << 20;
 
 unsafe extern "C" {
     fn ardia_pip_is_video_window(window: *mut c_void) -> bool;
+    fn ardia_pip_activation_claimed() -> bool;
     fn ardia_pip_consume_activation() -> bool;
 }
 
@@ -42,6 +43,14 @@ struct Watch {
     webkit_return: Option<(u64, f64)>,
     pending_focus: Option<u64>,
     last_key_browser: Option<objc2::rc::Weak<AnyObject>>,
+}
+
+impl Watch {
+    fn webkit_return_pending(&self, now: f64) -> bool {
+        self.webkit_return.is_some_and(|(generation, when)| {
+            generation == self.command_watch && now - when < JUST_NOW_SECONDS
+        })
+    }
 }
 
 thread_local! {
@@ -129,6 +138,10 @@ pub fn install(coordinator: &Arc<AppCoordinator>) {
         return;
     }
     observe_app("NSApplicationDidResignActiveNotification", resigned_active);
+    observe_app(
+        "NSApplicationWillBecomeActiveNotification",
+        will_become_active,
+    );
     observe_app("NSApplicationDidBecomeActiveNotification", became_active);
     observe_workspace_activations();
     observe_keys();
@@ -245,15 +258,48 @@ pub(crate) fn claim_webkit_return(needs_activation: bool) {
     });
 }
 
+fn will_become_active() {
+    let now = uptime();
+    if unsafe { ardia_pip_activation_claimed() } || with(|w| w.webkit_return_pending(now)) {
+        return;
+    }
+    let Some(app) = (unsafe { app().as_ref() }) else {
+        return;
+    };
+    let Some(coordinator) = with(|w| w.coordinator.as_ref().and_then(ArcWeak::upgrade)) else {
+        return;
+    };
+    let (scene, _) = scene(app, with(|w| w.background), command_down, is_pip);
+    let leaving = with(|w| w.leaving);
+    if !leaving.returns_to_browser(now, &scene, || other_window_here(app, is_pip)) {
+        return;
+    }
+    let ordered: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![app, orderedWindows] };
+    if let Some(browser) = ordered.and_then(|ordered| browser_past_pip(&ordered, &coordinator)) {
+        bring_forward(&browser);
+    }
+}
+
+fn other_window_here(app: &AnyObject, is_pip: impl Fn(&AnyObject) -> bool) -> bool {
+    let windows: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![app, windows] };
+    windows.is_some_and(|windows| {
+        windows.iter().any(|w| {
+            let can_be_main: bool = unsafe { msg_send![&*w, canBecomeMainWindow] };
+            can_be_main && !is_pip(&w) && visible(&w) && on_active_space(&w)
+        })
+    })
+}
+
+fn bring_forward(window: &AnyObject) {
+    let nothing: *const AnyObject = std::ptr::null();
+    let _: () = unsafe { msg_send![window, makeKeyAndOrderFront: nothing] };
+}
+
 fn became_active() {
     let chromium_claimed = unsafe { ardia_pip_consume_activation() };
     let generation = with(|watch| {
-        let webkit_claimed = watch
-            .webkit_return
-            .take()
-            .is_some_and(|(generation, when)| {
-                generation == watch.command_watch && uptime() - when < JUST_NOW_SECONDS
-            });
+        let webkit_claimed = watch.webkit_return_pending(uptime());
+        watch.webkit_return = None;
         watch.pending_focus = (!chromium_claimed && !webkit_claimed).then_some(watch.command_watch);
         watch.pending_focus
     });
@@ -328,7 +374,10 @@ fn gives_focus_back(scene: Scene) -> bool {
     true
 }
 
-fn focus_browser_past_pip(ordered: &NSArray<AnyObject>, coordinator: &AppCoordinator) {
+fn browser_past_pip(
+    ordered: &NSArray<AnyObject>,
+    coordinator: &AppCoordinator,
+) -> Option<Retained<AnyObject>> {
     let last_key = with(|w| w.last_key_browser.as_ref().and_then(objc2::rc::Weak::load))
         .map(|window| Retained::as_ptr(&window) as usize);
     let browsers: Vec<Retained<AnyObject>> = ordered
@@ -349,14 +398,16 @@ fn focus_browser_past_pip(ordered: &NSArray<AnyObject>, coordinator: &AppCoordin
             last_key: last_key == Some(Retained::as_ptr(w) as usize),
         })
         .collect();
-    let Some(picked) = browser_to_focus(&shown) else {
+    browser_to_focus(&shown).map(|picked| browsers[picked].clone())
+}
+
+fn focus_browser_past_pip(ordered: &NSArray<AnyObject>, coordinator: &AppCoordinator) {
+    let Some(browser) = browser_past_pip(ordered, coordinator) else {
         return;
     };
-    let browser = browsers[picked].clone();
     let consent = crate::counted::token();
     let generation = with(|watch| watch.command_watch);
-    let nothing: *const AnyObject = std::ptr::null();
-    let _: () = unsafe { msg_send![&*browser, makeKeyAndOrderFront: nothing] };
+    bring_forward(&browser);
     let browser = objc2::rc::Weak::from_retained(&browser);
     main_after(RETURN_CHECK_SECONDS, move || {
         if with(|watch| watch.command_watch != generation) {
@@ -463,6 +514,11 @@ mod tests {
                 true
             }
 
+            #[unsafe(method(canBecomeMainWindow))]
+            fn can_become_main(&self) -> bool {
+                !self.ivars().keyless
+            }
+
             #[unsafe(method(isVisible))]
             fn visible(&self) -> bool {
                 !self.ivars().hidden
@@ -517,6 +573,42 @@ mod tests {
             assert!(!scene.pip_took_the_key());
             assert_eq!(app.ivars().ordered.get(), 0);
             assert_eq!(app.ivars().space.get(), usize::from(!hidden));
+        }
+    }
+
+    #[test]
+    fn a_webkit_return_is_pending_for_a_second_and_only_until_ardia_is_left_again() {
+        let mut watch = Watch {
+            command_watch: 3,
+            webkit_return: Some((3, 10.0)),
+            ..Watch::default()
+        };
+        assert!(watch.webkit_return_pending(10.5));
+        assert!(!watch.webkit_return_pending(11.5));
+        watch.command_watch = 4;
+        assert!(!watch.webkit_return_pending(10.5));
+    }
+
+    #[test]
+    fn only_a_shown_main_window_on_this_space_keeps_the_activation_here() {
+        let shown = |queries, pip| other_window_here(&probe(queries), move |_| pip);
+        assert!(shown(Queries::default(), false));
+        assert!(!shown(Queries::default(), true));
+        for queries in [
+            Queries {
+                keyless: true,
+                ..Queries::default()
+            },
+            Queries {
+                hidden: true,
+                ..Queries::default()
+            },
+            Queries {
+                elsewhere: true,
+                ..Queries::default()
+            },
+        ] {
+            assert!(!shown(queries, false));
         }
     }
 

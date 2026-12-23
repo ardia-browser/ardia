@@ -66,6 +66,7 @@ extern "C" bool ardia_pip_window_is_key(void) {
   return NSApp.isActive && ardia_pip_is_video_window((__bridge void *)NSApp.keyWindow);
 }
 
+extern "C" bool ardia_pip_activation_claimed(void) { return ardia_pip::BackToTabActivationPending(); }
 extern "C" bool ardia_pip_consume_activation(void) { return ardia_pip::ConsumeBackToTabActivation(); }
 
 extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {

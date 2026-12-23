@@ -47,13 +47,24 @@ impl Leaving {
             .is_some_and(|at| now - at < JUST_NOW_SECONDS)
     }
 
+    fn may_hand_back(&self, now: f64, command_down: bool) -> bool {
+        self.watching_command(now) && !self.command_held_since_leaving && !command_down
+    }
+
+    pub fn returns_to_browser(
+        &self,
+        now: f64,
+        scene: &Scene,
+        other_window_here: impl FnOnce() -> bool,
+    ) -> bool {
+        scene.pip_on_this_space
+            && !scene.modal
+            && !self.may_hand_back(now, scene.command_down)
+            && !other_window_here()
+    }
+
     pub fn hand_back(&self, now: f64, scene: &Scene, app_to_go_back_to: bool) -> HandBack {
-        let just_left = self.watching_command(now);
-        if !scene.pip_took_the_key()
-            || !just_left
-            || self.command_held_since_leaving
-            || scene.command_down
-        {
+        if !scene.pip_took_the_key() || !self.may_hand_back(now, scene.command_down) {
             return HandBack::No;
         }
         if !app_to_go_back_to {
@@ -170,6 +181,39 @@ mod tests {
             !leaving.command_held_since_leaving,
             "watched afresh each time Ardia is left"
         );
+    }
+
+    #[test]
+    fn coming_back_with_a_pip_on_screen_goes_to_the_browser_window() {
+        let returning = Scene {
+            active: false,
+            ..pip_scene()
+        };
+        let leaving = left_at(10.0);
+        assert!(leaving.returns_to_browser(12.0, &returning, || false));
+        assert!(
+            !leaving.returns_to_browser(12.0, &returning, || true),
+            "an Ardia window already on this Space is where to go"
+        );
+        assert!(
+            !leaving.returns_to_browser(10.4, &returning, || false),
+            "an activation just after leaving still gives focus back"
+        );
+        let held = Scene {
+            command_down: true,
+            ..returning
+        };
+        assert!(leaving.returns_to_browser(10.4, &held, || false));
+        let no_pip = Scene {
+            pip_on_this_space: false,
+            ..returning
+        };
+        assert!(!leaving.returns_to_browser(12.0, &no_pip, || panic!("asked without a PiP")));
+        let modal = Scene {
+            modal: true,
+            ..returning
+        };
+        assert!(!leaving.returns_to_browser(12.0, &modal, || false));
     }
 
     #[test]

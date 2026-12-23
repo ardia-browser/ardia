@@ -3367,6 +3367,8 @@ impl BrowserWindowView {
     pub(crate) fn open_new_tab_home(
         &self,
         home: &ardia_state::new_tab_extensions::NewTabChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<TabId> {
         let active = || {
             self.host
@@ -3385,12 +3387,15 @@ impl BrowserWindowView {
         });
         let tab = active().filter(|id| Some(id) != before.as_ref())?;
         self.host.opened_new_tab_home(&tab, home);
+        if !self.chrome_free_for_page(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         Some(tab)
     }
 
     fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
         let home = self.host.new_tab_home(&self.window_id);
-        if let Some(tab) = self.open_new_tab_home(&home) {
+        if let Some(tab) = self.open_new_tab_home(&home, window, cx) {
             self.host.dispatch(Action::AddToGroup {
                 group,
                 tabs: vec![tab.clone()],

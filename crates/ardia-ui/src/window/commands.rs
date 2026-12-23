@@ -113,7 +113,7 @@ impl BrowserWindowView {
         }
         let home = self.host.new_tab_home(&self.window_id);
         if home.url.is_some() {
-            let _ = self.open_new_tab_home(&home);
+            let _ = self.open_new_tab_home(&home, window, cx);
             self.on_store(ardia_state::Topics::ALL, window, cx);
             return;
         }

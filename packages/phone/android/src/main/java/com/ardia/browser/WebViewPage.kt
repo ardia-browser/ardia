@@ -60,7 +60,13 @@ internal class WebViewPage(
     setup: PageSetup,
     private var popup: PopupRequest?,
 ) : Page, DiscardablePage {
-    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title))
+    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
+        set(value) {
+            field = value
+            val has = value != null
+            if (mutableState.value.hasSavedHistory != has) update { it.copy(hasSavedHistory = has) }
+        }
+    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title, hasSavedHistory = savedBundle != null))
     private val mutableView = MutableStateFlow<View?>(null)
     private val mutableRequest = MutableStateFlow<PageRequest?>(null)
     private val mutableFind = MutableStateFlow<FindResult?>(null)
@@ -76,7 +82,6 @@ internal class WebViewPage(
 
     private var webView: WebView? = null
     internal val webViewOrNull: WebView? get() = webView
-    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
     private var firstVisit: VisitKind? = setup.firstVisit
     private var pendingUrl: String? = null
     private var desktopSite = savedBundle?.getBoolean(DESKTOP_SITE_KEY, false) ?: false

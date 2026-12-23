@@ -5886,9 +5886,11 @@ test("every release workflow gates every entry job to .github/OWNER.td", () => {
     for (const [jobId, job] of jobs) {
       if (job.needs) continue;
       const cond = String(job.if ?? "");
-      const match = /contains\(fromJSON\('(\[[^']*\])'\),\s*github\.actor\)/.exec(cond);
-      assert.ok(match, `${name} entry job ${jobId} must gate github.actor to .github/OWNER.td`);
-      assert.deepEqual(JSON.parse(match[1]).sort(), [...owners].sort(), `${name} ${jobId} actor list must match .github/OWNER.td`);
+      for (const field of ["github.actor", "github.triggering_actor"]) {
+        const match = new RegExp(`contains\\(fromJSON\\('(\\[[^']*\\])'\\),\\s*${field.replace(".", "\\.")}\\)`).exec(cond);
+        assert.ok(match, `${name} entry job ${jobId} must gate ${field} to .github/OWNER.td`);
+        assert.deepEqual(JSON.parse(match[1]).sort(), [...owners].sort(), `${name} ${jobId} ${field} list must match .github/OWNER.td`);
+      }
     }
   }
 });

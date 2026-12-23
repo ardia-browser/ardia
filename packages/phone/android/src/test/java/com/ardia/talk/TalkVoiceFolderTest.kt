@@ -334,8 +334,9 @@ class TalkVoiceFolderTest {
     }
 
     private fun tamper(file: File, text: String) {
-        val before = Files.getLastModifiedTime(file.toPath())
-        do file.writeText(text) while (Files.getLastModifiedTime(file.toPath()) == before)
+        val later = FileTime.fromMillis(file.lastModified() + 5_000)
+        file.writeText(text)
+        Files.setLastModifiedTime(file.toPath(), later)
     }
 
     @Test

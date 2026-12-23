@@ -14,28 +14,6 @@ fn write(database: &Path, name: &str, bytes: &[u8], at_ms: u64) {
         .expect("time");
 }
 
-fn wait_for_file_clock(dir: &Path) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis();
-    let probe = dir.join("file-clock");
-    loop {
-        std::fs::write(&probe, "tick").unwrap();
-        let stamp = std::fs::metadata(&probe).unwrap().modified().unwrap();
-        if stamp
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-            > now
-        {
-            break;
-        }
-        std::thread::yield_now();
-    }
-    std::fs::remove_file(probe).unwrap();
-}
-
 fn helper() -> Vec<u8> {
     Crash::of("renderer").bytes()
 }
@@ -310,17 +288,28 @@ fn a_crash_a_full_queue_refused_is_sent_by_the_next_scan_and_none_twice() {
 fn dumps_from_before_the_engine_kept_them_apart_are_never_read() {
     let dir = tempfile::tempdir().expect("dir");
     let (one, two) = (dir.path().join("one"), dir.path().join("two"));
-    let dump = |database: &Path, name: &str| {
-        let folder = database.join("reports");
-        std::fs::create_dir_all(&folder).expect("folder");
-        wait_for_file_clock(&folder);
-        std::fs::write(folder.join(name), Crash::windows().bytes()).expect("dump");
-        wait_for_file_clock(&folder);
+    let dump = |database: &Path, name: &str, at_ms: u64| {
+        write(
+            database,
+            &format!("reports/{name}"),
+            &Crash::windows().bytes(),
+            at_ms,
+        );
     };
     crate::client::tests::with_a_stopped_worker(|client, _, _| {
         let consent = crate::consent_now();
-        let launch = |database: &Path| {
+        let launch = |database: &Path, now_ms: i64| {
+            let known = trusted_folders(client).contains_key(&folder_key(database));
             trust_dumps_from_now_on(client, Some(database));
+            let mut trusted = trusted_folders(client);
+            assert!(trusted.contains_key(&folder_key(database)));
+            if !known {
+                trusted.insert(folder_key(database), now_ms);
+                client.save_fields(Map::from_iter([(
+                    TRUSTED_FIELD.to_owned(),
+                    json!(json!(trusted).to_string()),
+                )]));
+            }
             report_new_dumps(client, database, consent.as_ref(), &|_| Map::new())
         };
         assert_eq!(
@@ -328,16 +317,16 @@ fn dumps_from_before_the_engine_kept_them_apart_are_never_read() {
             Some(1),
             "sharing cuts nothing"
         );
-        dump(&one, "before.dmp");
-        assert_eq!(launch(&one), 0);
-        dump(&one, "after.dmp");
-        dump(&two, "before.dmp");
-        assert_eq!(launch(&one), 1);
-        assert_eq!(launch(&two), 0, "each profile has its own moment");
+        dump(&one, "before.dmp", 1_000);
+        assert_eq!(launch(&one, 2_000), 0);
+        dump(&one, "after.dmp", 3_000);
+        dump(&two, "before.dmp", 3_000);
+        assert_eq!(launch(&one, 4_000), 1);
+        assert_eq!(launch(&two, 4_000), 0, "each profile has its own moment");
         trust_dumps_from_now_on(client, None);
-        dump(&one, "older engine again.dmp");
-        assert_eq!(launch(&one), 0);
-        dump(&one, "after that.dmp");
-        assert_eq!(launch(&one), 1);
+        dump(&one, "older engine again.dmp", 5_000);
+        assert_eq!(launch(&one, 6_000), 0);
+        dump(&one, "after that.dmp", 7_000);
+        assert_eq!(launch(&one, 8_000), 1);
     });
 }

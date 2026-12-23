@@ -18,7 +18,6 @@ const GITHUB_MAC_JOBS = {
 };
 const BLACKSMITH_ALLOWED = {
   "agent-check.yml": { run: ["blacksmith-8vcpu-ubuntu-2404", "blacksmith-6vcpu-macos-27"] },
-  "checks.yml": { repo: "blacksmith-4vcpu-ubuntu-2404" },
   "kani.yml": { prove: "blacksmith-4vcpu-ubuntu-2404" },
   "linux-engine-fixtures.yml": { checks: "blacksmith-4vcpu-ubuntu-2404" },
   "perf-gate.yml": { test: "blacksmith-6vcpu-macos-27" },
@@ -219,7 +218,7 @@ test("iOS release builds on 6-vCPU Blacksmith and offloads App Store Connect upl
 });
 
 test("the land gate and the bots never run on a paid runner", () => {
-  const cheap = ["land.yml", "vouch-check-pr.yml", "vouch-manage.yml", "stale.yml", "cla.yml", "pr-shepherd.yml", "caches.yml", "conventions.yml"];
+  const cheap = ["land.yml", "vouch-check-pr.yml", "vouch-manage.yml", "stale.yml", "cla.yml", "pr-shepherd.yml", "caches.yml", "conventions.yml", "checks.yml"];
   for (const name of cheap) assert.equal(BLACKSMITH_ALLOWED[name], undefined, `${name} is allowlisted for Blacksmith`);
 });
 

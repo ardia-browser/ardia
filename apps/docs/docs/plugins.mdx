@@ -48,10 +48,10 @@ Official plugins update with Ardia. When a new version asks for nothing you hadn
 Your own plugins live in the `plugins` folder of your [config folder](/config), one folder per plugin:
 
 ```bash
-~/.config/ardia/plugins/<name>/plugin.json
+~/.config/ardia/plugins/<id>/plugin.json
 ```
 
-The folder name must match the plugin's `name`. Ardia watches the folder: a plugin appears, changes or disappears as soon as its files do. Because it's a plain folder, you can keep it in a dotfiles repo.
+The folder name must match the plugin's `id`. Ardia watches the folder: a plugin appears, changes or disappears as soon as its files do. Because it's a plain folder, you can keep it in a dotfiles repo.
 
 ### Install a plugin
 
@@ -124,37 +124,42 @@ Extensions update on their own, as in Chrome.
 
 ## Build your own
 
-A plugin is a folder with a `plugin.json` manifest, plus any files it needs. A small one can be settings only; a bigger one adds JavaScript code (`main`) that renders native views.
+A plugin is a folder with a manifest 3 `plugin.json` file, plus any files it needs. It can ship TypeScript or JavaScript entry points (`main` and view modules), bundled extensions, page scripts and styles, live themes, or terminal programs.
 
 ```json
 {
-  "$schema": "../../plugin.schema.json",
-  "manifest": 2,
-  "name": "example",
-  "title": "Example",
-  "description": "One line on what it does.",
+  "manifest": 3,
+  "id": "example",
+  "name": "Example",
   "version": "1.0.0",
-  "icon": "sparkles",
-  "main": "dist/index.js",
-  "permissions": { "tabs": "read", "network": ["api.github.com"] },
+  "description": "One line on what it does.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "chrome": true,
+    "shortcuts": true,
+    "tabs": true,
+    "net": ["api.github.com"]
+  },
   "contributes": {
-    "commands": [{ "name": "releases", "title": "Show Releases", "view": "releases" }]
+    "docks": [{ "id": "example.panel", "title": "Releases", "edge": "right", "view": "src/panel.tsx" }],
+    "commands": [{ "id": "example.releases", "title": "Show Releases" }],
+    "shortcuts": [{ "command": "example.releases", "keys": "mod-alt-r" }]
   }
 }
 ```
 
-- `name` is 1 to 40 lowercase letters, digits and dashes, and is also the folder name.
-- `version` and `requires` (the oldest Ardia it runs on) are `MAJOR.MINOR.PATCH`.
-- `icon` is an SF Symbol name.
-- `permissions` says what the plugin may touch. Each permission shows on the consent sheet. `network` takes up to 32 host patterns, and the plugin's code can reach only those hosts.
-- `contributes` lists what it adds: `commands`, `menus`, `toolbar`, `sidebarViews`, `panels`, `omnibox`, `themes`, `hooks`, `settings`, `tools` and `programs`.
+- `manifest` must be `3`.
+- `id` is 1 to 64 lowercase letters, digits and dashes (starting with a letter or digit), and must match the folder name. `name` is the display name shown in Settings.
+- `main` is a relative `.ts`, `.tsx`, `.js`, `.jsx` or `.mjs` path inside the plugin folder. A plugin needs at least `main`, a dock, a slot or another contribution.
+- `capabilities` declares what the plugin uses and fills **What it gets** in Settings. `process`, `fs` and `net` take `true` or a list of up to 32 entries; `scripts` and `webview` take lists of URL patterns; flags such as `tabs`, `browser`, `state`, `engine`, `cdp`, `secrets`, `clipboard`, `worker`, `shortcuts`, `chrome`, `uiOverrides`, `windowRoot`, `tabViewport`, `privateWindows`, `extensions` and `programs` are `true` or `false`. `storage` and `theme` are always available. Unknown capability names are errors.
+- `contributes` lists what it adds: `docks`, `slots`, `commands`, `shortcuts`, `extensions`, `scripts`, `styles`, `themes` and `programs`.
 
-Unknown keys are errors, so a typo never silently does nothing. Ardia writes `plugin.schema.json` to your config folder, so your editor can check the manifest as you type. To check it from the terminal:
+Ardia checks `plugin.json` when it loads the folder and lists any problems on the plugin's page in Settings › Plugins. To check it from the terminal:
 
 ```bash
 ardia plugins check ./my-plugin
 ```
 
 <Callout type="info">
-  A plugin's code runs in a separate, sandboxed process that is offline except for the hosts it lists. It never runs inside Ardia's own process.
+  Each enabled plugin runs in its own QuickJS VM thread (`ardia-shell`). Nothing runs until you turn it on; once enabled, a plugin runs trusted with direct access to host modules, so review **What it gets** before turning one on.
 </Callout>

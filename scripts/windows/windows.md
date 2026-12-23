@@ -90,9 +90,9 @@ workflow's `windows-sign` job signs the feed and `publish.sh` uploads it (the re
 
 ## The engine in the app
 
-The engine is Chromium's own browser, built for Windows with our patches (`spec/engine/build-windows.md`). The product
-is one folder: Chromium's launcher as `Ardia.exe`, `chrome.dll` and the engine's files, the shared desktop UI as
-`ardia-ui\` (`pnpm -C apps/desktop build:win`, served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
+The engine is Chromium's own browser, built for Windows with our patches (`spec/engine/build-windows.md`). The retired
+WebUI shell (last on tree `da91d83d26`) shipped as one folder: Chromium's launcher as `Ardia.exe`, `chrome.dll` and the
+engine's files, the legacy `ardia-ui\` bundle (served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
 `ardia-update-verify.exe` with the pinned `windows-update.pem`, and `Ardia.build.json`. `scripts/windows/assemble-webui.ps1`
 puts an engine and that UI build together and gives the launcher Ardia's icon and name ("Packaging, installing and
 upgrading the WebUI shell" below has its switches). A browser process started without `--ardia-shell` or `--headless` opens the

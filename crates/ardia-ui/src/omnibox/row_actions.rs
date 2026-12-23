@@ -1,5 +1,8 @@
+use ardia_state::BrowserState;
+use ardia_state::commands::Command;
 use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::omnibox::suggest::Suggestion;
+use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
 
 use gpui::{Context, Window};
 
@@ -35,6 +38,30 @@ impl RowAction {
             RowAction::OpenInBackground => Icon::Tabs,
             RowAction::OpenInSplitView => Icon::Split,
             RowAction::CopyUrl => Icon::Link,
+        }
+    }
+
+    pub fn keys(self, row: &Suggestion, state: &BrowserState) -> Option<String> {
+        let platform = crate::platform::Platform::current();
+        let enter = |option, shift| {
+            let held = Modifiers {
+                option,
+                shift,
+                ..Modifiers::NONE
+            };
+            Some(Shortcut::new(Key::Enter, held).format(platform))
+        };
+        match self {
+            RowAction::Open | RowAction::SwitchToTab => enter(false, false),
+            RowAction::OpenInSplitView => enter(true, !platform.is_mac()),
+            RowAction::OpenInBackground => {
+                crate::keybindings::hint(state, Command::OpenResultInBackground.id())
+            }
+            RowAction::CopyUrl => {
+                matches!(row, Suggestion::Page { .. } | Suggestion::Provider { .. })
+                    .then(|| crate::keybindings::hint(state, Command::CopyUrl.id()))
+                    .flatten()
+            }
         }
     }
 }
@@ -73,7 +100,7 @@ pub fn actions_for(row: &Suggestion, can_split: bool) -> Vec<RowAction> {
 }
 
 impl CommandPanel {
-    fn actions_row(&self) -> Option<(usize, &Suggestion)> {
+    pub fn actions_row(&self) -> Option<(usize, &Suggestion)> {
         let wanted = &self.row_actions.as_ref()?.row_key;
         self.result
             .items
@@ -165,6 +192,8 @@ impl CommandPanel {
     ) -> Outcome {
         let row = self
             .actions_row()
+            .or_else(|| self.selected.zip(self.chosen()))
+            .filter(|(_, row)| actions_for(row, self.split_from).contains(&action))
             .map(|(at, row)| (at, row.url().map(str::to_owned)));
         self.row_actions = None;
         let Some((index, Some(url))) = row else {
@@ -176,7 +205,9 @@ impl CommandPanel {
             }
             RowAction::OpenInSplitView => self.choose(Some(index), Disposition::Split, engine, cx),
             RowAction::OpenInBackground => Outcome::Background(url),
-            RowAction::CopyUrl => Outcome::CopyAndDismiss(url),
+            RowAction::CopyUrl => {
+                Outcome::CopyAndDismiss(ardia_state::omnibox::url::clean_url(&url))
+            }
         }
     }
 }
@@ -188,6 +219,10 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(command) = self.own_return_command(event) {
+            self.run_bar_result_command(command, window, cx);
+            return true;
+        }
         if !self.panel.actions_open() {
             return false;
         }
@@ -204,6 +239,38 @@ impl BrowserWindowView {
         };
         self.panel_msg(PanelMsg::RowActions(msg), window, cx);
         true
+    }
+
+    fn own_return_command(&self, event: &InputEvent) -> Option<Command> {
+        let held = Modifiers {
+            shift: matches!(event, InputEvent::Submit(SubmitKind::Shift)),
+            command: matches!(event, InputEvent::Submit(SubmitKind::Alternate)),
+            ..Modifiers::NONE
+        };
+        if held == Modifiers::NONE {
+            return None;
+        }
+        let map = self
+            .state
+            .shortcut_map(crate::platform::Platform::current());
+        map.holders(&Shortcut::new(Key::Enter, held))
+            .iter()
+            .filter_map(|id| Command::parse_id(id))
+            .map(|(command, _)| command)
+            .find(|command| command.acts_on_bar_result())
+    }
+
+    pub fn run_bar_result_command(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = match command {
+            Command::OpenResultInBackground => RowActionsMsg::Run(RowAction::OpenInBackground),
+            _ => RowActionsMsg::Toggle,
+        };
+        self.panel_msg(PanelMsg::RowActions(msg), window, cx);
     }
 
     pub(super) fn open_result_in_background(

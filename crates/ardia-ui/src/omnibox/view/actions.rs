@@ -17,16 +17,14 @@ use crate::window::chrome::Chrome;
 const GAP: f32 = 8.0;
 
 pub(super) fn menu(c: &Chrome, panel: &CommandPanel) -> Option<AnyElement> {
-    let state = panel
-        .row_actions
-        .as_ref()
-        .filter(|_| panel.actions_open())?;
+    let state = panel.row_actions.as_ref()?;
     let send = |msg| {
         let emit = c.emit.clone();
         move |window: &mut gpui::Window, cx: &mut gpui::App| {
             emit.send(Msg::Panel(PanelMsg::RowActions(msg)), window, cx)
         }
     };
+    let (_, row) = panel.actions_row()?;
     let rows = panel
         .row_action_list()
         .into_iter()
@@ -47,6 +45,7 @@ pub(super) fn menu(c: &Chrome, panel: &CommandPanel) -> Option<AnyElement> {
                 .child(
                     MenuRow::new(("command-row-action", at), action.title(), c.p)
                         .icon(action.icon())
+                        .when_some(action.keys(row, c.state), |item, keys| item.trailing(keys))
                         .selected(at == state.selected)
                         .on_click(move |_, window, cx| run(window, cx)),
                 )

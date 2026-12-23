@@ -1342,8 +1342,8 @@ internal class WebViewPage(
         if (!wasWaiting) {
             savedBundle = history?.first
             scrollAtDiscard = null
+            update { it.copy(canGoBack = history?.second ?: false, canGoForward = history?.third ?: false) }
         }
-        update { it.copy(canGoBack = history?.second ?: false, canGoForward = history?.third ?: false) }
         Log.i(LOG_TAG, "renderer gone for $id, crashed $didCrash, shown $shown")
         mutableEvents.tryEmit(PageEvent.ProcessEnded(PageProcessOutcome.Gone))
         when (processRecovery.processEnded(shown, SystemClock.elapsedRealtime())) {

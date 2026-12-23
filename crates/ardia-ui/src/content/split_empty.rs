@@ -671,7 +671,7 @@ pub fn split_empty_state(
             }),
     );
     let list: Vec<AnyElement> = if typed {
-        let texts = crate::omnibox::labels::row_texts(&items);
+        let texts = crate::omnibox::labels::row_texts(c.state, &items);
         items
             .iter()
             .zip(texts)

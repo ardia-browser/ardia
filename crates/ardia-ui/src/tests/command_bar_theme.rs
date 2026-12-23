@@ -15,13 +15,13 @@ use crate::primitives::theme_bridge::hsla;
 const SELECTED: [&str; 2] = ["#4A4FD8", "#D84A8F"];
 const PANEL: [&str; 2] = ["#1E1E1F", "#F2EEE4"];
 
-fn theme_file() -> Option<ardia_theme::theme_file::ThemeRoles> {
+fn theme_file(bar_role: &str) -> Option<ardia_theme::theme_file::ThemeRoles> {
     let text = serde_json::json!({
         "dark": {
-            "commandBarSelected": SELECTED[0], "panel": PANEL[0],
+            "commandBarSelected": SELECTED[0], bar_role: PANEL[0],
             "goButton": "#4A4FD8", "onPrimary": "#FFFFFF"
         },
-        "light": {"commandBarSelected": SELECTED[1], "panel": PANEL[1]}
+        "light": {"commandBarSelected": SELECTED[1], bar_role: PANEL[1]}
     })
     .to_string();
     let parsed = parse_theme_file("arc.json", &text);
@@ -166,34 +166,39 @@ fn hex(text: &str) -> Hsla {
 
 #[gpui::test]
 fn the_command_bar_paints_a_theme_files_selected_row_and_panel(cx: &mut TestAppContext) {
-    let _theme = base_theme_here(theme_file());
-    for case in cases() {
-        let browser = open_with_results(case, cx);
-        let dark = browser.view(cx, |view| view.look().dark);
-        assert_eq!(
-            dark,
-            case.appearance == "dark",
-            "{case:?}: the appearance applies"
-        );
-        let side = usize::from(!dark);
-        assert_eq!(
-            browser.view(cx, |view| view.panel.selected_index()),
-            0,
-            "{case:?}: the first row is selected"
-        );
-        let row = fill_of(&browser, cx, "suggestion-0");
-        assert!(
-            same(row, hex(SELECTED[side])),
-            "{case:?}: the selected row paints commandBarSelected {}: {row:?}",
-            SELECTED[side]
-        );
-        let panel = fill_of(&browser, cx, "command-panel");
-        assert!(
-            same(panel, hex(PANEL[side])),
-            "{case:?}: the panel paints the theme's panel {}: {panel:?}",
-            PANEL[side]
-        );
-        close(&browser, cx);
+    for (bar_role, vibrancy) in [("panel", false), ("panel", true), ("ntpBarSolid", true)] {
+        let _theme = base_theme_here(theme_file(bar_role));
+        for case in cases() {
+            let browser = Browser::open_with(cx, |host| seed(host, case));
+            browser.visual(cx).set_composites_visual_effects(vibrancy);
+            crate::look::note_vibrancy_available(vibrancy);
+            show_results(&browser, "ardia", cx);
+            let dark = browser.view(cx, |view| view.look().dark);
+            assert_eq!(
+                dark,
+                case.appearance == "dark",
+                "{case:?}: the appearance applies"
+            );
+            let side = usize::from(!dark);
+            assert_eq!(
+                browser.view(cx, |view| view.panel.selected_index()),
+                0,
+                "{case:?}: the first row is selected"
+            );
+            let row = fill_of(&browser, cx, "suggestion-0");
+            assert!(
+                same(row, hex(SELECTED[side])),
+                "{case:?}: the selected row paints commandBarSelected {}: {row:?}",
+                SELECTED[side]
+            );
+            let panel = fill_of(&browser, cx, "command-panel");
+            assert!(
+                same(panel, hex(PANEL[side])),
+                "{case:?}: the panel paints the theme's {bar_role} {}: {panel:?}",
+                PANEL[side]
+            );
+            close(&browser, cx);
+        }
     }
 }
 
@@ -320,4 +325,41 @@ fn a_one_colour_site_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &m
         assert!(same(tile, white), "{appearance}: {tile:?}");
         close(&browser, cx);
     }
+}
+
+#[gpui::test]
+fn an_extension_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &mut TestAppContext) {
+    let _theme = base_theme_here(None);
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![crate::host_data::ExtensionItem {
+            id: "fixture".into(),
+            name: "Fixture".into(),
+            icon: Some(Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Svg,
+                br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>"#.to_vec(),
+            ))),
+            enabled: true,
+            has_action: true,
+            ..Default::default()
+        }]);
+    });
+    show_results(&browser, "fixture", cx);
+    let at = browser
+        .view(cx, |view| {
+            view.panel.result.items.iter().position(|item| {
+                matches!(
+                    item,
+                    ardia_state::omnibox::suggest::Suggestion::Extension { .. }
+                )
+            })
+        })
+        .expect("the extension is a result");
+    while browser.view(cx, |view| view.panel.selected_index()) != at {
+        browser.keys(cx, "down");
+    }
+    browser.redraw(cx);
+    let icon = super::support::leak(format!("suggestion-icon-{at}"));
+    let tile = fill_of(&browser, cx, icon);
+    let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
+    assert!(same(tile, white), "{tile:?}");
 }

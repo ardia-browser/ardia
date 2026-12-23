@@ -472,6 +472,14 @@ fn tile_favicon(c: &Chrome, favicon: Favicon, selected: bool) -> (Favicon, Optio
     (favicon, tile)
 }
 
+fn extension_image(c: &Chrome, s: &Suggestion) -> bool {
+    let Suggestion::Extension { id, .. } = s else {
+        return false;
+    };
+    let extensions = c.host.extensions(&c.window.id);
+    extensions.find(id).is_some_and(|x| x.icon.is_some())
+}
+
 fn row_tile(c: &Chrome, index: usize, s: &Suggestion, ink: Option<Hsla>) -> AnyElement {
     let tint = ink.unwrap_or(c.p.text_secondary);
     let (glyph, tile) = match page_favicon(c, s) {
@@ -487,7 +495,11 @@ fn row_tile(c: &Chrome, index: usize, s: &Suggestion, ink: Option<Hsla>) -> AnyE
             let (favicon, tile) = tile_favicon(c, favicon, ink.is_some());
             (render_favicon(&favicon, ROW_ICON_BOX, c.p), tile)
         }
-        None => (suggestion_icon(c, s, tint), None),
+        None => {
+            let white = ink.is_some() && extension_image(c, s);
+            let tile = white.then(|| hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE));
+            (suggestion_icon(c, s, tint), tile)
+        }
     };
     let fill = tile.unwrap_or_else(|| match ink {
         Some(ink) => ink.opacity(opacity::TINT_WASH),
@@ -922,6 +934,10 @@ fn dropped_files_land(
     }
 }
 
+fn themed_bar(p: &crate::look::Palette) -> bool {
+    p.ntp_bar != hsla(ardia_theme::tokens::roles(p.dark).ntp_bar_solid)
+}
+
 pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let variant = panel.variant;
     let frame = if variant == Variant::Floating && panel.compact_mode(&c.state.settings) {
@@ -958,7 +974,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let shell = if c.p.glass {
         c.p.passive_command_panel("command-panel", outline)
             .p(px(inset))
-    } else if crate::look::vibrancy_shown(&c.state.settings) {
+    } else if crate::look::vibrancy_shown(&c.state.settings) && !themed_bar(c.p) {
         c.p.passive_command_panel("command-panel", outline)
             .when(variant.hero(), |this| this.p(px(HERO_INSET)))
     } else {

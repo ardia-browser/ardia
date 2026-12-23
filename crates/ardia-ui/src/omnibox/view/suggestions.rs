@@ -39,7 +39,7 @@ pub(super) fn suggestion_list(
     if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
         panel.scroll.scroll_to_item(selected);
     }
-    let texts = crate::omnibox::labels::row_texts(&panel.result.items);
+    let texts = crate::omnibox::labels::row_texts(c.state, &panel.result.items);
     let list = div()
         .id("command-suggestions")
         .debug_selector(|| "command-suggestions-viewport".into())
@@ -82,7 +82,7 @@ pub(super) fn suggestion_list(
             }
         }))
         .when_some(look.as_ref(), |this, look| {
-            let leaving = crate::omnibox::labels::row_texts(&look.rows_out);
+            let leaving = crate::omnibox::labels::row_texts(c.state, &look.rows_out);
             let rows = look.rows_out.iter().zip(leaving);
             this.children(rows.enumerate().map(|(at, (s, text))| {
                 row_slot(suggestion_row(c, shown + at, (s, text), false, None, false))

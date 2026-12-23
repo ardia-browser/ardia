@@ -229,8 +229,10 @@ fn launch_failed_offers_restart_only_with_a_relaunch_target(cx: &mut TestAppCont
 #[gpui::test]
 fn the_command_bar_speaks_its_results(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
+    titled(&browser, cx, "https://taxes.example/", "(2024) Taxes");
+    browser.new_tab(cx, "https://other.example/");
     browser.keys(cx, "cmd-l");
-    browser.typed(cx, "example");
+    browser.typed(cx, "taxes");
     browser.redraw(cx);
     let tree = spoken(cx, browser.handle.into());
     assert!(
@@ -246,6 +248,11 @@ fn the_command_bar_speaks_its_results(cx: &mut TestAppContext) {
         tree.iter()
             .any(|node| node.role == Role::ListBoxOption && node.selected == Some(true)),
         "the highlighted result is selected"
+    );
+    assert!(
+        tree.iter()
+            .any(|node| node.role == Role::ListBoxOption && node.label.contains("(2024) Taxes")),
+        "a renamed tab keeps the name the person gave it"
     );
 }
 

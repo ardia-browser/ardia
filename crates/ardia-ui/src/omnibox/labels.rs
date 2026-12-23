@@ -1,3 +1,4 @@
+use ardia_state::BrowserState;
 use ardia_state::omnibox::providers::ExtensionOpen;
 use ardia_state::omnibox::suggest::Suggestion;
 use ardia_state::omnibox::url::{display_host, display_url, host_of};
@@ -117,8 +118,25 @@ pub fn switches_tab(s: &Suggestion) -> bool {
     )
 }
 
-pub fn row_texts(items: &[Suggestion]) -> Vec<(String, Option<String>)> {
-    let labels: Vec<_> = items.iter().map(suggestion_labels).collect();
+fn renamed_tab(state: &BrowserState, s: &Suggestion) -> Option<String> {
+    let Suggestion::Page {
+        tab_id: Some(id), ..
+    } = s
+    else {
+        return None;
+    };
+    let name = state.tab(id.as_str())?.custom_title.as_deref()?;
+    (!name.trim().is_empty()).then(|| clip_row_text(name))
+}
+
+pub fn row_texts(state: &BrowserState, items: &[Suggestion]) -> Vec<(String, Option<String>)> {
+    let labels: Vec<_> = items
+        .iter()
+        .map(|s| {
+            let (title, accessory) = suggestion_labels(s);
+            (renamed_tab(state, s).unwrap_or(title), accessory)
+        })
+        .collect();
     let page_url = |s: &Suggestion| match s {
         Suggestion::Page { url, .. } => Some(url.clone()),
         _ => None,
@@ -478,7 +496,7 @@ mod tests {
                 .iter()
                 .map(|(title, detail)| ((*title).to_owned(), detail.map(str::to_owned)))
                 .collect();
-            assert_eq!(row_texts(&items), shown);
+            assert_eq!(row_texts(&BrowserState::default(), &items), shown);
         }
     }
 

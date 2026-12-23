@@ -41,7 +41,7 @@ class StartupCoverTest {
                             phase == RestorePhase.Failed -> false
                             else -> selection == "original"
                         }
-                        assertEquals(expected, phase.shouldCover(browsing, selection, "original", request))
+                        assertEquals(expected, phase.cover(true, false, browsing, selection, "original", request) == RestoreCover.Picture)
                     }
                 }
             }
@@ -49,10 +49,22 @@ class StartupCoverTest {
     }
 
     @Test
+    fun previewEndsAtFrameHandoffAndNeverAppearsForPrivateTabs() {
+        fun preview(restoring: Boolean, isPrivate: Boolean) =
+            RestorePhase.AwaitFrame.cover(restoring, isPrivate, true, "tab", "tab", false)
+
+        assertEquals(RestoreCover.Picture, preview(restoring = true, isPrivate = false))
+        assertEquals(RestoreCover.Hidden, preview(restoring = false, isPrivate = false))
+        for (phase in RestorePhase.entries) {
+            assertTrue(phase.cover(true, true, true, "tab", "tab", false) != RestoreCover.Picture)
+        }
+    }
+
+    @Test
     fun frameWaitIsCancellableAndCannotRestartTheDeadline() {
-        val restore = root.substringAfter("val showPreview = ").substringBefore("val fullscreen")
+        val restore = root.substringAfter("val cover = restoreState.cover(").substringBefore("val fullscreen")
             .replace(Regex("\\s+"), " ")
-        assertTrue("if (!showPreview) { SideEffect { restoring = false }" in restore)
+        assertTrue("if (cover == RestoreCover.Hidden) { SideEffect { restoring = false }" in restore)
         assertTrue("LaunchedEffect(browser) { delay(RESTORE_PREVIEW_MILLIS) restoring = false }" in restore)
         assertTrue("RESTORE_PREVIEW_MILLIS = 3_000L" in root)
         assertTrue("restoreState == RestorePhase.AwaitFrame" in restore)

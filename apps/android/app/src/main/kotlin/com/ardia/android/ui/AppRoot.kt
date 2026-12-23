@@ -194,15 +194,15 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             flowOf(RestorePhase.Waiting)
         }
     }.collectAsState(initial = RestorePhase.Waiting)
-    val showPreview = restoring && restoreState.shouldCover(
-        surface == Surface.Browsing, selected?.id, restoredId, request != null,
+    val cover = restoreState.cover(
+        restoring, selected?.isPrivate == true, surface == Surface.Browsing, selected?.id, restoredId, request != null,
     )
     if (restoring) {
         LaunchedEffect(browser) {
             delay(RESTORE_PREVIEW_MILLIS)
             restoring = false
         }
-        if (!showPreview) {
+        if (cover == RestoreCover.Hidden) {
             SideEffect { restoring = false }
         } else if (restoreState == RestorePhase.AwaitFrame && restoredId != null) {
             LaunchedEffect(browser, page, restoredId) {
@@ -338,7 +338,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             }
             Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
                 if (surface == Surface.Browsing) {
-                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor, showPreview)
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor, cover)
                 }
                 if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
                     TabDeck(

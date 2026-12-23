@@ -8,5 +8,18 @@ internal fun restorePhase(failed: Boolean, visibleCommits: Long): RestorePhase =
     else -> RestorePhase.Waiting
 }
 
-internal fun RestorePhase.shouldCover(browsing: Boolean, selectedId: String?, restoredId: String?, hasRequest: Boolean) =
-    browsing && restoredId != null && selectedId == restoredId && !hasRequest && this != RestorePhase.Failed
+internal enum class RestoreCover { Hidden, Progress, Picture }
+
+internal fun RestorePhase.cover(
+    restoring: Boolean,
+    isPrivate: Boolean,
+    browsing: Boolean,
+    selectedId: String?,
+    restoredId: String?,
+    hasRequest: Boolean,
+): RestoreCover = when {
+    !restoring || !browsing || restoredId == null || selectedId != restoredId -> RestoreCover.Hidden
+    hasRequest || this == RestorePhase.Failed -> RestoreCover.Hidden
+    isPrivate -> RestoreCover.Progress
+    else -> RestoreCover.Picture
+}

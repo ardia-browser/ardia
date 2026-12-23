@@ -89,7 +89,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, showPreview: Boolean) {
+internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -180,7 +180,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                     browser, preview.tab, pictureRevision,
                     modifier = Modifier.blockPreviewTouches().graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
                 )
-            } else if (showPreview) {
+            } else if (cover != RestoreCover.Hidden) {
                 selected?.let { tab ->
                     var restorePicture by remember(tab.id, tab.isPrivate) {
                         mutableStateOf(if (tab.isPrivate) null else browser.pictures.cached(tab.id))
@@ -192,7 +192,7 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                         Modifier.fillMaxSize().background(scheme.surface).blockPreviewTouches(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (restorePicture != null) {
+                        if (cover == RestoreCover.Picture && restorePicture != null) {
                             TabSwipeCard(browser, tab, pictureRevision, initialPicture = restorePicture)
                         } else {
                             CircularProgressIndicator()

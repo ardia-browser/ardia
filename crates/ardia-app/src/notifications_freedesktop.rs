@@ -376,6 +376,16 @@ impl SlotSignal {
         })
         .await;
     }
+
+    async fn wait_until(&self, mut seen: u64, ready: impl Fn() -> bool) {
+        loop {
+            self.changed_since(seen).await;
+            seen = self.generation();
+            if ready() {
+                return;
+            }
+        }
+    }
 }
 
 struct Shared {
@@ -1364,7 +1374,7 @@ fn reserve_slot(
     candidates.sort_by_key(|&(since, _, _, _)| since);
     let deadline = Instant::now() + CALL_WAIT;
     for (_, backend, owner, server) in candidates {
-        let mut seen = shared.slot_signal.generation();
+        let seen = shared.slot_signal.generation();
         if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
             return Ok(Slot::Available);
         }
@@ -1378,13 +1388,9 @@ fn reserve_slot(
             futures_lite::future::or(
                 async { Some(close(connection, backend, &owner, server).await) },
                 async {
-                    loop {
-                        shared.slot_signal.changed_since(seen).await;
-                        if cancelled.cancelled() || shared.active_count() < MAX_TRACKED {
-                            return None;
-                        }
-                        seen = shared.slot_signal.generation();
-                    }
+                    let free = || cancelled.cancelled() || shared.active_count() < MAX_TRACKED;
+                    shared.slot_signal.wait_until(seen, free).await;
+                    None
                 },
             ),
         ))
@@ -3143,6 +3149,23 @@ mod tests {
             assert_eq!(t.closing_servers(None), [2000]);
         }
         env.call(Desktop, "FinishClose");
+    }
+
+    #[test]
+    fn a_slot_freed_while_capacity_is_checked_still_wakes_the_waiting_post() {
+        use futures::FutureExt as _;
+        let signal = SlotSignal::default();
+        let freed = std::cell::Cell::new(false);
+        let seen = signal.generation();
+        signal.notify();
+        let waiting = signal.wait_until(seen, || {
+            let sampled = freed.replace(true);
+            if !sampled {
+                signal.notify();
+            }
+            sampled
+        });
+        assert_eq!(waiting.now_or_never(), Some(()));
     }
 
     #[test]

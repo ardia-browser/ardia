@@ -33,6 +33,20 @@ class DeckTransitionTest {
     )
 
     @Test
+    fun sharedBarTracksCardProgressWithoutOvershooting() {
+        assertEquals(0f, pose.barMorph(-0.1f), 0f)
+        assertEquals(1f, pose.barMorph(1.1f), 0f)
+        var previous = 0f
+        for (step in 0..1000) {
+            val progress = step / 1000f
+            val morph = pose.barMorph(progress)
+            assertTrue(morph in previous..1f)
+            assertEquals(1f - morph, pose.barMorph(1f - progress), 0.00001f)
+            previous = morph
+        }
+    }
+
+    @Test
     fun bottomBarsFadeThroughWithoutOverlappingLegibleLabels() {
         assertEquals(0f, pose.barAlpha(-0.1f), 0f)
         assertEquals(1f, pose.barAlpha(1.1f), 0f)

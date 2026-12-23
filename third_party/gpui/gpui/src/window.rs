@@ -13525,6 +13525,86 @@ mod tests {
     }
 
     #[gpui::test]
+    fn frame_limits_follow_page_focus_and_power_on_every_request(cx: &mut TestAppContext) {
+        use crate::PowerMode;
+
+        cx.app.borrow_mut().mode = crate::app::GpuiMode::Production;
+        let hold = Duration::from_secs(3600);
+        let window = cx
+            .app
+            .borrow_mut()
+            .open_window(
+                WindowOptions {
+                    inactive_frame_interval: Some(hold),
+                    low_power_frame_interval: Some(hold),
+                    thermal_frame_interval: Some(hold),
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|_| EmptyView),
+            )
+            .expect("open pacing test window");
+        let platform = cx.test_window(window.into());
+        platform.simulate_frame_request(RequestFrameOptions {
+            require_presentation: true,
+            ..Default::default()
+        });
+        let presented = Rc::new(Cell::new(0));
+        let _subscription = window
+            .update(cx, |_, window, _| {
+                let presented = presented.clone();
+                window.on_frame_presented(move |_, _, _| presented.set(presented.get() + 1))
+            })
+            .expect("window");
+        let modes = [
+            PowerMode::Unknown,
+            PowerMode::Balanced,
+            PowerMode::HighPower,
+            PowerMode::LowPower,
+        ];
+        let temperatures = [
+            ThermalState::Nominal,
+            ThermalState::Fair,
+            ThermalState::Serious,
+            ThermalState::Critical,
+        ];
+        let both = [false, true];
+        for (power, thermal, active, filming, fast, interactive, required) in
+            itertools::iproduct!(modes, temperatures, both, both, both, both, both)
+        {
+            cx.app.borrow_mut().set_power_mode_for_tests(power);
+            cx.app.borrow_mut().set_thermal_state_for_tests(thermal);
+            platform.simulate_active_status_change(active);
+            platform.set_films_while_hidden(filming);
+            for owned in [true, false] {
+                platform.set_owns_active_window(owned);
+                window
+                    .update(cx, |_, window, _| {
+                        window.refresh();
+                        let mut tracker = window.input_rate_tracker.borrow_mut();
+                        let now = super::Instant::now();
+                        tracker.sustain_until = if fast { now + hold } else { now };
+                        tracker.interactive_until = interactive.then_some(now + hold);
+                    })
+                    .expect("window");
+                let before = presented.get();
+                platform.simulate_frame_request(RequestFrameOptions {
+                    require_presentation: required,
+                    ..Default::default()
+                });
+                let cool = matches!(thermal, ThermalState::Nominal | ThermalState::Fair);
+                let in_use = active || owned || filming || fast;
+                let allowed =
+                    required || cool && (interactive || in_use && power != PowerMode::LowPower);
+                assert_eq!(
+                    presented.get() - before,
+                    usize::from(allowed),
+                    "{power:?} {thermal:?} active={active} owned={owned} filming={filming} fast={fast} interactive={interactive} required={required}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
     fn test_frame_presented_observers_skip_frames_the_platform_did_not_submit(
         cx: &mut TestAppContext,
     ) {

@@ -84,6 +84,11 @@ impl AppCoordinator {
         }
         let _span = ardia_profile::span(ardia_profile::Span::ControlHandler);
         self.control_admits(connection, method)?;
+        if method == "tabs.open"
+            || self.profile_limited(connection) && !matches!(method, "hello" | "caller" | "methods")
+        {
+            return self.scoped_answer(connection, method, params);
+        }
         match method {
             "hello" => {
                 let version = crate::cli::current_app_version();
@@ -415,6 +420,7 @@ impl AppCoordinator {
         if !self.control_connection_live(connection) {
             return Err(ControlError::new("failed", LEFT_BEFORE_ANSWER));
         }
+        self.check_profile_method(connection, method)?;
         if platform::refuses_launch_only(self, connection, method) {
             return Err(ControlError::new(
                 "refused",

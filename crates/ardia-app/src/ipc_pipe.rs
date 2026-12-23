@@ -163,6 +163,11 @@ pub mod identity {
         matches!((file_id(&left), file_id(&right)), (Some(a), Some(b)) if a == b)
     }
 
+    pub fn client_pid(pipe: &impl AsRawHandle) -> Option<u32> {
+        let mut pid = 0;
+        (unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) } != 0).then_some(pid)
+    }
+
     pub fn client_is_ardia(pipe: &impl AsRawHandle) -> bool {
         let mut pid = 0u32;
         if (unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) }) == 0 {
@@ -545,8 +550,13 @@ fn serve(pipe: Pipe, shared: &PipeServer) {
         shared.stop.load(Ordering::Acquire),
         shared.coordinator.upgrade(),
     ) {
+        (false, Some(coordinator)) if ardia || coordinator.control_policy().same_user_is_enough => {
+            coordinator
+                .admit_same_user_peer(connection, ardia, closer.clone())
+                .map_err(Some)
+        }
         (false, Some(coordinator)) => coordinator
-            .admit_same_user_peer(connection, ardia, closer.clone())
+            .admit_pipe_program(connection, closer.clone(), &shared.stop)
             .map_err(Some),
         _ => Err(None),
     };
@@ -616,6 +626,11 @@ fn serve_connection(
                 return;
             }
         }
+        let Some(browser) = coordinator.upgrade() else {
+            return;
+        };
+        let profiles = browser.profile_reply_permit(connection);
+        drop(browser);
         let answer = {
             let trimmed = line.trim_ascii();
             if trimmed.is_empty() {
@@ -639,7 +654,9 @@ fn serve_connection(
         let live = coordinator
             .upgrade()
             .is_some_and(|c| c.control_connection_live(connection));
-        if !live || !crate::control_events::write_permitted(&writer, &*permit, &answer) {
+        if !live
+            || !crate::control_events::write_permitted(&writer, &|| permit() && profiles(), &answer)
+        {
             return;
         }
         crate::control_events::after_reply(connection, request);

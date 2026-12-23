@@ -158,6 +158,12 @@ fn answer_parsed(
         );
     };
     let _span = ardia_profile::span(ardia_profile::Span::ControlRequest);
+    if method == "access.request" {
+        return reply(id, coordinator.request_profile_access(connection, &params));
+    }
+    if let Err(problem) = coordinator.check_profile_method(connection, &method) {
+        return reply(id, Err(problem));
+    }
     let socket_family = socket_call_field(&method);
     if method == crate::control_protocol::OPEN_QUEUED {
         let answer = coordinator
@@ -172,6 +178,8 @@ fn answer_parsed(
         let answer = coordinator.control_admits(connection, &method).map(|()| {
             if method == "methods" {
                 crate::control_protocol::catalog()
+            } else if coordinator.profile_limited(connection) {
+                json!({"version":crate::cli::current_app_version(),"profileScoped":true})
             } else {
                 coordinator.control_status()
             }
@@ -259,9 +267,20 @@ fn answer_parsed(
                 crate::engine_cli_counts::note_devtools_endpoint(consent.as_ref(), &answer);
                 let _ = sender.send(answer);
             };
-            let checked = crate::control_methods::params_problem(&method, &params, &[])
+            let limited = coordinator.profile_limited(connection);
+            let keys: &[&str] = if limited { &["profile"] } else { &[] };
+            let checked = crate::control_methods::params_problem(&method, &params, keys)
                 .map_or_else(|| coordinator.control_admits(connection, &method), Err);
             match checked {
+                Ok(()) if limited => match coordinator.scoped_endpoint(connection, &params) {
+                    Ok(scope) => super::platform::read_devtools_endpoint(
+                        coordinator,
+                        connection,
+                        Some(scope),
+                        done,
+                    ),
+                    Err(error) => done(Err(error)),
+                },
                 Ok(()) => coordinator.read_devtools_endpoint(connection, done),
                 Err(problem) => done(Err(problem)),
             }

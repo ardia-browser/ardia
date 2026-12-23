@@ -5,6 +5,7 @@ use super::{AppCoordinator, ControlError};
 pub(in crate::ipc) fn read_devtools_endpoint(
     app: &AppCoordinator,
     connection: u64,
+    profile: Option<(String, Option<f64>)>,
     done: impl FnOnce(Result<Value, ControlError>) + Send + 'static,
 ) {
     let ticket = crate::request_ticket::current();
@@ -31,9 +32,9 @@ pub(in crate::ipc) fn read_devtools_endpoint(
             let Some(coordinator) = weak.upgrade() else {
                 return done(Err(ControlError::new("failed", LEFT)));
             };
-            coordinator.read_devtools_endpoint_for_connection(connection, ticket, done);
+            coordinator.read_devtools_endpoint_for_connection(connection, ticket, profile, done);
         });
         return;
     }
-    app.read_devtools_endpoint_for_connection(connection, ticket, done);
+    app.read_devtools_endpoint_for_connection(connection, ticket, profile, done);
 }

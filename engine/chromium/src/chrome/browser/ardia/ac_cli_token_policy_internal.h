@@ -41,7 +41,6 @@ inline constexpr size_t kMaxPending = 4096;
 inline constexpr size_t kMaxWithheld = 4096;
 
 bool NeedsResponse(std::string_view method);
-bool TargetIdRefused(const std::string* target_id);
 bool AnyPrivateProfile();
 uint64_t PrivateProfileEpoch();
 uint64_t& RefusedTotal();
@@ -65,7 +64,9 @@ class TokenClient : public ArdiaDevToolsTokenClient {
               content::DevToolsAgentHost* host,
               std::string grant,
               base::RepeatingCallback<bool()> still_live,
-              base::RepeatingClosure close);
+              base::RepeatingClosure close,
+              std::string profile_path = {});
+  bool Allows(content::DevToolsAgentHost* host) const;
   ~TokenClient() override;
 
   const std::string& grant() const { return grant_; }
@@ -82,6 +83,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   bool MayAttachToRenderFrameHost(content::RenderFrameHost* frame) override;
 
  private:
+  bool TargetIdRefused(const std::string* target_id) const;
   bool CheckLive();
   void ForgetSession(const std::string& session);
   void ForgetSessionTree(const std::string& session);
@@ -105,6 +107,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   const raw_ptr<content::DevToolsAgentHostClient> client_;
   const scoped_refptr<content::DevToolsAgentHost> host_;
   const std::string grant_;
+  const std::string profile_path_;
   base::RepeatingCallback<bool()> still_live_;
   base::RepeatingClosure close_;
   std::map<std::string, std::string> targets_;

@@ -6,7 +6,7 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../cli/windows.rs"]
 pub(crate) mod cli;
-#[path = "../control_peer/backend.rs"]
+#[path = "../control_peer/windows.rs"]
 pub(crate) mod control_peer;
 #[cfg(test)]
 #[path = "../system_contrast/desktop.rs"]

@@ -4,6 +4,27 @@ The `ardia` command can run Ardia's commands and react to what happens in the br
 windows taking focus. Hooks run outside the app as ordinary programs, so nothing third-party runs in Ardia's process.
 Issue #717. Config files and themes are `spec/config.md`; page scripting over CDP is `spec/cli.md`.
 
+## Limiting a program to selected profiles
+
+On the first prompt, choose **Choose Profiles in Settings**. This remembers the program with every profile denied.
+For an existing approval, use **Limit access** under **Programs you let in** in Settings → Advanced or the Command Line
+plugin. This disconnects the program. Existing approvals otherwise keep their original access and deadline.
+
+Each row covers one data store. Set Personal to **Always**, WhatsApp Personal and WhatsApp Business to **Ask**, and leave
+everything else on **Deny**. A new independent profile starts denied. Profiles sharing cookies and history appear together
+and always have the same permission. Give them independent storage if they need different permissions. Names are for
+display and selection. The permission follows the underlying profile when renamed.
+
+An explicit request for an Ask profile offers **Allow Once** for that socket connection, **Allow for 30 Minutes** for
+that program, or **Don't Allow**. Lists never prompt. Temporary permissions end on restart or when control is disabled.
+The program's original expiry still applies. Choosing Ask again clears a temporary permission. Changing a profile rule
+closes connections using that profile's DevTools token. Remove the program to disconnect it and forget all its rules.
+
+These permissions apply to the executable identified by Ardia. Agents running the same approved command share its
+permissions. Ardia's own trusted code and same-user scratch instances retain their existing privileges. This feature
+does not isolate processes running under your OS account, protect data already returned, or control a web app running
+in another browser. Mobile has no desktop automation listener.
+
 ## The control socket
 
 - While "Let the ardia command control Ardia" (`cliControl`) is on, the app listens on a Unix socket at exactly
@@ -31,13 +52,13 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
 - **Who the program is (macOS).** After the uid check the server reads the peer's audit token (`LOCAL_PEERTOKEN`, so
   a reused pid can't stand in for it: a token whose process has gone resolves to nothing) and resolves its code with
   Security.framework off the socket queue (`ControlPeerCore/ControlPeer.swift`): Team ID, signing identifier, path,
-  cdhash, hardened runtime, and whether the signature is valid against an Apple anchor. A hardened program signed with
-  Ardia's own Team ID (the bundled `ardia` and its runtime, and any other code Ardia ships, all signed by the release's
-  `sign` job) is the owner, as before. Any other program waits, unread, while Ardia rings a **doorbell**: a sheet on
+  cdhash, hardened runtime, and whether the signature is valid against an Apple anchor. Only the app's own code at its own path
+  bypasses the prompt in production on macOS. Other programs, including a separately signed bundled CLI,
+  wait while Ardia rings a **doorbell**,  a sheet on
   the last focused window, "A program wants to control Ardia", with the program's name right beside who signed it
   ("Not signed by an identified developer" for anything else) and its path, control and direction characters stripped
   and lengths bounded, so a program can't pass itself off as `ardia` in the headline. Its buttons are Allow Once, Allow
-  for 30 Minutes, Always Allow and Don't Allow; Return does nothing, Escape and the initial keyboard focus are Don't
+  for 30 Minutes, Always Allow, Choose Profiles in Settings and Don't Allow; Return does nothing, Escape and the initial keyboard focus are Don't
   Allow, so a keystroke meant for a page never lets a program in.
   Approvals are keyed by Team ID + identifier for a program signed by an identified developer, `apple:` + identifier
   for one of macOS's own, and path + cdhash for anything else. That cdhash is checked against the running process
@@ -74,12 +95,12 @@ Issue #717. Config files and themes are `spec/config.md`; page scripting over CD
   way as the one answered. At most 8 connections wait and 8 identity look-ups run at once (counted until each look-up returns,
   across stop and start); one that takes over 10 s is refused. When the JS bridge changes (a reload), its open asks
   end and Ardia takes their sheets away natively.
-  What it doesn't stop: a process of the user's can still run the bundled `ardia` (or its signed runtime) itself and
-  get in as it does, can still read `ArdiaControl.json` for the token connection until the engine stops writing the token there (the
-  socket's `control.devtoolsEndpoint` hands it only to programs let in, and the command will move to it;
-  `spec/control-socket.md` › The DevTools token), and can write its
+  A process running as the user can still invoke an approved executable or write its
   own entry into `ArdiaControlApprovals.json` (the file is the user's, and its entries carry no signature). The doorbell is
   so a program never drives Ardia without the user seeing its name, not a wall against malware running as the user.
+- **Who the program is (Windows).** The named pipe checks the user SID and recognizes the app by file identity.
+  Other clients use the common approval prompt. The adapter checks the process creation time and hashes the image
+  at its reported path. This path check has weaker guarantees than the Linux running-image handle.
 - **Who the program is (Linux).** The GPUI app reads the peer's credentials (`SO_PEERCRED`) and its start time, so a
   reused pid can't stand in for it. A launch of the app's own install is admitted launch-only by path. Any other
   program rings the same doorbell, keyed by path + a SHA-256 of the file it runs (`control_peer::resolve`): Ardia opens
@@ -524,8 +545,7 @@ Hooks that answer before something happens, with a deadline after which Ardia do
   answer leaves the file where it is. Folders cross the bridge as `~/…`.
   **Trust boundary.** The checks stop a swapped or linked file from being moved in place of the download; they don't
   stop a process running as the same user that already holds a writable descriptor or a hard link to the file from
-  rewriting it after the check. Such a process is outside what Ardia defends against: it can already read
-  `ArdiaControl.json` and drive the browser.
+  rewriting it after the check. Such a process is outside what Ardia defends against: it can already edit the local approvals file.
   Code: `state/automation/downloadHooks.ts`.
 - **Floods.** At most 64 pending decisions (16 per runner connection), 200 hooks and 50 rewrite rules per hook; the
   runner runs at most 16 decide programs at once (4 per hook) and gives up at the deadline. Command hooks run at

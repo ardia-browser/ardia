@@ -9,7 +9,10 @@ use crate::control_approvals::StoredApproval;
 use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy};
 use crate::coordinator::AppCoordinator;
 
+#[cfg(any(unix, windows))]
+mod admission;
 mod coordinator;
+mod profiles;
 use crate::platform::doorbell_prompt as prompt;
 mod queue;
 mod refusal;
@@ -40,6 +43,7 @@ pub const REMEMBER_CHOICES: &[(&str, Outcome)] = &[
     ("Allow Once", Outcome::Once),
     ("Allow for 30 Minutes", Outcome::HalfHour),
     ("Always Allow", Outcome::Always),
+    ("Choose Profiles in Settings", Outcome::Limited),
     ("Don't Allow", Outcome::Deny),
 ];
 pub const ONCE_CHOICES: &[(&str, Outcome)] = &[
@@ -52,6 +56,7 @@ pub enum Outcome {
     Once,
     HalfHour,
     Always,
+    Limited,
     Deny,
     Unshown,
     Timeout,
@@ -95,7 +100,8 @@ pub fn doorbell_outcome_field(outcome: Outcome) -> Option<&'static str> {
         Outcome::Left => "cli_socket_doorbell_left",
         Outcome::Stopped => "cli_socket_doorbell_stopped",
         Outcome::Unsaved => "cli_socket_doorbell_unsaved",
-        Outcome::Full
+        Outcome::Limited
+        | Outcome::Full
         | Outcome::Quiet
         | Outcome::Replaced
         | Outcome::Busy
@@ -107,6 +113,7 @@ pub fn doorbell_outcome_field(outcome: Outcome) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Grant {
+    pub scoped: Option<StoredApproval>,
     pub key: Option<String>,
     pub until: Option<f64>,
     pub instance: bool,
@@ -135,6 +142,15 @@ fn tool_of(key: Option<&str>, peer: &ControlPeer) -> Option<String> {
 }
 
 impl Ask {
+    fn approval(&self, key: &str, now: f64, outcome: Outcome) -> StoredApproval {
+        let until = (outcome == Outcome::HalfHour).then_some(now + HALF_HOUR_SECONDS);
+        let mut entry = self.peer.approval(key, now, until);
+        if outcome == Outcome::Limited {
+            entry.access = crate::control_approvals::Access::Profiles(Default::default());
+        }
+        entry
+    }
+
     fn pause_name(&self) -> String {
         pause_name(self.key.as_deref(), &self.process)
     }
@@ -250,6 +266,7 @@ impl Doorbell {
             Outcome::Once
                 | Outcome::HalfHour
                 | Outcome::Always
+                | Outcome::Limited
                 | Outcome::Deny
                 | Outcome::Unshown
                 | Outcome::Replaced
@@ -300,7 +317,15 @@ impl Doorbell {
                 if let Some(tool) = ask.tool() {
                     self.refused_tools.remove(&tool);
                 }
-                out.extend(self.end(id, Outcome::Once, true, Grant::default()));
+                out.extend(self.end(
+                    id,
+                    Outcome::Once,
+                    true,
+                    Grant {
+                        key: ask.key.clone(),
+                        ..Grant::default()
+                    },
+                ));
                 return (true, out);
             }
             _ => {}
@@ -309,12 +334,18 @@ impl Doorbell {
         let saved = ask
             .key
             .as_deref()
-            .filter(|key| save(ask.peer.approval(key, now, until)));
+            .filter(|key| save(ask.approval(key, now, outcome)));
         let Some(key) = saved else {
-            out.extend(self.end(id, Outcome::Unsaved, true, Grant::default()));
+            out.extend(self.end(
+                id,
+                Outcome::Unsaved,
+                outcome != Outcome::Limited,
+                Grant::default(),
+            ));
             return (true, out);
         };
         let grant = Grant {
+            scoped: (outcome == Outcome::Limited).then(|| ask.approval(key, now, outcome)),
             key: Some(key.to_owned()),
             until,
             ..Grant::default()
@@ -349,7 +380,10 @@ impl Doorbell {
         now: f64,
         alive: impl Fn(&PeerToken) -> bool,
     ) -> Option<StoredApproval> {
-        if !matches!(outcome, Outcome::HalfHour | Outcome::Always) {
+        if !matches!(
+            outcome,
+            Outcome::HalfHour | Outcome::Always | Outcome::Limited
+        ) {
             return None;
         }
         let ask = self
@@ -357,8 +391,7 @@ impl Doorbell {
             .get(&id)
             .filter(|a| a.deadline > now && !a.connections.is_empty() && alive(&a.token))?;
         let key = ask.key.as_deref()?;
-        let until = (outcome == Outcome::HalfHour).then_some(now + HALF_HOUR_SECONDS);
-        Some(ask.peer.approval(key, now, until))
+        Some(ask.approval(key, now, outcome))
     }
 
     pub fn check(&mut self, now: f64, alive: impl Fn(&PeerToken) -> bool) -> Vec<Ended> {
@@ -494,10 +527,13 @@ struct GateState {
     waiting_peers: HashMap<u64, PeerHandle>,
     live: HashMap<u64, LiveConnection>,
     prompts: PromptQueue,
+    profile_questions: HashMap<u64, std::sync::mpsc::SyncSender<Outcome>>,
+    temporary: HashMap<(String, String), f64>,
 }
 
 impl GateState {
     fn retire_key(&mut self, key: &str, revoking: &mut Vec<String>) {
+        self.temporary.retain(|(program, _), _| program != key);
         for (&conn, live) in &mut self.live {
             if !live.grant.instance && live.grant.key.as_deref() == Some(key) {
                 live.retire();
@@ -511,6 +547,8 @@ impl GateState {
 
 struct LiveConnection {
     grant: Grant,
+    endpoint_data: Option<String>,
+    once: HashSet<String>,
     issued_token: bool,
     retired: bool,
     peer: PeerHandle,
@@ -521,6 +559,8 @@ impl LiveConnection {
         Self {
             grant,
             peer,
+            endpoint_data: None,
+            once: HashSet::new(),
             issued_token: false,
             retired: false,
         }

@@ -131,6 +131,7 @@ pub enum SettingsCall {
     StopWatch,
     ViewMyData,
     RevokeApproval(String),
+    ProfileAccess(String, Option<String>, String),
     AddExtensionFromLink(ProfileId, String),
     ChooseUnpackedExtension(ProfileId),
     InstallUnpackedExtension {
@@ -184,6 +185,7 @@ impl SettingsCall {
             SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
+            | SettingsCall::ProfileAccess(..)
             | SettingsCall::RevokeApproval(_) => return None,
         })
     }
@@ -194,7 +196,9 @@ impl SettingsCall {
                 SettingsCall::ResetAnonymousId | SettingsCall::StopWatch => {
                     vec![SettingsQuery::SavedInstallId]
                 }
-                SettingsCall::RevokeApproval(_) => vec![SettingsQuery::ControlApprovals],
+                SettingsCall::ProfileAccess(..) | SettingsCall::RevokeApproval(_) => {
+                    vec![SettingsQuery::ControlApprovals]
+                }
                 _ => Vec::new(),
             };
         };
@@ -240,6 +244,7 @@ impl SettingsCall {
             | SettingsCall::ResetAnonymousId
             | SettingsCall::StopWatch
             | SettingsCall::ViewMyData
+            | SettingsCall::ProfileAccess(..)
             | SettingsCall::RevokeApproval(_) => Vec::new(),
         }
     }
@@ -1014,6 +1019,7 @@ pub fn whats_sent_groups() -> Vec<(&'static str, &'static [String])> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlApproval {
+    pub rules: Option<Value>,
     pub key: String,
     pub name: String,
     pub signed_by: String,
@@ -1035,6 +1041,7 @@ pub fn control_approvals_of(value: &Value) -> ControlApprovals {
             .filter_map(|row| {
                 let key = text(row, "key");
                 (!key.is_empty()).then(|| ControlApproval {
+                    rules: row.pointer("/access/profiles").cloned(),
                     key,
                     name: text(row, "name"),
                     signed_by: text(row, "signedBy"),
@@ -1061,6 +1068,7 @@ pub fn approval_line(approval: &ControlApproval, now_ms: f64) -> String {
                 format!("Allowed for {minutes} more minutes")
             }
         }
+        None if approval.rules.is_some() => "Selected profiles only".to_owned(),
         None => "Always allowed".to_owned(),
     };
     format!("{} · {tail}", approval.signed_by)

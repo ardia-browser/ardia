@@ -17,7 +17,24 @@ pub const MAX_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum ProfileAccess {
+    Ask,
+    Always,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Access {
+    #[default]
+    Full,
+    Profiles(std::collections::BTreeMap<String, ProfileAccess>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StoredApproval {
+    #[serde(default)]
+    pub access: Access,
     pub key: String,
     pub name: String,
     pub signed_by: String,
@@ -29,6 +46,10 @@ pub struct StoredApproval {
 }
 
 impl StoredApproval {
+    pub(crate) fn asks_for(&self, data: &str) -> bool {
+        matches!(&self.access, Access::Profiles(rules) if rules.get(data) == Some(&ProfileAccess::Ask))
+    }
+
     pub fn live(&self, now_seconds: f64) -> bool {
         self.until.is_none_or(|until| now_seconds < until)
     }
@@ -39,6 +60,7 @@ impl StoredApproval {
             "name": self.name,
             "signedBy": self.signed_by,
             "added": self.added * 1000.0,
+            "access": self.access,
         });
         if let Some(path) = &self.path {
             out["path"] = Value::from(path.clone());
@@ -48,6 +70,30 @@ impl StoredApproval {
         }
         out
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopedApprovals {
+    profile_approvals_v1: Vec<Value>,
+}
+
+fn decode(bytes: &[u8]) -> Option<Vec<StoredApproval>> {
+    if let Ok(scoped) = serde_json::from_slice::<ScopedApprovals>(bytes) {
+        return scoped
+            .profile_approvals_v1
+            .into_iter()
+            .map(|row| {
+                row.get("access")?;
+                serde_json::from_value(row).ok()
+            })
+            .collect();
+    }
+    let legacy = serde_json::from_slice::<Vec<StoredApproval>>(bytes).ok()?;
+    legacy
+        .iter()
+        .all(|a| a.access == Access::Full)
+        .then_some(legacy)
 }
 
 pub struct Loaded {
@@ -193,8 +239,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
     if let Some(entries) = cached_entries(&path, &meta) {
         return filter_live(entries, now_seconds);
     }
-    let parsed = crate::opened_file::read_limited(file, MAX_BYTES)
-        .and_then(|bytes| serde_json::from_slice::<Vec<StoredApproval>>(&bytes).ok());
+    let parsed = crate::opened_file::read_limited(file, MAX_BYTES).and_then(|bytes| decode(&bytes));
     match parsed {
         Some(entries) => {
             remember_entries(&path, &meta, &entries);
@@ -266,8 +311,54 @@ pub fn add(dir: &Path, approval: StoredApproval, now_seconds: f64) -> Option<Vec
     save(dir, &entries[skip..]).ok().map(|()| evicted)
 }
 
+pub fn set_access(
+    dir: &Path,
+    key: &str,
+    data: Option<&str>,
+    rule: &str,
+    now: f64,
+) -> Result<StoredApproval, String> {
+    let mut loaded = load(dir, now);
+    let entry = loaded
+        .entries
+        .iter_mut()
+        .find(|a| a.key == key)
+        .ok_or("Approval no longer available")?;
+    match (&mut entry.access, data, rule) {
+        (access, None, "limit") => *access = Access::Profiles(Default::default()),
+        (Access::Profiles(rules), Some(id), "deny") => {
+            rules.remove(id);
+        }
+        (Access::Profiles(rules), Some(id), "ask" | "always") => {
+            rules.insert(
+                id.to_owned(),
+                if rule == "ask" {
+                    ProfileAccess::Ask
+                } else {
+                    ProfileAccess::Always
+                },
+            );
+        }
+        _ => return Err("Invalid profile permission".into()),
+    }
+    let saved = entry.clone();
+    save(dir, &loaded.entries)?;
+    Ok(saved)
+}
+
 fn save(dir: &Path, entries: &[StoredApproval]) -> Result<(), String> {
-    let data = serde_json::to_vec(entries).map_err(|e| e.to_string())?;
+    let data = if entries
+        .iter()
+        .any(|a| matches!(a.access, Access::Profiles(_)))
+    {
+        serde_json::to_vec(&json!({"profile_approvals_v1":entries}))
+    } else {
+        serde_json::to_vec(entries)
+    }
+    .map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_BYTES {
+        return Err("Too many profile permissions".into());
+    }
     let temporary = dir.join(format!(".{FILE_NAME}.{}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -303,6 +394,39 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
         }
+    }
+
+    #[test]
+    fn legacy_permissions_migrate_without_granting_new_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            r#"[{"key":"p","name":"tool","signedBy":"dev","added":1}]"#,
+        );
+        assert_eq!(load(root, 2.0).entries[0].access, Access::Full);
+        set_access(root, "p", None, "limit", 2.0).unwrap();
+        for (id, rule) in [
+            ("", "always"),
+            ("personal", "ask"),
+            ("business", "ask"),
+            ("business", "deny"),
+        ] {
+            set_access(root, "p", Some(id), rule, 2.0).unwrap();
+        }
+        let saved = std::fs::read(root.join(FILE_NAME)).unwrap();
+        assert!(serde_json::from_slice::<Vec<StoredApproval>>(&saved).is_err());
+        assert!(decode(br#"{"profile_approvals_v1":[{"key":"p","name":"tool","signedBy":"dev","added":1}]}"#).is_none());
+        evict_cache(&root.join(FILE_NAME));
+        assert_eq!(
+            read_wire(root, 3.0, true)["approvals"][0]["access"],
+            json!({"profiles":{"":"always","personal":"ask"}})
+        );
+        write(
+            root,
+            r#"[{"key":"p","name":"tool","signedBy":"dev","added":1,"access":null}]"#,
+        );
+        assert!(load(root, 3.0).entries.is_empty());
     }
 
     #[test]
@@ -361,6 +485,7 @@ mod tests {
     fn added_approvals_replace_their_key_and_keep_the_newest_64() {
         let dir = tempfile::tempdir().expect("dir");
         let entry = |key: &str, until: Option<f64>| StoredApproval {
+            access: Access::Full,
             key: key.into(),
             name: key.into(),
             signed_by: "Not signed by an identified developer".into(),

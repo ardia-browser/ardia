@@ -660,7 +660,7 @@ impl MacEngine {
             self.require_main()?;
             self.require_started()?;
             let name = ServiceName::new(name)?;
-            let args = ServiceArgs::json(args_json)?;
+            let args = ServiceArgs::for_service(name.as_str(), args_json)?;
             Ok::<_, EngineError>((self.route(&name)?, name, args))
         })();
         match prepared {

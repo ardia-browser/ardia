@@ -279,15 +279,7 @@ impl TrashRequest {
     }
 }
 
-fn canonical_profile_folder(raw: &str) -> String {
-    if raw.is_empty() {
-        "Default".to_owned()
-    } else if raw == "Default" || raw.starts_with("Profile ") {
-        raw.to_owned()
-    } else {
-        format!("Profile {raw}")
-    }
-}
+use crate::profiles::chromium_profile_folder as canonical_profile_folder;
 
 fn saved_profile_folder(profile: &str) -> Option<String> {
     if profile == "." || profile == ".." || profile.contains(['/', '\\', '\0']) {

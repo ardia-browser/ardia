@@ -34,9 +34,10 @@ class DevToolsAgentHost {
   static inline constexpr char kTypeTab[] = "tab";
   std::string GetType() const { return type; }
   WebContents* GetWebContents() { return contents; }
-  BrowserContext* GetBrowserContext() { return contents ? contents->context : nullptr; }
+  BrowserContext* GetBrowserContext() { return contents ? contents->context : worker_context; }
   GURL GetURL() const { return contents ? contents->url : GURL(); }
   std::string type = kTypePage;
+  BrowserContext* worker_context = nullptr;
   WebContents* contents = nullptr;
 };
 

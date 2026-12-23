@@ -90,7 +90,8 @@ class Client : public content::DevToolsAgentHostClient {
 
 class Connection {
  public:
-  Connection() {
+  explicit Connection(std::string path = {}) {
+    profile_.path = "Personal";
     page_.context = &profile_;
     page_.url = GURL("https://example.com/");
     hidden_.context = &profile_;
@@ -102,7 +103,7 @@ class Connection {
     policy_ = std::make_unique<ardia::cli_token_policy_internal::TokenClient>(
         &client_, &browser_target_, "grant",
         base::RepeatingCallback<bool()>([] { return true; }),
-        base::RepeatingClosure([] {}));
+        base::RepeatingClosure([] {}), std::move(path));
   }
 
   bool Send(int id,
@@ -265,6 +266,60 @@ void TestDetachEndsWhenASessionNamesItselfAsItsParent() {
 }
 
 int main() {
+  {
+    Connection connection("Personal");
+    Profile business;
+    business.path = "Business";
+    content::WebContents standalone;
+    standalone.context = &business;
+    standalone.url = GURL("https://example.com/");
+    content::DevToolsAgentHost other;
+    other.contents = &standalone;
+    Hosts()["app"] = &other;
+    CHECK(!connection.policy().Allows(&other));
+    content::RenderFrameHost frame;
+    frame.context = &business;
+    frame.url = standalone.url;
+    CHECK(!connection.policy().MayAttachToRenderFrameHost(&frame));
+    content::DevToolsAgentHost worker;
+    worker.type = "service_worker";
+    worker.worker_context = &business;
+    CHECK(!connection.policy().Allows(&worker));
+    worker.worker_context = nullptr;
+    CHECK(!connection.policy().Allows(&worker));
+    business.path = "Personal";
+    worker.worker_context = &business;
+    CHECK(connection.policy().Allows(&worker));
+    CHECK(connection.policy().MayAttachToRenderFrameHost(&frame));
+    CHECK(connection.policy().Allows(&other));
+    business.off_the_record = true;
+    CHECK(!connection.policy().Allows(&other));
+    business.off_the_record = false;
+    business.path = "Business";
+    CHECK(!connection.Send(1, "", "Target.attachToTarget", R"({"targetId":"app","flatten":true})"));
+    CHECK(!connection.Send(2, "", "Target.setAutoAttach", R"({"flatten":true})"));
+    CHECK(!connection.Send(3, "", "Tracing.start"));
+    CHECK(!connection.Send(4, "", "Browser.close"));
+    CHECK(!connection.Send(5, "", "Target.createTarget"));
+    CHECK(!connection.Event("Target.targetCreated", R"({"targetInfo":{"targetId":"app"}})"));
+    CHECK(!connection.Event("Target.targetInfoChanged", R"({"targetInfo":{"targetId":"app"}})"));
+    CHECK(!connection.Event("Target.attachedToTarget", R"({"sessionId":"foreign","targetInfo":{"targetId":"app"}})"));
+    CHECK(!connection.Send(6, "foreign"));
+    CHECK(connection.Send(7, "", "Target.getTargets"));
+    std::string reply = R"({"id":7,"result":{"targetInfos":[{"targetId":"app"},{"targetId":"page"}]}})";
+    CHECK(connection.policy().FilterEvent(reply));
+    CHECK(reply.find("app") == std::string::npos);
+    CHECK(reply.find("page") != std::string::npos);
+    connection.Attach("allowed", "");
+    CHECK(connection.Send(8, "allowed"));
+    CHECK(!connection.Send(9, "allowed", "Browser.close"));
+    CHECK(!connection.Send(10, "allowed", "Tracing.start"));
+    CHECK(!connection.Event("Runtime.consoleAPICalled", "{}", "foreign"));
+    CHECK(connection.Event("Runtime.consoleAPICalled", "{}", "allowed"));
+    Hosts()["page"] = &other;
+    CHECK(!connection.Send(11, "allowed"));
+    CHECK(!connection.Event("Runtime.consoleAPICalled", "{}", "allowed"));
+  }
   TestDetachEndsExactlyTheSessionAndEverySessionUnderIt();
   TestInspectorDetachedKeepsLiveSessions();
   TestDetachStopsWhatTheSessionsWereRunning();

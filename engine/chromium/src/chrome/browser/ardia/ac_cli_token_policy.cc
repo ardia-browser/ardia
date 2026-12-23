@@ -129,9 +129,13 @@ bool NeedsResponse(std::string_view method) {
          method == "Target.createTarget" || method == "Tracing.start";
 }
 
-bool TargetIdRefused(const std::string* target_id) {
-  return !target_id ||
-         TokenTargetRefused(content::ArdiaDevToolsAgentHostForId(*target_id));
+bool TokenClient::Allows(content::DevToolsAgentHost* host) const {
+  return profile_path_.empty() ? !TokenTargetRefused(host)
+                               : ProfileAllows(host, profile_path_);
+}
+
+bool TokenClient::TargetIdRefused(const std::string* target_id) const {
+  return !target_id || !Allows(content::ArdiaDevToolsAgentHostForId(*target_id));
 }
 
 bool IsOffscreenTarget(const std::string* target_id) {
@@ -156,10 +160,12 @@ TokenClient::TokenClient(content::DevToolsAgentHostClient* client,
                          content::DevToolsAgentHost* host,
                          std::string grant,
                          base::RepeatingCallback<bool()> still_live,
-                         base::RepeatingClosure close)
+                         base::RepeatingClosure close,
+                         std::string profile_path)
     : client_(client),
       host_(host),
       grant_(std::move(grant)),
+      profile_path_(std::move(profile_path)),
       still_live_(std::move(still_live)),
       close_(std::move(close)) {
   PrivateProfileEpoch();
@@ -170,7 +176,8 @@ bool TokenClient::CheckLive() {
   if (closed_) {
     return false;
   }
-  if (still_live_ && !still_live_.Run()) {
+  if ((!profile_path_.empty() && !Allows(host_.get())) ||
+      (still_live_ && !still_live_.Run())) {
     Close();
     return false;
   }
@@ -209,6 +216,28 @@ std::optional<std::string_view> TokenClient::Refusal(
     const std::string& method,
     const std::string& session,
     const base::DictValue* params) const {
+  if (!profile_path_.empty()) {
+    if (!session.empty() && TargetIdRefused(&targets_.at(session))) {
+      return "outside the approved profile";
+    }
+    const bool discovery = method == "Target.getTargets" ||
+                           method == "Target.getTargetInfo" ||
+                           method == "Target.attachToTarget" ||
+                           method == "Target.detachFromTarget" ||
+                           method == "Target.setDiscoverTargets" ||
+                           method == "Browser.getVersion";
+    const bool page = !OnBrowserTarget(session) &&
+        (method.starts_with("Runtime.") || method.starts_with("DOM.") ||
+         method.starts_with("Accessibility.") || method.starts_with("Input.") ||
+         method == "Page.enable" || method == "Page.disable" ||
+         method == "Page.getFrameTree" || method == "Page.captureScreenshot" ||
+         method == "Page.navigate" || method == "Page.reload" ||
+         method == "Network.enable" || method == "Network.disable" ||
+         method == "Network.getResponseBody");
+    if (!discovery && !page) {
+      return "with profile access";
+    }
+  }
   if (method == "Target.sendMessageToTarget" ||
       method == "Target.exposeDevToolsProtocol" ||
       method == "Target.createBrowserContext" ||
@@ -422,7 +451,8 @@ bool TokenClient::MayAttachToURL(const GURL& url, bool is_webui) {
 }
 
 bool TokenClient::MayAttachToRenderFrameHost(content::RenderFrameHost* frame) {
-  if (TokenFrameRefused(frame)) {
+  if (TokenFrameRefused(frame) ||
+      (!profile_path_.empty() && frame->GetBrowserContext()->GetPath().AsUTF8Unsafe() != profile_path_)) {
     ++RefusedTotal();
     return false;
   }
@@ -474,9 +504,23 @@ bool TokenTargetRefused(content::DevToolsAgentHost* host) {
          TokenRefusedUrl(host->GetURL());
 }
 
+bool ProfileAllows(content::DevToolsAgentHost* host, std::string_view path) {
+  if (!host || path.empty()) {
+    return false;
+  }
+  if (host->GetType() == content::DevToolsAgentHost::kTypeBrowser) {
+    return true;
+  }
+  auto* context = host->GetBrowserContext();
+  return context && !context->IsOffTheRecord() &&
+         context->GetPath().AsUTF8Unsafe() == path && !TokenTargetRefused(host);
+}
+
 bool TokenClientMayAttach(content::DevToolsAgentHostClient* root_client,
                           content::DevToolsAgentHost* host) {
-  if (!IsTokenClient(root_client) || !TokenTargetRefused(host)) {
+  auto& clients = cli_token_policy_internal::Registry();
+  auto found = clients.find(root_client);
+  if (found == clients.end() || found->second->Allows(host)) {
     return true;
   }
   ++cli_token_policy_internal::RefusedTotal();
@@ -488,9 +532,14 @@ std::unique_ptr<ArdiaDevToolsTokenClient> CreateTokenClient(
     content::DevToolsAgentHost* host,
     std::string grant,
     base::RepeatingCallback<bool()> still_live,
-    base::RepeatingClosure close) {
+    base::RepeatingClosure close,
+    std::string profile_path) {
+  if (!profile_path.empty() && !ProfileAllows(host, profile_path)) {
+    return nullptr;
+  }
   return std::make_unique<cli_token_policy_internal::TokenClient>(
-      client, host, std::move(grant), std::move(still_live), std::move(close));
+      client, host, std::move(grant), std::move(still_live), std::move(close),
+      std::move(profile_path));
 }
 
 bool IsTokenClient(content::DevToolsAgentHostClient* root_client) {

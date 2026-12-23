@@ -37,6 +37,7 @@ pub struct Question {
     pub signed_by: String,
     pub path: String,
     pub identifier: String,
+    pub profile: Option<String>,
     pub remember: bool,
     pub deadline: f64,
     pub(crate) asked_under: crate::counted::Carried,
@@ -60,6 +61,7 @@ impl Question {
                 .as_deref()
                 .map(|i| plain(i, 120))
                 .unwrap_or_default(),
+            profile: None,
             remember: ask.key.is_some(),
             deadline: ask.deadline,
             asked_under: ask.asked_under.clone(),
@@ -67,7 +69,13 @@ impl Question {
     }
 
     pub fn choices(&self) -> &'static [(&'static str, Outcome)] {
-        if self.remember {
+        if self.profile.is_some() {
+            &[
+                ("Allow Once", Outcome::Once),
+                ("Allow for 30 Minutes", Outcome::HalfHour),
+                ("Don't Allow", Outcome::Deny),
+            ]
+        } else if self.remember {
             REMEMBER_CHOICES
         } else {
             ONCE_CHOICES
@@ -94,6 +102,12 @@ impl Question {
         } else {
             format!("{who}\n{path}")
         };
+        if let Some(profile) = &self.profile {
+            return format!(
+                "{who}\n\nAllow access to “{}” and all profiles sharing its data? This includes pages and logins. Allow Once lasts for this connection.",
+                prompt_text(profile, 96)
+            );
+        }
         let mut lines = vec![who, WHAT_IT_CAN_DO.to_owned()];
         if !self.remember {
             lines.push(ONLY_ONCE.to_owned());

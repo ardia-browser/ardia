@@ -254,6 +254,11 @@ impl Replier {
             }
             _ => wire::Peer::Here,
         };
+        let Some(coordinator) = self.coordinator.upgrade() else {
+            return false;
+        };
+        let profiles = coordinator.profile_reply_permit(self.connection);
+        drop(coordinator);
         let answer = answer_wire_parsed_with(
             self.connection,
             request,
@@ -262,7 +267,11 @@ impl Replier {
             Some(&peer_state),
         );
         if !self.live()
-            || !crate::control_events::write_permitted(&self.writer, &*self.permit, &answer)
+            || !crate::control_events::write_permitted(
+                &self.writer,
+                &|| (self.permit)() && profiles(),
+                &answer,
+            )
         {
             return false;
         }

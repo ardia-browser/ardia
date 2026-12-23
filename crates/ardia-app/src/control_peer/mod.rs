@@ -106,6 +106,7 @@ impl ControlPeer {
 
     pub fn approval(&self, key: &str, added: f64, until: Option<f64>) -> StoredApproval {
         StoredApproval {
+            access: crate::control_approvals::Access::Full,
             key: key.to_owned(),
             name: self.name(),
             signed_by: self.signed_by(),
@@ -185,7 +186,6 @@ pub enum Verdict {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
-    pub own_team: Option<String>,
     pub own_code: Option<ControlPeer>,
     pub own_executable: Option<String>,
     pub same_user_is_enough: bool,
@@ -201,10 +201,6 @@ impl Policy {
             .filter(|_| test_instance)
             .and_then(|text| test_value(text, DOORBELL_TEST_KEY));
         Self {
-            own_team: match &me.signer {
-                Signer::Team(team) => Some(team.clone()),
-                _ => None,
-            },
             own_code: Some(me),
             own_executable: own_executable(),
             same_user_is_enough: test_instance && !doorbell_test.as_deref().is_some_and(truthy),
@@ -235,12 +231,6 @@ impl Policy {
     ) -> Verdict {
         if self.same_user_is_enough {
             return Verdict::SameUser;
-        }
-        if let (Some(own), Signer::Team(team)) = (&self.own_team, &peer.signer)
-            && team == own
-            && peer.hardened
-        {
-            return Verdict::Ardia;
         }
         if self
             .own_code
@@ -734,6 +724,7 @@ pub(crate) mod tests {
 
     pub(crate) fn stored(key: &str, until: Option<f64>) -> StoredApproval {
         StoredApproval {
+            access: crate::control_approvals::Access::Full,
             key: key.into(),
             name: "agent".into(),
             signed_by: "x".into(),
@@ -825,12 +816,18 @@ pub(crate) mod tests {
             ..Policy::default()
         };
         assert_eq!(bypass.verdict(&other, &[], now), Verdict::SameUser);
+        let sibling = peer(Signer::Team("TEAM1".into()));
         let ours = Policy {
-            own_team: Some("TEAM1".into()),
+            own_code: Some(ControlPeer {
+                path: Some("/Applications/Ardia".into()),
+                ..sibling.clone()
+            }),
             ..Policy::default()
         };
-        let sibling = peer(Signer::Team("TEAM1".into()));
-        assert_eq!(ours.verdict(&sibling, &[], now), Verdict::Ardia);
+        assert_eq!(
+            ours.verdict(&sibling, &[], now),
+            Verdict::Ask(sibling.approval_key())
+        );
         let soft = ControlPeer {
             hardened: false,
             ..sibling

@@ -37,6 +37,23 @@ impl PeerHandle {
 }
 
 impl AppCoordinator {
+    pub(crate) fn admit_pipe_program(
+        &self,
+        connection: u64,
+        pipe: Pipe,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), Outcome> {
+        let pid = crate::ipc::socket::identity::client_pid(&pipe).ok_or(Outcome::Left)?;
+        let token = crate::control_peer::process_token(pid).ok_or(Outcome::Left)?;
+        let peer = crate::control_peer::resolve(&token);
+        if !crate::control_peer::alive(&token) || pipe.peer_left() {
+            return Err(Outcome::Left);
+        }
+        self.admit_program(connection, peer, token, PeerHandle(pipe), stop)
+            .map(|_| ())
+            .map_err(|r| r.map_or(Outcome::Left, |r| r.outcome))
+    }
+
     pub(crate) fn admit_same_user_peer(
         &self,
         connection: u64,

@@ -247,6 +247,22 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "{ ok }",
     },
     MethodSpec {
+        name: "tabs.open",
+        area: "tabs",
+        mutates: true,
+        description: "Open a background web tab in an explicit profile.",
+        params: || json!({"type":"object","properties":{"profile":{"type":"string"},"url":{"type":"string"}},"required":["profile","url"],"additionalProperties":false}),
+        result: "{ tab }",
+    },
+    MethodSpec {
+        name: "access.request",
+        area: "access",
+        mutates: true,
+        description: "Request access to one data profile on this connection.",
+        params: || json!({"type":"object","properties":{"profile":{"type":"string"}},"required":["profile"],"additionalProperties":false}),
+        result: "{ allowed }",
+    },
+    MethodSpec {
         name: "tabs.list",
         area: "tabs",
         mutates: false,
@@ -396,7 +412,7 @@ pub const CATALOG: &[MethodSpec] = &[
         area: "control",
         mutates: false,
         description: "The engine's DevTools token connection for ardia browse: its loopback port, its token and the generation they belong to.",
-        params: none,
+        params: || json!({"type":"object","properties":{"profile":{"type":"string"}},"additionalProperties":false}),
         result: "{ port, token, generation }",
     },
     MethodSpec {

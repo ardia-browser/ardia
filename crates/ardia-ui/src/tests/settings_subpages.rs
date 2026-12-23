@@ -33,6 +33,17 @@ fn settings_advanced_keeps_program_grants_accessible_without_the_cli(cx: &mut Te
     );
     click(cx, handle.into(), "settings-pane:Advanced");
     assert!(shown(cx, handle.into(), "approval:k1"));
+    assert!(shown(cx, handle.into(), "limit:k1"));
+    send(
+        cx,
+        handle,
+        r#"settings:sub:approval:scope:["k1",null,"limit"]"#,
+    );
+    assert!(host.settings_calls().contains(&SettingsCall::ProfileAccess(
+        "k1".into(),
+        None,
+        "limit".into()
+    )));
     send(cx, handle, "settings:sub:approval:revoke:k1");
     assert!(
         host.settings_calls()

@@ -121,6 +121,19 @@ impl ServiceArgs {
         })
     }
 
+    pub(crate) fn for_service(name: &str, text: &str) -> EngineResult<Self> {
+        if name == "ac_cli_control"
+            && let Ok(mut args) = serde_json::from_str::<Value>(text)
+            && args.get("on").and_then(Value::as_bool) == Some(true)
+        {
+            let object = args.as_object_mut().expect("control arguments");
+            object.remove("on");
+            object.insert("enableWithSocketApproval".into(), Value::Bool(true));
+            return Self::object(&args);
+        }
+        Self::json(text)
+    }
+
     pub fn json(text: &str) -> EngineResult<Self> {
         Self::checked(Zeroizing::new(text.to_owned()), false)
     }
@@ -665,6 +678,14 @@ impl<E: BrowserEngine + ?Sized> EngineServices<'_, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_engines_never_see_an_instruction_to_publish_a_server_token() {
+        let start = ServiceArgs::for_service("ac_cli_control", r#"{"on":true}"#).unwrap();
+        assert_eq!(start.as_str(), r#"{"enableWithSocketApproval":true}"#);
+        let stop = ServiceArgs::for_service("ac_cli_control", r#"{"on":false}"#).unwrap();
+        assert_eq!(stop.as_str(), r#"{"on":false}"#);
+    }
 
     #[test]
     fn secret_services_are_real_and_their_errors_stay_generic() {

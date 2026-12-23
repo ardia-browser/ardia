@@ -276,8 +276,10 @@ fn dont_allow_refuses_and_stays_quiet_for_the_next_try() {
     let rig = Rig::new(Policy::default());
     let got = rig.ask_status();
     let question = rig.question();
-    rig.app
-        .answer_control_peer(question.ask, PromptResult::Chose(Some(3)));
+    rig.app.answer_control_peer(
+        question.ask,
+        PromptResult::Chose(Some(question.cancel_choice())),
+    );
     refused_with(rig.reply(&got), Outcome::Deny);
     let again = rig.ask_status();
     refused_with(rig.reply(&again), Outcome::Quiet);
@@ -560,6 +562,9 @@ fn token_engine(rig: &Rig) -> (Seen, Seen) {
             if let Some(grant) = args.get("grant").and_then(Value::as_str) {
                 reply["token"] = Value::from(PROGRAM_TOKEN);
                 reply["grant"] = Value::from(grant);
+                if let Some(path) = args.get("profilePath") {
+                    reply["profilePath"] = path.clone();
+                }
             } else {
                 reply["token"] = Value::from(SERVER_TOKEN);
             }
@@ -590,6 +595,51 @@ fn wait_for(rig: &Rig, seen: &Seen, what: &str) -> Vec<Value> {
 fn ask_for_token(rig: &Rig, client: &mut Client) -> Value {
     client.send(r#"{"id":9,"method":"control.devtoolsEndpoint"}"#);
     client.next(rig).expect("a reply")
+}
+
+#[test]
+fn a_scoped_socket_starts_empty_and_only_the_requesting_connection_gets_once() {
+    let rig = Rig::new(Policy::default());
+    let (asked, _) = token_engine(&rig);
+    let mut first = Client::open(&rig);
+    first.send(r#"{"id":1,"method":"profiles.list"}"#);
+    let question = rig.question();
+    rig.app
+        .answer_control_peer(question.ask, PromptResult::Chose(Some(3)));
+    assert_eq!(first.next(&rig).unwrap()["result"], serde_json::json!([]));
+    let key = load(rig.file(), now_seconds()).entries[0].key.clone();
+    let state = rig.app.store().snapshot();
+    let profile = &state.profile_order[0];
+    let data = ardia_state::profiles::chromium_profile_folder(&state.engine_profile(profile));
+    let _edit = rig.app.settings_call(SettingsCall::ProfileAccess(
+        key,
+        Some(data.clone()),
+        "ask".into(),
+    ));
+    assert!(poll_until(|| {
+        rig.app.pump();
+        matches!(&load(rig.file(), now_seconds()).entries[0].access, ardia_app::control_approvals::Access::Profiles(rules) if rules.get(&data) == Some(&ardia_app::control_approvals::ProfileAccess::Ask))
+    }));
+    let mut client = Client::open(&rig);
+    client.send(
+        &serde_json::json!({"id":2,"method":"access.request","params":{"profile":profile}})
+            .to_string(),
+    );
+    let question = rig.question();
+    assert_eq!(
+        question.profile.as_deref(),
+        Some(state.profiles[profile].name.as_str())
+    );
+    rig.app
+        .answer_control_peer(question.ask, PromptResult::Chose(Some(0)));
+    assert_eq!(client.next(&rig).unwrap()["result"]["allowed"], true);
+    let endpoint = ask_for_token(&rig, &mut client);
+    assert_eq!(endpoint["result"]["token"], PROGRAM_TOKEN);
+    assert!(endpoint["result"].get("profilePath").is_none());
+    assert!(asked.lock()[0]["profilePath"].is_string());
+    assert_eq!(ask_for_token(&rig, &mut first)["error"]["code"], "refused");
+    first.send(r#"{"id":3,"method":"subscribe"}"#);
+    assert_eq!(first.next(&rig).unwrap()["error"]["code"], "refused");
 }
 
 #[test]

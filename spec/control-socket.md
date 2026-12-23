@@ -8,11 +8,12 @@ switch in Settings › Plugins sets it. Where the plugin is not installed, **Let
 in Settings › Advanced sets it. The contract with the command (protocol numbers, `hello`) is in
 `spec/cli.md` › The contract.
 
-On macOS a client that isn't the bundled `ardia` (or another hardened program signed with Ardia's Team ID) is held
+An external program without an existing approval is held
 before its first line is read until the user allows it in the doorbell; a client that's refused reads one line,
 `{"id": null, "error": {"code": "refused", "message": …}}`, and the socket closes. Who gets in, how approvals are kept
-and revoked, and the test-instance rule are in `spec/automation.md` › Who the program is. Every admitted connection is
-the owner: the methods below don't vary by client. `usage_counts.cli_socket_doorbells_shown` and
+and revoked, and the test-instance rule are in `spec/automation.md` › Who the program is. Full approvals retain the owner methods below.
+Scoped approvals admit only the operations listed under [Scoped connections](#scoped-connections).
+`usage_counts.cli_socket_doorbells_shown` and
 `cli_socket_doorbell_<outcome>` (`once`, `half_hour`, `always`, `deny`, `unshown`, `timeout`, `left`, `stopped`,
 `unsaved`) count the doorbells a window really showed and how every ask ended; one that closed unanswered has no count of its own. A program the socket admitted can ask it for the engine's DevTools
 token (`control.devtoolsEndpoint`, › The DevTools token) instead of reading `ArdiaControl.json`.
@@ -853,54 +854,39 @@ connection, before params are even checked. Until the credential exists every co
 
 ## The DevTools token
 
-`control.devtoolsEndpoint` takes nothing and answers `{port, token, generation}`: the loopback port, the token and the
-generation of the engine's token connection, the one `ardia browse` speaks CDP over (`spec/cli.md`). It's how the
-command gets the token without reading `ArdiaControl.json`, so the token reaches only programs the socket let in: the
-bundled `ardia` and Ardia's other signed code, programs you allowed in the doorbell, and, in test instances, any
-process of the user, as for every method. The engine's server restarting moves `generation`; a client keeps the
-generation it was given and asks again when a connection is refused.
+For a program with full access, `control.devtoolsEndpoint` still takes no arguments and returns
+`{port, token, generation}`. The engine publishes discovery metadata in `ArdiaControl.json` without a bearer token.
+Clients must obtain a token through the socket and keep the connection open. Never fall back to a token file.
 
-- **Who gets it.** Only a connection the socket admitted. Native checks again on its own queue, before and after it
-  reads the token and once more after reading it, that the connection is still open and its approval still live, and a reply to a connection whose
-  approval ran out meanwhile is dropped (`ControlSocket.admits`, `reply`). A 30-minute approval that runs out, or
-  one removed in Settings, closes the connection, so the client sees the stream end rather than a reply. Before
-  starting each line, native checks the approval, so a line queued behind a slow reader never starts after it ends; a line already being written then is finished, as for every reply, and the token in it was
-  given while the approval held.
-- **A token lives as long as its approval and control connection** (GPUI app, #5814). The engine hands out more than one
-  token (`ac_cli_devtools_endpoint {grant?, until?}`, `ac_cli_token_grants.cc`): its own server token only to Ardia's
-  own code and same-user test instances, and a per-connection granted token for every program the doorbell lets in
-  (carrying the 30-minute deadline when the approval has one, and proving the grant id in the reply so an older engine
-  that ignores `grant` is refused). Removing or evicting the approval, turning off program control, the deadline
-  passing, or the control connection closing revokes that token (`ac_cli_token_revoke {grant}`): the engine refuses it
-  from then on, checks liveness synchronously on every CDP command and event, and closes every DevTools connection
-  opened with it. A granted connection never falls back to `ArdiaControl.json`. The file still holds the server token
-  until #3928 moves it off disk, so a program that reads the file isn't held by this.
-- **Control off** answers `failed` "Control is off.", when the request arrives and again when the read comes back.
-  Turning it off first cuts native off, synchronously and before the rest of the stop (`ArdiaAutomation.cutOff`): from
-  then on native writes no line that hasn't started, hands out no token and admits no connection, until the socket
-  starts again.
-  Like every request, this one is abandoned when its peer stops writing (› A request lives only while its connection
-  and consent do): on the old app, keep the write side open until the reply arrives (the GPUI app still waits the method's
-  full time for it after the write side closes, and gives up at once on a peer that closed its end). It then answers `failed` "The connection closed
-  before the token was ready." if anything is still written.
-- **Where it comes from.** The engine call `ac_cli_devtools_endpoint` when the engine has it (it answers
-  `{port, generation, token}` through `ArdiaEngineBridge.callForSecretReply`, whose bytes are wiped after parsing);
-  the engine's shared status (`ac_cli_control`, which also feeds `cliControl` events and JS state) is never trusted to
-  carry the token. Until the engine has that call, `ArdiaControl.json`, read by the app only if it is a regular file
-  of the user's with no group or other bits and no access list letting anyone else in, not a link, at most 64 KiB, and
-  its `port`, `generation` and `pid` match the running server (`ControlPeerCore/DevtoolsEndpoint.swift`). A server
-  that stops just after the read leaves a token that opens nothing; the next connection fails and the client asks
-  again.
-- **Errors.** `failed` when the token connection isn't running, the token can't be read, or the server restarted
-  while Ardia read it (ask again). Where the socket has no doorbell (Linux and Windows today) the method isn't listed
-  and answers `unknown_method`, as an Ardia older than it does. A command that reads the token from here should fall
-  back to the file only on an `unknown_method` reply carrying its own request's `id`; a `refused` line with `id: null`
-  is the doorbell turning the program away, and the file isn't a way around that.
-- **Containment.** In JS the token is a `Secret` of kind `devtoolsToken` from the moment it crosses from native
-  (`platform/automation.ts`), revealed only on that one reply line (`socketDevtools.ts`); JSON, text, telemetry,
-  logs and every other reply or event drop it (`secretContainment.test.mjs`).
-- **Rollout.** The command doesn't ask for it yet: it reads `ArdiaControl.json`. Next, the command asks here and falls
-  back to the file as above; then the engine stops writing the token into the file.
+### Scoped connections
+
+A scoped client can use `hello`, `caller`, `methods`, a reduced `status` with `profileScoped: true`, and these requests.
+Send each line separately. Wait for the response before continuing. Keep the same connection for Allow Once.
+
+```json
+{"id":1,"method":"access.request","params":{"profile":"WhatsApp Business"}}
+{"id":2,"method":"profiles.list"}
+{"id":3,"method":"tabs.list","params":{"profile":"WhatsApp Business"}}
+{"id":4,"method":"tabs.open","params":{"profile":"WhatsApp Business","url":"https://example.org/"}}
+{"id":5,"method":"control.devtoolsEndpoint","params":{"profile":"WhatsApp Business"}}
+```
+
+- Supply a profile ID or unique public name. `access.request` returns `{"allowed":true}` for live access.
+  Only Ask prompts, with a 60 second deadline. Missing and denied profiles return the same refusal.
+- `profiles.list` returns IDs and names. `tabs.list` filters by live data grants before returning rows.
+  `tabs.get`, `tabs.navigate`, `tabs.reload`, `tabs.back` and `tabs.forward` require an explicit eligible tab ID.
+  Scoped navigation accepts only HTTP(S). `tabs.open` opens an HTTP(S) background tab in an explicit profile and requires an existing normal window.
+  Global methods, `apply`, `run`, subscriptions, hooks, socket DevTools sessions and unknown methods are refused.
+- A scoped DevTools connection is pinned to one data profile. Omit `profile` only with one allowed store.
+  Use separate socket connections for simultaneous profiles. The engine must echo the exact path and grant ID.
+  The path stays inside Ardia. New clients require a matching engine for DevTools. The app uses
+  `enableWithSocketApproval` so older engines cannot start a server publishing an unrestricted token.
+- DevTools discovery, direct and flattened attachment, frame checks, commands, events and active target lookup
+  use Chromium's browser context. This includes standalone `--app` windows even when absent from `tabs.list`.
+  Restricted clients can inspect and interact with permitted pages. Browser-wide changes, tracing, automatic
+  attachment and `Target.createTarget` are refused. Use `tabs.open` for explicit placement.
+  Expiry, disconnect and revocation invalidate the token. A different data store requires another connection.
+
 - **Private stays private on the token connection too** (#5813). A target in a private profile, a WebUI page, a
   `chrome://`, `chrome-untrusted://`, `devtools://`, `chrome-search://` or `ardia://` address, or one the DevTools
   availability policy blocks, is refused the way `devtools.attach` refuses it (`ac_cli_token_policy.cc`): no attach by

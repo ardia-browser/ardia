@@ -7,6 +7,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::sync::Arc;
 
+pub fn chromium_profile_folder(engine_profile: &str) -> String {
+    if engine_profile.is_empty() {
+        "Default".to_owned()
+    } else if engine_profile == "Default" || engine_profile.starts_with("Profile ") {
+        engine_profile.to_owned()
+    } else {
+        format!("Profile {engine_profile}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ColorChoice {
     Preset(ProfileColor),

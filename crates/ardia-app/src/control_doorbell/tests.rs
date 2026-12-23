@@ -82,10 +82,11 @@ fn the_prompt_copy_matches_the_old_doorbell() {
             "Allow Once",
             "Allow for 30 Minutes",
             "Always Allow",
+            "Choose Profiles in Settings",
             "Don't Allow"
         ]
     );
-    assert_eq!(q.cancel_choice(), 3);
+    assert_eq!(q.cancel_choice(), 4);
     assert_eq!(q.deadline, ASK_SECONDS);
     let anon = ControlPeer::unknown(9);
     let q = asked(bell.ring(2, &anon, None, token(9), 0.0));
@@ -1328,4 +1329,21 @@ fn background_instances_only_show_the_question_when_a_test_asks() {
         ..Policy::default()
     };
     assert!(!shown_window_unavailable(true, &shown));
+}
+
+#[test]
+fn limit_on_first_use_never_falls_back_to_full_access() {
+    for saved in [false, true] {
+        let mut bell = Doorbell::default();
+        let peer = peer("tool");
+        let q = asked(bell.ring(1, &peer, peer.approval_key(), token(1), 0.0));
+        let outcome = q.answer_for(PromptResult::Chose(Some(3)));
+        assert_eq!(outcome, Outcome::Limited);
+        let (_,ended) = bell.answer(q.ask,outcome,1.0,|_| true,|a| {
+            assert!(matches!(a.access,crate::control_approvals::Access::Profiles(ref rules) if rules.is_empty()));
+            saved
+        });
+        assert_eq!(ended[0].admit, saved);
+        assert_eq!(ended[0].grant.scoped.is_some(), saved);
+    }
 }

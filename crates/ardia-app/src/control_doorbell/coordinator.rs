@@ -118,7 +118,19 @@ impl AppCoordinator {
                     self.effect(ShellEffect::AskControlPeer { question, window });
                 }
                 PromptStep::Dismiss(ask) => self.effect(ShellEffect::DismissControlPeer { ask }),
-                PromptStep::Answer(ask, outcome) => self.settle_control_ask_off_main(ask, outcome),
+                PromptStep::Answer(ask, outcome) => {
+                    let sender = self
+                        .control_gate()
+                        .state
+                        .lock()
+                        .profile_questions
+                        .remove(&ask);
+                    if let Some(sender) = sender {
+                        let _ = sender.try_send(outcome);
+                    } else if ask < 1 << 63 {
+                        self.settle_control_ask_off_main(ask, outcome);
+                    }
+                }
             }
         }
     }
@@ -196,6 +208,9 @@ impl AppCoordinator {
         {
             let mut state = gate.state.lock();
             if kept && let Some(approval) = &pending {
+                if outcome == Outcome::Limited {
+                    state.retire_key(&approval.key, &mut revoked_ids);
+                }
                 for (&conn, live) in &mut state.live {
                     if !live.retired && live.grant.key.as_deref() == Some(approval.key.as_str()) {
                         live.grant.until = approval.until;
@@ -228,9 +243,12 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("cli_socket_approvals_undone");
             undo(orphan);
         }
-        let refresh = ended
-            .iter()
-            .any(|e| matches!(e.outcome, Outcome::HalfHour | Outcome::Always));
+        let refresh = ended.iter().any(|e| {
+            matches!(
+                e.outcome,
+                Outcome::HalfHour | Outcome::Always | Outcome::Limited
+            )
+        });
         self.deliver(&gate, ended);
         if refresh {
             self.post(|me| me.refresh_settings_values(vec![SettingsQuery::ControlApprovals]));
@@ -432,6 +450,8 @@ impl AppCoordinator {
         let mut closing = Vec::new();
         let (ended, connections) = {
             let mut state = gate.state.lock();
+            state.temporary.clear();
+            state.profile_questions.clear();
             let connections =
                 PeerHandle::DETACH_ON_STOP.then(|| state.live.keys().copied().collect::<Vec<_>>());
             for (&conn, live) in &mut state.live {
@@ -484,7 +504,7 @@ impl AppCoordinator {
         revoked
     }
 
-    fn revoke_devtools_grants(&self, ids: Vec<String>) {
+    pub(super) fn revoke_devtools_grants(&self, ids: Vec<String>) {
         if !ids.is_empty() {
             self.post(move |me| {
                 for id in ids {

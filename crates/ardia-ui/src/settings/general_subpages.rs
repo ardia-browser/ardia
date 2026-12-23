@@ -277,28 +277,94 @@ pub fn approval_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
             .description(crate::i18n::tr(&description).to_owned()),
     );
     std::iter::once(header)
-        .chain(approvals.approvals.into_iter().map(|approval| {
-            tagged(
-                format!("approval:{}", approval.key),
-                row(format!("approval:{}", approval.key), &p)
-                    .title_line(approval.name.clone())
-                    .description(data::approval_line(&approval, now))
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("approval-remove:{}", approval.key)),
-                            Icon::Trash,
-                            &p,
-                        )
-                        .size(ardia_theme::tokens::icon_button::M)
-                        .tooltip("Remove", &p)
-                        .on_click(
-                            view.emit
-                                .click(sub(format_args!("approval:revoke:{}", approval.key))),
-                        ),
-                    ),
-            )
-        }))
+        .chain(
+            approvals
+                .approvals
+                .into_iter()
+                .flat_map(|approval| program_rows(view, approval, now)),
+        )
         .collect()
+}
+
+fn program_rows(
+    view: &SettingsWindowView,
+    approval: data::ControlApproval,
+    now: f64,
+) -> Vec<AnyElement> {
+    let p = view.look.p;
+    let command = |data: Option<&str>, rule: &str| {
+        let payload = serde_json::json!([approval.key, data, rule]);
+        sub(format_args!("approval:scope:{payload}"))
+    };
+    let mut rows = vec![tagged(
+        format!("approval:{}", approval.key),
+        row(format!("approval:{}", approval.key), &p)
+            .title_line(approval.name.clone())
+            .description(data::approval_line(&approval, now))
+            .child(
+                IconButton::new(
+                    SharedString::from(format!("approval-remove:{}", approval.key)),
+                    Icon::Trash,
+                    &p,
+                )
+                .size(ardia_theme::tokens::icon_button::M)
+                .tooltip("Remove", &p)
+                .on_click(
+                    view.emit
+                        .click(sub(format_args!("approval:revoke:{}", approval.key))),
+                ),
+            ),
+    )];
+    if let Some(rules) = approval.rules {
+        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for profile in view
+            .state
+            .profiles
+            .values()
+            .filter(|p| !p.id.is_incognito())
+        {
+            groups
+                .entry(ardia_state::profiles::chromium_profile_folder(
+                    &profile.engine_profile(),
+                ))
+                .or_default()
+                .push(profile.name.clone());
+        }
+        for (data, names) in groups {
+            let id = format!("scope:{}:{data}", approval.key);
+            let selected = rules
+                .get(&data)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("deny");
+            let mut item = row(id.clone(), &p)
+                .title_line(names.join(" · "))
+                .description(format!("{} · {selected}", approval.name));
+            for (rule, label) in [("deny", "Deny"), ("ask", "Ask"), ("always", "Always")] {
+                item = item.child(button(
+                    view,
+                    format!("{id}:{rule}"),
+                    label,
+                    command(Some(&data), rule),
+                ));
+            }
+            rows.push(tagged(id, item));
+        }
+    } else {
+        let id = format!("limit:{}", approval.key);
+        let item = row(id.clone(), &p)
+            .title_line("All profiles")
+            .description(
+                "Disconnect this program and deny all profiles until you choose which to allow.",
+            )
+            .child(button(
+                view,
+                id.clone(),
+                "Limit access",
+                command(None, "limit"),
+            ));
+        rows.push(tagged(id, item));
+    }
+    rows
 }
 
 pub fn search_controlled_row(view: &SettingsWindowView) -> AnyElement {
@@ -1438,6 +1504,21 @@ pub fn run(
     if let Some(id) = rest.strip_prefix("blocker:removeList:") {
         view.host
             .content_blocker_command(ContentBlockerCommand::RemoveList(id.to_owned()));
+        return true;
+    }
+    if let Some(encoded) = rest.strip_prefix("approval:scope:") {
+        if let Ok((key, data, rule)) =
+            serde_json::from_str::<(String, Option<String>, String)>(encoded)
+        {
+            let reply = view
+                .host
+                .settings_call(SettingsCall::ProfileAccess(key, data, rule));
+            cx.spawn(async move |this, cx| {
+                let _ = reply.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         return true;
     }
     if let Some(key) = rest.strip_prefix("approval:revoke:") {

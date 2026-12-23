@@ -201,7 +201,7 @@ private fun SettingsSearch(query: String, onQuery: (String) -> Unit) {
             .padding(vertical = Spacing.tight),
         singleLine = true,
         textStyle = MaterialType.bodyLarge,
-        placeholder = { Text(label, style = MaterialType.bodyLarge) },
+        label = { Text(label) },
         leadingIcon = { Symbol(ArdiaSymbols.magnifyingglass, size = Bar.fieldIcon) },
         trailingIcon = if (query.isEmpty()) null else {
             { BarIconButton(ArdiaSymbols.xmarkCircleFill, "Clear Search", { onQuery("") }) }

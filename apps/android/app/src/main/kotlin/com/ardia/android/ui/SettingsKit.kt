@@ -63,8 +63,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -309,52 +313,51 @@ internal fun SettingsSegmentedRow(
     modifier: Modifier = Modifier,
     supporting: String? = null,
     enabled: Boolean = true,
-    selected: Boolean = false,
+    selected: Boolean? = null,
+    actionRole: Role = Role.Button,
     titleColor: Color? = null,
     supportingColor: Color? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val interactive = enabled && onClick != null
-    val dim = !enabled
-    val alpha = if (dim) 0.38f else 1f
-    val position = LocalSegmentPosition.current
-    SegmentedListItem(
-        modifier = modifier,
-        onClick = onClick ?: {},
-        enabled = interactive,
-        selected = selected,
-        shapes = settingsSegmentShapes(position),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = scheme.surfaceBright,
-            selectedContainerColor = scheme.secondaryContainer,
-            selectedContentColor = scheme.onSecondaryContainer,
-            selectedSupportingContentColor = scheme.onSecondaryContainer,
-            disabledContainerColor = scheme.surfaceBright,
-            disabledContentColor = if (dim) scheme.onSurface.copy(alpha = 0.38f) else scheme.onSurface,
-            disabledSupportingContentColor = if (dim) scheme.onSurfaceVariant.copy(alpha = 0.38f) else scheme.onSurfaceVariant,
-        ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-        content = {
-            Text(title, style = MaterialType.bodyLarge, color = titleColor?.copy(alpha = alpha) ?: Color.Unspecified)
-        },
-        supportingContent = supporting?.let {
-            {
-                Text(
-                    it,
-                    style = MaterialType.bodyMedium,
-                    color = supportingColor?.copy(alpha = alpha) ?: Color.Unspecified,
-                )
-            }
-        },
-        leadingContent = leading?.let {
-            {
-                Box(Modifier.alpha(alpha)) { it() }
-            }
-        },
-        trailingContent = trailing,
+    val alpha = if (enabled) 1f else 0.38f
+    val shapes = settingsSegmentShapes(LocalSegmentPosition.current)
+    val colors = ListItemDefaults.segmentedColors(
+        containerColor = if (selected == true) scheme.secondaryContainer else scheme.surfaceBright,
+        contentColor = if (selected == true) scheme.onSecondaryContainer else scheme.onSurface,
+        supportingContentColor = if (selected == true) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+        disabledContainerColor = scheme.surfaceBright,
+        disabledContentColor = scheme.onSurface.copy(alpha = 0.38f),
+        disabledSupportingContentColor = scheme.onSurfaceVariant.copy(alpha = 0.38f),
     )
+    val padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+    val headline: @Composable () -> Unit = {
+        Text(title, style = MaterialType.bodyLarge, color = titleColor?.copy(alpha = alpha) ?: Color.Unspecified)
+    }
+    val detail: (@Composable () -> Unit)? = supporting?.let {
+        { Text(it, style = MaterialType.bodyMedium, color = supportingColor?.copy(alpha = alpha) ?: Color.Unspecified) }
+    }
+    val icon: (@Composable () -> Unit)? = leading?.let {
+        { Box(Modifier.alpha(alpha)) { it() } }
+    }
+    if (onClick == null) {
+        SegmentedListItem(
+            shapes = shapes, modifier = modifier, enabled = enabled, colors = colors, contentPadding = padding,
+            content = headline, supportingContent = detail, leadingContent = icon, trailingContent = trailing,
+        )
+    } else {
+        SegmentedListItem(
+            onClick = onClick,
+            modifier = modifier.semantics {
+                role = actionRole
+                if (selected != null) this.selected = selected
+            },
+            shapes = shapes, enabled = enabled,
+            colors = colors, contentPadding = padding,
+            content = headline, supportingContent = detail, leadingContent = icon, trailingContent = trailing,
+        )
+    }
 }
 
 @Composable
@@ -415,6 +418,8 @@ internal fun SettingsToggleRow(
     SettingsSegmentedRow(
         title = title,
         onClick = { onChange(!on) },
+        actionRole = Role.Switch,
+        modifier = Modifier.semantics { toggleableState = ToggleableState(on) },
         supporting = detail,
         enabled = enabled,
         leading = leading,
@@ -441,6 +446,7 @@ internal fun SettingsCheckRow(
         supporting = detail,
         enabled = enabled,
         selected = checked,
+        actionRole = Role.RadioButton,
         trailing = { RadioButton(selected = checked, onClick = null, enabled = enabled) },
     )
 }

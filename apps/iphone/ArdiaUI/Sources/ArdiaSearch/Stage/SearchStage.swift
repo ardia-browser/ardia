@@ -159,7 +159,7 @@ struct SearchStage: View {
   }
 
   private var pinActions: SearchPinActions {
-    SearchPinActions(open: openPin, copyLink: copyLink, share: share)
+    SearchPinActions(open: openPin, copyLink: copyLink, share: share, cleanLink: { model.core.cleanLink($0).url })
   }
 
   private var opened: Bool { machine.phase != .opening || morph > 0 }

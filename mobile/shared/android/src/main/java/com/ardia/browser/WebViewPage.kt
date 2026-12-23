@@ -84,7 +84,6 @@ internal class WebViewPage(
 
     private var webView: WebView? = null
     internal val webViewOrNull: WebView? get() = webView
-    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
     private var firstVisit: VisitKind? = setup.firstVisit
     private var pendingUrl: String? = null
     private var desktopSite = savedBundle?.getBoolean(DESKTOP_SITE_KEY, false) ?: false

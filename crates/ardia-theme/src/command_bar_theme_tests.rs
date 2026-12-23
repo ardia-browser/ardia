@@ -237,6 +237,32 @@ fn a_light_profile_colour_takes_dark_ink_and_a_mid_one_deepens_for_white() {
 }
 
 #[test]
+fn the_selected_row_stands_apart_from_any_themed_panel_with_readable_ink() {
+    let _here = base_theme_here(None);
+    let shades = || {
+        (0..=255u32)
+            .step_by(8)
+            .map(|v| RgbaColor::hex(v * 0x010101))
+    };
+    for dark in [false, true] {
+        let mut theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+        for panel in shades() {
+            theme.roles.ntp_bar_solid = panel;
+            for accent in shades().chain([0x4691C3, 0xB5556B, 0xF5D547].map(RgbaColor::hex)) {
+                theme.power_up_color = Some(accent);
+                let (fill, ink) = theme.command_bar_selection();
+                let pair = format!("{} on {}, dark {dark}", accent.to_hex(), panel.to_hex());
+                let apart = selection_lightness_delta(fill, &[panel]);
+                assert!(apart >= MIN_SELECTION_LIGHTNESS, "{pair}: {apart}");
+                let contrast = ink_contrast(ink, fill);
+                let wanted = tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST;
+                assert!(contrast >= wanted, "{pair}: {contrast}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_profile_tint_that_matches_the_command_panel_still_shows_the_selected_row() {
     let _here = base_theme_here(None);
     for dark in [true, false] {

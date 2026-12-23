@@ -1391,7 +1391,8 @@ impl Theme {
         let deepened = (0..25)
             .map(|step| step as f32 * tokens::COMMAND_BAR_SELECTION_DEEPEN_STEP)
             .map(|step| fill.mix(RgbaColor::BLACK, step).opaque())
-            .find(|c| white_contrast(*c) >= tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST)
+            .filter(|c| white_contrast(*c) >= tokens::COMMAND_BAR_SELECTED_TEXT_CONTRAST)
+            .find(|c| selection_lightness_delta(*c, &backdrop) >= MIN_SELECTION_LIGHTNESS)
             .unwrap_or(RgbaColor::BLACK);
         (deepened, RgbaColor::WHITE)
     }

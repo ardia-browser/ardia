@@ -139,7 +139,7 @@ struct MorphingField<Content: View, Glyph: View>: View, Animatable {
       .background {
         ZStack {
           Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule).opacity(1 - anchorLook)
-          if anchorLook > 0 {
+          if handsOverLook {
             Capsule().fill(.clear).clarityGlass(glass(p), clarity: clarity, in: .capsule)
               .environment(\.colorScheme, anchorScheme ?? scheme)
               .opacity(anchorLook)

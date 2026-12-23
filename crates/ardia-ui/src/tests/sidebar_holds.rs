@@ -106,7 +106,7 @@ fn sidebar_row_actions_follow_the_live_row_height(cx: &mut TestAppContext) {
     }
 }
 
-fn pinned(id: &str) -> ExtensionItem {
+pub(super) fn pinned(id: &str) -> ExtensionItem {
     ExtensionItem {
         id: id.into(),
         name: id.into(),

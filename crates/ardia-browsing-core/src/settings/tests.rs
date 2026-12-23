@@ -270,7 +270,10 @@ fn from_pairs_insert_loaded_and_unset_work_cleanly() {
 #[test]
 fn switch_to_open_tabs_defaults_true_and_validates_booleans() {
     let mut settings = Settings::default();
-    assert_eq!(SettingKey::SwitchToOpenTabs.key(), "browsing.switchToOpenTabs");
+    assert_eq!(
+        SettingKey::SwitchToOpenTabs.key(),
+        "browsing.switchToOpenTabs"
+    );
     assert_eq!(
         SettingKey::from_key("browsing.switchToOpenTabs"),
         Some(SettingKey::SwitchToOpenTabs)

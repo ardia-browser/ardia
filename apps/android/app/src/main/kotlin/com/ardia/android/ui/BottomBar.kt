@@ -505,7 +505,6 @@ fun DeckBar(
         contentAlignment = Alignment.CenterStart,
     ) {
         val fraction = searchState.progress
-        val expandedWidth = maxWidth - Bar.touchTarget - Bar.gap
         if (fraction < 1f) {
             Row(
                 modifier = Modifier.fillMaxWidth().graphicsLayer {
@@ -566,71 +565,43 @@ fun DeckBar(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Surface(
+            modifier = Modifier
+                .width(Bar.touchTarget + (maxWidth - Bar.touchTarget) * fraction)
+                .height(Bar.touchTarget + (Bar.height - Bar.touchTarget) * fraction),
+            shape = CircleShape,
+            color = if (sharedBackground) Color.Transparent else barFill(),
+            shadowElevation = if (sharedBackground) 0.dp else 2.dp,
         ) {
-            Surface(
-                modifier = Modifier
-                    .width(Bar.touchTarget + (expandedWidth - Bar.touchTarget) * fraction)
-                    .height(Bar.touchTarget + (Bar.height - Bar.touchTarget) * fraction)
-                    .then(
-                        if (searching) Modifier else Modifier
-                            .clip(CircleShape)
-                            .clickable { searching = true }
-                            .semantics { contentDescription = "Search Tabs" }
-                    ),
-                shape = CircleShape,
-                color = if (sharedBackground) Color.Transparent else barFill(),
-                shadowElevation = if (sharedBackground) 0.dp else 2.dp,
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(start = 14.dp + 2.dp * fraction, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Symbol(ArdiaSymbols.magnifyingglass, size = 20.dp, tint = scheme.onSurfaceVariant)
-                    if (searching || fraction > 0f) {
-                        Box(Modifier.weight(1f).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
-                            BasicTextField(
-                                value = query,
-                                enabled = searching,
-                                onValueChange = onQuery,
-                                singleLine = true,
-                                textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
-                                cursorBrush = SolidColor(scheme.secondary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    if (query.isEmpty()) searching = false
-                                }),
-                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
-                            )
-                        }
-                        if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { onQuery("") }, width = 40.dp)
-                    }
-                }
-            }
-            if (searching || fraction > 0f) {
-                Surface(
-                    modifier = Modifier.size(Bar.touchTarget).graphicsLayer { alpha = fraction },
-                    shape = CircleShape,
-                    color = barFill(),
-                    shadowElevation = 2.dp,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .clickable(enabled = searching) {
-                                onQuery("")
-                                searching = false
-                            }
-                            .semantics { contentDescription = "Close Search" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Symbol(ArdiaSymbols.xmark, size = 20.dp, tint = scheme.onSurfaceVariant)
+                BarIconButton(
+                    vector = if (searching) ArdiaSymbols.xmark else ArdiaSymbols.magnifyingglass,
+                    label = if (searching) "Close Search" else "Search Tabs",
+                    onClick = {
+                        if (searching) onQuery("")
+                        searching = !searching
+                    },
+                    size = 20.dp,
+                )
+                if (searching || fraction > 0f) {
+                    Box(Modifier.weight(1f).padding(end = 16.dp).graphicsLayer { alpha = fraction }, contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text("Search Tabs", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                        BasicTextField(
+                            value = query,
+                            enabled = searching,
+                            onValueChange = onQuery,
+                            singleLine = true,
+                            textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
+                            cursorBrush = SolidColor(scheme.secondary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                if (query.isEmpty()) searching = false
+                            }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
+                        )
                     }
                 }
             }

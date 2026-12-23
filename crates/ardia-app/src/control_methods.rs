@@ -1,3 +1,5 @@
+mod decision;
+
 use std::collections::HashSet;
 
 use ardia_state::actions::Action;
@@ -9,6 +11,8 @@ use serde_json::{Map, Value, json};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::{ControlError, control_window};
 
+pub use decision::Decision;
+
 pub const DEVTOOLS_ENDPOINT: &str = "control.devtoolsEndpoint";
 pub const DEVTOOLS_ENDPOINT_CALL: &str = "ac_cli_devtools_endpoint";
 pub const DEVTOOLS_REVOKE_CALL: &str = "ac_cli_token_revoke";
@@ -18,29 +22,6 @@ pub const STALE: &str = "The DevTools token connection restarted while Ardia rea
 pub const LEFT: &str = "The connection closed before the token was ready.";
 #[cfg(not(windows))]
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Decision {
-    Run,
-    ChangesEngine,
-    LeftOutSetting,
-    Control,
-    NeedsArgument,
-    NeedsPerson,
-}
-
-impl Decision {
-    fn refusal(self) -> &'static str {
-        match self {
-            Decision::Run => "",
-            Decision::ChangesEngine => "changes which engine shows a page",
-            Decision::LeftOutSetting => "changes a setting config files can't set",
-            Decision::Control => "touches control itself",
-            Decision::NeedsArgument => "needs an argument the socket doesn't pass",
-            Decision::NeedsPerson => "needs the person to finish it",
-        }
-    }
-}
 
 const AUTOMATION: &[(&str, Decision)] = &[
     ("newTab", Decision::Run),
@@ -57,6 +38,9 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("closeTab", Decision::Run),
     ("closeAllTabs", Decision::Run),
     ("closeDuplicateTabs", Decision::Run),
+    ("closeOtherTabs", Decision::Run),
+    ("closeTabsAbove", Decision::Run),
+    ("closeTabsBelow", Decision::Run),
     ("print", Decision::NeedsPerson),
     ("copyUrl", Decision::Run),
     ("copyUrlAsMarkdown", Decision::Run),

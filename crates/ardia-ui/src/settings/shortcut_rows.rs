@@ -7,8 +7,12 @@ use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
 const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
-const LISTED_BESIDE: [(Command, Command); 1] =
-    [(Command::SearchWithLittleArdia, Command::NewLittleArdia)];
+const LISTED_BESIDE: [(Command, Command); 4] = [
+    (Command::SearchWithLittleArdia, Command::NewLittleArdia),
+    (Command::CloseOtherTabs, Command::CloseDuplicateTabs),
+    (Command::CloseTabsAbove, Command::CloseDuplicateTabs),
+    (Command::CloseTabsBelow, Command::CloseDuplicateTabs),
+];
 
 pub(crate) fn menu_anchor(id: &str) -> &str {
     LISTED_BESIDE

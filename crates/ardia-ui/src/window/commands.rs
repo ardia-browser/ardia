@@ -902,6 +902,9 @@ impl BrowserWindowView {
             },
             Command::CloseAllTabs => self.clear_unpinned(window, cx),
             Command::CloseDuplicateTabs => self.close_duplicate_tabs(window, cx),
+            Command::CloseOtherTabs | Command::CloseTabsAbove | Command::CloseTabsBelow => {
+                self.close_tabs_around(command, window, cx)
+            }
             Command::SortTabs => {
                 if let Some(key) = arg.and_then(crate::sidebar::sort_tabs::SortKey::from_arg) {
                     let target = crate::sidebar::sort_tabs::SortTarget::window(&window_id);

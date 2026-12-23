@@ -58,6 +58,9 @@ pub fn home_on(platform: ardia_state::platform::Platform, command: Command) -> C
         | CloseTab
         | CloseAllTabs
         | CloseDuplicateTabs
+        | CloseOtherTabs
+        | CloseTabsAbove
+        | CloseTabsBelow
         | Print
         | CopyUrl
         | CopyUrlAsMarkdown

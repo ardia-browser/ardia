@@ -70,6 +70,7 @@ pub mod tab_map;
 pub mod tab_share;
 pub mod tab_use;
 pub mod tabs;
+pub mod tabs_around;
 pub mod telemetry_hooks;
 pub mod text_fragment;
 pub mod tidy;

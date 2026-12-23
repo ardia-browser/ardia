@@ -11,6 +11,8 @@ pub(crate) mod control_peer;
 #[cfg(test)]
 #[path = "../system_contrast/desktop.rs"]
 mod desktop_contrast;
+#[path = "../global_hotkey/windows.rs"]
+pub(crate) mod global_hotkey;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/launch.rs"]
@@ -21,6 +23,8 @@ mod lease_tests;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[path = "../menu_bridge/windows.rs"]
+pub mod native_menu;
 #[cfg(test)]
 #[path = "../webkit/host/notification_tests.rs"]
 mod notification_tests;
@@ -47,6 +51,8 @@ pub(crate) mod program_layout;
 mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/windows.rs"]
 pub(crate) mod safe_mode;
+#[path = "../screen_capture/windows.rs"]
+pub(crate) mod screen_capture;
 #[path = "../system_setup/windows.rs"]
 pub(crate) mod setup_driver;
 #[path = "../shell/platform/native.rs"]

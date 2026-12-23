@@ -6,11 +6,10 @@ use gpui::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
     Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
-    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowDecorations, WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError,
-    px,
+    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError, px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 use collections::FxHashSet;
 use gpui_util::{ResultExt, maybe};
@@ -85,6 +84,7 @@ x11rb::atom_manager! {
         _GTK_FRAME_EXTENTS,
         _GTK_EDGE_CONSTRAINTS,
         _NET_CLIENT_LIST_STACKING,
+        _ARDIA_FOCUS_MOVED,
     }
 }
 
@@ -277,7 +277,7 @@ pub struct X11WindowState {
     pub(crate) counter_id: sync::Counter,
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
-    scale_factor: f32,
+    pub(crate) scale_factor: f32,
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
     pub(crate) renderer: Option<WgpuRenderer>,
@@ -744,7 +744,8 @@ impl X11WindowState {
                 | xinput::XIEventMask::BUTTON_PRESS
                 | xinput::XIEventMask::BUTTON_RELEASE
                 | xinput::XIEventMask::ENTER
-                | xinput::XIEventMask::LEAVE;
+                | xinput::XIEventMask::LEAVE
+                | xinput::XIEventMask::FOCUS_IN;
             if supports_xinput_gestures {
                 // x11rb 0.13 doesn't define XIEventMask constants for gesture
                 // events, so we construct them from the event opcodes (each
@@ -1030,7 +1031,11 @@ impl X11Window {
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             xcb: xcb.clone(),
             x_window,
-            native_views: super::X11NativeViews::new(xcb.clone(), x_window),
+            native_views: super::X11NativeViews::new(
+                xcb.clone(),
+                x_window,
+                atoms._ARDIA_FOCUS_MOVED,
+            ),
             frame_demand: Rc::default(),
         };
 
@@ -1084,20 +1089,34 @@ impl X11Window {
     }
 
     fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
-        let state = self.0.state.borrow();
+        self.0.send_moveresize(flag)
+    }
+}
+
+impl X11WindowStatePtr {
+    pub(crate) fn begin_window_move(&self) {
+        if crate::fast::x11_window_move::started(self) {
+            return;
+        }
+        const MOVERESIZE_MOVE: u32 = 8;
+        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+    }
+
+    pub(crate) fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
+        let state = self.state.borrow();
 
         check_reply(
             || "X11 UngrabPointer before move/resize of window failed.",
-            self.0.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
+            self.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
         )?;
 
         let pointer = get_reply(
             || "X11 QueryPointer before move/resize of window failed.",
-            self.0.xcb.query_pointer(self.0.x_window),
+            self.xcb.query_pointer(self.x_window),
         )?;
         let message = ClientMessageEvent::new(
             32,
-            self.0.x_window,
+            self.x_window,
             state.atoms._NET_WM_MOVERESIZE,
             [
                 pointer.root_x as u32,
@@ -1109,7 +1128,7 @@ impl X11Window {
         );
         check_reply(
             || "X11 SendEvent to move/resize window failed.",
-            self.0.xcb.send_event(
+            self.xcb.send_event(
                 false,
                 state.x_root_window,
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
@@ -1117,12 +1136,10 @@ impl X11Window {
             ),
         )?;
 
-        xcb_flush(&self.0.xcb);
+        xcb_flush(&self.xcb);
         Ok(())
     }
-}
 
-impl X11WindowStatePtr {
     pub(crate) fn kept_on_top(&self) -> bool {
         self.state.try_borrow().is_ok_and(|state| state.kept_on_top)
     }
@@ -1608,15 +1625,11 @@ impl X11Window {
                 window_id: self.0.x_window,
                 visual_id: inner.visual_id,
             };
-            match renderer.recover(&raw_window) {
-                Ok(()) => {}
-                Err(err) => {
-                    log::warn!("GPU recovery failed, will retry on next frame: {err}");
-                }
-            }
-
             inner.redraw_requested = true;
-            self.0.frame_demand.request();
+            match renderer.recover(&raw_window) {
+                DeviceRecovery::Recovered => self.0.frame_demand.request(),
+                DeviceRecovery::RetryIn(wait) => self.0.frame_demand.request_after(wait),
+            }
             return false;
         }
 
@@ -2074,9 +2087,6 @@ impl PlatformWindow for X11Window {
         self.0.callbacks.borrow_mut().close = Some(callback);
     }
 
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
-    }
-
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
@@ -2097,6 +2107,18 @@ impl PlatformWindow for X11Window {
         view: NonNull<c_void>,
     ) -> Option<Box<dyn std::any::Any>> {
         self.0.native_views.attach(id, view)
+    }
+
+    fn leave_keys_to_pointer(&self, leaves: bool) {
+        self.0.native_views.leave_keys_to_pointer(leaves);
+    }
+
+    fn keys_are_elsewhere(&self) -> bool {
+        self.0.native_views.keys_are_elsewhere()
+    }
+
+    fn tell_window_manager_focus_moved(&self) {
+        self.0.native_views.tell_window_manager_focus_moved();
     }
 
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
@@ -2126,12 +2148,13 @@ impl PlatformWindow for X11Window {
         self.0.native_views.set_input(steps);
     }
 
-    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
+    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) -> bool {
         let full_scene = scene.scene();
-        crate::fast::composition::x11::draw_composed(self, scene);
+        let submitted = crate::fast::composition::x11::draw_composed(self, scene);
         self.0
             .native_views
             .scene_drawn(full_scene, self.scale_factor());
+        submitted
     }
 
     fn set_native_view_corner_radius(&self, id: gpui::NativeViewId, radii: gpui::Corners<Pixels>) {
@@ -2213,11 +2236,15 @@ impl PlatformWindow for X11Window {
     }
 
     fn start_window_move(&self) {
-        if crate::fast::x11_window_move::started(&self.0) {
+        if crate::fast::x11_window_move::deferred(&self.0) {
             return;
         }
-        const MOVERESIZE_MOVE: u32 = 8;
-        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+        self.0.begin_window_move();
+    }
+
+    fn start_held_window_move(&self) {
+        crate::fast::x11_window_move::disarm(&self.0);
+        self.0.begin_window_move();
     }
 
     fn start_window_resize(&self, edge: ResizeEdge) {

@@ -1,72 +1,13 @@
+use ardia_browsing_core::tab_lifecycle::{LifecyclePolicy, after_reopen};
+
 use super::*;
 
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
 
 impl Tx<'_> {
     pub(super) fn clear_unpinned(&mut self, window: &WindowId) -> Result<usize, ActionError> {
-        let w = self.require_window(window)?;
-        let view: Vec<TabId> = w
-            .tab_ids
-            .iter()
-            .filter(|t| {
-                self.s
-                    .tabs
-                    .get(*t)
-                    .is_some_and(|t| t.profile_id == w.profile_id)
-            })
-            .cloned()
-            .collect();
-        let unpinned: Vec<TabId> = view
-            .iter()
-            .filter(|t| !self.s.in_pinned_container(t.as_str()))
-            .cloned()
-            .collect();
-        let active = w.active_tab().cloned();
-        let with_panes = |ids: Vec<TabId>| -> HashSet<TabId> {
-            let mut out: HashSet<TabId> = ids.iter().cloned().collect();
-            for id in &ids {
-                if let Some(split) = self.s.split_of(id.as_str()) {
-                    out.extend(split.tab_ids());
-                }
-            }
-            out
-        };
-        let playing = |id: &TabId| {
-            self.s
-                .tabs
-                .get(id)
-                .map(|t| {
-                    crate::pin_share::holder_of_page(Some(t))
-                        .and_then(|h| self.s.tabs.get(h))
-                        .unwrap_or(t)
-                })
-                .is_some_and(|t| t.live.audible)
-        };
-        let kept = with_panes(
-            view.iter()
-                .filter(|t| Some(*t) == active.as_ref() || playing(t))
-                .cloned()
-                .collect(),
-        );
-        let mut cleared: Vec<TabId> = unpinned
-            .iter()
-            .filter(|t| !kept.contains(*t))
-            .cloned()
-            .collect();
-        if cleared.is_empty() && active.as_ref().is_some_and(|a| unpinned.contains(a)) {
-            let still_playing = with_panes(view.iter().filter(|t| playing(t)).cloned().collect());
-            let selected: Vec<TabId> = unpinned
-                .iter()
-                .filter(|t| !still_playing.contains(*t))
-                .cloned()
-                .collect();
-            if !selected
-                .iter()
-                .all(|t| self.s.tabs[t].url.is_empty() && self.s.split_of(t.as_str()).is_none())
-            {
-                cleared = selected;
-            }
-        }
+        let active = self.require_window(window)?.active_tab().cloned();
+        let cleared = crate::tab_use::tabs_to_clear(self.s, window.as_str());
         let selected_cleared = active.as_ref().is_some_and(|a| cleared.contains(a));
         let closed = self.close_undoably(window, cleared, true)?;
         if selected_cleared && closed > 0 {
@@ -432,13 +373,9 @@ impl Tx<'_> {
         };
         let profile_ok = entry.tab.profile_id.is_incognito()
             || self.s.profiles.contains_key(&entry.tab.profile_id);
-        let index = if window == entry.window_id && profile_ok {
-            entry.profile_index.map_or(Some(entry.index), |pi| {
-                self.index_for_profile_index(&window, &entry.tab.profile_id, pi)
-            })
-        } else {
-            None
-        };
+        let index = (window == entry.window_id && profile_ok)
+            .then(|| self.restore_index(&window, entry))
+            .flatten();
         let mut snapshot = TabSnapshot {
             pin: None,
             ..entry.tab.clone()
@@ -736,9 +673,8 @@ impl Tx<'_> {
                 })
                 .cloned()
         });
-        let shown = pin
-            .or_else(|| w.active_tab().cloned())
-            .or_else(|| w.tab_ids.first().cloned());
+        let fallback = LifecyclePolicy::desktop().reopen_fallback;
+        let shown = after_reopen(&w.tab_ids, pin.as_ref(), w.active_tab(), fallback).cloned();
         if let Some(shown) = shown {
             self.activate(&shown);
         } else {

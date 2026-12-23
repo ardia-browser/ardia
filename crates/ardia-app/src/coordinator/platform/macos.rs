@@ -7,6 +7,10 @@ use crate::coordinator::{AppCoordinator, EngineSide};
 pub(crate) use crate::main_thread::mac::app_active;
 pub(crate) use crate::meadow::mac::cover_screen;
 pub(crate) use crate::recorder::start as report_record;
+pub(crate) use window_sight::of as window_sight;
+
+#[path = "../../window_sight/macos.rs"]
+mod window_sight;
 
 impl Drop for EngineSide {
     fn drop(&mut self) {
@@ -126,19 +130,24 @@ impl AppCoordinator {
 
     pub fn platform_window(&self) -> Option<WindowId> {
         if self.config.hosts_native_windows {
-            return self.app_main_window();
+            return self.app_key_window();
         }
         self.platform_focus_window()
     }
 
-    fn app_main_window(&self) -> Option<WindowId> {
-        let engine_window = self.hosted_engine_window(crate::hosted_input::main_window()?)?;
-        self.bridge.lock().windows.by_right(&engine_window).cloned()
+    fn app_key_window(&self) -> Option<WindowId> {
+        crate::hosted_input::key_and_main_windows()
+            .into_iter()
+            .flatten()
+            .find_map(|native| {
+                let engine_window = self.hosted_engine_window(native)?;
+                self.engine_windows.get(&engine_window)
+            })
     }
 
     pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
         let id = self.hosted_engine_window(native)?;
-        self.bridge.try_lock()?.windows.by_right(&id).cloned()
+        self.engine_windows.get(&id)
     }
 
     fn hosted_engine_window(&self, native: usize) -> Option<EngineWindowId> {
@@ -213,14 +222,23 @@ pub(crate) fn apply_onboarding_system(
     allowed: bool,
     dir: Option<std::path::PathBuf>,
 ) {
-    let calls = crate::system_setup::PlatformSystem;
-    let before = crate::system_setup::probe(&calls);
-    let applied = crate::system_setup::apply(&calls, choice, before, allowed);
-    if applied.became_default
-        && choice.trial
-        && let Some(dir) = dir
-    {
-        crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+    let started = crate::counted::thread_under(
+        "ardia-default-browser",
+        crate::counted::token(),
+        move || {
+            let calls = crate::system_setup::PlatformSystem;
+            let before = crate::system_setup::probe(&calls);
+            let applied = crate::system_setup::apply(&calls, choice, before, allowed);
+            if applied.became_default
+                && choice.trial
+                && let Some(dir) = dir
+            {
+                crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+            }
+        },
+    );
+    if let Err(problem) = started {
+        log::warn!("[system] the default-browser choice wasn't applied: {problem}");
     }
 }
 

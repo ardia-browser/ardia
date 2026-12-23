@@ -8,7 +8,7 @@ use crate::coordinator::ShellEffect;
 
 impl AppCoordinator {
     pub fn control_gate(&self) -> Arc<ControlGate> {
-        self.bridge.lock().control_gate.clone()
+        Arc::clone(&self.control_gate)
     }
 
     pub fn control_policy(&self) -> Arc<Policy> {
@@ -114,8 +114,6 @@ impl AppCoordinator {
         for step in steps {
             match step {
                 PromptStep::Show(question) => {
-                    let _counting = question.asked_under.enter();
-                    ardia_telemetry::counts::count("cli_socket_doorbells_shown");
                     let window = crate::ipc::control_window(&self.store().snapshot());
                     self.effect(ShellEffect::AskControlPeer { question, window });
                 }

@@ -52,9 +52,13 @@ pub(super) fn clear_staged_for_skip(build: String) {
 
 pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>) {}
 pub fn held_update_dropped() {}
-pub fn remember_install_failure(_build: u64) {}
-pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {}
-pub fn flush_settings(_wait_at_most: std::time::Duration) {}
+pub fn note_update_at_quit(_build: u64) {}
+pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {
+    super::prepare_start_with(Sparkle::available);
+}
+pub fn flush_settings(_wait_at_most: std::time::Duration) -> bool {
+    true
+}
 pub fn channel_switched(_channel: super::UpdateChannel) {}
 
 pub fn retry_after(after: std::time::Duration) {
@@ -81,19 +85,21 @@ pub fn read_feed(
     let os = crate::telemetry::os_version().unwrap_or_default();
     let current = info_string("CFBundleVersion").unwrap_or_default();
     let failed = build.clone();
-    let started = crate::counted::thread_under("update-feed", crate::counted::token(), move || {
-        let names: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let outcome = crate::net::shared()
-            .and_then(|transport| transport.send("GET", &feed, &[], None).ok())
-            .filter(|reply| reply.ok())
-            .ok_or(())
-            .and_then(|reply| {
-                crate::update_cadence::feed_read(&reply.text(), &names, &os, &current).map_err(drop)
+    let started =
+        crate::counted::utility_under("update-feed", crate::counted::token(), move || {
+            let names: Vec<&str> = allowed.iter().map(String::as_str).collect();
+            let outcome = crate::net::shared()
+                .and_then(|transport| transport.send("GET", &feed, &[], None).ok())
+                .filter(|reply| reply.ok())
+                .ok_or(())
+                .and_then(|reply| {
+                    crate::update_cadence::feed_read(&reply.text(), &names, &os, &current)
+                        .map_err(drop)
+                });
+            later(std::time::Duration::ZERO, move || {
+                super::staged_checked(build, channel, generation, outcome)
             });
-        later(std::time::Duration::ZERO, move || {
-            super::staged_checked(build, channel, generation, outcome)
         });
-    });
     if let Err(problem) = started {
         log::warn!("[updater] couldn't read the update feed: {problem}");
         super::staged_checked(failed, channel, generation, Err(()));
@@ -174,7 +180,10 @@ pub fn set_default_integer(key: &str, value: i64) {
     let _: () = unsafe { msg_send![&*defaults, setInteger: value as isize, forKey: &*key] };
 }
 
-fn defaults() -> Option<Retained<AnyObject>> {
+pub(super) fn defaults() -> Option<Retained<AnyObject>> {
+    if cfg!(test) {
+        return None;
+    }
     unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
 }
 

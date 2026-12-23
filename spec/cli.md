@@ -52,9 +52,18 @@ control Ardia, or Settings › Plugins › Command Line once installed. Turning 
 control pill keeps it off across launches, installs and updates. Closing the pill only hides it.
 Older versions saved Off as the default. When a verified, approved Command Line starts with that old default
 and no recorded choice, Ardia saves On. A legacy approval without control does not restore it.
-If the engine fails to start or stops listening, Ardia records its own Off separately. Installing Command Line,
-updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
-restores that automatic Off to On. Once per install, the first launch of a build that turns plugins on after a
+If the engine fails to start or stops listening, control goes off for the rest of that run and Ardia records its own Off
+separately; only a missed start deadline is tried again at once, three times. The next launch restores that automatic
+Off when the approved Command Line starts, and so do installing it, updating an approved copy (automatically or in
+Settings) and migrating a legacy approval that included control. At launch and after an update Ardia asks the engine
+first, with control still off. Where the administrator's policy refuses it, control stays closed. When the engine has
+answered, Ardia checks again that the installed plugin still matches the approval, and only then saves On. When such a
+restore ends without control, for example because the engine gave no answer, refused it or gave its server away, that is
+final for the run: a plugin restart, Safe Mode or an update doesn't ask again, only the next launch does. The person can
+still turn control on at any time. Ardia skips the restore when it can see that remote debugging is on in
+`chrome://inspect`, which shares the engine's one debugging server. It can't see that for some Linux profiles from the
+old web version, whose engine files are elsewhere.
+Once per install, the first launch of a build that turns plugins on after a
 browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
 
@@ -76,7 +85,8 @@ runtime's `lib/ardia/ardia-launch` through `ProgramsV3/cli/.browser-launcher`. M
 managed link. An isolated `cliBinDir` links directly to its own CLI. Both PATH orders and shells that cached the old path reach the same launcher.
 A different system program named `ardia` still blocks linking. Systems without Ardia's launcher keep a direct CLI link.
 
-Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. A command such as `ardia tabs`
+Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. The command answers its own flags
+`ardia --help`, `ardia -h` and `ardia --version`, alone or after shared options, as on macOS. A command such as `ardia tabs`
 checks `$ARDIA_CLI_HOME/current/bin/ardia` first when `ARDIA_CLI_HOME` is set, then
 `$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia` when `ARDIA_DATA_DIR` is set, then the legacy
 `${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli/current/bin/ardia` (when `ARDIA_CLI_HOME` is unset), and finally
@@ -141,7 +151,10 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
     the page logged during it without having turned on `Runtime` or `Log` first. Pass the reply's `next` as `after`
     and its `generation` as `generation`: when the tab's contents were replaced (a new ring) or the watermark is past
     the ring's end, the read starts over with `reset: true` instead of skipping entries. `withheld` counts entries
-    from frames the policy says DevTools may not inspect, which are never returned.
+    from frames the policy says DevTools may not inspect, which are never returned. A page's process sends
+    at most 5,000 warnings and errors in one second, and the ring takes at most 10,000 from the whole tab, which only
+    a page with frames in several processes can reach. The rest of that second is left out, and one warning entry says
+    how many.
   - `Ardia.focusedFrameOrigin {expectedOrigin?}` → `{focused, origin, opaque, secure, frameId, documentId, mainFrame,
     precursorOrigin?, matches?}`: the focused frame's committed origin as the browser process knows it, never what the
     page says, with `matches` against `expectedOrigin`, which must be a bare http or https origin (an opaque origin never matches). It is a check at one moment,
@@ -191,6 +204,12 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
     once (more are refused), each has 3 s, one stops with an error if the page or the frame at the point navigates
     meanwhile, and one still running when its session detaches or its connection closes is called off.
 
+  A background tab lays out at its window's page area, the size it has when the person opens it, so a screenshot or
+  layout read from it matches what they'll see. On macOS the app keeps every tab bound to a window and not shown
+  (opened by the app, by `Target.createTarget` or in another profile's space) on a hidden shelf that follows the shown
+  page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). Linux and Windows size a
+  hosted page only when it's shown (#10841, #12393).
+
   Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`), and
   every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Ardia.*` replies)
   goes the moment the connection closes, so a command that crashes or is killed leaves nothing behind. The control socket's
@@ -212,7 +231,10 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   site's sign-in approval) and answers when they press Done or Cancel, so an agent that refuses CAPTCHAs waits for
   the person instead of failing (`spec/control-socket.md` › Handing a tab to the person). `tabs.challenge` names a
   bot challenge on a tab without touching it, so the agent knows when to hand over (`spec/control-socket.md` › Seeing a
-  bot challenge).
+  bot challenge). `tabs.clone` forks the person's tab into a background copy the agent owns, with its history,
+  session storage and scroll, so `ardia browse tab clone --background` can try a form or page through results while
+  the person keeps reading, and `tabs.closeClone` closes only that copy (`spec/control-socket.md` › Forking a tab into
+  a background clone).
 
 ## The contract
 

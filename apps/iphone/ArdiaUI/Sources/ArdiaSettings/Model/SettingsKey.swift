@@ -17,6 +17,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case pageCornerRadius = "browsing.pageCornerRadius"
   case searchSuggestions = "browsing.searchSuggestions"
   case searchEngine = "browsing.searchEngine"
+  case autoOpenSearch = "settings.autoOpenKeyboard"
   case collapseBottomBar = "settings.collapseBottomBar"
   case color = "settings.color"
   case customTheme = "settings.customTheme"
@@ -50,6 +51,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .pageCornerRadius: .number(16)
     case .searchSuggestions: .bool(true)
     case .searchEngine: .text("google")
+    case .autoOpenSearch: .bool(false)
     case .collapseBottomBar: .bool(true)
     case .color, .customTheme: .unset
     case .presetThemes: .text("{}")
@@ -57,7 +59,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .barTint: .text(BarTint.none.rawValue)
     case .tintNewTabMenu: .bool(false)
     case .interfaceStyle: .text(InterfaceStyle.glass.rawValue)
-    case .schemeChoice: .text(SchemeChoice.matchMac.rawValue)
+    case .schemeChoice: .text(SchemeChoice.system.rawValue)
     case .glassClarity: .number(0.5)
     case .keepsPlaying, .autoPictureInPicture: .bool(true)
     case .miniPlayer: .bool(true)

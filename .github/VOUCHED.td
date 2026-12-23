@@ -8,6 +8,7 @@ ckexr
 dancorreia-swe
 deevee47
 fedyalight
+gheetdufa
 h4rz
 harshitruwali
 igloczek
@@ -30,12 +31,15 @@ parrtth
 prshv1
 pruthvirajcodes
 sai0x20charan
+santissimoo
 serviroo
 shivamhwp
 slukedev
+sunkenintime
 techsupportz
 teszerrakt
 torztomasz
+uzairansaruzi
 vlzuiev
 yishentu
 zortos293

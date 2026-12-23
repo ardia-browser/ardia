@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ardia_engine::EngineResult;
 use ardia_engine::macos::menu::MenuContext;
 use ardia_engine::macos::{MacEngine, install_hosted_window_hooks, platform};
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 use crate::adopt::holds_engine_lock;
 use crate::boot::{HostedBoot, Owned};
@@ -43,6 +42,7 @@ pub(crate) fn install_background_guard(config: &LaunchConfig) -> anyhow::Result<
 }
 
 pub(crate) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
+    crate::telemetry_events::note_this_run(&config.data_dir);
     if config.engine == EngineChoice::Auto {
         match load() {
             Ok(engine) => return run(config, engine, adopts),
@@ -93,7 +93,7 @@ mod main_queue {
 
 struct Boot {
     coordinator: Arc<AppCoordinator>,
-    wakes: Option<UnboundedReceiver<()>>,
+    wakes: Option<shell::WakeReceiver>,
     app: Option<gpui::ApplicationHandle>,
     booted: Arc<AtomicBool>,
     once_owned: Option<Owned>,
@@ -191,7 +191,7 @@ fn own_profile(
         coordinator,
         once_owned,
     } = crate::boot::hosted_coordinator(config, engine.clone(), true, reserved)?;
-    let (sender, wakes) = unbounded();
+    let (sender, wakes) = shell::wake_channel();
     let booted = Arc::new(AtomicBool::new(false));
     BOOT.with_borrow_mut(|slot| {
         *slot = Some(Boot {
@@ -206,7 +206,7 @@ fn own_profile(
     {
         let booted = booted.clone();
         coordinator.set_waker(move || {
-            let _ = sender.unbounded_send(());
+            let _ = sender.try_send(());
             if !booted.load(Ordering::Acquire) {
                 main_queue::schedule(boot_tick);
             }
@@ -223,6 +223,7 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
             config.background,
         ));
     }
+    crate::platform::symbols::make_shared_clear_color();
     crate::symbols::register_icon_symbols();
     ardia_ui::primitives::haptics::install_performer(crate::profile_sync::haptic_alignment);
     crate::window_frames::use_defaults_dir(config.scratch.then_some(config.data_dir.as_path()));

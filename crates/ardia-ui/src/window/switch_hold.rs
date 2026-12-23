@@ -6,6 +6,7 @@ use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, SharedStr
 
 pub const SWITCH_HOLD_TIMEOUT: Duration = Duration::from_millis(500);
 pub const SWITCH_ACTIVATE_TIMEOUT: Duration = Duration::from_millis(40);
+pub(crate) const LOST_DRAW_TIMEOUT: Duration = Duration::from_millis(100);
 pub use SWITCH_ACTIVATE_TIMEOUT as SWITCH_ACTIVATE_AFTER;
 pub use SWITCH_HOLD_TIMEOUT as SWITCH_HOLD_MAX;
 pub const HELD_SUFFIX: &str = "#held";
@@ -18,6 +19,7 @@ pub struct SwitchHold {
     since: Instant,
     released: bool,
     ticket: u64,
+    held: ardia_profile::gate::Held,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +108,7 @@ impl SwitchHold {
             since: now,
             released: false,
             ticket: 0,
+            held: ardia_profile::gate::hold(ardia_profile::gate::Gate::SwitchHold),
         }
     }
 

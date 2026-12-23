@@ -357,11 +357,7 @@ fn linux_placement(sides: Sides, spot: Spot) -> Placement {
 }
 
 fn trailing_placement(shown: Vec<Control>, spot: Spot) -> Placement {
-    let menu_row = || {
-        let mut row = vec![Control::Menu];
-        row.extend(shown.iter().copied());
-        row
-    };
+    let menu_row = || [&[Control::Menu][..], &shown].concat();
     if lights(&shown) {
         let header = spot.sidebar();
         return Placement {
@@ -899,10 +895,9 @@ pub fn strip_corner_room(layout: &crate::window::layout::ChromeLayout, platform:
 }
 
 pub fn strip_slot_empty(platform: Platform, frame: WindowFrame) -> bool {
-    platform == Platform::Linux
-        && placement(platform, Spot::Strip, false, frame)
-            .spot
-            .is_empty()
+    placement(platform, Spot::Strip, false, frame)
+        .spot
+        .is_empty()
 }
 
 pub fn bar_trailing_edge(
@@ -1016,6 +1011,10 @@ pub fn platform() -> Platform {
         return platform;
     }
     Platform::current()
+}
+
+pub fn maximized_for_buttons(platform: Platform, window: &Window) -> bool {
+    platform != Platform::Mac && window.is_maximized()
 }
 
 pub fn corner_left(
@@ -2568,6 +2567,56 @@ mod tests {
             );
             if let Some(plate) = corner_plate(&layout, count) {
                 assert!(plate.right() <= layout.card.right(), "{kind:?}: {plate:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn dock_rails_move_the_corner_caption_buttons_with_the_card() {
+        use crate::window::layout::Rect;
+        use ardia_state::model::EffectiveLayout;
+        let _windows = Pinned::on(Platform::Windows);
+        let count = captions(Platform::Windows, false, WindowFrame::OWN).len();
+        for kind in [
+            EffectiveLayout::Sidebar,
+            EffectiveLayout::ArcSidebar,
+            EffectiveLayout::TopStrip,
+        ] {
+            let bare = hidden_layout(kind, 0.0, 0.0, true);
+            let rest = bare.caption_corner.expect("a corner");
+            for (docks, side_room) in [
+                ([0.0, 260.0, 0.0, 0.0], 0.0),
+                ([0.0, 0.0, 220.0, 0.0], 0.0),
+                ([220.0, 260.0, 220.0, 160.0], 0.0),
+                ([220.0, 260.0, 220.0, 160.0], 372.0),
+            ] {
+                let mut layout = bare;
+                let (rails, side) = layout.reserve_docks_and_side_panels(docks, side_room);
+                let case = format!("{kind:?}, docks {docks:?}, side room {side_room}");
+                let corner = layout.caption_corner.expect("a corner");
+                assert!(
+                    (corner[0] - layout.card.right()).abs() < 0.01,
+                    "{case}: {corner:?}"
+                );
+                assert!(
+                    ((corner[1] - layout.card.y) - (rest[1] - bare.card.y)).abs() < 0.01,
+                    "{case}: the corner stays on the toolbar row: {corner:?}"
+                );
+                let first = corner_first(corner, count);
+                let buttons = Rect::new(
+                    first[0] - BUTTON / 2.0,
+                    corner[1] - BUTTON / 2.0,
+                    (count - 1) as f32 * PITCH + BUTTON,
+                    BUTTON,
+                );
+                for covering in rails.into_iter().chain([side]).flatten() {
+                    let across = buttons.right().min(covering.right()) - buttons.x.max(covering.x);
+                    let down = buttons.bottom().min(covering.bottom()) - buttons.y.max(covering.y);
+                    assert!(
+                        across.min(down) <= 0.0,
+                        "{case}: the corner buttons {buttons:?} sit on {covering:?}"
+                    );
+                }
             }
         }
     }

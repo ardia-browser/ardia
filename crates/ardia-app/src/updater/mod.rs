@@ -423,6 +423,7 @@ impl Updater {
             return;
         }
         set_install_when_ready(false);
+        end_click();
         CHANNEL.with(|current| current.set(channel));
         platform::channel_switched(channel);
         if let Some(sparkle) = &self.sparkle {
@@ -475,6 +476,9 @@ impl Updater {
                     continue;
                 }
                 self.cycle_finished(failed, session);
+                if replacing() {
+                    continue;
+                }
             }
             self.switch.handle(event);
         }
@@ -508,7 +512,7 @@ impl Updater {
             return;
         }
         let pending = self.switch.pending();
-        if !pending_update().is_some_and(|update| update.in_progress()) {
+        if click().is_none() && !pending_update().is_some_and(|update| update.in_progress()) {
             set_install_when_ready(false);
         }
         self.switch.handle(SwitchEvent::ManualCheck);
@@ -516,6 +520,15 @@ impl Updater {
             notify_updates();
             return;
         }
+        if self.feed_first(Asked::Check) {
+            self.switch
+                .handle(SwitchEvent::ManualStarted(self.channel()));
+            return notify_updates();
+        }
+        self.check_sparkle();
+    }
+
+    fn check_sparkle(&mut self) {
         if let Some(sparkle) = &self.sparkle {
             if sparkle.has_ready_reply() {
                 if let Some(update) = pending_update() {

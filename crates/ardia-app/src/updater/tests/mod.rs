@@ -2,10 +2,10 @@
 mod windows;
 
 use super::schedule::TICK_GENERATION;
-use super::skip::clear_skip_sent;
+use super::skip::{clear_skip_sent, mark_skip_sent};
 use super::staging::{
     ANSWERING, DROP_FAILURES, DROPPED_FOR, FOLLOW_UP, HURRY_UNTIL, INSTALLING, READING, STAGED,
-    STAGED_ACTION, staged_action_waiting,
+    STAGED_ACTION, note_installing_build, staged_action_waiting,
 };
 use super::*;
 use crate::updater_progress::{DownloadThrottle, ExtractThrottle, PROGRESS_MIN_BYTES};
@@ -39,6 +39,7 @@ pub(super) fn reset() {
     DROP_FAILURES.with(|f| f.set(0));
     HURRY_UNTIL.with(|u| u.set(None));
     set_install_when_ready(false);
+    end_click();
     clear_skip_sent(None);
     CHANNEL.with(|s| s.set(NIGHTLY));
     set_pending(None);
@@ -337,6 +338,179 @@ fn staged_reads_drops_channel_switches_and_cycle_recovery() {
     std::fs::remove_dir_all(caches.path().join("abc")).unwrap();
     recheck_skip_probe_for_test();
     assert!(!rejected_update_outstanding());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Click,
+    Check,
+    Stale,
+    Fresh,
+    Failed,
+    TimedOut,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Installed,
+    Replaced,
+}
+
+fn on_updater<T>(run: impl FnOnce(&mut Updater) -> T) -> T {
+    UPDATER.with(|cell| run(cell.borrow_mut().as_mut().expect("an updater")))
+}
+
+fn staged_142_with_updater() {
+    reset();
+    UPDATER.with(|slot| *slot.borrow_mut() = Some(Updater::new(true, true)));
+    CHANNEL.with(|channel| channel.set(NIGHTLY));
+    stage("142", N1, Some("nightly"));
+    set_pending(Some(ready(N1)));
+    DROPPED_FOR.with(|dropped| {
+        *dropped.borrow_mut() = Some(("142".into(), "143".into(), platform::now_secs()))
+    });
+}
+
+fn finish_replacing(asked: Asked, path: &str) {
+    let drop = answer_for_staged("142", N1, Some("nightly"), false);
+    assert_eq!(drop, Ans::Skip, "{path}");
+    on_updater(|up| up.cycle_finished(false, None));
+    assert!(replacing() && pending_update().is_some(), "{path}");
+    on_updater(Updater::check_again);
+    let intent = (install_when_ready(), click_at(ClickStep::Settled));
+    assert_eq!(intent, (asked == Asked::Install, Some(asked)), "{path}");
+    assert!(pending_update().is_some(), "{path}: the button went away");
+    let returned = answer_for_staged("142", N1, Some("nightly"), true);
+    assert_eq!(returned, Ans::Ask, "{path}: dropped twice for one click");
+    on_updater(|up| up.cycle_finished(false, None));
+    assert_eq!((click(), install_when_ready()), (None, false), "{path}");
+}
+
+#[test]
+fn a_click_on_a_staged_update_has_exactly_one_outcome_on_every_path() {
+    use Step::*;
+    const STEPS: [Step; 7] = [Click, Check, Stale, Fresh, Failed, TimedOut, Ended];
+    const DEPTH: u32 = 4;
+    let _g = CleanState;
+    let caches = tempfile::tempdir().unwrap();
+    staged_copies::under_for_test(caches.path().to_path_buf());
+    let mut seen = (0, 0);
+    for number in 0..STEPS.len().pow(DEPTH) {
+        staged_142_with_updater();
+        let step_at = |at| STEPS[number / STEPS.len().pow(at) % STEPS.len()];
+        let steps: Vec<Step> = (0..DEPTH).map(step_at).chain([TimedOut]).collect();
+        let path = format!("{steps:?}");
+        let mut read = begin_read("142", NIGHTLY).expect("a read");
+        let (mut reading, mut asked, mut outcome) = (true, None::<Asked>, None::<Outcome>);
+        for step in steps {
+            match step {
+                Click | Check if outcome == Some(Outcome::Installed) => continue,
+                Ended if outcome.is_some() => continue,
+                Click | Check => {
+                    if !reading && outcome.is_none() {
+                        read = begin_read("142", NIGHTLY).expect("another read");
+                        reading = true;
+                    }
+                    let ask = if step == Click {
+                        on_updater(Updater::install_now);
+                        Asked::Install
+                    } else {
+                        assert!(on_updater(|up| up.feed_first(Asked::Check)), "{path}");
+                        Asked::Check
+                    };
+                    asked = asked.max(Some(ask));
+                }
+                Stale => staged_checked("142".into(), NIGHTLY, read, ok("143")),
+                Fresh => staged_checked("142".into(), NIGHTLY, read, ok("142")),
+                Failed => staged_checked("142".into(), NIGHTLY, read, Err(())),
+                TimedOut => feed_wait_over(read),
+                Ended => {
+                    end_click();
+                    asked = None;
+                }
+            }
+            let answers = match step {
+                Stale | Fresh | Failed => true,
+                TimedOut => asked.is_some(),
+                Click | Check | Ended => false,
+            };
+            if answers && std::mem::take(&mut reading) {
+                match asked {
+                    Some(_) if step == Stale => outcome = Some(Outcome::Replaced),
+                    Some(Asked::Install) => outcome = Some(Outcome::Installed),
+                    _ => asked = None,
+                }
+            }
+            let action = STAGED_ACTION.with(|action| action.borrow().clone());
+            let expected = outcome.map(|outcome| match outcome {
+                Outcome::Installed => ("142".to_owned(), Act::Install),
+                Outcome::Replaced => ("142".to_owned(), Act::Drop),
+            });
+            assert_eq!(action, expected, "{path} at {step:?}");
+            assert_eq!(replacing(), outcome == Some(Outcome::Replaced), "{path}");
+            let waiting = asked.filter(|_| outcome.is_none());
+            assert_eq!(click_at(ClickStep::Reading), waiting, "{path} at {step:?}");
+            assert_eq!(pending_update(), Some(ready(N1)), "{path} at {step:?}");
+        }
+        match (outcome, asked) {
+            (Some(Outcome::Replaced), Some(asked)) => {
+                finish_replacing(asked, &path);
+                seen.0 += 1;
+            }
+            (Some(Outcome::Installed), _) => seen.1 += 1,
+            _ => assert_eq!(asked, None, "{path}: the click never got an answer"),
+        }
+    }
+    assert!(seen.0 > 0 && seen.1 > 0);
+    UPDATER.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[test]
+fn a_click_ends_with_a_failed_drop_a_skip_or_a_channel_switch_and_never_holds_a_quit() {
+    let _g = CleanState;
+    let caches = tempfile::tempdir().unwrap();
+    staged_copies::under_for_test(caches.path().to_path_buf());
+    let click_update = || {
+        staged_142_with_updater();
+        let read = begin_read("142", NIGHTLY).expect("a read");
+        assert!(rejected_update_outstanding());
+        on_updater(Updater::install_now);
+        assert!(!rejected_update_outstanding(), "the click held the quit");
+        read
+    };
+
+    let read = click_update();
+    staged_checked("142".into(), NIGHTLY, read, ok("143"));
+    ANSWERING.with(|s| *s.borrow_mut() = Some(("142".into(), Act::Drop)));
+    note_later(E::finished(true, None));
+    settle_now();
+    assert_eq!((click(), pending_update()), (None, None));
+    assert_eq!(on_updater(|up| phase(&up.switch)), Some(P::Failed));
+
+    let read = click_update();
+    staged_skipped_by_user(Some("142".into()));
+    feed_wait_over(read);
+    assert_eq!((click(), pending_update()), (None, None));
+    assert!(!staged_action_waiting());
+
+    let read = click_update();
+    let other = match on_updater(|up| up.channel()) {
+        NIGHTLY => STABLE,
+        STABLE => NIGHTLY,
+    };
+    on_updater(|up| up.set_channel(other));
+    feed_wait_over(read);
+    assert_eq!((click(), pending_update()), (None, None));
+    let action = STAGED_ACTION.with(|action| action.borrow().clone());
+    assert!(action.is_none_or(|(_, action)| action == Act::Drop));
+
+    staged_142_with_updater();
+    mark_skip_sent("141".into());
+    note_installing_build("143".into());
+    assert!(!rejected_update_outstanding(), "an old drop held the quit");
+    UPDATER.with(|slot| *slot.borrow_mut() = None);
+    NOTED.with(|noted| noted.borrow_mut().clear());
 }
 
 #[test]

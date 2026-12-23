@@ -491,3 +491,178 @@ fn incompatible_channel_switch_clears_termination_retry_and_blocks_focus_republi
     assert_eq!(retried.load(std::sync::atomic::Ordering::SeqCst), 1);
     NOTED.with(|noted| noted.borrow_mut().clear());
 }
+
+mod held_found {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, Bool, NSObject};
+    use objc2::{AnyThread, DefinedClass, define_class, msg_send};
+    use objc2_foundation::NSString;
+
+    use super::*;
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "ArdiaTestDownloadedUpdate"]
+        #[ivars = bool]
+        struct Downloaded;
+
+        impl Downloaded {
+            #[unsafe(method_id(versionString))]
+            fn build(&self) -> Retained<NSString> {
+                NSString::from_str("142")
+            }
+
+            #[unsafe(method_id(displayVersionString))]
+            fn shown(&self) -> Retained<NSString> {
+                NSString::from_str("0.2.50-nightly.1")
+            }
+
+            #[unsafe(method_id(channel))]
+            fn channel(&self) -> Option<Retained<NSString>> {
+                Some(NSString::from_str("nightly"))
+            }
+
+            #[unsafe(method(isInformationOnlyUpdate))]
+            fn information_only(&self) -> Bool {
+                Bool::NO
+            }
+
+            #[unsafe(method(stage))]
+            fn stage(&self) -> isize {
+                platform::STAGE_DOWNLOADED
+            }
+
+            #[unsafe(method(userInitiated))]
+            fn user_initiated(&self) -> Bool {
+                Bool::new(*self.ivars())
+            }
+        }
+    );
+
+    struct Resumed {
+        driver: Retained<driver::QuietDriver>,
+        read: u64,
+        replies: Rc<RefCell<Vec<isize>>>,
+    }
+
+    impl Resumed {
+        fn answer(&self, latest: &str) {
+            staged_checked("142".into(), NIGHTLY, self.read, Ok(Some(latest.into())));
+        }
+
+        fn dismiss(&self) {
+            let _: () = unsafe { msg_send![&*self.driver, dismissUpdateInstallation] };
+        }
+    }
+
+    fn resume(user: bool) -> Resumed {
+        reset();
+        NOTED.with(|noted| noted.borrow_mut().clear());
+        CHANNEL.with(|channel| channel.set(NIGHTLY));
+        set_pending(Some(PendingUpdate::available("0.2.50 Nightly 1")));
+        let read = begin_read("142", NIGHTLY).expect("a read");
+        let standard: Retained<AnyObject> =
+            unsafe { Retained::cast_unchecked(msg_send![NSObject::alloc(), init]) };
+        let driver = driver::QuietDriver::new(standard);
+        let update = Downloaded::alloc().set_ivars(user);
+        let update: Retained<Downloaded> = unsafe { msg_send![super(update), init] };
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let sent = replies.clone();
+        let reply = block2::RcBlock::new(move |choice: isize| sent.borrow_mut().push(choice));
+        note_later(E::Found("0.2.50 Nightly 1".into()));
+        let _: () = unsafe {
+            msg_send![&*driver, showUpdateFoundWithAppcastItem: &*update, state: &*update, reply: &*reply]
+        };
+        assert!(replies.borrow().is_empty(), "answered before the feed did");
+        assert!(NOTED.with(|noted| noted.borrow().is_empty()));
+        Resumed {
+            driver,
+            read,
+            replies,
+        }
+    }
+
+    #[test]
+    fn a_resumed_download_is_answered_once_after_the_feed() {
+        let _clean = CleanState;
+        for (user, asked, latest, choice) in [
+            (false, Asked::Background, "143", platform::CHOICE_SKIP),
+            (false, Asked::Background, "142", platform::CHOICE_DISMISS),
+            (false, Asked::Install, "143", platform::CHOICE_SKIP),
+            (false, Asked::Install, "142", platform::CHOICE_INSTALL),
+            (true, Asked::Check, "143", platform::CHOICE_SKIP),
+            (true, Asked::Check, "142", platform::CHOICE_INSTALL),
+            (true, Asked::Install, "143", platform::CHOICE_SKIP),
+            (true, Asked::Install, "142", platform::CHOICE_INSTALL),
+        ] {
+            let held = resume(user);
+            assert!(join_click(asked));
+            held.answer(latest);
+            held.answer("144");
+            feed_wait_over(held.read);
+            assert_eq!(
+                *held.replies.borrow(),
+                [choice],
+                "{user} {asked:?} {latest}"
+            );
+            assert_eq!(replacing(), latest == "143");
+            assert!(pending_update().is_some(), "the button went away");
+            assert_eq!(
+                install_when_ready(),
+                asked == Asked::Install && latest == "142"
+            );
+            held.dismiss();
+            assert_eq!(held.replies.borrow().len(), 1);
+            assert_eq!(replacing(), latest == "143");
+        }
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn a_dismissal_a_channel_switch_or_no_feed_answers_a_held_download_once() {
+        let _clean = CleanState;
+        type End = fn(&Resumed);
+        let ends: [(End, isize); 3] = [
+            (|held| held.dismiss(), platform::CHOICE_DISMISS),
+            (
+                |held| {
+                    end_click();
+                    held.driver.dismiss_for_channel_switch(STABLE);
+                },
+                platform::CHOICE_DISMISS,
+            ),
+            (|held| feed_wait_over(held.read), platform::CHOICE_INSTALL),
+        ];
+        for (end, choice) in ends {
+            let held = resume(true);
+            end(&held);
+            held.answer("143");
+            feed_wait_over(held.read);
+            assert_eq!(*held.replies.borrow(), [choice]);
+            assert!(!replacing());
+        }
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn a_stale_ready_reply_is_dismissed_before_its_installer_is_dropped() {
+        let _clean = CleanState;
+        let held = resume(true);
+        held.answer("142");
+        let answered = Rc::new(Cell::new(0));
+        let count = answered.clone();
+        let reply = block2::RcBlock::new(move |choice: isize| {
+            assert_eq!(choice, platform::CHOICE_DISMISS);
+            count.set(count.get() + 1);
+        });
+        let _: () = unsafe { msg_send![&*held.driver, showReadyToInstallAndRelaunch: &*reply] };
+        assert_eq!(answered.get(), 0);
+        held.driver.dismiss_for_channel_switch(NIGHTLY);
+        held.dismiss();
+        assert_eq!(answered.get(), 1);
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+}

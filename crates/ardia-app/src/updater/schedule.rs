@@ -1,4 +1,4 @@
-use super::staging::{FEED, hurrying_drop, read_feed_for, staged_action_waiting};
+use super::staging::{FEED, hurrying_drop, read_feed_for, replacing, staged_action_waiting};
 use super::{
     BUSY_RETRY_AFTER, FAILURES_DEFAULTS_KEY, INSTALLED_DEFAULTS_KEY, LAST_ATTEMPT_DEFAULTS_KEY,
     SWITCH_RETRY_EVERY, UPDATER, Updater, channel_name, deferred_start_due, deferred_start_if,
@@ -139,13 +139,16 @@ impl Updater {
         }
         if staged_action_waiting() {
             if !self.answer_now() {
-                arm_tick(if hurrying_drop() {
+                arm_tick(if hurrying_drop() || replacing() {
                     Duration::from_secs(1)
                 } else {
                     BUSY_RETRY_AFTER
                 });
             }
             return;
+        }
+        if replacing() {
+            return arm_tick(self.check_again());
         }
         let Some(sparkle) = &self.sparkle else {
             return;

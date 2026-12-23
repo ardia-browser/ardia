@@ -297,6 +297,32 @@ fn sidebar(mut section: Section) -> Section {
     section
 }
 
+fn restored_split_pins(prev: &BrowserState, current: &BrowserState, rows: &Section) -> Section {
+    let mut restored = Section::default();
+    for item in &rows.items {
+        let id = &item.tab.id;
+        let Some(origin) = prev
+            .split_of(id.as_str())
+            .and_then(|split| split.origins.get(id))
+        else {
+            continue;
+        };
+        if current.split_of(id.as_str()).is_some()
+            || prev.in_pinned_container(id.as_str())
+            || !(origin.pin == Some(TabPin::Row) || origin.groups.iter().any(|g| g.pinned))
+        {
+            continue;
+        }
+        for key in chain_of(rows, item.group.as_deref()) {
+            restored
+                .groups
+                .insert(key.clone(), rows.groups[&key].clone());
+        }
+        restored.items.push(item.clone());
+    }
+    restored
+}
+
 fn split_sig(v: &SplitView) -> String {
     let keys: Vec<String> = v.tab_ids().iter().map(|k| k.to_string()).collect();
     format!(
@@ -1280,6 +1306,19 @@ impl Tx<'_> {
                     let parts: Vec<_> = ordered.iter().map(|i| sidebars[*i].clone()).collect();
                     union(&parts, true)
                 });
+            if let Some((source_index, _)) = source
+                && !Arc::ptr_eq(&prev.splits, &self.s.splits)
+            {
+                for (i, rows) in sidebars.iter().enumerate() {
+                    if i == *source_index {
+                        continue;
+                    }
+                    let restored = restored_split_pins(prev, self.s, rows);
+                    if !restored.items.is_empty() {
+                        spec = union(&[spec, restored], false);
+                    }
+                }
+            }
             let blocked = source
                 .map(|(i, was)| edited_sidebar_keys(&sidebar(was.clone()), &sections[*i].1, moved))
                 .unwrap_or_default();

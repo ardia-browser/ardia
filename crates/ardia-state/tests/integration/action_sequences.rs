@@ -1903,3 +1903,105 @@ fn deleting_a_profile_two_windows_show_through_one_mirrored_tile_moves_both_off_
         assert_ne!(w.state.windows[window].profile_id, profile);
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Destination {
+    New,
+    Front,
+    Behind,
+}
+
+fn move_split_half(destination: Destination, reload: bool, folder: bool) {
+    let mut w = World::new();
+    let window = w.open();
+    let a = w.open_tab(&window, "https://a.example/");
+    let b = w.open_tab(&window, "https://b.example/");
+    w.set_pin(&a, Some(TabPin::Row));
+    if folder {
+        w.act(Action::GroupTabs {
+            tabs: vec![b.clone()],
+            name: "Docs".into(),
+            pinned: true,
+        });
+    } else {
+        w.set_pin(&b, Some(TabPin::Row));
+    }
+    let ordinary = w.open_tab(&window, "https://ordinary.example/");
+    w.open_tab(&window, "https://front.example/");
+    w.act(Action::SplitTabs {
+        tabs: vec![ordinary.clone(), a.clone(), b.clone()],
+        orientation: Orientation::Vertical,
+    });
+    w.act(Action::CloseTabs {
+        tabs: vec![ordinary],
+        last_closes_window: false,
+    });
+    if reload {
+        w.state = reloaded(&w.state, w.now + 1);
+    } else {
+        w.act(Action::ActivateTab { tab: b.clone() });
+        assert!(w.state.tabs[&b].page.has_page());
+    }
+    assert_eq!(w.state.tabs[&b].url, "https://b.example/");
+    match destination {
+        Destination::New => {
+            w.act(Action::TearOffTabs {
+                tabs: vec![a.clone()],
+                frame: None,
+            });
+        }
+        Destination::Front | Destination::Behind => {
+            let other = w.open();
+            w.act(Action::FocusWindow {
+                window: if matches!(destination, Destination::Behind) {
+                    window.clone()
+                } else {
+                    other.clone()
+                },
+            });
+            w.act(Action::MoveTab {
+                tab: a.clone(),
+                window: other,
+                index: usize::MAX,
+            });
+        }
+    }
+    assert!(
+        w.state.tabs.contains_key(&b),
+        "{destination:?} reload={reload} folder={folder}"
+    );
+    assert_eq!(w.state.tabs[&b].window_id, window);
+    assert_eq!(w.state.tabs[&b].url, "https://b.example/");
+    assert_ne!(w.state.tabs[&a].window_id, window);
+    assert_eq!(w.state.tabs[&a].pin, Some(TabPin::Row));
+    if folder {
+        let group = w.state.group_of(b.as_str()).unwrap();
+        assert!(group.pinned);
+        assert_eq!(group.name, "Docs");
+    } else {
+        assert_eq!(w.state.tabs[&b].pin, Some(TabPin::Row));
+    }
+    for id in [&a, &b] {
+        for win in w.state.windows.values() {
+            assert_eq!(
+                win.tab_ids
+                    .iter()
+                    .filter(|t| w.state.tabs[*t].pin_key() == w.state.tabs[id].pin_key())
+                    .count(),
+                1
+            );
+        }
+    }
+    check_invariants(&w.state);
+}
+
+#[test]
+fn moving_one_split_half_keeps_the_other_open() {
+    for folder in [false, true] {
+        for reload in [true, false] {
+            for destination in [Destination::New, Destination::Front, Destination::Behind] {
+                move_split_half(destination, reload, folder);
+            }
+        }
+    }
+}

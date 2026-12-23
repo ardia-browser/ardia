@@ -57,11 +57,12 @@ Entry File() {
 }
 
 bool Refuses(const Entry& folder, const Identity& who, std::string_view why) {
-  return UnsafeFolder(folder, who).find(why) != std::string_view::npos;
+  return UnsafeFolder(folder, who).message.find(why) != std::string_view::npos;
 }
 
 bool Accepts(const Entry& folder, const Identity& who = kStandard) {
-  return UnsafeFolder(folder, who).empty();
+  const Refusal refusal = UnsafeFolder(folder, who);
+  return refusal.message.empty() && refusal.step.empty();
 }
 
 void TestLocalDrivePaths() {
@@ -206,6 +207,35 @@ void TestFolderAccessList() {
                    "lets someone else write"));
     assert(Accepts(Folder({Ace{type, kInheritOnlyAce, kFullControl, kUsers}})));
   }
+}
+
+void TestEachRefusalNamesItsStep() {
+  Entry entry = Folder();
+  entry.attributes = 0x20;
+  assert(UnsafeFolder(entry, kStandard).step == "openFolder");
+
+  entry = Folder();
+  entry.attributes |= kReparseAttribute;
+  assert(UnsafeFolder(entry, kStandard).step == "folderLink");
+
+  entry = Folder();
+  entry.final_path.clear();
+  assert(UnsafeFolder(entry, kStandard).step == "notLocal");
+
+  entry = Folder();
+  entry.volume_flags = 0x3;
+  assert(UnsafeFolder(entry, kStandard).step == "noPermissions");
+
+  entry = Folder();
+  entry.security.owner = kOtherUser;
+  assert(UnsafeFolder(entry, kStandard).step == "owner");
+
+  entry = Folder();
+  entry.security.has_dacl = false;
+  assert(UnsafeFolder(entry, kStandard).step == "accessList");
+
+  assert(UnsafeFolder(Folder({Allow(kEveryone, kFullControl)}), kStandard)
+             .step == "accessList");
 }
 
 void TestFileStaysOwnerOnly() {
@@ -368,6 +398,7 @@ int main() {
   TestFolderShape();
   TestFolderOwner();
   TestFolderAccessList();
+  TestEachRefusalNamesItsStep();
   TestFileStaysOwnerOnly();
   TestGenerations();
   TestRenameRetries();

@@ -231,6 +231,15 @@ fn the_command_bar_speaks_its_results(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     titled(&browser, cx, "https://taxes.example/", "(2024) Taxes");
     browser.new_tab(cx, "https://other.example/");
+    browser.act(
+        cx,
+        Action::AddBookmark {
+            profile: browser.profile(),
+            parent: None,
+            title: "(2023) Taxes".to_owned(),
+            url: "https://old-taxes.example/".to_owned(),
+        },
+    );
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "taxes");
     browser.redraw(cx);
@@ -249,11 +258,13 @@ fn the_command_bar_speaks_its_results(cx: &mut TestAppContext) {
             .any(|node| node.role == Role::ListBoxOption && node.selected == Some(true)),
         "the highlighted result is selected"
     );
-    assert!(
-        tree.iter()
-            .any(|node| node.role == Role::ListBoxOption && node.label.contains("(2024) Taxes")),
-        "a renamed tab keeps the name the person gave it"
-    );
+    for name in ["(2024) Taxes", "(2023) Taxes"] {
+        assert!(
+            tree.iter()
+                .any(|node| node.role == Role::ListBoxOption && node.label.contains(name)),
+            "a tab or bookmark keeps the name the person gave it: {name}"
+        );
+    }
 }
 
 #[gpui::test]

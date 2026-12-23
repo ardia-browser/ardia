@@ -363,3 +363,38 @@ fn an_extension_icon_sits_on_the_white_tile_when_its_row_is_selected(cx: &mut Te
     let white = hsla(ardia_theme::tokens::COMMAND_BAR_SELECTED_TILE);
     assert!(same(tile, white), "{tile:?}");
 }
+
+#[gpui::test]
+fn a_letter_icon_takes_the_selected_rows_ink(cx: &mut TestAppContext) {
+    let _theme = base_theme_here(None);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        browser.new_tab(cx, "https://letters.example/");
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "letters.example", cx);
+
+        let tile = browser.drawn(cx, "suggestion-icon-0");
+        let ink = hsla(browser.view(cx, |view| view.look().theme.command_bar_selection().1));
+        let letter = browser.update(cx, |_, window, _| {
+            let scale = window.scale_factor();
+            let inside = |quad: &&gpui::Quad| {
+                let at = quad.bounds.center();
+                let at = gpui::point(gpui::px(at.x.0 / scale), gpui::px(at.y.0 / scale));
+                tile.contains(&at) && quad.bounds.size.width.0 / scale < tile.size.width.into()
+            };
+            let quads = window.painted_quads();
+            quads
+                .iter()
+                .find(inside)
+                .and_then(|quad| quad.background.as_solid())
+        });
+        let letter = letter.expect("the letter has its own tile");
+        let wash = ink.opacity(crate::primitives::tokens::opacity::TINT_WASH);
+        assert!(
+            same(letter, wash),
+            "{appearance}: {letter:?} is not {wash:?}"
+        );
+        close(&browser, cx);
+    }
+}

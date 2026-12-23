@@ -177,6 +177,12 @@ pub fn suggestion_labels(s: &Suggestion) -> (String, Option<String>) {
         Suggestion::Page { url, title, .. } if title.trim().is_empty() => {
             (clip_row_text(&display_url(url)), None)
         }
+        Suggestion::Page {
+            url,
+            title,
+            bookmarked: true,
+            ..
+        } => (clip_row_text(title), Some(clip_row_text(&display_url(url)))),
         Suggestion::Page { url, title, .. } => (
             clip_row_text(&display_title(title, url)),
             Some(clip_row_text(&display_url(url))),

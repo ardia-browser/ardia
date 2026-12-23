@@ -493,7 +493,15 @@ fn row_tile(c: &Chrome, index: usize, s: &Suggestion, ink: Option<Hsla>) -> AnyE
         ),
         Some(favicon) => {
             let (favicon, tile) = tile_favicon(c, favicon, ink.is_some());
-            (render_favicon(&favicon, ROW_ICON_BOX, c.p), tile)
+            let p = match (&favicon, ink) {
+                (Favicon::Letter(_), Some(ink)) => &crate::look::Palette {
+                    text_secondary: ink,
+                    favicon_tile: ink.opacity(opacity::TINT_WASH),
+                    ..*c.p
+                },
+                _ => c.p,
+            };
+            (render_favicon(&favicon, ROW_ICON_BOX, p), tile)
         }
         None => {
             let white = ink.is_some() && extension_image(c, s);

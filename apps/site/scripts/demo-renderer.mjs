@@ -39,7 +39,7 @@ function input(cdp, event) {
   if (type === "keydown" || type === "keyup") {
     if (typeof key !== "string" || typeof code !== "string") return;
     const down = type === "keydown";
-    const printable = down && key.length === 1 && !(modifiers & 14);
+    const printable = down && key.length === 1 && !(modifiers & 6);
     const value = key === "Enter" && down ? "\r" : printable ? key : undefined;
     const codes = {
       Backspace: 8,

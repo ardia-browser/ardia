@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -384,7 +386,7 @@ fun TabDeck(
                             fadeIn(tween(120)) togetherWith fadeOut(tween(120))
                         } else {
                             val incoming = if (targetState.first) fadeIn(tween(160)) else androidx.compose.animation.EnterTransition.None
-                            incoming togetherWith fadeOut(tween(180, delayMillis = 100))
+                            incoming togetherWith fadeOut(tween(100, delayMillis = 200))
                         }
                     },
                     label = "deckGroupsMorph",
@@ -648,15 +650,20 @@ internal fun deckGroupBoundsSpec() = tween<androidx.compose.ui.geometry.Rect>(
 )
 
 @Composable
-private fun Modifier.fadeUngroupedTab(
+private fun Modifier.glideUngroupedTab(
     scope: AnimatedVisibilityScope,
     enabled: Boolean,
 ): Modifier {
     if (!enabled) return this
+    val travel = with(LocalDensity.current) { 14.dp.roundToPx() }
     return with(scope) {
-        this@fadeUngroupedTab.animateEnterExit(
-            enter = fadeIn(tween(300, easing = androidx.compose.animation.core.LinearEasing)),
-            exit = fadeOut(tween(160)),
+        this@glideUngroupedTab.animateEnterExit(
+            enter = slideInVertically(tween(250, delayMillis = 40, easing = Emphasized)) { travel } +
+                scaleIn(tween(250, delayMillis = 40, easing = Emphasized), initialScale = 0.96f) +
+                fadeIn(tween(90, delayMillis = 40)),
+            exit = slideOutVertically(tween(180)) { travel } +
+                scaleOut(tween(180), targetScale = 0.96f) +
+                fadeOut(tween(90, delayMillis = 70)),
             label = "ungroupedTab",
         )
     }
@@ -930,7 +937,7 @@ private fun GridTile(
     Column(
         modifier
             .fillMaxWidth()
-            .fadeUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
+            .glideUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
             .graphicsLayer {
                 translationX = swipe.value
                 alpha = if (hidden) 0f else TabGridGeometry.swipeFade(swipe.value / density, g.columnWidth)
@@ -1139,7 +1146,7 @@ private fun DeckCard(
         Modifier
             .offset { IntOffset(g.leading(relative()).roundToInt(), (g.cardTop + liftOffset.value).roundToInt() - (headerHeight + headerGap).roundToPx()) }
             .zIndex(z)
-            .fadeUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
+            .glideUngroupedTab(animatedVisibilityScope, groupName == null && !reduceMotion)
             .graphicsLayer { alpha = if (hidden) 0f else (1f + liftOffset.value / fadeReach).coerceIn(0f, 1f) },
     ) {
         Column {

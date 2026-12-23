@@ -18,9 +18,15 @@ struct TabRailTests {
 
   @Test func `the rail moves down when a Live Activity pushes the clock down`() throws {
     var live = open
-    live.occlusions = [CGRect(x: 677, y: 21, width: 58, height: 600), CGRect(x: 867, y: 0, width: 84, height: 224)]
+    live.occlusions = [CGRect(x: 677, y: 21, width: 58, height: 600), CGRect(x: 867, y: 0, width: 84, height: 224), CGRect(x: 867, y: 600, width: 84, height: 69)]
     let rail = try #require(TabRail.frame(space: live, layout: .phone))
     #expect(rail == CGRect(x: 867, y: 224, width: 84, height: 433))
+  }
+
+  @Test func `the rail waits while an unfolding Duo still reports the closed screen's status area`() {
+    var unfolding = open
+    unfolding.occlusions = [CGRect(x: 382, y: 0, width: 84, height: 174)]
+    #expect(TabRail.frame(space: unfolding, layout: .phone) == nil)
   }
 
   @Test func `no rail on a closed Duo, a plain iPhone, or the wide and split layouts`() {

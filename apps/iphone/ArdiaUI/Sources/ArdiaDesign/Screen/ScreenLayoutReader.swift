@@ -67,7 +67,7 @@ private struct ScreenProbe: View {
       .allowsHitTesting(false)
       .accessibilityHidden(true)
       .onChange(of: ProbeReading(frame: frame, hinge: hinge, divisions: divisions, occlusions: occlusions), initial: true) { _, reading in
-        let next = ScreenSpace(size: reading.frame.size, safeInsets: reading.frame.insets, divisions: reading.divisions, occlusions: reading.occlusions, hinge: reading.hinge)
+        let next = ScreenSpace(size: reading.frame.size, safeInsets: reading.frame.insets, divisions: reading.divisions, occlusions: reading.hinge == .none ? [] : reading.occlusions, hinge: reading.hinge)
         if next != space { space = next }
       }
   }

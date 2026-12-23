@@ -5,7 +5,7 @@ use ardia_state::ids::{EntryId, ProfileId, SplitId};
 use ardia_state::model::{LiveItem, Orientation, PageKind, SidebarSide, TabLayout, TabPin};
 use ardia_state::new_tab_home::NewTabHome;
 use ardia_state::persistence::session::{LoadOptions, session_from_doc};
-use ardia_state::settings::{AfterClosingTab, NewTabPosition, SettingsPatch};
+use ardia_state::settings::{AfterClosingTab, CollapsedTabs, NewTabPosition, SettingsPatch};
 use ardia_state::splits::SplitSide;
 use ardia_state::state::BrowserState;
 use ardia_state::tabs::Tab;
@@ -667,6 +667,58 @@ fn auto_hide_and_tab_layout_settings_manage_window_overrides() {
     e.patch(patch);
     check_layout(&e, None, TabLayout::Sidebar);
     assert_eq!(e.s().sidebar_side(win.as_str()), SidebarSide::Right);
+}
+
+#[test]
+fn hidden_tabs_collapse_to_the_icon_rail_only_in_sidebar_windows() {
+    let mut e = Env::new();
+    let win = e.win.clone();
+    let id = win.as_str();
+    assert_eq!(e.s().settings.collapsed_tabs, CollapsedTabs::Hidden);
+    e.toggle_sidebar(&win);
+    assert!(e.s().auto_hides_tabs(id));
+    assert!(!e.s().sidebar_rail_shown(id));
+    e.set("collapsedTabs", "icons");
+    assert_eq!(e.win().auto_hide_tabs, Some(true));
+    assert!(e.s().collapses_to_rail(id));
+    assert!(e.s().sidebar_rail_shown(id));
+    assert!(!e.s().sidebar_shown(id));
+    e.toggle_sidebar(&win);
+    assert!(e.s().sidebar_shown(id));
+    assert!(e.s().collapses_to_rail(id));
+    assert!(!e.s().sidebar_rail_shown(id));
+    e.toggle_sidebar(&win);
+    e.set_layout(Some(&win), TabLayout::Top);
+    assert!(!e.s().collapses_to_rail(id));
+    assert!(!e.s().sidebar_rail_shown(id));
+    e.set_layout(Some(&win), TabLayout::Sidebar);
+    assert_eq!(e.s().sidebar_rail_shown(id), e.s().auto_hides_tabs(id));
+    assert!(e.set("collapsedTabs", "sideways").changes.is_empty());
+    assert_eq!(e.s().settings.collapsed_tabs, CollapsedTabs::Icons);
+    e.set("collapsedTabs", "hidden");
+    assert!(!e.s().collapses_to_rail(id));
+    assert!(!e.s().sidebar_rail_shown(id));
+}
+
+#[test]
+fn the_icon_rail_keeps_the_page_frame_that_hidden_tabs_remove_in_full_screen() {
+    let mut e = Env::new();
+    let win = e.win.clone();
+    let id = win.as_str();
+    e.patch(
+        SettingsPatch::new()
+            .set("pageFrame", 4)
+            .set("pageFrameZeroInFullScreen", false)
+            .set("pageFrameZeroWhenTabsHidden", true)
+            .set("autoHideTabs", true),
+    );
+    assert_eq!(e.s().page_frame_inset_in(id, true), 0.0);
+    assert_eq!(e.s().page_frame_inset_in(id, false), 4.0);
+    e.set("collapsedTabs", "icons");
+    assert!(e.s().sidebar_rail_shown(id));
+    assert_eq!(e.s().page_frame_inset_in(id, true), 4.0);
+    e.set_layout(Some(&win), TabLayout::Top);
+    assert_eq!(e.s().page_frame_inset_in(id, true), 0.0);
 }
 
 #[test]

@@ -1,4 +1,5 @@
-use super::{ChromeLayout, HeldPageSpans, LayoutInput, PEEK_OVERRUN, Rect, ease, resting_peek};
+use super::rail::resting_peek;
+use super::{ChromeLayout, HeldPageSpans, LayoutInput, Rect, ease, peek_travel};
 use ardia_theme::layout::PageFrame;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,8 +44,15 @@ pub(super) fn place(
     });
     let light_spot = clip.map(|_| [docked.x.max(0.0) + lights_center[0], lights_center[1]]);
     let peek_at = |shown: f32| {
-        let rest = resting_peek(frame, width, height, sidebar_width, input.trailing);
-        let shift = (1.0 - shown) * (sidebar_width + PEEK_OVERRUN);
+        let rest = resting_peek(
+            frame,
+            width,
+            height,
+            sidebar_width,
+            input.trailing,
+            (input.rail > 0.0).then_some(0.0),
+        );
+        let shift = (1.0 - shown) * peek_travel(rest, width, input.rail.max(0.0), input.trailing);
         let x = if input.trailing {
             rest.x + shift
         } else {

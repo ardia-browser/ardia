@@ -9,8 +9,11 @@ pub(crate) mod panel;
 #[cfg(test)]
 mod shown_blocks;
 mod slots;
+mod surface;
 #[cfg(test)]
 pub(crate) use shown_blocks::{take_clipped_blocks, take_shown_blocks};
+pub(crate) use surface::group_box;
+pub use surface::{box_color, group_surface, sidebar_group_surface};
 
 use std::sync::Arc;
 
@@ -20,7 +23,7 @@ use crate::primitives::controls::TabControl;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
 use ardia_state::group_names::{Member, group_label};
-use ardia_state::groups::{self, GroupColor, TabGroup};
+use ardia_state::groups::{self, TabGroup};
 use ardia_state::{Action, GroupId, GroupPatch, TabId};
 use ardia_theme::RgbaColor;
 use ardia_theme::layout::sidebar;
@@ -82,31 +85,6 @@ pub(crate) fn member_column(sides: (f32, f32), top: f32, bottom: f32) -> gpui::D
         .pb(px(bottom))
         .pl(px(sides.0))
         .pr(px(sides.1))
-}
-
-pub(crate) fn group_box(fill: Hsla, stroke: Hsla, opacity: f32) -> gpui::Div {
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(sidebar::group_radius()))
-        .bg(fill)
-        .border(px(sidebar::GROUP_BORDER))
-        .border_color(stroke)
-        .opacity(opacity)
-}
-
-pub fn group_surface(color: Option<GroupColor>, neutral: (Hsla, Hsla)) -> (Hsla, Hsla, bool) {
-    if color == Some(GroupColor::NoColor) {
-        return (Hsla::transparent_black(), Hsla::transparent_black(), false);
-    }
-    match group_tint(color) {
-        Some(tint) => (
-            hsla(tint).opacity(opacity::TINT_WASH),
-            hsla(tint).opacity(opacity::TINT_HOVER),
-            true,
-        ),
-        None => (neutral.0, neutral.1, false),
-    }
 }
 
 pub fn group_title_color(dark: bool, high_contrast: bool) -> Hsla {
@@ -1030,6 +1008,7 @@ pub(crate) struct GroupBlock {
     pub(crate) stroke: Hsla,
     pub(crate) at_rest: bool,
     pub(crate) active_indicator: Option<AnyElement>,
+    pub(crate) bar: Option<Hsla>,
     pub(crate) header: AnyElement,
     pub(crate) members: Vec<FoldMember>,
     pub(crate) flat: Option<flat::FlatFold>,
@@ -1051,7 +1030,7 @@ fn group_block(
     children: &[Entry],
     moving: &super::MotionRows,
 ) -> AnyElement {
-    let (fill, stroke, at_rest) = group_surface(group.color, (c.p.group_box, c.p.group_stroke));
+    let (fill, stroke, at_rest) = sidebar_group_surface(c, group);
     let window = c.window.id.as_str();
     let rows = FoldedRows::new(c.state, window, group);
     let (count, extra) = rows.summary(children);
@@ -1153,6 +1132,7 @@ fn group_block(
         stroke,
         at_rest,
         active_indicator,
+        bar: surface::rail_bar(c, group),
         header: div()
             .relative()
             .child(list_motion::origin_probe(window, &inner))
@@ -1600,6 +1580,7 @@ impl RenderOnce for GroupBlock {
             .when(opacity > 0.0, |this| {
                 this.child(group_box(fill, stroke, opacity))
             })
+            .children(self.bar.map(crate::sidebar::icon_rail::group_bar))
             .children(self.active_indicator)
             .child(self.header)
             .children(fold)
@@ -1644,6 +1625,7 @@ mod tests {
         .expect("window");
     }
     use super::*;
+    use ardia_state::groups::GroupColor;
 
     #[test]
     fn coloured_groups_carry_a_tint_at_rest() {

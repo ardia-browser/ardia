@@ -1,3 +1,4 @@
+mod collapsed_tabs;
 mod command_bar;
 mod link_options;
 mod little_ardia;
@@ -832,6 +833,7 @@ pub const ROWS: &[Row] = &[
     row("tabs.autoHideTabs", Tabs, "Layout", "Auto-hide tabs", Toggle("autoHideTabs"))
         .says("Tabs slide away until you point at the edge.")
         .keys("hide tabs hide sidebar show sidebar toggle sidebar sidebar shortcut cmd s hide tab bar tab strip top tabs focus mode full screen zen window edge slide"),
+    collapsed_tabs::HIDDEN_TABS,
     row("tabs.sidebarSide", Tabs, "Layout", "Sidebar position", Segmented("sidebarSide", SIDEBAR_SIDES))
         .says("Left, like Dia, or right, like Arc.")
         .keys("right left side position flip mirror sidebar on the right right sidebar arc")

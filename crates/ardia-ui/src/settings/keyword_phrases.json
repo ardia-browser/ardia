@@ -55,6 +55,7 @@
   "profiles.spacesFollowAppearance": ["space", "profile theme", "arc theme", "follow system", "profile themes follow this appearance"],
   "tabs.layout": ["vertical tabs", "horizontal tabs", "top tabs", "sidebar"],
   "tabs.sidebarSide": ["right", "left", "side", "position", "flip", "mirror", "sidebar on the right", "right sidebar", "arc"],
+  "tabs.collapsedTabs": ["collapsed sidebar", "compact sidebar", "icon rail", "icons only", "favicons", "narrow sidebar", "mini sidebar", "vertical tabs", "collapse", "edge", "helium", "chrome"],
   "tabs.autoHideTabs": ["hide tabs", "hide sidebar", "show sidebar", "toggle sidebar", "sidebar shortcut", "cmd s", "change shortcut", "hide tab bar", "tab strip", "top tabs", "focus mode", "full screen", "zen", "window edge", "slide", "one window"],
   "appearance.hideToolbarWhileScrolling": ["hide toolbar", "auto hide toolbar", "toolbar hides", "address bar hides", "collapse", "compact", "scroll", "shrink", "shrinking", "address bar shrinks", "toolbar shrinks", "page shifts", "page jumps"],
   "tabs.buttons": ["toggle sidebar", "sidebar button", "hide tabs button", "show the hide tabs button", "clear unpinned tabs", "close all tabs", "clear today", "divider", "arc", "show clear button", "clear button"],

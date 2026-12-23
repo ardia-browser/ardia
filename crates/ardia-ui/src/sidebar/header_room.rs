@@ -111,6 +111,7 @@ pub(super) fn field_accessory_room(
 pub enum DownloadsHome {
     Header,
     Strip,
+    Toolbar,
 }
 
 type DownloadsKey = (ardia_state::WindowId, DownloadsHome);

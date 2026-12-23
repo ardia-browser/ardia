@@ -139,6 +139,7 @@ pub enum Msg {
     },
     PopOutTopApp(TabId),
     PickTabIntoGroup(TabId),
+    RailPressed,
     OfferHoverFieldFocus(gpui::FocusHandle),
     ReturnHoverFieldFocus(gpui::FocusHandle),
     CloseTab(TabId),

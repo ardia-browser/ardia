@@ -18,6 +18,7 @@ pub mod header;
 pub mod header_room;
 pub mod hover_card;
 pub mod icon_picker;
+pub mod icon_rail;
 mod library;
 pub mod list_motion;
 pub mod live_folders;
@@ -861,15 +862,10 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     out
 }
 
-fn divider_actions_visible(c: &Chrome) -> bool {
-    (c.state.settings.show_clear_button && !c.sections.unpinned.is_empty())
-        || clear_divider::offers_tidy(c)
-}
-
-fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
+pub(crate) fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
     if c.sections.pinned.is_empty()
         && !live_folders::has_folders(c, profile)
-        && divider_actions_visible(c)
+        && clear_divider::divider_actions_visible(c)
     {
         divider_toolbar_align(c)
     } else {
@@ -878,7 +874,7 @@ fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
 }
 
 fn divider_toolbar_align(c: &Chrome) -> f32 {
-    if c.layout.layout != ardia_state::model::EffectiveLayout::Sidebar || c.layout.toolbar <= 0.0 {
+    if !c.layout.sidebar_under_toolbar() {
         return 0.0;
     }
     let full_toolbar_row =
@@ -908,7 +904,7 @@ fn native_rows(
     let show_divider = pinned_rows
         || !sections.pinned.is_empty()
         || live_folders::has_folders(c, profile)
-        || divider_actions_visible(c);
+        || clear_divider::divider_actions_visible(c);
     div()
         .flex()
         .flex_col()
@@ -2133,9 +2129,9 @@ pub fn floating_sidebar(
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
 ) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
-    let radius = c.layout.frame.radius;
+    let radius = c.layout.sidebar_peek_radius();
     let emit = c.emit.clone();
-    let fades = !c.layout.sidebar_shows_address();
+    let fades = !c.layout.sidebar_shows_address() && c.layout.peek_unveiled().is_none();
     let shown = c.layout.peek_shown();
     peek_backdrop::floating_card(
         div()
@@ -2154,6 +2150,7 @@ pub fn floating_sidebar(
             } else {
                 1.0
             },
+            flush: c.layout.rail.is_some(),
         },
         body.unwrap_or_else(|| sidebar_body(c, window)),
     )

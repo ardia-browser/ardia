@@ -58,6 +58,9 @@ pub fn bridge_layer(c: &Chrome, page: Rect, picture: Arc<Image>) -> AnyElement {
     let wash = window_colors(c.look.dark).frozen_wash;
     div()
         .place_at(page)
+        .when(c.layout.top_bar(), |bridge| {
+            crate::content::web_slot::page_corners(c.layout).shape(bridge)
+        })
         .overflow_hidden()
         .debug_selector(|| "frozen-bridge".into())
         .children(still(Some(picture)))

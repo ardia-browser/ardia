@@ -874,9 +874,8 @@ impl BrowserState {
         full_screen: bool,
         menu_bar_shown: bool,
     ) -> f32 {
-        let mut rules = self
-            .settings
-            .frame_rules(full_screen, self.auto_hides_tabs(window));
+        let hides_tabs = self.auto_hides_tabs(window) && !self.collapses_to_rail(window);
+        let mut rules = self.settings.frame_rules(full_screen, hides_tabs);
         rules.borderless_mode |= self.minimalism_in(window);
         rules.menu_bar_shown = menu_bar_shown;
         ardia_theme::layout::page_frame_inset(self.settings.page_frame as f32, rules)

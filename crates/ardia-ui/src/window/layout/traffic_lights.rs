@@ -6,8 +6,8 @@ use ardia_state::model::EffectiveLayout;
 use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::sidebar;
 
-fn toolbar_owns_lights(trailing: bool, layout: EffectiveLayout) -> bool {
-    trailing && layout == EffectiveLayout::Sidebar && platform() == Platform::Mac
+fn toolbar_owns_lights(trailing: bool, top_bar: bool, layout: EffectiveLayout) -> bool {
+    (trailing || top_bar) && layout == EffectiveLayout::Sidebar && platform() == Platform::Mac
 }
 
 pub(super) fn placement(
@@ -17,7 +17,7 @@ pub(super) fn placement(
 ) -> Option<[f32; 2]> {
     if input.full_screen {
         None
-    } else if toolbar_owns_lights(input.trailing, input.layout) {
+    } else if toolbar_owns_lights(input.trailing, input.rail > 0.0, input.layout) {
         Some(center)
     } else {
         sidebar_spot
@@ -95,7 +95,7 @@ impl ChromeLayout {
     }
 
     pub fn lights_in_toolbar(&self) -> bool {
-        self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
+        self.lights.is_some() && toolbar_owns_lights(self.trailing, self.top_bar(), self.layout)
     }
 
     pub(crate) fn toolbar_corner_share(&self) -> f32 {

@@ -59,6 +59,7 @@ use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 use crate::window::switch_hold::{SwitchHold, WaitingFor};
+use crate::window::top_bar::{self, SiteGround};
 
 mod engine_page_focus;
 pub(crate) mod field_load;
@@ -1577,6 +1578,7 @@ impl BrowserWindowView {
             Msg::PickTab { tab, toggle, range } => self.pick_tab(tab, toggle, range, window, cx),
             Msg::PopOutTopApp(tab) => self.pop_out_top_app(tab, window, cx),
             Msg::PickTabIntoGroup(tab) => self.pick_tab_into_group(tab, window, cx),
+            Msg::RailPressed => self.rail_pressed(),
             Msg::OfferHoverFieldFocus(field) => self.offer_hover_field_focus(&field, window, cx),
             Msg::ReturnHoverFieldFocus(field) => {
                 if field.is_focused(window) {
@@ -4325,6 +4327,7 @@ impl BrowserWindowView {
                 layout,
                 inset: self.inset(window, menu_bar_shown),
                 sidebar_width,
+                rail: crate::window::top_bar::rail_width(&self.state, id),
                 trailing: self.state.sidebar_side(id) == SidebarSide::Right,
                 dock: self.dock.value(now),
                 peek: self.peek.value(now),
@@ -4740,12 +4743,7 @@ impl BrowserWindowView {
         let mut out = HashMap::new();
         let background = self.look.page_background();
         let radius = layout.page_corner_radius();
-        let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
-        let corners = SlotCorners {
-            top,
-            bottom: radius,
-        }
-        .native();
+        let corners = crate::content::web_slot::page_corners(layout).native();
         let raster = Raster::new(window.scale_factor());
         let live_page = layout.page();
         let held_origin = held_page.unwrap_or(live_page);
@@ -4797,24 +4795,21 @@ impl BrowserWindowView {
             );
             let hold = !is_peek && self.full_screen_page().is_none() && held_page.is_some();
             pane.configure(&page, !is_peek, hold);
+            top_bar::round_beside_peek(page.as_ref().filter(|_| !is_peek), layout);
             let hole = if is_peek {
                 self.peek_motion
                     .frame()
                     .map_or_else(gpui::Corners::default, |frame| {
                         crate::content::peek_overlay::peek_native_hole(&frame, layout.frame.inset)
                     })
+            } else if layout.top_bar() {
+                corners
             } else {
                 gpui::Corners::default()
             };
             let shape = if is_peek {
                 self.peek_motion.frame().map_or_else(
-                    || {
-                        SlotCorners {
-                            top: radius,
-                            bottom: radius,
-                        }
-                        .native()
-                    },
+                    || SlotCorners::round(radius, radius).native(),
                     |frame| {
                         crate::content::peek_overlay::peek_native_corners(
                             &frame,
@@ -5065,15 +5060,7 @@ impl BrowserWindowView {
         let page = chrome.layout.page();
         let held_origin = held_page.unwrap_or(page);
         let raster = Raster::new(window.scale_factor());
-        let radius = chrome.layout.page_corner_radius();
-        let corners = SlotCorners {
-            top: if chrome.layout.toolbar > 0.0 {
-                0.0
-            } else {
-                radius
-            },
-            bottom: radius,
-        };
+        let corners = crate::content::web_slot::page_corners(chrome.layout);
         let stock = |tab: &Arc<Tab>, rect: Rect, viewport: Rect| -> AnyElement {
             if let Some(drawn) = self.drawn_tab_body(chrome, tab, rect, false) {
                 return drawn;
@@ -5154,7 +5141,7 @@ impl BrowserWindowView {
                     chrome,
                     split,
                     page,
-                    radius,
+                    chrome.layout.frame.radius,
                     panes,
                     held.dividers,
                     self.pane_hover.as_ref(),
@@ -5443,8 +5430,9 @@ impl BrowserWindowView {
             now,
         );
         let share_bar = if page_full { 0.0 } else { share_bar };
-        if share_bar > 0.0 {
+        if share_bar > 0.0 || layout.top_bar() {
             layout.toolbar += share_bar;
+            layout.seat_sides_below_toolbar();
             self.layout = Some(layout);
         }
         let panel_motion = crate::popovers::side_panel::appear(
@@ -5797,6 +5785,7 @@ impl BrowserWindowView {
             toast_focus: Some(&self.toast_focus),
         };
         crate::window::chrome_look::note(self.gpui_window, &chrome);
+        let site = SiteGround::of(&chrome);
         crate::sidebar::hover_card::run_pending_leave(self.window_id.as_str(), window, cx);
         let backdrop_fallback = self.backdrop.fallback(window);
         crate::sidebar::hover_card::note_painted_backdrop(
@@ -6003,6 +5992,8 @@ impl BrowserWindowView {
             window: &drawn_window,
             active: drawn_active.as_ref(),
             sections: &drawn_sections,
+            look: site.look.as_deref().unwrap_or(chrome.look),
+            p: &site.look.as_deref().unwrap_or(chrome.look).p,
             ..chrome
         };
         let sidebar_moving = dock_moving;
@@ -6036,6 +6027,7 @@ impl BrowserWindowView {
             .peek
             .filter(|_| !root_replaced && layout.sidebar.is_none())
             .map(place_sidebar);
+        let rail_view = top_bar::rail(&sidebar_chrome).filter(|_| !root_replaced);
         let card_view = self.card_pane.place_card(
             &chrome,
             &CardSpec {
@@ -6150,6 +6142,7 @@ impl BrowserWindowView {
         let stock_chrome = div()
             .absolute()
             .inset_0()
+            .children(site.frame(&layout))
             .children(sidebar_view)
             .children(embedded)
             .children(strip_under)
@@ -6197,6 +6190,9 @@ impl BrowserWindowView {
                     ))
                     .children(content_overlay)
                 };
+                if let Some(clip) = top_bar::peek_page_clip(&layout, beside_peek) {
+                    return over(under.child(top_bar::clip_page(&layout, clip, page_layer)));
+                }
                 let Some(clip) = beside_peek.filter(|_| layout.float_morph > 0.0) else {
                     return over(under.child(page_layer));
                 };
@@ -6218,6 +6214,7 @@ impl BrowserWindowView {
                 }
             })
             .into_any_element();
+        let stock_chrome = top_bar::beside_rail_peek(&layout, stock_chrome);
         let chrome_root = if root_layered {
             let mut portal = Portal::new(crate::chrome_slots::compose(
                 SlotId::WindowRoot,
@@ -6475,10 +6472,7 @@ impl BrowserWindowView {
                 |this, prompts| this.child(prompts),
             )
             .when_some(peek_tab.as_ref(), |this, tab| {
-                let peek_corners = SlotCorners {
-                    top: layout.frame.radius,
-                    bottom: layout.frame.radius,
-                };
+                let peek_corners = SlotCorners::round(layout.frame.radius, layout.frame.radius);
                 let live = match natives.get(&tab.id).and_then(|(page, _)| page.clone()) {
                     Some(view) => div().size_full().child(view).into_any_element(),
                     None => placeholder(&chrome, tab, peek_corners),
@@ -6531,16 +6525,19 @@ impl BrowserWindowView {
             })
             .children(sidebar_edge.filter(|_| !root_replaced))
             .when_some(layout.peek.filter(|_| !root_replaced), |this, rect| {
-                this.child(floating_sidebar(
+                let resting = top_bar::resting_peek(&layout, rect);
+                let panel = floating_sidebar(
                     &chrome,
                     window,
-                    rect,
+                    resting,
                     floating_body,
                     self.holds_key_appearance(cx),
                     peek_controls,
                     self.backdrop.panel_fallback(window),
-                ))
+                );
+                this.child(site.under_peek(&layout, resting, panel))
             })
+            .children(rail_view)
             .children(window_controls)
             .children(floating_resize.map(&resize_handle))
             .when(strip_peek, |this| {

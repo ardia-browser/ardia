@@ -9,8 +9,9 @@ use futures::channel::mpsc;
 use gpui::{AnyElement, Context, Subscription, Task, Window};
 
 use crate::sidebar::edge_peek::{
-    EdgeOutcome, EdgePeek, EdgeSource, PointerWatch, ScreenEdge, SidebarEdgeEvent, SidebarEdgeSink,
-    SidebarEdgeWatch, edge_event_reveals, edge_watch, edge_watch_width, reveal_band,
+    EdgeOutcome, EdgePeek, EdgeSource, PointerWatch, RAIL_PEEK_DWELL_DEBOUNCE, ScreenEdge,
+    SidebarEdgeEvent, SidebarEdgeSink, SidebarEdgeWatch, edge_event_reveals, edge_watch,
+    edge_watch_width, reveal_band,
 };
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::ChromeLayout;
@@ -20,6 +21,7 @@ pub(crate) struct SidebarEdge {
     sent: Option<SidebarEdgeWatch>,
     sink: SidebarEdgeSink,
     pub(super) timer: Option<Task<()>>,
+    pub(super) rail_dwell: Option<Task<()>>,
     full_screen_peek_at: Option<Instant>,
     pub(crate) empty: EmptyWindowPeek,
     _events: Task<()>,
@@ -54,6 +56,7 @@ impl SidebarEdge {
             sent: None,
             sink,
             timer: None,
+            rail_dwell: None,
             full_screen_peek_at: None,
             empty: EmptyWindowPeek::default(),
             _events: events,
@@ -245,7 +248,34 @@ impl BrowserWindowView {
         if over {
             self.sidebar_edge.empty.by_hand();
         }
-        let (enabled, front) = (self.sidebar_edge_enabled(), self.app_in_front());
+        let over_rail = self.layout.is_some_and(|layout| layout.rail.is_some());
+        if over && over_rail && !self.sidebar_edge.peek.gate.is_out() {
+            if self.sidebar_edge.rail_dwell.is_some() {
+                return;
+            }
+            let at = crate::sidebar::motion_clock::now() + RAIL_PEEK_DWELL_DEBOUNCE;
+            self.sidebar_edge.rail_dwell = Some(cx.spawn_in(window, async move |view, cx| {
+                crate::sidebar::motion_clock::sleep_until(cx.background_executor().clone(), at)
+                    .await;
+                let _ = view.update_in(cx, |view, window, cx| view.rail_dwell_ended(window, cx));
+            }));
+            return;
+        }
+        self.sidebar_edge.rail_dwell = None;
+        self.reveal_from_edge_strip(over, window, cx);
+    }
+
+    fn rail_dwell_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_edge.rail_dwell = None;
+        if self.ui.edge && self.ui.menu.is_none() {
+            ardia_telemetry::counts::count("sidebar_rail_peeks");
+            self.reveal_from_edge_strip(true, window, cx);
+        }
+    }
+
+    fn reveal_from_edge_strip(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled = self.sidebar_edge_enabled();
+        let front = self.app_in_front();
         let outcome =
             self.sidebar_edge
                 .peek
@@ -424,6 +454,7 @@ impl BrowserWindowView {
 
     pub(crate) fn sidebar_dock_changed(&mut self, shown: bool) {
         self.sidebar_edge.timer = None;
+        self.sidebar_edge.rail_dwell = None;
         if shown {
             self.sidebar_edge.peek.docked();
         } else {
@@ -474,11 +505,8 @@ impl BrowserWindowView {
         self.sidebar_edge.peek.note_drawn(on_screen);
         let pointer = PointerWatch {
             holding,
-            band: reveal_band(dragging),
             hold_width,
-            trailing: layout.trailing,
-            width: layout.width,
-            height: layout.height,
+            ..PointerWatch::at_rest(layout, dragging)
         };
         if fresh {
             let (x, y) = crate::scale::logical_point(window.mouse_position());
@@ -496,7 +524,10 @@ impl BrowserWindowView {
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
-        let over_page = if layout.frame.inset < pointer.band && self.sidebar_edge_enabled() {
+        let over_page = if layout.rail_reach().is_none()
+            && layout.frame.inset < pointer.band
+            && self.sidebar_edge_enabled()
+        {
             ardia_state::platform::PlatformProfile::for_os(
                 crate::window::caption_buttons::platform(),
             )

@@ -877,6 +877,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             stroke: Hsla::transparent_black(),
             at_rest: false,
             active_indicator: None,
+            bar: None,
             header: div()
                 .mt(px(-STACK_LIFT))
                 .when(collapsed, |this| this.mb(px(STACK_LIFT)))
@@ -1198,6 +1199,7 @@ pub fn live_folder_block(
         stroke,
         at_rest,
         active_indicator: None,
+        bar: None,
         header: header(&x),
         members,
         flat: None,

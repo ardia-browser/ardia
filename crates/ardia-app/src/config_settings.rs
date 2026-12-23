@@ -32,6 +32,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("blockNotificationRequests", "must be true or false"),
     ("tabLayout", "must be sidebar or top"),
     ("autoHideTabs", "must be true or false"),
+    ("collapsedTabs", "must be hidden or icons"),
     ("sidebarSide", "must be left or right"),
     ("hideToolbarWhileScrolling", "must be true or false"),
     ("newTabPosition", "must be top, bottom or nextToCurrent"),
@@ -267,8 +268,7 @@ pub fn checked(
             out.values.push((key.clone(), Value::Array(entries)));
             continue;
         }
-        let mut probe = settings.clone();
-        if probe.set(key, value).is_err() {
+        if settings.clone().set(key, value).is_err() {
             out.problems
                 .push(format!("{label}: {key} {}", described(key)));
             continue;

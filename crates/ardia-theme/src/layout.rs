@@ -13,6 +13,11 @@ pub const PEEK_HOLD_SLACK: f32 = 40.0;
 pub const DEFAULT_SIDEBAR_WIDTH: f32 = 190.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 160.0;
 pub const SIDEBAR_MAX_WIDTH: f32 = 400.0;
+pub const SIDEBAR_RAIL_WIDTH: f32 = 44.0;
+pub const SIDEBAR_RAIL_TILE_INSET: f32 = 5.0;
+pub const SIDEBAR_RAIL_TO_ROW_FAVICON: f32 =
+    sidebar::INSET + sidebar::ROW_CONTENT_LEFT + sidebar::ROW_FAVICON / 2.0
+        - SIDEBAR_RAIL_WIDTH / 2.0;
 pub const MIN_WINDOW_WIDTH: f32 = 500.0;
 pub const LITTLE_ARDIA_DEFAULT_SIZE: [f32; 2] = [900.0, 640.0];
 pub const LITTLE_ARDIA_MIN_SIZE: [f32; 2] = [420.0, 300.0];
@@ -121,8 +126,26 @@ impl PageFrame {
     }
 
     pub fn card_left_at(&self, dock_progress: f32, sidebar_width: f32) -> f32 {
-        self.inset
-            + (self.docked_card_left(sidebar_width) - self.inset) * dock_progress.clamp(0.0, 1.0)
+        self.card_left_beside_rail(dock_progress, sidebar_width, 0.0)
+    }
+
+    pub fn collapsed_card_left(&self, rail_width: f32) -> f32 {
+        if rail_width > 0.0 {
+            self.docked_card_left(rail_width).max(self.inset)
+        } else {
+            self.inset
+        }
+    }
+
+    pub fn card_left_beside_rail(
+        &self,
+        dock_progress: f32,
+        sidebar_width: f32,
+        rail_width: f32,
+    ) -> f32 {
+        let collapsed = self.collapsed_card_left(rail_width);
+        collapsed
+            + (self.docked_card_left(sidebar_width) - collapsed) * dock_progress.clamp(0.0, 1.0)
     }
 
     pub fn peek_hold_width(&self, sidebar_width: f32) -> f32 {

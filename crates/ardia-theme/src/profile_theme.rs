@@ -2095,6 +2095,31 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_row_stays_visible_on_whatever_ground_the_sidebar_sits_on() {
+        for dark in [true, false] {
+            let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+            for ground in [
+                RgbaColor::from([18, 18, 18, 255]),
+                RgbaColor::from([44, 40, 32, 255]),
+                RgbaColor::from([192, 57, 43, 255]),
+                RgbaColor::from([245, 245, 245, 255]),
+                RgbaColor::WHITE,
+            ] {
+                let grounded = theme.on_ground(ground);
+                assert_eq!(grounded.window_tint, [ground; 2]);
+                assert!(
+                    selection_lightness_delta(grounded.roles.tab_selected, &[ground])
+                        >= MIN_SELECTION_LIGHTNESS,
+                    "dark {dark} ground {:?}",
+                    ground.to_u8()
+                );
+                let row = backdrop_over(grounded.roles.tab_selected, ground);
+                assert!(grounded.row_selected_text.contrast_ratio(row) >= SIDEBAR_TEXT_CONTRAST);
+            }
+        }
+    }
+
+    #[test]
     fn visible_selection_lifts_invisible_fills() {
         let backdrop = [RgbaColor::WHITE];
         let lifted = visible_selection(RgbaColor::white(0.8), RgbaColor::BLACK, &backdrop);

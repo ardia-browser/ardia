@@ -1,9 +1,55 @@
 use super::{
-    MAX_FALLBACK_ALPHA, MIN_SELECTION_LIGHTNESS, RgbaColor, SIDEBAR_TEXT_CONTRAST, backdrop_over,
-    ink_at_contrast, overlay_at, selection_lightness_delta, tokens, visible_selection,
+    MAX_FALLBACK_ALPHA, MIN_SELECTION_LIGHTNESS, RgbaColor, SIDEBAR_TEXT_CONTRAST, Theme,
+    backdrop_over, ink_at_contrast, overlay_at, selection_lightness_delta, tokens,
+    visible_selection,
 };
 
+impl Theme {
+    pub fn on_ground(&self, ground: RgbaColor) -> Theme {
+        let window_tint = [ground.opaque(); 2];
+        let dark = self.roles.dark;
+        let mut roles = self.roles;
+        roles.tab_selected = tab_selected_on_chrome(dark, &window_tint);
+        roles.pinned_selected_fill = visible_selection(
+            roles.pinned_selected_fill,
+            if dark {
+                RgbaColor::WHITE
+            } else {
+                RgbaColor::BLACK
+            },
+            &window_tint,
+        );
+        let rows = window_tint.map(|tint| backdrop_over(roles.tab_selected, tint));
+        Theme {
+            roles,
+            row_selected_text: ink_at_contrast(&rows, dark, SIDEBAR_TEXT_CONTRAST),
+            adaptive_ink: true,
+            window_tint,
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ground {
+    WindowTint,
+    Chrome,
+}
+
 pub(super) fn tab_selected(dark: bool, adaptive_ink: bool, backdrops: &[RgbaColor]) -> RgbaColor {
+    selected_on(dark, adaptive_ink, backdrops, Ground::WindowTint)
+}
+
+pub(super) fn tab_selected_on_chrome(dark: bool, backdrops: &[RgbaColor]) -> RgbaColor {
+    selected_on(dark, true, backdrops, Ground::Chrome)
+}
+
+fn selected_on(
+    dark: bool,
+    adaptive_ink: bool,
+    backdrops: &[RgbaColor],
+    ground: Ground,
+) -> RgbaColor {
     if !dark {
         return visible_selection(tokens::ARC_SELECTED_FILL_LIGHT, RgbaColor::BLACK, backdrops);
     }
@@ -12,19 +58,24 @@ pub(super) fn tab_selected(dark: bool, adaptive_ink: bool, backdrops: &[RgbaColo
         return fill;
     }
     let ink = ink_at_contrast(backdrops, dark, SIDEBAR_TEXT_CONTRAST);
-    selection_under_ink(fill, ink, backdrops)
+    selection_under_ink(fill, ink, backdrops, ground)
 }
 
-fn selection_under_ink(fill: RgbaColor, ink: RgbaColor, backdrops: &[RgbaColor]) -> RgbaColor {
+fn selection_under_ink(
+    fill: RgbaColor,
+    ink: RgbaColor,
+    backdrops: &[RgbaColor],
+    ground: Ground,
+) -> RgbaColor {
     let reads = |c: RgbaColor| {
         backdrops
             .iter()
             .all(|b| ink.contrast_ratio(backdrop_over(c, *b)) >= SIDEBAR_TEXT_CONTRAST)
     };
-    if reads(fill) {
+    let visible = |c| selection_lightness_delta(c, backdrops) >= MIN_SELECTION_LIGHTNESS;
+    if reads(fill) && (ground == Ground::WindowTint || visible(fill)) {
         return fill;
     }
-    let visible = |c| selection_lightness_delta(c, backdrops) >= MIN_SELECTION_LIGHTNESS;
     let steps = |alpha| (f64::from(alpha) * 100.0).round() as u32;
     let toned = (0..steps(fill.a))
         .rev()
@@ -38,10 +89,20 @@ fn selection_under_ink(fill: RgbaColor, ink: RgbaColor, backdrops: &[RgbaColor])
     } else {
         RgbaColor::WHITE
     };
-    if let Some(fallback) = (1..=steps(MAX_FALLBACK_ALPHA))
-        .map(|step| overlay_at(under, step))
-        .find(|c| reads(*c) && visible(*c))
-    {
+    let toward_ink = if ink.is_light() {
+        RgbaColor::WHITE
+    } else {
+        RgbaColor::BLACK
+    };
+    let overlays = match ground {
+        Ground::WindowTint => vec![under],
+        Ground::Chrome => vec![under, toward_ink],
+    };
+    if let Some(fallback) = overlays.into_iter().find_map(|overlay| {
+        (1..=steps(MAX_FALLBACK_ALPHA))
+            .map(|step| overlay_at(overlay, step))
+            .find(|c| reads(*c) && visible(*c))
+    }) {
         return fallback;
     }
     let fallback = visible_selection(fill, under, backdrops);

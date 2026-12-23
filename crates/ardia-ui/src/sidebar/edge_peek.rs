@@ -18,6 +18,8 @@ pub const EDGE_REACH: f32 = 24.0;
 
 pub const OUTER_EDGE_DWELL_DEBOUNCE: Duration = Duration::from_millis(300);
 
+pub const RAIL_PEEK_DWELL_DEBOUNCE: Duration = Duration::from_millis(400);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarEdgeWatch {
     pub hold: f32,
@@ -77,6 +79,13 @@ pub fn reveal_band(dragging_tab: bool) -> f32 {
     }
 }
 
+pub fn reveal_band_beside(rail: Option<f32>, dragging_tab: bool) -> f32 {
+    rail.map_or_else(
+        || reveal_band(dragging_tab),
+        |width| width.max(reveal_band(dragging_tab)),
+    )
+}
+
 pub fn edge_watch_width(holding: bool, dragging_tab: bool, hold_width: f32, inset: f32) -> f32 {
     if holding {
         hold_width
@@ -123,12 +132,30 @@ pub struct PointerWatch {
     pub trailing: bool,
     pub width: f32,
     pub height: f32,
+    pub top: f32,
 }
 
 impl PointerWatch {
+    pub(crate) fn at_rest(
+        layout: &crate::window::layout::ChromeLayout,
+        dragging_tab: bool,
+    ) -> PointerWatch {
+        let rail = layout.rail_reach();
+        PointerWatch {
+            holding: false,
+            band: reveal_band_beside(rail, dragging_tab),
+            hold_width: 0.0,
+            trailing: layout.trailing,
+            width: layout.width,
+            height: layout.height,
+            top: rail.map_or(0.0, |_| layout.rail_tabs_top()),
+        }
+    }
+
     pub fn over(&self, x: f32, y: f32) -> bool {
         let slack = if self.holding { EDGE_REACH } else { 0.0 };
-        if y < -slack || y >= self.height + slack {
+        let top = if self.holding { -slack } else { self.top };
+        if y < top || y >= self.height + slack {
             return false;
         }
         let column = if self.holding {
@@ -623,6 +650,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_whole_rail_is_the_reveal_band_and_never_narrower_than_the_edge() {
+        assert_eq!(reveal_band_beside(None, false), PEEK_EDGE_STRIP);
+        assert_eq!(reveal_band_beside(None, true), TAB_DRAG_EDGE_STRIP);
+        assert_eq!(reveal_band_beside(Some(48.0), false), 48.0);
+        assert_eq!(reveal_band_beside(Some(48.0), true), 48.0);
+        assert_eq!(reveal_band_beside(Some(2.0), true), TAB_DRAG_EDGE_STRIP);
+        let rail = PointerWatch {
+            holding: false,
+            band: reveal_band_beside(Some(48.0), false),
+            hold_width: 230.0,
+            trailing: false,
+            width: 1200.0,
+            height: 800.0,
+            top: 0.0,
+        };
+        assert!(rail.over(40.0, 300.0));
+        assert!(!rail.over(60.0, 300.0));
+        let right = PointerWatch {
+            trailing: true,
+            ..rail
+        };
+        assert!(right.over(1160.0, 300.0));
+        assert!(!right.over(1140.0, 300.0));
+    }
+
+    #[test]
+    fn the_rail_button_slot_above_the_tab_icons_never_starts_a_peek() {
+        let rail = PointerWatch {
+            holding: false,
+            band: 48.0,
+            hold_width: 230.0,
+            trailing: false,
+            width: 1200.0,
+            height: 800.0,
+            top: 90.0,
+        };
+        assert!(!rail.over(24.0, 30.0));
+        assert!(rail.over(24.0, 90.0));
+        let open = PointerWatch {
+            holding: true,
+            ..rail
+        };
+        assert!(open.over(24.0, 30.0));
+    }
+
+    #[test]
     fn a_page_holding_the_pointer_keeps_the_sidebar_from_peeking() {
         assert!(edge_reveal_allowed(true, true, false));
         assert!(!edge_reveal_allowed(true, true, true));
@@ -638,6 +711,7 @@ mod tests {
             trailing: false,
             width: 1000.0,
             height: 700.0,
+            top: 0.0,
         }
     }
 
@@ -1088,6 +1162,7 @@ mod tests {
             trailing: false,
             width: 1000.0,
             height: 600.0,
+            top: 0.0,
         };
         assert!(leading.left_past_outer_edge(-4.0, 300.0));
         assert!(leading.left_past_outer_edge(-80.0, 300.0));

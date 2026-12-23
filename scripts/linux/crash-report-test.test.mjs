@@ -206,7 +206,7 @@ runpy.run_path(sys.argv[1])
   assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), original);
 });
 
-describe("with a made-up app", { concurrency: 6, skip: !linux }, () => {
+describe("with a made-up app", { concurrency: 4, skip: !linux }, () => {
   test("an app that reports each crash once passes every case", async (t) => {
     const { status, text, results } = await runFake(t, "none", "on,abort,page,off,later,other");
     assert.equal(status, 0, text);

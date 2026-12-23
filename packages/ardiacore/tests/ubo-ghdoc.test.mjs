@@ -197,35 +197,36 @@ test("patched uBlock Origin prebuilds ardia-ghdoc.bin and matches bundled GitHub
   }
 });
 
-test("an empty compaction never poisons the cache and a zero-count cache falls back to prebuilt", async () => {
+test("an authoritative empty extraction persists, and a bundled recompile replaces a live table", async () => {
   const { µb, written } = loadGhdoc(scripts.gpui);
-  µb.ardiaGhDocCompile("! Title: no github rules here\n||example.com/ad.js^$document", "urlhaus-1");
+  µb.ardiaGhDocCompile("! Title: refreshed list\n||example.com/ad.js^$document", "urlhaus-1");
   assert.equal(µb.ardiaGhDoc.count, 0);
-  assert.equal(written.length, 0);
+  assert.equal(written.length, 1);
+  assert.equal(written[0].value.count, 0);
+  assert.equal(written[0].value.table.length, 0);
+
+  const magic = `ghdoc1-${uboPatchOf(scripts.gpui)}`;
+  const { µb: restored } = loadGhdoc(scripts.gpui, {
+    cached: { "compiled/ardia-ghdoc-urlhaus-1": { magic, table: new Uint32Array(0), count: 0 } },
+    fetchImpl: async () => ({ ok: false }),
+  });
+  await restored.ardiaGhDocRestore();
+  assert.equal(restored.ardiaGhDoc.count, 0);
 
   const { µb: donor } = loadGhdoc(scripts.gpui);
   donor.ardiaGhDocExtract("||github.com/Bad/One^$document");
   const validBin = donor.ardiaGhDoc.table.buffer.slice(0);
-  const magic = `ghdoc1-${uboPatchOf(scripts.gpui)}`;
-  const { µb: restored } = loadGhdoc(scripts.gpui, {
-    cached: { "compiled/ardia-ghdoc-urlhaus-1": { magic, table: new Uint32Array(0), count: 0 } },
+  const { µb: live } = loadGhdoc(scripts.gpui, {
     fetchImpl: async () => ({ ok: true, arrayBuffer: async () => validBin }),
   });
-  await restored.ardiaGhDocRestore();
-  assert.equal(restored.ardiaGhDoc.count, 1);
-
-  const { µb: cachedHit } = loadGhdoc(scripts.gpui, {
-    cached: {
-      "compiled/ardia-ghdoc-urlhaus-1": {
-        magic,
-        table: donor.ardiaGhDoc.table.slice(0),
-        count: donor.ardiaGhDoc.count,
-      },
-    },
-    fetchImpl: async () => ({ ok: false }),
-  });
-  await cachedHit.ardiaGhDocRestore();
-  assert.equal(cachedHit.ardiaGhDoc.count, 1);
+  live.ardiaGhDocExtract("||github.com/Live/Only^$document");
+  assert.equal(live.ardiaGhDoc.count, 1);
+  assert.equal(live.ardiaGhDocTest("https://github.com/Bad/One"), "");
+  live.ardiaGhDocCompile("! ardia-ghdoc: prebuilt\n! Title: urlhaus\n", "urlhaus-1");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(live.ardiaGhDoc.count, 1);
+  assert.equal(live.ardiaGhDocTest("https://github.com/Bad/One"), "||github.com/bad/one^$document");
 });
 
 test("a $badfilter rule cancels its compacted URLhaus rule through the compiled BAD probe", async () => {

@@ -14,6 +14,28 @@ fn write(database: &Path, name: &str, bytes: &[u8], at_ms: u64) {
         .expect("time");
 }
 
+fn wait_for_file_clock(dir: &Path) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let probe = dir.join("file-clock");
+    loop {
+        std::fs::write(&probe, "tick").unwrap();
+        let stamp = std::fs::metadata(&probe).unwrap().modified().unwrap();
+        if stamp
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            > now
+        {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    std::fs::remove_file(probe).unwrap();
+}
+
 fn helper() -> Vec<u8> {
     Crash::of("renderer").bytes()
 }
@@ -291,9 +313,9 @@ fn dumps_from_before_the_engine_kept_them_apart_are_never_read() {
     let dump = |database: &Path, name: &str| {
         let folder = database.join("reports");
         std::fs::create_dir_all(&folder).expect("folder");
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(&folder);
         std::fs::write(folder.join(name), Crash::windows().bytes()).expect("dump");
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(&folder);
     };
     crate::client::tests::with_a_stopped_worker(|client, _, _| {
         let consent = crate::consent_now();

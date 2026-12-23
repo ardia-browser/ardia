@@ -996,6 +996,28 @@ fn small_dump(platform: u32, crashed_at_s: u32) -> Vec<u8> {
     dump
 }
 
+fn wait_for_file_clock(dir: &Path) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let probe = dir.join("file-clock");
+    loop {
+        std::fs::write(&probe, "tick").unwrap();
+        let stamp = std::fs::metadata(&probe).unwrap().modified().unwrap();
+        if stamp
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            > now
+        {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    std::fs::remove_file(probe).unwrap();
+}
+
 #[test]
 fn a_crash_dump_written_while_sharing_was_off_is_never_sent() {
     use ardia_telemetry::native_crash::report_new_dumps;
@@ -1025,14 +1047,14 @@ fn a_crash_dump_written_while_sharing_was_off_is_never_sent() {
         small_dump(LINUX, 1_000_000),
     )
     .unwrap();
-    std::thread::sleep(Duration::from_millis(5));
+    wait_for_file_clock(dir.path());
     ardia_telemetry::set_sharing(true, SharingSource::Settings, None);
     assert_eq!(
         report(&poster),
         (0, false),
         "the crash happened with sharing off"
     );
-    std::thread::sleep(Duration::from_millis(5));
+    wait_for_file_clock(dir.path());
     std::fs::write(crashes.join("pending/on.dmp"), small_dump(LINUX, 1_000_000)).unwrap();
     assert_eq!(report(&poster).0, 1);
     assert_eq!(report(&poster).0, 0, "a crash is reported once");
@@ -1222,7 +1244,7 @@ fn sharing_with_no_recorded_start_counts_from_now_and_sends_no_older_crash() {
         &Default::default(),
     );
     let crash = |name: &str| {
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(dir.path());
         let pending = dir.path().join("pending");
         std::fs::create_dir_all(&pending).unwrap();
         let dump = small_dump(LINUX, 1_000_000);
@@ -1233,7 +1255,7 @@ fn sharing_with_no_recorded_start_counts_from_now_and_sends_no_older_crash() {
         });
         let report = dir.path().join(format!("Ardia-{name}.ips"));
         std::fs::write(report, format!("{{}}\n{body}")).unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(dir.path());
     };
     for mac in [true, false] {
         std::fs::write(&doc, &older).unwrap();
@@ -1369,13 +1391,13 @@ fn a_mac_crash_names_the_version_that_ran_even_after_an_update_replaced_the_app(
             "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"}
         });
         let prefix = if helper { "Ardia Helper" } else { "Ardia" };
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(dir.path());
         std::fs::write(
             dir.path().join(format!("{prefix}-{name}.ips")),
             format!("{header}\n{body}"),
         )
         .unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        wait_for_file_clock(dir.path());
     };
     let poster = Capture::new(200);
     let report = || {

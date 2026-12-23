@@ -658,7 +658,13 @@ mod tests {
             (Some("First".into()), false)
         );
 
+        let first_stamp = modified_at(scratch.path());
         write("Second", "_crx_2");
+        while modified_at(scratch.path()) == first_stamp {
+            let probe = scratch.path().join("file-clock");
+            std::fs::write(&probe, "tick").unwrap();
+            std::fs::remove_file(probe).unwrap();
+        }
         let later = start + SHIMS_RECHECK_AFTER;
         assert_eq!(
             shown("https://first.test/", later),

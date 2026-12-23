@@ -674,7 +674,7 @@ test("the post-quit driver never sends quit once its deadline passes or it is ca
   server.listen(join(dir, "ArdiaControl.sock"));
   await once(server, "listening");
   const now = () => (seen.includes("status") ? 1 : 0);
-  assert.equal(await quitOnceReady(dir, { now, until: 1 }), false);
+  assert.equal(await quitOnceReady(dir, { now, until: 1, signal: AbortSignal.timeout(60_000) }), false);
   assert.ok(seen.includes("status"));
   const cancel = new AbortController();
   const driving = quitOnceReady(dir, { signal: cancel.signal, until: Date.now() + 60_000 });

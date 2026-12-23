@@ -5,6 +5,7 @@ use std::sync::Arc;
 use ardia_state::{Action, BrowserState, PageUpdate, TabId};
 use ardia_ui::sidebar::drag::{SPLIT_ROW_PREFIX, live_drag};
 use ardia_ui::sidebar::list_motion::row_rest;
+use ardia_ui::sidebar::scroll_edge;
 use ardia_ui::{MockUiHost, UiHost};
 use gpui::{Image, ImageFormat};
 use serde_json::{Value, json};
@@ -109,6 +110,7 @@ pub fn told(state: &BrowserState, zone: bool) -> Option<Value> {
             json!({
                 "id": id.as_str(),
                 "key": site(state, id).map(|site| site.key),
+                "blank": tab.shows_new_tab(),
                 "top": top(id),
                 "tile": tab.pin.is_some(),
                 "folder": state.group_of(id.as_str()).map(|group| group.id.as_str()),
@@ -170,6 +172,7 @@ pub fn told(state: &BrowserState, zone: bool) -> Option<Value> {
         let split = tab.as_str().strip_prefix(SPLIT_ROW_PREFIX);
         json!({ "tab": tab.as_str(), "split": split, "zone": zone })
     });
+    let list = scroll_edge::handle(&format!("{name}:{}", profile.as_str())).bounds();
     let chrome = &open.chrome;
     Some(json!({
         "profiles": names,
@@ -181,6 +184,7 @@ pub fn told(state: &BrowserState, zone: bool) -> Option<Value> {
             Some(_) => "other",
         },
         "sidebar": state.sidebar_shown(name),
+        "list": [f32::from(list.top()).round(), f32::from(list.bottom()).round()],
         "busy": chrome.popover.is_some() || chrome.command_bar.open || chrome.peek.is_some(),
         "tabs": tabs,
         "splits": splits,

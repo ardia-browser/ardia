@@ -7,6 +7,7 @@ type Point = readonly [number, number];
 interface Tab {
   id: string;
   key: string | null;
+  blank: boolean;
   top: number | null;
   tile: boolean;
   folder: string | null;
@@ -33,6 +34,7 @@ interface Story {
   profile: number;
   page: "none" | "new" | "site" | "other";
   sidebar: boolean;
+  list: [number, number];
   busy: boolean;
   tabs: Tab[];
   splits: Split[];
@@ -64,7 +66,8 @@ type Visible<T> = T & { top: number };
 
 const ROW = 34;
 const ROW_MIDDLE = ROW / 2;
-const LIST_TOP = 60;
+const LIST_FADE = 18;
+const NEW_TAB = 40;
 const DOTS = 23;
 const DOT_GAP = 26;
 const TEXT = 0.545;
@@ -83,7 +86,7 @@ const ink = layer?.querySelector<SVGGElement>("[data-ink]");
 const button = layer?.querySelector<HTMLButtonElement>("[data-note-button]");
 const words = new Map([...(layer?.querySelectorAll<SVGGElement>("[data-note]") ?? [])].map((group) => [group.dataset.note as Note, group]));
 
-const fresh = () => ({ opened: false, split: false, saved: false, worked: false, waited: false, typed: false });
+const fresh = () => ({ opened: false, paired: false, tries: 0, saved: false, worked: false, waited: false, typed: false });
 
 let memory = fresh();
 let told: Told | undefined;
@@ -92,7 +95,10 @@ let wanted = "";
 let settling = 0;
 let patience = 0;
 let performing = false;
+let reading: string | undefined;
 let current: Placement | undefined;
+
+const openPage = (story: Story) => JSON.stringify([story.profile, story.page, story.splits.length, story.tabs.find(({ active }) => active)?.id]);
 
 const mix = (from: number, to: number, t: number) => from + (to - from) * t;
 const bound = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
@@ -105,8 +111,12 @@ function sizeOf(note: Note, scale = TEXT) {
 function learn(story: Story) {
   const active = story.tabs.find((tab) => tab.active);
   const folderOf = new Map(story.tabs.map((tab) => [tab.id, tab.folder]));
-  memory.opened ||= story.page === "site" && active?.key !== "ardia";
-  memory.split ||= story.splits.length > 0;
+  const paired = story.splits.length > 0;
+  if (story.profile === 0) {
+    memory.opened ||= story.page === "site" && active?.key !== "ardia";
+    if (paired !== memory.paired) memory.tries += Number(paired);
+    memory.paired = paired;
+  }
   memory.saved ||= story.splits.some((split) => split.tabs.some((id) => folderOf.get(id)));
   memory.worked ||= story.profile !== 0;
   if (story.page !== "new") memory.typed = false;
@@ -117,18 +127,20 @@ function place({ left, covered, closed, size: [width, height], story }: Told): P
   const narrow = width - left < NARROW;
   const room = width - left;
   const visible = <T extends { top: number | null }>(rows: T[]) =>
-    rows.filter((row): row is Visible<T> => row.top !== null && row.top >= LIST_TOP && row.top <= height - 2 * ROW);
+    rows.filter((row): row is Visible<T> => row.top !== null && row.top >= story.list[0] + LIST_FADE && row.top + ROW <= story.list[1] - NEW_TAB);
   const middle = (row: { top: number }) => row.top + ROW_MIDDLE;
   const rowOf = (row: { top: number }): Point => [left * 0.36, middle(row)];
   const ringed = (row: { top: number }) => ({ at: [left * 0.43, middle(row)] as Point, size: [left * 0.41, 21] as Point });
   const folders = visible(story.folders);
+  const splitUp = !story.splits.length && !memory.saved && memory.tries < 2;
   const folder = folders.find(({ name }) => name === TRIP) ?? folders[0];
 
   if (story.drag) {
     if (story.drag.zone) return;
     const { tab: held, split } = story.drag;
+    if (![...story.tabs, ...story.splits].some(({ id }) => id === (split ?? held))) return;
     if (split ?? story.tabs.find(({ id }) => id === held)?.split) return folder && !memory.saved ? { ring: ringed(folder) } : undefined;
-    if (memory.split) return;
+    if (!splitUp) return;
     const [wide, tall] = sizeOf("drop");
     return narrow
       ? { note: "drop", at: [left + (room - wide) / 2, height - tall - 96], halo: true, arrow: { from: [left + room / 2 + 10, height - 92], via: [left + room / 2 + 26, height - 62], to: [left + room / 2 + 4, height - 26] } }
@@ -147,7 +159,10 @@ function place({ left, covered, closed, size: [width, height], story }: Told): P
     };
   }
 
-  const loose = visible(story.tabs).filter((tab) => !tab.tile);
+  const listEnd = Math.max(story.list[0], ...[...visible(story.tabs), ...visible(story.splits), ...folders].map(({ top }) => top + ROW)) + ROW + 8;
+  const floor = height - DOTS - 24;
+  const loose = visible(story.tabs).filter((tab) => !tab.tile && !tab.blank);
+  const shut = folders.find((row) => !row.open && row.tabs.length && row.name === TRIP) ?? folders.find((row) => !row.open && row.tabs.length);
   if (story.page === "none" || !story.tabs.length) return gone();
   if (story.page === "new") {
     if (memory.typed) return;
@@ -169,29 +184,52 @@ function place({ left, covered, closed, size: [width, height], story }: Told): P
     };
   }
 
-  const listEnd = Math.max(LIST_TOP, ...[...visible(story.tabs), ...visible(story.splits), ...folders].map(({ top }) => top + ROW)) + ROW + 8;
-  const floor = height - DOTS - 24;
   if (story.profile !== 0) return play();
 
+  if (!memory.saved && !story.tabs.some((tab) => !tab.tile && !tab.folder)) return gone();
+
   const target = !memory.opened && (loose.find(({ key }) => key === "guide") ?? loose.find(({ key }) => key === "map") ?? loose.find(({ active }) => !active));
-  if (target) {
-    const [, tall] = sizeOf("open");
-    const x = left + (narrow ? 58 : 100);
-    const y = bound(Math.max(height * 0.555, middle(target) + 60), 80, height - tall - 40);
+  if (target) return open(target);
+  if (!memory.opened && shut) return open(shut);
+
+  if (splitUp) {
+    const free = loose.filter(({ active, split }) => !active && !split);
+    const pick = free.find(({ key }) => key === "map") ?? free.find(({ key }) => key === "guide") ?? free[0];
+    if (pick) return drag(pick);
+    if (shut) return open(shut);
+  }
+
+  const pair = visible(story.splits)[0];
+  if (!memory.saved && pair && folder) {
+    const [, tall] = sizeOf("keep");
+    const y = bound(mix(middle(pair), middle(folder), 0.5) - tall * 0.5, 70, height - tall - 40);
+    const reach = left + (narrow ? 60 : 104);
     return {
-      note: "open", at: [x, y], tilt: -5, ring: ringed(target), halo: true,
-      arrow: { from: [x - 14, y + tall * 0.5], via: [left + (narrow ? 34 : 50), y + tall * 0.45], to: [left + 6, middle(target) + 6], loop: narrow ? 10 : 15 },
-      beckon: [-5, -4],
-      act: { label: "Open this tab", run: () => hands()?.click(rowOf(target)) },
+      note: "keep", at: [reach + 8, y], tilt: -4, ring: { ...ringed(pair), at: [left / 2, middle(pair)], size: [left * 0.49, 23] }, halo: true,
+      arrow: { from: [left + 6, middle(pair)], via: [reach + (narrow ? 14 : 30), mix(middle(pair), middle(folder), 0.55)], to: [left + 7, middle(folder)] },
+      beckon: [0, middle(folder) < middle(pair) ? -6 : 6],
+      act: { label: "Save the split in this folder", run: () => hands()?.drag(rowOf(pair), () => [110, middle({ top: told?.story?.folders.find(({ id }) => id === folder.id)?.top ?? folder.top })], 700, true) },
     };
   }
 
-  if (!memory.split) {
-    const free = loose.filter(({ active, split }) => !active && !split);
-    const pick = free.find(({ key }) => key === "map") ?? free.find(({ key }) => key === "guide") ?? free[0];
-    if (!pick) return loose.length ? play() : gone();
+  if (!memory.worked && story.profiles.length > 1) return memory.waited ? dot() : swipe();
+  return play();
+
+  function open(row: { top: number }): Placement {
+    const [, tall] = sizeOf("open");
+    const x = left + (narrow ? 58 : 100);
+    const y = bound(Math.max(height * 0.555, middle(row) + 60), 80, height - tall - 40);
+    return {
+      note: "open", at: [x, y], tilt: -5, ring: ringed(row), halo: true,
+      arrow: { from: [x - 14, y + tall * 0.5], via: [left + (narrow ? 34 : 50), y + tall * 0.45], to: [left + 6, middle(row) + 6], loop: narrow ? 10 : 15 },
+      beckon: [-5, -4],
+      act: { label: "Open this", run: () => hands()?.click(rowOf(row)) },
+    };
+  }
+
+  function drag(pick: { top: number }): Placement {
     const [wide, tall] = sizeOf("drag");
-    const act = { label: "Drag this tab next to the open one", run: () => hands()?.drag(rowOf(pick), narrow ? [left + room * 0.55, height - 60] : [width - 100, height * 0.46], 900) };
+    const act = { label: "Drag this tab next to the open one", run: () => hands()?.drag(rowOf(pick), () => narrow ? [left + room * 0.55, height - 60] : [width - 100, height * 0.46], 900) };
     if (narrow) {
       const y = bound(middle(pick) + 30, 90, height - tall - 200);
       return {
@@ -208,26 +246,11 @@ function place({ left, covered, closed, size: [width, height], story }: Told): P
     };
   }
 
-  const pair = visible(story.splits)[0];
-  if (!memory.saved && pair && folder) {
-    const [, tall] = sizeOf("keep");
-    const y = bound(mix(middle(pair), middle(folder), 0.5) - tall * 0.5, 70, height - tall - 40);
-    const reach = left + (narrow ? 60 : 104);
-    return {
-      note: "keep", at: [reach + 8, y], tilt: -4, ring: { ...ringed(pair), at: [left / 2, middle(pair)], size: [left * 0.49, 23] }, halo: true,
-      arrow: { from: [left + 6, middle(pair)], via: [reach + (narrow ? 14 : 30), mix(middle(pair), middle(folder), 0.55)], to: [left + 7, middle(folder)] },
-      beckon: [0, middle(folder) < middle(pair) ? -6 : 6],
-      act: { label: "Save the split in this folder", run: () => hands()?.drag(rowOf(pair), [110, middle(folder)], 700) },
-    };
-  }
-
-  if (!memory.worked && story.profiles.length > 1) return memory.waited ? dot() : swipe();
-  return play();
-
   function gone(): Placement {
     const [wide, tall] = sizeOf("gone");
+    const alone = story!.page === "none";
     return {
-      note: "gone", at: [left + (room - wide) / 2, (height - tall) / 2], tilt: -4,
+      note: "gone", tilt: -4, at: alone ? [left + (room - wide) / 2, (height - tall) / 2] : lower("gone", 0).at,
       act: { label: "Start the demo over", run: startOver },
     };
   }
@@ -417,8 +440,10 @@ function wait(placement: Placement | undefined) {
 function show() {
   if (!demo || !layer || !told?.story) return;
   layer.toggleAttribute("data-ready", true);
-  const resting = lifted() && !stage?.hasAttribute("data-interactive");
-  const placement = performing || resting ? undefined : place(told);
+  const resting = !demo.hasAttribute("data-live") || (lifted() && !stage?.hasAttribute("data-interactive"));
+  if (reading !== openPage(told.story)) reading = undefined;
+  const suggested = performing || resting ? undefined : place(told);
+  const placement = reading && suggested?.halo ? undefined : suggested;
   const { act, ...drawing } = placement ?? {};
   const sketch = placement ? JSON.stringify([drawing, told.size]) : "";
   wait(placement);
@@ -447,15 +472,15 @@ function hands() {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const paint = () => new Promise<void>((resolve) => view.requestAnimationFrame(() => resolve()));
   const rest = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-  const point = (type: string, [clientX, clientY]: Point, buttons = 0) =>
+  const point = (type: string, [clientX, clientY]: Point, buttons = 0, altKey = false) =>
     surface.dispatchEvent(new view.PointerEvent(type, {
-      clientX, clientY, buttons, button: type === "pointermove" ? -1 : 0, view,
+      clientX, clientY, buttons, altKey, button: type === "pointermove" ? -1 : 0, view,
       bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
     }));
-  const press = async (at: Point) => {
+  const press = async (at: Point, together = false) => {
     point("pointermove", at);
     await paint();
-    point("pointerdown", at, 1);
+    point("pointerdown", at, 1, together);
     await paint();
   };
   return {
@@ -474,18 +499,22 @@ function hands() {
         await rest(still ? 0 : 90);
       }
     },
-    async drag(from: Point, to: Point, duration: number) {
-      await press(from);
+    async drag(from: Point, goal: () => Point, duration: number, together = false) {
+      await press(from, together);
       const start = performance.now();
       for (let t = 0; t < 1; ) {
         t = still ? 1 : Math.min(1, (performance.now() - start) / duration);
         const eased = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
-        const lift = Math.sin(Math.PI * t) * -24;
+        const lift = together ? 0 : Math.sin(Math.PI * t) * -24;
+        const to = goal();
         point("pointermove", [mix(from[0], to[0], eased), mix(from[1], to[1], eased) + lift], 1);
         await paint();
       }
-      await rest(still ? 60 : 260);
-      point("pointerup", to);
+      for (let step = 0; step < 4; step++) {
+        await rest(still ? 40 : 80);
+        point("pointermove", goal(), 1);
+      }
+      point("pointerup", goal());
     },
     async swipe(distance: number, duration: number) {
       const start = performance.now();
@@ -532,16 +561,30 @@ demo?.addEventListener("ardia-demo:page", (event) => {
 
 frame?.addEventListener("load", () => {
   memory = fresh();
-  const typed = () => {
+  const typed = (event: Event) => {
+    const { key = "", metaKey, ctrlKey } = event as KeyboardEvent;
+    if (event.type === "keydown" && (key.length !== 1 || metaKey || ctrlKey)) return;
     if (told?.story?.page !== "new" || memory.typed) return;
     memory.typed = true;
     show();
   };
-  for (const type of ["keydown", "input"]) frame.contentWindow?.addEventListener(type, typed, true);
+  const view = frame.contentWindow!;
+  view.addEventListener("blur", () => setTimeout(() => {
+    if (!told?.story || view.document.activeElement?.tagName !== "IFRAME") return;
+    reading = openPage(told.story);
+    show();
+  }));
+  view.addEventListener("focus", () => {
+    reading = undefined;
+    show();
+  });
+  for (const type of ["keydown", "input"]) view.addEventListener(type, typed, true);
 });
 
 if (demo && stage) {
-  new MutationObserver(show).observe(stage, { attributeFilter: ["data-interactive"] });
+  const ready = new MutationObserver(show);
+  ready.observe(stage, { attributeFilter: ["data-interactive"] });
+  ready.observe(demo, { attributeFilter: ["data-live"] });
   const follow = () => current && seat();
   new ResizeObserver(follow).observe(demo);
   const plate = demo.closest(".showcase-plate");

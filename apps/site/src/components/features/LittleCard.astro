@@ -67,12 +67,12 @@ const chats = [
       </div>
       <div class="page">
         <div class="article" data-little-article>
+          <p class="name">Kirkjufell</p>
+          <p class="from">From Wikipedia, the free encyclopedia</p>
           <div class="facts">
             <Image src={mountain} widths={[480, 960]} sizes="260px" alt="" loading="lazy" />
             <dl><dt>Elevation</dt><dd>463 m</dd><dt>Location</dt><dd><a>Snæfellsnes</a>, Iceland</dd><dt>Nearest town</dt><dd><a>Grundarfjörður</a></dd></dl>
           </div>
-          <p class="name">Kirkjufell</p>
-          <p class="from">From Wikipedia, the free encyclopedia</p>
           <p><strong>Kirkjufell</strong>, or “Church Mountain”, is a hill on the north coast of the <a>Snæfellsnes</a> peninsula in <a>Iceland</a>.</p>
           <p>People often call it the most photographed mountain in the country.</p>
           <p>It appears in <a>Game of Thrones</a> as the arrowhead mountain north of the Wall.</p>
@@ -470,6 +470,8 @@ const chats = [
     color: #202122;
   }
   .article {
+    --facts: 220px;
+    --heading: 80px;
     padding: 14px 18px;
     line-height: 1.5;
   }
@@ -488,6 +490,12 @@ const chats = [
     color: #54595d;
     font-size: 0.6875rem;
   }
+  .article > :is(.name, .from) {
+    margin-right: calc(var(--facts) + 18px);
+  }
+  .article .from {
+    min-height: calc(3em + 6px);
+  }
   .article a {
     color: #3366cc;
   }
@@ -496,8 +504,8 @@ const chats = [
   }
   .facts {
     float: right;
-    width: 220px;
-    margin: 0 0 12px 18px;
+    width: var(--facts);
+    margin: calc(-1 * var(--heading)) 0 12px 18px;
     padding: 5px;
     border: 1px solid #a2a9b1;
     background: #f8f9fa;
@@ -528,8 +536,8 @@ const chats = [
       right: 18px;
       left: 60px;
     }
-    .facts {
-      width: 176px;
+    .article {
+      --facts: 176px;
     }
     .facts dl {
       gap: 2px 7px;
@@ -548,18 +556,12 @@ const chats = [
       right: 16px;
       left: 18px;
     }
-    .article {
-      display: flex;
-      flex-direction: column;
-    }
-    .article > p {
-      order: 2;
-    }
     .article > :is(.name, .from) {
-      order: 0;
+      min-height: 0;
+      margin-right: 0;
     }
     .facts {
-      order: 1;
+      float: none;
       width: auto;
       margin: 0 0 12px;
     }

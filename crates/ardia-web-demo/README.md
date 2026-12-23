@@ -49,18 +49,29 @@ published build. No generated modules go in the source tree.
 ## The homepage story
 
 The homepage opens the demo with `&story`. That seeds the Kyoto tabs, preloads
-their pages and reports the open profile, split, folder and row positions with
-every layout. [demoStory.ts](../../apps/site/src/scripts/demoStory.ts) uses them
-to pick the handwritten note in
-[DemoNotes.astro](../../apps/site/src/components/DemoNotes.astro). Clicking a
-note performs its step. Without `story`, the changelog gets its own tabs.
-The small pictures on the drag card are in [assets/previews](assets/previews).
+their pages and reports the sidebar's state with every layout: profiles, tabs,
+splits, folders, row positions and the current drag. After each report,
+[demoStory.ts](../../apps/site/src/scripts/demoStory.ts) picks the next step
+from what is really there, never from a fixed script, and draws it in
+[DemoNotes.astro](../../apps/site/src/components/DemoNotes.astro), a layer over
+the whole demo. If the story's own tabs are gone, it points at another tab.
+Clicking a note performs its step. A note hides while a menu, the command bar
+or a drop zone is open, and while a visitor reads the page under it.
+
+On touch, [web_views.js](web_views.js) turns a drag toward the page, or a press
+and hold, into a tab drag. A search in the story opens Google's results. A site
+that blocks embedding keeps the app's placeholder.
+
+`restart_story` puts the seed back. Without `story`, the changelog gets its own
+tabs. The small pictures on the drag card are in
+[assets/previews](assets/previews).
 
 ## Change tabs and pages
 
 Edit [seed.rs](src/seed.rs) for profiles and [sites.rs](src/seed/sites.rs)
 for public URLs and icons. [pages.rs](src/pages.rs) sends GPUI's visible
-page slots to [web_views.js](web_views.js). Only seeded pages are eligible.
+page slots to [web_views.js](web_views.js). Only seeded pages are eligible,
+plus the short list of embeddable sites in `address` during the story.
 The Ardia pane uses the site's own Hero component. Other sites load their
 original URLs. Directly embeddable pages use an iframe. For the remaining
 pages, [the local renderer](../../apps/site/scripts/demo-renderer.mjs)

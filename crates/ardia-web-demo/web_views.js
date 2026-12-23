@@ -255,5 +255,83 @@ window.addEventListener("wheel", event => {
   swipe.timer = setTimeout(finishSwipe, 140);
 }, { capture: true, passive: true });
 
+const ROW = 34;
+const HOLD = 260;
+const LIFT = 8;
+const finger = { id: null, start: null, at: null, lifted: false, timer: 0 };
+
+function rowUnder({ x, y }) {
+  const { story, sidebar } = JSON.parse(lastLayout ?? "{}");
+  return Boolean(story?.sidebar) && x < sidebar &&
+    [...story.tabs, ...story.splits].some(({ top }) => top !== null && y >= top && y < top + ROW);
+}
+
+function asMouse(type, { x, y }) {
+  const pressed = type === "pointerdown" || (type === "pointermove" && finger.lifted);
+  frame.querySelector("canvas")?.dispatchEvent(new PointerEvent(type, {
+    view: window, bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
+    clientX: x, clientY: y, button: type === "pointermove" ? -1 : 0, buttons: pressed ? 1 : 0,
+  }));
+}
+
+function lift() {
+  clearTimeout(finger.timer);
+  const { id } = finger;
+  finger.id = null;
+  frame.querySelector("canvas")?.dispatchEvent(new PointerEvent("pointercancel", {
+    bubbles: true, pointerId: id, pointerType: "touch", isPrimary: true, clientX: finger.at.x, clientY: finger.at.y,
+  }));
+  asMouse("pointermove", finger.start);
+  asMouse("pointerdown", finger.start);
+  finger.id = id;
+  finger.lifted = true;
+  asMouse("pointermove", { x: finger.at.x + LIFT, y: finger.at.y });
+}
+
+function letGo() {
+  const field = document.querySelector("textarea");
+  for (const type of ["keydown", "keyup"]) {
+    field?.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  }
+}
+
+function followFinger(event) {
+  if (event.pointerType !== "touch" || !(event.target instanceof HTMLCanvasElement) || event.target.parentElement !== frame) return;
+  const at = { x: event.clientX, y: event.clientY };
+  if (event.type === "pointerdown") {
+    if (finger.id !== null || !event.isPrimary || !rowUnder(at)) return;
+    Object.assign(finger, { id: event.pointerId, start: at, at, lifted: false, timer: setTimeout(lift, HOLD) });
+    return;
+  }
+  if (event.pointerId !== finger.id) return;
+  finger.at = at;
+  if (event.type === "pointermove" && !finger.lifted) {
+    const across = at.x - finger.start.x;
+    const down = Math.abs(at.y - finger.start.y);
+    if (Math.hypot(across, down) < 8) return;
+    if (across > down * 0.5) lift();
+    else {
+      clearTimeout(finger.timer);
+      finger.id = null;
+    }
+    return;
+  }
+  const { lifted } = finger;
+  if (event.type !== "pointermove") {
+    clearTimeout(finger.timer);
+    finger.id = null;
+    finger.lifted = false;
+  }
+  if (!lifted) return;
+  event.stopImmediatePropagation();
+  if (event.type === "pointercancel") letGo();
+  asMouse(event.type, at);
+}
+
+for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) window.addEventListener(type, followFinger, { capture: true });
+frame.addEventListener("touchmove", event => {
+  if (finger.lifted && event.cancelable) event.preventDefault();
+}, { passive: false });
+
 window.ardiaShowChange = show_change;
 window.ardiaRestartStory = restart_story;

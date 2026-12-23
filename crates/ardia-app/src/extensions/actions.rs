@@ -1,4 +1,5 @@
 use ardia_engine::EngineTabId;
+use ardia_state::model::PageEngine;
 use ardia_state::{TabId, WindowId};
 use ardia_ui::window::layout::Rect;
 
@@ -60,6 +61,10 @@ impl AppCoordinator {
         let state = self.store.snapshot();
         let listed = state.tab(tab.as_str())?;
         if !listed.shows_new_tab() || !shows_bare_new_tab(listed) {
+            if self.page_engine_of(&state, tab) == PageEngine::Webkit {
+                self.offer_chromium_for_extension(&state, listed);
+                return None;
+            }
             return self.engine_tab(tab);
         }
         let window = &listed.window_id;

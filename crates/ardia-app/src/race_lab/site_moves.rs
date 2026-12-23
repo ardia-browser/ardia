@@ -1976,3 +1976,52 @@ fn site_moves_history_deleted_inside_chromium_drops_the_pages_back_remembers() {
     assert_eq!(lab.app.engine_back_of(&tab), None);
     assert!(!heading_for(&lab, &tab).2);
 }
+
+#[test]
+fn webkit_extension_click_offers_a_one_page_switch_without_changing_site_rules() {
+    let (_offered, lab) = webkit_lab(json!({ "protectedVideoInWebKit": true }));
+    let tab = lab.open("https://www.netflix.com/login");
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Webkit);
+    lab.app.run_extension_action(&tab, "extension", None);
+    lab.app.answer_confirm(1, false);
+    settle_a_while(&lab);
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Webkit);
+
+    lab.app.run_extension_action(&tab, "extension", None);
+    lab.app.answer_confirm(2, true);
+    settle_a_while(&lab);
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Chromium);
+    assert!(lab.state().settings.website_engines.is_empty());
+
+    visit(&lab, &tab, "https://www.netflix.com/watch/1");
+    refuse_video(&lab, &tab);
+    settle_a_while(&lab);
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Webkit);
+}
+
+#[test]
+fn webkit_extension_click_explains_why_a_webkit_only_page_cannot_switch() {
+    let (_offered, lab) = webkit_lab(json!({ "engineMode": "webkit" }));
+    let tab = lab.open(WATCH);
+    lab.app.run_extension_action(&tab, "extension", None);
+    let state = lab.state();
+    let notices = &state.windows[&lab.main_window()].chrome.toasts;
+    assert!(
+        notices
+            .iter()
+            .any(|toast| toast.message.contains("Chromium"))
+    );
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Webkit);
+}
+
+#[test]
+fn webkit_extension_click_does_not_switch_a_replacement_document() {
+    let (_offered, lab) = webkit_lab(json!({}));
+    let tab = lab.open(WATCH);
+    open_in_webkit(&lab, &tab);
+    lab.app.run_extension_action(&tab, "extension", None);
+    lab.app.note_document(&tab, PageEngine::Webkit);
+    lab.app.answer_confirm(1, true);
+    settle_a_while(&lab);
+    assert_eq!(engine_of(&lab, &tab), PageEngine::Webkit);
+}

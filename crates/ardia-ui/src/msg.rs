@@ -205,7 +205,7 @@ pub enum Msg {
     PaneHover(Option<TabId>),
     PeekHover(bool),
     PeekPressAway([f32; 2]),
-    PeekPressAwayEnded,
+    PeekPressAwayEnded([f32; 2]),
     SidebarWidth(f32),
     SidebarResized,
     SplitDrag {

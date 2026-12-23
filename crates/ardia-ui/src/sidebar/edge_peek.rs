@@ -503,6 +503,16 @@ impl EdgePeek {
         was_out
     }
 
+    pub fn dismissed(&mut self, pointer_on_strip: bool) {
+        self.strip_over = pointer_on_strip;
+        self.native_over &= pointer_on_strip;
+        self.arm = self
+            .arm
+            .seen(EdgeSource::Strip, self.strip_over)
+            .seen(EdgeSource::Native, self.native_over);
+        self.disable();
+    }
+
     pub fn docked(&mut self) {
         self.gate.reset();
         self.stage = PeekStage::Opening;
@@ -583,9 +593,10 @@ pub fn edge_watch(
                     pressed.send(Msg::PeekPressAway([x, y]), window, cx);
                 });
                 let released = emit.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
-                        released.send(Msg::PeekPressAwayEnded, window, cx);
+                        let (x, y) = crate::scale::logical_point(event.position);
+                        released.send(Msg::PeekPressAwayEnded([x, y]), window, cx);
                     }
                 });
             }

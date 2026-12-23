@@ -525,6 +525,47 @@ fn a_slow_click_on_a_page_button_the_sidebar_moved_still_works(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_click_at_the_window_edge_closes_it_until_the_pointer_leaves_and_returns(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = empty_window_holding_its_peek(cx);
+    let page = page_background(&browser, cx);
+    let panel = browser.drawn(cx, "peek-sidebar");
+    let edge = point(px(1.), panel.center().y);
+    assert!(!panel.contains(&edge));
+    move_to(&browser, cx, edge);
+    browser.click_at(cx, edge);
+    settles(&browser, cx);
+    assert!(!peeking(&browser));
+    move_to(&browser, cx, edge + point(px(0.), px(12.)));
+    settles(&browser, cx);
+    assert!(!peeking(&browser), "back without leaving the edge");
+    move_to(&browser, cx, page);
+    settles(&browser, cx);
+    move_to(&browser, cx, edge);
+    settles(&browser, cx);
+    assert!(peeking(&browser), "returning to the edge brings it out");
+}
+
+#[gpui::test]
+fn letting_go_over_the_sidebar_keeps_the_empty_peek(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = empty_window_holding_its_peek(cx);
+    let page = page_background(&browser, cx);
+    let inside = browser.drawn(cx, "peek-sidebar").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(page, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(inside, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_up(inside, MouseButton::Left, Modifiers::none());
+    settles(&browser, cx);
+    assert!(peeking(&browser));
+    browser.click_at(cx, page);
+    settles(&browser, cx);
+    assert!(!peeking(&browser));
+}
+
+#[gpui::test]
 fn pressing_the_sidebar_or_its_resize_edge_keeps_the_empty_peek(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = empty_window_holding_its_peek(cx);

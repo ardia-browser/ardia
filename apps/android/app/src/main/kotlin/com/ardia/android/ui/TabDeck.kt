@@ -373,6 +373,7 @@ fun TabDeck(
                 DeckGeometry.of(width, height, bandTop, bandBottom, with(density) { status.toPx() }, density.density)
             }
             val gridGeom = remember(maxWidth, maxHeight, status) { TabGridGeometry.of(maxWidth.value, maxHeight.value, status.value) }
+            val allTabsPosition = remember(incognito, currentSpaceId, grid, query) { DeckStackPosition() }
             SharedTransitionLayout(Modifier.fillMaxSize()) {
                 AnimatedContent(
                     targetState = Pair(showingGroups && activeGroup == null, activeGroup?.id),
@@ -382,7 +383,7 @@ fun TabDeck(
                         if (reduceMotion) {
                             fadeIn(tween(120)) togetherWith fadeOut(tween(120))
                         } else {
-                            fadeIn(tween(200, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(150, easing = EmphasizedAccelerate))
+                            fadeIn(tween(240, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(180, easing = EmphasizedAccelerate))
                         }
                     },
                     label = "deckGroupsMorph",
@@ -403,7 +404,7 @@ fun TabDeck(
                     }
                     val branchTabs = remember(branchSlots) { branchSlots.map { it.tab } }
                     val branchGroupNames = remember(branchSlots) { branchSlots.mapNotNull { slot -> slot.group?.let { slot.tab.id to it.name } }.toMap() }
-                    val sharedScope = if (groupId != null) this@SharedTransitionLayout else null
+                    val sharedScope = if (reduceMotion) null else this@SharedTransitionLayout
                     if (showGroupsList) {
                         if (filteredGroups.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -472,6 +473,7 @@ fun TabDeck(
                             DeckCards(
                                 browser,
                                 branchTabs,
+                                if (groupId == null) allTabsPosition else remember { DeckStackPosition() },
                                 geometry,
                                 selectedId,
                                 hiddenTabId,
@@ -520,27 +522,56 @@ fun TabDeck(
             else if (directEntry.value < 1f) directEntry.animateTo(1f, tween(180, easing = EmphasizedDecelerate))
         }
         var switcherWidth by remember { mutableIntStateOf(0) }
+        val barLook = com.ardia.android.theme.LocalBarLook.current
         val imeAboveNavigation = WindowInsets.ime.exclude(WindowInsets.navigationBars)
         BarPlace(Modifier.graphicsLayer { translationY = -imeAboveNavigation.getBottom(this).toFloat() }) {
             if (flying != null) {
                 val morph = flying.pose.barMorph(transitionProgress)
-                Box(
-                    Modifier
-                        .layout { measurable, constraints ->
-                            val start = constraints.maxWidth
-                            val end = switcherWidth.takeIf { it > 0 } ?: start
-                            val width = (start + (end - start) * morph).roundToInt()
-                            val height = (Bar.height + (Bar.touchTarget - Bar.height) * morph).roundToPx()
-                            val child = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
-                            layout(width, height) { child.place(0, 0) }
-                        }
-                        .graphicsLayer {
-                            alpha = 1f - flying.pose.barAlpha(transitionProgress)
-                            shape = CircleShape
-                            shadowElevation = 2.dp.toPx()
-                        }
-                        .background(barFill(), CircleShape),
-                )
+                val pillColor = barFill()
+                val plusColor = barLook.plusTint ?: pillColor
+                Box(Modifier.fillMaxWidth().height(Bar.height)) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .size(Bar.touchTarget)
+                            .graphicsLayer {
+                                translationX = (Bar.pad * (1f - morph)).toPx()
+                                alpha = morph
+                                shape = CircleShape
+                                shadowElevation = (2.dp * morph).toPx()
+                            }
+                            .background(pillColor, CircleShape),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .layout { measurable, constraints ->
+                                val start = constraints.maxWidth
+                                val end = switcherWidth.takeIf { it > 0 } ?: start
+                                val width = (start + (end - start) * morph).roundToInt()
+                                val height = (Bar.height + (Bar.touchTarget - Bar.height) * morph).roundToPx()
+                                val child = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
+                                layout(width, height) { child.place(0, 0) }
+                            }
+                            .graphicsLayer {
+                                shape = CircleShape
+                                shadowElevation = 2.dp.toPx()
+                            }
+                            .background(pillColor, CircleShape),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(Bar.touchTarget)
+                            .graphicsLayer {
+                                translationX = (-Bar.pad * (1f - morph)).toPx()
+                                alpha = morph
+                                shape = CircleShape
+                                shadowElevation = (2.dp * morph).toPx()
+                            }
+                            .background(plusColor, CircleShape),
+                    )
+                }
                 DeckTransitionPageBar(
                     browser = browser,
                     tab = flying.tab,
@@ -548,13 +579,16 @@ fun TabDeck(
                         .then(if (exiting) Modifier.zIndex(1f) else Modifier.clearAndSetSemantics {})
                         .graphicsLayer {
                             val visibility = flying.pose.barAlpha(1f - transitionProgress)
+                            val scale = 0.92f + 0.08f * visibility
                             alpha = visibility
-                            translationY = 4.dp.toPx() * (1f - visibility)
+                            scaleX = scale
+                            scaleY = scale
                         },
                 )
             }
             DeckBar(
                 switcherModifier = Modifier.onSizeChanged { switcherWidth = it.width },
+                sharedBackground = flying != null,
                 segment = activeSegment,
                 hasGroups = normalGroups.isNotEmpty(),
                 normalCount = normalTabs.size,
@@ -593,7 +627,13 @@ fun TabDeck(
                     .graphicsLayer {
                         val fraction = flying?.pose?.barAlpha(transitionProgress) ?: if (exiting) 0f else directEntry.value
                         alpha = fraction
-                        translationY = 6.dp.toPx() * (1f - fraction)
+                        if (flying != null) {
+                            val scale = 0.92f + 0.08f * fraction
+                            scaleX = scale
+                            scaleY = scale
+                        } else {
+                            translationY = 6.dp.toPx() * (1f - fraction)
+                        }
                     },
             )
         }
@@ -601,11 +641,20 @@ fun TabDeck(
     naming?.let { GroupNameDialog(browser, it) { naming = null } }
 }
 
+internal class DeckStackPosition {
+    private var saved: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>? = null
+
+    fun scroll(selectedIndex: Int, lastIndex: Int) = saved ?: Animatable(
+        (if (selectedIndex >= 0) selectedIndex else lastIndex).coerceAtLeast(0).toFloat()
+    ).also { saved = it }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun DeckCards(
     browser: Browser,
     tabs: List<Tab>,
+    position: DeckStackPosition,
     g: DeckGeometry,
     selectedId: String?,
     hiddenTabId: String?,
@@ -624,7 +673,7 @@ private fun DeckCards(
     val reduceMotion = LocalReduceMotion.current
     val count = tabs.size
     val last = (count - 1).coerceAtLeast(0).toFloat()
-    val scroll = remember { Animatable(tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last) }
+    val scroll = remember(position) { position.scroll(tabs.indexOfFirst { it.id == selectedId }, tabs.lastIndex) }
     val lifts = remember { mutableMapOf<String, State<Float>>() }
     BackHandler(enabled = backEnabled) {
         browser.back { tab ->
@@ -633,10 +682,10 @@ private fun DeckCards(
             if (frame == null) browser.showTab(tab.id) else onOpenTab(tab, frame, Radius.field.value, 10f)
         }
     }
-    LaunchedEffect(count) {
+    LaunchedEffect(scroll, count) {
         if (scroll.value > last) scroll.snapTo(last)
     }
-    val mounted by remember(count, g) {
+    val mounted by remember(scroll, count, g) {
         derivedStateOf { g.mountedIndices(scroll.value, count) }
     }
     Box(Modifier.fillMaxSize().deckScroll(scroll, g, count, reduceMotion)) {
@@ -922,7 +971,7 @@ private fun GridTile(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         boundsTransform = { _, _ ->
-                            if (reduceMotion) tween(120) else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                            tween(240, easing = EmphasizedDecelerate)
                         },
                     )
                 }
@@ -1078,8 +1127,9 @@ private fun DeckCard(
                     Modifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
+                        renderInOverlayDuringTransition = false,
                         boundsTransform = { _, _ ->
-                            if (reduceMotion) tween(120) else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+                            tween(240, easing = EmphasizedDecelerate)
                         },
                     )
                 }

@@ -473,6 +473,7 @@ fun DeckBar(
     onCloseAll: () -> Unit,
     modifier: Modifier = Modifier,
     switcherModifier: Modifier = Modifier,
+    sharedBackground: Boolean = false,
 ) {
     val incognito = segment == DeckSegment.Incognito
     val scheme = MaterialTheme.colorScheme
@@ -551,8 +552,8 @@ fun DeckBar(
             Surface(
                 modifier = Modifier.size(Bar.touchTarget),
                 shape = CircleShape,
-                color = barFill(),
-                shadowElevation = 2.dp,
+                color = if (sharedBackground) Color.Transparent else barFill(),
+                shadowElevation = if (sharedBackground) 0.dp else 2.dp,
             ) {
                 Box(
                     Modifier
@@ -573,6 +574,7 @@ fun DeckBar(
                 normalCount = normalCount,
                 privateCount = privateCount,
                 reduceMotion = reduceMotion,
+                sharedBackground = sharedBackground,
                 onSelect = onSelectSegment,
                 onCloseIncognito = onCloseIncognito,
             )
@@ -581,8 +583,8 @@ fun DeckBar(
                 Surface(
                     modifier = Modifier.size(Bar.touchTarget),
                     shape = CircleShape,
-                    color = barLook.plusTint ?: barFill(),
-                    shadowElevation = 2.dp,
+                    color = if (sharedBackground) Color.Transparent else (barLook.plusTint ?: barFill()),
+                    shadowElevation = if (sharedBackground) 0.dp else 2.dp,
                 ) {
                     Box(
                         Modifier
@@ -626,6 +628,7 @@ private fun DeckSegmentedPill(
     normalCount: Int,
     privateCount: Int,
     reduceMotion: Boolean,
+    sharedBackground: Boolean = false,
     onSelect: (DeckSegment) -> Unit,
     onCloseIncognito: () -> Unit,
 ) {
@@ -701,8 +704,8 @@ private fun DeckSegmentedPill(
         Surface(
             modifier = modifier.height(Bar.touchTarget),
             shape = CircleShape,
-            color = barFill(),
-            shadowElevation = 2.dp,
+            color = if (sharedBackground) Color.Transparent else barFill(),
+            shadowElevation = if (sharedBackground) 0.dp else 2.dp,
         ) {
             Box(
                 modifier = Modifier

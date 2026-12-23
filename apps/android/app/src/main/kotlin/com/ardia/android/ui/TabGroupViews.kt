@@ -352,10 +352,7 @@ private fun DeckGroupCard(
                                     sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                                     animatedVisibilityScope = animatedVisibilityScope,
                                     boundsTransform = { _, _ ->
-                                        androidx.compose.animation.core.spring(
-                                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
-                                        )
+                                        androidx.compose.animation.core.tween(240, easing = EmphasizedDecelerate)
                                     },
                                 )
                                 .graphicsLayer {

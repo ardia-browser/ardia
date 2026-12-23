@@ -693,7 +693,7 @@ fn reopen_a_nest(closed: usize, auto: usize, was_pinned: bool, pinned: bool, mov
             Moved::ToAnotherWindow => {
                 w.act(Action::MoveGroupToWindow {
                     group: root.clone(),
-                    window: there.clone(),
+                    window: there,
                 });
             }
             Moved::ToAnotherProfile => {

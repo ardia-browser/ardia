@@ -31,6 +31,8 @@ struct DeckCardView: View {
   let actions: DeckCardActions
   var isInteractive = false
 
+  @Environment(\.displayScale) private var displayScale
+
   var body: some View {
     ZStack(alignment: .topLeading) {
       DeckCardHeader(tab: tab, layout: placement.header) { actions.close(tab) }
@@ -40,24 +42,24 @@ struct DeckCardView: View {
           y: placement.headerBottom - (placement.frame.midY - size.height / 2) - DeckHeaderLayout.height
         )
         .opacity(placement.headerOpacity)
-      DeckCardContent(
+      let scaledCorner = corner * placement.scale
+      DeckCardBody(
         tab: tab,
-        size: size,
-        corner: corner,
-        thumbnails: thumbnails,
-        snapshot: snapshot,
-        morph: morph,
-        actions: actions
+        pixelWidth: Int(size.width * displayScale),
+        corner: scaledCorner,
+        thumbnails: thumbnails
       )
-      .equatable()
       .overlay {
         if placement.dim > 0 {
-          RoundedRectangle(cornerRadius: corner, style: .continuous)
+          RoundedRectangle(cornerRadius: scaledCorner, style: .continuous)
             .fill(.black.opacity(placement.dim))
             .allowsHitTesting(false)
         }
       }
-      .scaleEffect(placement.scale, anchor: .center)
+      .shadow(color: Color.black.opacity(0.16), radius: 16, x: -2, y: 4)
+      .modifier(DeckMorph(id: tab.id, namespace: morph))
+      .frame(width: placement.frame.width, height: placement.frame.height)
+      .frame(width: size.width, height: size.height, alignment: .center)
       .opacity(isHidden ? 0 : placement.pressFade)
       if isInteractive {
         DeckCardInteractions(
@@ -92,41 +94,51 @@ struct DeckCardView: View {
 
 struct DeckCardContent: View, Equatable {
   let tab: DeckTab
-  let size: CGSize
+  let pixelWidth: Int
   let corner: CGFloat
   let thumbnails: TabThumbnails
   let snapshot: DeckSnapshot
-  let morph: Namespace.ID?
   let actions: DeckCardActions
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.tab == rhs.tab && lhs.size == rhs.size && lhs.corner == rhs.corner
-      && lhs.thumbnails === rhs.thumbnails && lhs.snapshot == rhs.snapshot && lhs.morph == rhs.morph && lhs.actions === rhs.actions
+    lhs.tab == rhs.tab && lhs.pixelWidth == rhs.pixelWidth && lhs.corner == rhs.corner
+      && lhs.thumbnails === rhs.thumbnails && lhs.snapshot == rhs.snapshot && lhs.actions === rhs.actions
   }
 
   var body: some View {
-    DeckCardBody(tab: tab, size: size, corner: corner, thumbnails: thumbnails)
+    DeckCardBody(tab: tab, pixelWidth: pixelWidth, corner: corner, thumbnails: thumbnails)
       .background {
         DeckCardShadow(corner: corner)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }
-      .modifier(DeckMorph(id: tab.id, namespace: morph))
   }
 }
 
 struct DeckCardBody: View {
   let tab: DeckTab
-  let size: CGSize
+  let pixelWidth: Int
   let corner: CGFloat
   let thumbnails: TabThumbnails
 
-  @Environment(\.displayScale) private var displayScale
+  init(tab: DeckTab, size: CGSize, corner: CGFloat, thumbnails: TabThumbnails) {
+    self.tab = tab
+    self.pixelWidth = Int(size.width * 3)
+    self.corner = corner
+    self.thumbnails = thumbnails
+  }
+
+  init(tab: DeckTab, pixelWidth: Int, corner: CGFloat, thumbnails: TabThumbnails) {
+    self.tab = tab
+    self.pixelWidth = pixelWidth
+    self.corner = corner
+    self.thumbnails = thumbnails
+  }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(size.width * displayScale))
-      .frame(width: size.width, height: size.height)
+    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: pixelWidth)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
       .clipShape(shape)
       .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
       .overlay(alignment: .topLeading) {

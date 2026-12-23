@@ -6,3 +6,11 @@ nonisolated public enum DeckSide: String, Hashable, Sendable, CaseIterable {
 
   public var toggled: DeckSide { self == .normal ? .incognito : .normal }
 }
+
+nonisolated public enum DeckSegment: Hashable, Sendable {
+  case incognito
+  case normal
+  case groups
+
+  public var isIncognito: Bool { self == .incognito }
+}

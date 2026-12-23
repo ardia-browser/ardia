@@ -17,6 +17,7 @@ public struct BrowsingRoot: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
   @Environment(\.screenSpace) private var screenSpace
+  @Environment(\.tabGrouping) private var tabGrouping
 
   private let session: WebSession
   @State private var liveOwner = UUID()
@@ -105,6 +106,7 @@ public struct BrowsingRoot: View {
     let line = tabs.line(isPrivate: core.isPrivate, frozen: frozenOrder, scope: model.spaceScope, selectedId: core.id)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
+    let activeGroup = core.isPrivate ? nil : tabGrouping?.tabGroups(among: line.map(\.id)).first { $0.tabIDs.contains(core.id) }
     ZStack {
       StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safe: safe, bottomInset: bottomInset, endRoom: endRoom)
@@ -119,7 +121,8 @@ public struct BrowsingRoot: View {
         page: shown.state,
         presentation: presentation,
         pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
-        tabCount: line.count,
+        tabCount: activeGroup?.tabIDs.count ?? line.count,
+        tabGroupName: activeGroup?.name,
         recentTabs: tabs.recentTabs(excluding: core.id, scope: model.spaceScope),
         tint: barPreferences.glassTint(for: model.spaceLook, incognito: shown.state.isPrivate),
         lineColor: SpaceInk.loadingLine(for: model.spaceLook, dark: barScheme(shown.state) == .dark, incognito: page.isPrivate),

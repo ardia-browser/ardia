@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::ControlError;
 use crate::coordinator::AppCoordinator;
+use crate::plugins::v3::start_gap::StartGap;
 
 pub const MAX_LINE: usize = 1024 * 1024;
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,6 +41,25 @@ pub(crate) fn reply(id: Value, answer: Result<Value, ControlError>) -> Value {
             json!({ "id": id, "error": { "code": error.code, "message": error.message } })
         }
     }
+}
+
+fn listing_gap(coordinator: &AppCoordinator, method: &str) -> Option<StartGap> {
+    (method == "commands")
+        .then(|| coordinator.plugin_start_gap())
+        .flatten()
+}
+
+fn listing_reply(
+    id: Value,
+    answer: Result<Value, ControlError>,
+    gap: Option<StartGap>,
+) -> Value {
+    let gap = gap.filter(|_| answer.is_ok());
+    let mut reply = reply(id, answer);
+    if let Some(gap) = gap {
+        reply["plugins"] = json!(gap.word());
+    }
+    reply
 }
 
 pub fn answer_line(line: &[u8], coordinator: &Weak<AppCoordinator>) -> Value {
@@ -179,6 +199,7 @@ fn answer_parsed(
         note_socket_call(socket_family, &answer);
         return reply(id, answer);
     }
+    let gap = listing_gap(&coordinator, &method);
     let abandoned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (sender, receiver) = sync_channel(1);
     let usage = method == "workspace" && params.get("usage") == Some(&Value::Bool(true));
@@ -314,7 +335,7 @@ fn answer_parsed(
         }
     };
     note_socket_call(socket_family, &answer);
-    reply(id, answer)
+    listing_reply(id, answer, gap)
 }
 
 pub(crate) fn socket_call_field(method: &str) -> &'static str {

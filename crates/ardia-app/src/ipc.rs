@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::menu_bridge::{CommandOutcome, focused_window};
+use crate::plugins::v3::start_gap::StartGap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlError {
@@ -140,7 +141,9 @@ impl AppCoordinator {
                 if !self.program_control_on() {
                     return Err(ControlError::new("failed", CONTROL_OFF));
                 }
+                let gap = self.plugin_start_gap();
                 self.control_run(connection, params)
+                    .map_err(|problem| StartGap::explain(gap, params, problem))
             }
             "windows" => self.control_windows(params),
             "commands" => match crate::control_methods::params_problem("commands", params, &[]) {

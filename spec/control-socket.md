@@ -310,7 +310,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | `hello` | no | Protocol handshake: `{ app, version, protocol, minClientProtocol }` |
 | `caller` | no | Shows or updates this connection's caller (`name`, `agent`, `app`, `title`) in the control pill |
 | `methods` | no | This catalogue |
-| `commands` | no | The command catalogue `run` takes |
+| `commands` | no | The command catalogue `run` takes; the reply says `"plugins": "loading"` or `"off"` when plugin commands may be missing |
 | `windows` | no | Windows and their tabs, with each tab's DevTools target |
 | `control.devtoolsEndpoint` | no | The engine's DevTools token connection: `{port, token, generation}` (see › The DevTools token) |
 | `workspace` | no | The sidebar tree of a window or profile: pinned, groups, tabs, with usage on request |

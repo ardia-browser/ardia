@@ -1865,6 +1865,39 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             }),
         );
         page::set_zoom(&tab, 1.0);
+
+        let site_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let site_tab = TabId::new("native-default-zoom-site");
+        let blank_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let blank_tab = TabId::new("native-default-zoom-blank");
+        let both_open = page::open(spec(&site_tab, format!("{base}/"), &site_seen)).is_some()
+            && page::open(spec(&blank_tab, "about:blank".into(), &blank_seen)).is_some();
+        let site_loaded = wait(20, titled(&site_seen, "Native test"));
+        page::set_zoom(&tab, 1.5);
+        page::set_default_zoom(1.25);
+        let rendering = |tab: &TabId, zoom: f64| {
+            page::web_of(tab).is_some_and(|web| {
+                let native: f64 = unsafe { msg_send![&*web, pageZoom] };
+                (native - zoom).abs() < 0.001
+            })
+        };
+        run.check(
+            "a new default page zoom reaches a page on a site with a saved zoom and a page with no site",
+            both_open
+                && site_loaded
+                && wait(5, || {
+                    rendering(&site_tab, 1.25) && rendering(&blank_tab, 1.25)
+                }),
+        );
+        run.check(
+            "a new default page zoom leaves a page that has a zoom of its own",
+            rendering(&tab, 1.5),
+        );
+        page::set_default_zoom(1.0);
+        page::set_zoom(&tab, 1.0);
+        page::close(&site_tab);
+        page::close(&blank_tab);
+
         page::set_muted(&tab, true);
         page::set_muted(&tab, false);
         page::set_visible(&tab, false);

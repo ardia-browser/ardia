@@ -30,7 +30,7 @@ function createView(page) {
   if (embedded) {
     inner.title = page.title;
     inner.referrerPolicy = "strict-origin-when-cross-origin";
-    inner.sandbox = "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation";
+    inner.sandbox = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation";
     inner.src = address(page);
     const search = page.key === "web" && new URL(page.url).searchParams.get("q");
     if (search) setTimeout(() => name_page(page.id, `${search} - Google Search`));

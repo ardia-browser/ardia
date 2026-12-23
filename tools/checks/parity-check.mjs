@@ -162,6 +162,8 @@ export function unreadSettingErrors(settings, unread) {
   });
 }
 
+const TOKEN_OR_BALANCED_PARENTHESES = Array.from({ length: 6 }).reduce((inner) => `(?:[^()]|\\(${inner}*\\))`, "[^()]");
+
 const PHONE_ACTION_CALLS = {
   iphone: {
     folder: "apps/ios/ArdiaRuntime/Sources",
@@ -172,7 +174,7 @@ const PHONE_ACTION_CALLS = {
     folder: "apps/android/app/src/main",
     shareSheet: "kotlin/com/ardia/android/share",
     extension: ".kt",
-    call: (action) => new RegExp(`\\bapply\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\)|\\()*?(?<!\\bis\\s+)\\bTabAction\\.${action}\\b`),
+    call: (action) => new RegExp(`\\bapply\\((?:${TOKEN_OR_BALANCED_PARENTHESES}|\\()*?(?<!\\bis\\s+)\\bTabAction\\.${action}\\b`),
   },
 };
 

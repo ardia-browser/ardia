@@ -801,7 +801,7 @@ private fun DeckCards(
     }
 }
 
-private fun Modifier.deckScroll(scroll: Animatable<Float, *>, g: DeckGeometry, count: Int, reduceMotion: Boolean): Modifier = pointerInput(count, g, reduceMotion) {
+private fun Modifier.deckScroll(scroll: Animatable<Float, *>, g: DeckGeometry, count: Int, reduceMotion: Boolean): Modifier = pointerInput(scroll, count, g, reduceMotion) {
     coroutineScope {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)

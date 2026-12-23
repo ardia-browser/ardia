@@ -842,6 +842,7 @@ public final class DeckModel {
     if keeps, scroll.isAnimating { settle(spaceID: current.id) } else if settlingSpace?.id == space.id { settlingSpace = nil }
     app.syncedLook = space.look
     snapshot = shownSnapshot()
+    if showingGroups, snapshot.groups(on: .normal).isEmpty { showingGroups = false }
     tabs = filtered()
     let restored = spaceScroll[space.id] ?? DeckGeometry.initialScroll(count: tabs.count)
     scroll.set(Double(min(max(restored, 0), CGFloat(max(tabs.count - 1, 0)))))

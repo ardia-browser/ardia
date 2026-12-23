@@ -196,7 +196,7 @@ private struct DeckGroupCard: View {
             let scaledCorner = cardCorner * scale
             let scaledShape = RoundedRectangle(cornerRadius: scaledCorner, style: .continuous)
             let trailing = CGFloat(depth) * Self.peekStep + centerShift + (faceWidth - scaledWidth)
-            DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(faceWidth * displayScale))
+            DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(cardWidth * displayScale))
               .frame(maxWidth: .infinity, maxHeight: .infinity)
               .clipShape(scaledShape)
               .overlay(scaledShape.strokeBorder(SemanticColor.text.color.opacity(0.08), lineWidth: 0.5))

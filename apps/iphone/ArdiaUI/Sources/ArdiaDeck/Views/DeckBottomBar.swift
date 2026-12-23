@@ -24,6 +24,7 @@ struct DeckBottomBar: View {
       layout {
         if isSearching {
           DeckSearchField(deck: deck, autoFocus: true, onDismiss: dismissSearch)
+            .besideBarStrip(strip)
             .opacity(raisedHandedOff ? 0 : 1)
             .glassEffectID("deckSearch", in: barMorph)
           DeckSearchCloseButton(incognito: incognito, action: dismissSearch)
@@ -35,9 +36,11 @@ struct DeckBottomBar: View {
             }
           }
           .opacity(raisedHandedOff ? 0 : 1)
+          .raisedInBarStrip(strip)
           .glassEffectID("deckSearch", in: barMorph)
           if strip == nil { Spacer(minLength: 0) }
           DeckSidePill(deck: deck, onSelectSegment: onSelectSegment)
+            .besideBarStrip(strip)
             .glassEffectID("deckSidePill", in: barMorph)
           if strip == nil { Spacer(minLength: 0) }
           DeckPlusButton(deck: deck, onNewTab: onNewTab)
@@ -46,11 +49,7 @@ struct DeckBottomBar: View {
     }
     .incognitoGlassScheme(incognito)
     .onChange(of: deck.activeSegment) { _, _ in
-      if isSearching {
-        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) {
-          isSearching = false
-        }
-      }
+      if isSearching { dismissSearch() }
     }
   }
 
@@ -279,6 +278,9 @@ struct DeckSearchField: View {
     }
     .onChange(of: text) { _, query in deck.setQuery(query) }
     .onChange(of: deck.side) { _, _ in text = "" }
+    .onChange(of: deck.query) { _, query in
+      if query != text { text = query }
+    }
   }
 }
 

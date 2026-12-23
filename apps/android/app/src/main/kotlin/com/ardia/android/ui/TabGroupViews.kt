@@ -232,7 +232,7 @@ internal fun DeckGroupsGrid(
     onUngroup: (TabGroup) -> Unit,
     onCloseGroup: (TabGroup) -> Unit,
 ) {
-    val rows = remember(groups) { groups.chunked(2) }
+    val rows = remember(groups, grid.columns) { groups.chunked(grid.columns) }
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier
@@ -269,7 +269,7 @@ internal fun DeckGroupsGrid(
                         onCloseAll = { onCloseGroup(group) },
                     )
                 }
-                if (row.size == 1) {
+                repeat(grid.columns - row.size) {
                     Box(Modifier.width(grid.columnWidth.dp))
                 }
             }

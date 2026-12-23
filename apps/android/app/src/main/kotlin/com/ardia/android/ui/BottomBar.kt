@@ -600,7 +600,8 @@ fun DeckBar(
                             keyboardActions = KeyboardActions(onSearch = {
                                 if (query.isEmpty()) searching = false
                             }),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = "Search Tabs" },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                            decorationBox = fieldLabel("Search Tabs"),
                         )
                     }
                     if (searching && query.isNotEmpty()) {

@@ -2,6 +2,7 @@ package com.ardia.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -59,6 +60,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -376,7 +379,7 @@ fun TabDeck(
             }
             val gridGeom = remember(maxWidth, maxHeight, status) { TabGridGeometry.of(maxWidth.value, maxHeight.value, status.value) }
             val allTabsPosition = remember(incognito, currentSpaceId, grid, query) { DeckStackPosition() }
-            SharedTransitionLayout(Modifier.fillMaxSize()) {
+            DeckMorphLayout(activeSegment) {
                 AnimatedContent(
                     targetState = Pair(showingGroups && activeGroup == null, activeGroup?.id),
                     modifier = Modifier.fillMaxSize(),
@@ -407,7 +410,7 @@ fun TabDeck(
                     }
                     val branchTabs = remember(branchSlots) { branchSlots.map { it.tab } }
                     val branchGroupNames = remember(branchSlots) { branchSlots.mapNotNull { slot -> slot.group?.let { slot.tab.id to it.name } }.toMap() }
-                    val sharedScope = if (reduceMotion) null else this@SharedTransitionLayout
+                    val sharedScope = if (reduceMotion) null else this@DeckMorphLayout
                     if (showGroupsList) {
                         if (filteredGroups.isEmpty()) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -428,7 +431,7 @@ fun TabDeck(
                                 topPadding = status + Bar.topAppBar + 16.dp,
                                 bottomPadding = navigation + Bar.inset + Bar.height + 24.dp,
                                 pictureRevision = pictureRevision,
-                                sharedTransitionScope = this@SharedTransitionLayout,
+                                sharedTransitionScope = this@DeckMorphLayout,
                                 animatedVisibilityScope = this@AnimatedContent,
                                 onOpenGroup = { group ->
                                     activeGroupId = group.id
@@ -644,10 +647,22 @@ fun TabDeck(
     naming?.let { GroupNameDialog(browser, it) { naming = null } }
 }
 
-internal fun deckGroupBoundsSpec() = tween<androidx.compose.ui.geometry.Rect>(
-    durationMillis = 300,
+internal fun deckGroupBoundsSpec(segment: DeckSegment) = tween<androidx.compose.ui.geometry.Rect>(
+    durationMillis = if (segment == DeckSegment.Normal) 380 else 300,
     easing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.2f, 1f),
 )
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+internal val LocalDeckBounds = compositionLocalOf<BoundsTransform> { error("Missing deck transition") }
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun DeckMorphLayout(segment: DeckSegment, content: @Composable SharedTransitionScope.() -> Unit) {
+    val bounds = remember(segment) { BoundsTransform { _, _ -> deckGroupBoundsSpec(segment) } }
+    CompositionLocalProvider(LocalDeckBounds provides bounds) {
+        SharedTransitionLayout(Modifier.fillMaxSize(), content = content)
+    }
+}
 
 @Composable
 private fun Modifier.glideUngroupedTab(
@@ -658,9 +673,9 @@ private fun Modifier.glideUngroupedTab(
     val travel = with(LocalDensity.current) { 14.dp.roundToPx() }
     return with(scope) {
         this@glideUngroupedTab.animateEnterExit(
-            enter = slideInVertically(tween(250, delayMillis = 40, easing = Emphasized)) { travel } +
-                scaleIn(tween(250, delayMillis = 40, easing = Emphasized), initialScale = 0.96f) +
-                fadeIn(tween(90, delayMillis = 40)),
+            enter = slideInVertically(tween(310, delayMillis = 65, easing = Emphasized)) { travel } +
+                scaleIn(tween(310, delayMillis = 65, easing = Emphasized), initialScale = 0.96f) +
+                fadeIn(tween(120, delayMillis = 65)),
             exit = slideOutVertically(tween(180)) { travel } +
                 scaleOut(tween(180), targetScale = 0.96f) +
                 fadeOut(tween(90, delayMillis = 70)),
@@ -999,9 +1014,7 @@ private fun GridTile(
                     Modifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = { _, _ ->
-                            deckGroupBoundsSpec()
-                        },
+                        boundsTransform = LocalDeckBounds.current,
                     )
                 }
             } else {
@@ -1158,9 +1171,7 @@ private fun DeckCard(
                         sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         renderInOverlayDuringTransition = false,
-                        boundsTransform = { _, _ ->
-                            deckGroupBoundsSpec()
-                        },
+                        boundsTransform = LocalDeckBounds.current,
                     )
                 }
             } else {

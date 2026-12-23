@@ -9,6 +9,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeckTransitionTest {
+    @Test
+    fun onlyAllTabsGetsTheLongerReturnMotion() {
+        assertEquals(300, deckGroupBoundsSpec(DeckSegment.Groups).durationMillis)
+        assertEquals(380, deckGroupBoundsSpec(DeckSegment.Normal).durationMillis)
+        assertEquals(300, deckGroupBoundsSpec(DeckSegment.Incognito).durationMillis)
+    }
+
     private val page = DeckRect(left = 0f, top = 0f, width = 1080f, height = 2400f)
     private val card = DeckRect(left = 162f, top = 360f, width = 751f, height = 1669f)
     private val pose = DeckTransitionPose(pageFrame = page, cardFrame = card, pageCornerDp = 0f, cardCornerDp = 24f)

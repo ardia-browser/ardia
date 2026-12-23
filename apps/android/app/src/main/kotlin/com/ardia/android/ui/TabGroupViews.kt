@@ -351,9 +351,7 @@ private fun DeckGroupCard(
                                 .sharedElement(
                                     sharedContentState = rememberSharedContentState(key = "deck-tab-${tab.id}"),
                                     animatedVisibilityScope = animatedVisibilityScope,
-                                    boundsTransform = { _, _ ->
-                                        deckGroupBoundsSpec()
-                                    },
+                                    boundsTransform = LocalDeckBounds.current,
                                 )
                                 .graphicsLayer {
                                     shadowElevation = (if (depth == 0) 8.dp else 4.dp).toPx()

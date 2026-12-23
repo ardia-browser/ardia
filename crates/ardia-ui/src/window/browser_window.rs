@@ -1172,6 +1172,9 @@ impl BrowserWindowView {
             crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let order = self.state.switcher_order(&browser.profile_id);
             let from = order.iter().position(|p| *p == self.shown_profile);
+            let before = self.state.switcher_order(&self.shown_profile);
+            let was = before.iter().position(|p| *p == self.shown_profile);
+            let pages_moved = was.is_some() && was != from;
             let to = order.iter().position(|p| *p == browser.profile_id);
             self.shown_profile = browser.profile_id.clone();
             crate::press_telemetry::profile_switched(&browser, self.state.profiles.len(), window);
@@ -1185,7 +1188,11 @@ impl BrowserWindowView {
                     .is_some_and(|layout| layout.sidebar.is_some() || layout.peek.is_some());
                 let slide = animate && sidebar_on_screen && from.is_some();
                 crate::sidebar::pager::with_pager(self.window_id.as_str(), |pager| {
-                    pager.follow(&browser.profile_id, to, now, slide)
+                    if pages_moved {
+                        pager.page_to(&browser.profile_id, to, now, false);
+                    } else {
+                        pager.follow(&browser.profile_id, to, now, slide);
+                    }
                 });
             }
             if animate {

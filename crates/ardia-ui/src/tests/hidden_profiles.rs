@@ -1,13 +1,26 @@
 use ardia_state::actions::ProfilePatch;
 use ardia_state::platform::Platform;
+use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId};
-use gpui::TestAppContext;
+use gpui::{Modifiers, MouseButton, NavigationDirection, TestAppContext};
 
 use super::support::{
-    Browser, click_selector, dot_selector, leak, open_settings, profile_of, send_settings_command,
-    shown,
+    Browser, FRAME, SteppedClock, click_selector, dot_selector, leak, open_settings, profile_of,
+    row_selector, send_settings_command, shown,
 };
 use crate::UiHost;
+
+const FORWARD: MouseButton = MouseButton::Navigate(NavigationDirection::Forward);
+
+fn press_forward(browser: &Browser, cx: &mut TestAppContext) {
+    let at = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_mouse_down(at, FORWARD, Modifiers::none());
+    visual.simulate_mouse_up(at, FORWARD, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+}
 
 fn set_hidden(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId, hidden: bool) {
     browser.act(
@@ -62,6 +75,53 @@ fn a_hidden_profile_leaves_the_switcher_next_profile_and_its_number(cx: &mut Tes
     assert_eq!(dots(&browser, cx), vec![personal, work.clone(), home]);
     browser.keys(cx, "ctrl-2");
     assert_eq!(profile_of(&browser), work, "shown again, it takes ⌃2 back");
+}
+
+#[gpui::test]
+fn leaving_a_hidden_profile_never_shows_the_profile_after_the_next_one(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.create_profile(cx, "Work", None);
+    browser.create_profile(cx, "Home", None);
+    let order = browser.state().profile_order.clone();
+    let tabs: Vec<_> = order
+        .iter()
+        .map(|profile| {
+            browser.switch_profile(cx, profile);
+            browser.new_tab(cx, &format!("https://{profile}.test/"))
+        })
+        .collect();
+    browser.switch_profile(cx, &order[0]);
+    browser.settle_rows(cx);
+    set_hidden(&browser, cx, &order[0], true);
+
+    press_forward(&browser, cx);
+    assert_eq!(profile_of(&browser), order[1]);
+    for frame in 0..30 {
+        assert!(
+            browser.bounds(cx, row_selector(&tabs[2])).is_none(),
+            "frame {frame} shows the third profile"
+        );
+        crate::sidebar::motion_clock::advance(FRAME);
+        cx.executor().advance_clock(FRAME);
+        browser.redraw(cx);
+    }
+    assert!(browser.bounds(cx, row_selector(&tabs[1])).is_some());
+}
+
+#[gpui::test]
+fn a_mouse_button_bound_to_a_hidden_profile_does_not_page_the_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.create_profile(cx, "Work", None);
+    browser.create_profile(cx, "Home", None);
+    let shown_first = profile_of(&browser);
+    let work = browser.state().profile_order[1].clone();
+    let bindings = serde_json::json!({ format!("switchProfile:{work}"): ["mouse:5"] });
+    browser.patch(cx, SettingsPatch::new().set("mouseShortcuts", bindings));
+    set_hidden(&browser, cx, &work, true);
+
+    press_forward(&browser, cx);
+    assert_eq!(profile_of(&browser), shown_first, "the shortcut keeps it");
 }
 
 #[gpui::test]

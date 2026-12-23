@@ -28,9 +28,12 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
     if EXPANDED.contains(&command) {
         return Some(!spec.variant(arg)?.keys.is_empty());
     }
-    if arg.is_some() {
-        let index = crate::keybindings::profile_shortcut_index(state, id)?;
-        return Some(index < ardia_state::shortcuts::PROFILE_SHORTCUTS);
+    if let Some(arg) = arg {
+        state
+            .profile(arg)
+            .filter(|_| command == Command::SwitchProfile)?;
+        let index = crate::keybindings::profile_shortcut_index(state, id);
+        return Some(index.is_some_and(|at| at < ardia_state::shortcuts::PROFILE_SHORTCUTS));
     }
     Some(!spec.keys.is_empty())
 }

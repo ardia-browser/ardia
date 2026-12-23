@@ -207,6 +207,7 @@
     "chromium-side-panel-hook.patch": {"class": "permanent-core", "area": "extensions", "why": "Extension side panels in Ardia's UI"},
     "chromium-spellcheck-dictionary-downloads.patch": {"class": "permanent-core", "area": "privacy", "why": "Dictionaries come from Chromium's server, not Helium's"},
     "chromium-split-view-needs-new-active-tab.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Split view pairs a tab that never became active"},
+    "chromium-static-key-pins.patch": {"class": "permanent-core", "area": "privacy", "why": "Chrome's pin list is enforced in an unbranded build"},
     "chromium-storage-pressure-bubble-without-browser-view.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Missing BrowserView check"},
     "chromium-swipe-back-asks-app.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Back swipe does what the Back button does, until #12394"},
     "chromium-tab-sharing-capturer.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Tab sharing infobars aren't tied to their capturer"},

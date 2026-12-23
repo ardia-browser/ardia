@@ -59,6 +59,7 @@ public final class WebTab: NSObject {
   private(set) var reportedMedia: MediaReport?
   private(set) var mediaFrame: WKFrameInfo?
   private var automaticPiPFrame: WKFrameInfo?
+  private(set) var unseenSound = UnseenSound()
 
   init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession, isPeek: Bool = false) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
@@ -94,6 +95,11 @@ public final class WebTab: NSObject {
   public var id: String { state.tabID }
   public var isPrivate: Bool { state.isPrivate }
   var isCapturing: Bool { webView.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false }
+
+  var use: TabUse {
+    if state.isFloatingVideo || state.media?.state == .playing || state.media?.inPictureInPicture == true || isCapturing { return .inUse }
+    return unseenSound.mayPlay ? .maySound : .idle
+  }
 
   public func makeLive() {
     lastShown = .now
@@ -140,6 +146,7 @@ public final class WebTab: NSObject {
   }
 
   public func park() {
+    askForUnseenSound()
     finishElementZap()
     state.isLive = false
     lastShown = .now
@@ -324,10 +331,11 @@ public final class WebTab: NSObject {
     stopViewWork()
     teardown(webView)
     state.isLoading = false
-    if state.media != nil {
+    if state.media != nil || unseenSound.mayPlay {
       resetMedia()
       session?.mediaChanged(self)
     }
+    unseenSound.forget()
   }
 
   func discard() {
@@ -762,7 +770,26 @@ public final class WebTab: NSObject {
     }
   }
 
+  func askForUnseenSound() {
+    guard let webView, webView.window != nil, state.media?.state != .playing, let question = unseenSound.ask() else { return }
+    let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
+    webView.callAsyncJavaScript(PageScripts.elementPlays, arguments: [:], in: nil, in: world) { [weak self] result in
+      guard let self, self.unseenSound.answer(question, elementPlays: (try? result.get()) as? Bool ?? false) else { return }
+      session?.mediaChanged(self)
+    }
+    webView.requestMediaPlaybackState { [weak self] playback in
+      guard let self, self.unseenSound.answer(question, pagePlays: playback == .playing) else { return }
+      session?.mediaChanged(self)
+    }
+    Task { [weak self] in
+      try? await Task.sleep(for: UnseenSound.answerLimit)
+      guard let self, self.unseenSound.stopWaiting(for: question) else { return }
+      session?.mediaChanged(self)
+    }
+  }
+
   func resetMedia() {
+    unseenSound.forget()
     stopFloatingVideo()
     mediaAnchor = nil
     reportedMedia = nil
@@ -974,10 +1001,11 @@ extension WebTab: WKNavigationDelegate {
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard webView === self.webView else { return }
-    if state.media != nil {
+    if state.media != nil || unseenSound.mayPlay {
       resetMedia()
       session?.mediaChanged(self)
     }
+    unseenSound.forget()
     state.cancelRequests()
     switch recovery.processEnded(shown: state.isLive, at: ProcessInfo.processInfo.systemUptime) {
     case .reload: restartAfterProcessEnded(in: webView)

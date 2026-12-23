@@ -138,6 +138,9 @@ impl BrowserWindowView {
     ) {
         let state = std::sync::Arc::clone(&self.state);
         let engine = window_search_engine(&state, &self.window_id);
+        if self.row_actions_take_input(event, window, cx) {
+            return;
+        }
         if matches!(event, InputEvent::Changed { .. } | InputEvent::Tab)
             && self.panel.is_hero()
             && let Some(tab) = self.panel.hero_tab.clone()
@@ -222,6 +225,7 @@ impl BrowserWindowView {
         }
         let state = std::sync::Arc::clone(&self.state);
         let engine = window_search_engine(&state, &self.window_id);
+        let msg = self.panel.route_to_row_actions(msg);
         let submitted = self.submit_began(submit_watch::submits(&msg), window, cx);
         if self.queue_panel_key(&msg, submitted, window) {
             return;
@@ -316,6 +320,7 @@ impl BrowserWindowView {
                 }
                 Outcome::Stay
             }
+            PanelMsg::RowActions(msg) => self.panel.row_actions_msg(msg, &engine, cx),
             PanelMsg::SiteControls => {
                 self.dismiss_bar(window, cx);
                 self.emit
@@ -386,6 +391,15 @@ impl BrowserWindowView {
             Outcome::Close => self.close_panel(window, cx),
             Outcome::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            Outcome::CopyAndDismiss(text) => {
+                if cx.write_to_clipboard(ClipboardItem::new_string(text)) {
+                    self.dismiss_bar(window, cx);
+                }
+            }
+            Outcome::Background(url) => {
+                self.dismiss_bar(window, cx);
+                self.open_result_in_background(url, window, cx);
             }
             Outcome::Remove(url) => {
                 let profile = self

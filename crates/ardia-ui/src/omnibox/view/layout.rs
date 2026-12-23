@@ -71,6 +71,8 @@ pub(super) struct Footer {
     pub(super) label: SharedString,
     pub(super) enabled: bool,
     pub(super) live: bool,
+    actions: Option<(SharedString, bool)>,
+    menu: Option<AnyElement>,
 }
 
 pub(super) fn footer(c: &Chrome, hero: bool, width: f32, panel: Option<&CommandPanel>) -> Footer {
@@ -82,11 +84,15 @@ pub(super) fn footer(c: &Chrome, hero: bool, width: f32, panel: Option<&CommandP
         label: destination_label(panel.and_then(CommandPanel::chosen)).into(),
         enabled: panel.map_or(!hero, CommandPanel::go_enabled),
         live: panel.is_some(),
+        actions: panel
+            .filter(|panel| !panel.result.items.is_empty())
+            .map(|panel| (actions::title(c), panel.offers_actions())),
+        menu: panel.and_then(|panel| actions::menu(c, panel)),
     }
 }
 
 impl gpui::RenderOnce for Footer {
-    fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+    fn render(mut self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
         let measure = |text: SharedString, size, weight| {
             let mut style = window.text_style();
             style.font_weight = weight;
@@ -106,7 +112,24 @@ impl gpui::RenderOnce for Footer {
         let label = measure(self.label.clone(), font_panel(), FontWeight::SEMIBOLD);
         let go = GO_MIN_WIDTH.max(bar_pill_width(label, false, true));
         let room = self.width - pill_height::BAR - COMPACT_PAD - 2.;
-        let add_room = room - padding.iter().sum::<f32>() - GO_BEFORE - go;
+        let base_room = room - padding.iter().sum::<f32>() - GO_BEFORE - go;
+        let actions_wide = self.actions.clone().map(|(title, _)| {
+            COMPACT_PAD
+                + bar_pill_width(
+                    measure(title, font_panel(), FontWeight::NORMAL),
+                    true,
+                    false,
+                )
+        });
+        let actions_narrow = pill_height::BAR + COMPACT_PAD;
+        let actions_shape = actions_wide.and_then(|wide| {
+            if base_room - wide >= add.min(2. * pill_height::BAR) {
+                Some((false, wide))
+            } else {
+                (base_room - actions_narrow >= pill_height::BAR).then_some((true, actions_narrow))
+            }
+        });
+        let add_room = base_room - actions_shape.map_or(0., |(_, width)| width);
         let compact_go = add_room < pill_height::BAR;
         let icon_only = compact_go
             && bar_pill_width(label, false, false) + pill_height::BAR + 3. * COMPACT_PAD > room;
@@ -115,6 +138,45 @@ impl gpui::RenderOnce for Footer {
         }
         let add = add_chip(&self, add_room < add);
         let go = go_button(&self, compact_go, icon_only);
-        bottom_row(&self, padding, add, go)
+        let actions = self
+            .actions
+            .clone()
+            .zip(actions_shape)
+            .map(|((title, offered), (compact, _))| actions::chip(&self, title, offered, compact));
+        let menu = self.menu.take();
+        let actions = div()
+            .relative()
+            .flex_none()
+            .children(actions)
+            .children(menu);
+        bottom_row(&self, padding, add, actions, go)
     }
+}
+
+fn bottom_row(
+    c: &Footer,
+    [left, right]: [f32; 2],
+    add: AnyElement,
+    actions: impl IntoElement,
+    go: AnyElement,
+) -> AnyElement {
+    let hero = c.hero;
+    let live = c.live;
+    div()
+        .flex_none()
+        .flex()
+        .items_end()
+        .pl(px(left))
+        .pr(px(right))
+        .pb(px(footer_edge(hero)))
+        .h(px(footer_height(hero)))
+        .child(add)
+        .child(div().flex_1().min_w(px(COMPACT_PAD)))
+        .child(actions)
+        .child(dictate_button(
+            c,
+            if live { "command-mic" } else { "ntp-mic" },
+        ))
+        .child(go)
+        .into_any_element()
 }

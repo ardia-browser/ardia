@@ -294,6 +294,9 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("https://example.org"));
     rebind(&browser, cx, "openResultInBackground", Some("⇧↩"));
     assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⇧↩"));
+    rebind(&browser, cx, "openResultInBackground", Some("⌥↩"));
+    assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⌥↩"));
+    assert_eq!(keys(cx, RowAction::OpenInSplitView), None);
 }
 
 #[gpui::test]

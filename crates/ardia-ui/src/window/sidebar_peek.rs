@@ -71,6 +71,7 @@ pub(crate) struct EmptyWindowPeek {
     seen: Option<bool>,
     pub(crate) shown: bool,
     asked: bool,
+    pressed_away: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,18 +202,22 @@ impl BrowserWindowView {
             || self.peek_holders().hold()
     }
 
-    pub(crate) fn sidebar_peek_press_away(
+    pub(crate) fn sidebar_peek_press_away(&mut self, [x, y]: [f32; 2], window: &Window) {
+        let outside = self.layout.is_some_and(|layout| {
+            !layout.peek.is_some_and(|rect| rect.contains(x, y))
+                && !layout.resize.is_some_and(|rect| rect.contains(x, y))
+        });
+        self.sidebar_edge.empty.pressed_away = outside && !self.sidebar_peek_in_use(window);
+    }
+
+    pub(crate) fn sidebar_peek_press_away_ended(
         &mut self,
-        [x, y]: [f32; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(layout) = self.layout else { return };
-        if !self.sidebar_edge.empty.shown
+        if !std::mem::take(&mut self.sidebar_edge.empty.pressed_away)
+            || !self.sidebar_edge.empty.shown
             || !self.sidebar_edge.peek.gate.is_out()
-            || layout.peek.is_some_and(|rect| rect.contains(x, y))
-            || layout.resize.is_some_and(|rect| rect.contains(x, y))
-            || self.sidebar_peek_in_use(window)
         {
             return;
         }

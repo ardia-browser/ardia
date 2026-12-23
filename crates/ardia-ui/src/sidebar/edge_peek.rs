@@ -7,7 +7,7 @@ use ardia_state::platform::EdgeStripOverPages;
 use ardia_theme::layout::{PEEK_EDGE_STRIP, TAB_DRAG_EDGE_STRIP};
 use gpui::{
     AnyElement, DispatchPhase, IntoElement, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    ParentElement, Styled, canvas, div,
+    MouseUpEvent, ParentElement, Styled, canvas, div,
 };
 
 use crate::msg::{Emit, Msg};
@@ -581,6 +581,12 @@ pub fn edge_watch(
                     }
                     let (x, y) = crate::scale::logical_point(event.position);
                     pressed.send(Msg::PeekPressAway([x, y]), window, cx);
+                });
+                let released = emit.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        released.send(Msg::PeekPressAwayEnded, window, cx);
+                    }
                 });
             }
         },

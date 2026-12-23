@@ -493,6 +493,38 @@ fn clicking_just_outside_either_sidebar_closes_it_without_another_move(cx: &mut 
 }
 
 #[gpui::test]
+fn a_slow_click_on_a_page_button_the_sidebar_moved_still_works(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for side in ["left", "right"] {
+        let browser = empty_window_holding_its_peek(cx);
+        put_sidebar_on(&browser, cx, side);
+        settles(&browser, cx);
+        assert!(peeking(&browser), "{side}");
+        let button = browser.drawn(cx, "ntp-customize");
+        browser.visual(cx).simulate_mouse_down(
+            button.center(),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        settles(&browser, cx);
+        assert_eq!(browser.drawn(cx, "ntp-customize"), button, "{side}");
+        assert!(
+            peeking(&browser),
+            "{side}: gone before the button was let go"
+        );
+        browser
+            .visual(cx)
+            .simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+        settles(&browser, cx);
+        assert!(!peeking(&browser), "{side}: still open after the click");
+        assert!(
+            browser.bounds(cx, "personalize-panel").is_some(),
+            "{side}: the click was lost"
+        );
+    }
+}
+
+#[gpui::test]
 fn pressing_the_sidebar_or_its_resize_edge_keeps_the_empty_peek(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = empty_window_holding_its_peek(cx);

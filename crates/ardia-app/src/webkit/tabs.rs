@@ -1755,6 +1755,50 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn offer_chromium_for_extension(
+        &self,
+        state: &BrowserState,
+        listed: &ardia_state::tabs::Tab,
+    ) {
+        let window = listed.window_id.clone();
+        let Some(confirm) = engines::tab_menu_engine_item(state, listed) else {
+            self.notify_window(
+                window,
+                ToastKind::Info,
+                "Chrome extensions need Chromium. This page is using WebKit.".into(),
+            );
+            return;
+        };
+        let tab = listed.id.clone();
+        let identity = self.page_identity(&tab);
+        let holds = self.mode_still_holds();
+        let answer = self.ask_confirm(
+            Some(window.clone()),
+            "Open this page in Chromium?".into(),
+            "Chrome extensions don’t run in WebKit. Reload this page in Chromium, then try the extension again.".into(),
+            confirm,
+        );
+        let weak = self.weak();
+        self.spawn(async move {
+            if answer.await != Ok(true) {
+                return;
+            }
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let state = app.store().snapshot();
+            if holds(&app)
+                && app.page_identity(&tab) == identity
+                && app.page_engine_of(&state, &tab) == PageEngine::Webkit
+                && state
+                    .tab(tab.as_str())
+                    .is_some_and(|now| now.window_id == window)
+            {
+                app.open_page_in_engine(&tab, PageEngine::Chromium, None, true);
+            }
+        });
+    }
+
     pub fn toggle_engine_of(&self, tab: &TabId) {
         let state = self.store().snapshot();
         let to = engines::other_engine(tab_engine(&state, tab.as_str()));

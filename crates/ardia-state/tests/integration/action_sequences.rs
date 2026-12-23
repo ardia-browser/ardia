@@ -1422,7 +1422,7 @@ classify_actions! {
         OpenPeek ClosePeek UpsertDownload ClearDownloads
     }
     layout_without_an_op {
-        OpenBackgroundWindow CancelFreshTab UnloadTopApp PopOutTopApp SelectTabs RemoveClosedPin
+        OpenBackgroundWindow ForgetWindow CancelFreshTab UnloadTopApp PopOutTopApp SelectTabs RemoveClosedPin
         RenameTileFolder CreateProfileAs OpenInContainer MoveTabToContainer ReorderProfiles
         OpenPeekAt
     }

@@ -54,15 +54,25 @@ impl AppCoordinator {
             return;
         };
         let now = self.clock_now();
-        let awaited = {
+        let (unshown, app_link) = {
             let mut bridge = self.bridge.lock();
             let app_link = bridge
                 .app_links_unshown
                 .remove(&engine_window)
                 .is_some_and(|(_, at)| now.saturating_duration_since(at) <= SHOW_WAIT);
-            bridge.engine_made_unshown.remove(&window) || app_link
+            (bridge.engine_made_unshown.remove(&window), app_link)
         };
-        if !awaited {
+        if unshown {
+            if active && !self.config.background {
+                self.effect(ShellEffect::FocusWindow {
+                    window: window.clone(),
+                });
+            } else {
+                self.show_window_inactive(&window);
+            }
+            self.touch(window);
+            self.mark_dirty();
+        } else if !app_link {
             ardia_telemetry::counts::count("show_requests_kept_focus");
         } else if active {
             self.effect(ShellEffect::FocusWindow { window });

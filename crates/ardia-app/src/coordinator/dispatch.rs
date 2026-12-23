@@ -153,6 +153,11 @@ impl AppCoordinator {
                     ardia_telemetry::counts::add("recently_closed_entries_cleared", gone);
                 }
             }
+            Action::FocusWindow { window }
+                if self.bridge.lock().engine_made_unshown.remove(window) =>
+            {
+                self.mark_dirty();
+            }
             _ => {}
         }
         if let Action::CloseWindow { window } = &action {

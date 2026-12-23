@@ -28,6 +28,19 @@ struct NewTabSearchTests {
     #expect(!model.isIncognito)
   }
 
+  @Test func `a privacy choice made while a new tab search is open survives a dismissal`() {
+    let normal = browsing()
+    normal.openNewTabSearch(incognito: false)
+    normal.isIncognito = true
+    normal.send(.dismissAll)
+    #expect(normal.isIncognito)
+    let forgotten = browsing()
+    forgotten.isIncognito = true
+    forgotten.openNewTabSearch(incognito: true)
+    forgotten.forgetSession()
+    #expect(!forgotten.isIncognito)
+  }
+
   @Test func `opening a result from a new tab search opens a second tab`() throws {
     let model = browsing()
     model.openNewTabSearch(incognito: false)

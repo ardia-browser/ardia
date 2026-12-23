@@ -153,7 +153,7 @@ public final class AppModel {
     }
     if let previous = incognitoBeforeNewTab, shell.search == nil {
       incognitoBeforeNewTab = nil
-      isIncognito = previous
+      if case .closeSearch = event { isIncognito = previous }
     }
     if event.endsPresentation, let origin = presentationOrigin, !origin.isShowing(in: shell) { presentationOrigin = nil }
     if wasOnboarding, !shell.isOnboarding, let held = heldLink {

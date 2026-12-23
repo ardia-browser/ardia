@@ -598,6 +598,12 @@ struct SearchGeometryTests {
     #expect(frame.height >= 0)
   }
 
+  @Test func `every pin the core offers fits the phone row`() {
+    for screen in [320, 375, 402] as [CGFloat] {
+      #expect(PinMetrics.columns(width: screen - 2 * PinMetrics.side, limit: PinMetrics.phoneColumns) == 5)
+    }
+  }
+
   @Test func `a short landscape screen keeps two rows and moves the pins into the list`() {
     let landscape = CGSize(width: 874, height: 181)
     let height = SearchGeometry.fieldHeight(fontScale: 1)

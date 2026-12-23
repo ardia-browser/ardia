@@ -101,6 +101,7 @@ pub enum ImportCommand {
         urls: Vec<String>,
     },
     NoteStorePagesOpened,
+    AddExtensions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

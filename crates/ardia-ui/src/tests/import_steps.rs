@@ -499,6 +499,56 @@ fn the_done_step_shows_what_was_left_behind(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_done_step_adds_the_extensions_that_were_on_in_the_source(cx: &mut TestAppContext) {
+    use crate::host_data::{AddingExtensions, ExtensionListing, ExtensionTarget, ListedExtension};
+
+    let listed = |name: &str, off| ListedExtension {
+        id: name.to_lowercase(),
+        name: name.into(),
+        web_store_url: "https://example.com".into(),
+        off_in_source: off,
+        pinned_in_source: false,
+        source: Default::default(),
+    };
+    let listing = |extensions| ExtensionListing {
+        source_name: "Chrome".into(),
+        targets: vec![ExtensionTarget {
+            profile_id: ardia_state::ProfileId::default_profile(),
+            profile_name: "Personal".into(),
+            extensions,
+        }],
+        ..Default::default()
+    };
+    let (host, handle) = open(cx, two_profiles());
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-start");
+    let mut progress = host.import_progress().expect("a run");
+    progress.finished = true;
+    let both = listing(vec![listed("Reader", false), listed("Notes", true)]);
+    assert_eq!((both.listed_count(), both.addable_count()), (2, 1));
+    progress.extensions = Some(both);
+    host.set_import_progress(Some(progress.clone()));
+    cx.executor().advance_clock(crate::import::DONE_DELAY * 2);
+    cx.run_until_parked();
+    click(cx, handle, "import-add-extensions");
+    assert!(host.calls().contains(&HostCall::AddImportedExtensions));
+
+    let shows_button = |progress: &crate::host_data::ImportProgress| {
+        host.set_import_progress(Some(progress.clone()));
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("import-open-store").is_some());
+        visual.debug_bounds("import-add-extensions").is_some()
+    };
+    assert!(shows_button(&progress));
+    progress.extensions.as_mut().unwrap().adding = AddingExtensions::Running;
+    assert!(!shows_button(&progress));
+    progress.extensions = Some(listing(vec![listed("Notes", true)]));
+    assert!(!shows_button(&progress));
+}
+
+#[gpui::test]
 fn arcs_extras_show_with_the_old_names(cx: &mut TestAppContext) {
     let mut browser = arc();
     browser

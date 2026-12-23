@@ -70,6 +70,87 @@ impl AppCoordinator {
             .unwrap_or_default()
     }
 
+    pub(crate) fn add_imported_extensions(&self) {
+        use ardia_sync::adapters::extensions::WantedExtension;
+        use ardia_ui::host_data::AddingExtensions;
+        let Some((run, targets)) = self.bridge.lock().import.as_ref().and_then(|progress| {
+            let listing = progress.extensions.as_ref()?;
+            (listing.adding == AddingExtensions::Offered)
+                .then(|| (progress.run, listing.targets.clone()))
+        }) else {
+            return;
+        };
+        self.update_import(run, |progress| {
+            if let Some(listing) = progress.extensions.as_mut() {
+                listing.adding = AddingExtensions::Running;
+            }
+        });
+        let me = self.weak();
+        self.spawn(async move {
+            let mut replies = Vec::new();
+            for target in targets {
+                let wanted: Vec<WantedExtension> = target
+                    .addable()
+                    .map(|e| WantedExtension {
+                        id: e.id.clone(),
+                        pin: e.pinned_in_source,
+                    })
+                    .collect();
+                if wanted.is_empty() {
+                    continue;
+                }
+                let profile = &target.profile_id;
+                import_profile_ready(&me, profile, false, &AtomicBool::new(false)).await;
+                let Some(coordinator) = me.upgrade() else {
+                    return;
+                };
+                let reply = coordinator.service_profile_dir(profile).map(|folder| {
+                    let sources = target
+                        .addable()
+                        .map(|e| (e.id.clone(), e.source.clone()))
+                        .collect();
+                    crate::sync_engine::ui_bridge::add_imported_extensions(
+                        &coordinator,
+                        profile.clone(),
+                        wanted,
+                        CarriedSettings::new(sources, PathBuf::from(folder)),
+                    )
+                });
+                replies.push((target, reply));
+            }
+            let (mut added, mut missing, mut without_settings) = (0, Vec::new(), Vec::new());
+            for (target, reply) in replies {
+                let (outcome, unsettled) = match reply {
+                    Some(reply) => reply.await.unwrap_or_default(),
+                    None => Default::default(),
+                };
+                added += outcome.added.len();
+                for extension in target.addable() {
+                    if outcome.added.contains(&extension.id) {
+                        if unsettled.contains(&extension.id) {
+                            without_settings.push(extension.name.clone());
+                        }
+                    } else if !outcome.already.contains(&extension.id) {
+                        missing.push(extension.name.clone());
+                    }
+                }
+            }
+            ardia_telemetry::counts::add("import_extensions_added", added as u64);
+            ardia_telemetry::counts::add("import_extensions_not_added", missing.len() as u64);
+            if let Some(coordinator) = me.upgrade() {
+                coordinator.update_import(run, |progress| {
+                    if let Some(listing) = progress.extensions.as_mut() {
+                        listing.adding = AddingExtensions::Finished {
+                            added,
+                            missing,
+                            without_settings,
+                        };
+                    }
+                });
+            }
+        });
+    }
+
     pub(super) fn complete_import_batch(
         &self,
         run: u64,

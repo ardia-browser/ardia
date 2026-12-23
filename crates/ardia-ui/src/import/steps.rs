@@ -2,7 +2,7 @@ use crate::primitives::tokens::typography::TextRole;
 use ardia_theme::tokens::{TypeSize, space};
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
-use crate::host_data::{ExtensionListing, source_notes};
+use crate::host_data::{AddingExtensions, ExtensionListing, source_notes};
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::msg::Msg;
 use crate::primitives::controls::{Badge, BadgeSize, BadgeTone, ButtonKind, PushButton};
@@ -394,6 +394,7 @@ pub fn unlock_body(
 pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui::AnyElement {
     let p = view.look.p;
     let total = listing.listed_count();
+    let addable = listing.addable_count();
     let source = listing.source_name.as_str();
     let already: Vec<&str> = listing
         .left_out
@@ -430,13 +431,19 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
         .gap(px(space::M))
         .when(total > 0, |this| {
             let one = total == 1;
-            this.child(small_centered(format!(
-                "{source} has {} from the Chrome Web Store, named as {source} lists {}. Add the ones you want from {} store {}:",
+            let mut intro = format!(
+                "{source} has {} from the Chrome Web Store, named as {source} lists {}.",
                 super::plural(total, "extension"),
                 if one { "it" } else { "them" },
-                if one { "its" } else { "their" },
-                if one { "page" } else { "pages" },
-            )))
+            );
+            if addable == 0 {
+                intro.push_str(&format!(
+                    " Add the ones you want from {} store {}:",
+                    if one { "its" } else { "their" },
+                    if one { "page" } else { "pages" },
+                ));
+            }
+            this.child(small_centered(intro))
             .children(listing.targets.iter().map(|target| {
                 let profile = target.profile_id.clone();
                 div()
@@ -495,6 +502,59 @@ pub fn listing_body(view: &ImportWindowView, listing: &ExtensionListing) -> gpui
                             )
                     }))
             }))
+            .when(addable > 0, |this| match &listing.adding {
+                AddingExtensions::Offered => {
+                    let host = view.host.clone();
+                    this.child(div().flex().justify_center().child(
+                        div().debug_selector(|| "import-add-extensions".into()).child(
+                            PushButton::new(
+                                "import-add-extensions",
+                                format!("Add {} to {APP}", super::plural(addable, "extension")),
+                                &p,
+                            )
+                            .kind(ButtonKind::Primary)
+                            .on_click(move |_, _, _| {
+                                host.import_command(crate::host::ImportCommand::AddExtensions);
+                            }),
+                        ),
+                    ))
+                    .child(caption_centered(
+                        "They arrive turned off, with their settings.".to_owned(),
+                    ))
+                }
+                AddingExtensions::Running => this.child(small_centered(format!(
+                    "Adding {} from the Chrome Web Store…",
+                    super::plural(addable, "extension")
+                ))),
+                AddingExtensions::Finished {
+                    added,
+                    missing,
+                    without_settings,
+                } => this
+                    .when(*added == 0 && missing.is_empty(), |this| {
+                        this.child(small_centered(format!(
+                            "These extensions are already in {APP}."
+                        )))
+                    })
+                    .when(*added > 0, |this| {
+                        this.child(small_centered(format!(
+                            "Added {}, turned off. Turn on the ones you want in Settings › Profiles › Extensions.",
+                            super::plural(*added, "extension")
+                        )))
+                    })
+                    .when(!missing.is_empty(), |this| {
+                        this.child(small_centered(format!(
+                            "Not added: {}. Use the store page instead.",
+                            missing.join(", ")
+                        )))
+                    })
+                    .when(!without_settings.is_empty(), |this| {
+                        this.child(small_centered(format!(
+                            "No settings copied for {}: the copy failed, or this profile already had some.",
+                            without_settings.join(", ")
+                        )))
+                    }),
+            })
             .child(if listing.store_opened {
                 small_centered(format!(
                     "{} open in your sidebar. Click Add to {APP} on each one you want.",

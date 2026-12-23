@@ -67,6 +67,7 @@ pub fn plan_listing(
                             web_store_url: format!("{WEB_STORE_DETAIL}{}", extension.id),
                             off_in_source: !extension.enabled,
                             pinned_in_source: extension.pinned_index.is_some(),
+                            source: extension.source.clone(),
                         });
                     }
                 }
@@ -89,6 +90,7 @@ pub fn plan_listing(
         targets,
         left_out,
         store_opened: false,
+        adding: ardia_ui::host_data::AddingExtensions::Offered,
     })
 }
 

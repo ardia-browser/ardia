@@ -235,7 +235,7 @@ unsafe extern "C" fn cancel_progress(arg: *mut c_void) -> c_int {
     c_int::from(cancel.load(Ordering::Acquire))
 }
 
-fn bounded_copy_chunks(
+pub(crate) fn bounded_copy_chunks(
     source: &Path,
     to: &Path,
     limit: u64,

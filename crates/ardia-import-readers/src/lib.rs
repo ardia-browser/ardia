@@ -11,6 +11,7 @@ pub mod chromium_sessions;
 pub mod csv;
 #[cfg(windows)]
 pub mod dpapi;
+pub mod extension_settings;
 pub mod extensions;
 pub mod favicons;
 pub mod firefox;

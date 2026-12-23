@@ -33,6 +33,7 @@ pub struct ImportedExtension {
     pub enabled: bool,
     pub pinned_index: Option<usize>,
     pub skip: Option<Skip>,
+    pub source: PathBuf,
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -210,6 +211,7 @@ pub fn list(profile: &Path) -> Vec<ImportedExtension> {
             enabled: !reasons.contains(&USER_ACTION),
             pinned_index: pinned.iter().position(|p| p == id),
             skip: skip(location, entry, manifest.as_ref(), &reasons),
+            source: profile.to_owned(),
         });
     }
     out.sort_by_key(|e| e.name.to_lowercase());

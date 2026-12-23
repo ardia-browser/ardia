@@ -82,6 +82,10 @@ pub const CYCLE_MS: u64 = 15_000;
 pub const AFTER_EDIT_MS: u64 = 3_000;
 const FOLDER_WATCH_DEBOUNCE_MS: u64 = 75;
 pub const QUIT_WAIT: Duration = Duration::from_secs(3);
+const EXTENSION_INSTALL_WAIT: Duration = Duration::from_secs(120);
+const EXTENSION_INSTALL_POLL: Duration = Duration::from_secs(1);
+const EXTENSIONS_READY_WAIT: Duration = Duration::from_secs(10);
+const EXTENSIONS_READY_POLL: Duration = Duration::from_millis(250);
 pub const CHAIN_OUTAGE: &str = "chainOutage";
 pub const RESEED_SCOPES: &str = "reseedScopes";
 pub const RESEED_CYCLE_OWED: &str = "reseedCycleOwed";
@@ -2611,6 +2615,68 @@ impl SyncEngine {
             return false;
         }
         self.edit_doc(|doc, scopes| links::mark_device_removed(doc, scopes, id))
+    }
+
+    pub fn add_imported_extensions(
+        &self,
+        profile: &ProfileId,
+        wanted: &[adapters::extensions::WantedExtension],
+        settings: &dyn adapters::extensions::ExtensionSettings,
+    ) -> adapters::extensions::AddedExtensions {
+        use adapters::extensions::{
+            AddedExtensions, Requested, arrived, extensions_ready, request_absent, withdraw,
+        };
+        let quitting = || self.quitting.load(Ordering::Acquire);
+        let cx = {
+            let inner = self.inner.lock();
+            let device = inner.doc.lock().device_id.clone().unwrap_or_default();
+            self.context(&inner, &device, None)
+        };
+        let ready_by = Instant::now() + EXTENSIONS_READY_WAIT;
+        while !extensions_ready(&cx, profile) {
+            if quitting() || Instant::now() >= ready_by {
+                return AddedExtensions::default();
+            }
+            std::thread::sleep(EXTENSIONS_READY_POLL);
+        }
+        let (mut asked, mut already) = (Vec::new(), Vec::new());
+        for want in wanted {
+            let _cycle = self.inner.lock();
+            if quitting() {
+                break;
+            }
+            match request_absent(&cx, profile, want, settings, &self.quitting) {
+                Requested::Asked => asked.push(want.id.clone()),
+                Requested::Already => already.push(want.id.clone()),
+                Requested::Refused => {}
+            }
+        }
+        if asked.is_empty() {
+            return AddedExtensions {
+                added: Vec::new(),
+                already,
+            };
+        }
+        let arrive_by = Instant::now() + EXTENSION_INSTALL_WAIT;
+        let added = loop {
+            {
+                let _cycle = self.inner.lock();
+                let (settled, here) = arrived(&cx, profile, &asked);
+                if quitting() || (settled && here.len() == asked.len()) {
+                    break here;
+                }
+                if settled || Instant::now() >= arrive_by {
+                    for id in asked.iter().filter(|id| !here.contains(id)) {
+                        withdraw(&cx, profile, id, settings);
+                    }
+                    let after = arrived(&cx, profile, &asked).1;
+                    asked.retain(|id| here.contains(id) || after.contains(id));
+                    break asked;
+                }
+            }
+            std::thread::sleep(EXTENSION_INSTALL_POLL);
+        };
+        AddedExtensions { added, already }
     }
 
     pub fn recovery_words(&self) -> Option<Vec<String>> {

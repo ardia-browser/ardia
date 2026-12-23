@@ -654,6 +654,21 @@ pub fn send_tab(
     })
 }
 
+pub fn add_imported_extensions(
+    coordinator: &AppCoordinator,
+    profile: ProfileId,
+    wanted: Vec<ardia_sync::adapters::extensions::WantedExtension>,
+    settings: crate::import_run::CarriedSettings,
+) -> futures::channel::oneshot::Receiver<(
+    ardia_sync::adapters::extensions::AddedExtensions,
+    Vec<String>,
+)> {
+    on_sync_thread(coordinator, Default::default(), move |engine| {
+        let outcome = engine.add_imported_extensions(&profile, &wanted, &settings);
+        (outcome, settings.failed())
+    })
+}
+
 pub fn remove_remote_profile(
     coordinator: &AppCoordinator,
     sync_id: String,

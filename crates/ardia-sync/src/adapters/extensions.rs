@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ardia_state::ProfileId;
@@ -1046,6 +1047,109 @@ impl Adapter for ExtensionsAdapter {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WantedExtension {
+    pub id: String,
+    pub pin: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddedExtensions {
+    pub added: Vec<String>,
+    pub already: Vec<String>,
+}
+
+pub trait ExtensionSettings {
+    fn bring(&self, id: &str, quit: &AtomicBool);
+    fn discard(&self, id: &str);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requested {
+    Asked,
+    Already,
+    Refused,
+}
+
+fn known_absent(adapter: &ExtensionsAdapter, id: &str) -> bool {
+    adapter
+        .read()
+        .is_some_and(|local| local.ready && !local.extensions.iter().any(|e| e.id == id))
+}
+
+pub fn extensions_ready(cx: &CycleContext, profile: &ProfileId) -> bool {
+    data_engine::profile_open(cx, profile)
+        && ExtensionsAdapter::new(cx, profile)
+            .read()
+            .is_some_and(|local| local.ready)
+}
+
+pub fn request_absent(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    want: &WantedExtension,
+    settings: &dyn ExtensionSettings,
+    quit: &AtomicBool,
+) -> Requested {
+    let adapter = ExtensionsAdapter::new(cx, profile);
+    let Some(local) = adapter.read().filter(|l| l.ready) else {
+        return Requested::Refused;
+    };
+    if local.extensions.iter().any(|e| e.id == want.id) || local.pending.contains(&want.id) {
+        return Requested::Already;
+    }
+    if !is_valid_extension_id(&want.id) {
+        return Requested::Refused;
+    }
+    if !adapter.with_intents(|store| store.hold(&adapter.engine_profile, &want.id)) {
+        ardia_telemetry::counts::add(HOLD_UNSAVED, 1);
+        return Requested::Refused;
+    }
+    settings.bring(&want.id, quit);
+    let outcome = adapter.run(Change::Install {
+        id: want.id.clone(),
+        record: ExtensionState {
+            on: false,
+            inc: false,
+            pin: want.pin,
+        },
+    });
+    if outcome != ApplyOutcome::Skipped {
+        return Requested::Asked;
+    }
+    if known_absent(&adapter, &want.id) {
+        settings.discard(&want.id);
+    }
+    Requested::Refused
+}
+
+pub fn arrived(cx: &CycleContext, profile: &ProfileId, ids: &[String]) -> (bool, Vec<String>) {
+    let local = ExtensionsAdapter::new(cx, profile)
+        .read()
+        .unwrap_or_default();
+    let here: Vec<String> = ids
+        .iter()
+        .filter(|id| local.extensions.iter().any(|e| e.id == **id))
+        .cloned()
+        .collect();
+    let on_the_way = |id: &String| local.pending.contains(id) || local.queued.contains(id);
+    let settled = local.ready && !ids.iter().any(|id| !here.contains(id) && on_the_way(id));
+    (settled, here)
+}
+
+pub fn withdraw(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    id: &str,
+    settings: &dyn ExtensionSettings,
+) {
+    let adapter = ExtensionsAdapter::new(cx, profile);
+    let cancelled = adapter.run(Change::Cancel { id: id.to_owned() }) != ApplyOutcome::Failed;
+    if cancelled && known_absent(&adapter, id) {
+        settings.discard(id);
+    }
+}
+
 pub fn reconcile(cx: &CycleContext, profile: &ProfileId, visible: &IndexMap<String, Value>) {
     if !data_engine::profile_open(cx, profile) {
         return;
@@ -1246,6 +1350,179 @@ mod tests {
         run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
         assert_eq!(ib.lock().len(), 1, "sync never uninstalls");
         assert_eq!(applied_b.lock().len(), applied);
+    }
+
+    static STAY: AtomicBool = AtomicBool::new(false);
+
+    #[derive(Default)]
+    struct Carried(Mutex<Vec<String>>);
+
+    impl ExtensionSettings for Carried {
+        fn bring(&self, id: &str, _quit: &AtomicBool) {
+            self.0.lock().push(format!("bring {id}"));
+        }
+
+        fn discard(&self, id: &str) {
+            self.0.lock().push(format!("discard {id}"));
+        }
+    }
+
+    fn wanted(id: &str, pin: bool) -> WantedExtension {
+        WantedExtension {
+            id: id.to_owned(),
+            pin,
+        }
+    }
+
+    #[test]
+    fn an_imported_extension_arrives_off_and_never_turns_it_off_on_another_mac() {
+        let transport = MemoryTransport::default();
+        let profile = ProfileId::default_profile();
+        let (a, _, _) = mac(
+            "AAAA",
+            vec![
+                json!({ "id": E1, "syncable": true, "version": "1.0", "approved": true, "fingerprint": "fp", "pinned": true }),
+            ],
+        );
+        let (b, ib, applied) = mac("BBBB", Vec::new());
+        let (mut sa, mut sb) = (joined(), joined());
+        run_cycle(&transport, "p:x", &mut sa, "AAAA", adapter(&a, &profile));
+        let settings = Carried::default();
+        assert!(extensions_ready(&b, &profile));
+        assert_eq!(
+            request_absent(&b, &profile, &wanted(E1, true), &settings, &STAY),
+            Requested::Asked
+        );
+        assert_eq!(*settings.0.lock(), [format!("bring {E1}")]);
+        assert_eq!(
+            applied.lock()[0],
+            json!({ "id": E1, "record": { "on": false, "inc": false, "pin": true }, "installOnly": true })
+        );
+        assert_eq!(
+            arrived(&b, &profile, &[E1.to_owned()]),
+            (true, vec![E1.to_owned()])
+        );
+        assert!(!installed_on(&ib.lock()[0]));
+        assert_eq!(intent(&b, E1).as_deref(), Some(HELD));
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        run_cycle(&transport, "p:x", &mut sb, "BBBB", adapter(&b, &profile));
+        assert_eq!(
+            sb.records[&extension_key(E1)].v,
+            json!({ "on": true, "inc": false, "pin": true })
+        );
+    }
+
+    #[test]
+    fn an_import_into_a_closed_profile_asks_for_nothing() {
+        let profile = ProfileId::default_profile();
+        let (cx, engine) = fake::context(BrowserState::default(), "AAAA");
+        engine.closed.lock().push(profile.clone());
+        assert!(!extensions_ready(&cx, &profile));
+        assert!(engine.names().is_empty());
+    }
+
+    #[test]
+    fn an_import_leaves_installed_pending_and_malformed_extensions_alone() {
+        let profile = ProfileId::default_profile();
+        let (cx, engine) = fake::context(BrowserState::default(), "AAAA");
+        engine.answer(|name, _| {
+            (name == "ac_extensions_sync_state").then(|| {
+                json!({ "ready": true, "extensions": [{ "id": E1, "syncable": true }], "pending": [E2] })
+            })
+        });
+        let settings = Carried::default();
+        for (id, outcome) in [
+            (E1, Requested::Already),
+            (E2, Requested::Already),
+            ("nope", Requested::Refused),
+        ] {
+            assert_eq!(
+                request_absent(&cx, &profile, &wanted(id, true), &settings, &STAY),
+                outcome
+            );
+        }
+        assert!(settings.0.lock().is_empty());
+        assert!(
+            !engine
+                .names()
+                .contains(&"ac_extensions_sync_apply".to_owned())
+        );
+        assert_eq!(intent(&cx, E1), None);
+        assert_eq!(intent(&cx, E2), None);
+    }
+
+    #[test]
+    fn settings_stay_unless_the_engine_says_the_extension_is_absent() {
+        let profile = ProfileId::default_profile();
+        for installed_or_unknown in [
+            json!({ "ready": true, "extensions": [{ "id": E1, "syncable": true }], "pending": [] }),
+            json!({ "ready": false }),
+        ] {
+            let (cx, engine) = fake::context(BrowserState::default(), "AAAA");
+            engine.answer(move |name, _| match name {
+                "ac_extensions_sync_state" => Some(installed_or_unknown.clone()),
+                _ => Some(json!({ "state": "kept" })),
+            });
+            let settings = Carried::default();
+            withdraw(&cx, &profile, E1, &settings);
+            assert!(settings.0.lock().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_unanswered_request_is_still_waited_for_with_its_settings() {
+        let profile = ProfileId::default_profile();
+        let (cx, engine) = fake::context(BrowserState::default(), "AAAA");
+        engine.answer(|name, _| {
+            (name == "ac_extensions_sync_state")
+                .then(|| json!({ "ready": true, "extensions": [], "pending": [] }))
+        });
+        engine
+            .failing
+            .lock()
+            .push("ac_extensions_sync_apply".into());
+        let settings = Carried::default();
+        assert_eq!(
+            request_absent(&cx, &profile, &wanted(E1, false), &settings, &STAY),
+            Requested::Asked
+        );
+        withdraw(&cx, &profile, E1, &settings);
+        assert_eq!(*settings.0.lock(), [format!("bring {E1}")]);
+    }
+
+    #[test]
+    fn a_refused_or_withdrawn_request_leaves_no_settings_behind() {
+        let profile = ProfileId::default_profile();
+        let (cx, engine) = fake::context(BrowserState::default(), "AAAA");
+        let requests: Applied = Arc::default();
+        let seen = requests.clone();
+        engine.answer(move |name, args| match name {
+            "ac_extensions_sync_state" => {
+                Some(json!({ "ready": true, "extensions": [], "pending": [E2] }))
+            }
+            _ => {
+                seen.lock().push(args.clone());
+                Some(json!({ "state": "refused" }))
+            }
+        });
+        let settings = Carried::default();
+        assert_eq!(
+            request_absent(&cx, &profile, &wanted(E1, false), &settings, &STAY),
+            Requested::Refused
+        );
+        withdraw(&cx, &profile, E2, &settings);
+        assert_eq!(
+            requests.lock().last(),
+            Some(&json!({ "id": E2, "record": { "removed": true } }))
+        );
+        assert_eq!(
+            *settings.0.lock(),
+            [
+                format!("bring {E1}"),
+                format!("discard {E1}"),
+                format!("discard {E2}")
+            ]
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod apply;
+mod extension_settings;
 mod platform;
 pub(crate) mod read;
 mod search_engine;
@@ -35,6 +36,7 @@ use crate::import_readers::{
 };
 use ardia_ui::host_data::ImportBrowserProfile;
 
+pub use extension_settings::CarriedSettings;
 pub use read::{read_plan, read_plan_reading, read_plan_with};
 pub use spaces::{IncomingTab, profile_color_for};
 pub use unlock::{ENCRYPTED_KINDS, UnlockedKey, UnlockedKeys, needs_unlock};

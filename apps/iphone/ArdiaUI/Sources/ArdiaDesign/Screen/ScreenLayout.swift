@@ -100,6 +100,8 @@ nonisolated public enum ScreenLayout: Hashable, Sendable {
   }
 
   public var isDuo: Bool { self != .phone }
+
+  public var offersPageBorder: Bool { self == .wide }
 }
 
 nonisolated public enum DuoCanvas {

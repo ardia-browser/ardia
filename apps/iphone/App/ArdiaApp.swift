@@ -195,7 +195,7 @@ private struct WideLayoutSettingsOffer: ViewModifier {
   let update: (Bool) -> Void
 
   func body(content: Content) -> some View {
-    content.onChange(of: screenLayout == .wide, initial: true) { _, wide in
+    content.onChange(of: screenLayout.offersPageBorder, initial: true) { _, wide in
       update(wide)
     }
   }

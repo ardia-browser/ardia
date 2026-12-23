@@ -654,7 +654,9 @@ class FilterLists(
             } else {
                 list = try {
                     if (limit.maxRulesPerList <= 0) throw FilterListTooLargeException(id)
-                    val parsed = source.bufferedReader(Charsets.UTF_8).use { FilterParser.parse(it, id, limit.maxRulesPerList, limit.maxCharsPerList) }
+                    val parsed = source.bufferedReader(Charsets.UTF_8).use {
+                        FilterParser.parse(it, id, limit.maxRulesPerList, limit.maxCharsPerList, LIST_FIXES[id].orEmpty())
+                    }
                     parsedCount++
                     runCatching { CompiledListFile.write(compiledFile(id), parsed, size, modified) }
                     fingerprint = currentFingerprint
@@ -855,6 +857,14 @@ class FilterLists(
         const val BUILD_RETRY_COOLDOWN_MILLIS = 86_400_000L
         internal const val ENGINE_BUILD_ERROR = "Ardia couldn’t apply your filter lists. It keeps the last version that worked."
         private const val DAY_MILLIS = 86_400_000L
+
+        internal val LIST_FIXES = mapOf(
+            "easyprivacy" to listOf(
+                "@@||bifrost-api.hotstar.com^\$domain=hotstar.com|jiohotstar.com",
+                "@@||t2.hulu.com^\$domain=hulu.com",
+                "@@||vortex.hulu.com^\$domain=hulu.com",
+            ),
+        )
 
         private val offlineDownloader = object : FilterListDownloader {
             override suspend fun fetch(url: String, etag: String?, lastModified: String?, allowExpensive: Boolean): FetchResponse =

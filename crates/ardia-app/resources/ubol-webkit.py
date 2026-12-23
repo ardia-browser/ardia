@@ -829,6 +829,26 @@ def copy_scriptlets(rulesets_dir, out, ids, manifest, digest):
 
 
 CHROMIUM_ONLY = ("pgl", "ublock-badware", "urlhaus-full")
+ARDIA_LIST_FIXES = {
+    "easyprivacy": [
+        {
+            "action": {"type": "allow"},
+            "condition": {
+                "initiatorDomains": ["hotstar.com", "jiohotstar.com"],
+                "requestDomains": ["bifrost-api.hotstar.com"],
+            },
+            "priority": 30,
+        },
+        {
+            "action": {"type": "allow"},
+            "condition": {
+                "initiatorDomains": ["hulu.com"],
+                "requestDomains": ["t2.hulu.com", "vortex.hulu.com"],
+            },
+            "priority": 30,
+        },
+    ],
+}
 
 
 def main():
@@ -879,6 +899,7 @@ def main():
             path = os.path.join(rdir, sub, rid + ".json")
             if os.path.exists(path):
                 network.extend(json.load(open(path)))
+        network.extend(ARDIA_LIST_FIXES.get(rid, []))
         prefix, block, allow = convert_network(network, stats, strict)
         converted[rid] = (stats, strict, [ExclusionGroup(priority, group) for priority, group in prefix], block, allow)
     placed, manifest["exclusionSets"] = isolate_groups([g for d in details for g in converted[d["id"]][2]])

@@ -1,6 +1,5 @@
 package com.ardia.blocking
 
-
 enum class RequestType(internal val bit: Int) {
     DOCUMENT(1),
     SUBDOCUMENT(2),
@@ -136,12 +135,14 @@ object FilterParser {
         return builder.build()
     }
 
-    fun parse(reader: java.io.BufferedReader, id: String, maxRules: Int = defaultBudget.maxRulesPerList, maxChars: Long = defaultBudget.maxCharsPerList): ParsedFilterList {
+    fun parse(reader: java.io.BufferedReader, id: String, maxRules: Int = defaultBudget.maxRulesPerList, maxChars: Long = defaultBudget.maxCharsPerList, extraLines: List<String> = emptyList()): ParsedFilterList {
         val builder = ListBuilder(id, maxRules, maxChars)
         while (true) {
             val line = reader.readLine() ?: break
             builder.line(line, 0, line.length)
         }
+        builder.blocks.reset()
+        extraLines.forEach { builder.line(it, 0, it.length) }
         return builder.build()
     }
 

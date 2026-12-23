@@ -1,0 +1,17 @@
+Chrome's static key pins are enforced, as in Google Chrome. Chromium turns them off in unbranded builds so that a build
+nobody updates can't get stuck on old pins, but Ardia keeps them current: PKI Metadata, one of the components
+chromium-component-updater-security-only.patch still updates, brings Chrome's pin list. KeyPinningStateChrome still
+ignores a list older than ten weeks, and a pin never applies to a certificate that chains to a root the user or an
+administrator added, so company proxies and debugging proxies keep working.
+
+--- a/net/cert/key_pinning_state_chrome.cc
++++ b/net/cert/key_pinning_state_chrome.cc
+@@ -33,7 +33,7 @@
+ // still compiled otherwise so that tests can be run without requiring to do an
+ // official build.
+ #if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
+-    false;
++    true;
+ #else
+     true;
+ #endif

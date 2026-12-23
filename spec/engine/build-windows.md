@@ -370,6 +370,7 @@ a Windows build needs.
 | `chromium-webstore-direct.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-extension-updates.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-component-updater-security-only.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-static-key-pins.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-linux-widevine-component.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-no-clear-data-on-exit-flag.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-captive-portal.patch` | applies | OS-neutral | Shared; nothing more |

@@ -880,8 +880,14 @@ const ardiaGhDocFeed = (h, c) => {
 
 µb.ardiaGhDocBadfilterCache = new Map();
 µb.ardiaGhDocIsBadfiltered = function(rule) {
+    let gen = 0;
+    try {
+        gen = staticNetFilteringEngine.ardiaBadFilterGen | 0;
+    } catch {
+        gen = 0;
+    }
     const cached = µb.ardiaGhDocBadfilterCache.get(rule);
-    if ( cached !== undefined ) { return cached; }
+    if ( cached !== undefined && cached.gen === gen ) { return cached.bad; }
     let bad = false;
     try {
         const snfe = staticNetFilteringEngine;
@@ -911,7 +917,7 @@ const ardiaGhDocFeed = (h, c) => {
     } catch {
         bad = false;
     }
-    µb.ardiaGhDocBadfilterCache.set(rule, bad);
+    µb.ardiaGhDocBadfilterCache.set(rule, { bad, gen });
     return bad;
 };
 
@@ -1033,14 +1039,38 @@ patch("js/static-net-filtering.js",
       "    this.processedFilterCount = 0;\n",
       "StaticNetFilteringEngine.prototype.reset = function() {\n"
       "    this.processedFilterCount = 0;\n"
-      "    this.ardiaBadFilterLines = new Set();\n")
+      "    this.ardiaBadFilterLines = new Set();\n"
+      "    this.ardiaBadFilterGen = (this.ardiaBadFilterGen | 0) + 1;\n")
 patch("js/static-net-filtering.js",
       "StaticNetFilteringEngine.prototype.freeze = function() {\n"
       "    const unserialize = CompiledListReader.unserialize;\n",
       "StaticNetFilteringEngine.prototype.freeze = function() {\n"
       "    if ( (this.ardiaBadFilterLines instanceof Set) === false ) { this.ardiaBadFilterLines = new Set(); }\n"
       "    for ( const line of this.badFilters ) { this.ardiaBadFilterLines.add(line); }\n"
+      "    this.ardiaBadFilterGen = (this.ardiaBadFilterGen | 0) + 1;\n"
       "    const unserialize = CompiledListReader.unserialize;\n")
+patch("js/static-net-filtering.js",
+      "        filterRefs: filterRefsToSelfie(),\n"
+      "    };\n"
+      "};\n",
+      "        filterRefs: filterRefsToSelfie(),\n"
+      "        ardiaBadFilterLines: Array.from(this.ardiaBadFilterLines || []),\n"
+      "    };\n"
+      "};\n")
+patch("js/static-net-filtering.js",
+      "    if ( typeof selfie !== 'object' || selfie === null ) { return; }\n"
+      "\n"
+      "    this.reset();\n"
+      "\n"
+      "    this.notReady = true;\n",
+      "    if ( typeof selfie !== 'object' || selfie === null ) { return; }\n"
+      "\n"
+      "    this.reset();\n"
+      "    if ( Array.isArray(selfie.ardiaBadFilterLines) ) {\n"
+      "        this.ardiaBadFilterLines = new Set(selfie.ardiaBadFilterLines);\n"
+      "    }\n"
+      "\n"
+      "    this.notReady = true;\n")
 patch("js/messaging.js",
       "        netFilterCount: staticNetFilteringEngine.getFilterCount(),\n",
       "        netFilterCount: staticNetFilteringEngine.getFilterCount() + (\n"

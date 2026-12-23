@@ -71,6 +71,9 @@ test("both ubo.sh copies ship the same URLhaus GitHub document table patch", () 
     assert.match(script, /µb\.loadFilterLists\(\)\.then\(\( \) => µb\.ardiaGhDocRestore\(\)\)/, name);
     assert.ok(script.includes("const ardiaGhDocMagic = 'ghdoc1-%s';\" % (sys.argv[3] if len(sys.argv) > 3 else '0')"), name);
     assert.match(script, /this\.ardiaBadFilterLines = new Set\(\);/, name);
+    assert.match(script, /this\.ardiaBadFilterGen = \(this\.ardiaBadFilterGen \| 0\) \+ 1;/, name);
+    assert.match(script, /ardiaBadFilterLines: Array\.from\(this\.ardiaBadFilterLines \|\| \[\]\)/, name);
+    assert.ok(script.includes("this.ardiaBadFilterLines = new Set(selfie.ardiaBadFilterLines);"), name);
   }
 });
 
@@ -272,6 +275,16 @@ test("a $badfilter rule cancels its compacted URLhaus rule through the compiled 
   );
   staticNetFilteringEngine.ardiaBadFilterLines.clear();
   await µb.ardiaGhDocRestore();
+  assert.equal(
+    µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"),
+    "||github.com/badactor/kit/blob/main/run.sh^$document",
+  );
+  staticNetFilteringEngine.ardiaBadFilterLines.add(JSON.stringify([badRule]));
+  staticNetFilteringEngine.ardiaBadFilterGen = (staticNetFilteringEngine.ardiaBadFilterGen | 0) + 1;
+  await µb.ardiaGhDocRestore();
+  assert.equal(µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"), "");
+  staticNetFilteringEngine.ardiaBadFilterLines = new Set();
+  staticNetFilteringEngine.ardiaBadFilterGen = (staticNetFilteringEngine.ardiaBadFilterGen | 0) + 1;
   assert.equal(
     µb.ardiaGhDocTest("https://github.com/BadActor/Kit/blob/main/run.sh"),
     "||github.com/badactor/kit/blob/main/run.sh^$document",

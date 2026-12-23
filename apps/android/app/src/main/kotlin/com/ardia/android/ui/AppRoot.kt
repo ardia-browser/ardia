@@ -187,20 +187,28 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             ?: flowOf(Triple<Int?, Boolean, Int?>(null, false, null))
     }.collectAsState(initial = Triple<Int?, Boolean, Int?>(null, false, null))
     val pageTone = rootPageChrome.first ?: parseTone(selected?.themeColor)
-    val restorePending by remember(page, restoring) {
-        if (!restoring) {
-            flowOf(false)
+    val restoreState by remember(page, restoring) {
+        if (restoring && page != null) {
+            page.state.map { restorePhase(it.failure != null, it.visibleCommits) }.distinctUntilChanged()
         } else {
-            page?.state?.map { it.failure == null && it.visibleCommits == 0L }?.distinctUntilChanged()
-                ?: flowOf(true)
+            flowOf(RestorePhase.Waiting)
         }
-    }.collectAsState(initial = restoring)
-    val showPreview = restoring && surface == Surface.Browsing && selected?.id == restoredId &&
-        request == null && restorePending
+    }.collectAsState(initial = RestorePhase.Waiting)
+    val showPreview = restoring && restoreState.shouldCover(
+        surface == Surface.Browsing, selected?.id, restoredId, request != null,
+    )
     if (restoring) {
-        LaunchedEffect(showPreview) {
-            if (showPreview) delay(RESTORE_PREVIEW_MILLIS)
+        LaunchedEffect(browser) {
+            delay(RESTORE_PREVIEW_MILLIS)
             restoring = false
+        }
+        if (!showPreview) {
+            SideEffect { restoring = false }
+        } else if (restoreState == RestorePhase.AwaitFrame && restoredId != null) {
+            LaunchedEffect(browser, page, restoredId) {
+                awaitWebViewDrawn(browser.shownPage, restoredId)
+                restoring = false
+            }
         }
     }
     val fullscreen = page?.fullscreen?.collectAsState()?.value

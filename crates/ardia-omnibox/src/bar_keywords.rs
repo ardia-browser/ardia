@@ -86,6 +86,17 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
     ("forceReload", &["hard reload", "hard refresh"]),
     ("toggleMute", &["mute", "unmute", "silence", "mute tab"]),
     (
+        "toggleReader",
+        &[
+            "show reader",
+            "reader",
+            "reader mode",
+            "reading mode",
+            "simplify page",
+            "article view",
+        ],
+    ),
+    (
         "toggleMute:site",
         &["mute site", "unmute site", "silence site"],
     ),
@@ -142,7 +153,11 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
     ),
     (
         "importBrowserData",
-        &["import bookmarks", "import passwords"],
+        &[
+            "import bookmarks",
+            "import passwords",
+            "import from another browser",
+        ],
     ),
     (
         "exportBookmarks",
@@ -182,6 +197,7 @@ mod tests {
         assert!(command_bar_keywords("setAppearance").is_empty());
         assert!(command_bar_keywords("togglePin").contains(&"pin tab"));
         assert!(command_bar_keywords("togglePin:row").contains(&"pinned tabs"));
+        assert!(command_bar_keywords("toggleReader").contains(&"reader"));
         assert!(command_bar_keywords("no-such-command").is_empty());
     }
 

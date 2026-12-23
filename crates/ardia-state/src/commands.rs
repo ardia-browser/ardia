@@ -949,6 +949,40 @@ mod tests {
     }
 
     #[test]
+    fn a_command_bar_title_keeps_every_menu_title_word_reachable() {
+        let stop = [
+            "the", "and", "for", "with", "from", "into", "not", "page", "tab", "this", "that",
+        ];
+        for spec in COMMANDS {
+            let id = spec.command.id();
+            if id.starts_with("std:") {
+                continue;
+            }
+            let title = spec.title.trim_end_matches(&['…', '.'][..]).to_lowercase();
+            let names = std::iter::once(spec.command_bar_title(None).to_lowercase())
+                .chain(crate::omnibox::bar_keywords::keyword_strings(id));
+            let words: Vec<String> = names
+                .flat_map(|name| {
+                    name.split(|c: char| !c.is_ascii_alphanumeric())
+                        .filter(|word| !word.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for word in title.split(|c: char| !c.is_ascii_alphanumeric()) {
+                if word.len() < 3 || stop.contains(&word) {
+                    continue;
+                }
+                let stem = &word[..word.len().saturating_sub(2).max(3).min(word.len())];
+                assert!(
+                    words.iter().any(|seen| seen.starts_with(stem)),
+                    "{id}: menu title word {word:?} is not reachable from the command bar title or its keywords"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn desktop_overrides_name_real_ids() {
         for (id, _) in DESKTOP_KEYS {
             assert!(Command::parse_id(id).is_some(), "{id}");

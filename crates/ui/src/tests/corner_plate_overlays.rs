@@ -480,6 +480,7 @@ fn bare_layout_on(width: f32, trailing: bool) -> crate::window::layout::ChromeLa
         layout: state::model::EffectiveLayout::FieldSidebar,
         inset: 9.0,
         sidebar_width: 236.0,
+        rail: 0.0,
         trailing,
         dock: 0.0,
         peek: 0.0,

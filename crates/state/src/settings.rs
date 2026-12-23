@@ -1,14 +1,13 @@
 use crate::ids::DEFAULT_PROFILE_ID;
 use crate::json::Fields;
 use crate::macros::string_enum;
-use crate::model::{PageEngine, SidebarSide, TabLayout};
+use crate::model::{CollapsedTabs, PageEngine, SidebarSide, TabLayout};
 use crate::omnibox::engines::{CustomSearchEngine, ExtensionSearchEngine, custom_engines_from};
 use crate::omnibox::site_search::{
     CustomSiteSearch, custom_site_searches_from, without_engine_shortcuts,
 };
 use indexmap::IndexMap;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use theme::SidebarTextSize;
 use theme::layout::{
@@ -378,6 +377,7 @@ settings! {
     tab_layout: "tabLayout" => TabLayout = TabLayout::Sidebar, any, true;
     sidebar_side: "sidebarSide" => SidebarSide = SidebarSide::Left, any, true;
     auto_hide_tabs: "autoHideTabs" => bool = false, any, true;
+    collapsed_tabs: "collapsedTabs" => CollapsedTabs = CollapsedTabs::Hidden, any, true;
     hide_toolbar_while_scrolling: "hideToolbarWhileScrolling" => bool = false, any, true;
     new_tab_position: "newTabPosition" => NewTabPosition = NewTabPosition::Bottom, any, true;
     new_tab_button_position: "newTabButtonPosition" => Placement = Placement::Bottom, any, true;
@@ -853,7 +853,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 166);
+        assert_eq!(SETTINGS.len(), 167);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

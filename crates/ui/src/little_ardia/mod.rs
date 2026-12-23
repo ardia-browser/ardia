@@ -1247,6 +1247,7 @@ impl LittleArdiaWindowView {
             layout: state::model::EffectiveLayout::Sidebar,
             inset,
             sidebar_width: 0.0,
+            rail: 0.0,
             trailing: false,
             dock: 0.0,
             peek: 0.0,

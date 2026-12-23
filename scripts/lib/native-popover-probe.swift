@@ -173,11 +173,12 @@ struct NativePopoverProbe {
 
   static func checkDownloadStates() {
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    let line = makeLabel("Example", weight: .medium).fittingSize.height
     for state in ["empty", "starting", "active", "paused", "blocked", "failed", "canceled", "deleted", "finished"] {
       let progress = ["starting", "active", "paused"].contains(state)
       let live = progress || state == "blocked"
       let item = DownloadItem(
-        id: "test", name: state == "starting" ? "Preparing…" : "Example.pdf", status: state,
+        id: "test", name: state == "starting" ? "Preparing…" : "Travel notes Kyoto_Autumn_Itinerary_Final_Version.pdf", status: state,
         path: "", identity: nil, progress: progress ? 0.3 : nil, paused: state == "paused",
         blocked: state == "blocked", done: state == "finished", exists: state != "deleted", downloading: live)
       let clearable = !live && state != "empty"
@@ -195,6 +196,8 @@ struct NativePopoverProbe {
         let buttons = children.compactMap { $0 as? NSButton }
         precondition(buttons.contains { $0.title == "Clear" } == clearable)
         if let row = rows.first {
+          let labels = views(row).compactMap { $0 as? NSTextField }
+          precondition(labels.allSatisfy { $0.bounds.height <= line }, "\(state) row wraps its text")
           let controls = views(row).compactMap { $0 as? NSButton }
           let names = controls.map { $0.toolTip ?? $0.title }
           if progress {

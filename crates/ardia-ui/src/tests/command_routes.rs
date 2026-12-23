@@ -1,7 +1,7 @@
 use ardia_state::commands::Command;
 use ardia_state::model::{TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
-use ardia_state::windows::NewTabTarget;
+use ardia_state::windows::{NewTabTarget, WindowKind};
 use ardia_state::{Action, TabId};
 use gpui::TestAppContext;
 
@@ -263,6 +263,26 @@ fn a_new_group_with_tabs_leaves_tiles_out_and_starts_renaming(cx: &mut TestAppCo
             .window(browser.window.as_str())
             .is_some_and(|w| w.chrome.selection.is_empty())
     );
+    let renaming = browser.view(cx, |view| view.ui.rename.clone());
+    assert_eq!(renaming, Some(RenameTarget::Group(group.id.clone())));
+}
+
+#[gpui::test]
+fn a_new_group_with_tabs_in_a_private_window_is_unpinned_and_starts_renaming(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.select_tabs(cx, vec![a.clone(), b.clone()]);
+    run(&browser, cx, "newGroupWithTabs");
+    let group = browser
+        .state()
+        .group_of(a.as_str())
+        .cloned()
+        .expect("a is grouped");
+    assert_eq!(group.tab_ids, vec![a, b]);
+    assert!(!group.pinned);
     let renaming = browser.view(cx, |view| view.ui.rename.clone());
     assert_eq!(renaming, Some(RenameTarget::Group(group.id.clone())));
 }

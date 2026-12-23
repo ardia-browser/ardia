@@ -101,6 +101,15 @@ pub(super) async fn allows_link(app: &AppCoordinator, url: &str) -> Result<bool,
 }
 
 impl Destination {
+    fn stopped(&self, error: ControlError, accepted: Vec<usize>) -> Result<Value, ControlError> {
+        let reason = match error.code {
+            PROFILE_CHANGED => PROFILE_CHANGED,
+            "no_window" if self.progress.window.is_some() => WINDOW_CLOSED,
+            _ => return Err(error),
+        };
+        Ok(json!({"accepted": accepted, "stopped": reason}))
+    }
+
     async fn deliver(
         mut self,
         app: &AppCoordinator,
@@ -114,6 +123,9 @@ impl Destination {
             return Err(ControlError::new("failed", QUITTING));
         }
         app.control_admits(connection, OPEN_WINDOW)?;
+        if let Err(error) = self.progress.check_destination(app) {
+            return self.stopped(error, accepted);
+        }
         if urls.is_empty() {
             if self.private {
                 self.progress
@@ -127,7 +139,8 @@ impl Destination {
                 continue;
             };
             let before = self.progress.links;
-            self.progress
+            if let Err(error) = self
+                .progress
                 .decide_link(
                     &app.weak(),
                     self.private,
@@ -135,7 +148,10 @@ impl Destination {
                     &[WINDOWS_OPENED],
                     connection,
                 )
-                .await?;
+                .await
+            {
+                return self.stopped(error, accepted);
+            }
             if self.progress.links > before {
                 accepted.push(index);
             }

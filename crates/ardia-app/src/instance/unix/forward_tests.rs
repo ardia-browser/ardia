@@ -100,6 +100,50 @@ fn a_partial_batch_does_not_discard_the_remaining_links() {
 }
 
 #[test]
+fn a_profile_switch_reports_skipped_and_unsent_positions_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = launch(dir.path(), "--new-window");
+    config.open_urls = (0..129).map(|i| format!("https://a.test/{i}")).collect();
+    let accepted: Vec<_> = (1..63).collect();
+    let stopped = json!({"result":{"accepted":accepted,"stopped":"profile_changed"}});
+    let server = serve(&config, [Some(Value::Null), Some(stopped)].into_iter());
+    let error = crate::instance::forward_window(
+        &config,
+        crate::launch_open::LaunchWindow::New,
+        Duration::ZERO,
+        None,
+        "Ardia",
+    )
+    .unwrap_err();
+    assert_eq!(server.join().unwrap().len(), 2);
+    assert!(error.contains("126 of 129"), "{error}");
+    assert!(error.contains("[65, 128, 129]"), "{error}");
+    assert!(error.contains("profile"));
+    assert!(!error.contains("a.test"));
+}
+
+#[test]
+fn closing_between_batches_reports_the_skipped_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = launch(dir.path(), "--new-window");
+    config.open_urls = (0..65).map(|i| format!("https://a.test/{i}")).collect();
+    let stopped = json!({"result":{"accepted":[],"stopped":"window_closed"}});
+    let server = serve(&config, [Some(Value::Null), Some(stopped)].into_iter());
+    let error = crate::instance::forward_window(
+        &config,
+        crate::launch_open::LaunchWindow::New,
+        Duration::ZERO,
+        None,
+        "Ardia",
+    )
+    .unwrap_err();
+    assert_eq!(server.join().unwrap().len(), 2);
+    assert!(error.contains("window closed"), "{error}");
+    assert!(error.contains("64 of 65"), "{error}");
+    assert!(error.contains("[65]"), "{error}");
+}
+
+#[test]
 fn forwarded_window_reports_progress_after_a_failed_second_batch() {
     for reply in [
         Some(json!({"error":{"code":"refused","message":"refused"}})),

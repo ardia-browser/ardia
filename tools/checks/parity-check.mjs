@@ -172,7 +172,7 @@ const PHONE_ACTION_CALLS = {
     folder: "apps/android/app/src/main",
     shareSheet: "kotlin/com/ardia/android/share",
     extension: ".kt",
-    call: (action) => new RegExp(`\\bapply\\(.*\\bTabAction\\.${action}\\b`),
+    call: (action) => new RegExp(`\\bapply\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\)|\\()*?(?<!\\bis\\s+)\\bTabAction\\.${action}\\b`),
   },
 };
 

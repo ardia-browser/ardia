@@ -7,10 +7,7 @@ pub const SUGGESTION_CHOSEN_EVENT: &str = "suggestion_chosen";
 pub(crate) struct CopyFailed;
 
 impl super::CommandPanel {
-    pub(crate) fn copy_highlighted_url(
-        &self,
-        cx: &mut gpui::App,
-    ) -> Option<Result<Toast, CopyFailed>> {
+    pub(super) fn copyable_url(&self) -> Option<&str> {
         if !self.is_open() || self.typed.trim().is_empty() {
             return None;
         }
@@ -18,11 +15,16 @@ impl super::CommandPanel {
         else {
             return None;
         };
-        if url.is_empty() || super::is_bookmarklet(url) {
-            return None;
-        }
+        (!url.is_empty() && !super::is_bookmarklet(url)).then_some(url)
+    }
+
+    pub(crate) fn copy_highlighted_url(
+        &self,
+        cx: &mut gpui::App,
+    ) -> Option<Result<Toast, CopyFailed>> {
+        let url = self.copyable_url()?;
         let text = ardia_state::omnibox::url::clean_url(url);
-        let cleaned = text != *url;
+        let cleaned = text != url;
         if !cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)) {
             return Some(Err(CopyFailed));
         }

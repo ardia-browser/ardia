@@ -41,7 +41,7 @@ impl RowAction {
         }
     }
 
-    pub fn keys(self, row: &Suggestion, state: &BrowserState) -> Option<String> {
+    fn keys(self, copies_row: bool, state: &BrowserState) -> Option<String> {
         let platform = crate::platform::Platform::current();
         let enter = |option, shift| {
             let held = Modifiers {
@@ -57,11 +57,9 @@ impl RowAction {
             RowAction::OpenInBackground => {
                 crate::keybindings::hint(state, Command::OpenResultInBackground.id())
             }
-            RowAction::CopyUrl => {
-                matches!(row, Suggestion::Page { .. } | Suggestion::Provider { .. })
-                    .then(|| crate::keybindings::hint(state, Command::CopyUrl.id()))
-                    .flatten()
-            }
+            RowAction::CopyUrl => copies_row
+                .then(|| crate::keybindings::hint(state, Command::CopyUrl.id()))
+                .flatten(),
         }
     }
 }
@@ -83,7 +81,9 @@ pub struct RowActions {
 }
 
 pub fn actions_for(row: &Suggestion, can_split: bool) -> Vec<RowAction> {
-    if row.url().is_none_or(|url| url.starts_with("javascript:")) {
+    if matches!(row, Suggestion::Calc { .. })
+        || row.url().is_none_or(|url| url.starts_with("javascript:"))
+    {
         return Vec::new();
     }
     let open = match row {
@@ -100,7 +100,7 @@ pub fn actions_for(row: &Suggestion, can_split: bool) -> Vec<RowAction> {
 }
 
 impl CommandPanel {
-    pub fn actions_row(&self) -> Option<(usize, &Suggestion)> {
+    fn actions_row(&self) -> Option<(usize, &Suggestion)> {
         let wanted = &self.row_actions.as_ref()?.row_key;
         self.result
             .items
@@ -122,6 +122,10 @@ impl CommandPanel {
         self.actions_row()
             .map(|(_, row)| actions_for(row, self.split_from))
             .unwrap_or_default()
+    }
+
+    pub fn row_action_keys(&self, action: RowAction, state: &BrowserState) -> Option<String> {
+        action.keys(self.copyable_url().is_some(), state)
     }
 
     pub(super) fn route_to_row_actions(&mut self, msg: PanelMsg) -> PanelMsg {
@@ -347,5 +351,15 @@ mod tests {
         };
         assert!(actions_for(&command, true).is_empty());
         assert!(actions_for(&page("javascript:void(0)", false), true).is_empty());
+    }
+
+    #[test]
+    fn a_calculation_offers_no_page_actions() {
+        let calc = Suggestion::Calc {
+            expression: "2+2".into(),
+            value: "4".into(),
+            url: "https://www.google.com/search?q=2%2B2".into(),
+        };
+        assert!(actions_for(&calc, true).is_empty());
     }
 }

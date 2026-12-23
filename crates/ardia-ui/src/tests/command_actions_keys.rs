@@ -276,8 +276,8 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
     let browser = bar_with_results(cx);
     let keys = |cx: &mut TestAppContext, action: RowAction| {
         browser.view(cx, |view| {
-            let (_, row) = view.panel.actions_row().expect("the list is open");
-            action.keys(row, &view.state)
+            assert!(view.panel.actions_open());
+            view.panel.row_action_keys(action, &view.state)
         })
     };
     browser.keys(cx, "cmd-k");
@@ -294,4 +294,29 @@ fn the_list_shows_the_keys_that_work(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("https://example.org"));
     rebind(&browser, cx, "openResultInBackground", Some("⇧↩"));
     assert_eq!(keys(cx, RowAction::OpenInBackground).as_deref(), Some("⇧↩"));
+}
+
+#[gpui::test]
+fn an_empty_bar_shows_no_copy_key_for_another_tab(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    rebind(&browser, cx, "showActions", Some("⌘K"));
+    browser.patch(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));
+    browser.new_tab(cx, "https://news.example/story");
+    settle(&browser, cx);
+    browser.keys(cx, "cmd-t");
+    settle(&browser, cx);
+    if browser.view(cx, |view| view.panel.chosen().is_none()) {
+        browser.keys(cx, "down");
+    }
+    browser.keys(cx, "cmd-k");
+    let (typed, first, copy) = browser.view(cx, |view| {
+        let panel = &view.panel;
+        (
+            panel.typed().to_owned(),
+            panel.row_action_list().first().copied(),
+            panel.row_action_keys(RowAction::CopyUrl, &view.state),
+        )
+    });
+    assert_eq!((typed.as_str(), first), ("", Some(RowAction::SwitchToTab)));
+    assert_eq!(copy, None);
 }

@@ -490,7 +490,7 @@ internal fun BrowsingBar(
         state.progress,
         state.security,
         tab.isPrivate,
-        line.size,
+        line.map { it.id },
         allGroups,
     ) {
         val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }

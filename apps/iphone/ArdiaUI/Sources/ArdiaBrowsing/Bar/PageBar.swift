@@ -58,7 +58,7 @@ struct PageBar: View {
   private var showsForward: Bool { page.canGoForward }
 
   var body: some View {
-    PullGlassContainer(gap: geometry.gap) {
+    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       ZStack {
         if presentation == .expanded {
           row
@@ -100,11 +100,12 @@ struct PageBar: View {
     let tabs = geometry.tabsButton
     return ZStack {
       navButton
-        .frame(width: nav.width, height: geometry.control)
-        .overlay(alignment: .leading) {
+        .frame(width: nav.width, height: nav.height, alignment: geometry.strip == nil ? .center : .bottom)
+        .overlay(alignment: geometry.strip == nil ? .leading : .bottom) {
           PullGhost(fold: fold) { _ in
             PullLeadingGhost()
               .frame(width: geometry.control, height: geometry.control)
+              .offset(y: geometry.pullGhostDrop)
           }
         }
         .clipShape(.capsule)
@@ -274,10 +275,14 @@ struct PageBar: View {
   }
 
   private var navButton: some View {
-    HStack(spacing: 0) {
+    let layout = AnyLayout.bar(strip: geometry.strip, gap: 0)
+    return layout {
       navGlyph("chevron.left", label: String(localized: "Back"), enabled: page.canGoBack, action: actions.goBack)
+        .frame(height: geometry.strip?.control)
       if showsForward {
         navGlyph("chevron.right", label: String(localized: "Forward"), enabled: true, action: actions.goForward)
+          .frame(height: geometry.strip == nil ? nil : geometry.navSlot)
+          .padding(.bottom, geometry.strip?.control ?? 0)
           .transition(.opacity)
       }
     }
@@ -317,7 +322,7 @@ struct PageBar: View {
         .padding(.trailing, BarLabel.spacing)
         .accessibilityHidden(true)
     } else if !incognito {
-      Favicon(image: nil, pageURL: page.url?.absoluteString, size: size)
+      Favicon(image: nil, pageURL: page.url?.absoluteString, isPrivate: incognito, size: size)
         .frame(width: size * siteIcon, alignment: .leading)
         .opacity(siteIcon)
         .padding(.trailing, BarLabel.spacing * siteIcon)
@@ -370,19 +375,6 @@ struct PageBar: View {
   }
 }
 
-private struct PullGlassContainer<Content: View>: View {
-  let gap: CGFloat
-  @ViewBuilder let content: Content
-  @Environment(\.deckTransition) private var deckTransition
-
-  var body: some View {
-    let ghosts = deckTransition?.bar?.ghosts ?? 0
-    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing + (min(gap, GlassTokens.barMergeSpacing) - GlassTokens.barMergeSpacing) * ghosts) {
-      content
-    }
-  }
-}
-
 private struct PullGlyphs: ViewModifier {
   @Environment(\.deckTransition) private var deckTransition
 
@@ -410,6 +402,27 @@ private struct PullGhost<Ghost: View>: View {
 private struct PullLeadingGhost: View {
   var body: some View {
     Image(systemName: "magnifyingglass").font(.system(size: BarGlyph.deckGhost, weight: .medium))
+  }
+}
+
+struct DeckRaisedStandIn: View {
+  let geometry: BarGeometry
+  let incognito: Bool
+  @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.glassClarity) private var clarity
+
+  var body: some View {
+    if let frame = geometry.deckRaisedButton, let bar = deckTransition?.bar, bar.handed {
+      PullLeadingGhost()
+        .fontWeight(.medium)
+        .foregroundStyle(.primary)
+        .frame(width: frame.width, height: frame.height)
+        .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: incognito), clarity: clarity, in: .circle)
+        .position(x: frame.midX, y: frame.midY)
+        .incognitoGlassScheme(incognito)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
   }
 }
 

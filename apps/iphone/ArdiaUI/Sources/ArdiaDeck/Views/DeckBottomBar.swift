@@ -7,6 +7,8 @@ import UIKit
 struct DeckBottomBar: View {
   let deck: DeckModel
   let gap: CGFloat
+  let strip: BarStrip?
+  let raisedHandedOff: Bool
   let onSelectSegment: (DeckSegment) -> Void
   let onNewTab: (Bool) -> Void
 
@@ -17,10 +19,12 @@ struct DeckBottomBar: View {
   private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
-    GlassEffectContainer(spacing: gap) {
-      HStack(spacing: gap) {
+    let layout = AnyLayout.bar(strip: strip, gap: gap)
+    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
+      layout {
         if isSearching {
           DeckSearchField(deck: deck, autoFocus: true, onDismiss: dismissSearch)
+            .opacity(raisedHandedOff ? 0 : 1)
             .glassEffectID("deckSearch", in: barMorph)
           DeckSearchCloseButton(incognito: incognito, action: dismissSearch)
             .glassEffectID("deckSearchClose", in: barMorph)
@@ -30,11 +34,12 @@ struct DeckBottomBar: View {
               isSearching = true
             }
           }
+          .opacity(raisedHandedOff ? 0 : 1)
           .glassEffectID("deckSearch", in: barMorph)
-          Spacer(minLength: 0)
+          if strip == nil { Spacer(minLength: 0) }
           DeckSidePill(deck: deck, onSelectSegment: onSelectSegment)
             .glassEffectID("deckSidePill", in: barMorph)
-          Spacer(minLength: 0)
+          if strip == nil { Spacer(minLength: 0) }
           DeckPlusButton(deck: deck, onNewTab: onNewTab)
         }
       }
@@ -312,7 +317,7 @@ struct DeckPlusButton: View {
     .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito))
     .contextMenu { menu }
     .roundMenuPreview()
-    .accessibilityLabel("New Tab")
+    .accessibilityLabel(incognito ? "New Incognito Tab" : "New Tab")
     .confirmationDialog(
       deck.confirmation?.title ?? "",
       isPresented: confirmationShown,

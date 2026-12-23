@@ -500,9 +500,15 @@ impl JobQueue {
         servers
     }
 
-    fn explicit_withdrawal_finished(&self, backend: Backend, server: u32) {
+    fn explicit_withdrawal_finished(&self, shared: &Shared, backend: Backend, server: u32) {
         let mut pending = self.pending.lock();
-        if pending.explicit_removals.remove(&(backend, server)) {
+        let waiting = shared
+            .state(backend)
+            .tracked
+            .lock()
+            .withdrawals
+            .contains_key(&server);
+        if !waiting && pending.explicit_removals.remove(&(backend, server)) {
             self.ready.notify_one();
         }
     }
@@ -1158,7 +1164,7 @@ async fn withdrawals_loop(
 
     enum Event {
         Changed(bool),
-        Done(Option<(Backend, u32, CloseOutcome)>),
+        Done(Option<(Backend, u32, bool)>),
         Timer,
     }
 
@@ -1201,7 +1207,7 @@ async fn withdrawals_loop(
                     let shared = shared.clone();
                     let connection = connection.clone();
                     tasks.push(Box::pin(async move {
-                        let outcome = close_server(
+                        let retry = close_server(
                             shared.state(backend),
                             &connection,
                             backend,
@@ -1211,7 +1217,7 @@ async fn withdrawals_loop(
                             CLOSE_ATTEMPTS,
                         )
                         .await;
-                        (backend, server, outcome)
+                        (backend, server, retry)
                     }));
                 }
                 earliest = due
@@ -1222,7 +1228,7 @@ async fn withdrawals_loop(
                     .min();
             }
             for server in finished {
-                jobs.explicit_withdrawal_finished(backend, server);
+                jobs.explicit_withdrawal_finished(&shared, backend, server);
             }
         }
         if !channel_open && tasks.is_empty() && earliest.is_none() {
@@ -1265,29 +1271,19 @@ async fn withdrawals_loop(
                     }
                 }
             }
-            Event::Done(Some((backend, server, outcome))) => {
-                if outcome == CloseOutcome::Superseded {
-                    continue;
-                }
-                if outcome == CloseOutcome::Retry {
+            Event::Done(Some((backend, server, retry))) => {
+                if retry {
                     schedule.lock().schedule_server(
                         backend,
                         server,
                         Instant::now() + shared.withdrawal_backoff,
                     );
                 }
-                jobs.explicit_withdrawal_finished(backend, server);
+                jobs.explicit_withdrawal_finished(&shared, backend, server);
             }
             Event::Done(None) | Event::Timer => {}
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CloseOutcome {
-    Finished,
-    Retry,
-    Superseded,
 }
 
 async fn close_server(
@@ -1298,7 +1294,7 @@ async fn close_server(
     server: u32,
     claim: u64,
     attempts: usize,
-) -> CloseOutcome {
+) -> bool {
     let mut closed = false;
     for attempt in 0..attempts {
         if state.tracked.lock().closing_requests.get(&server) != Some(&claim) {
@@ -1319,16 +1315,14 @@ async fn close_server(
         }
     }
     let mut tracked = state.tracked.lock();
-    if tracked.closing_requests.get(&server) == Some(&claim) {
-        tracked.closing_requests.remove(&server);
-        if !closed {
-            return CloseOutcome::Retry;
-        }
-        tracked.forget_server(server);
-    } else if tracked.withdrawals.contains_key(&server) {
-        return CloseOutcome::Superseded;
+    if tracked.closing_requests.get(&server) != Some(&claim) {
+        return false;
     }
-    CloseOutcome::Finished
+    tracked.closing_requests.remove(&server);
+    if closed {
+        tracked.forget_server(server);
+    }
+    !closed
 }
 
 enum Slot {
@@ -3229,6 +3223,21 @@ mod tests {
         withdrawals.schedule(Desktop, Instant::now());
         replacement.close_in(SHORT_WAIT, 42);
         env.wait_withdrawals(Desktop);
+    }
+
+    #[test]
+    fn an_old_close_finishing_late_does_not_end_the_wait_for_a_reused_id() {
+        let shared = DesktopNotifications::answering(None, None).shared.clone();
+        let jobs = JobQueue::default();
+        let tracked = &shared.state(Desktop).tracked;
+        tracked.lock().withdrawals.insert(42, "new".into());
+        let ids = HashSet::from(["new".to_owned()]);
+        assert_eq!(jobs.begin_explicit_removals(&shared, Desktop, &ids), [42]);
+        jobs.explicit_withdrawal_finished(&shared, Desktop, 42);
+        assert!(!jobs.pending.lock().explicit_removals.is_empty());
+        tracked.lock().forget_server(42);
+        jobs.explicit_withdrawal_finished(&shared, Desktop, 42);
+        assert!(jobs.pending.lock().explicit_removals.is_empty());
     }
 
     #[test]

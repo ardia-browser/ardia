@@ -372,6 +372,14 @@ impl AppCoordinator {
                 let Some(page_id) = display_id(&data) else {
                     return;
                 };
+                if let Some(page) = popup.or_else(|| self.engine_tab(tab)) {
+                    self.call_engine_frame(
+                        page,
+                        &message.frame_id,
+                        "displayMediaSeen",
+                        json!({ "id": page_id }).to_string(),
+                    );
+                }
                 let refuse = || {
                     if let Some(page) = popup.or_else(|| self.engine_tab(tab)) {
                         self.answer_engine_page(page, &message.frame_id, page_id, None, false);
@@ -496,6 +504,15 @@ impl AppCoordinator {
             frame,
             "displayMedia",
             json!({ "id": page_id, "sourceId": source, "audio": audio }).to_string(),
+        );
+    }
+
+    fn answer_native_display_page(&self, page: EngineTabId, frame: &str, page_id: u32) {
+        self.call_engine_frame(
+            page,
+            frame,
+            "displayMedia",
+            json!({ "id": page_id, "native": true }).to_string(),
         );
     }
 
@@ -2098,7 +2115,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unlisted_page_that_is_no_known_popup_is_refused_not_left_pending() {
+    fn an_unlisted_page_that_is_no_known_popup_is_answered_with_the_native_picker() {
         let (_scope, app, engine, tab) = share_test_app();
         let popup = huddle_popup(&app, &engine, &tab);
         app.bridge.lock().share.popups.remove(&popup);
@@ -2107,8 +2124,29 @@ mod tests {
         assert!(app.display_request_for(&tab).is_none());
         assert_eq!(
             answers_to(&engine, popup),
-            vec![json!({ "id": 18, "sourceId": null, "audio": false })]
+            vec![json!({ "id": 18, "native": true })]
         );
+    }
+
+    #[test]
+    fn a_listed_tabs_share_request_is_acknowledged_before_the_picker_answers() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let page = app.engine_tab(&tab).expect("the tab's page");
+        send_display_request(&app, &tab, 21);
+        let seen: Vec<Value> = engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Tab(
+                    called,
+                    TabCommand::CallFrame { frame, kind, json },
+                ) if called == page && frame == "frame-1" && kind == "displayMediaSeen" => {
+                    serde_json::from_str(&json).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, vec![json!({ "id": 21 })]);
     }
 
     #[test]

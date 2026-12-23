@@ -6,6 +6,8 @@
 #include <string_view>
 #include <utility>
 
+#define BUILDFLAG(flag) (flag)
+
 namespace ui {
 enum Phase { Press, Drag, Release };
 struct MouseEvent {
@@ -91,6 +93,9 @@ struct PictureInPictureWindowManager {
 namespace views {
 struct Widget {
   bool visible = false;
+  bool join_all_spaces = false;
+  bool on_other_spaces = false;
+  bool on_other_spaces_when_shown = false;
   bool enabled = true;
   bool capture = false;
   bool pressed = false;
@@ -102,7 +107,15 @@ struct Widget {
   bool GetCanProcessEventsWithinSubtree() const { return enabled; }
   bool IsVisible() const { return visible; }
   bool IsClosed() const { return false; }
-  void ShowInactive() { visible = true; }
+  void SetVisibleOnAllWorkspaces(bool join) {
+    if (join_all_spaces == join) return;
+    join_all_spaces = join;
+    on_other_spaces = join;
+  }
+  void ShowInactive() {
+    on_other_spaces_when_shown = on_other_spaces;
+    visible = true;
+  }
   void Hide() { visible = false; }
   void OnMouseCaptureLost() {
     if (pressed && control == "seek") progress.OnMouseCaptureLost();
@@ -119,6 +132,7 @@ void ResetArdiaPictureInPictureFade(views::Widget*) {}
 void FadeOutArdiaPictureInPicture(views::Widget*, base::TimeDelta) {}
 
 struct VideoOverlayWindowViews : views::Widget {
+  void ShowInactive() { SetVisibleOnAllWorkspaces(true); }
   virtual bool CanHandleInput() const { return true; }
   virtual void Activate() = 0;
   enum State { kPlaying, kPaused };
@@ -186,6 +200,22 @@ int main(int argc, char** argv) {
   window.control = argv[1];
   const std::string_view scenario = argv[2];
   window.ShowInactive();
+  if (scenario == "fullscreen-exit") {
+    Require(window.on_other_spaces);
+    for (auto fade : {kHideFade, kCloseFade, base::TimeDelta{0}}) {
+      window.ac_hide_fade_ = fade;
+      window.Hide();
+      if (fade.is_positive()) Require(window.visible && window.on_other_spaces);
+      window.ac_hide_timer_.Fire();
+      Require(!window.visible);
+      const bool joined_while_hidden = window.join_all_spaces;
+      window.on_other_spaces = false;
+      window.ShowInactive();
+      Require(window.on_other_spaces_when_shown);
+      Require(!joined_while_hidden);
+    }
+    return 0;
+  }
   if (scenario != "during" && scenario != "before-reset") {
     window.Send(ui::Press);
     window.Send(ui::Drag);
@@ -199,7 +229,7 @@ int main(int argc, char** argv) {
     window.session.origin = 2;
     window.ShowInactive();
     window.ac_hide_timer_.Fire();
-    Require(window.visible && window.enabled);
+    Require(window.visible && window.enabled && window.on_other_spaces);
   }
   if (scenario == "during" || scenario == "before-reset") window.Send(ui::Press);
   window.Send(ui::Drag);

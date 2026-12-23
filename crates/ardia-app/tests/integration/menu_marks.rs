@@ -1,3 +1,4 @@
+use ardia_app::control_scope::ControlScope;
 use ardia_state::ProfileId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::model::TabPin;
@@ -189,6 +190,7 @@ fn offers_pinned_fold(h: &Harness) -> bool {
 
 #[test]
 fn pinned_tabs_only_in_a_nested_folder_can_be_collapsed_from_the_menu() {
+    let _scope = ControlScope::isolated();
     let h = Harness::new("menu-marks");
     let tab = h.open_active("https://nested.example/");
     assert!(!offers_pinned_fold(&h));
@@ -211,6 +213,7 @@ fn pinned_tabs_only_in_a_nested_folder_can_be_collapsed_from_the_menu() {
 
 #[test]
 fn a_blank_tab_alone_in_a_nested_folder_can_be_collapsed_while_the_sidebar_lists_it() {
+    let _scope = ControlScope::isolated();
     let h = Harness::new("menu-marks");
     let tab = h.open_active("https://outer.example/");
     h.app

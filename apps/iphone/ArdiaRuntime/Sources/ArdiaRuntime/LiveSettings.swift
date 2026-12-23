@@ -89,7 +89,6 @@ public final class LiveSettings: SettingsServices {
     var next: [SettingsKey: SettingsValue] = [:]
     for (key, core) in keys { next[key] = SettingsBridge.appValue(settings.get(key: core), for: key) }
     if next != values { values = next }
-    UserDefaults.standard.set(bool(.pageSummaries), forKey: SettingsKey.pageSummaries.rawValue)
   }
 
   public func value(_ key: SettingsKey) -> SettingsValue {
@@ -110,7 +109,6 @@ public final class LiveSettings: SettingsServices {
     case .searchEngine, .searchSuggestions: runtime.configureOmnibox(client, customEngines: runtime.syncView?.search?.customEngines ?? [])
     case .blockingAds, .blockingTrackers, .blockingCookieBanners: hooks.refreshBlocking()
     case .nightShade: hooks.nightShadeChanged()
-    case .pageSummaries: UserDefaults.standard.set(bool(.pageSummaries), forKey: SettingsKey.pageSummaries.rawValue)
     default: break
     }
   }

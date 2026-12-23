@@ -227,7 +227,7 @@ settings! {
     FilterSelection = "filters.selection", Kind::Pattern(id_list), SettingValue::Unset;
     MyFilters = "filters.myFilters", Kind::Text { longest: 1024 * 1024 }, SettingValue::Text(String::new());
     TranslateLanguage = "browsing.translateLanguage", Kind::Pattern(language_code), SettingValue::Unset;
-    PageSummaries = "pageSummaries.enabled", Kind::Flag, SettingValue::Bool(true);
+    PageSummaries = "pageSummaries.enabled", Kind::Flag, SettingValue::Bool(false);
     TalkToMe = "talkToMe.enabled", Kind::Flag, SettingValue::Bool(false);
     TalkToMeVoice = "talkToMe.voice", Kind::Text { longest: 64 }, SettingValue::Text("Harper".into());
     TalkToMeSpeed = "talkToMe.speed", Kind::Number { min: 0.5, max: 3.0, step: 0.05 }, SettingValue::Number(1.0);

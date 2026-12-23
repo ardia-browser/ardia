@@ -30,6 +30,14 @@ fn every_key_is_unique_round_trips_and_default_validates() {
 }
 
 #[test]
+fn page_summaries_stay_off_until_turned_on() {
+    assert_eq!(
+        Settings::default().get(SettingKey::PageSummaries),
+        SettingValue::Bool(false)
+    );
+}
+
+#[test]
 fn auto_archive_uses_shared_archive_intervals() {
     assert_eq!(
         Settings::default().get(SettingKey::AutoArchiveInterval),

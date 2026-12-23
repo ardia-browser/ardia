@@ -127,6 +127,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var legacy = LegacyOutcome.skipped
     if importsLegacy {
       legacy = await LegacyExpoImport.run(client, paths: paths)
+      ExpoSummarySwitch.carry(after: legacy, into: client.settings)
     }
     if legacy == .failed || legacy == .newer {
       let code: ArdiaShell.StorageCode = legacy == .newer ? .newerSchema : .io

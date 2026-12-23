@@ -145,7 +145,7 @@ public final class LiveServices {
     }
     web.opensAppLinks = { [weak settings] in settings?.choice(.appLinks, as: AppLinks.self) == .app }
     web.summarizer = OnDeviceSummarizer(isEnabled: { [weak settings] in
-      settings?.bool(.pageSummaries) ?? UserDefaults.standard.bool(forKey: OnDeviceSummarizer.enabledKey)
+      settings?.bool(.pageSummaries) ?? false
     })
     web.background = SystemBackgroundWork()
     web.prewarm()

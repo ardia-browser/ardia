@@ -65,7 +65,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .mediaSkipSeconds: .number(15)
     case .clearDataOnExit: .bool(false)
     case .blockingAds, .blockingTrackers, .blockingCookieBanners: .bool(true)
-    case .pageSummaries: .bool(true)
+    case .pageSummaries: .bool(false)
     case .telemetrySharing: .bool(false)
     }
   }

@@ -378,10 +378,16 @@ fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<Com
                     });
                 }
             } else {
+                let title = spec.command_bar_title(None);
+                let menu_title = spec.title.trim_end_matches('…');
+                let mut keywords = keyword_strings(base);
+                if !title.contains(menu_title) {
+                    keywords.push(menu_title.to_owned());
+                }
                 rows.push(CommandAction {
                     id: base.to_owned(),
-                    title: spec.command_bar_title(None),
-                    keywords: keyword_strings(base),
+                    title,
+                    keywords,
                     hint: None,
                     icon: spec.symbol.map(str::to_owned),
                 });
@@ -2222,6 +2228,60 @@ mod tests {
                 _ => "setAppearance:dark",
             };
             assert_eq!(ids.first().copied(), Some(expected), "{query}: {ids:?}");
+        }
+    }
+
+    #[test]
+    fn the_command_bar_finds_the_reader_by_every_name_it_goes_by() {
+        let actions = base_actions(Platform::current(), false);
+        for query in [
+            "reader",
+            "show reader",
+            "hide reader",
+            "reader mode",
+            "reading mode",
+        ] {
+            let found = ardia_state::omnibox::suggest::match_actions(query, &actions, 4);
+            let ids: Vec<&str> = found.iter().map(|(a, _, _)| a.id.as_str()).collect();
+            assert_eq!(
+                ids.first().copied(),
+                Some(Command::ToggleReader.id()),
+                "{query}: {ids:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_command_bar_finds_every_command_by_its_menu_title() {
+        for platform in Platform::ALL {
+            let actions = base_actions(platform, false);
+            let missing: Vec<&str> = COMMANDS
+                .iter()
+                .filter(|spec| actions.iter().any(|a| a.id == spec.command.id()))
+                .filter(|spec| {
+                    !ardia_state::omnibox::suggest::match_actions(spec.title, &actions, 4)
+                        .iter()
+                        .any(|(a, _, _)| a.id == spec.command.id())
+                })
+                .map(|spec| spec.title)
+                .collect();
+            assert!(missing.is_empty(), "{platform:?} misses {missing:?}");
+        }
+    }
+
+    #[test]
+    fn a_short_menu_title_the_row_already_shows_leaves_enter_to_the_web_search() {
+        for platform in Platform::ALL {
+            let actions = base_actions(platform, false);
+            for query in ["capture", "duplicate", "find", "reader", "rename"] {
+                let exact: Vec<&str> =
+                    ardia_state::omnibox::suggest::match_actions(query, &actions, 4)
+                        .iter()
+                        .filter(|(_, _, exact)| *exact)
+                        .map(|(a, _, _)| a.id.as_str())
+                        .collect();
+                assert!(exact.is_empty(), "{platform:?} {query}: {exact:?}");
+            }
         }
     }
 

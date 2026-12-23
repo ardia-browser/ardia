@@ -163,3 +163,31 @@ fn settings_hides_and_shows_a_profile_but_never_the_last_shown_one(cx: &mut Test
         "Show Profile"
     );
 }
+
+#[gpui::test]
+fn dragging_a_dot_past_a_hidden_profile_leaves_the_hidden_one_in_place(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for name in ["Hidden", "Work", "Home"] {
+        browser.create_profile(cx, name, None);
+    }
+    let order = browser.state().profile_order.to_vec();
+    let [first, hidden, work, home] = order.as_slice() else {
+        panic!("four profiles: {order:?}");
+    };
+    set_hidden(&browser, cx, hidden, true);
+
+    let from = browser.drawn(cx, dot_selector(home)).center();
+    let to = browser.drawn(cx, dot_selector(work)).center();
+    let step = (to - from) / 4.0;
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(from, None, Modifiers::none());
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for k in 1..=5 {
+        visual.simulate_mouse_move(from + step * k as f32, MouseButton::Left, Modifiers::none());
+    }
+    visual.simulate_mouse_up(from + step * 5.0, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+
+    let moved = [first, hidden, home, work].map(ProfileId::clone);
+    assert_eq!(browser.state().profile_order.to_vec(), moved);
+}

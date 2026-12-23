@@ -180,6 +180,21 @@ pub fn moved_order(ids: &[ProfileId], from: usize, to: usize) -> Vec<ProfileId> 
     out
 }
 
+fn around_hidden(everyone: &[ProfileId], shown: Vec<ProfileId>) -> Vec<ProfileId> {
+    let mut next = shown.iter();
+    everyone
+        .iter()
+        .filter_map(|id| {
+            if shown.contains(id) {
+                next.next()
+            } else {
+                Some(id)
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Clone, Debug)]
 struct Reorder {
     id: ProfileId,
@@ -427,6 +442,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
         let emit = c.emit.clone();
         let key = key.clone();
         let ids = ids.clone();
+        let everyone = c.state.profile_order.clone();
         let widths = widths.clone();
         move |window: &mut gpui::Window, cx: &mut gpui::App| {
             let done = with_footer(&key, |s| s.reorder.take());
@@ -443,7 +459,7 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                 ardia_telemetry::counts::count("profile_dot_reorders");
                 emit.send(
                     Msg::Store(Action::ReorderProfiles {
-                        order: moved_order(&ids, from, to),
+                        order: around_hidden(&everyone, moved_order(&ids, from, to)),
                     }),
                     window,
                     cx,

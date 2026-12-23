@@ -4344,7 +4344,7 @@ impl BrowserWindowView {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
         };
-        let computed = chrome_layout_morphing(
+        let mut computed = chrome_layout_morphing(
             LayoutInput {
                 width,
                 height,
@@ -4375,6 +4375,10 @@ impl BrowserWindowView {
             },
             morph,
         );
+        let minimalism = self.state.minimalism_in(id);
+        if self.state.settings.rounds_frameless_cards(minimalism) {
+            computed.frame = computed.frame.rounding_frameless_cards(corner.windowed);
+        }
         self.layout = Some(computed);
         computed
     }

@@ -235,8 +235,7 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
     let geometry = stage_geometry(stage_input(
         area,
         page,
-        c.layout.frame.inset,
-        c.layout.frame.radius,
+        c.layout.frame,
         c.state.settings.peek_buttons,
         None,
     ));

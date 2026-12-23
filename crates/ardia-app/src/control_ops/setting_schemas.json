@@ -1417,6 +1417,15 @@
   "synced": true
  },
  {
+  "key": "roundedSidebar",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "tabCornerRadius",
   "schema": {
    "type": [

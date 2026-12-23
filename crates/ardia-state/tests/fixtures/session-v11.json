@@ -723,6 +723,7 @@
   "bookmarksBar": "never",
   "bookmarksImportDismissed": false,
   "borderlessMode": false,
+  "roundedSidebar": false,
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,
   "cliControl": true,

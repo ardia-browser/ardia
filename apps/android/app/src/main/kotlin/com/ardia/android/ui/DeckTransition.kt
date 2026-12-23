@@ -72,6 +72,11 @@ data class DeckTransitionPose(
         return max(pageCornerDp + (cardCornerDp - pageCornerDp) * t, 0f)
     }
 
+    fun barProgress(progress: Float): Float {
+        val t = ((progress - 0.08f) / 0.84f).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     fun chromeAlpha(progress: Float): Float =
         ((progress - CHROME_START) / (1f - CHROME_START)).coerceIn(0f, 1f)
 

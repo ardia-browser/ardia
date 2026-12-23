@@ -149,40 +149,43 @@ fn a_save_panel_still_answers_when_its_window_closes() {
         .collect();
     assert!(!cases.is_empty(), "expected at least one save panel case");
     let groups = partition_cases(&cases, WORKER_COUNT);
-    let results: Vec<(Vec<String>, std::process::Output)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = groups
-            .into_iter()
-            .map(|group| {
-                let binary = &out;
-                scope.spawn(move || {
-                    let output = Command::new(binary)
-                        .args(&group)
-                        .output()
-                        .expect("run the save panel worker");
-                    (group, output)
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("save panel worker thread panicked"))
-            .collect()
-    });
+    let (tx, rx) = std::sync::mpsc::channel();
     let mut completed = BTreeSet::new();
-    for (group, output) in results {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "save panel worker failed for {group:?}:\n{stderr}"
-        );
-        for line in stderr.lines() {
-            if let Some(name) = line.strip_prefix("ok ") {
-                assert!(
-                    completed.insert(name.to_owned()),
-                    "duplicate save panel case {name}"
-                );
+    let mut failure = None;
+    std::thread::scope(|scope| {
+        for group in groups {
+            let binary = &out;
+            let tx = tx.clone();
+            scope.spawn(move || {
+                let output = Command::new(binary)
+                    .args(&group)
+                    .output()
+                    .expect("run the save panel worker");
+                let _ = tx.send((group, output));
+            });
+        }
+        drop(tx);
+        for (group, output) in rx {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success() {
+                eprintln!("save panel worker failed for {group:?}:\n{stderr}");
+                failure.get_or_insert_with(|| {
+                    format!("save panel worker failed for {group:?}:\n{stderr}")
+                });
+                continue;
+            }
+            for line in stderr.lines() {
+                if let Some(name) = line.strip_prefix("ok ") {
+                    assert!(
+                        completed.insert(name.to_owned()),
+                        "duplicate save panel case {name}"
+                    );
+                }
             }
         }
+    });
+    if let Some(message) = failure {
+        panic!("{message}");
     }
     let expected: BTreeSet<String> = cases.into_iter().collect();
     assert_eq!(completed, expected);

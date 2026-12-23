@@ -210,12 +210,14 @@ const jsonLd = [
                 {r.open ? (
                   <NotesBody html={r.html} video={r.video} />
                 ) : (
-                  <details class="fold" data-fold>
+                  <details class="fold" data-fold data-notes={`${base}/${releasePath(r.version)}notes/`}>
                     <summary class="label">
                       <span class="fold-open">Read the notes</span>
                       <span class="fold-close">Hide the notes</span>
                     </summary>
-                    <NotesBody html={r.html} video={r.video} />
+                    <p class="fold-link">
+                      <a class="link" href={`${base}/${releasePath(r.version)}`}>Read the {r.version} notes on their own page</a>
+                    </p>
                   </details>
                 )}
               </article>
@@ -647,6 +649,12 @@ const jsonLd = [
   .fold[open] .fold-close {
     display: inline;
   }
+  .fold-link {
+    margin-top: 16px;
+  }
+  :global(:root.js) .fold:not([data-notes-failed]) .fold-link {
+    display: none;
+  }
 
   .end {
     padding: clamp(64px, 8vw, 120px) 0 clamp(96px, 10vw, 160px);
@@ -788,6 +796,30 @@ const jsonLd = [
     if (fold && !fold.open) fold.open = true;
     if (entry && hidden && isShown(entry)) entry.scrollIntoView({ block: "start" });
   };
+  const loadNotes = async (fold: HTMLDetailsElement) => {
+    const url = fold.dataset.notes;
+    if (!url || !fold.open) return;
+    delete fold.dataset.notes;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`notes ${res.status}`);
+      const notes = await res.text();
+      fold.querySelector(".fold-link")?.remove();
+      fold.insertAdjacentHTML("beforeend", notes);
+    } catch {
+      fold.dataset.notes = url;
+      fold.dataset.notesFailed = "";
+    }
+  };
+  document.addEventListener(
+    "toggle",
+    (e) => {
+      if (e.target instanceof HTMLDetailsElement) void loadNotes(e.target);
+    },
+    true,
+  );
+  for (const fold of document.querySelectorAll<HTMLDetailsElement>("details[data-notes][open]")) void loadNotes(fold);
+
   viewed("load");
   addEventListener("hashchange", () => {
     revealTarget();

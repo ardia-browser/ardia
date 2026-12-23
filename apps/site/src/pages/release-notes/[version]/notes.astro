@@ -1,0 +1,17 @@
+---
+import type { GetStaticPaths } from "astro";
+import NotesBody from "../../../components/NotesBody.astro";
+import { releases, type Release } from "../../../data/releaseNotes";
+
+export const partial = true;
+
+export const getStaticPaths = (async () =>
+  (await releases()).map((release) => ({ params: { version: release.version }, props: { release } }))) satisfies GetStaticPaths;
+
+interface Props {
+  release: Release;
+}
+const { release: r } = Astro.props;
+---
+
+<NotesBody html={r.html} video={r.video} />

@@ -254,6 +254,51 @@ struct CoreRuntimeTests {
     await reopened.close()
   }
 
+  @Test("Disconnecting sync preserves the custom search engine across omnibox reconfigurations")
+  @MainActor
+  func customSearchEnginePreservedAfterSyncDisconnect() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let customEngine = CustomEngine(
+      id: "custom-example", name: "Example Search", keyword: "ex", url: "https://search.example.test/?q=%s")
+    let syncView = SyncView(
+      devices: [], profiles: [], logins: [], loginsTruncated: false,
+      search: SyncSearch(engineId: customEngine.id, customUrl: nil, customEngines: [customEngine]), look: nil)
+
+    try client.settings.set(key: .searchEngine, value: .text(customEngine.id))
+    runtime.setSyncView(syncView)
+
+    let omnibox = LiveOmnibox(runtime: runtime)
+    let now = Date().unixMilliseconds
+    let options = OmniboxSuggestOptions(limit: 8, nowMs: now)
+    #expect(omnibox.currentEngine().id == customEngine.id)
+
+    runtime.setSyncView(nil)
+    #expect(runtime.syncView == nil)
+
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "Test iPhone")
+    let vault = LiveLoginVault(sync: sync, currentSpace: { nil })
+    let settings = LiveSettings(runtime: runtime, sync: sync, vault: vault, bundledLists: [], offers: SettingsOffers())
+    settings.reload()
+    var events = runtime.mobileEvents().makeAsyncIterator()
+    settings.set(.switchToOpenTabs, to: .bool(false))
+    while let event = await events.next() {
+      if case .settingsChanged(let keys) = event, keys.contains(.switchToOpenTabs) { break }
+    }
+
+    let result = try await omnibox.suggest("swift concurrency", options: options)
+    let searchUrl = result.items.compactMap { item -> String? in
+      guard case .search(_, _, let url, _, _, _) = item else { return nil }
+      return url
+    }.first
+    #expect(omnibox.currentEngine().id == customEngine.id)
+    #expect(searchUrl == "https://search.example.test/?q=swift%20concurrency")
+
+    await runtime.close()
+  }
+
   private func firstPageTabId(_ items: [OmniboxSuggestion]) -> String? {
     guard case .page(_, _, _, _, let tabId) = items.first else { return nil }
     return tabId

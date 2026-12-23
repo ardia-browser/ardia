@@ -34,6 +34,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var syncCycle: (@Sendable () async -> Void)?
     var remoteSuggestions = true
     var syncView: SyncView?
+    var customEngines: [CustomEngine] = []
     var problem: ArdiaShell.StorageCode?
     var legacySettled = false
     var legacyShares: (system: URL, ledger: URL)?
@@ -359,6 +360,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     omniboxConfigLock.withLock { _ in
       let client = state.withLock { state -> CoreClient? in
         state.syncView = view
+        if let search = view?.search {
+          state.customEngines = search.customEngines
+        }
         return state.client
       }
       if let client, let search = view?.search {
@@ -369,13 +373,14 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   func configureOmnibox(_ client: CoreClient) {
     omniboxConfigLock.withLock { _ in
-      let customEngines = state.withLock { $0.syncView?.search?.customEngines ?? [] }
+      let customEngines = state.withLock { $0.customEngines }
       configureOmniboxLocked(client, customEngines: customEngines)
     }
   }
 
   func configureOmnibox(_ client: CoreClient, customEngines: [CustomEngine]) {
     omniboxConfigLock.withLock { _ in
+      state.withLock { $0.customEngines = customEngines }
       configureOmniboxLocked(client, customEngines: customEngines)
     }
   }
@@ -658,6 +663,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
         state.mobileListeners.removeAll()
         state.waiters.removeAll()
         state.rules = nil
+        state.customEngines.removeAll()
         state.cachedTabs = nil
         state.recentTabsChanges.removeAll()
         state.cacheGeneration &+= 1

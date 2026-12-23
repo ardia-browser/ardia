@@ -1911,7 +1911,15 @@ enum Destination {
     Behind,
 }
 
-fn move_split_half(destination: Destination, reload: bool, folder: bool) {
+#[derive(Clone, Copy, Debug)]
+enum SplitSetup {
+    Close,
+    MoveTogether,
+    Resplit,
+    Replace,
+}
+
+fn move_split_half(destination: Destination, reload: bool, folder: bool, setup: SplitSetup) {
     let mut w = World::new();
     let window = w.open();
     let a = w.open_tab(&window, "https://a.example/");
@@ -1926,16 +1934,40 @@ fn move_split_half(destination: Destination, reload: bool, folder: bool) {
     } else {
         w.set_pin(&b, Some(TabPin::Row));
     }
+    let c = w.open_tab(&window, "https://c.example/");
+    w.set_pin(&c, Some(TabPin::Row));
     let ordinary = w.open_tab(&window, "https://ordinary.example/");
     w.open_tab(&window, "https://front.example/");
+    let mut tabs = vec![ordinary.clone(), a.clone()];
+    if !matches!(setup, SplitSetup::Replace) {
+        tabs.push(b.clone());
+    }
     w.act(Action::SplitTabs {
-        tabs: vec![ordinary.clone(), a.clone(), b.clone()],
+        tabs,
         orientation: Orientation::Vertical,
     });
-    w.act(Action::CloseTabs {
-        tabs: vec![ordinary],
-        last_closes_window: false,
-    });
+    let mut moving = vec![a.clone()];
+    match setup {
+        SplitSetup::Close => {
+            w.act(Action::CloseTabs {
+                tabs: vec![ordinary],
+                last_closes_window: false,
+            });
+        }
+        SplitSetup::MoveTogether => moving.push(ordinary),
+        SplitSetup::Resplit => {
+            w.act(Action::SplitTabs {
+                tabs: vec![a.clone(), b.clone()],
+                orientation: Orientation::Horizontal,
+            });
+        }
+        SplitSetup::Replace => {
+            w.act(Action::ReplaceSplitPane {
+                pane: ordinary,
+                tab: b.clone(),
+            });
+        }
+    }
     if reload {
         w.state = reloaded(&w.state, w.now + 1);
     } else {
@@ -1946,7 +1978,7 @@ fn move_split_half(destination: Destination, reload: bool, folder: bool) {
     match destination {
         Destination::New => {
             w.act(Action::TearOffTabs {
-                tabs: vec![a.clone()],
+                tabs: moving,
                 frame: None,
             });
         }
@@ -1959,36 +1991,58 @@ fn move_split_half(destination: Destination, reload: bool, folder: bool) {
                     other.clone()
                 },
             });
-            w.act(Action::MoveTab {
-                tab: a.clone(),
-                window: other,
-                index: usize::MAX,
-            });
+            if moving.len() > 1 {
+                w.act(Action::MoveTabs {
+                    tabs: moving,
+                    window: other,
+                    before: None,
+                });
+            } else {
+                w.act(Action::MoveTab {
+                    tab: a.clone(),
+                    window: other,
+                    index: usize::MAX,
+                });
+            }
         }
     }
     assert!(
         w.state.tabs.contains_key(&b),
-        "{destination:?} reload={reload} folder={folder}"
+        "{setup:?} {destination:?} reload={reload} folder={folder}"
     );
     assert_eq!(w.state.tabs[&b].window_id, window);
     assert_eq!(w.state.tabs[&b].url, "https://b.example/");
     assert_ne!(w.state.tabs[&a].window_id, window);
     assert_eq!(w.state.tabs[&a].pin, Some(TabPin::Row));
-    if folder {
-        let group = w.state.group_of(b.as_str()).unwrap();
-        assert!(group.pinned);
-        assert_eq!(group.name, "Docs");
-    } else {
-        assert_eq!(w.state.tabs[&b].pin, Some(TabPin::Row));
+    if !reload {
+        assert!(w.state.tabs[&b].page.has_page());
     }
-    for id in [&a, &b] {
-        for win in w.state.windows.values() {
-            assert_eq!(
-                win.tab_ids
-                    .iter()
-                    .filter(|t| w.state.tabs[*t].pin_key() == w.state.tabs[id].pin_key())
-                    .count(),
-                1
+    for win in w.state.windows.values() {
+        let position = |id: &TabId| {
+            let mut matches = win
+                .tab_ids
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| w.state.tabs[*t].pin_key() == w.state.tabs[id].pin_key());
+            let (index, _) = matches.next().expect("missing pin");
+            assert!(matches.next().is_none(), "duplicate pin");
+            index
+        };
+        assert_eq!(
+            w.state.tabs[&win.tab_ids[position(&a)]].pin,
+            Some(TabPin::Row)
+        );
+        let b_index = position(&b);
+        let local_b = &win.tab_ids[b_index];
+        if folder {
+            let group = w.state.group_of(local_b.as_str()).unwrap();
+            assert!(group.pinned);
+            assert_eq!(group.name, "Docs");
+        } else {
+            assert_eq!(w.state.tabs[local_b].pin, Some(TabPin::Row));
+            assert!(
+                b_index < position(&c),
+                "{setup:?} {destination:?} reload={reload}: B must precede C"
             );
         }
     }
@@ -2000,8 +2054,21 @@ fn moving_one_split_half_keeps_the_other_open() {
     for folder in [false, true] {
         for reload in [true, false] {
             for destination in [Destination::New, Destination::Front, Destination::Behind] {
-                move_split_half(destination, reload, folder);
+                move_split_half(destination, reload, folder, SplitSetup::Close);
             }
+        }
+    }
+}
+
+#[test]
+fn moving_one_split_half_after_other_split_edits() {
+    for setup in [
+        SplitSetup::MoveTogether,
+        SplitSetup::Resplit,
+        SplitSetup::Replace,
+    ] {
+        for destination in [Destination::New, Destination::Front] {
+            move_split_half(destination, true, false, setup);
         }
     }
 }

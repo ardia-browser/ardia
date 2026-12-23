@@ -297,9 +297,13 @@ fn sidebar(mut section: Section) -> Section {
     section
 }
 
-fn restored_split_pins(prev: &BrowserState, current: &BrowserState, rows: &Section) -> Section {
-    let mut restored = Section::default();
-    for item in &rows.items {
+fn merge_restored_split_pins(
+    prev: &BrowserState,
+    current: &BrowserState,
+    rows: &Section,
+    spec: &mut Section,
+) {
+    for (index, item) in rows.items.iter().enumerate().rev() {
         let id = &item.tab.id;
         let Some(origin) = prev
             .split_of(id.as_str())
@@ -309,18 +313,29 @@ fn restored_split_pins(prev: &BrowserState, current: &BrowserState, rows: &Secti
         };
         if current.split_of(id.as_str()).is_some()
             || prev.in_pinned_container(id.as_str())
+            || spec
+                .items
+                .iter()
+                .any(|other| other.tab.pin_key() == item.tab.pin_key())
             || !(origin.pin == Some(TabPin::Row) || origin.groups.iter().any(|g| g.pinned))
         {
             continue;
         }
         for key in chain_of(rows, item.group.as_deref()) {
-            restored
-                .groups
-                .insert(key.clone(), rows.groups[&key].clone());
+            spec.groups
+                .entry(key.clone())
+                .or_insert_with(|| rows.groups[&key].clone());
         }
-        restored.items.push(item.clone());
+        let insert_at = rows.items[index + 1..]
+            .iter()
+            .find_map(|next| {
+                spec.items
+                    .iter()
+                    .position(|other| other.tab.pin_key() == next.tab.pin_key())
+            })
+            .unwrap_or(spec.items.len());
+        spec.items.insert(insert_at, item.clone());
     }
-    restored
 }
 
 fn split_sig(v: &SplitView) -> String {
@@ -1313,10 +1328,7 @@ impl Tx<'_> {
                     if i == *source_index {
                         continue;
                     }
-                    let restored = restored_split_pins(prev, self.s, rows);
-                    if !restored.items.is_empty() {
-                        spec = union(&[spec, restored], false);
-                    }
+                    merge_restored_split_pins(prev, self.s, rows, &mut spec);
                 }
             }
             let blocked = source

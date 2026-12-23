@@ -102,6 +102,11 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
   right-click that doesn't draw still opens the page's menu, on release.
+- `webKitExtensions` (`false`) runs the Chromium extensions you have turned on in WebKit tabs too, such as the ones
+  streaming sites open in. It needs macOS 15.4 or later, and tabs already open need reopening. Page scripts,
+  messaging and storage work, with the site access and permissions each extension has in Chromium. Extensions keep
+  separate data in WebKit. Toolbar buttons, popups and side panels don't act on WebKit tabs, and private windows run
+  no extensions there.
 - `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
   and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
   so a change takes effect after Ardia quits and reopens.

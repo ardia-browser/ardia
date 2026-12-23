@@ -1450,7 +1450,7 @@ impl AppCoordinator {
                     }
                 }
                 ardia_engine::ServiceTopic::ExtensionGrants => {
-                    self.extension_grants_changed(&service.payload)
+                    self.extension_grants_changed(&service)
                 }
                 ardia_engine::ServiceTopic::HistoryChanged => self.engine_history_changed(&service),
                 ardia_engine::ServiceTopic::BookmarksChanged => {

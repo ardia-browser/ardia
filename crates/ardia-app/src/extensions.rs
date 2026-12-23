@@ -659,6 +659,7 @@ impl AppCoordinator {
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
                 bridge.clear_profile_action_states(&current_state, &profile);
             }
+            me.sync_webkit_extensions(&profile);
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
             me.refresh_snapshots();

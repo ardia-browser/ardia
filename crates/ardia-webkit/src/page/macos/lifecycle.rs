@@ -128,6 +128,7 @@ pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
         return None;
     }
     let config = configuration(mtm, &spec.profile, spec.private);
+    crate::platform::web_extensions::hooks::attach(&config, &spec.profile, spec.private);
     let web = make_view(mtm, &config);
     if let Some(color) = spec.backdrop.filter(|_| !spec.url.is_empty()) {
         lay_backdrop(&web, color);

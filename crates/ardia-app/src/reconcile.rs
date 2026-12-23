@@ -326,6 +326,7 @@ impl AppCoordinator {
         }
         let state = self.shown_state();
         self.apply_default_page_zoom(state.settings.page_zoom());
+        self.follow_webkit_extensions_setting(&state);
         self.reconcile_webkit(&state);
         let state = self.shown_state();
         let mut primary_tabs = None;

@@ -1496,6 +1496,16 @@
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing"
     },
+    "webKitExtensions": {
+      "macos": "implemented",
+      "windows": "not-applicable:webkit-engine-is-macos-only",
+      "linux": "not-applicable:webkit-engine-is-macos-only",
+      "iphone": "desktop-only:desktop-dual-engine",
+      "android": "desktop-only:desktop-dual-engine",
+      "needs": [
+        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+      ]
+    },
     "webKitFraudWarnings": {
       "macos": "implemented",
       "windows": "not-applicable:webkit-engine-is-macos-only",

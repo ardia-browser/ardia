@@ -189,6 +189,7 @@ pub struct WebKitBook {
     pub(crate) profile_binding_epochs: HashMap<ProfileId, u64>,
     pub(crate) committed_sites: super::site_sync::WebKitVisits,
     policies_loaded: bool,
+    pub(super) extension_reads: HashMap<ProfileId, u64>,
     private_sessions: HashSet<String>,
 }
 
@@ -457,8 +458,7 @@ impl AppCoordinator {
         if !self.offers_webkit() {
             return;
         }
-        let first = !std::mem::replace(&mut self.bridge.lock().webkit.policies_loaded, true);
-        if first {
+        if !std::mem::replace(&mut self.bridge.lock().webkit.policies_loaded, true) {
             super::content_rules::start(self.config().data_dir.as_deref(), None);
             self.install_webkit_services();
             self.load_webkit_policies();

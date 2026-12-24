@@ -153,6 +153,10 @@ public final class AppModel {
   }
 
   public func openSearch(_ session: SearchSession, by mover: Mover = .person) {
+    if shell.search != nil, isIncognito != session.incognito {
+      isSearchClosing = false
+      searchEpoch += 1
+    }
     enterDetour(incognito: session.incognito)
     send(.openSearch(session), by: mover)
   }
@@ -374,10 +378,6 @@ public final class AppModel {
   }
 
   private func openRegularSearch(query: String = "") {
-    if shell.search != nil, isIncognito {
-      isSearchClosing = false
-      searchEpoch += 1
-    }
     openSearch(SearchSession(anchor: nil, query: query, incognito: false))
   }
 

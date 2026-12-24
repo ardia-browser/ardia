@@ -218,8 +218,9 @@ UI
   tint, the text and the sheet are all functions of it, so a fold retraces the open on the same curves.
   `MorphMachine` (opening, open, closing, departing, gone) carries a generation so a stale completion never hands
   the field back after a reopen. The open starts on `keyboardWillShow` with a 300 ms fallback. Asking for the same
-  search while it folds, or tapping the folding field, turns that stage around (`AppModel.resumeSearch`); a session
-  with different privacy always gets a fresh stage (`SearchStageIdentity`).
+  search while it folds, or tapping the folding field, turns that stage around (`AppModel.resumeSearch`).
+  `AppModel.openSearch` compares the mode you are in now, not the one the open search started in: the same mode keeps
+  the stage and its text, the other mode gets a fresh stage through `searchEpoch`.
 - SwiftUI builds a sheet or cover twice when it opens as search closes, so its `onDisappear` must not end shared work
   while its route is still showing (#15233).
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.

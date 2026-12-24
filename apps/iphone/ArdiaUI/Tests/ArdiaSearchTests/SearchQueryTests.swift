@@ -788,13 +788,18 @@ struct SearchGeometryTests {
     #expect(RestingAnchor.frame(resting, screen: landscape, live: nil) == nil)
   }
 
-  @Test func `a private search that replaces a public one gets its own stage`() {
-    let open = SearchSession(anchor: nil, query: "", incognito: false)
-    let privateReplacement = SearchSession(anchor: nil, query: "", incognito: true)
-    let typed = SearchSession(anchor: nil, query: "swift", incognito: false)
-    #expect(SearchStageIdentity(session: open, epoch: 3) != SearchStageIdentity(session: privateReplacement, epoch: 3))
-    #expect(SearchStageIdentity(session: open, epoch: 3) == SearchStageIdentity(session: typed, epoch: 3))
-    #expect(SearchStageIdentity(session: open, epoch: 3) != SearchStageIdentity(session: open, epoch: 4))
+  @Test(arguments: [false, true], [false, true])
+  func `a search asked for in the mode you are in keeps its stage and one in the other mode gets its own`(opened: Bool, switched: Bool) throws {
+    for requested in [false, true] {
+      let model = AppModel(core: PreviewCoreServices())
+      model.openSearch(SearchSession(anchor: nil, incognito: opened))
+      model.isIncognito = switched
+      let before = SearchStageIdentity(session: try #require(model.shell.search), epoch: model.searchEpoch)
+      model.openSearch(SearchSession(anchor: nil, incognito: requested))
+      let after = SearchStageIdentity(session: try #require(model.shell.search), epoch: model.searchEpoch)
+      #expect((after == before) == (requested == switched))
+      #expect(model.isIncognito == requested)
+    }
   }
 
   @Test func `the plus starts centered in its capsule and lands where the text begins`() {

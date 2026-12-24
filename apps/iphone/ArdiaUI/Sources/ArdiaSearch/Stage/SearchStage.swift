@@ -124,6 +124,9 @@ struct SearchStage: View {
     .onChange(of: model.searchResumeRequests) {
       turnAround(requestedIncognito: SearchQuery.privacy(for: session, appIncognito: model.isIncognito))
     }
+    .onChange(of: model.scenePhase) { _, phase in
+      if phase != .active { dragSwallowsTap = false }
+    }
     .onChange(of: session.query) { _, text in
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }

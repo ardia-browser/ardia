@@ -32,12 +32,10 @@ public struct SearchRoot: View {
 
 nonisolated struct SearchStageIdentity: Hashable, Sendable {
   let anchor: SearchAnchorID?
-  let incognito: Bool
   let epoch: Int
 
   init(session: SearchSession, epoch: Int) {
     anchor = session.anchor
-    incognito = session.incognito
     self.epoch = epoch
   }
 }

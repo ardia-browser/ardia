@@ -1352,6 +1352,7 @@ struct PolychromeSpriteFragmentInput {
     float2 tile_position: POSITION;
     nointerpolation float opacity: TEXCOORD1;
     nointerpolation float4 footprint: TEXCOORD2;
+    nointerpolation float4 tap_limits: TEXCOORD3;
 };
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
@@ -1367,7 +1368,12 @@ float4 minification_footprint(float2 drawn_size, AtlasTile tile) {
     return float4(texels_per_pixel / atlas_size, taps);
 }
 
-float4 sample_minified(float2 tile_position, float4 footprint) {
+float4 minification_tap_limits(AtlasTile tile) {
+    float2 origin = float2(tile.bounds.origin);
+    return float4(origin + 0.5, origin + float2(tile.bounds.size) - 0.5);
+}
+
+float4 sample_minified(float2 tile_position, float4 footprint, float4 tap_limits) {
     float2 taps = footprint.zw;
     if (all(taps == 1.0)) {
         return t_sprite.SampleLevel(s_sprite, tile_position, 0.0);
@@ -1376,12 +1382,16 @@ float4 sample_minified(float2 tile_position, float4 footprint) {
     t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
     float2 tap_step = footprint.xy / taps;
     float2 first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
+    bool2 taps_skip_texels = tap_step * atlas_size > 1.01;
     float4 total = 0.0;
     [loop] for (float y = 0.0; y < taps.y; y += 1.0) {
         [loop] for (float x = 0.0; x < taps.x; x += 1.0) {
             float2 tap_texel = (first_tap + float2(x, y) * tap_step) * atlas_size;
-            float2 snapped_texel = taps > 1.0 ? floor(tap_texel) + 0.5 : tap_texel;
-            float4 tap = t_sprite.SampleLevel(s_sprite, snapped_texel / atlas_size, 0.0);
+            float2 texel_center = floor(tap_texel) + 0.5;
+            float2 texel_pair_middle = floor(tap_texel + 0.5);
+            float2 snapped_texel = taps > 1.0 ? (taps_skip_texels ? texel_pair_middle : texel_center) : tap_texel;
+            float2 tile_texel = clamp(snapped_texel, tap_limits.xy, tap_limits.zw);
+            float4 tap = t_sprite.SampleLevel(s_sprite, tile_texel / atlas_size, 0.0);
             total += float4(tap.rgb * tap.a, tap.a);
         }
     }
@@ -1406,11 +1416,12 @@ PolychromeSpriteFragmentInput polychrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.sprite_id = sprite_id | (simple ? SIMPLE_PRIMITIVE_FLAG : 0u);
     output.opacity = sprite.opacity;
     output.footprint = minification_footprint(sprite.bounds.size, sprite.tile);
+    output.tap_limits = minification_tap_limits(sprite.tile);
     return output;
 }
 
 float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Target {
-    float4 color = sample_minified(input.tile_position, input.footprint);
+    float4 color = sample_minified(input.tile_position, input.footprint, input.tap_limits);
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return float4(color.rgb, color.a * input.opacity);
     }

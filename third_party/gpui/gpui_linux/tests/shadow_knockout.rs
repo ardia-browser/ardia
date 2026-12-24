@@ -174,7 +174,7 @@ fn drawn_row(
     texel: fn(i32) -> [u8; 4],
 ) -> Vec<u8> {
     let texels = (0..side * side).map(|i| texel(i % side)).collect();
-    drawn_rows(renderer, image, (side, side), texels).swap_remove(8)
+    drawn_rows(renderer, image, (side, side), texels, 0.).swap_remove(8)
 }
 
 fn drawn_rows(
@@ -182,6 +182,7 @@ fn drawn_rows(
     image: usize,
     (width, height): (i32, i32),
     texels: Vec<[u8; 4]>,
+    offset: f32,
 ) -> Vec<Vec<u8>> {
     let bytes = texels.concat();
     let tile = renderer
@@ -208,6 +209,10 @@ fn drawn_rows(
             ScaledPixels(DRAWN_SIDE as f32),
         ),
     };
+    let sprite_bounds = Bounds {
+        origin: point(ScaledPixels(offset), ScaledPixels(offset)),
+        ..bounds
+    };
     let mut scene = Scene::default();
     scene.insert_primitive(Quad {
         bounds,
@@ -219,7 +224,7 @@ fn drawn_rows(
         order: 0,
         pad: 0,
         grayscale: false.into(),
-        bounds,
+        bounds: sprite_bounds,
         content_mask: ContentMask { bounds },
         corner_radii: Corners::default(),
         tile,
@@ -248,7 +253,7 @@ fn an_image_shrunk_one_way_stays_smooth_where_it_is_stretched() {
         let texels = (0..width * 2)
             .map(|i| if i < width { [0, 0, 0, 255] } else { [255; 4] })
             .collect();
-        let rows = drawn_rows(&mut renderer, image, (width, 2), texels);
+        let rows = drawn_rows(&mut renderer, image, (width, 2), texels, 0.);
         let between_texel_centers = &rows[4..12];
         between_texel_centers
             .iter()
@@ -310,4 +315,44 @@ fn an_image_drawn_at_its_own_size_keeps_its_texels() {
         .map(|x| if x % 2 == 0 { 255 } else { 0 })
         .collect();
     assert_eq!(row, expected);
+}
+
+#[test]
+fn a_shrunk_image_off_the_pixel_grid_takes_nothing_from_its_atlas_neighbors() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    for offset in [0.25, -0.25] {
+        for image in 0..32 {
+            let level = if image % 2 == 0 { 0 } else { 255 };
+            let texels = vec![[level, level, level, 255]; 64 * 64];
+            let rows = drawn_rows(&mut renderer, 9_100 + image, (64, 64), texels, offset);
+            assert!(
+                rows.iter().flatten().all(|shown| *shown == level),
+                "image {image} at {offset}: {rows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_image_shrunk_past_the_tap_limit_still_averages_neighboring_texels() {
+    let Some(mut renderer) = headless_renderer() else {
+        return;
+    };
+    for (image, side) in [(9_200, 384), (9_201, 512), (9_202, 1024)] {
+        for offset in [0., 1. / 64., 0.25] {
+            let texels = (0..side * side)
+                .map(|i| {
+                    let level = if i % side % 2 == 0 { 0 } else { 255 };
+                    [level, level, level, 255]
+                })
+                .collect();
+            let row = drawn_rows(&mut renderer, image, (side, side), texels, offset).swap_remove(8);
+            assert!(
+                row[1..15].iter().all(|level| (125..=130).contains(level)),
+                "{side}px image at {offset}: {row:?}"
+            );
+        }
+    }
 }

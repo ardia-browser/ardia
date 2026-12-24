@@ -502,6 +502,7 @@ vertex UberInput uber_vertex(
           ? clamp(ceil(texels_per_pixel - 0.01), 1., MAX_MINIFICATION_TAPS)
           : float2(1.);
       output.extra0 = float4(texels_per_pixel * pass->inv_tex_sizes[tex_index], taps);
+      output.extra1 = float4(tile_origin + 0.5, tile_origin + tile_size - 0.5);
     }
   } else if (kind == ShadowKind) {
     constant ShadowExtra &shadow = slots[pass->extra_base + quad.aux1].shadow;
@@ -582,7 +583,7 @@ float4 shade_wave(UberInput input, constant UberQuad &underline) {
 }
 
 float4 sample_minified(texture2d<float> atlas, sampler linear_sampler,
-                       float2 tile_position, float4 footprint) {
+                       float2 tile_position, float4 footprint, float4 tap_limits) {
   float2 taps = footprint.zw;
   if (all(taps == 1.)) {
     return atlas.sample(linear_sampler, tile_position);
@@ -590,12 +591,16 @@ float4 sample_minified(texture2d<float> atlas, sampler linear_sampler,
   float2 atlas_size = float2(atlas.get_width(), atlas.get_height());
   float2 tap_step = footprint.xy / taps;
   float2 first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
+  bool2 taps_skip_texels = tap_step * atlas_size > 1.01;
   float4 total = float4(0.);
   for (float y = 0.; y < taps.y; y += 1.) {
     for (float x = 0.; x < taps.x; x += 1.) {
       float2 tap_texel = (first_tap + float2(x, y) * tap_step) * atlas_size;
-      float2 snapped_texel = select(tap_texel, floor(tap_texel) + 0.5, taps > 1.);
-      float4 tap = atlas.sample(linear_sampler, snapped_texel / atlas_size, level(0.));
+      float2 texel_center = floor(tap_texel) + 0.5;
+      float2 texel_pair_middle = floor(tap_texel + 0.5);
+      float2 snapped_texel = select(tap_texel, select(texel_center, texel_pair_middle, taps_skip_texels), taps > 1.);
+      float2 tile_texel = clamp(snapped_texel, tap_limits.xy, tap_limits.zw);
+      float4 tap = atlas.sample(linear_sampler, tile_texel / atlas_size, level(0.));
       total += float4(tap.rgb * tap.a, tap.a);
     }
   }
@@ -612,7 +617,7 @@ float4 shade_sprite(UberInput input, constant UberSlot *slots, texture2d<float> 
     return float4(0.);
   }
   float4 color = kind == Poly
-      ? sample_minified(atlas, linear_sampler, input.tile_position, input.extra0)
+      ? sample_minified(atlas, linear_sampler, input.tile_position, input.extra0, input.extra1)
       : atlas.sample(linear_sampler, input.tile_position);
   if (kind == Mono) {
     return float4(input.color.rgb, input.color.a * color.a);

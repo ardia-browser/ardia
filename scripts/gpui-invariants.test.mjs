@@ -297,7 +297,13 @@ test("macOS attached tests wait for a drawable before asserting a draw, and wait
   assert.match(until, /HANG_GUARD/, `${attached}: run_main_queue_until waits for its event behind a hang guard`);
   assert.doesNotMatch(until, /for _ in 0\.\./, `${attached}: run_main_queue_until has no fixed number of turns`);
   const drawn = text.match(/fn drawn\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
-  assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the drawable, then draws`);
+  assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*wait_for_group_drawables\(window, scene\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the window's drawable and each group's, then draws`);
+  const timedDraw = rustFns(text).find((fn) => fn.name === poolCheck)?.body ?? "";
+  assert.match(
+    timedDraw,
+    /run_main_queue_until\(pool_has_room\)\);\s*gpui_macos::wait_for_drawable\(&\*window\)[^;]*;\s*gpui_macos::wait_for_group_drawables\(&\*window, &scene\)[^;]*;\s*let started = [^;]*;\s*assert!\(\s*window\.draw\(&scene\)/,
+    `${attached}: the timed fade waits for room in the pool, then for both drawables, before its clock starts (#16328)`,
+  );
 });
 
 test("sliding snapshots key PiP badges by tab instead of disabling reuse globally", () => {
@@ -1031,7 +1037,9 @@ test("consecutive macOS chrome frames leave the drawable pool available", () => 
   const fade = rustFns(source).find((fn) => fn.name === "own_window_fades_a_material_and_its_content_as_one_layer").body;
   const timed = fade.slice(fade.indexOf("let fade_frames"));
   assert.equal(matches(timed, /(window\.draw)\(/g).length, 1);
-  assert.doesNotMatch(timed, /wait_for_last_frame|CATransaction|run_main_queue_until/);
+  assert.doesNotMatch(timed, /wait_for_last_frame|CATransaction/);
+  assert.equal(matches(timed, /(run_main_queue_until)\(/g).length, 1);
+  assert.match(fade, /let pool_has_room = \|\| \{\s*window\.debug_state\(\)\["renderer"\]\["deferred_presents_pending"\]\s*\.as_u64\(\)\s*\.is_some_and\(\|pending\| pending < 2\)\s*\};/, "the timed fade waits only for room, never for an empty queue, so its frames still overlap");
   assert.match(timed, /fade_frames\(false\)[\s\S]*?fade_frames\(true\)[\s\S]*?composited\("frames"\) - before, 18[\s\S]*?"unavailable_drawables"\], 0/);
   const pressure = rustFns(read("third_party/gpui/gpui_apple/src/metal_renderer.rs")).find((fn) => fn.name === "consecutive_chrome_frames_share_the_last_available_drawable").body;
   assert.match(pressure, /1\.\.layer\.maximumDrawableCount\(\)[\s\S]*?layer\.nextDrawable\(\)[\s\S]*?for _ in 0\.\.6[\s\S]*?renderer\.draw\(/);

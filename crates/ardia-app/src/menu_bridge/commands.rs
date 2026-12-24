@@ -297,9 +297,7 @@ impl AppCoordinator {
                 window: need_window()?,
             }),
             BridgeCommand::App(Command::CleanUpTabs) => {
-                for action in clean_up_upsell::clean_up_now(&state, &need_window()?) {
-                    act(action)?;
-                }
+                clean_up_upsell::clean_up_now(self, &need_window()?);
                 ran
             }
             BridgeCommand::App(Command::UndoClearTabs) => {

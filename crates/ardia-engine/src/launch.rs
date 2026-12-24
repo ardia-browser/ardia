@@ -21,7 +21,7 @@ PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,Partitio
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization,\
-UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,HstsTopLevelNavigationsOnly";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -743,6 +743,17 @@ mod tests {
         options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
         let args = options.to_args();
         assert!(!enabled_features(&args).contains(&f) && disabled_features(&args).contains(&f));
+    }
+
+    #[test]
+    fn hsts_upgrades_only_top_level_navigations_unless_disabled() {
+        let feature = "HstsTopLevelNavigationsOnly".to_owned();
+        let mut options = hidden_test_launch();
+        assert!(enabled_features(&options.to_args()).contains(&feature));
+        options.passthrough = strings(&["--disable-features=HstsTopLevelNavigationsOnly"]);
+        let args = options.to_args();
+        assert!(!enabled_features(&args).contains(&feature));
+        assert!(disabled_features(&args).contains(&feature));
     }
 
     #[test]

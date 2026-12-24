@@ -212,6 +212,9 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
+      selected.add("scripts/ci/infra-deploy.test.mjs");
+    } else if (file.startsWith("infra/dashboard/")) {
+      selected.add("scripts/ci/infra-deploy.test.mjs");
     } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");

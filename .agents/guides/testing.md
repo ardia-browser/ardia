@@ -102,7 +102,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
   suites and checks), not on the rest of the Mac, iPhone, Android or Windows native code; `windows-engine-inputs.yml`
   starts on the engine inputs `check_inputs.py` reads; `deploy.yml` starts on `main` only for paths one of its services
-  deploys from.
+  deploys from. Its `docs` and `dashboard` jobs and the site's `build` run on `blacksmith-8vcpu-ubuntu-2404`.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
 - The heavy workflows (`mobile-core.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch

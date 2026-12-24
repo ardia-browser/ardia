@@ -13,7 +13,7 @@ Blacksmith bills per started minute (`ceil(seconds / 60)`), with a 3,000 base-un
 | `macos-26` | GitHub free (M1, 3 vCPU, 7 GB) | `$0.000` | 0 | `release.yml` signing/appcast/smoke, `ios-release.yml` upload, pinned `agent-check` runs (5 concurrent org macOS limit) |
 | `blacksmith-2vcpu-ubuntu-2404` | Paid Linux x64 (2 vCPU) | `$0.004` | 1 | `engine-ci.yml` `keepalive` sticky-disk mount |
 | `blacksmith-4vcpu-ubuntu-2404` | Paid Linux x64 (4 vCPU) | `$0.008` | 2 | GPUI Linux shards, engine fixtures, Kani, Verus, `rust.yml` & `mobile-core.yml` Linux jobs, `GPUI lint (Linux)` and `(Windows)` |
-| `blacksmith-8vcpu-ubuntu-2404` | Paid Linux x64 (8 vCPU) | `$0.016` | 4 | `agent-check` Ubuntu runs (the `--ci` default), unversioned `Linux GPUI (x64)` `ci-package`, `Linux GPUI verify (x64)` & `install` |
+| `blacksmith-8vcpu-ubuntu-2404` | Paid Linux x64 (8 vCPU) | `$0.016` | 4 | `agent-check` Ubuntu runs (the `--ci` default), unversioned `Linux GPUI (x64)` `ci-package`, `Linux GPUI verify (x64)` & `install`, `deploy.yml` `docs` & `dashboard`, `deploy-site.yml` `build` |
 | `blacksmith-16vcpu-ubuntu-2404` | Paid Linux x64 (16 vCPU) | `$0.032` | 8 | `GPUI Linux (x64) build`, versioned `Linux GPUI (x64)` releases, Android release |
 | `blacksmith-32vcpu-ubuntu-2404` | Paid Linux x64 (32 vCPU) | `$0.064` | 16 | Chromium `engine-ci.yml` / `engine-seed-tree.yml` / `engine-pgo.yml` / `engine-series-base.yml` |
 | `blacksmith-8vcpu-ubuntu-2404-arm` | Paid Linux arm64 (8 vCPU) | `$0.010` | 2.5 | `Linux GPUI verify (arm64)` |
@@ -38,5 +38,6 @@ Whenever you modify a workflow or CI script, run and update the matching tests:
 | `.github/workflows/mobile-core.yml`, `.github/workflows/checks.yml`, `.github/workflows/rust.yml` | `scripts/ci/workflow-paths.test.mjs`, `scripts/ci/runners.test.mjs` |
 | `.github/actions/rust-env/**`, `scripts/ci/metal-toolchain.sh` | `scripts/ci/metal-toolchain.test.mjs`, `scripts/ci/cache-trust.test.mjs` |
 | `.github/workflows/caches.yml` or any `actions/cache/save` | `scripts/ci/prune-caches.test.mjs`, `scripts/ci/cache-trust.test.mjs` |
+| `.github/workflows/deploy.yml`, `.github/workflows/deploy-site.yml`, `infra/{docs,dashboard}/**`, `infra/lib.sh` | `scripts/ci/infra-deploy.test.mjs`, `scripts/release/site-version.test.mjs`, `scripts/ci/workflow-paths.test.mjs` |
 | `.github/workflows/land.yml` or privileged workflows | `.github/land/gate.test.cjs` |
 | Any modified file | `apps/browser/src/conventions.test.mjs` |

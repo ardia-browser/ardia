@@ -38,6 +38,7 @@ on:
       - "telemetry/schema.toml"
       - "infra/telemetry/collector/config.yaml"
       - "infra/docs/**"
+      - "infra/dashboard/**"
       - "infra/vault/**"
       - "infra/hexclave-cli/**"
       - "infra/lib.sh"
@@ -207,6 +208,7 @@ jobs:
                 "telemetry/schema.toml",
                 "infra/telemetry/collector/config.yaml",
                 "infra/docs/**",
+                "infra/dashboard/**",
                 "infra/hexclave-cli/**",
                 "infra/lib.sh",
                 ".agents/**",
@@ -226,6 +228,7 @@ jobs:
               "docs": [
                 "apps/docs/**",
                 "infra/docs/**",
+                "infra/dashboard/**",
                 "infra/hexclave-cli/**",
                 ".github/workflows/checks.yml"
               ],
@@ -455,12 +458,11 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - name: Verify the Hexclave docs upload
+      - name: Verify the Hexclave docs and dashboard uploads
         if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
         run: |
           npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
-          infra/docs/deploy.sh build
-          node infra/hexclave-cli/check-docs.mjs
+          node infra/hexclave-cli/check-uploads.mjs
       - name: Verify pinned official plugin artifacts
         if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
         run: |

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import land from "../.github/land/gate.cjs";
 import design from "../tools/lint-rules/design-system.cjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
@@ -1031,6 +1031,14 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   for (const path of [metal, ...rust("third_party/gpui/gpui_macos/src")]) {
     assert.doesNotMatch(maskLiterals(production(read(path))), /\bsetDisplaySyncEnabled\b/, path);
   }
+});
+
+test("only Copy Diagnostics reads the GPU's failed frames, so they never leave the Mac by themselves (#16293)", () => {
+  const readers = globSync("crates/**/*.rs", { cwd: root }).filter((file) => read(file).includes("gpu_frame_failures"));
+  assert.deepEqual(readers, ["crates/ardia-app/src/graphics_report.rs"]);
+  assert.match(read("crates/ardia-app/src/shell/effects.rs"), /ShellEffect::CopyDiagnostics\(text\) => \{\s*let graphics = crate::graphics_report::lines\(cx\);\s*cx\.write_to_clipboard/);
+  const users = globSync("crates/**/*.rs", { cwd: root }).filter((file) => read(file).includes("graphics_report::"));
+  assert.deepEqual(users, ["crates/ardia-app/src/shell/effects.rs"]);
 });
 
 test("consecutive macOS chrome frames leave the drawable pool available", () => {

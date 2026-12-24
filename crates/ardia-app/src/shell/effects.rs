@@ -188,7 +188,7 @@ impl Shell {
             ShellEffect::InstallMenu => self.menus.invalidate(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::CopyDiagnostics(text) => {
-                let graphics = crate::graphics_report::line(cx);
+                let graphics = crate::graphics_report::lines(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
             }
             ShellEffect::CopyImage(png) => cx.write_to_clipboard(ClipboardItem::new_image(

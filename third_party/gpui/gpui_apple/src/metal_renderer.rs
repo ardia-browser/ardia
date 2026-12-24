@@ -11,6 +11,7 @@ mod pipeline_archive;
 mod transaction_wait;
 mod uber;
 
+pub use frame_failures::gpu_frame_failures;
 use transaction_wait::HandoffState;
 pub use transaction_wait::{DrawableLease, DrawablesInUse, is_standard_refresh_interval};
 
@@ -1737,7 +1738,7 @@ impl MetalRenderer {
         ) {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
-                frame_failures::report(&self.device, || format!("{error:#}"));
+                frame_failures::report(&self.device, &format!("{error:#}"));
                 return None;
             }
         };
@@ -5978,7 +5979,10 @@ mod tests {
             image_buffer: bgra_surface(16, 16),
         });
         failing.finish();
+        let failures = gpu_frame_failures().count;
         assert!(renderer.draw(&failing).is_none());
+        let seen = gpu_frame_failures();
+        assert!(seen.count > failures && seen.last.is_some());
         assert!(
             !is_opaque(&renderer),
             "the glass frame is still on screen, so the layer stays translucent"

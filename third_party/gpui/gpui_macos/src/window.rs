@@ -3982,6 +3982,10 @@ impl PlatformWindow for MacWindow {
         })
     }
 
+    fn gpu_frame_failures(&self) -> Option<gpui::GpuFrameFailures> {
+        Some(renderer::gpu_frame_failures())
+    }
+
     fn debug_state(&self) -> serde_json::Value {
         let state = self.0.lock();
         let window = state.native_window();

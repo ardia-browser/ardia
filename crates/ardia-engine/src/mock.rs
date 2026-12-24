@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 mod capture_fixtures;
 mod extension_tabs;
+mod leaving;
 pub mod navigation;
 mod page_chrome;
 mod services;
@@ -688,11 +689,6 @@ impl MockBrowserEngine {
         } else {
             state.tabs_without_side_panels.insert(tab);
         }
-    }
-
-    pub fn set_asks_before_leaving(&self, tab: EngineTabId, asks: bool) -> EngineResult<()> {
-        self.state.lock().tab(tab)?.info.asks_before_leaving = asks;
-        Ok(())
     }
 
     pub fn force_adoption(&self, tab: EngineTabId, adoption: Option<Adoption>) {
@@ -1673,17 +1669,7 @@ impl BrowserEngine for MockBrowserEngine {
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();
-                    let app_asks = matches!(
-                        self.backend(),
-                        EngineBackend::Linux | EngineBackend::Windows
-                    );
-                    let asking = tabs.iter().copied().filter(|_| !app_asks).find(|tab| {
-                        state
-                            .tabs
-                            .get(tab)
-                            .is_some_and(|entry| entry.info.asks_before_leaving)
-                    });
-                    if let Some(tab) = asking {
+                    if let Some(tab) = state.asks_as_its_window_closes(self.backend(), &tabs) {
                         state.leave_prompts.insert(tab, LeaveAsker::Window(window));
                         state.calls.push(MockCall::Window(window, command.clone()));
                         drop(state);

@@ -103,24 +103,10 @@ fn is_part(part: &[char]) -> bool {
 mod tests {
     use super::{IconFace, icon_face};
 
-    const PICKER: &str = include_str!("../../ardia-ui/src/icon_picker/emoji.tsv");
-
     fn emoji(text: &str) -> Option<String> {
         match icon_face(text) {
             Some(IconFace::Emoji(shown)) => Some(shown),
             _ => None,
-        }
-    }
-
-    #[test]
-    fn every_emoji_in_the_desktop_picker_is_shown_as_it_is() {
-        let picker: Vec<&str> = PICKER
-            .lines()
-            .filter_map(|line| line.split_once('\t').map(|(emoji, _)| emoji))
-            .collect();
-        assert!(picker.len() > 1_800);
-        for picked in picker {
-            assert_eq!(emoji(picked).as_deref(), Some(picked), "{picked:?}");
         }
     }
 

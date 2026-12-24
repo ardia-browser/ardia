@@ -265,6 +265,10 @@ UI
 - Archive Inactive Tabs runs at launch, when Ardia comes to the front and when the interval changes
   (`LiveServices.archiveInactiveTabs`). The default stays Never, so nobody's tabs are archived until they pick an
   interval (#13832).
+- Page Border (#4625) defaults on and is offered only in the wide layout, the one layout whose page card reads the
+  setting. The split layout always keeps its bordered card. `WideLayoutSettingsOffer` in `ArdiaApp` sets
+  `SettingsOffers.pageBorder` from `ScreenLayout.offersPageBorder`, so the Appearance row and Settings search
+  follow it. Off, the page fills the screen. `browsing.pageCornerRadius` has no control.
 - Keep Playing in the Background defaults on. WebKit owns audio playback under the app's `audio` background mode.
   Leave the native audio session to voice search and Talk to Me. Setting its category to playback did not prevent
   WebKit from pausing inline video before the page went hidden (#4751). When Ardia resigns active, the isolated

@@ -185,8 +185,9 @@ nonisolated public struct SettingsOffers: Hashable, Sendable {
   public var isDefaultBrowser: Bool
   public var appIcons: Bool
   public var spacesSplit: Bool
+  public var pageBorder: Bool
 
-  public init(sync: Bool = true, passwords: Bool = true, pictureInPicture: Bool = true, experimental: Bool = false, pinchToSummarize: Bool = false, defaultBrowser: Bool = true, isDefaultBrowser: Bool = false, appIcons: Bool = true, spacesSplit: Bool = false) {
+  public init(sync: Bool = true, passwords: Bool = true, pictureInPicture: Bool = true, experimental: Bool = false, pinchToSummarize: Bool = false, defaultBrowser: Bool = true, isDefaultBrowser: Bool = false, appIcons: Bool = true, spacesSplit: Bool = false, pageBorder: Bool = false) {
     self.sync = sync
     self.passwords = passwords
     self.pictureInPicture = pictureInPicture
@@ -196,6 +197,7 @@ nonisolated public struct SettingsOffers: Hashable, Sendable {
     self.isDefaultBrowser = isDefaultBrowser
     self.appIcons = appIcons
     self.spacesSplit = spacesSplit
+    self.pageBorder = pageBorder
   }
 }
 

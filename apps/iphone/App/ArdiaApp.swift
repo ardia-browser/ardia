@@ -156,6 +156,10 @@ struct ArdiaApp: App {
             .environment(\.tabCleanup, deck.deck)
             .environment(\.tabGrouping, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
+            .modifier(WideLayoutSettingsOffer { wide in
+              guard let live, live.settings.offers.pageBorder != wide else { return }
+              live.settings.offers.pageBorder = wide
+            })
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
             .modifier(DeckWarmup(controller: deck, selectedId: model.tabs.selectedId))
@@ -185,6 +189,17 @@ struct ArdiaApp: App {
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
     }
     .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
+  }
+}
+
+private struct WideLayoutSettingsOffer: ViewModifier {
+  @Environment(\.screenLayout) private var screenLayout
+  let update: (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    content.onChange(of: screenLayout.offersPageBorder, initial: true) { _, wide in
+      update(wide)
+    }
   }
 }
 

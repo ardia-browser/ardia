@@ -121,4 +121,10 @@ struct ScreenLayoutTests {
     #expect(ScreenLayout.wide.fold == nil)
     #expect([ScreenLayout.phone, .wide, .split(.init(top: 0, bottom: 0))].map(\.name) == ["phone", "wide", "split"])
   }
+
+  @Test func `only the wide layout offers Page Border`() {
+    #expect(ScreenLayout.wide.offersPageBorder)
+    #expect(!ScreenLayout.phone.offersPageBorder)
+    #expect(!ScreenLayout.split(.init(top: 1, bottom: 2)).offersPageBorder)
+  }
 }

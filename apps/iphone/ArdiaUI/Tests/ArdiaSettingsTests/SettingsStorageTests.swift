@@ -13,6 +13,7 @@ import Testing
     #expect(storage.bool(.searchSuggestions))
     #expect(storage.bool(.switchToOpenTab))
     #expect(!storage.bool(.deckGrid))
+    #expect(storage.bool(.pageBorder))
     #expect(storage.number(.mediaSkipSeconds) == 15)
   }
 
@@ -33,6 +34,7 @@ import Testing
     #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
     #expect(SettingsKey.switchToOpenTab.rawValue == "browsing.switchToOpenTab")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
+    #expect(SettingsKey.pageBorder.rawValue == "browsing.pageBorder")
   }
 
   @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])

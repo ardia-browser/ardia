@@ -170,6 +170,7 @@ int main() {
             "if (!ardia_saves_without_asking &&\n      download_->GetTargetDisposition() ==",
             "if (!ardia_saves_without_asking && download_prefs_->PromptForDownload())",
             "if (ArdiaSavesWithoutAsking(download_)) {\n        local_path_ = virtual_path_;",
+            "confirmation_reason_ = DownloadConfirmationReason::NONE;\n        ScheduleCallbackAndDeleteSelf(",
             "DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED",
         ):
             self.assertIn(guard, added)

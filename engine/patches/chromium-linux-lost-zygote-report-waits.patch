@@ -1,31 +1,13 @@
-On Linux, a session end is no longer taken for a failure of the graphics process or of the zygote.
+A lost zygote is reported only if the browser is still running 10 seconds later (#16163).
 
-When the session ends, all of Ardia's processes are ended at once, so the graphics process and the zygotes can be gone
-while the browser process still shuts down. Two places in Chromium took that for a failure:
+ZygoteCommunication::GetTerminationStatus() wrote a crash report as soon as a zygote couldn't be reached. When the
+session ends, all of Ardia's processes are ended at once, and the zygotes are often gone before the browser process has
+handled its own signal. An ordinary end then started a crash report, so asking whether the browser is shutting down isn't
+enough. The report now waits 10 seconds and is written at most once in a run. By then an ending browser is gone; one that
+keeps running still reports the lost zygote. The stack is the one of the delayed task, so the crash key
+zygote-send_error_10s_ago names the reason and holds the error number of the failed send. The log line and the returned
+status stay as they were.
 
-- GpuProcessHost started a new graphics process, which can't work without a zygote, counted the failures as crashes and,
-  out of fallbacks, stopped the browser on purpose ("GPU process isn't usable. Goodbye.", #16134).
-  GpuProcessHost::IsSessionEnding() already prevents that on Windows and always answered no on Linux. It now answers
-  whether the browser has started to shut down. As on Windows, no graphics process is started from then on and no lost
-  one is counted. Before the shutdown, and after a quit that was called off, nothing changes.
-- ZygoteCommunication::GetTerminationStatus() wrote a crash report as soon as a zygote couldn't be reached (#16163).
-  The browser process often notices that before its own signal, so asking whether it's shutting down isn't enough. The
-  report now waits 10 seconds and is written at most once in a run. By then an ending browser is gone; one that keeps
-  running still reports the lost zygote. The stack is the one of the delayed task, so the crash key
-  zygote-send_error_10s_ago names the reason and holds the error number of the failed send. The log line and the
-  returned status stay as they were.
-
---- a/content/browser/gpu/gpu_process_host.cc
-+++ b/content/browser/gpu/gpu_process_host.cc
-@@ -583,6 +583,8 @@
- bool GpuProcessHost::IsSessionEnding() {
- #if BUILDFLAG(IS_WIN)
-   return ::GetSystemMetrics(SM_SHUTTINGDOWN) != 0;
-+#elif BUILDFLAG(IS_LINUX)
-+  return GetContentClient()->browser()->IsShuttingDown();
- #else
-   return false;
- #endif
 --- a/content/common/zygote/zygote_communication_linux.cc
 +++ b/content/common/zygote/zygote_communication_linux.cc
 @@ -4,16 +4,20 @@

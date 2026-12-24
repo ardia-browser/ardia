@@ -89,8 +89,11 @@ GitHub's repository cache. `linux.yml` links through `cargo-zigbuild`'s zig, so 
 
 `linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on 8-vCPU Blacksmith machines (#16255): on GitHub's 4 vCPUs
 they took 77–223 seconds after the build and decided the workflow's wall clock. Their `actions/cache` entries live in
-Blacksmith's cache, so the versioned release jobs on GitHub's runners don't share them. `Linux GPUI scripts` stays on
-`ubuntu-24.04` because it runs beside the build and ends before verification does.
+Blacksmith's cache and only `main` saves them, so the first runs after a key change are cold: 245 seconds for a full x64 run,
+with about 60 of them in each display smoke's packages and uBlock Origin seed. The versioned release jobs on GitHub's runners
+don't see those entries. `release-rpm-install` saves none of its own, so it downloads its packages. The x64 build stays on
+8 vCPUs: 16 built the same commit in 82 seconds against 72. `Linux GPUI scripts` stays on `ubuntu-24.04` because it runs
+beside the build and ends before verification does.
 
 `linux.yml` and `windows.yml` build the x64 app, package it and smoke test it on `main`, on a release, on a pull
 request labelled `full-ci`, and on a ready-for-review pull request whose diff touches a packaging, platform, engine or dependency path

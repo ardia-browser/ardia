@@ -351,7 +351,7 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
 test("the 7.5 GB ceiling leaves space for a repeat of a large GitHub-hosted cache save", () => {
   const options = cachesOptions();
   assert.equal(options.maxTotalBytes, 7.5 * GB);
-  const keys = ["verus-cargo-v1-Linux-X64-", "linux-distro-v1-deb-", "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-", "ordinary"];
+  const keys = ["verus-cargo-v1-Linux-X64-", "linux-distro-v1-rpm-fedora-", "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-", "ordinary"];
   const caches = keys.map((key, i) => ({ ...cache(i, key, MAIN, String(i)), size: [2.605, 2.3, 2.3, 0.2][i] * GB }));
   assert.deepEqual(plan({ ...options, caches, openPulls: [] }).map((item) => item.id), [3]);
   caches.forEach((item) => { item.size = 1.875 * GB; });
@@ -373,9 +373,9 @@ test("the Caches workflow prunes on a schedule at least every 15 minutes without
   assert.ok(Math.max(...gaps) <= 15, `the longest gap between prunes is ${Math.max(...gaps)} minutes`);
 });
 
-test("each Linux install suite keeps only its own latest main package cache", () => {
+test("each Linux RPM suite the release restores keeps only its own latest main package cache", () => {
   const { newestOnly, mainOnly } = cachesOptions();
-  const suites = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+  const suites = ["rpm-fedora", "rpm-alma", "rpm-opensuse"];
   const caches = suites.flatMap((suite, i) => {
     const key = `linux-distro-v1-${suite}-2026-`;
     return [
@@ -391,6 +391,13 @@ test("each Linux install suite keeps only its own latest main package cache", ()
 test("the Caches workflow drops Blacksmith-only prefixes and keeps only the newest GitHub-hosted and Verus caches", () => {
   const options = cachesOptions();
   const droppedPrefixes = [
+    "apt-v3-ubuntu-24.04-x86_64-linux-verify-",
+    "apt-v3-ubuntu-24.04-aarch64-linux-verify-",
+    "apt-v1-ubuntu-24.04-x86_64-linux-install-deb-",
+    "apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-",
+    "linux-distro-v1-deb-",
+    "linux-distro-v1-flatpak-ubuntu-",
+    "linux-distro-v1-flatpak-fedora-",
     "mobile-core-linux-v1-",
     "mobile-core-android-v1-",
     "mobile-core-gradle-v1-",
@@ -948,10 +955,10 @@ test("no prefix belonging exclusively to Blacksmith-only workflows stays in newe
 test("main Linux apt, distro, AppImage, uBO, Windows toolchain, nextest, Verus, core-rs, and Node caches outlast non-preferred release caches under budget eviction", () => {
   const options = cachesOptions();
   const protectedKeys = [
-    "apt-v3-ubuntu-24.04-x86_64-linux-verify-debs-3468",
-    "apt-v1-ubuntu-24.04-x86_64-linux-install-deb-2026-52",
+    "apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-2026-52-offline",
+    "apt-v2-ubuntu-24.04-x86_64-linux-release-deb-3468",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-3468",
-    "linux-distro-v1-deb-2026-52",
+    "linux-distro-v1-rpm-fedora-2026-52",
     "linux-appimage-v1-x64-a600",
     "gpui-ubo-v2-9ffb",
     "gpui-ubo-win-v2-9ffb",
@@ -1001,9 +1008,9 @@ test("raising caches.yml to 7.5 GB keeps everyday main GitHub-hosted and Verus c
       "rust-toolchain-v2-Linux-X64-verus-1.100.0",
       "rust-toolchain-v2-Windows-X64-host-1.100.0",
       "nextest-v1-Windows-X64-0.9.114",
-      "linux-distro-v1-deb-2026-52",
+      "linux-distro-v1-rpm-alma-2026-52",
       "linux-distro-v1-rpm-fedora-2026-52",
-      "apt-v3-ubuntu-24.04-x86_64-linux-verify-debs-3468",
+      "apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-2026-52-offline",
     ].map((key, index) => ({
       ...cache(20 + index, key, MAIN, "2026-12-22T00:00:00Z"),
       size: 0.342 * GB,

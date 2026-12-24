@@ -341,6 +341,19 @@ where
     /// ```
     pub fn set_options(&mut self, options: DecoderOptions) {
         self.options = options;
+        // Patched: `decode_headers` may have chosen a converter for the previous colorspace,
+        // which writes more bytes a pixel than this one's output has.
+        self.choose_color_convert();
+    }
+
+    /// The converter for the output colorspace set in the options.
+    fn choose_color_convert(&mut self) {
+        let out_colorspace = self.options.jpeg_get_out_colorspace();
+        let color_convert = choose_ycbcr_to_rgb_convert_func(out_colorspace, &self.options);
+
+        if let Some(color_convert) = color_convert {
+            self.color_convert_16 = color_convert;
+        }
     }
     fn reassemble_extended_xmp(&mut self) {
         if self.extended_xmp_segments.is_empty() {
@@ -415,18 +428,7 @@ where
         // We only care for ycbcr to rgb/rgba here
         // in case one is using another colorspace.
         // May god help you
-        let out_colorspace = self.options.jpeg_get_out_colorspace();
-
-        if matches!(
-            out_colorspace,
-            ColorSpace::BGR | ColorSpace::BGRA | ColorSpace::RGB | ColorSpace::RGBA
-        ) {
-            self.color_convert_16 = choose_ycbcr_to_rgb_convert_func(
-                self.options.jpeg_get_out_colorspace(),
-                &self.options
-            )
-            .unwrap();
-        }
+        self.choose_color_convert();
         // First two bytes should be jpeg soi marker
         let magic_bytes = self.stream.get_u16_be_err()?;
 

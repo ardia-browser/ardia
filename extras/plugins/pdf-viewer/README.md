@@ -113,8 +113,12 @@ to three times a minute and reopens documents.
 ```sh
 extras/plugins/pdf-viewer/build.sh
 CARGO_TARGET_DIR=target/opus-darkline-engine cargo test --manifest-path extras/plugins/pdf-viewer/engine/Cargo.toml
+CARGO_TARGET_DIR=target/opus-darkline-engine cargo test --manifest-path extras/plugins/pdf-viewer/engine/Cargo.toml -p zune-jpeg
 node --test extras/plugins/pdf-viewer/test/*.test.ts
 ```
+
+The second `cargo test` covers the patched JPEG decoder in `darkline/vendor`, which the first leaves
+out because it isn't a workspace member.
 
 `test/daemon-e2e.test.ts` drives the built `bin/ardia-darkline` through the plugin's client and
 store on a generated three-page PDF, and is skipped until that binary exists. `bin/` is not

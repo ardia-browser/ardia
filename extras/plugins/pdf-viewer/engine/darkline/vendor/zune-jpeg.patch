@@ -1,3 +1,63 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -56,6 +56,10 @@
+ name = "zune_jpeg"
+ path = "src/lib.rs"
+ 
++[[test]]
++name = "output_colorspace"
++path = "tests/output_colorspace.rs"
++
+ [dependencies.zune-core]
+ version = "0.5.1"
+ 
+diff -ruN a/src/color_convert/avx.rs b/src/color_convert/avx.rs
+--- a/src/color_convert/avx.rs
++++ b/src/color_convert/avx.rs
+@@ -98,6 +98,13 @@
+ unsafe fn ycbcr_to_rgb_avx2_1(
+     y: &[i16; 16], cb: &[i16; 16], cr: &[i16; 16], out: &mut [u8], offset: &mut usize
+ ) {
++    // Patched: check there is room to write, as the RGBA version does.
++    let out: &mut [u8; 48] = out
++        .get_mut(*offset..*offset + 48)
++        .expect("Slice too small to write")
++        .try_into()
++        .unwrap();
++
+     let (mut r, mut g, mut b) = ycbcr_to_rgb_baseline_no_clamp(y, cb, cr);
+ 
+     r = _mm256_packus_epi16(r, _mm256_setzero_si256());
+diff -ruN a/src/color_convert/neon64.rs b/src/color_convert/neon64.rs
+--- a/src/color_convert/neon64.rs
++++ b/src/color_convert/neon64.rs
+@@ -125,6 +125,12 @@
+ pub fn ycbcr_to_rgb_neon(
+     y: &[i16; 16], cb: &[i16; 16], cr: &[i16; 16], out: &mut [u8], offset: &mut usize
+ ) {
++    // Patched: check there is room to write, as the AVX2 RGBA version does.
++    let out: &mut [u8; 48] = out
++        .get_mut(*offset..*offset + 48)
++        .expect("Slice too small to write")
++        .try_into()
++        .unwrap();
+     // call this in another function to tell RUST to vectorize this
+     // storing
+     unsafe {
+@@ -138,6 +144,12 @@
+ pub fn ycbcr_to_rgba_neon(
+     y: &[i16; 16], cb: &[i16; 16], cr: &[i16; 16], out: &mut [u8], offset: &mut usize
+ ) {
++    // Patched: check there is room to write, as the AVX2 RGBA version does.
++    let out: &mut [u8; 64] = out
++        .get_mut(*offset..*offset + 64)
++        .expect("Slice too small to write")
++        .try_into()
++        .unwrap();
+     unsafe {
+         let (r, g, b) = ycbcr_to_rgb_baseline_no_clamp(y, cb, cr);
+         vst4q_u8(out.as_mut_ptr(), uint8x16x4_t(r, g, b, vdupq_n_u8(255)));
 diff -ruN a/src/decoder.rs b/src/decoder.rs
 --- a/src/decoder.rs
 +++ b/src/decoder.rs
@@ -33,6 +93,46 @@ diff -ruN a/src/decoder.rs b/src/decoder.rs
                      .checked_mul(self.options.jpeg_get_out_colorspace().num_components())?
              )
          } else {
+@@ -337,6 +341,19 @@
+     /// ```
+     pub fn set_options(&mut self, options: DecoderOptions) {
+         self.options = options;
++        // Patched: `decode_headers` may have chosen a converter for the previous colorspace,
++        // which writes more bytes a pixel than this one's output has.
++        self.choose_color_convert();
++    }
++
++    /// The converter for the output colorspace set in the options.
++    fn choose_color_convert(&mut self) {
++        let out_colorspace = self.options.jpeg_get_out_colorspace();
++        let color_convert = choose_ycbcr_to_rgb_convert_func(out_colorspace, &self.options);
++
++        if let Some(color_convert) = color_convert {
++            self.color_convert_16 = color_convert;
++        }
+     }
+     fn reassemble_extended_xmp(&mut self) {
+         if self.extended_xmp_segments.is_empty() {
+@@ -411,18 +428,7 @@
+         // We only care for ycbcr to rgb/rgba here
+         // in case one is using another colorspace.
+         // May god help you
+-        let out_colorspace = self.options.jpeg_get_out_colorspace();
+-
+-        if matches!(
+-            out_colorspace,
+-            ColorSpace::BGR | ColorSpace::BGRA | ColorSpace::RGB | ColorSpace::RGBA
+-        ) {
+-            self.color_convert_16 = choose_ycbcr_to_rgb_convert_func(
+-                self.options.jpeg_get_out_colorspace(),
+-                &self.options
+-            )
+-            .unwrap();
+-        }
++        self.choose_color_convert();
+         // First two bytes should be jpeg soi marker
+         let magic_bytes = self.stream.get_u16_be_err()?;
+ 
 diff -ruN a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
@@ -697,5 +797,71 @@ diff -ruN a/src/scaled.rs b/src/scaled.rs
 +            self.post_process_scaled(pixels, i, &mut pixels_written)?;
 +        }
 +        Ok(())
++    }
++}
+diff -ruN a/tests/output_colorspace.rs b/tests/output_colorspace.rs
+--- a/tests/output_colorspace.rs
++++ b/tests/output_colorspace.rs
+@@ -0,0 +1,62 @@
++//! Options set after the headers are read decide how many bytes a pixel takes, so the converter
++//! must follow them (patched): the one for RGBA writes 64 bytes where RGB has room for 48.
++
++use zune_jpeg::zune_core::bytestream::ZCursor;
++use zune_jpeg::zune_core::colorspace::ColorSpace;
++use zune_jpeg::zune_core::options::DecoderOptions;
++use zune_jpeg::JpegDecoder;
++
++/// 16 x 16 pixels of one colour, near (200, 40, 90).
++const JPEG: [u8; 290] = [
++    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
++    0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03,
++    0x03, 0x03, 0x03, 0x04, 0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04, 0x05, 0x0a, 0x07,
++    0x07, 0x06, 0x08, 0x0c, 0x0a, 0x0c, 0x0c, 0x0b, 0x0a, 0x0b, 0x0b, 0x0d, 0x0e, 0x12, 0x10, 0x0d,
++    0x0e, 0x11, 0x0e, 0x0b, 0x0b, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14, 0x15, 0x15, 0x15, 0x0c, 0x0f,
++    0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x03, 0x04,
++    0x04, 0x05, 0x04, 0x05, 0x09, 0x05, 0x05, 0x09, 0x14, 0x0d, 0x0b, 0x0d, 0x14, 0x14, 0x14, 0x14,
++    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
++    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
++    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0xff, 0xc0,
++    0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
++    0x01, 0xff, 0xc4, 0x00, 0x15, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xc4,
++    0x00, 0x16, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x03, 0x08, 0xff, 0xc4, 0x00, 0x14, 0x11, 0x01, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x0c,
++    0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0x92, 0x24, 0xd9, 0x60, 0x00, 0x03,
++    0xff, 0xd9,
++];
++const GUARD: u8 = 0xAA;
++
++fn options(colorspace: ColorSpace) -> DecoderOptions {
++    DecoderOptions::default().jpeg_set_out_colorspace(colorspace)
++}
++
++/// The image decoded as `after`, its headers read as `before`, and the bytes past its end.
++fn decode(before: ColorSpace, after: ColorSpace) -> (Vec<u8>, Vec<u8>) {
++    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(&JPEG[..]), options(before));
++    decoder.decode_headers().unwrap();
++    decoder.set_options(options(after));
++    let len = decoder.output_buffer_size().unwrap();
++    let mut buffer = vec![GUARD; len + 64];
++    decoder.decode_into(&mut buffer[..len]).unwrap();
++    let past = buffer.split_off(len);
++    (buffer, past)
++}
++
++#[test]
++fn colorspace_set_after_the_headers_is_the_one_decoded_to() {
++    use ColorSpace::{BGR, BGRA, RGB, RGBA};
++    for before in [RGBA, RGB, BGR, BGRA, ColorSpace::Luma] {
++        for after in [RGB, RGBA, BGR, BGRA] {
++            let (image, past) = decode(before, after);
++            assert!(
++                past.iter().all(|b| *b == GUARD),
++                "{before:?} to {after:?} wrote past the image"
++            );
++            assert_eq!(image, decode(after, after).0, "{before:?} to {after:?}");
++        }
 +    }
 +}

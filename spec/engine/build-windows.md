@@ -351,6 +351,7 @@ a Windows build needs.
 | `chromium-hidden-window-current-window.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-devtools-redock-display.patch` | left out (`mac`) | Mac only | Updates the Mac renderer view and its Remote Cocoa bridge when DevTools docks |
 | `chromium-devtools-window-title.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-stack-protector-strong.patch` | left out (`mac,linux`) | OS-neutral | clang-cl ignores `-fstack-protector-strong`; Windows builds keep the compiler's own stack checks |
 | `chromium-global-trace-id-64bit.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-drag-start-event-id.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-devtools-control-token.patch` | applies | OS-neutral | Shared; nothing more |

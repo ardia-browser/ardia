@@ -1,0 +1,136 @@
+A bookmark added just before the system ends the session is saved (#16172).
+
+BookmarkStorage waits 2.5 seconds before it writes. When the session ends, BrowserProcessImpl::EndSession() wrote the
+profiles' preferences and the local state and the process ended at once, so a bookmark, folder or change from those last
+seconds was lost. A normal quit deletes the model, and that writes it.
+
+EndSession() now also asks each loaded profile's bookmark model to write what it still holds back. All of it starts
+together, but the preferences are waited for first and keep their own limit; the bookmarks get at most one second more, so
+a slow disk can't hold up the end for long. Ardia's own save, with the tabs, is done before EndSession() writes anything.
+The main thread is blocked during the wait, so BookmarkStorage reports back on its own task runner. It reports even when
+nothing was held back, because a write may already be under way, and one task later, because the second (encrypted or
+plain) file is written by a task the first write posts. A model that doesn't exist or isn't loaded is left alone.
+
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -50,6 +50,7 @@
+ #include "chrome/browser/accessibility/accessibility_prefs/accessibility_prefs_controller.h"
+ #include "chrome/browser/accessibility/soda_installer_impl.h"
+ #include "chrome/browser/battery/battery_metrics.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/browser_process_platform_part.h"
+ #include "chrome/browser/buildflags.h"
+ #include "chrome/browser/chrome_browser_main.h"
+@@ -108,6 +109,8 @@
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/installer/util/google_update_settings.h"
+ #include "components/application_locale_storage/application_locale_storage.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_storage.h"
+ #include "components/breadcrumbs/core/application_breadcrumbs_logger.h"
+ #include "components/breadcrumbs/core/breadcrumb_persistent_storage_util.h"
+ #include "components/breadcrumbs/core/breadcrumbs_status.h"
+@@ -945,6 +948,7 @@
+   ProfileManager* pm = profile_manager();
+   scoped_refptr<RundownTaskCounter> rundown_counter =
+       base::MakeRefCounted<RundownTaskCounter>();
++  auto bookmarks_counter = base::MakeRefCounted<RundownTaskCounter>();
+   for (Profile* profile : pm->GetLoadedProfiles()) {
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+     ExitTypeService* exit_type_service =
+@@ -956,6 +960,12 @@
+     if (profile->GetPrefs()) {
+       profile->GetPrefs()->CommitPendingWrite(
+           base::OnceClosure(), rundown_counter->GetRundownClosure());
++    }
++    bookmarks::BookmarkModel* bookmark_model =
++        BookmarkModelFactory::GetForBrowserContextIfExists(profile);
++    if (bookmark_model && bookmark_model->loaded()) {
++      bookmarks::BookmarkStorage::SaveModelNowAndRun(
++          bookmark_model, bookmarks_counter->GetRundownClosure());
+     }
+   }
+ 
+@@ -1016,6 +1026,8 @@
+   // processes to launch, this can result in a hang. See
+   // http://crbug.com/40341017.
+   rundown_counter->TimedWait(kEndSessionTimeout);
++  constexpr base::TimeDelta kBookmarksTimeout = base::Seconds(1);
++  bookmarks_counter->TimedWait(kBookmarksTimeout);
+ #else
+   NOTIMPLEMENTED();
+ #endif
+--- a/components/bookmarks/browser/bookmark_storage.cc
++++ b/components/bookmarks/browser/bookmark_storage.cc
+@@ -7,9 +7,11 @@
+ #include <stddef.h>
+ 
+ #include <algorithm>
++#include <iterator>
+ #include <unordered_map>
+ #include <utility>
+ 
++#include "base/barrier_closure.h"
+ #include "base/compiler_specific.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+@@ -310,6 +312,21 @@
+       GetSecondaryFilePath());
+ }
+ 
++void BookmarkStorage::SaveModelNowAndRun(BookmarkModel* model,
++                                         base::OnceClosure done) {
++  BookmarkStorage* const stores[] = {model->local_or_syncable_store_.get(),
++                                     model->account_store_.get()};
++  const base::RepeatingClosure saved =
++      base::BarrierClosure(std::size(stores), std::move(done));
++  for (BookmarkStorage* store : stores) {
++    if (store) {
++      store->SaveNowAndRun(saved);
++    } else {
++      saved.Run();
++    }
++  }
++}
++
+ bool BookmarkStorage::HasScheduledSaveForTesting() const {
+   return writer_.HasPendingWrite();
+ }
+@@ -324,6 +341,17 @@
+   }
+ }
+ 
++void BookmarkStorage::SaveNowAndRun(base::OnceClosure done) {
++  SaveNowIfScheduled();
++  backend_task_runner_->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::OnceClosure after_second_file) {
++                       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++                           FROM_HERE, std::move(after_second_file));
++                     },
++                     std::move(done)));
++}
++
+ void BookmarkStorage::SaveSingleFileIfNoPreviousSave(
+     StorageFileEncryptionType encryption_type,
+     std::string json_content) {
+--- a/components/bookmarks/browser/bookmark_storage.h
++++ b/components/bookmarks/browser/bookmark_storage.h
+@@ -97,6 +97,8 @@
+   base::ImportantFileWriter::BackgroundDataProducerCallback
+   GetSerializedDataProducerForBackgroundSequence() override;
+ 
++  static void SaveModelNowAndRun(BookmarkModel* model, base::OnceClosure done);
++
+   // Returns whether there is still a pending write.
+   bool HasScheduledSaveForTesting() const;
+ 
+@@ -137,6 +139,8 @@
+   // If there is a pending write, it performs it immediately.
+   void SaveNowIfScheduled();
+ 
++  void SaveNowAndRun(base::OnceClosure done);
++
+   // If primary file is encrypted, return the clear text file path and vice
+   // versa.
+   base::FilePath GetSecondaryFilePath() const;

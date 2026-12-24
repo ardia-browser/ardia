@@ -53,6 +53,14 @@ pub fn scratch_download_folder(
     (unset || in_users).then_some(target)
 }
 
+fn panel_window(state: &BrowserState) -> Option<&WindowId> {
+    state.focus_order.iter().find(|window| {
+        state
+            .window(window.as_str())
+            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
+    })
+}
+
 pub fn downloads_panel_opens_for(
     state: &BrowserState,
     before: Option<&Download>,
@@ -64,11 +72,7 @@ pub fn downloads_panel_opens_for(
     if before.is_some() && !held {
         return None;
     }
-    let window = state.focus_order.iter().find(|window| {
-        state
-            .window(window.as_str())
-            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
-    })?;
+    let window = panel_window(state)?;
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
@@ -242,8 +246,14 @@ impl AppCoordinator {
         if opened.is_some()
             && before.is_none()
             && let Some(started) = incoming.start_time
+            && let Some(shown) = state.window(window.as_str())
         {
-            self.bridge.lock().downloads_panel_batch = Some((window, started));
+            let batches = &mut self.bridge.lock().downloads_panel_batches;
+            batches.retain(|(window, _), _| state.window(window.as_str()).is_some());
+            let latest = batches
+                .entry((window, shown.profile_id.clone()))
+                .or_insert(started);
+            *latest = latest.max(started);
         }
         if opened.is_some() && held {
             ardia_telemetry::counts::add_for(consent.as_ref(), "downloads_panel_held_opens", 1);
@@ -254,12 +264,20 @@ impl AppCoordinator {
         let Some(started) = incoming.start_time else {
             return false;
         };
-        let mut bridge = self.bridge.lock();
-        let Some((window, latest)) = &mut bridge.downloads_panel_batch else {
+        let Some(window) = panel_window(state)
+            .filter(|window| ardia_state::downloads::download_visible_in(state, incoming, window))
+        else {
             return false;
         };
-        let joins = (started - *latest).abs() <= SAME_BATCH_MS
-            && ardia_state::downloads::download_visible_in(state, incoming, window);
+        let Some(shown) = state.window(window.as_str()) else {
+            return false;
+        };
+        let key = (window.clone(), shown.profile_id.clone());
+        let mut bridge = self.bridge.lock();
+        let Some(latest) = bridge.downloads_panel_batches.get_mut(&key) else {
+            return false;
+        };
+        let joins = (started - *latest).abs() <= SAME_BATCH_MS;
         if joins {
             *latest = latest.max(started);
         }
@@ -657,6 +675,51 @@ mod tests {
             popover(&app, &window),
             None,
             "the panel already opened for this batch"
+        );
+    }
+
+    #[test]
+    fn each_window_keeps_its_own_batch_and_an_older_file_never_shortens_it() {
+        let (app, first, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        let focus = |window: &WindowId| {
+            app.dispatch_action(Action::FocusWindow {
+                window: window.clone(),
+            })
+            .expect("focused");
+        };
+        see(&app, row("one", &profile, at(0.0)));
+        set_popover(&app, &first, None);
+        see(&app, row("two", &profile, at(10_000.0)));
+        let mut held = at(1_000.0);
+        held["url"] = json!("http://dl.example/held");
+        held["dangerous"] = json!(true);
+        see(&app, row("held", &profile, held));
+        assert_eq!(popover(&app, &first), Some(Popover::Downloads));
+        set_popover(&app, &first, None);
+        let second = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .ok()
+            .and_then(|outcome| outcome.window)
+            .expect("a second window");
+        focus(&second);
+        see(&app, row("elsewhere", &profile, at(11_000.0)));
+        assert_eq!(
+            popover(&app, &second),
+            Some(Popover::Downloads),
+            "a window that never showed the batch opens its panel"
+        );
+        focus(&first);
+        see(&app, row("three", &profile, at(24_000.0)));
+        assert_eq!(
+            popover(&app, &first),
+            None,
+            "the first window's batch still runs from its latest file"
         );
     }
 

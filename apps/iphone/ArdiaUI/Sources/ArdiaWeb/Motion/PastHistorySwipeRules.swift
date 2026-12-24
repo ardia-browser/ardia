@@ -35,6 +35,8 @@ nonisolated public struct PastHistorySwipeRules: Hashable, Sendable {
 
   public static func startsAtEdge(x: Double) -> Bool { x >= 0 && x <= edgeWidth }
 
+  public static func startsAtSide(x: Double, width: Double) -> Bool { startsAtEdge(x: x) || startsAtEdge(x: width - x) }
+
   public static func decide(dx: Double, dy: Double) -> Decision {
     guard max(abs(dx), abs(dy)) >= decideAfter else { return .undecided }
     return dx > 0 && abs(dx) > horizontalRatio * abs(dy) ? .swipe : .refuse

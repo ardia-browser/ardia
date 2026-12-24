@@ -17,6 +17,8 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private var slop: CGFloat = 0
   private var plannedAction: SwipeNavigationAction?
   private var activeAction: SwipeNavigationAction?
+  private var touchSerial = 0
+  private var pageClaimsTouch = true
 
   init(tab: WebTab, view: WKWebView, mode: SwipeNavigationMode = .screenEdges) {
     self.tab = tab
@@ -140,11 +142,31 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         canGoForward: view.canGoForward,
         canClosePastHistory: canClosePastHistory
       ) else { return false }
+      guard !pageClaimsTouch || PastHistorySwipeRules.startsAtSide(x: Double(startPoint.x), width: width) else { return false }
       guard !Self.scrollerUnder(startPoint, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
       plannedAction = action
       return true
     }
     return false
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if gestureRecognizer === anywhereRecognizer { askPage(about: touch) }
+    return true
+  }
+
+  private func askPage(about touch: UITouch) {
+    guard let view else { return }
+    touchSerial += 1
+    pageClaimsTouch = true
+    let serial = touchSerial
+    let point = touch.location(in: view.scrollView)
+    let scale = max(view.scrollView.zoomScale, 0.01)
+    let arguments = SwipeClaimScript.arguments(x: Double(point.x / scale), y: Double(point.y / scale))
+    view.callAsyncJavaScript(SwipeClaimScript.source, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
+      guard let self, touchSerial == serial else { return }
+      pageClaimsTouch = (try? result.get()) as? Bool ?? false
+    }
   }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

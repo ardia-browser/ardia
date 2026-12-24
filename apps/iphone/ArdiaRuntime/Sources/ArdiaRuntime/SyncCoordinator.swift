@@ -839,7 +839,7 @@ public final class SyncCoordinator {
       let stopping = SyncStopping.read(directory: paths.sync)
       let stopped = stopping.list?.deviceIds ?? []
       let current = self.pairing ?? (try? pairingStore.load())
-      let expo = try? LegacySyncPairing.unhandledExpo(directory: paths.sync)
+      let expo = try? LegacySyncPairing.unhandledExpo(directory: paths.sync, connecting: true)
       let replaced = (current.map { [$0.deviceId] + $0.ghosts } ?? []) + stopped
       let retiring = (try? LegacySyncPairing.retiring(directory: paths.sync)) ?? []
       let kept = [current?.deviceId, stopping.list?.pending?.deviceId].compactMap(\.self) + (expo?.deviceIds ?? []) + retiring

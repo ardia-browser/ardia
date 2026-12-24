@@ -28,6 +28,7 @@ struct SearchStage: View {
   @State private var listScroll = SearchListScroll.rest
   @State private var pinned = false
   @State private var dragSwallowsTap = false
+  @State private var tapRelease: Task<Void, Never>?
   @State private var awaitsKeyboard = false
   @State private var departing = false
   @State private var selectAllToken = 0
@@ -446,6 +447,7 @@ struct SearchStage: View {
           if listScroll.hiddenAbove { dragOrigin = pull }
           guard !listScroll.hiddenAbove, pull > dragOrigin else { return }
         }
+        tapRelease?.cancel()
         dragSwallowsTap = true
         if !pinned {
           pinned = true
@@ -583,8 +585,9 @@ struct SearchStage: View {
 
   private func releaseTapAfterDrag() {
     guard dragSwallowsTap else { return }
-    Task { @MainActor in
+    tapRelease = Task { @MainActor in
       try? await Task.sleep(for: SearchDismiss.tapSwallow)
+      guard !Task.isCancelled else { return }
       dragSwallowsTap = false
     }
   }

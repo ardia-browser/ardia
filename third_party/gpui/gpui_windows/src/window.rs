@@ -486,6 +486,7 @@ impl WindowsWindow {
 
         let WindowCreationInfo {
             icon,
+            small_icon,
             executor,
             current_cursor,
             cursor_visible,
@@ -498,7 +499,7 @@ impl WindowsWindow {
             invalidate_devices,
             draw_coordinator,
         } = creation_info;
-        register_window_class(icon);
+        register_window_class(icon, small_icon);
         let parent_hwnd = if params.kind == WindowKind::Dialog {
             let parent_window = unsafe { GetActiveWindow() };
             if parent_window.is_invalid() {
@@ -1698,19 +1699,35 @@ enum WindowOpenState {
 
 pub(crate) const WINDOW_CLASS_NAME: PCWSTR = crate::fast::class_names::WINDOW;
 
-fn register_window_class(icon_handle: HICON) {
+fn window_class_descriptor(
+    class_name: PCWSTR,
+    icon_handle: HICON,
+    small_icon_handle: HICON,
+    background: HBRUSH,
+) -> WNDCLASSEXW {
+    WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(window_procedure),
+        hIcon: icon_handle,
+        hIconSm: small_icon_handle,
+        lpszClassName: class_name,
+        style: CS_HREDRAW | CS_VREDRAW,
+        hInstance: get_module_handle().into(),
+        hbrBackground: background,
+        ..Default::default()
+    }
+}
+
+fn register_window_class(icon_handle: HICON, small_icon_handle: HICON) {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(window_procedure),
-            hIcon: icon_handle,
-            lpszClassName: PCWSTR(WINDOW_CLASS_NAME.as_ptr()),
-            style: CS_HREDRAW | CS_VREDRAW,
-            hInstance: get_module_handle().into(),
-            hbrBackground: unsafe { CreateSolidBrush(COLORREF(0x00000000)) },
-            ..Default::default()
-        };
-        unsafe { RegisterClassW(&wc) };
+        let wc = window_class_descriptor(
+            PCWSTR(WINDOW_CLASS_NAME.as_ptr()),
+            icon_handle,
+            small_icon_handle,
+            unsafe { CreateSolidBrush(COLORREF(0x00000000)) },
+        );
+        unsafe { RegisterClassExW(&wc) };
     });
 }
 
@@ -1986,8 +2003,8 @@ fn is_cloaked(hwnd: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClickState, rounds_corners, titlebar_double_click_command, window_corner_preference,
-        window_move_command, zoom_show_command,
+        ClickState, get_module_handle, rounds_corners, titlebar_double_click_command,
+        window_class_descriptor, window_corner_preference, window_move_command, zoom_show_command,
     };
     use gpui::{DevicePixels, MouseButton, WindowKind, point};
     use std::time::Duration;
@@ -2136,5 +2153,64 @@ mod tests {
     fn zoom_restores_a_maximized_window_and_maximizes_any_other() {
         assert_eq!(zoom_show_command(true), SW_NORMAL);
         assert_eq!(zoom_show_command(false), SW_MAXIMIZE);
+    }
+
+    #[test]
+    fn window_class_registration_stores_both_large_and_small_icons() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::Graphics::Gdi::HBRUSH;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GCLP_HICON, GCLP_HICONSM,
+            GetClassLongPtrW, IDI_APPLICATION, IDI_INFORMATION, LoadIconW, RegisterClassExW,
+            UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        use windows::core::w;
+
+        unsafe extern "system" fn test_wndproc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let class_name = w!("GpuiFast::WindowIconClassTest");
+        let big = unsafe { LoadIconW(None, IDI_APPLICATION).unwrap() };
+        let small = unsafe { LoadIconW(None, IDI_INFORMATION).unwrap() };
+        let mut wc = window_class_descriptor(class_name, big, small, HBRUSH::default());
+        wc.lpfnWndProc = Some(test_wndproc);
+
+        let atom = unsafe { RegisterClassExW(&wc) };
+        assert_ne!(atom, 0);
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class_name,
+                w!("icon class test"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                Some(get_module_handle().into()),
+                None,
+            )
+            .unwrap()
+        };
+
+        let class_big = unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) };
+        let class_small = unsafe { GetClassLongPtrW(hwnd, GCLP_HICONSM) };
+
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+            let _ = UnregisterClassW(class_name, Some(get_module_handle().into()));
+        }
+
+        assert_eq!(class_big, big.0 as usize);
+        assert_eq!(class_small, small.0 as usize);
     }
 }

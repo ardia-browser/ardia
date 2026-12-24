@@ -36,6 +36,13 @@ fn is_at_home(tab: &Tab) -> bool {
     home.is_some_and(|home| same_address(home, &tab.url))
 }
 
+fn gives_up_page(was: &Tab, now: Option<&Arc<Tab>>, closed: &crate::closed::ClosedLists) -> bool {
+    let is_blank_now = now.is_some_and(|t| !holds_address(t));
+    holds_address(was)
+        && (!is_at_home(was) || is_blank_now)
+        && !closed.tabs.iter().any(|c| is_entry_of_pin(c, was))
+}
+
 fn replaced_by_pictures(
     before: &BrowserState,
     authored: &BrowserState,
@@ -46,14 +53,12 @@ fn replaced_by_pictures(
         let now = settled.tabs.get(id);
         now.is_some_and(|t| crate::pin_share::holder_of_page(Some(t)).is_some())
     };
-    let is_blank_now = |id: &TabId| settled.tabs.get(id).is_some_and(|t| !holds_address(t));
     let changed = crate::state::changed_tab_ids(&settled.tabs, &authored.tabs);
     changed
         .iter()
         .filter(|id| was_open(id) && is_picture(id))
         .filter_map(|id| authored.tabs.get(id))
-        .filter(|t| holds_address(t) && (!is_at_home(t) || is_blank_now(&t.id)))
-        .filter(|t| !authored.closed.tabs.iter().any(|c| is_entry_of_pin(c, t)))
+        .filter(|t| gives_up_page(t, settled.tabs.get(&t.id), &authored.closed))
         .cloned()
         .collect()
 }
@@ -187,6 +192,12 @@ impl Tx<'_> {
         self.record_pages(&lost, true);
     }
 
+    pub(in crate::actions) fn record_replaced_page(&mut self, was: Arc<Tab>) {
+        if gives_up_page(&was, self.s.tabs.get(&was.id), &self.s.closed) {
+            self.record_left_pages(vec![was]);
+        }
+    }
+
     pub(in crate::actions) fn record_left_pages(&mut self, mut left: Vec<Arc<Tab>>) {
         if left.is_empty() {
             return;
@@ -224,6 +235,10 @@ impl Tx<'_> {
             entry.tab.pin = None;
             entry.tab.pinned_url = None;
             entry.tab.pinned_favicon = None;
+            if !joins_batch {
+                entry.group = None;
+                entry.parents.clear();
+            }
             entries.push(entry);
         }
         let closed = self.closed_mut();

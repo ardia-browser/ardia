@@ -259,7 +259,8 @@ impl Tx<'_> {
         if let Some((next, holder)) = crate::pin_share::handed_off(self.s, id) {
             self.out.changes.note_settled(self.s, &next);
             *self.s = next;
-            return self.activate(&holder);
+            self.activate(&holder);
+            return self.record_replaced_page(tab);
         }
         self.activate_in_place(id);
     }
@@ -290,6 +291,9 @@ impl Tx<'_> {
                 };
             }
             t.live.discarded = false;
+        }
+        if holder.is_some() {
+            self.record_replaced_page(Arc::clone(&tab));
         }
         let kind = self.s.windows.get(&tab.window_id).map(|w| w.kind);
         let leaving = self

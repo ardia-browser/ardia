@@ -1,7 +1,7 @@
 use crate::common::{World, lost_for_good, lost_pages};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::ids::{TabId, WindowId};
-use ardia_state::model::TabPin;
+use ardia_state::model::{Orientation, TabPin};
 use ardia_state::splits::SplitSide;
 use ardia_state::state::BrowserState;
 use std::sync::Arc;
@@ -256,11 +256,15 @@ fn an_exception_names_a_fault_that_still_happens() {
     assert!(!step.holds(PAGE));
     assert_eq!(step.explained(), known("#15663"), "{fixed}");
     assert!(step.unexplained().is_empty());
+}
 
-    let step = only_tab_moved_onto_its_sleeping_copy();
-    assert!(!step.holds(PAGE));
-    assert_eq!(step.explained(), known("#15358"), "{fixed}");
-    assert!(step.unexplained().is_empty());
+#[test]
+fn a_page_replaced_by_moving_its_pin_there_is_lost_without_its_entry() {
+    let mut step = only_tab_moved_onto_its_sleeping_copy();
+    assert!(step.holds(PAGE));
+    assert_eq!(step.explained(), []);
+    Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+    assert_eq!(step.unexplained().len(), 1);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -346,11 +350,6 @@ fn a_sleeping_pin_still_loses_its_page_in_these_known_ways() {
         let why = format!("{kind:?}");
         let mut p = Pins::asleep_on_two_pages(kind);
         p.visit(1, OTHER);
-        let click = Action::ActivateTab { tab: p.copy(0) };
-        is_known(&Step::take(p.w, click), PAGE, "#15372", &why);
-
-        let mut p = Pins::asleep_on_two_pages(kind);
-        p.visit(1, OTHER);
         let close = Action::CloseTabs {
             tabs: vec![p.copy(0)],
             last_closes_window: false,
@@ -374,6 +373,52 @@ fn a_sleeping_pin_still_loses_its_page_in_these_known_ways() {
         let (tab, url) = (p.copy(1), Some("https://moved.example/".into()));
         let address = Step::take(p.w, Action::SetPinnedUrl { tab, url });
         is_known(&address, PAGE, "#15373", &why);
+    }
+}
+
+#[test]
+fn a_split_that_adds_a_pinned_row_still_loses_the_page_of_a_sleeping_copy() {
+    let mut p = Pins::new(Kind::Row);
+    let pane = p.w.open_tab(&p.windows[1].clone(), "https://pane.example/");
+    p.w.set_pin(&pane, Some(TabPin::Row));
+    let tabs = vec![p.copy(1), pane];
+    p.w.act(Action::SplitTabs {
+        tabs,
+        orientation: Orientation::Horizontal,
+    });
+    p.visit(0, PAGE);
+    p.sleep(0);
+    p.visit(1, OTHER);
+    assert_eq!(p.w.state.tabs[&p.copy(0)].url, PAGE);
+    let (tab, side) = (p.copy(1), SplitSide::Left);
+    let step = Step::take(p.w, Action::SplitBeside { tab, side });
+    is_known(&step, PAGE, "#15373", "a third row in the split");
+}
+
+#[test]
+fn a_page_replaced_by_opening_its_pin_is_lost_without_its_entry() {
+    for kind in KINDS {
+        for other in [OTHER, HOME] {
+            for beside in [false, true] {
+                let why = format!("{kind:?}, {other}, beside: {beside}");
+                let mut p = Pins::asleep_on_two_pages(kind);
+                p.visit(1, other);
+                let tab = p.copy(0);
+                let mut step = Step::take(
+                    p.w,
+                    match beside {
+                        true => Action::SplitBeside {
+                            tab: tab.clone(),
+                            side: SplitSide::Left,
+                        },
+                        false => Action::ActivateTab { tab: tab.clone() },
+                    },
+                );
+                assert_eq!(step.explained(), [], "{why}");
+                Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+                assert_eq!(step.unexplained(), [tab], "{why}");
+            }
+        }
     }
 }
 

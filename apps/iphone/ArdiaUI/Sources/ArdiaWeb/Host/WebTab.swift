@@ -38,6 +38,11 @@ public final class WebTab: NSObject {
   private var committedGeneration = 0
   private var startedGeneration = 0
   private let mediaProxy = ScriptMessageProxy()
+  private let typedTextProxy = ScriptMessageProxy()
+  private var typedText = TypedTextTracker()
+  private var dirtySubframeInfos: [String: WKFrameInfo] = [:]
+  private var typedTextGeneration: UInt64 = 0
+  private var typedTextPruneTask: Task<Void, Never>?
   let loginProxy = ScriptMessageProxy()
   let zapProxy = ScriptMessageProxy()
   var zapTask: Task<Void, Never>?
@@ -78,6 +83,7 @@ public final class WebTab: NSObject {
     self.session = session
     super.init()
     mediaProxy.receive = { [weak self] message in self?.receiveMedia(message) }
+    typedTextProxy.receive = { [weak self] message in self?.receiveTypedText(message) }
     loginProxy.receive = { [weak self] message in self?.receiveLogin(message) }
     zapProxy.receive = { [weak self] message in self?.receiveZap(message) }
     if !isPrivate, !isPeek { restoreState(from: session.sessions) }
@@ -105,6 +111,7 @@ public final class WebTab: NSObject {
   public var id: String { state.tabID }
   public var isPrivate: Bool { state.isPrivate }
   var isCapturing: Bool { webView.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false }
+  public var hasTypedText: Bool { webView != nil && typedText.hasTypedText }
 
   public func makeLive() {
     lastShown = .now
@@ -623,6 +630,8 @@ public final class WebTab: NSObject {
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
     controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
     controller.add(mediaProxy, contentWorld: world, name: PageScripts.mediaHandler)
+    controller.addUserScript(WKUserScript(source: TypedTextScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+    controller.add(typedTextProxy, contentWorld: .defaultClient, name: TypedTextScript.handler)
     controller.add(zapProxy, contentWorld: .world(name: ElementZapScript.worldName), name: ElementZapScript.handler)
     if !isPrivate {
       let passwords = WKContentWorld.world(name: PasswordScripts.worldName)
@@ -677,6 +686,7 @@ public final class WebTab: NSObject {
     view.uiDelegate = nil
     view.scrollView.delegate = nil
     view.configuration.userContentController.removeScriptMessageHandler(forName: PageScripts.mediaHandler, contentWorld: .world(name: PageScripts.mediaWorldName))
+    view.configuration.userContentController.removeScriptMessageHandler(forName: TypedTextScript.handler, contentWorld: .defaultClient)
     view.configuration.userContentController.removeScriptMessageHandler(forName: ElementZapScript.handler, contentWorld: .world(name: ElementZapScript.worldName))
     zapTask?.cancel()
     if state.zap != nil { state.zap = nil }
@@ -688,6 +698,7 @@ public final class WebTab: NSObject {
     session?.blocker.forget(view.configuration.userContentController)
     view.removeFromSuperview()
     loadedView = nil
+    resetTypedText()
     stoppedLoad.settled()
     steadyOffsetY = nil
     heldInsets = nil
@@ -937,6 +948,63 @@ public final class WebTab: NSObject {
     if state.isMiniPlayerDismissed { state.isMiniPlayerDismissed = false }
   }
 
+  private func receiveTypedText(_ message: WKScriptMessage) {
+    guard let webView, message.webView === webView, message.world === WKContentWorld.defaultClient,
+      let report = TypedTextReport.parse(message.body) else { return }
+    let isMainFrame = message.frameInfo.isMainFrame
+    switch report {
+    case .state(let frame, let isDirty):
+      applyTypedTextReport(report, isMainFrame: isMainFrame)
+      if !isMainFrame {
+        if isDirty {
+          if typedText.containsSubframe(frame) { dirtySubframeInfos[frame] = message.frameInfo }
+        } else {
+          dirtySubframeInfos.removeValue(forKey: frame)
+        }
+      }
+    case .prune:
+      guard isMainFrame, !dirtySubframeInfos.isEmpty else { return }
+      pruneDirtySubframes(in: webView)
+    }
+  }
+
+  func applyTypedTextReport(_ report: TypedTextReport, isMainFrame: Bool = true) {
+    if typedText.apply(report, isMainFrame: isMainFrame) { session?.typedTextChanged(self) }
+  }
+
+  private func pruneDirtySubframes(in webView: WKWebView) {
+    typedTextPruneTask?.cancel()
+    let generation = typedTextGeneration
+    let snapshot = dirtySubframeInfos
+    typedTextPruneTask = Task { @MainActor [weak self, weak webView] in
+      for (token, frameInfo) in snapshot {
+        guard !Task.isCancelled, let self, let webView,
+          self.typedTextGeneration == generation, self.webView === webView else { return }
+        let alive = (try? await webView.callAsyncJavaScript(
+          "return window.__ardiaTypedText === true",
+          arguments: [:],
+          in: frameInfo,
+          contentWorld: .defaultClient
+        )) as? Bool == true
+        guard !Task.isCancelled, self.typedTextGeneration == generation, self.webView === webView else { return }
+        if !alive, self.dirtySubframeInfos[token] === frameInfo {
+          self.dirtySubframeInfos.removeValue(forKey: token)
+          if self.typedText.removeSubframe(token) {
+            self.session?.typedTextChanged(self)
+          }
+        }
+      }
+    }
+  }
+
+  func resetTypedText() {
+    typedTextGeneration &+= 1
+    typedTextPruneTask?.cancel()
+    typedTextPruneTask = nil
+    dirtySubframeInfos.removeAll()
+    if typedText.reset() { session?.typedTextChanged(self) }
+  }
+
   @objc private func pulledToRefresh(_ control: UIRefreshControl) {
     session?.haptics?.play(.impact)
     refreshHold.pulled(generation: startedGeneration)
@@ -1104,6 +1172,7 @@ extension WebTab: WKNavigationDelegate {
     }
     #endif
     resetMedia()
+    resetTypedText()
     state.cancelRequests()
     pageChangedForFeatures()
     elementZapPageChanged()
@@ -1161,6 +1230,7 @@ extension WebTab: WKNavigationDelegate {
       resetMedia()
       session?.mediaChanged(self)
     }
+    resetTypedText()
     state.cancelRequests()
     switch recovery.processEnded(shown: state.isLive, at: ProcessInfo.processInfo.systemUptime) {
     case .reload: restartAfterProcessEnded(in: webView)

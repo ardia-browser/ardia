@@ -19,6 +19,7 @@ public final class WebSession {
   public private(set) var liveTabID: String?
   public private(set) var revision = 0
   public private(set) var mediaRevision = 0
+  public private(set) var typedTextRevision = 0
   public internal(set) var peek: PagePeek?
 
   @ObservationIgnored public let blocker: ContentBlocker
@@ -154,6 +155,7 @@ public final class WebSession {
     tab.becomeTab(id: id)
     tabs[id] = tab
     if tab.state.media != nil || tab.isCapturing { mediaChanged(tab) }
+    if tab.hasTypedText { typedTextChanged(tab) }
   }
 
   fileprivate func tabs(_ id: String) -> WebTab? { tabs[id] }
@@ -227,6 +229,7 @@ public final class WebSession {
     pendingSaves.removeAll()
     endPrivateSession()
     mediaRevision &+= 1
+    typedTextRevision &+= 1
     nowPlaying?.update()
     revision &+= 1
   }
@@ -378,15 +381,17 @@ public final class WebSession {
 
   public var tabIDsInUse: Set<String> {
     _ = mediaRevision
+    _ = typedTextRevision
     return Set(tabs.values.filter {
-      $0.state.isFloatingVideo || $0.state.media?.state == .playing || $0.state.media?.inPictureInPicture == true || $0.isCapturing
+      $0.state.isFloatingVideo || $0.state.media?.state == .playing || $0.state.media?.inPictureInPicture == true || $0.isCapturing || $0.hasTypedText
     }.map(\.id))
   }
 
   private func enforceLoadedLimit() {
     let kept = tabIDsInUse.union([liveTabID].compactMap(\.self))
+    let loadedKept = tabs.values.filter { $0.webView != nil && kept.contains($0.id) }.count
     let loaded = tabs.values.filter { $0.webView != nil && !kept.contains($0.id) }.sorted { $0.lastShown < $1.lastShown }
-    let excess = loaded.count - (Self.loadedLimit - kept.count)
+    let excess = loaded.count - max(0, Self.loadedLimit - loadedKept)
     guard excess > 0 else { return }
     for tab in loaded.prefix(excess) { tab.unload() }
   }
@@ -409,6 +414,10 @@ public final class WebSession {
     mediaRevision &+= 1
     if nowPlaying == nil, tab.state.media != nil, !tab.isPrivate { nowPlaying = NowPlayingBridge(session: self) }
     nowPlaying?.update()
+  }
+
+  func typedTextChanged(_ tab: WebTab) {
+    typedTextRevision &+= 1
   }
 
   func mediaSeeked(_ tab: WebTab) {

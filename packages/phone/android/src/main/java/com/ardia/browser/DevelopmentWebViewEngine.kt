@@ -38,7 +38,7 @@ class DevelopmentWebViewEngine(
     internal val mainHandler = Handler(Looper.getMainLooper())
     internal val scripts = PageScriptSources(appContext.assets)
     private val mediaKeeper = PageMediaKeeper()
-    internal val roster = LivePageRoster<WebViewPage>(liveLimit) { mediaKeeper.kept(SystemClock.uptimeMillis()).alsoKeeping(shownPage.visible() + inUse.ids) }
+    internal val roster: LivePageRoster<WebViewPage> = LivePageRoster<WebViewPage>(liveLimit) { mediaKeeper.kept(SystemClock.uptimeMillis()).alsoKeeping(shownPage.visible() + inUse.ids) }
     var onPageMedia: ((Map<String, Any?>) -> Unit)? = null
     private var hostActivity: Context? = null
     private var pageContext: PageThemeContext? = null
@@ -276,7 +276,7 @@ class DevelopmentWebViewEngine(
 
     internal val mediaSettings = PageMediaSettingsStore(appContext)
     internal fun mediaKeepsPlaying(): Boolean = mediaSettings.current.keepsPlaying
-    val inUse = PagesInUse { sound.soundingPages() }
+    val inUse: PagesInUse = PagesInUse({ sound.soundingPages() }, { roster.allPages.filter { it.hasTypedText }.mapTo(HashSet()) { it.id } })
     internal fun mediaDocumentStarted(pageId: String) = mediaAway.forgot(pageId).also { inUse.captureEnded(pageId) }
 
     private val mediaAwayCheck: Runnable = Runnable { mediaAway.fire() }

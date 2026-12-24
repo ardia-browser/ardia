@@ -155,6 +155,24 @@ class ShownPageStaysLoadedTest {
     }
 
     @Test
+    fun aBackgroundPageWithTypedTextStaysLoadedAcrossLimitAndMemoryPressure() {
+        engine.enterFront()
+        val draft = open("draft")
+        val typedText = WebViewPage::class.java.getDeclaredField("typedText").apply { isAccessible = true }.get(draft) as PageTypedText<Any>
+        val frame = Any()
+        typedText.heard(PageTypedText.PREFIX + "1", frame)
+        val second = open("second")
+        for (id in listOf("third", "fourth", "fifth")) open(id)
+        assertTrue(draft.isLive)
+        assertFalse(second.isLive)
+        engine.discardBackgroundPages()
+        assertTrue(draft.isLive)
+        typedText.heard(PageTypedText.PREFIX + "0", frame)
+        engine.discardBackgroundPages()
+        assertFalse(draft.isLive)
+    }
+
+    @Test
     fun anOpenPeekStaysLoadedWhenItsSourceIsSelectedAgain() {
         engine.enterFront()
         val source = open("source")

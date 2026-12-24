@@ -1691,6 +1691,17 @@
       "detected": false
     },
     {
+      "id": "phone-page:typedText",
+      "source": "frame",
+      "guard": "Android's typed-text report marks a page in use so auto-archive, duplicate cleanup and background eviction keep tabs with unsaved form or contentEditable input open and loaded. Bridge messages from frames admitted by PageMediaDocument are read only with the typedText: prefix and change state only when the rest is exactly 1 or 0 (a strict boolean-only boundary); anything else is dropped and no user text is ever transmitted. PageTypedText keeps a dedicated main-frame lane separate from a 64-subframe cap keyed by frame reply handle, WebViewPage.hasTypedText requires a live WebView, and state clears on frame retirement, document navigation, discard or renderer termination. The page script only tracks trusted user edits on non-excluded form controls and contentEditable roots, defers submit and reset checks to honor defaultPrevented, ignores repeated Enter keydowns, and runs every shared hostile value through PageTypedTextTest.",
+      "checks": [
+        "packages/phone/android/src/main/java/com/ardia/browser/PageTypedText.kt#fun heard",
+        "packages/phone/android/src/test/java/com/ardia/browser/PageTypedTextTest.kt#everySharedHostileValueLeavesThePageClean",
+        "apps/android/app/src/test/kotlin/com/ardia/android/browse/TypedTextTabProtectionTest.kt#autoArchiveAndDuplicateCleanupKeepTypedTextTabsOpenAndLoaded"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page:bottomControlsChanged",
       "source": "frame",
       "guard": "Android accepts only the exact bottomControlsChanged signal from the current WebView's main frame. The signal supplies no layout values. One pending check per page re-reads the current web document after 100 ms and discards stale navigation results.",
@@ -1760,6 +1771,17 @@
         "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebPageView.swift#func showInline",
         "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/MediaReporterTests.swift#onlyTrustedVideoExitsRequestAnInlinePageEvenWhenMuted",
         "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/FullscreenReturnTests.swift#onlyTheCurrentHostCanReclaimThePageAfterExit"
+      ],
+      "detected": false
+    },
+    {
+      "id": "iphone-page:typedText",
+      "source": "frame",
+      "guard": "The typed-text tracker script runs in WKContentWorld.defaultClient, isolated from untrusted page JS, and posts only a 32-char lowercase hex frame token with either a strict boolean dirty flag or a main-frame prune signal (never user text and never leaking tokens to .page). WebTab checks the sending web view and WKContentWorld.defaultClient, TypedTextReport.parse accepts only exact 2-key dictionaries with a 32-char lowercase hex frame token and either a strict CFBoolean dirty flag or strict CFBoolean true prune flag, and TypedTextTracker keeps a dedicated main-frame lane separate from its 64-subframe cap. Main-frame prune signals probe retained dirty subframe WKFrameInfo handles in .defaultClient guarded by a per-reset generation counter and evict removed subframes; state resets on main-frame commit, unload, discard and content process termination.",
+      "checks": [
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Scripts/TypedTextScript.swift#public static func parse",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab.swift#private func receiveTypedText",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/TypedTextTests.swift#well formed typed text reports parse and hostile payloads are rejected"
       ],
       "detected": false
     },

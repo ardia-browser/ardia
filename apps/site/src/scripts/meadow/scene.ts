@@ -1,6 +1,6 @@
 import { GpuClock, Scaler } from "./budget";
 import { BayHunt, drawIceberg } from "./iceberg";
-import { lakeContact, placeBay, placeLake, type Lake } from "./lake";
+import { farBankDepth, lakeContact, placeBay, placeLake, type Lake } from "./lake";
 import { LakeIce } from "./ice";
 import { skatePosition, skateTrail } from "./skater";
 import { GiftButtons } from "./gift-buttons";
@@ -17,6 +17,7 @@ import {
   framingFor,
   winterFraming,
   type Framing,
+  GRASS_DEPTH_CURVE,
   GRASS_FAR,
   GRASS_NEAR,
   GRASS_ROOT_WIDTH,
@@ -36,6 +37,7 @@ import { Wanderer } from "./wanderer";
 import type { Snowfall } from "./snow";
 import { SnowSurface } from "./snow-surface";
 import { WetPaint } from "./smear";
+import { DirtyTiles, markGround, MovedParts, Refresh, sameView, type Spans, Spot, stubble, TILE } from "./repaint";
 import { STROKE_CORNERS, strokeOrder } from "./strokes";
 import { terrainIndices, terrainInset } from "./terrain";
 
@@ -73,7 +75,7 @@ interface Tier {
 
 const inkLook = () => document.documentElement.dataset.look === "ink";
 
-type ProgramName = "bakeHeight" | "bakeAux" | "terrain" | "sky" | "grass" | "paint" | "strokes" | "bare" | "light" | "reveal" | "ground" | "probe" | "cells" | "mist" | "blades";
+type ProgramName = "bakeHeight" | "bakeAux" | "land" | "bed" | "terrain" | "sky" | "grass" | "paint" | "strokes" | "bare" | "light" | "reveal" | "ground" | "probe" | "cells" | "mist" | "blades";
 type DeferredProgramName = "mob" | "particles";
 type Phase = "compile" | "bake" | "live" | "failed";
 type DayMode = "sunrise" | "cycle" | "drag" | "settle" | "rest";
@@ -105,6 +107,8 @@ interface StaticGpu {
   bakeFramebuffer: WebGLFramebuffer;
   auxFramebuffer: WebGLFramebuffer;
   brushTex: WebGLTexture;
+  spanVao: WebGLVertexArrayObject;
+  spanBuffer: WebGLBuffer;
   strokeVao: WebGLVertexArrayObject;
   strokeBuffer: WebGLBuffer;
   smearTex: WebGLTexture | null;
@@ -167,6 +171,12 @@ interface Targets {
   sceneFlow: WebGLTexture;
   depth: WebGLRenderbuffer;
   sceneFramebuffer: WebGLFramebuffer;
+  land: WebGLTexture;
+  landFlow: WebGLTexture;
+  landDepth: WebGLRenderbuffer;
+  landFramebuffer: WebGLFramebuffer;
+  flakes: WebGLTexture | null;
+  flakeFramebuffer: WebGLFramebuffer | null;
   paint: WebGLTexture;
   paintFramebuffer: WebGLFramebuffer;
 }
@@ -191,6 +201,8 @@ const BLADE_SHAPE_UNIT = 8;
 const STROKE_COLOR_UNIT = 9;
 const STROKE_RELIEF_UNIT = 10;
 const GROUND_UNIT = 11;
+const LAND_UNIT = 12;
+const LAND_FLOW_UNIT = 13;
 const MAX_HELD_FRAMES = 2;
 const ACTIVE_HOLD_MS = 700;
 const CYCLE_RAMP_SECONDS = 2.5;
@@ -220,6 +232,17 @@ const KEEP_OUT_COPY = '[data-meadow-keep-out="copy"]';
 const TERRAIN_READ_SIZE: [number, number] = [384, 768];
 const INTERACTIVE = "a, button, input, textarea, select, label, summary, [data-download-picker], [data-send-panel], [data-floe]";
 const SLIVER_PX = 48;
+const LOOK_REST = 0.004;
+const SOFT_MS = 100;
+const TRACK_REFRESH_MS = 100;
+const GRASS_EDGE_PX = 30;
+const STUBBLE_HEIGHT = 0.22;
+const RIPPLE_SECONDS = 1.7;
+const TRAIL_REACH = 0.06;
+const NO_LAND = [0, 0, 0, 0];
+const FAR_DEPTH = [1];
+const SHADED = 1;
+const COVERED = 3;
 function degrees(value: number) {
   return (value * Math.PI) / 180;
 }
@@ -280,6 +303,20 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let mistTable: FloatTable | null = null;
   let bladeTable: BladeTable | null = null;
   let groundTable: GroundTable | null = null;
+  let landShape: GroundTable["shape"] | null = null;
+  const landView: Mat4 = new Float32Array(16);
+  let strokeSlots = new Uint16Array(0);
+  let someSlots = new Uint16Array(0);
+  let strokeTiles = new Uint16Array(0);
+  const tiles = new DirtyTiles();
+  const moved = new MovedParts();
+  const refresh = new Refresh();
+  const spots = { sun: new Spot(), moon: new Spot() };
+  let blades: Float32Array | null = null;
+  let grassTiles: Uint8Array | null = null;
+  const wholeSpan = new Uint16Array(4);
+  let softAt = -Infinity;
+  let skatedAt = NaN;
   let cellTablesOff = !gl.getExtension("EXT_color_buffer_float");
   let searchBatch: ProgramBatch<"search"> | null = null;
   let searchProgram: Program | null = null;
@@ -418,12 +455,14 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       batch = new ProgramBatch<ProgramName>(gl, {
         bakeHeight: [SHADERS.fullscreenVs, SHADERS.bakeHeightFs],
         bakeAux: [SHADERS.fullscreenVs, SHADERS.bakeAuxFs],
-        terrain: [SHADERS.terrainVs, SHADERS.terrainFs],
-        sky: [SHADERS.fullscreenVs, SHADERS.skyFs],
+        land: [SHADERS.terrainVs, SHADERS.landFs],
+        bed: [SHADERS.spanVs, SHADERS.bedFs],
+        terrain: [SHADERS.spanVs, SHADERS.terrainFs],
+        sky: [SHADERS.spanVs, SHADERS.skyFs],
         grass: [SHADERS.grassVs, SHADERS.grassFs],
-        paint: [SHADERS.fullscreenVs, SHADERS.paintFs],
+        paint: [SHADERS.spanVs, SHADERS.paintFs],
         strokes: [SHADERS.strokeVs, SHADERS.strokeFs],
-        bare: [SHADERS.fullscreenVs, SHADERS.bareFs],
+        bare: [SHADERS.spanVs, SHADERS.bareFs],
         light: [SHADERS.lightVs, SHADERS.lightFs],
         reveal: [SHADERS.lightVs, SHADERS.revealFs],
         ground: [SHADERS.fullscreenVs, SHADERS.groundFs],
@@ -484,6 +523,13 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, PARTICLE_STRIDE, 16);
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 1, gl.FLOAT, false, PARTICLE_STRIDE, 32);
+    const spanVao = gl.createVertexArray()!;
+    gl.bindVertexArray(spanVao);
+    const spanBuffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, spanBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribIPointer(0, 4, gl.UNSIGNED_SHORT, 0, 0);
+    gl.vertexAttribDivisor(0, 1);
     const strokeVao = gl.createVertexArray()!;
     gl.bindVertexArray(strokeVao);
     const strokeBuffer = gl.createBuffer()!;
@@ -519,6 +565,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       bakeFramebuffer,
       auxFramebuffer,
       brushTex,
+      spanVao,
+      spanBuffer,
       strokeVao,
       strokeBuffer,
       smearTex,
@@ -659,6 +707,12 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.deleteTexture(targets.paint);
     gl.deleteRenderbuffer(targets.depth);
     gl.deleteFramebuffer(targets.sceneFramebuffer);
+    gl.deleteTexture(targets.land);
+    gl.deleteTexture(targets.landFlow);
+    gl.deleteRenderbuffer(targets.landDepth);
+    gl.deleteFramebuffer(targets.landFramebuffer);
+    gl.deleteTexture(targets.flakes);
+    gl.deleteFramebuffer(targets.flakeFramebuffer);
     gl.deleteFramebuffer(targets.paintFramebuffer);
     targets = null;
   };
@@ -684,12 +738,24 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const sceneFramebuffer = createFramebuffer(gl, [sceneColor, sceneFlow]);
     const depth = gl.createRenderbuffer()!;
     gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, paintWidth, paintHeight);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth);
+    const land = storageTexture(paintWidth, paintHeight, gl.RG32UI);
+    const landFlow = storageTexture(paintWidth, paintHeight, gl.RGBA8);
+    const landFramebuffer = createFramebuffer(gl, [land, landFlow]);
+    const landDepth = gl.createRenderbuffer()!;
+    gl.bindRenderbuffer(gl.RENDERBUFFER, landDepth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, paintWidth, paintHeight);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, landDepth);
+    const flakeTexture = flakes ? createTexture(gl, paintWidth, paintHeight) : null;
+    const flakeFramebuffer = flakeTexture && createFramebuffer(gl, [flakeTexture]);
+    if (flakeFramebuffer) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth);
     const paint = createTexture(gl, paintWidth, paintHeight);
     const paintFramebuffer = createFramebuffer(gl, [paint]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    targets = { width: paintWidth, height: paintHeight, sceneColor, sceneFlow, depth, sceneFramebuffer, paint, paintFramebuffer };
+    targets = { width: paintWidth, height: paintHeight, sceneColor, sceneFlow, depth, sceneFramebuffer, land, landFlow, landDepth, landFramebuffer, flakes: flakeTexture, flakeFramebuffer, paint, paintFramebuffer };
+    landShape = null;
+    refresh.forget();
     mistTable = createFloatTable(paintWidth, paintHeight, gl.R32F, 1);
     if (gpu) probe = new ColorProbe(gl, gpu.programs.probe, paintWidth, paintHeight);
     probedCycle = -1;
@@ -748,6 +814,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       bladeTable.area.every((value, i) => value === area[i]);
     if (same) return bladeTable!.drawn ? bladeTable : null;
     releaseTable(bladeTable);
+    if (snow && !cellTablesOff) blades = stubble(columns, rows, area, GRASS_DEPTH_CURVE);
     const table = createFloatTable(columns, rows, gl.RGBA32F, 2);
     bladeTable = table && { ...table, columns, rows, area };
     return null;
@@ -817,13 +884,13 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const strokeFramebuffer = createFramebuffer(gl, [strokeColor, strokeRelief]);
     const depth = gl.createRenderbuffer()!;
     gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, width, height);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, depth);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (gpu) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, gpu.strokeBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, strokeOrder(columns, rows, -CELL_MARGIN), gl.STATIC_DRAW);
-    }
+    strokeSlots = strokeOrder(columns, rows, -CELL_MARGIN);
+    someSlots = new Uint16Array(strokeSlots.length);
+    strokeTiles = new Uint16Array(0);
+    refresh.forget();
     cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, strokeColor, strokeRelief, depth, strokeFramebuffer, verified: false };
     return null;
   };
@@ -1274,6 +1341,154 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       .float("uTime", sceneTime * timing.windRate);
   };
 
+  const drawSpans = (g: Gpu, program: Program, some: Spans | false) => {
+    program.vec2("uSpanTile", TILE / cssWidth, TILE / cssHeight);
+    gl.bindVertexArray(g.spanVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.spanBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, some ? some.data.subarray(0, some.count * 4) : wholeSpan, gl.DYNAMIC_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, some ? some.count : 1);
+    gl.bindVertexArray(g.emptyVao);
+  };
+
+  const drawLand = (g: Gpu, t: Targets, viewProj: Mat4, inverseViewProj: Mat4) => {
+    const table = groundTable?.drawn ? groundTable : null;
+    const shape = table?.shape ?? null;
+    if (shape && landShape === shape && sameView(viewProj, landView)) return;
+    landShape = shape;
+    landView.set(viewProj);
+    grassTiles = null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.landFramebuffer);
+    gl.viewport(0, 0, t.width, t.height);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+    gl.clearBufferuiv(gl.COLOR, 0, NO_LAND);
+    gl.clearBufferfv(gl.DEPTH, 0, FAR_DEPTH);
+    bindTexture(gl, 0, g.heightTex);
+    bindTexture(gl, 1, g.materialTex);
+    if (table) bindTexture(gl, GROUND_UNIT, table.textures[0]);
+    applyLake(g.programs.land.use())
+      .int("uWinter", snow ? 1 : 0)
+      .int("uHeightTex", 0)
+      .int("uMaterialTex", 1)
+      .int("uGroundTable", table ? 1 : 0)
+      .int("uGround", GROUND_UNIT)
+      .float("uHillScale", framing.hillScale)
+      .vec2("uTargetSize", t.width, t.height)
+      .vec3("uCamPos", eye)
+      .mat4("uViewProj", viewProj)
+      .mat4("uInvViewProj", inverseViewProj);
+    gl.bindVertexArray(g.terrainVao);
+    const [gridWidth, gridHeight] = tier.gridSize;
+    const inset = tier.phone ? terrainInset(gridWidth, inverseViewProj, eye) : 0;
+    if (inset < g.terrainInset || (framing !== g.terrainFraming && inset !== g.terrainInset)) {
+      const indices = terrainIndices(gridWidth, gridHeight, inset);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      g.terrainIndexCount = indices.length;
+      g.terrainInset = inset;
+    }
+    g.terrainFraming = framing;
+    gl.drawElements(gl.TRIANGLE_STRIP, g.terrainIndexCount, gl.UNSIGNED_INT, 0);
+
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(g.emptyVao);
+  };
+
+  const placeStrokes = (cells: CellTable) => {
+    const height = cells.canvasHeight / cells.dpr;
+    strokeTiles = new Uint16Array(strokeSlots.length / 2);
+    for (let i = 0; i < strokeTiles.length; i++) {
+      const x = (strokeSlots[i * 2] - CELL_MARGIN + 0.5) * STROKE_CELL_PX;
+      const y = height - (strokeSlots[i * 2 + 1] - CELL_MARGIN + 0.5) * STROKE_CELL_PX;
+      strokeTiles[i] = tiles.tileAt(x, y);
+    }
+  };
+
+  const markTrail = (rink: Lake) => {
+    for (let i = 0; i < bladesTrail.length; i += 2) {
+      const dz = bladesTrail[i + 1] * rink.rz;
+      const x = rink.x + bladesTrail[i] * rink.rx + dz * (rink.skew ?? 0);
+      const reach = TRAIL_REACH * rink.rx;
+      markBox([-reach, reach].flatMap((side) => [-reach, reach].map((away) => project(x + side, rink.y + (rink.incline ?? 0) * Math.max(0, dz - 0.5 * rink.rz), Math.max(0.3, rink.z + dz + away)))));
+    }
+  };
+
+  const markBasin = (basin: Lake, reach: number, far = reach) => {
+    const left = basin.x - basin.rx * reach - basin.rz * Math.abs(basin.skew ?? 0);
+    const right = basin.x + basin.rx * reach + basin.rz * Math.abs(basin.skew ?? 0);
+    const depth = basin.rz * far;
+    markBox([[left, basin.z - basin.rz * reach], [right, basin.z - basin.rz * reach], [left, basin.z + depth], [right, basin.z + depth]].map(([x, z]) => project(x, basin.y, Math.max(0.3, z))));
+  };
+
+  const markBox = (points: ReturnType<typeof project>[]) => {
+    const seen = points.filter((point) => point !== null);
+    if (!seen.length) return;
+    tiles.mark(Math.min(...seen.map(({ x }) => x)), Math.min(...seen.map(({ y }) => y)), Math.max(...seen.map(({ x }) => x)), Math.max(...seen.map(({ y }) => y)));
+  };
+
+  const markGrass = (focal: number) => {
+    if (!blades) {
+      const edge = project(0, mobs.ground(0, GRASS_FAR), GRASS_FAR);
+      tiles.mark(0, (edge?.y ?? 0) - GRASS_EDGE_PX, cssWidth, cssHeight);
+      return;
+    }
+    for (let i = 0; i < blades.length; i += 2) {
+      const x = blades[i];
+      const z = blades[i + 1];
+      const root = project(x, mobs.ground(x, z), z);
+      if (!root) continue;
+      const height = (STUBBLE_HEIGHT * focal) / z;
+      tiles.mark(root.x - height * 0.6, root.y - height, root.x + height * 0.8, root.y + 3);
+    }
+  };
+
+  const planRepaint = (busy: boolean, now: number, light: Daylight, mobParts: number, hunt: ReturnType<BayHunt["advance"]> | null, tanHalfV: number) => {
+    const ground = (x: number, z: number) => mobs.ground(x, z);
+    const focal = cssHeight / 2 / tanHalfV;
+    const changed = tiles.resize(cssWidth, cssHeight);
+    wholeSpan[2] = tiles.columns;
+    wholeSpan[3] = tiles.rows;
+    if (changed) {
+      grassTiles = null;
+      strokeTiles = new Uint16Array(0);
+    }
+    const tracks = snow?.strength(now) ?? 0;
+    const still = !!viewProj && !!landShape && landShape === groundTable?.shape && sameView(viewProj, landView);
+    const calm = !busy && still && !changed && paintReveal >= 1 && !charge && !!cellTable?.verified && !cellTablesOff && !(wet && !wet.settled) && (day.mode === "cycle" || day.mode === "rest");
+    if (!calm || refresh.due(light, now, tracks > 0 ? TRACK_REFRESH_MS : Infinity)) {
+      refresh.done(light, now);
+      moved.keep(mobs.data, mobParts, mobs.contacts, mobs.contactCount);
+      spots.sun.keep(bodies.sun);
+      spots.moon.keep(bodies.moon);
+      softAt = now;
+      skatedAt = ice.skateTime;
+      return false;
+    }
+    if (!grassTiles) {
+      tiles.begin();
+      markGrass(focal);
+      grassTiles = tiles.copy();
+    }
+    tiles.begin();
+    moved.mark(tiles, mobs.data, mobParts, mobs.contacts, mobs.contactCount, mobs.shadow, viewProj!, focal, project, ground);
+    spots.sun.mark(tiles, bodies.sun, bodies.radius * 1.15 + 2);
+    spots.moon.mark(tiles, bodies.moon, bodies.radius);
+    const soft = now - softAt >= SOFT_MS - 8;
+    if (bay && (soft || (hunt && (hunt.swimming > 0 || hunt.surfacing > 0)))) markBasin(bay, 1.3);
+    if (lake && (ice.stress > 0 || lakeTime - ripple.start < RIPPLE_SECONDS)) markBasin(lake, 1.15, 1.15 * farBankDepth);
+    else if (lake && ice.skateTime !== skatedAt) {
+      markTrail(lake);
+      skateTrail(ice.skateTime, lake, bladesTrail, ice.jump);
+      markTrail(lake);
+    }
+    if (soft || !snow) tiles.markTiles(grassTiles);
+    if (soft) softAt = now;
+    skatedAt = ice.skateTime;
+    tiles.finish();
+    return true;
+  };
+
   const drawParticles = (g: Gpu, data: Float32Array, count: number) => {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -1312,6 +1527,10 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       look.x += (look.aimX - look.x) * follow;
       look.y += (look.aimY - look.y) * follow;
       look.settled = Math.abs(targetX - look.x) + Math.abs(targetY - look.y) < 0.03;
+      if (Math.abs(targetX - look.x) + Math.abs(targetY - look.y) + Math.abs(targetX - look.aimX) + Math.abs(targetY - look.aimY) < LOOK_REST) {
+        look.x = look.aimX = targetX;
+        look.y = look.aimY = targetY;
+      }
     }
 
     eye = [look.x * (snow ? Math.min(0.165, aspect * 0.11) : 0.22), CAMERA_HEIGHT + look.y * 0.05 + scroll * 0.85, -scroll * 0.6];
@@ -1482,35 +1701,52 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const bladeCount = tier.phone ? tier.blades : tier.blades * Math.min(1.3, Math.max(0.5, (cssWidth * cssHeight) / (1440 * 900)));
     const rows = Math.max(8, Math.round(bladeCount / columns));
     const bladeArea: BladeTable["area"] = [area.near, area.far, area.rootWidth, area.slope];
-    const blades = ensureBladeTable(columns, rows, bladeArea);
+    const bladesTable = ensureBladeTable(columns, rows, bladeArea);
     ensureGroundTable();
-
+    const partial = planRepaint(busy, now, light, mobParts, hunt, tanHalfV);
     if (busy && !reducedMotion) clock.start();
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(g.emptyVao);
     drawTables(g, t, bladeArea);
+    drawLand(g, t, viewProj, inverseViewProj);
+    bindTexture(gl, LAND_UNIT, t.land);
+    bindTexture(gl, LAND_FLOW_UNIT, t.landFlow);
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.sceneFramebuffer);
     gl.viewport(0, 0, t.width, t.height);
-    gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LESS);
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilMask(0xff);
+    gl.clearStencil(0);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
     gl.depthMask(true);
-    gl.clearDepth(1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.depthFunc(gl.ALWAYS);
+    gl.stencilFunc(gl.ALWAYS, SHADED, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.colorMask(false, false, false, false);
+    programs.bed.use()
+      .int("uLand", LAND_UNIT)
+      .mat4("uViewProj", viewProj)
+      .mat4("uInvViewProj", inverseViewProj)
+      .vec3("uCamPos", eye);
+    drawSpans(g, programs.bed, partial && tiles.scene);
+    gl.colorMask(true, true, true, true);
+    gl.depthFunc(gl.LESS);
+    gl.stencilFunc(gl.EQUAL, COVERED, SHADED);
 
     bindTexture(gl, 0, g.brushTex);
     bindTexture(gl, 1, g.horizonTex);
-    if (blades) {
-      bindTexture(gl, BLADE_ROOT_UNIT, blades.textures[0]);
-      bindTexture(gl, BLADE_SHAPE_UNIT, blades.textures[1]);
+    if (bladesTable) {
+      bindTexture(gl, BLADE_ROOT_UNIT, bladesTable.textures[0]);
+      bindTexture(gl, BLADE_SHAPE_UNIT, bladesTable.textures[1]);
     }
     const grass = applyContacts(applyMist(applyShared(programs.grass.use(), light, skySpan)));
     applyLake(grass);
     snow?.bind(gl, grass, reducedMotion ? 0 : now);
     grass
       .int("uWinter", options.winter ? 1 : 0)
-      .int("uBladeTable", blades ? 1 : 0)
+      .int("uBladeTable", bladesTable ? 1 : 0)
       .int("uBladeRoots", BLADE_ROOT_UNIT)
       .int("uBladeShapes", BLADE_SHAPE_UNIT)
       .mat4("uViewProj", viewProj)
@@ -1539,6 +1775,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, MOB_CUBE_VERTICES, mobParts);
     }
 
+    gl.stencilFunc(gl.EQUAL, SHADED, 0xff);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.disable(gl.DEPTH_TEST);
     bindTexture(gl, 0, g.heightTex);
     bindTexture(gl, 1, g.materialTex);
     bindTexture(gl, 2, g.auxTex);
@@ -1563,38 +1802,27 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     snow?.bind(gl, terrain, reducedMotion ? 0 : now);
     terrain
       .int("uWinter", options.winter ? 1 : 0)
-      .mat4("uViewProj", viewProj)
       .int("uHeightTex", 0)
       .int("uMaterialTex", 1)
       .int("uAuxTex", 2)
       .int("uHorizonTex", 3)
       .float("uGrassFar", area.far)
-      .int("uGroundTable", groundTable?.drawn ? 1 : 0)
-      .int("uGround", GROUND_UNIT)
-      .float("uHillScale", framing.hillScale);
-    if (groundTable?.drawn) bindTexture(gl, GROUND_UNIT, groundTable.textures[0]);
-    gl.bindVertexArray(g.terrainVao);
-    const [gridWidth, gridHeight] = tier.gridSize;
-    const inset = tier.phone ? terrainInset(gridWidth, inverseViewProj, eye) : 0;
-    if (inset < g.terrainInset || (framing !== g.terrainFraming && inset !== g.terrainInset)) {
-      const indices = terrainIndices(gridWidth, gridHeight, inset);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-      g.terrainIndexCount = indices.length;
-      g.terrainInset = inset;
-    }
-    g.terrainFraming = framing;
-    gl.drawElements(gl.TRIANGLE_STRIP, g.terrainIndexCount, gl.UNSIGNED_INT, 0);
+      .int("uLand", LAND_UNIT)
+      .int("uLandFlow", LAND_FLOW_UNIT)
+      .mat4("uInvViewProj", inverseViewProj);
+    drawSpans(g, terrain, partial && tiles.scene);
 
+    gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
-    gl.bindVertexArray(g.emptyVao);
-    applyShared(programs.sky.use(), light, skySpan)
+    const sky = applyShared(programs.sky.use(), light, skySpan)
       .mat4("uInvViewProj", inverseViewProj)
       .float("uSunRadius", framing.sunRadius)
       .vec2("uSunNdc", sunPoint ? sunPoint.ndcX : 0, sunPoint ? sunPoint.ndcY : 2)
       .float("uSunDiscNdc", bodies.radius / (cssHeight / 2))
       .float("uAspect", aspect);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawSpans(g, sky, partial && tiles.scene);
+    gl.disable(gl.STENCIL_TEST);
     gl.depthMask(true);
     if (charge && mobGpu && creeperParts > 0) {
       gl.depthFunc(gl.LESS);
@@ -1612,22 +1840,21 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, charge.data, 0, creeperParts * MOB_FLOATS);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, MOB_CUBE_VERTICES, creeperParts);
     }
-    if (!flakes) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
     gl.disable(gl.DEPTH_TEST);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.paintFramebuffer);
     bindTexture(gl, 0, t.sceneColor);
     bindTexture(gl, 1, t.sceneFlow);
-    programs.paint
+    const painting = programs.paint
       .use()
       .int("uScene", 0)
       .int("uFlow", 1)
       .vec2("uTexel", 1 / t.width, 1 / t.height)
       .float("uRadius", 2.3 * (t.width / cssWidth));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawSpans(g, painting, partial && tiles.paint);
     let snowfall = false;
-    if (flakes && particleProgram) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, t.sceneFramebuffer);
+    if (flakes && particleProgram && t.flakeFramebuffer) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.flakeFramebuffer);
       const count = flakes.step(dt, framing, {
         view: viewProj, inverse: inverseViewProj, eye, project, lake, bay,
         width: cssWidth, height: cssHeight, scale: t.width / cssWidth,
@@ -1637,7 +1864,6 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       if (flakes.drift.changed) cap?.setAttribute("d", flakes.drift.path());
       if (count) {
         snowfall = true;
-        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.depthMask(false);
         gl.enable(gl.DEPTH_TEST);
@@ -1651,9 +1877,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         gl.disable(gl.DEPTH_TEST);
         gl.depthMask(true);
         gl.bindVertexArray(g.emptyVao);
-        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       }
-      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
     }
     captureProbe(now, t);
 
@@ -1681,20 +1905,29 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       gl.bindFramebuffer(gl.FRAMEBUFFER, cells.strokeFramebuffer);
       gl.viewport(0, 0, width, height);
       gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.STENCIL_TEST);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.depthFunc(gl.ALWAYS);
+      gl.stencilFunc(gl.ALWAYS, SHADED, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      drawSpans(g, applySurface(programs.bare.use(), width, height, dpr), partial && tiles.output);
       gl.depthFunc(gl.LESS);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.stencilFunc(gl.EQUAL, SHADED, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
       applySurface(programs.strokes.use(), width, height, dpr)
         .int("uCellShape", 4)
         .int("uCellStroke", 5)
         .vec2("uCellOrigin", -CELL_MARGIN, -CELL_MARGIN);
       gl.bindVertexArray(g.strokeVao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, STROKE_CORNERS, cells.columns * cells.rows);
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.strokeBuffer);
+      if (!partial && !strokeTiles.length) placeStrokes(cells);
+      const slots = partial ? tiles.strokes(strokeTiles, strokeSlots, someSlots) : strokeSlots;
+      gl.bufferData(gl.ARRAY_BUFFER, slots, gl.DYNAMIC_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, STROKE_CORNERS, slots.length / 2);
       gl.bindVertexArray(g.emptyVao);
-      gl.depthFunc(gl.LEQUAL);
-      applySurface(programs.bare.use(), width, height, dpr);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.STENCIL_TEST);
       gl.disable(gl.DEPTH_TEST);
-      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_STENCIL_ATTACHMENT]);
       bindTexture(gl, STROKE_COLOR_UNIT, cells.strokeColor);
       bindTexture(gl, STROKE_RELIEF_UNIT, cells.strokeRelief);
     }
@@ -1702,7 +1935,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     if (searching && g.smearTex) bindTexture(gl, 2, g.smearTex);
-    if (snowfall) bindTexture(gl, 2, t.sceneColor);
+    if (snowfall) bindTexture(gl, 2, t.flakes!);
     bindTexture(gl, 3, g.horizonTex);
     const moonShare = Math.min(1, Math.max(0, (light.night - 0.35) / 0.3));
     const handover = moonShare * moonShare * (3 - 2 * moonShare);
@@ -1843,7 +2076,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         if (!windowFocused && document.hasFocus()) windowFocused = true;
         if (restsWhenIdle({ reducedMotion, windowFocused, scrollPending: scrollStale })) return pause();
         const wait = pacer.slot + AMBIENT_FRAME_MS - now - 6;
-        if (wait > 0) {
+        if (wait > 1) {
           previousFrameBusy = false;
           ambientTimer = window.setTimeout(() => {
             ambientTimer = 0;

@@ -211,6 +211,17 @@ void main() {
 }
 `;
 
+const SPAN_VS = `${HEADER}
+layout(location = 0) in uvec4 aSpan;
+uniform vec2 uSpanTile;
+out vec2 vUv;
+void main() {
+  vec2 corner = mix(vec2(aSpan.xy), vec2(aSpan.zw), vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)));
+  vUv = vec2(corner.x * uSpanTile.x, 1.0 - corner.y * uSpanTile.y);
+  gl_Position = vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+}
+`;
+
 const BAKE_HEIGHT_FS = `${HEADER}${COMMON}
 uniform vec2 uBakeSize;
 layout(location = 0) out vec4 outHeight;
@@ -469,7 +480,48 @@ vec2 snowTrack(vec3 world) {
 }
 `;
 
-const TERRAIN_FS = `${HEADER}${COMMON}${LAKE}
+const RAY = `
+uniform mat4 uInvViewProj;
+
+vec3 farRay(vec2 uv) {
+  vec4 far = uInvViewProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  return far.xyz / far.w - uCamPos;
+}
+`;
+
+const LAND_FS = `${HEADER}${COMMON}${RAY}
+uniform sampler2D uMaterialTex;
+in vec2 vUv;
+in vec3 vWorld;
+layout(location = 0) out highp uvec2 outLand;
+layout(location = 1) out vec4 outFlow;
+
+void main() {
+  vec2 footprintAxes = max(abs(dFdx(vWorld.xz)), abs(dFdy(vWorld.xz)));
+  vec3 ray = farRay(gl_FragCoord.xy / uTargetSize);
+  outLand = floatBitsToUint(vec2(length(vWorld - uCamPos) / length(ray), max(footprintAxes.x, footprintAxes.y)));
+  vec2 screenSlope = vec2(dFdx(vWorld.y), dFdy(vWorld.y)) + vec2(dFdx(vWorld.z), dFdy(vWorld.z)) * 0.02;
+  vec2 contour = length(screenSlope) > 1e-5 ? vec2(screenSlope.y, -screenSlope.x) : vec2(1.0, 0.0);
+  outFlow = encodeFlow(contour, mix(0.85, 0.6, texture(uMaterialTex, vUv).r), 0.5);
+}
+`;
+
+const BED_FS = `${HEADER}
+uniform highp usampler2D uLand;
+uniform mat4 uViewProj;
+uniform mat4 uInvViewProj;
+uniform vec3 uCamPos;
+in vec2 vUv;
+
+void main() {
+  float land = uintBitsToFloat(texelFetch(uLand, ivec2(gl_FragCoord.xy), 0).r);
+  vec4 far = uInvViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec4 clip = uViewProj * vec4(mix(uCamPos, far.xyz / far.w, land), 1.0);
+  gl_FragDepth = land > 0.0 ? clip.z / clip.w * 0.5 + 0.5 : 1.0;
+}
+`;
+
+const TERRAIN_FS = `${HEADER}${COMMON}${LAKE}${RAY}
 uniform vec4 uWildlife;
 uniform vec4 uSkateTrail[6];
 uniform vec4 uSeal;
@@ -618,24 +670,29 @@ uniform sampler2D uAuxTex;
 uniform sampler2D uHorizonTex;
 uniform float uGrassFar;
 ${TRACKS}
+uniform highp usampler2D uLand;
+uniform sampler2D uLandFlow;
 in vec2 vUv;
-in vec3 vWorld;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outFlow;
 
 void main() {
-  vec2 gradient = decodeGradient(texture(uHeightTex, vUv).ba);
-  vec2 footprintAxes = max(abs(dFdx(vWorld.xz)), abs(dFdy(vWorld.xz)));
-  float footprint = max(footprintAxes.x, footprintAxes.y);
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  vec2 land = uintBitsToFloat(texelFetch(uLand, at, 0).rg);
+  if (land.r <= 0.0) discard;
+  vec3 vWorld = uCamPos + farRay(vUv) * land.r;
+  vec2 uv = terrainUv(vWorld.xz);
+  vec2 gradient = decodeGradient(textureLod(uHeightTex, uv, 0.0).ba);
+  float footprint = land.g;
   float detailScale = max(footprint * 6.0, 0.8);
   vec2 q = vWorld.xz / detailScale;
   float base = fbm(q, 3);
   gradient += vec2(fbm(q + vec2(0.35, 0.0), 3) - base, fbm(q + vec2(0.0, 0.35), 3) - base) / 0.35 * (uWinter ? 0.11 : 0.3);
   vec3 n = normalize(vec3(-gradient.x, 1.0, -gradient.y));
 
-  vec4 material = texture(uMaterialTex, vUv);
-  vec4 aux = texture(uAuxTex, vUv);
-  float horizon = shadowHorizon(texture(uHorizonTex, vUv));
+  vec4 material = textureLod(uMaterialTex, uv, 0.0);
+  vec4 aux = textureLod(uAuxTex, uv, 0.0);
+  float horizon = shadowHorizon(textureLod(uHorizonTex, uv, 0.0));
   float ao = aux.r;
   float curvature = aux.g * 2.0 - 1.0;
   float slope = 1.0 - n.y;
@@ -711,9 +768,7 @@ void main() {
   col = mix(col, mistPaint(), valleyMist(gl_FragCoord.xy) * 0.82);
   outColor = vec4(encodeColor(col), 1.0);
 
-  vec2 screenSlope = vec2(dFdx(vWorld.y), dFdy(vWorld.y)) + vec2(dFdx(vWorld.z), dFdy(vWorld.z)) * 0.02;
-  vec2 contour = length(screenSlope) > 1e-5 ? vec2(screenSlope.y, -screenSlope.x) : vec2(1.0, 0.0);
-  outFlow = encodeFlow(contour, mix(0.85, 0.6, wDark), 0.5);
+  outFlow = texelFetch(uLandFlow, at, 0);
 }
 `;
 
@@ -1442,9 +1497,10 @@ ${revealing ? REVEAL : ""}
 `;
 
 const LIGHT_STROKED = `
-  float relief = texelFetch(uStrokeRelief, ivec2(pixel), 0).r;
+  ivec2 at = min(ivec2(pixel), textureSize(uStrokeRelief, 0) - 1);
+  float relief = texelFetch(uStrokeRelief, at, 0).r;
   float shine = floor((relief + 1.0) / SHINE_STEP);
-  Surface surface = Surface(texelFetch(uStrokeColor, ivec2(pixel), 0).rgb * COLOR_ROOM, relief - shine * SHINE_STEP, shine / 255.0 * SHINE_ROOM);
+  Surface surface = Surface(texelFetch(uStrokeColor, at, 0).rgb * COLOR_ROOM, relief - shine * SHINE_STEP, shine / 255.0 * SHINE_ROOM);
 `;
 
 const LIGHT_BARE = `
@@ -1674,6 +1730,9 @@ export const SHADERS = {
   bakeAuxFs: BAKE_AUX_FS,
   terrainVs: TERRAIN_VS,
   terrainFs: TERRAIN_FS,
+  spanVs: SPAN_VS,
+  landFs: LAND_FS,
+  bedFs: BED_FS,
   skyFs: SKY_FS,
   grassVs: GRASS_VS,
   grassFs: GRASS_FS,

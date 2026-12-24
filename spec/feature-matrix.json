@@ -1667,6 +1667,13 @@
       "android": "shared",
       "mobileBasis": "browsing-core-duplicate-tabs"
     },
+    "closeOtherTabs": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
     "closePeek": {
       "macos": "implemented",
       "windows": "implemented",
@@ -1689,6 +1696,20 @@
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "closeTabsAbove": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "tracked:#11987",
+      "android": "tracked:#11987"
+    },
+    "closeTabsBelow": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "tracked:#11987",
       "android": "tracked:#11987"
     },

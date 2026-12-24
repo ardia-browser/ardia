@@ -48,6 +48,7 @@ use gpui::{AppContext, Entity, Pixels, Point, Window};
 
 use crate::keybindings;
 use crate::primitives::text_input::{Edit, InputStyle, TextInput};
+use crate::window::close_around;
 
 pub use frame::Variant;
 pub use held_rows::{rows_wait, same_rows};
@@ -295,6 +296,19 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             icon: spec_symbol(Command::TidyPins, None),
         });
     }
+    let around = ardia_state::tabs_around::TabsAround::current(state, window);
+    for command in close_around::CLOSE_AROUND {
+        if around.closed_by(command).is_empty() {
+            continue;
+        }
+        rows.push(CommandAction {
+            id: command.id().to_owned(),
+            title: close_around::title(command, state.tab_layout(window)).to_owned(),
+            keywords: keyword_strings(command.id()),
+            hint: None,
+            icon: spec_symbol(command, None),
+        });
+    }
     let target = crate::sidebar::sort_tabs::SortTarget::window(&ardia_state::WindowId::new(window));
     if crate::sidebar::sort_tabs::sortable_count(state, &target) >= 2 {
         let spec = Command::SortTabs.spec();
@@ -351,7 +365,7 @@ fn needs_a_window(command: Command) -> bool {
     matches!(
         command,
         Command::CloseDuplicateTabs | Command::SortTabs | Command::ToggleMute | Command::TidyPins
-    )
+    ) || close_around::CLOSE_AROUND.contains(&command)
 }
 
 fn base_actions(platform: crate::platform::Platform, incognito: bool) -> Vec<CommandAction> {
@@ -2230,6 +2244,65 @@ mod tests {
             };
             assert_eq!(ids.first().copied(), Some(expected), "{query}: {ids:?}");
         }
+    }
+
+    #[gpui::test]
+    fn closing_around_a_tab_is_offered_without_taking_what_enter_ran(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::Browser;
+        use ardia_state::omnibox::suggest::match_actions;
+
+        let browser = Browser::open(cx);
+        let window = browser.window.clone();
+        let closes_around = |action: &CommandAction| {
+            close_around::CLOSE_AROUND
+                .iter()
+                .any(|command| command.id() == action.id)
+        };
+        let around = |browser: &Browser| -> Vec<String> {
+            window_actions(&browser.state(), Some(window.as_str()))
+                .into_iter()
+                .filter(closes_around)
+                .map(|a| a.title)
+                .collect()
+        };
+        assert_eq!(around(&browser), Vec::<String>::new());
+        let first = browser.active();
+        browser.new_tab(cx, "https://b.example/");
+        browser.new_tab(cx, "https://c.example/");
+        browser.activate_tab(cx, &first);
+        assert_eq!(around(&browser).len(), 2);
+        browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
+        assert!(
+            around(&browser)
+                .iter()
+                .any(|title| title.contains("to the"))
+        );
+
+        let mut after = base_actions(Platform::current(), false);
+        after.extend(window_actions(&browser.state(), Some(window.as_str())));
+        let mut before = after.clone();
+        before.retain(|action| !closes_around(action));
+        let first_for = |query: &str, actions: &[CommandAction]| {
+            match_actions(query, actions, 1)
+                .first()
+                .map(|(action, _, _)| action.id.clone())
+        };
+        for typed in ["close tab", "close all tabs", "close group", "close window"] {
+            for end in 2..=typed.len() {
+                let query = &typed[..end];
+                assert_eq!(
+                    first_for(query, &after),
+                    first_for(query, &before),
+                    "{query}"
+                );
+            }
+        }
+        assert_eq!(
+            first_for("close other", &after).as_deref(),
+            Some("closeOtherTabs")
+        );
     }
 
     #[test]

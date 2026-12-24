@@ -2,6 +2,7 @@ mod profiles;
 
 use std::sync::Arc;
 
+use ardia_state::commands::Command;
 use ardia_state::groups::GroupColor;
 use ardia_state::live::{LiveCommand, LiveFolderKind};
 use ardia_state::model::{PageKind, TabLayout, TabPin};
@@ -10,6 +11,7 @@ use ardia_state::omnibox::url::clean_url;
 use ardia_state::settings::{AddressBar, BookmarksBar, SettingsPatch};
 use ardia_state::splits::SplitSide;
 use ardia_state::tabs::Tab;
+use ardia_state::tabs_around::TabsAround;
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, GroupId, GroupPatch, NewTab, TabId};
 use gpui::{Hsla, SharedString};
@@ -25,6 +27,7 @@ use crate::primitives::icons::Icon;
 use crate::primitives::pop_up_menu::profile_menu_rows;
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::group_list::group_tint;
+use crate::window::close_around;
 
 fn store(action: Action) -> Msg {
     Msg::Store(action)
@@ -456,45 +459,26 @@ struct Facts {
     member_pin: bool,
     tile: bool,
     row: bool,
-    above: Vec<TabId>,
-    below: Vec<TabId>,
-    others: Vec<TabId>,
+    around: TabsAround,
     group: Option<GroupId>,
     split: Option<ardia_state::SplitId>,
     incognito: bool,
-    across: bool,
+    layout: TabLayout,
     active: bool,
 }
 
 fn facts(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> Facts {
-    let list: Vec<TabId> = state
-        .view_tabs(window.id.as_str(), None)
-        .iter()
-        .filter(|t| !state.in_pinned_container(t.id.as_str()))
-        .map(|t| t.id.clone())
-        .collect();
     let housed = state.in_pinned_container(tab.id.as_str());
-    let index = list.iter().position(|id| *id == tab.id);
-    let (above, below) = match (housed, index) {
-        (false, Some(at)) => (list[..at].to_vec(), list[at + 1..].to_vec()),
-        _ => (Vec::new(), Vec::new()),
-    };
     Facts {
         housed,
         member_pin: housed && tab.pin.is_none(),
         tile: tab.pin.as_ref().is_some_and(TabPin::is_tile),
         row: tab.pin.as_ref().is_some_and(TabPin::is_row),
-        others: if housed {
-            Vec::new()
-        } else {
-            list.into_iter().filter(|id| *id != tab.id).collect()
-        },
-        above,
-        below,
+        around: TabsAround::kept(state, window.id.as_str(), std::slice::from_ref(&tab.id)),
         group: state.group_of(tab.id.as_str()).map(|g| g.id.clone()),
         split: state.split_of(tab.id.as_str()).map(|s| s.id.clone()),
         incognito: tab.profile_id.is_incognito(),
-        across: state.tab_layout(window.id.as_str()) == TabLayout::Top,
+        layout: state.tab_layout(window.id.as_str()),
         active: window.active_tab() == Some(&tab.id),
     }
 }
@@ -915,9 +899,10 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
     if f.housed {
         return Vec::new();
     }
-    let close = |key: &'static str, title: &str, tabs: &[TabId]| {
-        MenuItem::new(key, title)
+    let close = |key: &'static str, command: Command, tabs: &[TabId]| {
+        MenuItem::new(key, close_around::title(command, f.layout))
             .enabled(!tabs.is_empty())
+            .shortcut(hint_when(f.active, state, command.id()))
             .msg(store(Action::CloseTabs {
                 tabs: tabs.to_vec(),
                 last_closes_window: false,
@@ -958,25 +943,9 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
             Some(Icon::XMark),
             sections(vec![
                 vec![
-                    close("closeOthers", "Close Other Tabs", &f.others),
-                    close(
-                        "closeBelow",
-                        if f.across {
-                            "Close Tabs to the Right"
-                        } else {
-                            "Close Tabs Below"
-                        },
-                        &f.below,
-                    ),
-                    close(
-                        "closeAbove",
-                        if f.across {
-                            "Close Tabs to the Left"
-                        } else {
-                            "Close Tabs Above"
-                        },
-                        &f.above,
-                    ),
+                    close("closeOthers", Command::CloseOtherTabs, &f.around.others),
+                    close("closeBelow", Command::CloseTabsBelow, &f.around.below),
+                    close("closeAbove", Command::CloseTabsAbove, &f.around.above),
                 ],
                 split,
             ]),
@@ -1061,6 +1030,7 @@ pub fn tab_menu_full(
     }
     if !f.housed {
         let other_sleepers: Vec<TabId> = f
+            .around
             .others
             .iter()
             .filter(|id| {
@@ -1098,12 +1068,7 @@ pub fn multi_tab_menu(
         .iter()
         .all(|t| t.pin.as_ref().is_some_and(TabPin::is_row));
     let incognito = tabs.iter().any(|t| t.profile_id.is_incognito());
-    let others: Vec<TabId> = state
-        .view_tabs(window.id.as_str(), None)
-        .iter()
-        .filter(|t| !ids.contains(&t.id) && !state.in_pinned_container(t.id.as_str()))
-        .map(|t| t.id.clone())
-        .collect();
+    let others = TabsAround::kept(state, window.id.as_str(), &ids).others;
     let clear = store(Action::SelectTabs {
         window: window.id.clone(),
         tabs: Vec::new(),
@@ -1271,7 +1236,8 @@ pub fn multi_tab_menu(
             with_msgs(
                 MenuItem::new("closeOthers", "Close Other Tabs")
                     .icon(Icon::XMark)
-                    .enabled(!others.is_empty()),
+                    .enabled(!others.is_empty())
+                    .shortcut(hint(state, "closeOtherTabs")),
                 vec![store(Action::CloseTabs {
                     tabs: others,
                     last_closes_window: false,

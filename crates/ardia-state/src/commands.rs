@@ -1,7 +1,9 @@
 use crate::macros::string_enum;
 
 mod availability;
+mod desktop_keys;
 pub use availability::*;
+pub use desktop_keys::DESKTOP_KEYS;
 
 string_enum!(Command {
     NewTab = "newTab",
@@ -18,6 +20,9 @@ string_enum!(Command {
     CloseTab = "closeTab",
     CloseAllTabs = "closeAllTabs",
     CloseDuplicateTabs = "closeDuplicateTabs",
+    CloseOtherTabs = "closeOtherTabs",
+    CloseTabsAbove = "closeTabsAbove",
+    CloseTabsBelow = "closeTabsBelow",
     Print = "print",
     CopyUrl = "copyUrl",
     CopyUrlAsMarkdown = "copyUrlAsMarkdown",
@@ -436,6 +441,15 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::CloseDuplicateTabs, "Close Duplicate Tabs")
         .symbol("square.on.square")
         .window_off(),
+    spec(Command::CloseOtherTabs, "Close Other Tabs")
+        .symbol("xmark.square")
+        .window_off(),
+    spec(Command::CloseTabsAbove, "Close Tabs Above")
+        .symbol("xmark.square")
+        .window_off(),
+    spec(Command::CloseTabsBelow, "Close Tabs Below")
+        .symbol("xmark.square")
+        .window_off(),
     spec(Command::Print, "Print…")
         .symbol("printer")
         .keys(&["⌘P"])
@@ -804,42 +818,6 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::MinimizeAll, "Minimize All").keys(&["⌥⌘M"]),
     spec(Command::Zoom, "Zoom"),
     spec(Command::ArrangeInFront, "Arrange in Front"),
-];
-
-pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
-    ("focusCommandBar", &["⌘L", "F6", "⌥D"]),
-    ("reload", &["⌘R", "F5"]),
-    ("forceReload", &["⇧⌘R", "⇧F5"]),
-    ("devTools", &["⇧⌘I", "⌥⌘I"]),
-    ("emailPageLocation", &[]),
-    ("showHistory", &["⌘H"]),
-    ("viewSource", &["⌘U"]),
-    ("clearBrowsingData", &["⇧⌘⌦"]),
-    ("manageBookmarks", &["⇧⌘O"]),
-    ("findNext", &["⌘G", "F3"]),
-    ("findPrevious", &["⇧⌘G", "⇧F3"]),
-    ("jumpToSelection", &[]),
-    ("downloads", &["⌘J", "⌥⌘L"]),
-    ("javaScriptConsole", &["⇧⌘J", "⌥⌘J"]),
-    ("zoomIn", &["⌘=", "⇧⌘=", "⌘+"]),
-    ("openSplitPane", &["⌘\\"]),
-    ("back", &["⌘[", "⌥←"]),
-    ("forward", &["⌘]", "⌥→"]),
-    ("nextTab", &["⇧⌘]", "⌘⇟", "⌥⌘↓"]),
-    ("previousTab", &["⇧⌘[", "⌘⇞", "⌥⌘↑"]),
-    ("openSplitPaneBelow", &["⇧⌘\\"]),
-    ("moveSplitPaneLeft", &["⌥⇧←"]),
-    ("moveSplitPaneRight", &["⌥⇧→"]),
-    ("moveSplitPaneUp", &["⌥⇧↑"]),
-    ("moveSplitPaneDown", &["⌥⇧↓"]),
-    ("moveTabDown", &["⇧⌘⇟"]),
-    ("moveTabUp", &["⇧⌘⇞"]),
-    ("tabSwitcher:forward", &["⌘⇥"]),
-    ("tabSwitcher:backward", &["⇧⌘⇥"]),
-    ("std:quit:", &["⇧⌘Q"]),
-    ("std:toggleFullScreen:", &["F11"]),
-    ("std:performMiniaturize:", &[]),
-    ("std:miniaturizeAll:", &[]),
 ];
 
 impl Command {

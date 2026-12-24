@@ -45,6 +45,7 @@ import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../l
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
 import { clearLeftoverHold, onCancel, openApp, runLocked, stopApps } from "./rival-stop.mjs";
+import { cloneTree } from "./template-cache.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values: opt, positionals } = parseArgs({
@@ -579,7 +580,7 @@ async function makeTemplate(name) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const baseHome = perName(opt.base, name)[0];
-  if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+  if (baseHome) cloneTree(resolve(baseHome), join(dir, "home"));
   else mkdirSync(join(dir, "home"), { recursive: true });
   if (isArdia(name)) {
     mkdirSync(join(dir, "home/data"), { recursive: true });
@@ -613,7 +614,7 @@ function runDir(key, name) {
   const dir = join(out, "runs", key.replaceAll("/", "-"));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", templateDir(name), dir]);
+  cloneTree(templateDir(name), dir);
   const settings = perName(opt.setting, name);
   const file = join(dir, "home/data/session.json");
   if (settings.length && existsSync(file)) {

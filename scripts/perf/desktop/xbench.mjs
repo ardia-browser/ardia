@@ -83,7 +83,7 @@ import { identityLine, macIdentity } from "./vitals/identity.mjs";
 import { describeComparison } from "./vitals/stats.mjs";
 import { usageDelta } from "./vitals/probes/process.mjs";
 import { failureWarning, scoreRow, mergeRivals, rivalWarnings, RivalsRefused } from "./xbench-rivals.mjs";
-import { appIdentity, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
+import { appIdentity, cloneTree, copyCachedTemplate, fileSha256, keyProblems, lookupTemplate, storeTemplate, TEMPLATE_MAX_AGE_HOURS, templateKey } from "./template-cache.mjs";
 import { templateSizes } from "./template-state.mjs";
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
@@ -674,7 +674,7 @@ async function makeTemplate(name) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const baseHome = opt.base.find((b) => b.startsWith(`${name}=`))?.slice(name.length + 1);
-  if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+  if (baseHome) cloneTree(resolve(baseHome), join(dir, "home"));
   else mkdirSync(join(dir, "home"), { recursive: true });
   if (isArdia(name)) {
     mkdirSync(join(dir, "home/data"), { recursive: true });
@@ -722,7 +722,7 @@ function runDir(item) {
   const dir = join(out, "runs", item.replaceAll("/", "-"));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", templateDir(item.split("/")[2]), dir]);
+  cloneTree(templateDir(item.split("/")[2]), dir);
   return dir;
 }
 
@@ -1080,7 +1080,7 @@ async function check(names) {
       rmSync(dir, { recursive: true, force: true });
       const baseHome = opt.base.find((b) => b.startsWith(`${name}=`))?.slice(name.length + 1);
       mkdirSync(baseHome ? dir : join(dir, "home"), { recursive: true });
-      if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+      if (baseHome) cloneTree(resolve(baseHome), join(dir, "home"));
       if (isArdia(name)) mkdirSync(join(dir, "home/data"), { recursive: true }), writeFileSync(join(dir, "home/data/onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
       const app = new Instance(name, dir);
       const report = { name, version: app.info.version, window: opt.window };
@@ -1281,7 +1281,7 @@ function prepareBackgroundOnly(names) {
     const dst = join(opt.apps, `${name}-bg`, basename(src));
     rmSync(dirname(dst), { recursive: true, force: true });
     mkdirSync(dirname(dst), { recursive: true });
-    execFileSync("cp", ["-Rc", src, dst]);
+    cloneTree(src, dst);
     const plist = join(dst, "Contents/Info.plist");
     spawnSync("/usr/libexec/PlistBuddy", ["-c", "Delete :LSBackgroundOnly", plist]);
     execFileSync("/usr/libexec/PlistBuddy", ["-c", "Add :LSBackgroundOnly bool true", plist]);

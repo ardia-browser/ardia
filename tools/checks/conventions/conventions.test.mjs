@@ -10,6 +10,7 @@ import {
   ACCEPTED_RISK_LISTS,
   annotationSkipMarkers,
   helpExempt,
+  jsMacTools,
   jsOutputReadAtExit,
   jsRcShells,
   jsSkipMarkers,
@@ -20,6 +21,7 @@ import {
   pythonSleeps,
   resolveMarker,
   shellInlineScripts,
+  shellMacTools,
   shellMkdirLocks,
   shellSleeps,
   shellUncheckedFolders,
@@ -29,7 +31,7 @@ import {
 import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPython, scanShell, scanYaml } from "./scanners.mjs";
 import { unusedScripts } from "./unusedScripts.mjs";
 
-const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "exit-output", "process-exit", "mkdir-lock", "mktemp-cd", "test-folder", "expiring-skip", "docker-digest", "iphone-app-storage"];
+const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "exit-output", "process-exit", "mkdir-lock", "mktemp-cd", "mac-tool", "test-folder", "expiring-skip", "docker-digest", "iphone-app-storage"];
 const SIZE_CAP = { js: 400, native: 600 };
 const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
@@ -559,7 +561,9 @@ function houseRules(path, src, lang, parts, add, markers) {
     }
   }
   for (const part of parts) {
+    if (part.lang === "js") add("mac-tool", path, jsMacTools(part.code, part.codeAndStrings));
     if (part.lang !== "shell") continue;
+    add("mac-tool", path, countInShell(part, shellMacTools));
     add("mkdir-lock", path, countInShell(part, shellMkdirLocks));
     add("mktemp-cd", path, countInShell(part, shellUncheckedFolders));
   }
@@ -1155,6 +1159,32 @@ if (ARGS.includes("--expired")) {
     assert.equal(own('import { mkdtempSync } from "node:fs";\nconst dir = testFolder("hello-");\nconst text = "mkdtempSync(";\n'), 0);
     assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/lib/hello.test.mjs"), 0);
     assert.equal(own('const dir = mkdtempSync("a");\n', "scripts/release/hello.mjs"), 0);
+  });
+  test("a macOS-only cp, stat, ln, mv, date or sed flag counts when PATH picks the tool, since Homebrew's GNU or uutils one may come first", () => {
+    const tools = (src, path = "scripts/hello.sh") => violationsOf(path, path.endsWith(".sh") ? `#!/bin/bash\n${src}` : src)["mac-tool"] ?? 0;
+    assert.equal(tools('cp -c "$zip" "$feed/"\ncp -cR "$app" "$copy/"\ncp -R -c "$app" "$copy/"\n'), 3);
+    assert.equal(tools(`copy=(bash -c 'cp -cR "$1" "$2" && find "$3" -exec cp -cR {} "$4/" ";"' copy)\n`), 2);
+    assert.equal(tools('size="$(stat -f %z "$bin")"\nfind "$@" -type f -exec stat -f %z {} +\n'), 2);
+    assert.equal(tools('size="$(/usr/bin/stat -f %z "$bin")"\nid="$(stat -c %d:%i "$dir" 2>/dev/null || stat -f %d:%i "$dir")"\n'), 0);
+    assert.equal(tools("sed -i '' s/a/b/ file\nln -sfh a b\nmv -fh a b\ndate -j -f %Y 2026 +%s\n"), 4);
+    assert.equal(tools("/usr/bin/sed -i '' s/a/b/ file\nsed -i s/a/b/ file\nln -sfn a b\nmv -fT a b\ndate -d @1 +%s\n"), 0);
+    assert.equal(tools('/bin/cp -cR "$app" "$copy/"\ncp -R "$app" "$copy/"\ncp -a --reflink=auto "$app" "$copy/"\n'), 0);
+    assert.equal(tools('cp -c "$dmg" "$work/" 2>/dev/null || cp "$dmg" "$work/"\nif ! cp -cR "$app" "$copy" 2>/dev/null; then cp -R "$app" "$copy"; fi\n'), 0);
+    assert.equal(tools('if ! cp -c a b; then exit 1; fi\nif ! cp -c a b; then exit 1; fi\ncp a b\n'), 2);
+    assert.equal(tools('if ! cp -c a b 2>/dev/null; then\n  echo "copying"\n  run cp a b\nfi\n'), 0);
+    assert.equal(tools('test -e b || cp -c a b\ncp -c a b || exit 1\n[ "$n" = "$(stat -f %z "$zip")" ] || { echo "the file is $(stat -f %z "$zip")"; exit 1; }\n'), 4);
+    assert.equal(tools('date -u -j -f %Y 2026 +%s\nsed -i "" s/a/b/ file\nsed -E -i \'\' s/a/b/ file\n'), 3);
+    assert.equal(tools('cp -cpR "$app" "$copy" 2>/dev/null || { rm -rf "$copy"; ditto "$app" "$copy"; }\n[ "$(stat -c %h "$f" 2>/dev/null || stat -f %l "$f")" -gt 1 ] || exit 1\n'), 0);
+    assert.equal(tools('cp -c a b 2>/dev/null || /bin/cp a b\nif ! cp -cR a b; then /bin/cp -R a b; fi\n/usr/bin/stat -c %s a || stat -f %z a\n'), 0);
+    assert.equal(tools('echo cp -c a b\nif true; then printf "%s " cp -c a b; fi\n'), 0);
+    assert.equal(tools('echo "$(stat -f %z a)"\necho copying; cp -c a b\necho x && cp -c a b\n'), 3);
+    assert.equal(tools('cp \\\n  -c a b\ncp -R \\\n  -c a b\n'), 2);
+    assert.equal(tools('cp -c a \\\n  b || \\\n  cp a b\n'), 0);
+    assert.equal(tools('execFileSync("cp", ["-cR", source, copy]);\nspawnSync("cp", ["-Rc", from, to]);\n', "scripts/lib/hello.mjs"), 2);
+    assert.equal(tools('spawnSync("cp", ["-R", "-c", source, copy]);\nspawnSync("cp", ["-R", source, "-c"]);\n', "scripts/lib/hello.mjs"), 1);
+    assert.equal(tools('const fixture = `spawnSync("cp", ["-cR", source, copy]);`;\n', "scripts/hello.test.mjs"), 0);
+    assert.equal(tools(`cp -c a b || { ${"echo x; ".repeat(40)}exit 1; }\n`), 1);
+    assert.equal(tools('execFileSync("/bin/cp", ["-cR", source, copy]);\nspawnSync("cp", ["-R", from, to]);\n', "scripts/lib/hello.mjs"), 0);
   });
   test("a cd straight into mktemp's output counts, since a failed mktemp leaves the script in the checkout (#14590)", () => {
     const folders = (src, path = "scripts/hello.sh") => violationsOf(path, `#!/bin/bash\n${src}`)["mktemp-cd"] ?? 0;

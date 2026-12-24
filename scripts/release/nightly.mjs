@@ -34,7 +34,7 @@ const ENGINES = {
 };
 const PLACEHOLDER = "REPLACE ME";
 const BENCH = "mini";
-const BENCH_STATE = `stat -f %Su /dev/console; ps -Axo comm | grep -cE '/(cargo|rustc|clang|swift-frontend)$'; df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }'; sysctl -n vm.loadavg | awk '{ print $2 }'; echo $(( ($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \\([0-9]*\\).*/\\1/')) / 60 ))`;
+const BENCH_STATE = `/usr/bin/stat -f %Su /dev/console; ps -Axo comm | grep -cE '/(cargo|rustc|clang|swift-frontend)$'; df -g /System/Volumes/Data | awk 'NR == 2 { print $4 }'; sysctl -n vm.loadavg | awk '{ print $2 }'; echo $(( ($(date +%s) - $(sysctl -n kern.boottime | sed 's/^{ sec = \\([0-9]*\\).*/\\1/')) / 60 ))`;
 const STEPS = ["bench Mac", "engines", "notes and bump", "bump PR", "notes", "main's checks", "dry run", "speed gate", "publish", "live feeds", "Homebrew tap", "Arch packages", "release files", "site downloads", "site deploy"];
 
 class Stop extends Error {}

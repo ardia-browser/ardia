@@ -25,7 +25,7 @@ app_id="$(profile_value 'Entitlements.com\.apple\.application-identifier')"
 [ -n "$team" ] && [ "$app_id" = "$team.$bundle_id" ] || die "$profile is for ${app_id:-no app id}, not $team.$bundle_id"
 [ "$(profile_value ProvisionsAllDevices)" = true ] || die "$profile isn't a Developer ID profile"
 expires="$(profile_value ExpirationDate)"
-[ "$(date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$expires" +%s)" -gt "$(date -u +%s)" ] || die "$profile expired on $expires"
+[ "$(/bin/date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$expires" +%s)" -gt "$(date -u +%s)" ] || die "$profile expired on $expires"
 
 sed -e "s/\$(AppIdentifierPrefix)/$team./g" -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$bundle_id/g" \
   "$entitlements_template" > "$work/app.entitlements"

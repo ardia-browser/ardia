@@ -9,7 +9,7 @@ fwv="$(cd "$app/Contents/Frameworks/Chromium Framework.framework/Versions/Curren
   || die "no Chromium Framework.framework in $app"
 resources="$app/Contents/Resources"
 enabled() { [ "${ARDIA_PRUNE:-on}" != off ] && [ "${!1:-on}" != off ]; }
-bytes() { [ $# -eq 0 ] && { echo 0; return; }; find "$@" -type f -exec stat -f %z {} + | awk '{ s += $1 } END { print s + 0 }'; }
+bytes() { [ $# -eq 0 ] && { echo 0; return; }; find "$@" -type f -exec /usr/bin/stat -f %z {} + | awk '{ s += $1 } END { print s + 0 }'; }
 total=0
 report() {
   total=$((total + $2))
@@ -126,11 +126,11 @@ hermes="$app/Contents/Frameworks/hermes.framework/Versions/Current/hermes"
 if enabled ARDIA_STRIP_HERMES && [ -f "$hermes" ]; then
   uuid() { dwarfdump --uuid "$1" | awk '{ print $2 }'; }
   before_uuid="$(uuid "$hermes")" before_exports="$(dyld_info -exports "$hermes" | tail -n +2 | sort)"
-  before="$(stat -f %z "$hermes")"
+  before="$(/usr/bin/stat -f %z "$hermes")"
   strip -x "$hermes" 2>/dev/null
   [ "$(uuid "$hermes")" = "$before_uuid" ] || die "strip changed hermes's UUID"
   [ "$(dyld_info -exports "$hermes" | tail -n +2 | sort)" = "$before_exports" ] || die "strip changed what hermes exports"
-  report "hermes local symbols" $((before - $(stat -f %z "$hermes"))) "re-sign hermes.framework; ARDIA_STRIP_HERMES=off keeps them"
+  report "hermes local symbols" $((before - $(/usr/bin/stat -f %z "$hermes"))) "re-sign hermes.framework; ARDIA_STRIP_HERMES=off keeps them"
 fi
 
 echo "    pruned $((total / 1048576)) MB"

@@ -6,7 +6,7 @@ import unittest
 from support import ROOT
 
 PATCHES = ROOT.parent / 'patches'
-NAME = 'chromium-linux-session-end-helpers.patch'
+NAME = 'chromium-linux-lost-zygote-report-waits.patch'
 COMPILER = shutil.which('clang++') or shutil.which('g++')
 
 STUBS = r'''
@@ -18,12 +18,10 @@ STUBS = r'''
 #include <iostream>
 #include <string>
 #include <utility>
-#define BUILDFLAG(flag) BUILDFLAG_##flag
-#define BUILDFLAG_IS_WIN 0
 #define FROM_HERE 0
 #define PLOG(severity) std::cerr
 int g_reports = 0, g_key = 0;
-bool g_shutting_down = false, g_has_runner = true;
+bool g_has_runner = true;
 #define SCOPED_CRASH_KEY_NUMBER(category, name, data) \
   assert(std::string(category) + "-" + name == "zygote-send_error_10s_ago"); g_key = (data)
 namespace base {
@@ -39,10 +37,6 @@ struct SequencedTaskRunner {
   void PostDelayedTask(int, std::function<void()> task, TimeDelta delay) { tasks.push_back({delay.seconds, task}); }
 };
 }
-struct Browser { bool IsShuttingDown() { return g_shutting_down; } };
-struct Client { Browser* browser() { static Browser browser; return &browser; } };
-Client* GetContentClient() { static Client client; return &client; }
-struct GpuProcessHost { static bool IsSessionEnding(); };
 '''
 
 FAILED_SEND = r'''
@@ -57,10 +51,6 @@ void FailedSend() {
 MAIN = r'''
 int main(int, char** argv) {
   auto& tasks = base::SequencedTaskRunner::GetCurrentDefault()->tasks;
-  for (bool ending : {false, true, false}) {
-    g_shutting_down = ending;
-    assert(GpuProcessHost::IsSessionEnding() == ending);
-  }
   g_has_runner = std::string(argv[1]) == "runner";
   FailedSend();
   FailedSend();
@@ -91,23 +81,20 @@ def between(text, start, end):
     return text[begin:text.index(end, begin)]
 
 
-class SessionEndHelpersTests(unittest.TestCase):
+class LostZygoteReportTests(unittest.TestCase):
     def test_only_linux_applies_it(self):
         series = (PATCHES / 'series').read_text().splitlines()
         self.assertEqual([line for line in series if NAME in line], [f'chromium {NAME} linux'])
 
     @unittest.skipUnless(COMPILER, 'needs a C++ compiler')
-    def test_an_ending_browser_counts_no_lost_helper_and_a_running_one_reports_it_once(self):
-        gpu = after('content/browser/gpu/gpu_process_host.cc')
+    def test_a_running_browser_reports_it_once_and_ten_seconds_later(self):
         zygote = after('content/common/zygote/zygote_communication_linux.cc')
-        session = between(gpu, 'bool GpuProcessHost::IsSessionEnding()', '#endif') + '#endif\n}\n'
         report = between(zygote, 'namespace {', 'ZygoteCommunication::ZygoteCommunication(')
         failed = between(zygote, '      const int send_error = errno;', 'ReportLostZygoteIfStillRunning(send_error);')
         failed += 'ReportLostZygoteIfStillRunning(send_error);\n    }\n  }'
-        source = STUBS.replace('#define BUILDFLAG_IS_WIN 0', '#define BUILDFLAG_IS_WIN 0\n#define BUILDFLAG_IS_LINUX 1')
         with tempfile.TemporaryDirectory(prefix='ardia-session-end-') as root:
             code, binary = pathlib.Path(root, 'run.cc'), pathlib.Path(root, 'run')
-            code.write_text(source + session + report + FAILED_SEND % failed + MAIN)
+            code.write_text(STUBS + report + FAILED_SEND % failed + MAIN)
             subprocess.run([COMPILER, '-std=c++20', str(code), '-o', str(binary)], check=True)
             for runner in ('runner', 'none'):
                 with self.subTest(runner):

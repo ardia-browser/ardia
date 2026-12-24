@@ -2,6 +2,7 @@ import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import ArdiaDeck
@@ -1067,6 +1068,21 @@ struct DeckModelTests {
     #expect(deck.spaceShift.target == 0)
   }
 
+  @Test func `the app switcher hides Incognito cards after the mode is cleared, until their page has slid out`() {
+    let (deck, clock) = clockedDeck()
+    app.send(.openDeck)
+    #expect(!app.hidesPrivateContent(in: .inactive))
+    deck.slideSide(reduceMotion: false)
+    app.isIncognito = false
+    #expect(app.hidesPrivateContent(in: .inactive))
+    deck.slideSide(reduceMotion: false)
+    #expect(deck.side == .normal)
+    #expect(app.hidesPrivateContent(in: .inactive))
+    advance(clock, to: 3, deck)
+    #expect(deck.leaving == nil)
+    #expect(!app.hidesPrivateContent(in: .inactive))
+  }
+
   @Test func `a finger catches a slide to the neighbouring space without the cards jumping`() {
     let (deck, clock) = clockedDeck()
     deck.slideToSpace(Self.work, reduceMotion: false)
@@ -1151,6 +1167,54 @@ struct DeckModelTests {
     #expect(app.spaceScope.current == "work")
     #expect(app.spaceScope.contains(t2))
     #expect(!app.spaceScope.contains(try! #require(app.tabs.tabs.first { $0.id == "t1" })))
+  }
+
+  @Test(arguments: [CoreEvent.spacesChanged, .resync])
+  func `Spaces that load after the deck reach the tab count without opening the deck`(event: CoreEvent) throws {
+    let t2 = try #require(app.tabs.tabs.first { $0.id == "t2" })
+    let t4 = try #require(app.tabs.tabs.first { $0.id == "t4" })
+    let source = ShellDeckSource(model: app)
+    let deck = DeckModel(source: source, app: app)
+    #expect(app.spaceScope == .unsplit)
+    source.setSpaces([Self.home, Self.work])
+    source.assign("t2", to: "work")
+    app.handle(event)
+    #expect(app.spaceScope.current == "home")
+    #expect(!app.spaceScope.contains(t2))
+    #expect(app.spaceScope.contains(t4))
+    withExtendedLifetime(deck) {}
+  }
+
+  @Test func `a tab opened after the scope was shared counts in the default Space, even when another Space is listed first`() {
+    let later = CoreTab(id: "later", url: "https://later.example", title: "", isPrivate: false, lastActiveMs: 1)
+    let snapshot = DeckSnapshot(spaces: [Self.work, Self.home], currentSpaceId: "home", defaultSpaceId: "home")
+    #expect(snapshot.spaceScope(core: []).contains(later))
+  }
+
+  @Test func `the background returns to the selected card, and cards, headers and searches do not`() throws {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let current = try #require(deck.currentCard(geometry: geometry))
+    #expect(current.tab.id == "t3")
+    let scroll = CGFloat(deck.scroll.value)
+    let count = deck.tabs.count
+    #expect(geometry.isBackground(CGPoint(x: 201, y: 90), count: count, scroll: scroll))
+    #expect(!geometry.isBackground(CGPoint(x: current.frame.midX, y: current.frame.midY), count: count, scroll: scroll))
+    #expect(!geometry.isBackground(CGPoint(x: current.frame.midX, y: current.frame.minY - 14), count: count, scroll: scroll))
+    #expect(!geometry.isBackground(CGPoint(x: 201, y: geometry.barCenterY), count: count, scroll: scroll))
+    let grid = DeckGridLayout(geometry: geometry)
+    let face = grid.faceFrame(at: 0, contentTop: 0, width: 402)
+    #expect(!grid.isBackground(CGPoint(x: face.midX, y: face.midY), count: count, contentTop: grid.top, geometry: geometry))
+    #expect(!grid.isBackground(CGPoint(x: face.midX, y: face.minY - 20), count: count, contentTop: grid.top, geometry: geometry))
+    #expect(grid.isBackground(CGPoint(x: 201, y: face.midY), count: count, contentTop: grid.top, geometry: geometry))
+    let gutter = CGPoint(x: 201, y: face.midY)
+    #expect(!grid.isBackground(gutter, count: count, contentTop: geometry.barCenterY - gutter.y, geometry: geometry))
+    let raised = CGPoint(x: current.frame.midX, y: current.frame.minY - 60)
+    #expect(geometry.isBackground(raised, count: count, scroll: scroll))
+    #expect(!geometry.isBackground(raised, count: count, scroll: scroll, lift: { _ in -50 }))
+    let typing = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62, keyboardBottom: 336)
+    #expect(deck.currentCard(geometry: typing) == nil)
+    deck.setQuery("Tab")
+    #expect(deck.currentCard(geometry: geometry) == nil)
   }
 
   @Test func `one Space or none leaves every tab in scope`() {

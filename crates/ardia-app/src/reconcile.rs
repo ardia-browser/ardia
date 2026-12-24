@@ -43,7 +43,7 @@ const BLOCKED_RESTORE_CHROME_HOSTS: &[&str] = &[
     "webuijserror",
 ];
 
-fn engine_restore_url(url: &str) -> String {
+pub(crate) fn engine_restore_url(url: &str) -> String {
     let target = ardia_state::omnibox::url::to_engine_url(url);
     let lower = target.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("chrome://") {
@@ -271,14 +271,18 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
-        if !engine.is_started() || self.is_shutting_down() {
+        if !engine.is_started() {
             return;
+        }
+        if self.is_shutting_down() {
+            return self.place_asking_tab(engine.as_ref());
         }
         self.reconcile_runs
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.take_dirty();
         self.show_held_windows_if_asked();
         let state = self.shown_state();
+        self.apply_page_scroll_bars(state.settings.page_scroll_bars);
         self.apply_link_keys(&state, &engine);
         self.apply_selection_search(&state, engine.as_ref());
         let requested = self.bridge.lock().gpui_requested.len();
@@ -374,7 +378,6 @@ impl AppCoordinator {
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
         self.apply_mouse_gestures(state.settings.mouse_gestures);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
-        self.apply_page_scroll_bars(state.settings.page_scroll_bars);
     }
 
     fn primary_tabs_released(&self, has_primary: bool, primary_tabs: Option<WindowTabs>) -> bool {
@@ -500,6 +503,7 @@ impl AppCoordinator {
                                 display: window.display.as_deref(),
                                 little_size: state.settings.little_ardia_size,
                                 pointer: window.chrome.link_pointer,
+                                first_opening: self.opens_for_the_first_time(&window.id),
                             },
                         )
                     });
@@ -627,6 +631,10 @@ impl AppCoordinator {
         self.engine()?.native_window_handle(engine_window).ok()
     }
 
+    pub(crate) fn opens_for_the_first_time(&self, window: &WindowId) -> bool {
+        self.bridge.lock().placed_windows.insert(window.clone())
+    }
+
     pub(crate) fn request_gpui_window(
         &self,
         window: &WindowId,
@@ -748,7 +756,11 @@ impl AppCoordinator {
             };
             match engine.adopt_tab(engine_window, engine_tab) {
                 Ok(Adoption::Adopted) => {
-                    self.bridge.lock().set_tab_home(tab, target);
+                    {
+                        let mut bridge = self.bridge.lock();
+                        bridge.engine_active.retain(|_, shown| *shown != engine_tab);
+                        bridge.set_tab_home(tab, target);
+                    }
                     self.forget_page_views(engine_tab);
                 }
                 Ok(Adoption::Busy) => self.retry_busy_adoption(),
@@ -925,7 +937,7 @@ impl AppCoordinator {
         }
     }
 
-    fn reconcile_page_slots(
+    pub(crate) fn reconcile_page_slots(
         &self,
         window: &WindowId,
         engine_window: EngineWindowId,
@@ -951,7 +963,7 @@ impl AppCoordinator {
             .collect();
         let gone: Vec<_> = placed
             .keys()
-            .filter(|tab| !wanted.contains_key(tab))
+            .filter(|tab| !self.is_shutting_down() && !wanted.contains_key(tab))
             .copied()
             .collect();
         for tab in gone {
@@ -1034,7 +1046,7 @@ impl AppCoordinator {
             bridge.page_slot_retries.remove(window);
         }
         drop(bridge);
-        if let Some(at) = next_retry {
+        if let Some(at) = next_retry.filter(|_| !self.is_shutting_down()) {
             self.schedule_page_slot_retry(window, at, now);
         }
     }
@@ -1363,13 +1375,8 @@ impl AppCoordinator {
             }
         }
         for tab in before.iter().filter(|tab| !shown_now.contains(tab)) {
-            let shown_elsewhere = self
-                .bridge
-                .lock()
-                .shown
-                .iter()
-                .any(|(other, tabs)| *other != window.id && tabs.contains(tab));
-            if shown_elsewhere {
+            let moved = state.tab(tab.as_str()).filter(|t| t.window_id != window.id);
+            if moved.is_some() && self.shown_or_mounted_everywhere(state).contains(tab) {
                 continue;
             }
             self.note_tab_left_screen(tab);
@@ -1904,16 +1911,7 @@ impl AppCoordinator {
             let wanted = chromium_profile_folder(&folder);
             let loaded = self
                 .shared_loaded_profile(&state, &wanted, engine.as_ref())
-                .or_else(|| {
-                    engine.default_profile().ok().filter(|id| {
-                        engine.profile_info(*id).is_ok_and(|info| {
-                            !info.destroyed
-                                && std::path::Path::new(&info.path)
-                                    .file_name()
-                                    .is_some_and(|name| name == wanted.as_str())
-                        })
-                    })
-                });
+                .or_else(|| engine_default_in(engine.as_ref(), &wanted));
             if let Some(id) = loaded {
                 {
                     let mut bridge = self.bridge.lock();
@@ -2224,6 +2222,9 @@ impl AppCoordinator {
         }
         let listed = state.tab(tab.as_str())?;
         let profile = self.resolve_profile(&listed.profile_id)?;
+        if !self.blocker_ready_for_page(&listed.profile_id) {
+            return None;
+        }
         let restore = listed
             .page
             .pending_restore()
@@ -2262,6 +2263,7 @@ impl AppCoordinator {
         ) {
             Ok(engine_tab) => {
                 self.bind_tab_in(tab, engine_tab, window, Some(profile));
+                self.note_page_opened_here(tab, engine_tab);
                 self.note_page_opened(listed);
                 self.tag_for_restore(tab, engine_tab, &listed.profile_id, engine);
                 if let Some(page) = internal {
@@ -2372,6 +2374,9 @@ impl AppCoordinator {
             self.mark_dirty();
             return false;
         };
+        if !self.blocker_ready_for_page(&listed.profile_id) {
+            return false;
+        }
         let state_text = saved
             .as_ref()
             .and_then(|value| value.get("state"))
@@ -2457,6 +2462,7 @@ impl AppCoordinator {
         };
         if let Some(engine_tab) = engine_tab {
             self.bind_tab(tab, engine_tab, &listed.window_id);
+            self.note_page_opened_here(tab, engine_tab);
             if hidden {
                 let _ = engine.note_shown(engine_tab, false);
                 self.park_hidden_page(
@@ -2754,15 +2760,17 @@ impl AppCoordinator {
     pub(crate) fn unbind_tab(&self, tab: &TabId) {
         crate::scroll_zoom::forget_tab(tab);
         let closed = self.store().snapshot().tab(tab.as_str()).is_none();
-        let (engine_tab, share_idle) = {
+        let (engine_tab, share_idle, left_profile) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
             bridge.chromium_groups.sessions.remove_left(tab);
-            bridge.tab_bindings.remove(tab);
+            let left_profile =
+                (bridge.tab_bindings.remove(tab)).and_then(|binding| binding.engine_profile());
             if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
                 runtime.engine = Default::default();
             }
             bridge.focused_link_frames.remove(tab);
+            bridge.asking_tab.take_if(|asking| *asking == *tab);
             bridge.media.waiting_for_wake.remove(tab);
             bridge.clear_tab_icon(tab);
             bridge.readers.remove(tab);
@@ -2788,8 +2796,11 @@ impl AppCoordinator {
                 bridge.lifecycle.forget_tab(tab);
                 share_idle = bridge.share.forget_tab(tab);
             }
-            (engine_tab, share_idle)
+            (engine_tab, share_idle, left_profile)
         };
+        if let Some(left_profile) = left_profile {
+            self.note_profile_without_pages(left_profile);
+        }
         if share_idle {
             crate::screen_capture::clear_thumbs();
         }
@@ -2954,6 +2965,7 @@ impl AppCoordinator {
                 self.bridge.lock().runtime_mut(&tab).engine.applied = Some(next);
             }
         }
+        self.tell_menu_sleeps_kept_awake();
     }
 }
 
@@ -2978,6 +2990,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
         bridge.engine_made.remove(window);
+        bridge.placed_windows.remove(window);
         bridge.toolbar_snapshots.remove(window);
         bridge.snapshots_pending.remove(window);
         bridge.pin_dialogs.remove(window);
@@ -3161,6 +3174,20 @@ fn changed_profile(
                         && profiles.engine_of(other) == Some(bound)
                 })
             }
+        })
+    })
+}
+
+pub(crate) fn engine_default_in(
+    engine: &dyn BrowserEngine,
+    folder: &str,
+) -> Option<EngineProfileId> {
+    engine.default_profile().ok().filter(|id| {
+        engine.profile_info(*id).is_ok_and(|info| {
+            !info.destroyed
+                && std::path::Path::new(&info.path)
+                    .file_name()
+                    .is_some_and(|name| name == folder)
         })
     })
 }
@@ -4830,6 +4857,204 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn clearing_history_empties_the_closed_tabs_before_and_after_the_engine_ran() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _engine) = coordinator_with_mock();
+        let window = app.store().snapshot().window_order[0].clone();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let open = |url: &str| {
+            let tab = new_tab(&app, &window, url, None);
+            pump_settled(&app);
+            tab
+        };
+        let close = |tab: TabId| {
+            app.dispatch_action(Action::CloseTabs {
+                tabs: vec![tab],
+                last_closes_window: false,
+            })
+            .unwrap();
+        };
+        let closed = || app.store().snapshot().closed.tabs.len();
+        close(open("https://before.example/"));
+        let during = open("https://during.example/");
+        app.dispatch_action(Action::RecordVisit {
+            profile: home.clone(),
+            url: "https://during.example/".into(),
+            title: String::new(),
+            favicon: None,
+        })
+        .unwrap();
+        assert_eq!(closed(), 1);
+        let started_at = ardia_state::store::now_ms();
+        let request = ardia_ui::ClearBrowsingData {
+            history: true,
+            site_data: false,
+            since: Some(started_at - 3_600_000),
+            started_at,
+        };
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| {
+            futures::task::LocalSpawnExt::spawn_local(&spawner, task).unwrap()
+        });
+        let mut answer = app.clear_browsing_data_for(home, request);
+        assert_eq!(closed(), 0, "the entries go when clearing starts");
+        assert_eq!(answer.try_recv(), Ok(None), "the engine is still clearing");
+        app.store().edit(|state| {
+            let mut next = state.clone();
+            let tabs = std::sync::Arc::make_mut(&mut next.tabs);
+            let tab = std::sync::Arc::make_mut(tabs.get_mut(&during)?);
+            tab.last_active_at = started_at - 7_200_000;
+            let engine = state.engine_profile(&tab.profile_id);
+            std::sync::Arc::make_mut(&mut next.history).shift_remove(&engine);
+            Some((next, ()))
+        });
+        close(during);
+        assert_eq!(closed(), 1);
+        for _ in 0..12 {
+            pool.run_until_stalled();
+            pump_settled(&app);
+        }
+        assert_eq!(answer.try_recv(), Ok(Some(true)));
+        assert_eq!(closed(), 0, "a tab closed meanwhile goes at the end");
+    }
+
+    #[test]
+    fn recently_cleaned_keeps_a_deleted_page_only_while_open_tabs_really_sync() {
+        use ardia_ui::sync_api::SyncState;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _engine) = coordinator_with_mock();
+        let home = app.store().snapshot().profile_order[0].clone();
+        let on = ardia_ui::host_data::SyncStatus {
+            loaded: true,
+            enabled: true,
+            data_types: [("tabs".to_owned(), true)].into(),
+            profiles: vec![ardia_ui::host_data::SyncedProfile {
+                profile_id: home.clone(),
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+        let but = |edit: fn(&mut ardia_ui::host_data::SyncStatus)| {
+            let mut status = on.clone();
+            edit(&mut status);
+            status
+        };
+        let cases = [
+            ("on", but(|_| {}), true),
+            (
+                "offline",
+                but(|s| s.engine.state = SyncState::Offline),
+                true,
+            ),
+            (
+                "stalled",
+                but(|s| s.engine.state = SyncState::Stalled),
+                true,
+            ),
+            ("locked", but(|s| s.engine.state = SyncState::Locked), true),
+            ("error", but(|s| s.errors = vec!["no folder".into()]), true),
+            (
+                "not read yet",
+                ardia_ui::host_data::SyncStatus::default(),
+                true,
+            ),
+            (
+                "joining",
+                but(|s| (s.joining, s.profiles) = (true, vec![])),
+                true,
+            ),
+            (
+                "unreadable",
+                but(|s| (s.enabled, s.errors) = (false, vec!["unreadable".into()])),
+                true,
+            ),
+            (
+                "store that can't be opened",
+                but(|s| (s.enabled, s.engine.state) = (false, SyncState::Stalled)),
+                true,
+            ),
+            (
+                "turned off, the disk hasn't confirmed it",
+                but(|s| (s.enabled, s.engine.error) = (false, Some("not confirmed".into()))),
+                false,
+            ),
+            (
+                "turned off while joining",
+                but(|s| (s.enabled, s.joining) = (false, true)),
+                false,
+            ),
+            (
+                "joining, open tabs off",
+                but(|s| {
+                    (s.joining, s.profiles) = (true, vec![]);
+                    s.data_types.insert("tabs".into(), false);
+                }),
+                false,
+            ),
+            (
+                "joining, profile taken out",
+                but(|s| (s.joining, s.profiles[0].enabled) = (true, false)),
+                false,
+            ),
+            ("sync turned off", but(|s| s.enabled = false), false),
+            (
+                "profile taken out",
+                but(|s| s.profiles[0].enabled = false),
+                false,
+            ),
+            ("never linked", but(|s| s.profiles.clear()), false),
+            (
+                "open tabs off",
+                but(|s| *s.data_types.get_mut("tabs").unwrap() = false),
+                false,
+            ),
+        ];
+        let url = "https://gone.example/";
+        let now = ardia_state::store::now_ms();
+        for (name, status, stays) in cases {
+            app.set_sync_status(status);
+            for way in 0..3 {
+                app.store().edit(|state| {
+                    let mut next = state.clone();
+                    let profiles = std::sync::Arc::make_mut(&mut next.profiles);
+                    std::sync::Arc::make_mut(profiles.get_mut(&home)?).sync_tabs = true;
+                    let entry = serde_json::from_value(serde_json::json!({
+                        "id": "c1", "tabId": "t1", "closedAt": now,
+                        "tab": { "url": url, "profileId": home.as_str() }
+                    }));
+                    let closed = std::sync::Arc::make_mut(&mut next.closed);
+                    closed.cleaned_tabs = vec![entry.unwrap()];
+                    Some((next, ()))
+                });
+                let profile = home.clone();
+                if way == 2 {
+                    let request = ardia_ui::ClearBrowsingData {
+                        history: true,
+                        site_data: false,
+                        since: None,
+                        started_at: now,
+                    };
+                    let _answer = app.clear_browsing_data_for(profile, request);
+                    pump_settled(&app);
+                } else {
+                    let urls = vec![url.to_owned()];
+                    let action = match way {
+                        0 => Action::RemoveHistoryPages { profile, urls },
+                        _ => Action::RemoveHistory {
+                            profile,
+                            url: url.to_owned(),
+                        },
+                    };
+                    app.dispatch_action(action).unwrap();
+                }
+                let left = app.store().snapshot().closed.cleaned_tabs.len();
+                assert_eq!(left, usize::from(stays), "{name}, way {way}");
+            }
+        }
+    }
+
+    #[test]
     fn clearing_profile_data_asks_the_engine_once_for_the_profile_itself() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let (app, engine) = coordinator_with_mock();
@@ -5339,6 +5564,86 @@ mod tests {
     }
 
     #[test]
+    fn a_page_question_while_quitting_clears_hover_cards_and_updates_only_the_asking_page() {
+        let _scope = ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            let hole = PageHole::new(Rect::new(300.0, 200.0, 240.0, 320.0), 12.0);
+            let frame = |tab: &TabId| {
+                let frames = vec![(tab.clone(), h.frame)];
+                h.app.page_slots(h.window.clone(), frames, Vec::new());
+                h.pump_all();
+            };
+            let last_shown = || h.show_calls().last().cloned().unwrap();
+            frame(&h.tab);
+            let key = last_shown()["key"].clone();
+            let other = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/other".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            frame(&other);
+            let other_key = last_shown()["key"].clone();
+            assert_ne!(key, other_key);
+            h.app
+                .dispatch_action(Action::ActivateTab { tab: h.tab.clone() })
+                .unwrap();
+            h.slots(vec![hole]);
+            assert_eq!(last_shown()["key"], key);
+            assert!(last_shown()["holes"].is_array());
+
+            h.engine_sends("bridge", json!({"event": "willShutDown"}));
+            assert!(h.app.is_shutting_down());
+            h.transport.calls.lock().clear();
+            frame(&h.tab);
+            assert!(h.show_calls().is_empty(), "{backend:?}: nothing asks yet");
+            let interrupt = crate::ShellEffect::InterruptHoverCards {
+                window: h.window.clone(),
+            };
+            assert!(!h.app.take_effects().contains(&interrupt));
+            let ask = |key: &Value| {
+                h.engine_sends("tab", json!({"key": key, "name": "questionShown"}));
+            };
+            ask(&key);
+            assert!(h.app.take_effects().contains(&interrupt), "{backend:?}");
+            frame(&other);
+            assert!(h.show_calls().is_empty(), "{backend:?}: other pages wait");
+            frame(&h.tab);
+            ask(&other_key);
+            frame(&other);
+            ask(&key);
+            frame(&h.tab);
+            let mut shown = h.show_calls();
+            shown.retain(|args| args["visible"] == json!(true));
+            assert!(shown.iter().all(|args| args["holes"].is_null()));
+            let shown: Vec<_> = shown.iter().map(|args| &args["key"]).collect();
+            if backend == EngineBackend::Linux {
+                assert_eq!(shown, [&key, &other_key, &key]);
+            } else {
+                assert_eq!(shown, [&key], "{backend:?}: showing another page moves it");
+            }
+
+            let sink = h.transport.sink.lock().clone().expect("a sink");
+            let cancelled = json!({"event": "quitCancelled"}).to_string();
+            sink(
+                "bridge",
+                ardia_engine::desktop::HostPayload::Json(&cancelled),
+            );
+            assert!(h.app.pump().repaint.contains(&h.window), "{backend:?}");
+            assert!(h.app.bridge.lock().asking_tab.is_none());
+            h.slots(vec![hole]);
+            assert!(last_shown()["holes"].is_array(), "{backend:?}");
+        }
+    }
+
+    #[test]
     fn auto_pip_refocuses_the_selected_desktop_slot() {
         let _scope = ControlScope::isolated();
         for backend in [EngineBackend::Linux, EngineBackend::Windows] {
@@ -5768,10 +6073,11 @@ mod tests {
                         &h.app.store().snapshot(),
                         &h.window,
                         event,
+                        ardia_ui::keybindings::PageKeyReach::Reserved,
                         || true,
                     );
                     assert_eq!(
-                        in_devtools,
+                        in_devtools.as_deref(),
                         (taken && event.key_code == f8).then_some("copyUrl")
                     );
                 }
@@ -5797,6 +6103,46 @@ mod tests {
                 preflight(&rebound, shortcut.is_some());
             }
         }
+    }
+
+    #[test]
+    fn mac_page_option_shortcut_waits_for_an_unclaimed_key_when_editing_is_unknown() {
+        use ardia_engine::{HostPolicy, KeyEvent, Modifiers};
+        use ardia_state::shortcuts::Shortcut;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let window = h.app.engine_window(&h.window).unwrap();
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let event = KeyEvent {
+            key_code: 37,
+            characters: "@".into(),
+            characters_ignoring_modifiers: "l".into(),
+            modifiers: Modifiers::OPTION,
+            ..KeyEvent::default()
+        };
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: "toggleSidebar".into(),
+                shortcut: Shortcut::parse_glyphs("⌥L"),
+            })
+            .unwrap();
+        h.pump_all();
+        h.app.take_effects();
+        assert_eq!(ardia_ui::UiHost::page_editing_text(&*h.app, &h.tab), None);
+        assert!(!policy.pre_handle_key(window, &event));
+        assert!(h.app.take_effects().is_empty());
+        assert!(policy.handle_key(window, &event));
+        assert!(matches!(h.app.take_effects().as_slice(),
+            [ShellEffect::RunCommand { command, .. }] if command == "toggleSidebar"
+        ));
+        assert!(!policy.handle_key(
+            window,
+            &KeyEvent {
+                modifiers: Modifiers::COMMAND,
+                ..event
+            }
+        ));
     }
 
     #[test]
@@ -5896,12 +6242,42 @@ mod tests {
                 .unwrap();
             assert!(!pre_handle(), "the disabled binding stays with the link");
             h.app
+                .dispatch_action(Action::SetShortcut {
+                    id: "returnToPinnedUrl".into(),
+                    shortcut: ardia_state::shortcuts::Shortcut::parse_glyphs("⌥L"),
+                })
+                .unwrap();
+            let option = KeyEvent {
+                key_code: 37,
+                characters: "@".into(),
+                characters_ignoring_modifiers: "l".into(),
+                modifiers: Modifiers::OPTION,
+                ..KeyEvent::default()
+            };
+            focus_link(&tab, "child", false);
+            assert!(!ardia_engine::HostPolicy::pre_handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            assert!(ardia_engine::HostPolicy::handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            h.app
+                .dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+                .unwrap();
+            visit("https://mail.test/#inbox");
+            assert!(!ardia_engine::HostPolicy::handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            h.app
                 .dispatch_action(Action::ResetShortcut {
                     id: "returnToPinnedUrl".into(),
                 })
-                .unwrap();
-            h.app
-                .dispatch_action(Action::ReturnToPinnedUrl { tab })
                 .unwrap();
         }
     }
@@ -6379,6 +6755,65 @@ mod tests {
             counts.get("linux_engine_tabs_adopted").is_none(),
             "a Windows adoption never counts as a Linux one: {counts:?}"
         );
+    }
+
+    #[test]
+    fn a_clicked_new_tab_link_peeks_on_windows_only_when_the_engine_saw_the_click() {
+        const ELSEWHERE: &str = "https://elsewhere.example/";
+        for (opens_in, pinned, clicked, peeks) in [
+            ("peek", false, true, true),
+            ("tab", true, true, true),
+            ("tab", false, true, false),
+            ("peek", true, false, false),
+        ] {
+            let case = format!("opens in {opens_in}, pinned {pinned}, clicked {clicked}");
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let h = SlotApp::build(EngineBackend::Windows, false);
+            h.slots(Vec::new());
+            h.app
+                .dispatch_action(ardia_state::Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("newTabLinksOpenIn", opens_in),
+                    from_sync: false,
+                })
+                .expect("the setting is saved");
+            if pinned {
+                h.app
+                    .dispatch_action(ardia_state::Action::SetPin {
+                        tab: h.tab.clone(),
+                        pin: Some(ardia_state::model::TabPin::Row),
+                    })
+                    .expect("the tab is pinned");
+            }
+            let page = h.calls_of("tab.create")[0]["key"]
+                .as_str()
+                .expect("the first tab has a key")
+                .to_owned();
+            let peek = |h: &SlotApp| {
+                let state = h.app.store().snapshot();
+                state
+                    .shown_peek(h.window.as_str())
+                    .and_then(|peek| peek.source_tab_id.clone())
+            };
+            let listed = |h: &SlotApp| {
+                let state = h.app.store().snapshot();
+                state
+                    .window(h.window.as_str())
+                    .map_or(0, |window| window.tab_ids.len())
+            };
+            let before = listed(&h);
+            crate::peek_links::note_mouse_up(0, Instant::now());
+            h.engine_sends(
+                "tab.opened",
+                json!({
+                    "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
+                    "window": false, "profile": "", "opener": page, "parent": "0",
+                    "fromClick": clicked
+                }),
+            );
+            h.wait_until(|h| peek(h).is_some() || listed(h) > before);
+            assert_eq!(peek(&h), peeks.then(|| h.tab.clone()), "{case}");
+        }
     }
 
     #[test]
@@ -7412,6 +7847,55 @@ mod tests {
             "a regular page's tab joins Little Ardia, never an Incognito window"
         );
         assert_eq!(h.app.window_for_new_tab_offer(&only_little), None);
+    }
+
+    #[test]
+    fn a_closed_window_is_dropped_from_the_placed_ones() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let placed = |h: &SlotApp| h.app.bridge.lock().placed_windows.len();
+        let before = placed(&h);
+        for handle in 0x200..0x210 {
+            let window = open_window(&h, WindowKind::Main, None);
+            assert!(h.app.opens_for_the_first_time(&window));
+            attach_window(&h, &window, handle);
+            assert_eq!(placed(&h), before + 1);
+            h.app
+                .dispatch_action(Action::CloseWindow { window })
+                .unwrap();
+            h.pump_all();
+            assert_eq!(placed(&h), before);
+        }
+    }
+
+    #[test]
+    fn only_a_window_opened_after_the_start_opens_for_the_first_time_and_only_once() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let store = Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("first-opening"),
+        ));
+        let open = |kind| {
+            let opened = store.dispatch(Action::OpenWindow {
+                kind,
+                profile: None,
+                url: None,
+                frame: None,
+            });
+            opened.unwrap().window.expect("a window")
+        };
+        let restored = open(WindowKind::Main);
+        let engine: Arc<dyn BrowserEngine> = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            store.clone(),
+            engine,
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        assert!(!app.opens_for_the_first_time(&restored));
+        for kind in [WindowKind::Main, WindowKind::Incognito] {
+            let opened = open(kind);
+            assert!(app.opens_for_the_first_time(&opened));
+            assert!(!app.opens_for_the_first_time(&opened));
+        }
     }
 
     fn open_window(h: &SlotApp, kind: WindowKind, profile: Option<ProfileId>) -> WindowId {
@@ -8771,6 +9255,7 @@ mod tests {
                 pending_restore: Some(1),
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),
+                    None,
                 ))),
                 new_tab: true,
                 theme_stale: true,
@@ -8783,6 +9268,10 @@ mod tests {
                     over_new_tab: Some(crate::coordinator::HomeOverNewTab::Committed(1)),
                 },
                 first_page: crate::coordinator::FirstPage::Committed,
+                opened_here: Some(crate::stopped_loads::OpenedHere {
+                    page: ardia_engine::EngineTabId::from_raw(1).unwrap(),
+                    stopped_at: None,
+                }),
             };
             runtime.media_access = Some(ardia_engine::MediaAccess {
                 camera: true,

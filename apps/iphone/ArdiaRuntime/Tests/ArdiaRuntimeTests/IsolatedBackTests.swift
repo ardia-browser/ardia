@@ -3,6 +3,7 @@ import ArdiaShell
 import Foundation
 import Network
 import Testing
+import UIKit
 import WebKit
 @testable import ArdiaRuntime
 @testable import ArdiaWeb
@@ -134,6 +135,13 @@ struct IsolatedBackTests {
     }
   }
 
+  private static func show(_ tab: WebTab, in window: UIWindow) throws {
+    tab.makeLive()
+    let view = try #require(tab.webView)
+    view.frame = window.bounds
+    window.addSubview(view)
+  }
+
   private static func back(
     to path: String, after earlier: [String] = [], restored: Bool = false, holding: Bool = false, _ steps: (Visit) async throws -> Void
   ) async throws {
@@ -150,8 +158,13 @@ struct IsolatedBackTests {
     let opened = try runtime.apply(.open(url: "https://start.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
     let id = try #require(opened.selectedId)
 
+    let window = try #require((UIWindow.self as NSObject.Type).init() as? UIWindow)
+    window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+
     var tab = WebTab(id: id, isPrivate: false, url: nil, title: "", session: session)
-    tab.makeLive()
+    try show(tab, in: window)
     defer { withExtendedLifetime((model, session)) { tab.discard() } }
     if !restored {
       let preferences = try #require(tab.webView).configuration.preferences
@@ -168,7 +181,7 @@ struct IsolatedBackTests {
       tab.discard()
       await session.sessions.flushed()
       tab = WebTab(id: id, isPrivate: false, url: home, title: "", session: session)
-      tab.makeLive()
+      try show(tab, in: window)
       try await until("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
     }
     site.isolates = true

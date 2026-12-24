@@ -522,11 +522,6 @@ class PageShortcutHandler : public ui::EventHandler {
   void OnKeyEvent(ui::KeyEvent* event) override;
 };
 
-class PageQuestionKeyboard : public javascript_dialogs::AppModalDialogObserver {
- public:
-  void Notify(javascript_dialogs::AppModalDialogController* dialog) override;
-};
-
 class LinuxAppHost : public BrowserCollectionObserver,
                      public TabStripModelObserver,
                      public linux_app::ExtensionWindowsDelegate {
@@ -1373,6 +1368,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void GivePageQuestionTheKeyboard(content::WebContents* contents) {
+    if (!contents) {
+      return;
+    }
     auto hosted = hosted_.find(BrowserOf(contents));
     if (hosted == hosted_.end() || !IsRunningOnX11() || BackgroundInstance()) {
       return;
@@ -1479,13 +1477,22 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   DesktopTabObserverDelegate ObserverDelegate() {
     DesktopTabObserverDelegate delegate;
-    delegate.send = base::BindRepeating(&LinuxAppHost::Emit,
+    delegate.send = base::BindRepeating(&LinuxAppHost::SendTabEvent,
                                         base::Unretained(this));
     delegate.tab_destroyed = base::BindRepeating(&LinuxAppHost::TabDestroyed,
                                                  base::Unretained(this));
     delegate.delete_closed_tab = base::BindRepeating(
         &LinuxAppHost::DeleteClosedTab, base::Unretained(this));
     return delegate;
+  }
+
+  void SendTabEvent(std::string_view topic, base::DictValue payload) {
+    const std::string* name = payload.FindString("name");
+    const std::string* key = payload.FindString("key");
+    if (topic == "tab" && name && key && *name == "questionShown") {
+      GivePageQuestionTheKeyboard(FindTab(*key));
+    }
+    Emit(topic, std::move(payload));
   }
 
   void TabDestroyed(DesktopTabObserver* observer) {
@@ -3677,7 +3684,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::map<uint64_t, std::string> keyboard_wanted_;
   linux_app::ExtensionWindows extension_windows_{*this};
   PageShortcutHandler page_shortcuts_;
-  PageQuestionKeyboard page_question_keyboard_;
   bool page_shortcuts_watched_ = false;
   std::optional<AppReply> page_watch_;
   linux_app::PageNotices page_notices_;
@@ -3711,11 +3717,6 @@ class LinuxDeletionHost : public ardia::ProfileDeletionHost {
     TheHost().ForgetProfile(profile);
   }
 };
-
-void PageQuestionKeyboard::Notify(
-    javascript_dialogs::AppModalDialogController* dialog) {
-  TheHost().GivePageQuestionTheKeyboard(dialog->web_contents());
-}
 
 void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
   TheHost().OfferPageShortcut(event);

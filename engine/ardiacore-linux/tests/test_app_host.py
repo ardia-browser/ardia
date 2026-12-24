@@ -143,7 +143,7 @@ class LinuxAppHostTests(unittest.TestCase):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         self.assertIn('using AppTabObserver = ardia::desktop::DesktopTabObserver;', host)
         self.assertIn('AppTabObserver::Attach(tab,', host)
-        self.assertIn('delegate.send = base::BindRepeating(&LinuxAppHost::Emit,', host)
+        self.assertIn('delegate.send = base::BindRepeating(&LinuxAppHost::SendTabEvent,', host)
         self.assertIn('ardia::desktop::DispatchDesktopTabOp(', host)
         self.assertNotIn('"closeDevTools"', host)
 
@@ -772,13 +772,17 @@ int main() {
 
     def test_a_page_question_gets_the_keyboard_only_from_its_own_window(self):
         source = (REPO / 'engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc').read_text()
-        notify = source[source.index('void PageQuestionKeyboard::Notify('):]
-        self.assertIn('GivePageQuestionTheKeyboard(dialog->web_contents())', notify[:notify.index('\n}\n')])
+        self.assertRegex(source, r'delegate\.send = base::BindRepeating\(&LinuxAppHost::SendTabEvent,')
+        send = source[source.index('void SendTabEvent('):]
+        send = send[:send.index('\n  }\n')]
+        self.assertRegex(send, r'\*name == "questionShown"\) \{\s+GivePageQuestionTheKeyboard\(FindTab\(\*key\)\);')
+        self.assertLess(send.index('GivePageQuestionTheKeyboard('), send.index('Emit(topic'))
+        shared = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()
+        self.assertIn('tab->Send("questionShown"', shared)
         give = source[source.index('void GivePageQuestionTheKeyboard('):]
         give = give[:give.index('\n  }\n')]
         self.assertLess(give.index('WindowHasTheKeyboard(hosted->second.parent)'), give.index('FocusX11PageWindow('))
         self.assertIn('BackgroundInstance()', give)
-        self.assertIn('PageQuestionKeyboard page_question_keyboard_;', source)
         asks = source[source.index('bool AsksWithoutRaising('):]
         self.assertIn('AnotherProgramHasTheKeyboard() || WindowHasTheKeyboard(window)', asks[:asks.index('\n  }\n')])
         presents = source[source.index('bool PresentsHostedPage('):]

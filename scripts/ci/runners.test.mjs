@@ -28,7 +28,6 @@ const BLACKSMITH_ALLOWED = {
     "core-macos": "blacksmith-6vcpu-macos-27",
     "linux-update-helper": "blacksmith-4vcpu-ubuntu-2404",
   },
-  "verus.yml": { "trust-gate": "blacksmith-4vcpu-ubuntu-2404" },
   "android-release.yml": { release: "blacksmith-16vcpu-ubuntu-2404" },
   "engine-ci.yml": {
     "pr-tree": "blacksmith-32vcpu-ubuntu-2404",

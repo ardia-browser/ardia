@@ -152,8 +152,11 @@ impl AppCoordinator {
             .any(|origin| origin.opener == Some(page))
     }
 
-    pub(super) fn has_document_mini_player(&self, tab: &TabId) -> bool {
-        self.bridge.lock().media.pip_kinds.get(tab) == Some(&ardia_engine::PipKind::Document)
+    pub(super) fn asked_beside_its_tab(&self, tab: &TabId, asked: &Value) -> bool {
+        self.opened_a_share_popup(tab)
+            || (asked["clicked"] == Value::Bool(true)
+                && self.bridge.lock().media.pip_kinds.get(tab)
+                    == Some(&ardia_engine::PipKind::Document))
     }
 
     pub(super) fn popup_page_message(&self, popup: EngineTabId, message: &PageMessage) {

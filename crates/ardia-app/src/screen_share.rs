@@ -458,10 +458,7 @@ impl AppCoordinator {
                 if let Some(stale) = stale {
                     self.answer_page(tab, &stale, None, false);
                 }
-                if popup.is_some()
-                    || self.opened_a_share_popup(tab)
-                    || self.has_document_mini_player(tab)
-                {
+                if popup.is_some() || self.asked_beside_its_tab(tab, &data) {
                     self.bring_forward(tab);
                 }
                 self.signal.emit(HostTopics::PAGE);
@@ -869,6 +866,15 @@ mod tests {
     }
 
     fn send_display_request(app: &AppCoordinator, tab: &TabId, id: u32) {
+        send_display_request_after(app, tab, id, None);
+    }
+
+    fn send_display_request_after(
+        app: &AppCoordinator,
+        tab: &TabId,
+        id: u32,
+        clicked: Option<bool>,
+    ) {
         app.note_share_event(&EngineEvent::PageMessage {
             tab: app.engine_tab(tab).expect("the tab's page"),
             message: PageMessage {
@@ -878,7 +884,8 @@ mod tests {
                     "audio": true,
                     "systemAudio": true,
                     "windowAudio": "window",
-                    "controller": true
+                    "controller": true,
+                    "clicked": clicked
                 })
                 .to_string(),
                 frame_id: "frame-1".into(),
@@ -1307,7 +1314,10 @@ mod tests {
             .collect()
     }
 
-    fn call_behind_another_tab(kind: Option<ardia_engine::PipKind>) -> (bool, bool, bool) {
+    fn call_behind_another_tab(
+        kind: Option<ardia_engine::PipKind>,
+        clicked: Option<bool>,
+    ) -> (bool, bool, bool) {
         let (_scope, app, _engine, call) = share_test_app();
         if let Some(kind) = kind {
             app.bridge.lock().media.pip_kinds.insert(call.clone(), kind);
@@ -1329,7 +1339,7 @@ mod tests {
         };
         assert_ne!(shown(&app).as_ref(), Some(&call), "another tab is in front");
         let _ = app.take_effects();
-        send_display_request(&app, &call, 4);
+        send_display_request_after(&app, &call, 4, clicked);
         let raised = app.take_effects().iter().any(|effect| {
             matches!(
                 effect,
@@ -1346,16 +1356,27 @@ mod tests {
     #[test]
     fn a_share_request_from_a_calls_mini_player_shows_its_tab_so_the_picker_can_be_seen() {
         assert_eq!(
-            call_behind_another_tab(Some(ardia_engine::PipKind::Document)),
+            call_behind_another_tab(Some(ardia_engine::PipKind::Document), Some(true)),
             (true, true, true)
         );
+    }
+
+    #[test]
+    fn a_call_that_waits_out_the_click_never_pulls_its_tab_in_front_of_another() {
+        for clicked in [Some(false), None] {
+            assert_eq!(
+                call_behind_another_tab(Some(ardia_engine::PipKind::Document), clicked),
+                (true, false, false),
+                "{clicked:?}"
+            );
+        }
     }
 
     #[test]
     fn a_hidden_tab_without_a_mini_player_of_its_own_never_comes_forward_to_share() {
         for kind in [None, Some(ardia_engine::PipKind::Video)] {
             assert_eq!(
-                call_behind_another_tab(kind),
+                call_behind_another_tab(kind, Some(true)),
                 (true, false, false),
                 "{kind:?}"
             );

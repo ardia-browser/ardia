@@ -33,6 +33,15 @@ impl MainDrawableBudget {
             frame_drawable_wait(live, driver)
         }
     }
+
+    pub(super) fn gesture_wait(&self, live: bool) -> Duration {
+        self.startup_draws.set(MAX_STARTUP_DRAWS);
+        if live {
+            Duration::ZERO
+        } else {
+            COLD_DRAWABLE_WAIT
+        }
+    }
 }
 
 #[cfg(any(test, kani))]
@@ -61,6 +70,23 @@ fn check_waits(live: bool, driver: bool, count: u8, zoom: bool) {
 #[kani::proof]
 fn cold_main_drawable_allowance() {
     check_waits(kani::any(), kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(any(test, kani))]
+fn check_gesture_waits(live: bool, count: u8) {
+    let budget = MainDrawableBudget {
+        startup_draws: count.into(),
+    };
+    let wait = budget.gesture_wait(live);
+    assert_eq!(wait.as_micros(), if live { 0 } else { 17_000 });
+    assert!(live || wait >= Duration::from_micros(1_000_000 / 60));
+    assert_eq!(budget.wait(false, false, false), FRAME_DRAWABLE_WAIT);
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn scroll_frame_drawable_allowance() {
+    check_gesture_waits(kani::any(), kani::any());
 }
 
 pub(super) fn quantize_drawable_size(width: u32, height: u32) -> (u32, u32) {
@@ -204,6 +230,15 @@ mod tests {
         for bits in 0..8 {
             for count in 0..=MAX_STARTUP_DRAWS {
                 check_waits(bits & 1 != 0, bits & 2 != 0, count, bits & 4 != 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_scroll_frame_waits_a_whole_60_hz_refresh_for_its_drawables() {
+        for live in [false, true] {
+            for count in 0..=u8::MAX {
+                check_gesture_waits(live, count);
             }
         }
     }

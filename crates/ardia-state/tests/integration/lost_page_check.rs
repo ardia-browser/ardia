@@ -173,6 +173,20 @@ fn a_pins_home_is_not_lost_with_its_window_while_another_copy_leads_there() {
 }
 
 #[test]
+fn a_pins_home_is_lost_without_its_entry_if_its_window_closes_and_only_blank_copies_stay() {
+    for blank in ["", "about:blank"] {
+        let (mut w, one, _, pin, copy) = pin_on(HOME);
+        go_to(&mut w, &copy, blank);
+        let mut step = Step::take(w, Action::CloseWindow { window: one });
+        assert_eq!(step.w.state.tabs[&copy].url, blank);
+        assert!(step.holds(HOME), "{blank:?}");
+        assert_eq!(step.explained(), [], "{blank:?}");
+        Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+        assert_eq!(step.unexplained(), [pin], "{blank:?}");
+    }
+}
+
+#[test]
 fn a_pins_page_is_not_excused_while_another_window_keeps_the_pins() {
     let (w, one, _, pin, _) = pin_on_two_pages();
     let mut step = Step::take(w, Action::CloseWindow { window: one });
@@ -475,7 +489,7 @@ fn split_about_to_end(p: &mut Pins) -> Action {
 #[test]
 fn a_pins_home_is_lost_without_its_entry_when_a_split_ends_and_its_blank_page_stays() {
     for kind in [Kind::Row, Kind::TopApp] {
-        for url in ["", OTHER] {
+        for url in ["", "about:blank", OTHER] {
             let why = format!("{kind:?}, the split is on {url:?}");
             let mut p = Pins::new(kind);
             p.visit(0, HOME);
@@ -488,10 +502,10 @@ fn a_pins_home_is_lost_without_its_entry_when_a_split_ends_and_its_blank_page_st
             assert_eq!(step.w.state.tabs[&home].url, url, "{why}");
             assert_eq!(step.explained(), [], "{why}");
             Arc::make_mut(&mut step.w.state.closed).tabs.clear();
-            let lost: &[_] = if url.is_empty() {
-                &[(HOME.to_owned(), None)]
-            } else {
+            let lost: &[_] = if url == OTHER {
                 &[]
+            } else {
+                &[(HOME.to_owned(), None)]
             };
             assert_eq!(step.explained(), lost, "{why}");
         }

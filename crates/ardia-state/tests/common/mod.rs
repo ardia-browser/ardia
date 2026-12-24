@@ -6,7 +6,7 @@ use ardia_state::model::{Millis, PageKind, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::state::BrowserState;
-use ardia_state::tabs::{Tab, is_new_tab_url};
+use ardia_state::tabs::{Tab, is_blank_address, is_new_tab_url};
 use ardia_state::windows::WindowKind;
 use std::collections::{HashMap, HashSet};
 
@@ -265,7 +265,7 @@ fn blank_copy_left_the_pins(before: &BrowserState, action: &Action, tab: &Tab) -
     };
     let moved = &before.groups[group].tab_ids;
     before.settings.share_tabs_across_windows
-        && other_copies(before, tab).any(|t| t.url.is_empty() && moved.contains(&t.id))
+        && other_copies(before, tab).any(|t| is_blank_address(&t.url) && moved.contains(&t.id))
 }
 
 fn known_replacement(
@@ -277,7 +277,7 @@ fn known_replacement(
     if !before.in_pinned_container(was.id.as_str()) || was.page.has_page() {
         return None;
     }
-    if now.url.is_empty() && blank_copy_left_the_pins(before, action, was) {
+    if is_blank_address(&now.url) && blank_copy_left_the_pins(before, action, was) {
         return Some("#16043");
     }
     if matches!(now.page.kind, PageKind::Frozen { .. }) {
@@ -334,14 +334,14 @@ fn replaced_pages(
             })
     };
     let had_a_page = |tab: &Tab| {
-        !tab.url.is_empty()
+        !is_blank_address(&tab.url)
             && !tab.live.peek
             && !is_new_tab_url(&tab.url)
             && !matches!(tab.page.kind, PageKind::Frozen { .. })
     };
     let leads_back = |was: &Tab, now: &Tab| {
         let home = was.pinned_url.as_ref();
-        !now.url.is_empty() && home.is_some_and(|home| same_address(home, &was.url))
+        !is_blank_address(&now.url) && home.is_some_and(|home| same_address(home, &was.url))
     };
     let stayed = before.tabs.values().filter_map(|was| {
         let now = after.tabs.get(was.id.as_str())?;
@@ -444,7 +444,7 @@ pub fn lost_pages(
             || kept.get(&family(tab)).is_some_and(|copies| {
                 copies
                     .iter()
-                    .any(|copy| copy.url == tab.url || (leads_back && !copy.url.is_empty()))
+                    .any(|copy| copy.url == tab.url || (leads_back && !is_blank_address(&copy.url)))
             })
     };
     before

@@ -782,7 +782,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Wait for the Gradle daemon to exit
-        if: ${{ success() && steps.prebuilt.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
           for pid in $(pgrep -f org.gradle.launcher.daemon.bootstrap.GradleDaemon || true); do

@@ -223,6 +223,8 @@ UI
   the shared core). `DeckModel` reads that order each time Tabs opens and keeps it until the next time, so picking a tab
   never reshuffles the cards on screen (#12910). Closing the current tab there makes the card under it current. Grid,
   keyboard tab switching and the Duo sidebar use the fixed tab order (#13307).
+- The front card of a stack sits right of the centre on purpose, to leave room for the pile on its left. A card on its
+  own is centred over the bar. Place cards with `DeckModel.placed(_:)`, which glides between the two (#16106).
 - The search morph is one progress value (`MorphingField`, `SearchMorph`): the field frame, the anchor glyph and
   tint, the text and the sheet are all functions of it, so a fold retraces the open on the same curves.
   `MorphMachine` (opening, open, closing, departing, gone) carries a generation so a stale completion never hands

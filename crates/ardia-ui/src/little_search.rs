@@ -146,7 +146,6 @@ pub fn open(
             Some(host.store()),
             crate::press_telemetry::dead_click::Surface::LittleSearch,
         );
-        #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
         cx.new(|cx| LittleSearchView::new(host, window, cx))
     })?;

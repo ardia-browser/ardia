@@ -487,7 +487,7 @@ fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> 
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, NON_BLOCKING_OPEN);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
     let file = options.open(path).ok()?;
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > cap {
@@ -497,11 +497,6 @@ fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> 
     file.take(cap + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= cap).then_some(bytes)
 }
-
-#[cfg(target_os = "macos")]
-const NON_BLOCKING_OPEN: i32 = 0x0004;
-#[cfg(all(unix, not(target_os = "macos")))]
-const NON_BLOCKING_OPEN: i32 = 0o4000;
 
 fn read_link_file(path: &std::path::Path) -> Option<String> {
     let bytes = read_small_regular_file(path, MAX_LINK_FILE_SIZE)?;

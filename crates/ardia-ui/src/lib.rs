@@ -84,9 +84,6 @@ pub fn trim_memory_caches(
         + sidebar::trim_page_snapshots(active_profiles)
 }
 
-#[cfg(target_os = "macos")]
-use gpui_macos as _;
-
 pub fn open_browser_window(
     host: Arc<dyn UiHost>,
     target: OpenWindowTarget,

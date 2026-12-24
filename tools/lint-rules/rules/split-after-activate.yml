@@ -1,0 +1,54 @@
+id: split-after-activate
+language: rust
+severity: error
+message: "switches to a tab and then splits the window's active tab: when another window holds the page, the switch waits and the split lands on the tab that was in view"
+note: "Send one Action::OpenSplitPaneBeside { tab, side }, which names the tab and splits it once its page has arrived (#15975)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/tests/**
+rule:
+  all:
+    - any:
+        - all:
+            - matches: activate-then-split
+            - not:
+                has:
+                  stopBy: end
+                  matches: activate-then-split
+        - all:
+            - any:
+                - pattern: $ITEM = $ITEM.msg(Msg::command("openSplitPane"))
+                - pattern: $ITEM = $ITEM.msg(Msg::command("openSplitPaneBelow"))
+            - inside:
+                stopBy: end
+                kind: function_item
+                any:
+                  - has:
+                      stopBy: end
+                      all:
+                        - pattern: let mut $ITEM = $INIT;
+                        - has: { stopBy: end, matches: activation }
+                  - all:
+                      - has:
+                          stopBy: end
+                          pattern: let mut $ITEM = $CHAIN.msg($FIRST);
+                      - has:
+                          stopBy: end
+                          all:
+                            - pattern: let $FIRST = $SENT;
+                            - has: { stopBy: end, matches: activation }
+    - not:
+        matches: in-test-code
+utils:
+  activation:
+    kind: struct_expression
+    has:
+      field: name
+      regex: '(^|::)ActivateTab$'
+  activate-then-split:
+    any:
+      - kind: token_tree
+      - kind: array_expression
+      - kind: call_expression
+    regex: 'ActivateTab\s*\{[^{}]*\}[\s),]*(\.msg\(\s*)?([\w:]+\(\s*)*([\w:]+::)?(OpenSplitPane\b|"openSplitPane(Below)?")'

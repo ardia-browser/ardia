@@ -1545,14 +1545,13 @@ impl BrowserWindowView {
         {
             return;
         }
-        if let Msg::Store(Action::OpenSplitPane { window: target, .. }) = &msg
-            && crate::content::split_view::split_maxed_out(&self.state, target.as_str())
+        if let Msg::Store(action) = &msg
+            && let Some(toast) = crate::content::split_view::full_split_toast(&self.state, action)
         {
-            self.dispatch(
-                crate::content::split_view::maxed_out_toast(target),
-                window,
-                cx,
-            );
+            if let Some(tab) = action.switches_to().cloned() {
+                self.dispatch(Action::ActivateTab { tab }, window, cx);
+            }
+            self.dispatch(toast, window, cx);
             return;
         }
         if let Msg::Store(action) = &msg {

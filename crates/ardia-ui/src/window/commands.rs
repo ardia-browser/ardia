@@ -787,6 +787,11 @@ impl BrowserWindowView {
             return;
         }
         let _span = ardia_profile::command(command.id());
+        if let (Command::OpenSplitPane, Some(tab)) = (command, arg.map(TabId::new))
+            && crate::plugins::hooks::active(cx)
+        {
+            self.dispatch(Action::ActivateTab { tab }, window, cx);
+        }
         if self.blocked_here(command)
             || crate::plugins::hooks::dispatch(command.id(), self.window_id.as_str(), cx)
             || self.setting_command(command, arg, window, cx)
@@ -1340,16 +1345,8 @@ impl BrowserWindowView {
                     ardia_telemetry::counts::count("split_below_opens");
                     SplitSide::Bottom
                 };
-                send(
-                    self,
-                    Msg::Store(Action::OpenSplitPane {
-                        window: window_id,
-                        side,
-                        url: None,
-                    }),
-                    window,
-                    cx,
-                );
+                let split = crate::content::split_view::pane_action(window_id, side, arg);
+                send(self, Msg::Store(split), window, cx);
             }
             Command::FocusNextPane => self.dispatch(
                 Action::FocusPane {

@@ -1585,6 +1585,7 @@ impl DesktopShared {
                 }
                 "unresponsive" => events.push(EngineEvent::Unresponsive { tab }),
                 "responsive" => events.push(EngineEvent::Responsive { tab }),
+                "questionShown" => events.push(EngineEvent::PageQuestionShown { tab }),
                 "focus" => events.push(EngineEvent::FocusGained { tab }),
                 other => events.push(EngineEvent::Service(ServiceEvent {
                     topic: format!("tab.{other}"),

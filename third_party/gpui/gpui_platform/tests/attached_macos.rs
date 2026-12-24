@@ -1062,7 +1062,9 @@ mod macos {
             scene.finish();
             assert!(drawn(&*window, &scene));
             gpui_macos::wait_for_last_frame(&*window).expect("a rendered frame");
-            finish_single_present(&*window);
+            assert!(run_main_queue_until(
+                || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+            ));
             unsafe {
                 let _: () = msg_send![&*host_window, displayIfNeeded];
             }

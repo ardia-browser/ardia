@@ -1307,6 +1307,13 @@ impl DesktopShared {
             Some(Value::String(profile)) => profile.clone(),
             Some(_) => return self.reject("a tab offer whose profile isn't a name"),
         };
+        let place = if flag("foreground") {
+            OfferPlace::Front
+        } else if flag("split") {
+            OfferPlace::Split
+        } else {
+            OfferPlace::Behind
+        };
         let (opener, window, profile_id, target_window, before) = {
             let mut state = self.state.lock();
             let Some(profile_id) = state.profile_id(&profile) else {
@@ -1335,7 +1342,7 @@ impl DesktopShared {
             let asked_window = payload
                 .get("targetWindow")
                 .and_then(|handle| state.window_with_handle(handle));
-            if flag("foreground")
+            if place == OfferPlace::Front
                 && let Some(window) = asked_window.or(target_window)
             {
                 for tab in state
@@ -1357,7 +1364,7 @@ impl DesktopShared {
         let offer = TabOffer {
             id,
             url: text("url"),
-            foreground: flag("foreground"),
+            place,
             profile,
             profile_id: Some(profile_id),
             opener,
@@ -2499,10 +2506,11 @@ fn tab_method(command: &TabCommand) -> Option<(&'static str, Value)> {
 }
 
 pub fn adopted_disposition(offer: &TabOffer) -> &'static str {
-    match (offer.foreground, offer.opener.is_some()) {
-        (false, _) => "background_tab",
-        (true, true) => "foreground_tab",
-        (true, false) => "adopted",
+    match (offer.place, offer.opener.is_some()) {
+        (OfferPlace::Split, true) => "split_view",
+        (OfferPlace::Front, true) => "foreground_tab",
+        (OfferPlace::Front, false) => "adopted",
+        (OfferPlace::Behind | OfferPlace::Split, _) => "background_tab",
     }
 }
 
@@ -2692,7 +2700,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         let opened = {
             let mut state = self.shared.state.lock();
             state.profile_id(&offered.profile).map(|profile| {
-                let (tab, key) = state.open(window, profile, offered.foreground);
+                let (tab, key) = state.open(window, profile, offered.place == OfferPlace::Front);
                 let entry = state.tabs.get_mut(&tab).expect("just opened");
                 entry.opener = offered.opener;
                 entry.disposition = adopted_disposition(&offered).into();
@@ -5541,16 +5549,47 @@ mod tests {
 
     #[test]
     fn an_adopted_offer_keeps_the_disposition_of_the_link_that_opened_it() {
-        let offer = |foreground: bool, opener: Option<EngineTabId>| TabOffer {
-            foreground,
+        let offer = |place: OfferPlace, opener: Option<EngineTabId>| TabOffer {
+            place,
             opener,
             ..TabOffer::default()
         };
         let page = EngineTabId::from_raw(7);
-        assert_eq!(adopted_disposition(&offer(true, page)), "foreground_tab");
-        assert_eq!(adopted_disposition(&offer(false, page)), "background_tab");
-        assert_eq!(adopted_disposition(&offer(false, None)), "background_tab");
-        assert_eq!(adopted_disposition(&offer(true, None)), "adopted");
+        for (place, from_a_page, on_its_own) in [
+            (OfferPlace::Front, "foreground_tab", "adopted"),
+            (OfferPlace::Behind, "background_tab", "background_tab"),
+            (OfferPlace::Split, "split_view", "background_tab"),
+        ] {
+            assert_eq!(adopted_disposition(&offer(place, page)), from_a_page);
+            assert_eq!(adopted_disposition(&offer(place, None)), on_its_own);
+        }
+    }
+
+    #[test]
+    fn a_link_the_engine_opens_for_a_split_is_adopted_as_one_unless_it_came_in_front() {
+        let (engine, host, window, profile) = desktop();
+        let source = open(&engine, window, profile, true);
+        let events = engine.subscribe();
+        for (id, foreground, disposition) in [
+            ("offered:21", false, "split_view"),
+            ("offered:22", true, "foreground_tab"),
+        ] {
+            send(
+                &host,
+                "tab.opened",
+                json!({
+                    "adopt": id, "url": "https://linked.test/", "foreground": foreground, "split": true,
+                    "window": false, "profile": "", "opener": key_of(&engine, source), "parent": "0", "fromClick": false
+                }),
+            );
+            let adopted = engine.adopt_offer(window, id).unwrap();
+            assert!(events.drain().contains(&EngineEvent::TabInserted {
+                window,
+                tab: adopted,
+                opener: Some(source),
+                disposition: disposition.into()
+            }));
+        }
     }
 
     #[test]

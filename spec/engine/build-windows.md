@@ -267,8 +267,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 141 shared lines (105 for every platform, 32 `linux,win`, 4
-`mac,win`) and the 23 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 164, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 142 shared lines (105 for every platform, 33 `linux,win`, 4
+`mac,win`) and the 23 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 165, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -513,6 +513,7 @@ a Windows build needs.
 | `chromium-lazy-subframe-input-hook.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); invokes `WinPageAgent::PrepareSubframe` before trusted subframe `mousedown`, `click`, `keydown`, or `play` events so untouched subframes skip isolated-world creation until first interaction (#11419) |
 | `chromium-link-to-copy.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_link_to_copy`, null until `InstallHostedPageMenus` installs the shared `ardia::desktop::InstallDesktopLinkToCopy` hook (#8486) |
 | `chromium-hosted-omnibox-keyword-provider-only.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); a hosted normal window (`g_ardia_win_hosts_normal_windows`) has a read-only popup-mode location bar whose `AutocompleteController` builds only the keyword provider, so no hosted tab keeps a `HistoryFuzzyProvider` trie of the profile's history |
+| `chromium-open-link-in-split.patch` | applies (`linux,win`) | OS-neutral | Defines `g_ardia_open_link_in_split`, which the shared `ac_desktop_host_core.cc` names, so Windows needs it to link. The hook stays null: the Windows host doesn't install it, and its page menu leaves the item out |
 | `chromium-blink-memory-monitor-off.patch` | applies | OS-neutral | Shared; Windows renderers build `HighestPmfReporter` and `memory_usage_monitor_win.cc` like the Mac and Linux, so they stop the same 1 s ping |
 | `chromium-selector-token-collector-fast-path.patch` | applies | OS-neutral | Shared; fast-paths `HeliumSelectorTokenCollector` DOM mutation hooks in Blink on Windows as on macOS and Linux (#11415) |
 | `chromium-html-fastpath-character-references.patch` | applies | OS-neutral | Shared; Blink’s fast HTML fragment parser follows the HTML tokenizer for character references on all three desktops (#13706) |

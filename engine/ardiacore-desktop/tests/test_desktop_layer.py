@@ -1236,6 +1236,16 @@ int main() {
 """)
 
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_link_opened_for_a_split_is_offered_as_one_and_the_next_link_is_not(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        open_link = core[core.index('const content::WebContents* splitting_page = nullptr;'):
+                         core.index('bool DesktopHostCore::MoveTab(')]
+        build = core[core.index('DesktopOpenedTab DesktopHostCore::BuildOpenedTab('):]
+        build = build[:build.index('\n}\n') + 3]
+        program = (ROOT / 'tests/split_link_test.cc').read_text()
+        self.compile_and_run(program.replace('SHIPPED_CODE;', 'namespace {\n' + open_link + build))
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_delayed_offer_rechecks_the_original_tab_and_profile_before_click_attribution(self):
         host = (WIN / 'host.cc').read_text()
         emit = host[host.index('void Host::EmitOpened('):]
@@ -1534,6 +1544,18 @@ class RulesetHoldTests(unittest.TestCase):
         menus = (WIN / 'context_menu.cc').read_text()
         self.assertIn('ardia::desktop::InstallDesktopLinkToCopy(base::BindRepeating(&AskQuestion));',
                       menus[menus.index('void InstallHostedPageMenus() {'):])
+
+    def test_linux_takes_the_page_menus_split_links_and_windows_leaves_the_item_out(self):
+        patches = REPO / 'engine/patches'
+        self.assertIn('chromium chromium-open-link-in-split.patch linux,win', (patches / 'series').read_text().splitlines())
+        patch = (patches / 'chromium-open-link-in-split.patch').read_text()
+        body = patch[patch.index(' void RenderViewContextMenu::OpenLinkInSplitView() {'):]
+        self.assertLess(body.index('+      g_ardia_open_link_in_split('), body.index('   BrowserWindowInterface* const browser'))
+        app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = app_host[app_host.index('bool StartLibrary('):]
+        self.assertIn('ardia::desktop::InstallDesktopSplitLinks();', start[:start.index('const int32_t status = CallIntoApp(start_fn')])
+        self.assertNotIn('InstallDesktopSplitLinks', (WIN / 'host.cc').read_text())
+        self.assertIn('case IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW:', (WIN / 'context_menu.cc').read_text())
 
     def test_both_hosts_install_the_hold_once_through_the_shared_throttle_hook(self):
         assigning = []

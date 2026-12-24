@@ -1110,7 +1110,6 @@ fn an_extensions_new_tab_lands_where_it_asked() {
             TabOffer {
                 id: id.into(),
                 url: url.into(),
-                foreground: false,
                 profile_id: Some(engine_profile),
                 window: app.engine_window(&first),
                 target_window: Some(second_ew),

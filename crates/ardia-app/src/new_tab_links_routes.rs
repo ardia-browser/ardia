@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, WindowCommand};
+use ardia_engine::{
+    BrowserEngine, EngineBackend, EngineEvent, EngineTabId, MockBrowserEngine, OfferPlace,
+    TabOffer, WindowCommand,
+};
 use ardia_state::actions::Action;
 use ardia_state::ids::IdGen;
 use ardia_state::settings::SettingsPatch;
@@ -56,6 +59,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::on(EngineBackend::Mock, name)
+    }
+
+    fn on(backend: EngineBackend, name: &str) -> Self {
         let mouse = ONE_MOUSE.lock();
         let hooks: Value = serde_json::from_str(HOOKS).expect("hooks");
         let data = std::env::temp_dir().join(format!(
@@ -80,7 +87,7 @@ impl Fixture {
         let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
             "feng3",
         )));
-        let engine = Arc::new(MockBrowserEngine::started());
+        let engine = Arc::new(MockBrowserEngine::started().reporting(backend));
         let dyn_engine: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(
             store,
@@ -1184,6 +1191,69 @@ fn a_link_the_engine_opens_in_a_new_split_view_splits_with_its_page() {
         "the link the next pane held stays in the list right after the split"
     );
     assert_eq!(f.active_in(&main), opener);
+}
+
+#[test]
+fn a_link_linux_or_windows_offers_for_a_split_splits_with_its_page() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+        let f = Fixture::on(backend, "offered-split-link");
+        let main = f.window_of(WindowKind::Main);
+        let opener = page_opener(&f);
+        let engine_window = f.app.engine_window(&main).expect("engine window");
+        let engine_opener = f.app.engine_tab(&opener).expect("engine tab");
+        let profile = f
+            .engine
+            .tab_info(engine_opener)
+            .expect("info")
+            .profile
+            .expect("profile");
+        let open_in_split = |url: &str| {
+            f.engine.offer_tab(
+                TabOffer {
+                    id: format!("offered:{url}"),
+                    url: url.into(),
+                    place: OfferPlace::Split,
+                    profile_id: Some(profile),
+                    opener: Some(engine_opener),
+                    window: Some(engine_window),
+                    ..TabOffer::default()
+                },
+                profile,
+            );
+            let listed = || {
+                let state = f.app.store().snapshot();
+                state
+                    .tabs
+                    .values()
+                    .find(|t| t.url == url)
+                    .map(|t| t.id.clone())
+            };
+            assert!(f.until(|| listed().is_some()), "{backend:?}");
+            listed().expect("listed")
+        };
+        let panes = || {
+            let state = f.app.store().snapshot();
+            state.split_of(opener.as_str()).map(|split| split.tab_ids())
+        };
+        let first = open_in_split("https://b.example/first");
+        assert_eq!(
+            panes(),
+            Some(vec![opener.clone(), first]),
+            "{backend:?}: the link opens beside its page"
+        );
+        let second = open_in_split("https://b.example/second");
+        assert_eq!(
+            panes(),
+            Some(vec![opener.clone(), second]),
+            "{backend:?}: from a split the link takes the next pane"
+        );
+        assert_eq!(
+            f.active_in(&main),
+            opener,
+            "{backend:?}: the page keeps focus"
+        );
+    }
 }
 
 #[test]

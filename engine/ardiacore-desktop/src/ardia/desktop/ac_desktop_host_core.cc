@@ -38,6 +38,7 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -47,6 +48,10 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
+
+extern bool (*g_ardia_open_link_in_split)(
+    content::WebContents* page,
+    const content::OpenURLParams& params);
 
 namespace ardia::desktop {
 
@@ -377,6 +382,27 @@ void DesktopHostCore::OfferInserted() {
   opening_ = DesktopOpening();
 }
 
+namespace {
+
+const content::WebContents* splitting_page = nullptr;
+
+bool OpenLinkInSplit(content::WebContents* page,
+                     const content::OpenURLParams& params) {
+  const DesktopTabObserver* tab = DesktopTabObserver::FromWebContents(page);
+  if (!tab || tab->key().empty()) {
+    return false;
+  }
+  base::AutoReset<const content::WebContents*> splitting(&splitting_page, page);
+  page->OpenURL(params, {});
+  return true;
+}
+
+}
+
+void InstallDesktopSplitLinks() {
+  g_ardia_open_link_in_split = &OpenLinkInSplit;
+}
+
 bool DesktopHostCore::MoveTab(content::WebContents* contents,
                               Browser* from,
                               Browser* target,
@@ -613,6 +639,11 @@ DesktopOpenedTab DesktopHostCore::BuildOpenedTab(
   if (!opener) {
     opener = contents->GetFirstWebContentsInLiveOriginalOpenerChain();
   }
+  const bool split = opener && opener == splitting_page;
+  if (split) {
+    splitting_page = nullptr;
+  }
+  opened.payload.Set("split", split);
   if (opener) {
     if (DesktopTabObserver* observer =
             DesktopTabObserver::FromWebContents(opener);

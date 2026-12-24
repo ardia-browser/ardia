@@ -127,6 +127,7 @@ chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
 chromium-link-to-copy.patch
 chromium-hosted-omnibox-keyword-provider-only.patch
+chromium-open-link-in-split.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
 chromium-html-fastpath-character-references.patch

@@ -192,10 +192,28 @@ struct CoreRuntimeTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let client = try #require(runtime.client)
+    let omnibox = try #require(runtime.omnibox)
     #expect(client.settings.get(key: .switchToOpenTab) == .bool(true))
+    let opened = try runtime.apply(.open(url: "https://docs.example/q4", isPrivate: false, fromAnotherApp: false), nowMs: 10)
+    let tabId = try #require(opened.selectedId)
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: tabId, navigationId: 1, url: "https://docs.example/q4", title: "Quarterly plan", faviconUrl: nil, transition: .typed,
+        canGoBack: false, canGoForward: false, committedMs: 20))
+    let options = OmniboxSuggestOptions(limit: 8, nowMs: 30)
+    let promoted = try await omnibox.suggest("quarterly", options: options)
+    if case .page(_, _, _, _, let matchedTabId) = promoted.items.first {
+      #expect(matchedTabId == tabId)
+    } else {
+      Issue.record("Expected matching open tab to lead when switchToOpenTab is on, got \(promoted.items)")
+    }
     try client.settings.set(key: .switchToOpenTab, value: .bool(false))
     #expect(client.settings.get(key: .switchToOpenTab) == .bool(false))
     runtime.configureOmnibox(client, customEngines: [])
+    let searchFirst = try await omnibox.suggest("quarterly", options: options)
+    if case .page(_, _, _, _, let matchedTabId) = searchFirst.items.first {
+      #expect(matchedTabId == nil)
+    }
     await runtime.close()
     let (reopened, report) = await scratch.openRuntime()
     try #require(report.phase == .open)

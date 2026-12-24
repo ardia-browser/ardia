@@ -384,6 +384,22 @@
         }
       });
 
+      async function compileApart() {
+        const source = `onmessage = ({ data: [path, integrity] }) =>
+          WebAssembly.compileStreaming(fetch(path, { integrity })).then((module) => postMessage(module), () => postMessage(null));`;
+        const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+        const worker = new Worker(address);
+        return new Promise((resolve, reject) => {
+          worker.onmessage = ({ data }) => (data ? resolve(data) : reject(new Error("The worker could not compile the demo")));
+          worker.onerror = reject;
+          worker.onmessageerror = reject;
+          worker.postMessage([new URL(WASM_PATH, location.href).href, WASM_INTEGRITY]);
+        }).finally(() => {
+          worker.terminate();
+          URL.revokeObjectURL(address);
+        });
+      }
+
       const WASM_PATH = "./ardia_web_demo_bg.9c2c84bc.wasm";
       const WASM_INTEGRITY = "sha256-nCyEvG597hsuNGLaeJa+fV69kqJu4+fsikWH6hf2Bx8=";
 
@@ -1101,7 +1117,7 @@ window.ardiaRestartStory = restart_story;
       }, 30000);
 
       try {
-        await init({ module_or_path: fetch(WASM_PATH, { integrity: WASM_INTEGRITY }) });
+        await init({ module_or_path: compileApart().catch(() => fetch(WASM_PATH, { integrity: WASM_INTEGRITY })) });
         const hideWhenReady = async () => {
           if (window.__ardiaDemoReady) {
 

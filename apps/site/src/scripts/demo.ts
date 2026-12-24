@@ -69,11 +69,6 @@ async function warmCache(src: string) {
   );
 }
 
-function sparing() {
-  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
-  return matchMedia("(pointer: coarse)").matches || !!connection?.saveData || /(^|-)[23]g$/.test(connection?.effectiveType ?? "");
-}
-
 function whenHeroSettles(run: () => void) {
   const hero = document.querySelector<HTMLElement>("[data-meadow]");
   const settled = () => !hero || hero.dataset.meadow === "ready" || hero.dataset.meadow === "failed";
@@ -196,7 +191,6 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   poster?.addEventListener("pointerdown", loadNow, { passive: true });
   poster?.addEventListener("pointerenter", onPointerEnter, { passive: true });
   if (location.hash === "#demo") loadNow();
-  if (sparing()) return;
   const warm = () => {
     for (const type of SIGNS_OF_LIFE) removeEventListener(type, warm);
     whenHeroSettles(() => {

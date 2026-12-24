@@ -349,8 +349,9 @@ Windows or a Mac. Before asking for `land`, show
 the new tests passing by name on Windows and on a Mac (`scripts/agent/run --ci --runner windows`, and a build Mac or
 `--runner macos`), or write "Linux only" in the pull request.
 
-A push to main that touches `gpui.yml`'s paths tests only what changed since the push before it. A newer push replaces
-a run that is still waiting, and no later run on main picks up the replaced run's changes. Even `full-ci` and release
+A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
+newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
+with, it runs the full scope. Even `full-ci` and release
 tags run only the platform-specific tests on Windows and the Mac; the complete suites run on Linux.
 Release preflight requires a passing `gpui.yml` run for the commit being built, or, when gpui.yml skipped that commit
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources. That run may

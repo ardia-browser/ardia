@@ -129,6 +129,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -216,12 +217,21 @@ jobs:
           if [ "$macos" = false ]; then
             echo "::notice::GPUI macOS, the bundle, and Windows tests skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
           fi
+      - id: green
+        name: Find main's last green run
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?branch=main&event=push&status=success&per_page=5" --jq '[.workflow_runs[] | select(.head_sha != env.GITHUB_SHA)][0].head_sha // ""') || sha=""
+          [ -n "$sha" ] || echo "::warning::No green GPUI run found on main, so this run tests everything"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: scope
         name: Select crates
         env:
           FULL_CI: ${{ steps.draft.outputs.full_ci }}
           LAND: ${{ steps.draft.outputs.land }}
-          BEFORE: ${{ github.event.before }}
+          BASE: ${{ steps.green.outputs.sha }}
         run: |
           run_planner_tests=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -237,10 +247,10 @@ jobs:
             [ "$LAND" = true ] && extra+=(--land)
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1 ${extra[@]+"${extra[@]}"}
           elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && "$FULL_CI" != true &&
-                  "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] &&
-               (git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
-                GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 origin "$BEFORE"); then
-            python3 -I scripts/ci/gpui-plan.py --base "$BEFORE" --land --push
+                  "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+               (git cat-file -e "$BASE^{commit}" 2>/dev/null ||
+                GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 origin "$BASE"); then
+            python3 -I scripts/ci/gpui-plan.py --base "$BASE" --land --push
           else
             python3 -I scripts/ci/gpui-plan.py --full
           fi

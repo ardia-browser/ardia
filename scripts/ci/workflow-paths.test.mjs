@@ -989,13 +989,27 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  assert.equal(plan.steps.find((step) => step.id === "scope").env.BEFORE, "${{ github.event.before }}");
+  assert.equal(plan.steps.find((step) => step.id === "scope").env.BASE, "${{ steps.green.outputs.sha }}");
+  const green = plan.steps.find((step) => step.id === "green");
+  assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(plan.permissions.actions, "read");
+  for (const [answer, status, found] of [["b".repeat(40), 0, "b".repeat(40)], ["", 0, ""], ["", 1, ""]]) {
+    const output = join(dir, "green");
+    writeFileSync(output, "");
+    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", `gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }\n${green.run}`], {
+      encoding: "utf8", env: { ANSWER: answer, STATUS: String(status), GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
+    });
+    assert.equal(looked.status, 0, looked.stderr);
+    assert.match(looked.stderr, /runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
+    assert.equal(readFileSync(output, "utf8"), `sha=${found}\n`);
+  }
   const sha = "a".repeat(40);
   for (const [ref, before, local, fetch, full, scoped] of [
     ["heads/main", sha, true, false, false, true],
     ["heads/main", sha, false, true, false, true],
     ["heads/main", sha, false, false, false, false],
-    ["heads/main", "0".repeat(40), true, true, false, false],
+    ["heads/main", "", true, true, false, false],
     ["heads/main", sha, true, true, true, false],
     ["tags/v1", sha, true, true, false, false],
   ]) {
@@ -1006,7 +1020,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
       scope,
     ].join("\n");
     const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
-      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/" + ref, BEFORE: before,
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/" + ref, BASE: before,
         FULL_CI: String(full), LOCAL: String(local), FETCH: String(fetch), GITHUB_OUTPUT: join(dir, "output") },
     });
     assert.equal(result.status, 0, result.stderr);

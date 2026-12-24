@@ -1,0 +1,19 @@
+A second launch that hands its URL to the running Ardia no longer leaves a core dump of its zygote on Linux.
+
+The second browser exits right after the hand-off, while its zygote is still starting. The zygote then sends its hello
+message to a socket whose other end is gone, and Chromium turns that into a PCHECK failure (#4499). When the send fails
+with ECONNRESET or EPIPE the browser has exited, so the zygote exits too, as it does on ChromeOS and as
+HandleRequestFromBrowser does for a browser that exits later. Any other error still ends it with a core dump.
+
+--- a/content/zygote/zygote_linux.cc
++++ b/content/zygote/zygote_linux.cc
+@@ -135,6 +135,9 @@
+     if (!r)
+       _exit(RESULT_CODE_NORMAL_EXIT);
+ #else
++    if (!r && (errno == ECONNRESET || errno == EPIPE)) {
++      _exit(RESULT_CODE_NORMAL_EXIT);
++    }
+     PCHECK(r) << "Sending zygote magic failed";
+ #endif
+   }

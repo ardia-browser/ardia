@@ -594,6 +594,7 @@ pub(crate) mod database {
         let mut out = Vec::with_capacity(count * PAGE_SIZE);
         out.extend_from_slice(&header);
         for n in 2..=count {
+            crate::pulse::beat();
             let plain = decrypt_page(pages[&n], n, key, &hmac)
                 .ok_or_else(|| format!("{name} has a page that doesn't verify"))?;
             out.extend_from_slice(&plain);

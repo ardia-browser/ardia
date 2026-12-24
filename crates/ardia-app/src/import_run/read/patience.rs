@@ -68,6 +68,7 @@ pub(crate) const ARC_FOLDER: Part = data(
         "archive",
     ],
 );
+pub(crate) const DIA_PROFILES: Part = data("Profiles", &["tabs", "pinnedTabs"]);
 pub(crate) const DIA_APP: Part = asked("Tabs", &["tabs", "pinnedTabs"], GIVE_UP_AFTER);
 pub(crate) const KEY: Part = asked("Encryption key", &[], A_PERSON_ANSWERS);
 
@@ -257,6 +258,7 @@ impl<'a> Patience<'a> {
             }
             if quiet >= limit {
                 pulse.stop();
+                self.stop_naming();
                 self.misses.set(self.misses.get() + u32::from(part.shrinks));
                 return None;
             }

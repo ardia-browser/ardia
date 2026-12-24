@@ -350,6 +350,27 @@ fn a_dia_that_cannot_be_asked_never_shows_its_tabs_as_done() {
 }
 
 #[test]
+fn a_dia_whose_profile_list_never_answers_brings_no_profiles_tabs() {
+    let waits = Hand::waits(|hand, title, read| {
+        if title == "Profiles" {
+            hand.never_answer();
+        }
+        read();
+    });
+    let home = fixture("home");
+    let dia = every_family(&home)
+        .into_iter()
+        .find(|case| case.name == "dia")
+        .unwrap()
+        .plan;
+    let read = read_by_hand(&dia, &home, waits);
+    let names: Vec<&str> = read.iter().map(|read| read.name.as_str()).collect();
+    assert_eq!(names, ["Personal"], "a profile nobody chose came over");
+    assert!(read[0].tabs.is_none(), "whose tabs these are isn't known");
+    assert_eq!(read[0].unanswered, ["tabs", "pinnedTabs"]);
+}
+
+#[test]
 fn a_key_nobody_unlocks_fails_what_needs_it_after_five_minutes() {
     let cancel = AtomicBool::new(false);
     let waited = Arc::new(Mutex::new(Duration::ZERO));

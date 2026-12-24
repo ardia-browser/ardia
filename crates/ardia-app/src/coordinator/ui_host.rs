@@ -1624,18 +1624,7 @@ impl UiHost for AppCoordinator {
             CastCommand::Start { tab, device } => self.cast_to(&tab, &device),
             CastCommand::Stop { tab, device } => self.stop_cast(&tab, &device),
             CastCommand::Source { tab, screen } => self.choose_cast_source(&tab, screen),
-            CastCommand::StopRoute(route_id) => {
-                let Some(engine) = self.engine() else {
-                    return;
-                };
-                if let Err(problem) =
-                    engine.global(ardia_engine::GlobalCommand::TerminateCastRoute {
-                        route_id: route_id.clone(),
-                    })
-                {
-                    log::warn!("casting to {route_id} didn't stop: {problem}");
-                }
-            }
+            CastCommand::StopRoute(route_id) => self.stop_cast_route(&route_id),
         }
     }
 

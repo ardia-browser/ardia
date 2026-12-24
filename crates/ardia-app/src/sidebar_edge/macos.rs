@@ -14,6 +14,7 @@ use objc2_foundation::{NSPoint, NSRect};
 
 use crate::sidebar_edge::*;
 
+mod resigned;
 mod watched;
 use watched::Watched;
 
@@ -507,7 +508,7 @@ impl Watcher {
             let held: Vec<WindowId> = self
                 .over
                 .iter()
-                .filter(|id| self.watched.get(*id).is_some_and(|w| w.watch.while_pressed))
+                .filter(|id| self.watched.get(*id).is_some_and(|w| w.held_by_press_at(x)))
                 .cloned()
                 .collect();
             self.pressed_inside.extend(held);
@@ -691,6 +692,7 @@ impl Watcher {
     }
 
     fn start(&mut self) {
+        resigned::observe_app();
         if self.local.is_none() {
             let handler = RcBlock::new(|event: NonNull<AnyObject>| -> *mut AnyObject {
                 let shown = unsafe { event.as_ref() };
@@ -859,6 +861,8 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod watcher;
 
     #[test]
     fn a_watch_registered_before_order_front_follows_the_window_until_release() {

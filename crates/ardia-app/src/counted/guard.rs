@@ -189,6 +189,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("shell/mod.rs prewarm_ui_fonts executor", "no-telemetry"),
     ("sidebar_edge/macos.rs start block", "per-event"),
     ("sidebar_edge/macos.rs update_global block", "per-event"),
+    ("sidebar_edge/resigned.rs observe block", "per-event"),
     (
         "symbols/mod.rs warm_from_last_launch thread",
         "no-telemetry",

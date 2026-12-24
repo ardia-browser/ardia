@@ -26,6 +26,13 @@ impl Watched {
         self
     }
 
+    pub(super) fn held_by_press_at(&self, x: f64) -> bool {
+        self.watch.while_pressed
+            && self.window.load().is_some_and(|window| {
+                !far_outside(x, super::window_frame(&window), self.watch.trailing)
+            })
+    }
+
     pub(super) fn first_held_far_outside(&mut self, x: f64, frame: Frame) -> bool {
         self.watch.out
             && far_outside(x, frame, self.watch.trailing)

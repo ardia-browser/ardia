@@ -126,7 +126,7 @@ let
         blockAutoplayEverywhere = true;
       };
       description = ''
-        Content-blocker settings merged into `config/config.json`'s flat
+        Content-blocker settings merged into `config.json`'s flat
         `settings` object alongside `settings`.
       '';
     };
@@ -135,7 +135,7 @@ let
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "nord";
-      description = "Theme name written to `config/config.json`.";
+      description = "Theme name written to `config.json`.";
     };
 
     themes = lib.mkOption {
@@ -148,7 +148,7 @@ let
           };
         };
       };
-      description = "Custom theme definitions written to `config/themes/<name>.json`.";
+      description = "Custom theme definitions written to `themes/<name>.json`.";
     };
 
     hooks = lib.mkOption {
@@ -157,7 +157,7 @@ let
       example = {
         hooks = [ ];
       };
-      description = "Automation rules written to `config/hooks.json`.";
+      description = "Automation rules written to `hooks.json`.";
     };
 
     settings = lib.mkOption {
@@ -169,7 +169,7 @@ let
         blockAutoplayEverywhere = true;
       };
       description = ''
-        Declarative settings written to `config/config.json` for allowlisted
+        Declarative settings written to `config.json` for allowlisted
         Ardia settings keys.
       '';
     };

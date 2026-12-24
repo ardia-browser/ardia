@@ -2537,16 +2537,18 @@ exit 99
         self.assertFalse(any("sudo" in line or "release" in line for line in recorded), recorded)
 
     def test_store_pr_engines_fails_when_github_api_errors_at_start_or_mid_pagination(self):
-        for mode, body in (
-            ("start", 'echo "gh: HTTP 500" >&2; exit 1'),
-            ("mid-empty", 'printf "" ; echo "gh: page 2 failed" >&2; exit 1'),
-            ("mid-partial", 'printf "10 engine-linux-x64 1234\\n"; echo "gh: page 2 failed" >&2; exit 1'),
+        for mode, body, expect_calls in (
+            ("start", 'echo "gh: HTTP 500" >&2; exit 1', 4),
+            ("mid-empty", 'printf "" ; echo "gh: page 2 failed" >&2; exit 1', 1),
+            ("mid-partial", 'printf "10 engine-linux-x64 1234\\n"; echo "gh: page 2 failed" >&2; exit 1', 1),
         ):
             case_dir = self.tmp / f"case-{mode}"
             bin_dir = case_dir / "bin"
             calls = case_dir / "calls.log"
+            budgets = case_dir / "budgets.log"
             write(bin_dir / "gh", f"""#!/bin/bash
 printf 'gh %s\\n' "$*" >>"{calls}"
+printf '%s\\n' "$GH_RETRY_BUDGET_FILE" >>"{budgets}"
 if [ "$1" = api ]; then
   {body}
 fi
@@ -2563,6 +2565,7 @@ exit 99
                 "GH_TOKEN": "tok",
                 "ENGINES_TOKEN": "etok",
                 "AGE_IDENTITY": "AGE-SECRET-KEY-1TEST",
+                "GH_RETRY_NO_SLEEP": "1",
             }
             res = subprocess.run(
                 [str(CI / "store-pr-engines.sh"), "--run", "456", "--attempt", "456-1", "--pr", "77",
@@ -2572,7 +2575,12 @@ exit 99
             self.assertNotEqual(res.returncode, 0, (mode, res.stdout, res.stderr))
             self.assertNotIn("no engine artifacts in run 456", res.stdout, mode)
             recorded = calls.read_text().splitlines()
-            self.assertEqual(len(recorded), 1, (mode, recorded))
+            self.assertEqual(len(recorded), expect_calls, (mode, recorded))
+            shared_budget = set(budgets.read_text().splitlines())
+            self.assertEqual(len(shared_budget), 1, (mode, shared_budget))
+            budget_file = shared_budget.pop()
+            self.assertTrue(budget_file, mode)
+            self.assertFalse(pathlib.Path(budget_file).exists(), mode)
             self.assertFalse(any("sudo" in line or "release" in line for line in recorded), (mode, recorded))
 
     def test_seal_artifact_disables_homebrew_auto_update_on_darwin(self):

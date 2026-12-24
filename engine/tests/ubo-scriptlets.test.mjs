@@ -259,3 +259,55 @@ test("the bundled x.com rules leave toString alone and keep the XHR wrapper safe
   assert.deepEqual({ ...ctx.__r }, { toStringUntouched: true, sendWrapped: true });
   assert.deepEqual({ ...ctx.__send }, GUARDED);
 });
+
+test("a page reached through a redirect gets its scriptlets exactly once", bundled, async () => {
+  const listeners = {};
+  const event = (name) => ({ addListener: (listener) => (listeners[name] = listener) });
+  const injected = [];
+  const browser = {
+    webNavigation: { onBeforeNavigate: event("beforeNavigate"), onCommitted: event("committed") },
+    tabs: {
+      onRemoved: event("removed"),
+      query: async () => [],
+      executeScript(tabId, { frameId, runAt, code }) {
+        injected.push([tabId, frameId, runAt, /scriptletFor\("([^"]+)"\)/.exec(code)?.[1]]);
+      },
+    },
+  };
+  const { hostnameFromURI } = await import(new URL("js/uri-utils.js", VENDOR_EXT).href);
+  const scripting = vm.createContext({ browser, webext: browser, hostnameFromURI });
+  run(stripExports(readFileSync(new URL("js/vapi-scripting.js", VENDOR_EXT), "utf8")), scripting);
+  await scripting.start((url) => {
+    const hostname = hostnameFromURI(url);
+    if (hostname === "example.com") return {};
+    return { hostname, isolatedCode: `scriptletFor(${JSON.stringify(hostname)});` };
+  });
+
+  const landed = "https://www.youtube.com/";
+  const top = { tabId: 7, frameId: 0, parentFrameId: -1 };
+  const child = { tabId: 7, frameId: 3, parentFrameId: 0 };
+  const destinations = [
+    [top, landed, "www.youtube.com"],
+    [top, "https://example.com/", null],
+    [top, "about:blank", null],
+    [child, landed, "www.youtube.com"],
+    [child, "about:blank", "parent.example"],
+  ];
+  for (const typed of ["https://youtube.com/", "https://youtu.be/video", "https://m.youtube.com/", landed]) {
+    for (const warm of [false, true]) {
+      for (const reset of [false, true]) {
+        for (const [frame, url, host] of destinations) {
+          scripting.reset();
+          injected.length = 0;
+          if (warm) listeners.beforeNavigate({ ...top, tabId: 6, url });
+          if (frame === child) listeners.beforeNavigate({ ...top, url: "https://parent.example/" });
+          listeners.beforeNavigate({ ...frame, url: typed });
+          if (reset) scripting.reset();
+          listeners.committed({ ...frame, url });
+          const expected = host ? [[frame.tabId, frame.frameId, "document_start", host]] : [];
+          assert.deepEqual(injected, expected, JSON.stringify({ typed, url, frame, warm, reset }));
+        }
+      }
+    }
+  }
+});

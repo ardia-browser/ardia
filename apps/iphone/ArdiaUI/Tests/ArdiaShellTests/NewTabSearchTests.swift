@@ -42,6 +42,21 @@ struct NewTabSearchTests {
     #expect(model.shell.search == newTab(incognito: incognito))
   }
 
+  @Test(arguments: [false, true])
+  func `a search switched to the other mode keeps its text when that mode is asked for while it folds away`(incognito: Bool) {
+    let model = browsing()
+    model.openSearch(newTab(incognito: incognito))
+    model.isIncognito = !incognito
+    let folding = model.beginSearchClose()
+    let requests = model.searchResumeRequests
+    model.openSearch(newTab(incognito: !incognito))
+    #expect(model.searchResumeRequests == requests + 1)
+    #expect(model.shell.search == newTab(incognito: !incognito))
+    #expect(model.searchEpoch == folding)
+    #expect(!model.isSearchClosing)
+    #expect(model.isIncognito == !incognito)
+  }
+
   @Test func `a privacy choice made while a new tab search is open survives a dismissal`() {
     let normal = browsing()
     normal.openSearch(newTab(incognito: false))

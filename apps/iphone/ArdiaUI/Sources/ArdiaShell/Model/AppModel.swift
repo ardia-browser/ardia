@@ -149,6 +149,13 @@ public final class AppModel {
     return true
   }
 
+  private func resumesFold(_ requested: SearchSession) -> Bool {
+    guard var folding = shell.search else { return false }
+    if requested == folding { return true }
+    folding.incognito = isIncognito
+    return requested == folding
+  }
+
   public func finishSearchClose(_ epoch: Int) {
     guard isSearchClosing, epoch == searchEpoch else { return }
     send(.closeSearch, by: .app)
@@ -213,8 +220,9 @@ public final class AppModel {
   public func send(_ event: ShellEvent, by mover: Mover = .person) {
     if mover == .person { personActed() }
     if event == .dismissAll || event.opensSearch { launchHasDestination = true }
-    if isSearchClosing, case .openSearch(let requested) = event, requested == shell.search {
+    if isSearchClosing, case .openSearch(let requested) = event, resumesFold(requested) {
       isSearchClosing = false
+      if requested != shell.search { shell.handle(event) }
       searchResumeRequests += 1
       return
     }

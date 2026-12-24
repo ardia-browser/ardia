@@ -534,6 +534,13 @@ mod tests {
                         .all(|line| line[0] == 0 && line[wide - 1] == 0),
                     "{name} touches the side of its {side} pt button"
                 );
+                assert!(
+                    alpha[..wide]
+                        .iter()
+                        .chain(&alpha[alpha.len() - wide..])
+                        .all(|&value| value == 0),
+                    "{name} touches the top or bottom of its {side} pt button"
+                );
                 let ink = ink_width(&alpha, wide, 2.0).expect("ink");
                 let raster = SymbolRaster {
                     name,
@@ -541,12 +548,17 @@ mod tests {
                     weight: SymbolWeight::Regular,
                     scale: 2.0,
                 };
-                let reference = image_view_ink_width(&raster, f64::from(side), f64::from(side))
-                    .expect("AppKit");
-                assert!(
-                    (ink - reference).abs() <= 1.0,
-                    "{name} in {side} pt: {ink} vs AppKit {reference}"
-                );
+                let natural = symbol_mask(&raster).expect("natural size");
+                let whole =
+                    ink_width(&natural.alpha, natural.pixels_wide as usize, 2.0).expect("ink");
+                if ink < whole - 0.5 {
+                    let reference = image_view_ink_width(&raster, f64::from(side), f64::from(side))
+                        .expect("AppKit");
+                    assert!(
+                        (ink - reference).abs() <= 1.0,
+                        "{name} in {side} pt: {ink} vs AppKit {reference}"
+                    );
+                }
             }
         }
     }

@@ -379,7 +379,7 @@ fn a_stuck_arc_sidebar_brings_nothing_whose_space_it_would_name() {
     for kind in ["archive", "linkRules", "spaces", "tabs"] {
         assert!(read[0].unanswered.contains(&kind), "{kind}");
     }
-    assert!(read[0].bookmarks.as_ref().is_some_and(Result::is_ok));
+    assert!(read[0].history.as_ref().is_some_and(Result::is_ok));
 }
 
 #[test]

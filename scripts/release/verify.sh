@@ -96,7 +96,7 @@ for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
 done
 for code in "$app" "$fwv"/Helpers/*.app "$fwv/Helpers/chrome_crashpad_handler"; do
   code_ents="$(entitlements "$code")"
-  for key in hardened-process hardened-process.dyld-ro hardened-process.enhanced-security-version-string hardened-process.hardened-heap; do
+  for key in hardened-process hardened-process.checked-allocations hardened-process.checked-allocations.soft-mode hardened-process.dyld-ro hardened-process.enhanced-security-version-string hardened-process.hardened-heap; do
     [[ "$code_ents" == *"<key>com.apple.security.$key</key>"* ]] || die "$(basename "$code") isn't signed with com.apple.security.$key"
   done
 done

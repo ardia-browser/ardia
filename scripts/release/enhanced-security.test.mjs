@@ -12,6 +12,8 @@ const appEntitlements = ["Ardia", "Ardia-ICloudPasskeys"].map((name) => join(roo
 const helpers = ["Chromium Helper.app", "Chromium Helper (Alerts).app", "Chromium Helper (Renderer).app", "Chromium Helper (GPU).app", "Chromium Helper (Aperitif Renderer).app"];
 const protections = {
   "com.apple.security.hardened-process": "<true/>",
+  "com.apple.security.hardened-process.checked-allocations": "<true/>",
+  "com.apple.security.hardened-process.checked-allocations.soft-mode": "<true/>",
   "com.apple.security.hardened-process.dyld-ro": "<true/>",
   "com.apple.security.hardened-process.enhanced-security-version-string": "<string>2</string>",
   "com.apple.security.hardened-process.hardened-heap": "<true/>",

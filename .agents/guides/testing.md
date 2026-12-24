@@ -440,7 +440,7 @@ separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Bo
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64) build` runs on
 `blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
-free `windows-latest`. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
+free `windows-latest` (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
 Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

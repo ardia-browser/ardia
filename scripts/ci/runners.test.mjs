@@ -17,7 +17,7 @@ const GITHUB_MAC_JOBS = {
   "release.yml": ["macos-tests", "sign-package", "appcast-deltas", "gpui-invariants", "gpui-smoke", "gpui-update-smoke", "intel-sign-package", "intel-appcast-deltas"],
 };
 const BLACKSMITH_ALLOWED = {
-  "agent-check.yml": { run: ["blacksmith-8vcpu-ubuntu-2404", "blacksmith-6vcpu-macos-27"] },
+  "agent-check.yml": { run: ["blacksmith-8vcpu-ubuntu-2404", "blacksmith-8vcpu-windows-2025", "blacksmith-6vcpu-macos-27"] },
   "kani.yml": { prove: "blacksmith-4vcpu-ubuntu-2404" },
   "linux-engine-fixtures.yml": { checks: "blacksmith-4vcpu-ubuntu-2404" },
   "perf-gate.yml": { test: "blacksmith-6vcpu-macos-27" },

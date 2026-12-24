@@ -382,6 +382,11 @@ processes. Sites using `document.domain` can opt out with `Origin-Agent-Cluster:
 ignore that header, so it stays off. To restore Chromium's default grouping for a launch, pass
 `--disable-features=OriginKeyedProcessesByDefault`.
 
+Desktop launches enable Chromium's `HstsTopLevelNavigationsOnly` (#16011), so only opening a page uses what the browser
+remembers from HSTS. It looks like a bug that an `http://` page's own requests to such a site then stay on plain HTTP,
+but it's deliberate: upgrading them tells the page which sites this browser has visited. To compare, launch
+with `--disable-features=HstsTopLevelNavigationsOnly`.
+
 Subframes in another process cannot read the top frame's link settings. Linux sends Peek and split keys at
 commit so a quick first click works even when autoplay is allowed and script installation waits for input.
 Windows sends the keys to eligible isolated same-site frames at commit and checks the sending frame's user

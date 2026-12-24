@@ -898,7 +898,9 @@ impl<'a> Run<'a> {
                 let lo = bg_base.add(2).cast::<u64>().read_unaligned();
                 let hi = bg_base.add(4).cast::<u64>().read_unaligned();
                 ptr::copy_nonoverlapping(
-                    ptr::from_ref(&quad.bounds).cast::<u8>(),
+                    ptr::from_ref(quad)
+                        .cast::<u8>()
+                        .add(std::mem::offset_of!(Quad, bounds)),
                     dst.cast::<u8>(),
                     32,
                 );

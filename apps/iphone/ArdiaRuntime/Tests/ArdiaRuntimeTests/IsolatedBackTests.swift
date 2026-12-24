@@ -153,6 +153,11 @@ struct IsolatedBackTests {
     var tab = WebTab(id: id, isPrivate: false, url: nil, title: "", session: session)
     tab.makeLive()
     defer { withExtendedLifetime((model, session)) { tab.discard() } }
+    if !restored {
+      let preferences = try #require(tab.webView).configuration.preferences
+      try #require(preferences.responds(to: NSSelectorFromString("_setUsesPageCache:")))
+      preferences.setValue(false, forKey: "usesPageCache")
+    }
     for page in try earlier.map({ try site.address($0, host: $0 == "/elsewhere" ? "localhost" : "127.0.0.1") }) + [item, home] {
       tab.load(page)
       try await until("\(page) to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
@@ -165,10 +170,6 @@ struct IsolatedBackTests {
       tab = WebTab(id: id, isPrivate: false, url: home, title: "", session: session)
       tab.makeLive()
       try await until("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
-    } else {
-      let preferences = try #require(tab.webView).configuration.preferences
-      try #require(preferences.responds(to: NSSelectorFromString("_setUsesPageCache:")))
-      preferences.setValue(false, forKey: "usesPageCache")
     }
     site.isolates = true
     site.asked = []

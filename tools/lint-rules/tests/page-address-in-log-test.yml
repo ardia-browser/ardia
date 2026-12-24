@@ -1,0 +1,18 @@
+id: page-address-in-log
+valid:
+  - "fn f(url: &str) { log::warn!(\"couldn't load {}\", crate::logging::origin_only(url)); }"
+  - "fn f(offer: &Offer) { log::info!(\"a tab for {}\", crate::logging::origin_only(&offer.url)); }"
+  - "fn f(tab: &str) { log::warn!(\"{tab} couldn't load its url\"); }"
+  - "fn f(url: &str) -> String { format!(\"{url}#top\") }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(url: &str) { log::info!("{url}"); }
+    }
+invalid:
+  - "fn f(url: &str) { log::warn!(\"couldn't load {url}\"); }"
+  - "fn f(page_url: &str) { log::debug!(\"{page_url:?} was refused\"); }"
+  - "fn f(url: &str) { log::error!(\"couldn't load {}\", url); }"
+  - "fn f(offer: &Offer) { log::info!(target: \"tabs\", \"a tab for {}\", offer.url); }"
+  - "fn f(url: &str) { tracing::info!(\"{}\", clean(url)); }"
+  - "use log::warn; fn f(href: &str) { warn!(\"{href}\"); }"

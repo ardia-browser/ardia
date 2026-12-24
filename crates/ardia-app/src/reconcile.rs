@@ -2445,7 +2445,10 @@ impl AppCoordinator {
                     if !target.is_empty()
                         && let Err(problem) = engine.load_url(engine_tab, &target, true)
                     {
-                        log::warn!("{tab} couldn't load {url} after it was restored: {problem}");
+                        log::warn!(
+                            "{tab} couldn't load {} after it was restored: {problem}",
+                            crate::logging::origin_only(url)
+                        );
                     }
                 }
                 Some(engine_tab)

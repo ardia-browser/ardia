@@ -301,7 +301,10 @@ impl AppCoordinator {
                     succeeded(&me);
                 }
                 Err(problem) => {
-                    log::debug!("{url} didn't open in an installed app: {problem}");
+                    log::debug!(
+                        "{} didn't open in an installed app: {problem}",
+                        crate::logging::origin_only(&url)
+                    );
                     fallback(&me);
                 }
             }

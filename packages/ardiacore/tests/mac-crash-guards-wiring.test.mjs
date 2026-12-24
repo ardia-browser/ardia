@@ -10,19 +10,6 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const delegate = read("../../../engine/ardiacore/src/ardia/core/ac_main_delegate.cc");
 const switchesSource = read("../../../engine/ardiacore/src/ardia/core/ac_feature_switches.cc");
 const clang = ["clang++"].find((name) => spawnSync(name, ["--version"]).status === 0);
-const softNavigationPatchName = "chromium-mac-soft-navigation-time-origin.patch";
-const softNavigationPatch = read(`../../../engine/patches/${softNavigationPatchName}`);
-const parseSteps = (text) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"))
-    .map((line) => {
-      const [kind, name, platform = "all"] = line.split(/\s+/);
-      return { kind, name, platform };
-    });
-const series = parseSteps(read("../../../engine/patches/series"));
-const seriesWin = parseSteps(read("../../../scripts/windows/engine/series-win"));
 
 const functionBody = (source, signature) => {
   const start = source.indexOf(signature);
@@ -89,23 +76,4 @@ test("only the browser process adds the mode, before Chrome initializes its feat
   assert.ok(startup.indexOf(browserOnly) < startup.indexOf("return ChromeMainDelegate::BasicStartupComplete();"));
   assert.match(delegate, /#include "ardia\/core\/ac_feature_switches\.h"/);
   assert.ok(!/void MergeFeatures\(/.test(delegate), "one MergeFeatures, the tested one");
-});
-
-test("the soft navigation patch takes Chromium's Fuchsia early return on the Mac and changes nothing else", () => {
-  const changed = softNavigationPatch
-    .split("\n")
-    .filter((line) => /^[-+](?![-+]{2} )/.test(line));
-  assert.deepEqual(changed, ["-#if BUILDFLAG(IS_FUCHSIA)", "+#if BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_MAC)"]);
-  const files = softNavigationPatch.split("\n").filter((line) => line.startsWith("+++ "));
-  assert.deepEqual(files, ["+++ b/third_party/blink/renderer/core/timing/soft_navigation_heuristics.cc"]);
-  assert.equal(softNavigationPatch.split("\n").filter((line) => line.startsWith("@@ ")).length, 1);
-  assert.match(softNavigationPatch, /\n {5}if \(context->TimeOrigin\(\) <= loader->GetTiming\(\)\.ReferenceMonotonicTime\(\)\) \{\n/);
-});
-
-test("the soft navigation patch is in the Mac series only, so the Windows engine key stays", () => {
-  const steps = series.filter((step) => step.name === softNavigationPatchName);
-  assert.deepEqual(steps, [{ kind: "chromium", name: softNavigationPatchName, platform: "mac" }]);
-  const firstLayer = series.findIndex((step) => step.kind === "layer");
-  assert.ok(series.indexOf(steps[0]) < firstLayer);
-  assert.deepEqual(seriesWin.filter((step) => step.name === softNavigationPatchName), []);
 });

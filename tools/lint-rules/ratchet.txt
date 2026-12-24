@@ -42,7 +42,7 @@ url-host-split-misses-backslash crates/ardia-browsing-core/src/air_traffic.rs 1 
 url-host-split-misses-backslash crates/ardia-engine/src/desktop.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120
 url-host-split-misses-backslash crates/ardia-engine/src/mock.rs 2 the mock engine only opens addresses its tests give it
 url-host-split-misses-backslash crates/ardia-import-readers/src/chromium_search_engine.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120
-url-host-split-misses-backslash crates/ardia-import-readers/src/favicons.rs 1 refuses a host with a backslash
+url-host-split-misses-backslash crates/ardia-import-readers/src/favicons.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120
 url-host-split-misses-backslash crates/ardia-omnibox/src/typed_redirects.rs 1 finds the end of a search engine template, not of a link
 url-host-split-misses-backslash crates/ardia-omnibox/src/url.rs 1 splits a typed address, which a backslash turns into a search
 url-host-split-misses-backslash crates/ardia-omnibox/src/url/authority.rs 1 split_authority serves typed text, app addresses and checks that refuse a backslash; links use split_authority_of

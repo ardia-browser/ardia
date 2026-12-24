@@ -59,7 +59,7 @@ extension SettingsKey {
     var readers = ""
     for folder in ["App", "ArdiaRuntime/Sources", "ArdiaUI/Sources"] {
       let files = try #require(FileManager.default.enumerator(at: iphone.appending(path: folder), includingPropertiesForKeys: nil))
-      for case let file as URL in files where file.pathExtension == "swift" && !file.path().contains("/ArdiaSettings/") {
+      for case let file as URL in files where file.pathExtension == "swift" && !file.path().contains("/ArdiaSettings/") && file.lastPathComponent != "SettingsBridge.swift" {
         readers += try String(contentsOf: file, encoding: .utf8)
       }
     }

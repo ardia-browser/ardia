@@ -259,6 +259,8 @@ UI
   Settings search field and the main search bar agree. A result's route is `setting:<name>`; opening it pushes the
   item's page, scrolls to the row and flashes it once. `SettingsItemTests` fails when a page gains a raw `Toggle` or
   `Picker`; rows that are not app settings (per-site, rule editors, lists) stay in its `unindexedControls` baseline.
+- Bar Tint starts as Whole Bar on iPhone although the shared core's default is None, because the iPhone bar has always
+  been tinted. `SettingsBridge.phoneDefaults` hands an unchosen value over as unset so the iPhone default applies (#11178).
 - A link to an archived tab reads it on a worker, then shows it, or brings it back behind if the person has moved on
   (#14666). Any touch or text edit since the link counts, even one that only scrolls: `PersonWatch` sees them on the
   window. `AppModel` counts its own calls too, for VoiceOver, keys and Siri, unless the caller passes `by: .app`.

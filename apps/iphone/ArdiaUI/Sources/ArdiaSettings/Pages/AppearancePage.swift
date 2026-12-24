@@ -208,6 +208,8 @@ struct AppearancePreview: View {
   let tinted: Bool
   @Environment(\.colorScheme) private var colorScheme
 
+  private var tint: RGBA? { BarPreferences(matchesPage: matchesPage, tinted: tinted).glassTint(for: look, incognito: false) }
+
   var body: some View {
     let pageDark = colorScheme == .light
     let page = pageDark ? ColorRoles.previewDarkPage.color : Color.white
@@ -223,7 +225,7 @@ struct AppearancePreview: View {
       .padding(Spacing.page)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(page)
-      MiniBar(clarity: clarity, tint: tinted ? SpaceInk.glassTint(for: look, incognito: false)?.color : nil, dark: matchesPage ? pageDark : colorScheme == .dark)
+      MiniBar(clarity: clarity, tint: tint?.color, dark: matchesPage ? pageDark : colorScheme == .dark)
         .padding(Spacing.small)
         .frame(height: 72)
         .frame(maxWidth: .infinity)
@@ -238,7 +240,7 @@ struct AppearancePreview: View {
 
   private var label: String {
     var parts = [String(localized: "Preview"), String(localized: "Clarity \(clarity.title())")]
-    if tinted { parts.append(String(localized: "Tinted Bar")) }
+    if tint != nil { parts.append(String(localized: "Tinted Bar")) }
     parts.append(matchesPage ? String(localized: "Match Bar to Page on") : String(localized: "Match Bar to Page off"))
     return parts.joined(separator: ", ")
   }

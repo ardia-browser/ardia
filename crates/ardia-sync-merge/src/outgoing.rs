@@ -18,6 +18,16 @@ pub fn as_float(ms: Millis) -> f64 {
     ms as f64
 }
 
+pub(crate) fn unsent_ops(state: &ScopeState) -> HashSet<(&str, &str)> {
+    let journaled = state.journal.iter().flatten().flat_map(|batch| &batch.ops);
+    state
+        .outbox
+        .iter()
+        .chain(journaled)
+        .map(|op| (op.k.as_str(), op.h.as_str()))
+        .collect()
+}
+
 fn append_outgoing(
     state: &mut ScopeState,
     device: &str,

@@ -34,6 +34,10 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: "native:\(deviceId)", access: .afterFirstUnlock)
   }
 
+  static func relayKeys(deviceId: String, origin: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "relay:\(origin):\(deviceId)", access: .afterFirstUnlock)
+  }
+
   public static func expoSyncEntropy(deviceId: String) -> KeychainItem {
     KeychainItem(service: syncService, account: deviceId, access: .afterFirstUnlock)
   }
@@ -46,7 +50,7 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: "sealed." + deviceId, access: .passcodeSet)
   }
 
-  private static let nativeSyncPrefixes = ["native:", "material.", "sealed."]
+  private static let nativeSyncPrefixes = ["native:", "material.", "sealed.", "relay:"]
 
   public static func isExpoSyncAccount(_ account: String) -> Bool {
     !account.isEmpty && !nativeSyncPrefixes.contains { account.hasPrefix($0) }
@@ -168,7 +172,12 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
 
   @discardableResult
   public func delete() -> Bool {
-    let status = SystemKeychain().delete(query)
+    delete(using: SystemKeychain())
+  }
+
+  @discardableResult
+  func delete(using keychain: some KeychainOperations) -> Bool {
+    let status = keychain.delete(query)
     return status == errSecSuccess || status == errSecItemNotFound
   }
 }

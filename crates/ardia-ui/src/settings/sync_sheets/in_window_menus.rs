@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Context, ParentElement, SharedString, Styled, Window, div, prelude::*};
 
-use super::{advanced_menu_items, button, cmd, more_menu_items, no_icloud};
+use super::{advanced_menu_items, button, cmd, more_menu_items_for, no_icloud};
 use crate::host::NativeMenuItem;
 use crate::msg::Msg;
 use crate::primitives::controls::ButtonKind;
@@ -14,13 +14,22 @@ pub(super) const KIT_MENU: &str = "sync-kit-more-menu";
 const IN_WINDOW_MENU_WIDTH: f32 = 280.;
 
 pub(super) fn more_items(info: Option<&FolderInfo>) -> Vec<NativeMenuItem> {
-    more_menu_items(info.is_some_and(|i| i.has_sync_data), no_icloud(info))
+    let using_relay = info.is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some());
+    more_menu_items_for(
+        info.is_some_and(|i| i.has_sync_data),
+        no_icloud(info),
+        using_relay,
+    )
 }
 
 pub(super) fn advanced_items(locked: bool, info: Option<&FolderInfo>) -> Vec<NativeMenuItem> {
     advanced_menu_items(
         locked,
-        info.is_some_and(|i| i.exists && crate::sync_api::google_drive_account(&i.path).is_none()),
+        info.is_some_and(|i| {
+            i.exists
+                && crate::sync_api::google_drive_account(&i.path).is_none()
+                && crate::sync_api::relay_url(&i.path).is_none()
+        }),
     )
 }
 

@@ -50,6 +50,14 @@ final class FakeKeychain: KeychainOperations {
 
 @Suite("Keychain writes")
 struct KeychainItemTests {
+  #if targetEnvironment(simulator)
+  @Test("Simulator presence keys use software even when the host has a Secure Enclave")
+  func simulatorPresenceKey() throws {
+    let (_, item, _) = try EnclavePresenceKeys.newKey()
+    #expect(item == .presenceSoftwareKey)
+  }
+  #endif
+
   let item = KeychainItem.syncEntropy(deviceId: "device")
 
   @Test("An existing secret is replaced in place and never deleted first")
@@ -116,6 +124,22 @@ struct KeychainItemTests {
     #expect(!KeychainItem.isExpoSyncAccount("material.dev1"))
     #expect(!KeychainItem.isExpoSyncAccount("sealed.dev1"))
     #expect(!KeychainItem.isExpoSyncAccount(""))
+  }
+
+  @Test func relaySigningSeedIsBoundToThisDeviceAndRelay() throws {
+    let seed = Data(repeating: 2, count: 32)
+    let item = KeychainItem.relayKeys(deviceId: "phone", origin: SyncRelay.origin)
+    #expect(item != KeychainItem.syncEntropy(deviceId: "phone"))
+    #expect(item != KeychainItem.relayKeys(deviceId: "phone", origin: "https://other.example"))
+    #expect(item != KeychainItem.relayKeys(deviceId: "other", origin: SyncRelay.origin))
+    let keychain = FakeKeychain()
+    try item.write(seed, using: keychain)
+    #expect(keychain.accessible == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+    let stored = try #require(keychain.stored)
+    #expect(stored == seed)
+    #expect(!KeychainItem.isExpoSyncAccount(item.account))
+    #expect(item.delete(using: keychain))
+    #expect(keychain.stored == nil)
   }
 
   @Test("Listing accounts returns deduplicated sorted account names and maps missing to empty")

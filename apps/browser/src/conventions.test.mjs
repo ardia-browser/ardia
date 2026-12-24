@@ -1637,6 +1637,12 @@ if (ARGS.includes("--expired")) {
     assert.ok(files.some((path) => path.endsWith("/SyncCoordinator.swift")) && files.some((path) => path.endsWith("/AndroidSync.kt")));
     assert.deepEqual(files.filter((path) => listens(readFileSync(REPO + path, "utf8"))), ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/CoreMapping.swift"], "set sync health in runCycle, from what cycle() returned");
   });
+  test("the phone apps sync when the relay says changes are waiting, or live updates stop with no error (#9341)", () => {
+    for (const [path, waits] of [
+      ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/SyncCoordinator.swift", /case \.syncChangesWaiting = event\b.*\n.*cycleNow\(\)/],
+      ["apps/android/app/src/main/kotlin/com/ardia/android/sync/AndroidSync.kt", /<CoreEvent\.SyncChangesWaiting>\(\)\.collect \{[^}]*cycleNow\(\)/],
+    ]) assert.match(readFileSync(REPO + path, "utf8"), waits, `${path}: run a cycle on SyncChangesWaiting`);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);

@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use zeroize::Zeroizing;
 
 use super::host::SyncHost;
-use super::keys::{ENTROPY_BYTES, KeyState, KeyStore};
+use super::keys::{KeyState, KeyStore, decode_sync_keys};
 use super::store::{Effect, EffectOutcome, Outside};
 use super::vault::{Ubiquity, Vault, is_dir};
 
@@ -60,11 +60,14 @@ impl EngineOutside {
         };
     }
 
-    pub fn key_for(&self, device: &str) -> Result<Option<Arc<SyncKeys>>, String> {
-        let entropy = self.stored_key(device)?;
-        Ok(entropy
-            .filter(|entropy| entropy.len() == ENTROPY_BYTES)
-            .map(|entropy| Arc::new(SyncKeys::new(&entropy[..]))))
+    pub fn key_for(
+        &self,
+        device: &str,
+        folder: Option<&str>,
+    ) -> Result<Option<Arc<SyncKeys>>, String> {
+        let relay = folder.and_then(ardia_state::sync_api::relay_url).is_some();
+        let secret = self.stored_key(device)?;
+        Ok(secret.and_then(|secret| decode_sync_keys(&secret, relay)))
     }
 
     fn stored_key(&self, device: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -101,9 +104,10 @@ impl EngineOutside {
         if waits || !self.reachable(device) {
             return EffectOutcome::Later;
         }
+        let relay_key_gone = super::relay::Relay::device_key_gone(self.key_store.as_ref(), device);
         match self.stored_key(device) {
-            Ok(None) => EffectOutcome::Done,
-            Ok(Some(_)) => {
+            Ok(None) if relay_key_gone => EffectOutcome::Done,
+            Ok(_) => {
                 log::warn!("[sync] the old sync key couldn't be removed yet");
                 EffectOutcome::Later
             }
@@ -124,11 +128,61 @@ impl EngineOutside {
         Some(same_folder(&mine, chain))
     }
 
-    fn delete_chain(&self, folder: &str, device: &str, at_launch: bool) -> EffectOutcome {
+    fn leave_relay(&self, folder: &str, device: &str, at_launch: bool) -> EffectOutcome {
+        use super::relay::{Relay, RelayError};
+        let Some(url) = ardia_state::sync_api::relay_url(folder) else {
+            return EffectOutcome::Done;
+        };
         if self.waits_for_next_launch(device, at_launch) {
             return EffectOutcome::Later;
         }
-        let keys = match self.key_for(device) {
+        let secret = match self.stored_key(device) {
+            Ok(None) if !self.reachable(device) => return EffectOutcome::Later,
+            Ok(secret) => secret,
+            Err(problem) => {
+                log::warn!("[sync] leaving the relay waits for its key: {problem}");
+                return EffectOutcome::Later;
+            }
+        };
+        let Some(keys) = secret
+            .as_ref()
+            .and_then(|bytes| decode_sync_keys(bytes, true))
+        else {
+            return EffectOutcome::Done;
+        };
+        let signing_key = match Relay::load_device_key(self.key_store.as_ref(), device) {
+            Ok(Some(key)) => key,
+            Ok(None) => return EffectOutcome::Done,
+            Err(_) => return EffectOutcome::Later,
+        };
+        let relay = Relay::new(
+            url.to_owned(),
+            keys.chain_tag().to_owned(),
+            device.to_owned(),
+            signing_key,
+        );
+        match relay.leave() {
+            Ok(()) | Err(RelayError::ChainMissing | RelayError::PaymentRequired) => {
+                EffectOutcome::Done
+            }
+            Err(problem) => {
+                log::warn!("[sync] removing this device from the relay is pending: {problem}");
+                EffectOutcome::Later
+            }
+        }
+    }
+
+    fn delete_chain(&self, folder: &str, device: &str, at_launch: bool) -> EffectOutcome {
+        if ardia_state::sync_api::relay_url(folder).is_some() {
+            log::warn!(
+                "[sync] the sync relay deletes its data before sync stops, so nothing is left to do"
+            );
+            return EffectOutcome::Done;
+        }
+        if self.waits_for_next_launch(device, at_launch) {
+            return EffectOutcome::Later;
+        }
+        let keys = match self.key_for(device, Some(folder)) {
             Ok(Some(keys)) => keys,
             Ok(None) if !self.reachable(device) => return EffectOutcome::Later,
             Ok(None) => {
@@ -230,6 +284,7 @@ impl Outside for EngineOutside {
                 profile, details, ..
             } => self.create_profile(profile, details),
             Effect::DeleteChain { folder, device } => self.delete_chain(folder, device, at_launch),
+            Effect::LeaveRelay { folder, device } => self.leave_relay(folder, device, at_launch),
             Effect::ForgetDrive { account } => {
                 let in_use = self
                     .active

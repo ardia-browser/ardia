@@ -1405,6 +1405,927 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
     }
 }
 
+#[cfg(unix)]
+#[derive(Default)]
+struct KeyFaults {
+    relay_key_unsaved: std::sync::atomic::AtomicBool,
+    entropy_unsaved: std::sync::atomic::AtomicBool,
+    relay_key_unreadable: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(unix)]
+struct FaultyKeys {
+    files: FileKeyStore,
+    faults: Arc<KeyFaults>,
+}
+
+#[cfg(unix)]
+impl FaultyKeys {
+    fn set(fault: &std::sync::atomic::AtomicBool) -> bool {
+        fault.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[cfg(unix)]
+impl KeyStore for FaultyKeys {
+    fn lookup(&self, account: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        if account.starts_with("relay-") && Self::set(&self.faults.relay_key_unreadable) {
+            return Err("the key store is locked".to_owned());
+        }
+        self.files.lookup(account)
+    }
+
+    fn save(&self, secret: &[u8], account: &str) -> bool {
+        let refused = if account.starts_with("relay-") {
+            &self.faults.relay_key_unsaved
+        } else {
+            &self.faults.entropy_unsaved
+        };
+        !Self::set(refused) && self.files.save(secret, account)
+    }
+
+    fn delete(&self, account: &str) {
+        self.files.delete(account);
+    }
+}
+
+#[cfg(unix)]
+fn relay_mac(name: &str) -> (Mac, Arc<KeyFaults>) {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let (data, store) = (tmp(), fresh_store(name));
+    let faults = Arc::new(KeyFaults::default());
+    let keys = Box::new(FaultyKeys {
+        files: FileKeyStore::new(data.path()),
+        faults: faults.clone(),
+    });
+    let engine = engine_on(data.path(), store.clone(), Arc::new(RealFs), keys, name);
+    let mac = Mac {
+        engine,
+        store,
+        data,
+        name: name.to_owned(),
+        _quiet,
+    };
+    (mac, faults)
+}
+
+#[cfg(unix)]
+fn stored_keys(m: &Mac) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(m.data.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("sync-key-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relay_setup_that_fails_leaves_no_key_and_no_relay_membership() {
+    use super::relay::stub::StubRelay;
+    use std::sync::atomic::Ordering;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+
+    let (starting, faults) = relay_mac("MacBook Pro");
+    faults.relay_key_unsaved.store(true, Ordering::Release);
+    assert!(matches!(
+        starting.engine.turn_on(&location),
+        Err(TurnOnError::Folder(_))
+    ));
+    assert!(!starting.engine.enabled());
+    assert!(starting.engine.recovery_words().is_none());
+    assert_eq!(stored_keys(&starting), Vec::<String>::new());
+    assert!(stub.seen("POST", "/bootstrap").is_empty());
+
+    let (first, _) = relay_mac("Mac mini");
+    first.engine.turn_on(&location).unwrap();
+    let (joining, faults) = relay_mac("Linux Workstation");
+    faults.entropy_unsaved.store(true, Ordering::Release);
+    assert_eq!(
+        joining.engine.enter_phrase(&location, &first.words()),
+        Err(PhraseProblem::Keychain)
+    );
+    let left: Vec<String> = stub
+        .seen("DELETE", "")
+        .into_iter()
+        .filter(|seen| seen.path.contains("/devices/"))
+        .map(|seen| seen.headers["x-ardia-device"].clone())
+        .collect();
+    let enrolled: Vec<String> = stub
+        .seen("POST", "/recover")
+        .iter()
+        .map(|seen| {
+            let body: Value = serde_json::from_slice(&seen.body).unwrap();
+            body["device_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(enrolled.len(), 1);
+    assert_eq!(left, enrolled);
+    assert_eq!(stored_keys(&joining), Vec::<String>::new());
+    assert!(joining.engine.relay_clients.lock().is_empty());
+    first.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relay_outage_keeps_profile_edits_and_never_reads_the_address_as_a_folder() {
+    use super::relay::{RelayError, stub::StubRelay};
+    use std::sync::atomic::Ordering;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, faults) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(2);
+    assert_eq!(a.state(), SyncState::Updated);
+    let scope = super::profile_scope(&a.engine.doc.lock().profiles["default"].sync_id);
+    let journalled = |m: &Mac| {
+        let inner = m.engine.inner.lock();
+        inner.scopes[&scope].journal.as_ref().map_or(0, Vec::len)
+    };
+    assert_eq!(journalled(&a), 0);
+
+    a.engine.relay_clients.lock().clear();
+    faults.relay_key_unreadable.store(true, Ordering::Release);
+    let hellos = stub.seen("GET", "/hello").len();
+    a.cycles(1);
+    let shown = a.engine.published().status;
+    assert_eq!(shown.state, SyncState::Offline);
+    assert_eq!(shown.error, Some(RelayError::Credentials.to_string()));
+    assert_eq!(stub.seen("GET", "/hello").len(), hellos);
+    faults.relay_key_unreadable.store(false, Ordering::Release);
+    a.cycles(1);
+    assert_eq!(a.state(), SyncState::Updated);
+    assert_eq!(stub.seen("GET", "/hello").len(), hellos + 1);
+
+    stub.go_offline();
+    let tab = add_tab(&a, "https://ardia.dev/pinned-while-offline");
+    a.store
+        .dispatch(Action::SetPin {
+            tab,
+            pin: Some(TabPin::TILE),
+        })
+        .unwrap();
+    a.cycles(1);
+    let shown = a.engine.published().status;
+    assert_eq!(shown.state, SyncState::Offline);
+    assert_eq!(shown.error, Some(RelayError::Unavailable.to_string()));
+    assert!(journalled(&a) > 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn retiring_a_relay_profile_sends_its_queued_history_before_forgetting_the_scope() {
+    use super::rebase_tests::{create_profile, del_profile};
+    use super::relay::stub::{Reply, StubRelay};
+    let hung: Arc<parking_lot::Mutex<Option<String>>> = Arc::default();
+    let hanging = hung.clone();
+    let stub = StubRelay::scripted(move |seen| {
+        let tag = hanging.lock().clone()?;
+        let ops = format!("/scopes/{tag}/ops");
+        (seen.method == "POST" && seen.path.ends_with(&ops)).then_some(Reply::Hang)
+    });
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    let work = create_profile(&a.store, "Work");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(2);
+    let work_sync = a.engine.doc.lock().profiles[work.as_str()].sync_id.clone();
+    let h_scope = super::history_scope(&work_sync);
+    let h_tag = a.engine.keys().keys().unwrap().scope_tag(&h_scope);
+    let h_posts = || stub.seen("POST", &format!("/scopes/{h_tag}/ops")).len();
+    let owes = |m: &Mac| {
+        m.engine
+            .inner
+            .lock()
+            .scopes
+            .get(&h_scope)
+            .is_some_and(super::owes_outgoing)
+    };
+    let retiring = |m: &Mac| {
+        m.engine
+            .doc
+            .lock()
+            .profiles
+            .get(work.as_str())
+            .is_some_and(|link| link.extra.get("retire") == Some(&Value::Bool(true)))
+    };
+
+    *hung.lock() = Some(h_tag.clone());
+    let now = ardia_state::store::now_ms();
+    a.store
+        .dispatch(Action::ReplaceHistory {
+            profile: work.clone(),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: "https://ardia.dev/retired-history".into(),
+                title: "Retired History".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: now,
+                visit_times: vec![now],
+            }],
+        })
+        .unwrap();
+    a.cycles(1);
+    assert!(owes(&a));
+
+    assert!(a.engine.stop_checked(false).is_err());
+    assert!(a.engine.enabled());
+    assert!(owes(&a));
+    del_profile(&a.store, &work);
+    a.cycles(1);
+    assert!(retiring(&a));
+    assert!(owes(&a));
+
+    *hung.lock() = None;
+    let before = h_posts();
+    a.cycles(1);
+    assert!(h_posts() > before);
+    assert!(a.engine.doc.lock().profiles.get(work.as_str()).is_none());
+    assert!(!a.engine.inner.lock().scopes.contains_key(&h_scope));
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_with_queued_relay_history_requires_confirmed_access_loss() {
+    use super::relay::stub::{Reply, StubRelay};
+    use serde_json::json;
+
+    for denial in ["unauthorized", "payment_required", "entitlement_expired"] {
+        let response = Arc::new(parking_lot::Mutex::new(None::<(&str, bool)>));
+        let scripted = response.clone();
+        let history = Arc::new(std::sync::OnceLock::<String>::new());
+        let blocked = history.clone();
+        let stub = StubRelay::scripted(move |request| {
+            let Some((code, active)) = *scripted.lock() else {
+                return request.is("POST", blocked.get()?).then_some(Reply::Hang);
+            };
+            if matches!(code, "unauthorized" | "invalid_signature") {
+                return request
+                    .is("GET", "/hello")
+                    .then(|| Reply::Json(401, json!({"error": code})));
+            }
+            if request.is("POST", "/billing/entitlement") {
+                return Some(Reply::Json(
+                    200,
+                    json!({
+                        "active": active,
+                        "in_grace": false,
+                        "status": if active { "active" } else { "canceled" },
+                        "cancel_at_period_end": false,
+                        "token": (code == "entitlement_invalid").then_some("invalid"),
+                    }),
+                ));
+            }
+            request
+                .is("POST", "/ops")
+                .then(|| Reply::Json(402, json!({"error": code})))
+        });
+        let (a, _) = relay_mac("MacBook Pro");
+        let location = ardia_state::sync_api::relay_location(&stub.url);
+        a.engine.turn_on(&location).unwrap();
+        a.cycles(2);
+        let scope = super::history_scope(&a.engine.doc.lock().profiles["default"].sync_id);
+        let tag = a.engine.keys().keys().unwrap().scope_tag(&scope);
+        history.set(format!("/scopes/{tag}/ops")).unwrap();
+        let profile = ProfileId::new("default");
+        let url = "https://ardia.dev/queued-history";
+        a.store
+            .dispatch(Action::RecordVisit {
+                profile: profile.clone(),
+                url: url.into(),
+                title: "Queued History".into(),
+                favicon: None,
+            })
+            .unwrap();
+        a.cycles(1);
+        assert!(super::owes_outgoing(&a.engine.inner.lock().scopes[&scope]));
+        let refused = Some((denial, denial != "entitlement_expired"));
+        *response.lock() = refused;
+        for code in [
+            "invalid_signature",
+            "entitlement_invalid",
+            "entitlement_required",
+            "entitlement_expired",
+        ] {
+            *response.lock() = Some((code, true));
+            assert!(a.engine.stop_checked(false).is_err(), "{code}");
+            assert!(a.engine.enabled());
+            assert!(super::owes_outgoing(&a.engine.inner.lock().scopes[&scope]));
+        }
+        *response.lock() = refused;
+        assert_eq!(a.engine.stop_checked(false), Ok(()), "{denial}");
+        assert!(!a.engine.enabled());
+        assert!(stored_keys(&a).is_empty());
+        assert!(
+            a.store
+                .snapshot()
+                .history_of(&profile)
+                .unwrap()
+                .get(url)
+                .is_some()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_relay_sync_drops_its_stream_and_keys_and_leaves_the_chain() {
+    use super::relay::stub::StubRelay;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    let device = a.dev_id();
+    a.engine.ensure_relay_stream();
+    assert!(a.engine.relay_stream.lock().is_some());
+    let mut kept = [
+        format!("sync-key-{device}"),
+        format!("sync-key-relay-ed25519-{device}"),
+    ];
+    kept.sort();
+    assert_eq!(stored_keys(&a), kept);
+    assert_eq!(a.engine.stop_checked(false), Ok(()));
+    assert!(a.engine.relay_stream.lock().is_none());
+    assert!(a.engine.relay_clients.lock().is_empty());
+    assert_eq!(stored_keys(&a), Vec::<String>::new());
+    let head = a.engine.inner.lock().writer.head().unwrap();
+    let deletes_a_chain = |listed: &super::store::Listed| {
+        matches!(listed.effect, super::store::Effect::DeleteChain { .. })
+    };
+    assert!(!head.effects.iter().any(deletes_a_chain));
+    let revoked = stub.seen("DELETE", &format!("/devices/{device}"));
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].headers["x-ardia-device"], device);
+    assert!(!revoked[0].headers["x-ardia-signature"].is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_relay_data_keeps_sync_on_until_the_relay_confirms_it() {
+    use super::relay::stub::{Reply, StubRelay};
+    use serde_json::json;
+
+    let answer = Arc::new(parking_lot::Mutex::new((502, "stripe_unavailable")));
+    let scripted = answer.clone();
+    let chain = Arc::new(std::sync::OnceLock::<String>::new());
+    let route = chain.clone();
+    let stub = StubRelay::scripted(move |request| {
+        if !request.is("DELETE", route.get()?) {
+            return None;
+        }
+        let (status, code) = *scripted.lock();
+        Some(Reply::Json(
+            status,
+            json!({ "error": code, "ok": status == 200 }),
+        ))
+    });
+    let (a, _) = relay_mac("Desktop");
+    a.engine
+        .turn_on(&ardia_state::sync_api::relay_location(&stub.url))
+        .unwrap();
+    a.cycles(1);
+    let keys = stored_keys(&a);
+    let path = format!("/v1/chains/{}", a.engine.keys().keys().unwrap().chain_tag());
+    chain.set(path.clone()).unwrap();
+    for (reply, reason) in [
+        ((502, "stripe_unavailable"), "wasn’t deleted"),
+        ((401, "unauthorized"), "was removed from sync"),
+    ] {
+        *answer.lock() = reply;
+        let problem = a.engine.stop_checked(true).unwrap_err();
+        assert!(problem.contains(reason), "{problem}");
+        assert!(a.engine.enabled());
+        assert_eq!(stored_keys(&a), keys);
+    }
+    *answer.lock() = (404, "chain_not_found");
+    assert_eq!(a.engine.stop_checked(true), Ok(()));
+    assert!(!a.engine.enabled());
+    assert!(stored_keys(&a).is_empty());
+    let asked = stub.seen("DELETE", &path);
+    assert_eq!(asked.len(), 3);
+    assert!(!asked[2].headers["x-ardia-signature"].is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_relay_sync_retries_failed_leave_with_the_original_key_after_restart() {
+    use super::relay::stub::{Reply, StubRelay};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let unavailable = Arc::new(AtomicBool::new(true));
+    let offline = unavailable.clone();
+    let stub = StubRelay::scripted(move |request| {
+        if request.method == "DELETE" && request.path.contains("/devices/") {
+            let status = if offline.load(Ordering::Acquire) {
+                503
+            } else {
+                401
+            };
+            return Some(Reply::Json(
+                status,
+                serde_json::json!({"error": "unauthorized"}),
+            ));
+        }
+        None
+    });
+    let (a, _) = relay_mac("Desktop");
+    a.engine
+        .turn_on(&ardia_state::sync_api::relay_location(&stub.url))
+        .unwrap();
+    a.cycles(1);
+    let device = a.dev_id();
+    let signing = format!("relay-ed25519-{device}");
+    let seed = stored_key(&a, &signing);
+    let route = format!("/devices/{device}");
+    a.engine.stop_checked(false).unwrap();
+    assert!(!a.engine.enabled());
+    assert!(!stub.seen("DELETE", &route).is_empty());
+    assert!(a.engine.recovery_words().is_none());
+    assert_eq!(stored_key(&a, &signing), seed);
+    a.engine.shutdown();
+    let attempts = stub.seen("DELETE", &route).len();
+    unavailable.store(false, Ordering::Release);
+    let again = open_engine(a.data.path(), a.store.clone(), "Desktop");
+    assert!(!again.enabled());
+    assert_eq!(stub.seen("DELETE", &route).len(), attempts + 1);
+    assert!(stored_keys(&a).is_empty());
+    again.shutdown();
+}
+
+#[cfg(unix)]
+fn stored_key(m: &Mac, device: &str) -> Vec<u8> {
+    fs::read(m.data.path().join(format!("sync-key-{device}"))).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn ardia_sync_shares_only_the_sync_root_and_signs_recovery_with_the_phrase() {
+    use super::relay::stub::StubRelay;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ed25519_dalek::SigningKey;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    let entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&a.words()).unwrap();
+    let root = SyncKeys::derive_relay_sync_root(&*entropy);
+    let relay_keys = SyncKeys::from_relay_sync_root(&root);
+    assert_eq!(
+        stored_key(&a, &a.dev_id()),
+        [&b"RCV2"[..], &entropy[..]].concat()
+    );
+    assert_eq!(
+        a.engine.keys().keys().unwrap().chain_tag(),
+        relay_keys.chain_tag()
+    );
+    assert_ne!(relay_keys.chain_tag(), SyncKeys::new(&*entropy).chain_tag());
+    assert_eq!(*a.engine.keys().relay_sync_root().unwrap(), *root);
+
+    let recovery_pub = |seed: &[u8; 32]| {
+        URL_SAFE_NO_PAD.encode(SigningKey::from_bytes(seed).verifying_key().to_bytes())
+    };
+    let bootstrap = stub.seen("POST", "/bootstrap");
+    assert_eq!(bootstrap.len(), 1);
+    assert!(bootstrap[0].path.contains(relay_keys.chain_tag()));
+    let body: Value = serde_json::from_slice(&bootstrap[0].body).unwrap();
+    assert_eq!(
+        body["recovery_pub"],
+        recovery_pub(&SyncKeys::derive_recovery_seed(&*entropy))
+    );
+    assert_ne!(
+        body["recovery_pub"],
+        recovery_pub(&SyncKeys::derive_recovery_seed(&*root))
+    );
+
+    let (b, _) = relay_mac("Linux Workstation");
+    b.engine.enter_phrase(&location, &a.words()).unwrap();
+    let recovered = stub.seen("POST", "/recover");
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].path.contains(relay_keys.chain_tag()));
+    assert_eq!(
+        stored_key(&b, &b.dev_id()),
+        [&b"RCV2"[..], &entropy[..]].concat()
+    );
+    assert_eq!(
+        b.engine.keys().keys().unwrap().chain_tag(),
+        relay_keys.chain_tag()
+    );
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn ardia_sync_refuses_an_earlier_key_at_launch_and_asks_to_set_up_again() {
+    use super::relay::stub::StubRelay;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    let device = a.dev_id();
+    let current = stored_key(&a, &device);
+    let entropy = current[4..].to_vec();
+    let words = a.words();
+    a.engine.shutdown();
+    let key_file = a.data.path().join(format!("sync-key-{device}"));
+    for earlier in [entropy.clone(), [&b"CDK1"[..], &entropy[..]].concat()] {
+        fs::write(&key_file, &earlier).unwrap();
+        let reopened = open_engine(a.data.path(), a.store.clone(), "MacBook Pro");
+        let status = reopened.published().status;
+        assert_eq!(status.state, SyncState::Locked);
+        assert_eq!(status.error.as_deref(), Some(super::RELAY_KEY_SUPERSEDED));
+        assert!(super::RELAY_KEY_SUPERSEDED.contains("new Recovery Kit"));
+        assert!(reopened.keys().keys().is_none());
+        assert!(reopened.keys().relay_sync_root().is_none());
+        assert!(reopened.recovery_words().is_none());
+        assert_eq!(
+            reopened.enter_phrase(&location, &words),
+            Err(PhraseProblem::NoData)
+        );
+        assert!(stub.seen("POST", "/recover").is_empty());
+        assert_eq!(fs::read(&key_file).unwrap(), earlier);
+        reopened.shutdown();
+    }
+    fs::write(&key_file, &current).unwrap();
+    let reopened = open_engine(a.data.path(), a.store.clone(), "MacBook Pro");
+    assert_ne!(reopened.published().status.state, SyncState::Locked);
+    assert!(reopened.keys().keys().is_some());
+    reopened.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn choosing_ardia_sync_reports_what_was_saved() {
+    let folder = tmp();
+    let a = mac("MacBook Pro");
+    let relay = ardia_state::sync_api::relay_location(ardia_state::sync_api::DEFAULT_RELAY_URL);
+    assert_eq!(a.engine.choose_relay(None), Ok(relay.clone()));
+    assert_eq!(a.engine.doc.lock().folder, Some(relay));
+    assert!(
+        a.engine
+            .choose_relay(Some("http://localhost:80@relay.example".into()))
+            .is_err()
+    );
+    let syncing = a.turn_on_dir(folder.path());
+    assert!(a.engine.choose_relay(None).is_err());
+    assert!(a.engine.set_folder("/elsewhere").is_err());
+    assert_eq!(a.engine.doc.lock().folder, Some(syncing));
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_device_is_marked_removed_only_once_the_relay_revoked_it() {
+    use super::relay::stub::{Reply, StubRelay};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let unanswered = Arc::new(AtomicBool::new(true));
+    let dropping = unanswered.clone();
+    let stub = StubRelay::scripted(move |seen| {
+        (seen.method == "DELETE"
+            && seen.path.contains("/devices/")
+            && dropping.load(Ordering::Acquire))
+        .then_some(Reply::Hang)
+    });
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    let (b, _) = relay_mac("Linux Workstation");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    b.engine.enter_phrase(&location, &a.words()).unwrap();
+    cycle(&[&b, &a, &b, &a]);
+    let other = b.dev_id();
+    assert_eq!(a.devs(), 2);
+
+    assert!(!a.engine.remove_device(&other));
+    assert_eq!(a.devs(), 2);
+    unanswered.store(false, Ordering::Release);
+    assert!(a.engine.remove_device(&other));
+    assert_eq!(a.devs(), 1);
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_made_while_a_cycle_runs_gets_its_own_follow_up() {
+    let folder = tmp();
+    let a = mac("MacBook Pro");
+    a.turn_on_dir(folder.path());
+    let due_after = |note: &dyn Fn()| {
+        {
+            let mut schedule = a.engine.schedule.lock();
+            schedule.due = None;
+            schedule.running = true;
+        }
+        note();
+        let mut schedule = a.engine.schedule.lock();
+        schedule.running = false;
+        schedule.due.take().is_some()
+    };
+    assert!(due_after(&|| a.engine.note_store_edit()));
+    assert!(!due_after(&|| {
+        ardia_state::sync_writes::from_sync(|| a.engine.note_store_edit())
+    }));
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_chain_keeps_history_in_profile_scope() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().to_string_lossy().into_owned();
+    let a = mac("Folder Mac");
+    a.engine.turn_on(&folder).expect("turn_on");
+    let now = ardia_state::store::now_ms();
+    a.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: "https://ardia.dev/folder-history".into(),
+                title: "Folder History".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: now,
+                visit_times: vec![now],
+            }],
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let sync_id = a.engine.doc.lock().profiles["default"].sync_id.clone();
+    let prof_scope = super::profile_scope(&sync_id);
+    let hist_scope = super::history_scope(&sync_id);
+    let inner = a.engine.inner.lock();
+    let prof = inner.scopes.get(&prof_scope).expect("profile scope");
+    assert!(
+        prof.records
+            .contains_key("h:https://ardia.dev/folder-history"),
+        "folder chains must keep history inside p:<id>"
+    );
+    assert!(
+        !inner.scopes.contains_key(&hist_scope),
+        "folder chains must not create p:<id>:h"
+    );
+    drop(inner);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_chain_splits_history_into_dedicated_history_scope() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("Relay Mac A");
+    let b = mac("Relay Mac B");
+
+    a.engine.turn_on(&loc).expect("turn_on");
+    let _tab = add_tab(&a, "https://ardia.dev/live-tab");
+    let now = ardia_state::store::now_ms();
+    a.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: "https://ardia.dev/relay-history".into(),
+                title: "Relay History".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: now,
+                visit_times: vec![now],
+            }],
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let sync_id = a.engine.doc.lock().profiles["default"].sync_id.clone();
+    let prof_scope = super::profile_scope(&sync_id);
+    let hist_scope = super::history_scope(&sync_id);
+    {
+        let inner = a.engine.inner.lock();
+        let prof = inner.scopes.get(&prof_scope).expect("profile scope");
+        assert!(
+            !prof.records.keys().any(|k| k.starts_with("h:")),
+            "relay chain p:<id> must not carry history records"
+        );
+        let hist = inner.scopes.get(&hist_scope).expect("history scope");
+        assert!(
+            hist.records
+                .contains_key("h:https://ardia.dev/relay-history"),
+            "relay chain must store history in p:<id>:h"
+        );
+    }
+
+    b.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: Vec::new(),
+        })
+        .unwrap();
+    b.engine
+        .enter_phrase(&loc, &a.words())
+        .expect("enter_phrase");
+    b.cycles(3);
+
+    {
+        let b_sync_id = b.engine.doc.lock().profiles["default"].sync_id.clone();
+        let inner = b.engine.inner.lock();
+        let b_prof = inner
+            .scopes
+            .get(&super::profile_scope(&b_sync_id))
+            .expect("B profile scope");
+        assert!(
+            !b_prof.records.keys().any(|k| k.starts_with("h:")),
+            "Device B p:<id> must stay free of history records"
+        );
+        let b_hist = inner
+            .scopes
+            .get(&super::history_scope(&b_sync_id))
+            .expect("B history scope");
+        assert!(
+            b_hist
+                .records
+                .contains_key("h:https://ardia.dev/relay-history"),
+            "Device B must sync history from p:<id>:h"
+        );
+    }
+
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_two_devices_sync_instantly_over_live_relay() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("MacBook Pro");
+    let b = mac("Linux Workstation");
+
+    a.engine.turn_on(&loc).expect("turn_on on live relay");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    let _tab = add_tab(&a, "https://ardia.dev/relay-live-e2e");
+    a.cycles(2);
+
+    b.engine
+        .enter_phrase(&loc, &a.words())
+        .expect("enter_phrase on live relay");
+    b.cycles(2);
+    a.cycles(1);
+    b.cycles(1);
+
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark,
+        "Device B must receive initial synced settings from Device A over live relay"
+    );
+
+    b.engine.start_loop();
+    let b_keys = b.engine.keys.keys().expect("B keys");
+    let b_id = b.dev_id();
+    let b_relay = b
+        .engine
+        .relay_for(&url, &b_keys, &b_id)
+        .expect("B relay client");
+    wait_until(
+        || b_relay.ws_connected(),
+        "Device B must establish a live WebSocket subscription before publishing",
+    );
+    thread::sleep(Duration::from_millis(150));
+
+    let started = Instant::now();
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "light"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(1);
+
+    wait_until(
+        || b.store.snapshot().settings.appearance == ardia_state::settings::Appearance::Light,
+        "Device B must wake from live WebSocket and apply appearance=light without manual cycle",
+    );
+    let elapsed_ms = started.elapsed().as_millis();
+    eprintln!(
+        "LIVE_RELAY_SYNC_ENGINE_E2E_OK: Device A -> Relay WS -> Device B applied in {elapsed_ms} ms"
+    );
+    assert!(
+        elapsed_ms < 5_000,
+        "live relay sync should apply in under 5s, took {elapsed_ms}ms"
+    );
+
+    assert!(a.engine.remove_device(&b_id), "revoke Device B on relay");
+    assert!(
+        matches!(b_relay.hello(), Err(super::relay::RelayError::Unauthorized)),
+        "relay must reject revoked Device B with 401 Unauthorized"
+    );
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_six_char_pairing_enrolls_cdk_only_device_without_phrase() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("Owner MacBook");
+    let b = mac("Paired Linux");
+
+    a.engine.turn_on(&loc).expect("turn_on");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let session = Arc::new(());
+    let live = Arc::downgrade(&session);
+    let slot = a.engine.open_pairing(&live).expect("open 6-char pairing");
+    assert_eq!(slot.code.len(), 6);
+
+    let joined = b
+        .engine
+        .join_with_pairing_code(&url, &slot.code, &live)
+        .expect("join with 6-char code");
+    assert_eq!(joined.slot_id, slot.slot_id);
+
+    let polled = a.engine.poll_pairing(&slot.slot_id).expect("poll pairing");
+    assert_eq!(polled.status, "joined");
+    assert_eq!(polled.joiner_device_name.as_deref(), Some("Paired Linux"));
+
+    a.engine
+        .confirm_pairing(&slot.slot_id)
+        .expect("confirm pairing");
+    let finished = b
+        .engine
+        .complete_pairing_join(&slot.slot_id, &live)
+        .expect("complete pairing join");
+    assert_eq!(finished.status, "confirmed");
+    assert!(
+        b.engine.recovery_words().is_none(),
+        "paired device must hold CDK only and never store the 24-word recovery phrase"
+    );
+    let owner_entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&a.words()).unwrap();
+    let paired_record = fs::read(b.data.path().join(format!("sync-key-{}", b.dev_id()))).unwrap();
+    assert_eq!(
+        paired_record,
+        [
+            &b"CDK2"[..],
+            &SyncKeys::derive_relay_sync_root(&*owner_entropy)[..]
+        ]
+        .concat()
+    );
+    assert!(!paired_record.windows(32).any(|w| w == &owner_entropy[..]));
+
+    b.cycles(2);
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark
+    );
+
+    let b_id = b.dev_id();
+    let paired_keys = b.engine.keys().keys().unwrap();
+    let paired_client = b.engine.relay_for(&url, &paired_keys, &b_id).unwrap();
+    a.cycles(2);
+    assert!(a.engine.remove_device(&b_id));
+    assert!(matches!(
+        paired_client.hello(),
+        Err(super::relay::RelayError::Unauthorized)
+    ));
+    assert!(matches!(
+        paired_client.recover_with_entropy(&paired_record[4..]),
+        Err(super::relay::RelayError::Unauthorized)
+    ));
+    paired_client
+        .recover_with_entropy(&owner_entropy[..])
+        .unwrap();
+    paired_client.hello().unwrap();
+    b.engine.stop_checked(false).unwrap();
+    assert!(matches!(
+        paired_client.hello(),
+        Err(super::relay::RelayError::Unauthorized)
+    ));
+    a.engine.stop(false);
+}
+
 #[test]
 fn windows_and_linux_os_version_helpers_format_cleanly() {
     for (build, display, expected) in [
@@ -1569,6 +2490,299 @@ fn timed_out_parallel_reads_stay_pending_and_keep_the_pull_unsettled() {
     assert_eq!(state.pending, 0);
     assert!(pull_settled(&state));
     assert_eq!(state.files.len(), ids.len());
+}
+
+#[test]
+fn relay_entitlement_token_updates_and_clears() {
+    let keys = SyncKeys::new(&[7u8; 32]);
+    let relay = super::relay::Relay::new(
+        "http://127.0.0.1:1".into(),
+        keys.chain_tag().to_owned(),
+        "dev-entitlement".into(),
+        ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]),
+    );
+    relay.set_entitlement_token(Some("tok-1".into()));
+    relay.set_entitlement_token(Some(String::new()));
+    relay.set_entitlement_token(None);
+    assert_eq!(relay.device_id(), "dev-entitlement");
+}
+
+#[test]
+fn relay_billing_endpoints_and_auto_refresh_on_402() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let bootstrap_calls = Arc::new(AtomicUsize::new(0));
+    let bootstrap_calls_srv = Arc::clone(&bootstrap_calls);
+
+    let server = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("");
+            let path = first_line.split_whitespace().nth(1).unwrap_or("");
+            let has_fresh_token = req
+                .lines()
+                .any(|l| l.eq_ignore_ascii_case("x-ardia-entitlement: tok-fresh"));
+
+            let (status, body) = if path.ends_with("/billing/checkout") {
+                (
+                    "200 OK",
+                    r#"{"session_id":"cs_live_1","url":"https://checkout.stripe.com/c/pay/cs_live_1"}"#,
+                )
+            } else if path.ends_with("/billing/portal") {
+                (
+                    "200 OK",
+                    r#"{"url":"https://billing.stripe.com/p/session/bps_1"}"#,
+                )
+            } else if path.ends_with("/billing/entitlement") {
+                (
+                    "200 OK",
+                    r#"{"active":true,"in_grace":false,"status":"active","tier":"pro","current_period_end_ms":4102444800000,"grace_until_ms":4103049600000,"cancel_at_period_end":false,"quota_bytes":52428800,"max_devices":32,"token":"tok-fresh","token_exp_ms":4102444800000}"#,
+                )
+            } else if path.ends_with("/bootstrap") {
+                bootstrap_calls_srv.fetch_add(1, Ordering::SeqCst);
+                if has_fresh_token {
+                    (
+                        "201 Created",
+                        r#"{"ok":true,"created":true,"relay_url":"http://127.0.0.1","server_time_ms":1}"#,
+                    )
+                } else {
+                    (
+                        "402 Payment Required",
+                        r#"{"error":"entitlement_required"}"#,
+                    )
+                }
+            } else {
+                ("404 Not Found", r#"{"error":"not_found"}"#)
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let entropy = [13u8; 32];
+    let keys = SyncKeys::new(&entropy);
+    let relay = super::relay::Relay::new(
+        format!("http://{addr}"),
+        keys.chain_tag().to_owned(),
+        "dev-stripe".into(),
+        ed25519_dalek::SigningKey::from_bytes(&[14u8; 32]),
+    );
+
+    let checkout = relay.create_billing_checkout().unwrap();
+    assert_eq!(checkout.session_id, "cs_live_1");
+    assert_eq!(checkout.url, "https://checkout.stripe.com/c/pay/cs_live_1");
+
+    let portal = relay.create_billing_portal().unwrap();
+    assert_eq!(portal.url, "https://billing.stripe.com/p/session/bps_1");
+
+    relay.bootstrap(&entropy).unwrap();
+    assert_eq!(bootstrap_calls.load(Ordering::SeqCst), 2);
+    let _ = server.join();
+}
+
+#[test]
+fn paid_relay_setup_survives_cancel_restart_and_failed_local_activation() {
+    use super::crash_tests::FaultFs;
+    use super::relay::stub::{Reply, StubRelay};
+    use ardia_state::sync_api::{BillingState, relay_location};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let paid = Arc::new(AtomicBool::new(false));
+    let active = paid.clone();
+    let created = Arc::new(AtomicBool::new(false));
+    let enrolled = created.clone();
+    let stub = StubRelay::scripted(move |request| {
+        let active = active.load(Ordering::Acquire);
+        if request.is("POST", "/billing/entitlement") {
+            return Some(Reply::Json(
+                200,
+                json!({
+                    "active": active,
+                    "in_grace": false,
+                    "status": if active { "active" } else { "none" },
+                    "cancel_at_period_end": false,
+                    "token": active.then_some("paid"),
+                }),
+            ));
+        }
+        if request.is("POST", "/billing/checkout") {
+            return Some(Reply::Json(
+                200,
+                json!({
+                    "session_id": "cs_setup",
+                    "url": "https://checkout.stripe.com/c/pay/cs_setup",
+                }),
+            ));
+        }
+        if request.is("POST", "/bootstrap") {
+            if !active
+                || request
+                    .headers
+                    .get("x-ardia-entitlement")
+                    .map(String::as_str)
+                    != Some("paid")
+            {
+                return Some(Reply::Json(402, json!({"error": "entitlement_required"})));
+            }
+            let first = !enrolled.swap(true, Ordering::AcqRel);
+            return Some(Reply::Json(
+                if first { 201 } else { 200 },
+                json!({"created": first}),
+            ));
+        }
+        None
+    });
+    let location = relay_location(&stub.url);
+    let disk = Arc::new(FaultFs::default());
+    let mut machine = mac_with_fs("Desktop", disk.clone());
+    let restart = |machine: &mut Mac| {
+        assert!(machine.engine.shutdown());
+        machine.engine = engine_fs(
+            machine.data.path(),
+            machine.store.clone(),
+            disk.clone(),
+            &machine.name,
+        );
+    };
+    let off = |engine: &SyncEngine| {
+        let published = engine.published();
+        assert!(published.view.pending_subscription());
+        assert_eq!(published.folder.as_deref(), Some(location.as_str()));
+        assert_eq!(published.status.state, SyncState::Off);
+        assert!(!published.enabled && !engine.enabled() && !engine.sync_now());
+        assert!(published.device_id.is_none() && engine.recovery_words().is_none());
+        assert!(engine.keys.keys().is_none());
+        assert!(engine.inner.lock().writer.head().unwrap().setup.is_none());
+        engine.run_cycle_now(false, false);
+        assert!(stub.seen("GET", "/hello").is_empty());
+        assert!(stub.seen("DELETE", "").is_empty());
+    };
+
+    assert_eq!(
+        machine.engine.turn_on(&location),
+        Err(TurnOnError::PaymentRequired)
+    );
+    off(&machine.engine);
+    let first = stub.seen("POST", "/bootstrap").remove(0);
+    let identity: Value = serde_json::from_slice(&first.body).unwrap();
+    let device = identity["device_id"].as_str().unwrap();
+    let opened = std::cell::Cell::new(false);
+    machine
+        .engine
+        .open_billing_checkout(|url| {
+            assert_eq!(url, "https://checkout.stripe.com/c/pay/cs_setup");
+            opened.set(true);
+        })
+        .unwrap();
+    assert!(opened.get());
+    machine.engine.stop_checked(false).unwrap();
+    assert_eq!(
+        machine.engine.billing_status().unwrap().state,
+        BillingState::Required
+    );
+    assert_eq!(
+        machine.engine.turn_on(&location),
+        Err(TurnOnError::PaymentRequired)
+    );
+    off(&machine.engine);
+    restart(&mut machine);
+    off(&machine.engine);
+    paid.store(true, Ordering::Release);
+    assert!(
+        machine
+            .engine
+            .open_billing_checkout(|_| panic!("duplicate checkout"))
+            .is_err()
+    );
+    assert_eq!(stub.seen("POST", "/billing/checkout").len(), 1);
+    assert_eq!(
+        machine.engine.billing_status().unwrap().state,
+        BillingState::Active
+    );
+    off(&machine.engine);
+
+    disk.fail(true);
+    assert!(matches!(
+        machine.engine.turn_on(&location),
+        Err(TurnOnError::Relay(_))
+    ));
+    assert!(created.load(Ordering::Acquire));
+    disk.fail(false);
+    off(&machine.engine);
+    restart(&mut machine);
+    off(&machine.engine);
+    machine.engine.turn_on(&location).unwrap();
+    assert!(machine.engine.enabled());
+    assert!(!machine.engine.published().view.pending_subscription());
+    assert!(machine.engine.doc.lock().pending_relay_devices.is_empty());
+    assert_eq!(machine.dev_id(), device);
+    let words = machine.words();
+    assert_eq!(words.split_whitespace().count(), 24);
+    for request in stub.seen("POST", "") {
+        assert_eq!(request.headers["x-ardia-device"], device);
+        assert_eq!(request.path.split('/').nth(3), first.path.split('/').nth(3));
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["ed25519_pub"], identity["ed25519_pub"]);
+        if request.path.ends_with("/bootstrap") {
+            assert_eq!(body, identity);
+        }
+    }
+    restart(&mut machine);
+    assert_eq!(machine.words(), words);
+    machine.cycles(1);
+    assert_eq!(machine.state(), SyncState::Updated);
+}
+
+#[test]
+fn canceled_relay_setup_is_scoped_to_its_relay_and_never_replaces_missing_keys() {
+    use super::relay::stub::{Reply, StubRelay};
+    use ardia_state::sync_api::relay_location;
+    let paid = StubRelay::scripted(|request| {
+        request
+            .is("POST", "/bootstrap")
+            .then(|| Reply::Json(402, serde_json::json!({})))
+    });
+    let free = StubRelay::start();
+    let machine = mac("Desktop");
+    let location = relay_location(&paid.url);
+    assert_eq!(
+        machine.engine.turn_on(&location),
+        Err(TurnOnError::PaymentRequired)
+    );
+    let device = machine.engine.doc.lock().pending_relay_devices[&paid.url].clone();
+    machine.engine.stop_checked(false).unwrap();
+    machine.engine.turn_on(&relay_location(&free.url)).unwrap();
+    assert_ne!(machine.dev_id(), device);
+    assert!(!machine.engine.published().view.pending_subscription());
+    machine.engine.stop_checked(false).unwrap();
+    machine.engine.set_folder(&location).unwrap();
+    assert!(machine.engine.published().view.pending_subscription());
+    assert!(super::relay::Relay::device_key_gone(
+        machine.engine.key_store.as_ref(),
+        &device
+    ));
+    assert!(machine.engine.billing_status().is_err());
+    assert!(machine.engine.turn_on(&location).is_err());
+    assert!(!machine.engine.enabled());
+    assert_eq!(paid.seen("POST", "/bootstrap").len(), 1);
+    assert!(
+        super::relay::Relay::load_device_key(machine.engine.key_store.as_ref(), &device)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[cfg(unix)]

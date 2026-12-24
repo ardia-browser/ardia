@@ -248,6 +248,7 @@ jobs:
           --prefer-main checks-root-nm-
           --newest-only checks-root-nm-
           --newest-only checks-vault-nm-
+          --newest-only checks-relay-cargo-
           --newest-only deploy-hexclave-nm-
           --main-only node-cache-
           --prefer-main node-cache-

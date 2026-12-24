@@ -59,13 +59,14 @@ build scripts and docs aren't shipped and aren't scanned.
 | Images the provider links (Notion page icons, GitHub and Bitbucket avatars, such as GitHub's avatar host) | Icons and avatars in Live Folder rows, pull request previews and Connected accounts, loaded from the address the provider's reply gives | The app's own client | Yes | Live Folders don't run in private windows | App-wide | No Chromium cookies | You connect an account and its items are shown | Disconnect the account | `crates/ardia-app/src/shell/images.rs` |
 | Your Confluence site (user-chosen) | Live Folders for Confluence, over HTTPS only: setup refuses an `http://` address, and a site saved with one gets no request until you connect again | The app's own client | Yes | Refused in private windows | App-wide | The token you granted | You connect it | Disconnect it | `crates/ardia-app/src/live/sources.rs` |
 | `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com` (Google Drive sync) | Sync through your own Google Drive instead of a folder: sealed, end-to-end encrypted files in the app's hidden Drive folder, and signing in to it (the consent page opens as a page in your default browser). Google sees the account, opaque file names, sizes and times, never the contents or keys | The app's own client, redirects refused | Yes | Private windows never sync | Each profile you choose to sync | The Drive token you granted, no cookies | Mac builds with Drive sync configured, and you pick Use Google Drive… | Turn off sync in Settings › General › Sync | `crates/ardia-sync/src/drive.rs`, `crates/ardia-sync/src/drive/oauth.rs` |
+| `sync.ardia.dev`, or the relay address you name (Ardia Sync) | Sync through Ardia's relay instead of a folder: sealed, end-to-end encrypted changes and files. The relay sees random sync and device ids, sizes, times and IP addresses, never the contents or keys | The app's own client (redirects refused), and a direct WebSocket for live updates | Yes for requests; the WebSocket connects directly | Private windows never sync | Each profile you choose to sync | A signature from this device's key, no cookies | You turn on Ardia Sync | Turn off sync in Settings › General › Sync | `crates/ardia-sync/src/relay.rs`, `crates/ardia-sync/src/relay/stream.rs` |
 | Hosts a plugin contacts (plugin-chosen) | A plugin's `ardia/net` fetch (`http`/`https`), WebSocket (`ws`/`wss`), and TCP socket calls; the manifest's `net` list is a user disclosure, not an enforced host allowlist | `reqwest` (fetches) / runtime sockets (WebSocket, TCP) | Fetches honor `HTTP_PROXY`/`HTTPS_PROXY` env vars; WebSocket and TCP connect directly | Not tied to a window | App-wide | Only what the plugin sends | The plugin has the network permission and you installed it | Remove or turn off the plugin | `crates/ardia-app/src/plugins/v3/host/net/fetch.rs`, `crates/ardia-app/src/plugins/v3/host/net/websocket/handshake.rs` |
 | Your omnibox provider's host (user-chosen) | A suggestion provider you added in config | The window profile's Chromium network context, as search suggestions | Yes, plus extension and policy proxies | Off | Per profile cache | None | You approve the provider | Remove it from config | `crates/ardia-ui/src/omnibox/provider_queries.rs`, `crates/ardia-app/src/ntp_extras.rs` |
 | `chromeuxreport.googleapis.com` | Real-user field metrics for the origin a `devtools.perfTrace` call traced, read from the tab after the trace ends: only the origin, never a path or query, with the caller's own API key; skipped when the page changed origin during the trace | The app's own client | Yes | Never for a private window's page | Not tied to a profile | None; the API key the caller passed | Only when a control-socket caller sets `includeFieldData` and gives `fieldDataKey`; off otherwise | Don't pass `includeFieldData` | `crates/ardia-app/src/control_ops/perf.rs` |
 
 Folder sync makes no network request: it writes sealed files to a folder you pick and the folder's own service carries
-them (`packages/sync/sync.md`). Only Google Drive sync, listed above, sends anything itself. The phone apps (`apps/iphone`,
-`apps/android`) are out of scope here, except for their site icons.
+them (`packages/sync/sync.md`). Only Google Drive sync and Ardia Sync, listed above, send anything themselves. The phone
+apps (`apps/iphone`, `apps/android`) are out of scope here, except for their site icons.
 
 ### Site icons on phones
 
@@ -207,6 +208,8 @@ can be opened by other programs running as the same Windows user. `BREAKPAD_DUMP
 
 Pages, links and patterns: Ardia opens these only as pages you navigate to, or matches them as text.
 
+- Ardia Sync's Stripe pages, `checkout.stripe.com` and `billing.stripe.com`, open as pages when you subscribe or manage your
+  subscription. Ardia only checks that the address its relay returned is on one of them.
 - Search engines' result pages (searches open as pages): `www.google.com`, `www.bing.com`, `duckduckgo.com`,
   `www.ecosia.org`, `search.brave.com`, `www.startpage.com`, `search.yahoo.com`, `www.baidu.com`, `yandex.com`,
   `kagi.com`, `www.perplexity.ai`, `chatgpt.com`, `claude.ai`.

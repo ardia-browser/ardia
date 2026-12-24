@@ -1,22 +1,32 @@
 pub mod adapters;
+mod chain_outage;
 pub mod choices;
 #[cfg(any(windows, test))]
 mod cloud_folders;
 pub mod commits;
+mod device_details;
+mod doc_edits;
 mod drive;
+mod engine_billing;
+mod engine_pairing;
+mod engine_thread;
 mod folder_news;
+mod folder_paths;
 pub mod host;
 pub mod keys;
 pub mod links;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
+pub mod pairing;
 pub mod pin_choices;
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
 mod platform;
 pub mod policy;
 pub mod profile_sync;
+pub mod relay;
 pub mod remote_tab;
+mod scope_sync;
 pub mod session_marks;
 mod setting_edits;
 pub mod store;
@@ -54,21 +64,18 @@ use std::time::{Duration, Instant};
 
 use ardia_state::sync::SyncDoc;
 use ardia_state::sync_api::{
-    FolderInfo, FolderRecreateResult, PhraseProblem, SyncState, google_drive_account,
-    google_drive_location,
+    DEFAULT_RELAY_URL, FolderInfo, FolderRecreateResult, PhraseProblem, SyncState,
+    google_drive_account, google_drive_location, relay_location, relay_url,
 };
 use ardia_state::sync_engine::Clock;
-use ardia_state::sync_engine::scope::{
-    ScopeOptions, ScopeState, SyncScopeArgs, TransportError, compact, sync_scope,
-    take_session_base_writes,
-};
+use ardia_state::sync_engine::scope::TransportError;
 use ardia_state::{BrowserStore, ProfileId};
 use ardia_telemetry::Consent;
 use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
+use adapters::{AdapterMemory, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};
 use host::SyncHost;
 pub use host::device_name;
@@ -78,8 +85,21 @@ pub use store::Scopes;
 use store::{CommitError, Durable, RealFs, StoreHandle};
 use vault::{ChainStatus, NewFolderError, Ubiquity, Vault};
 
+use chain_outage::{FolderLoss, folder_loss_after};
+pub use chain_outage::{
+    has_scope_data, note_chain_healthy, note_chain_missing, reseed_scopes, reseeding,
+};
+pub use device_details::this_device_details;
+#[cfg(test)]
+use folder_paths::folder_key;
+use folder_paths::writable;
+pub use folder_paths::{answer_folder_path, folder_answer_with, ordinary_default_folder};
+use scope_sync::{note_session_writes, reseed_one};
+
 pub const CYCLE_MS: u64 = 15_000;
+pub const RELAY_IDLE_CYCLE_MS: u64 = 300_000;
 pub const AFTER_EDIT_MS: u64 = 3_000;
+pub const RELAY_AFTER_EDIT_MS: u64 = 50;
 const FOLDER_WATCH_DEBOUNCE_MS: u64 = 75;
 pub const QUIT_WAIT: Duration = Duration::from_secs(3);
 pub const CHAIN_OUTAGE: &str = "chainOutage";
@@ -93,6 +113,14 @@ pub use policy::SyncPlatformPolicy;
 
 pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")
+}
+
+pub fn history_scope(sync_id: &str) -> String {
+    format!("p:{sync_id}:h")
+}
+
+fn owes_outgoing(state: &ardia_state::sync_engine::scope::ScopeState) -> bool {
+    !state.outbox.is_empty() || state.journal.as_ref().is_some_and(|j| !j.is_empty())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -131,6 +159,7 @@ pub struct SyncEngine {
     schedule: Arc<Mutex<Schedule>>,
     wake: Arc<Condvar>,
     stopping: AtomicBool,
+    setup: Mutex<()>,
     remote_edits: Mutex<()>,
     folder_op: AtomicBool,
     drive_sign_in: AtomicBool,
@@ -143,8 +172,28 @@ pub struct SyncEngine {
     device_name: String,
     details: DeviceDetails,
     edit_clock: Mutex<Clock>,
+    relay_clients: Mutex<std::collections::HashMap<(String, String, String), Arc<relay::Relay>>>,
+    relay_stream: Mutex<Option<(String, relay::StreamGuard)>>,
+    active_pairing: Mutex<Option<ActivePairing>>,
+    pending_join: Mutex<Option<PendingPairingJoin>>,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
+}
+
+struct ActivePairing {
+    slot_id: String,
+    code: String,
+    relay_url: String,
+    keypair: pairing::PairingKeypair,
+}
+
+struct PendingPairingJoin {
+    slot_id: String,
+    code: String,
+    relay_url: String,
+    opener_pub: [u8; 32],
+    joiner_keypair: pairing::PairingKeypair,
+    device_key_seed: zeroize::Zeroizing<[u8; 32]>,
 }
 
 #[cfg(test)]
@@ -169,8 +218,19 @@ struct TestHooks {
     settings_thread_refused: bool,
 }
 
+const RELAY_KEY_SUPERSEDED: &str = "This Ardia Sync setup is from an earlier version. Turn sync off, create a new Recovery Kit on one trusted computer, and pair your other devices again. Don't reuse your old recovery phrase.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unlock {
+    Opened,
+    Locked,
+    Superseded,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOnError {
+    PaymentRequired,
+    Relay(String),
     Unavailable,
     Keychain(String),
     Folder(String),
@@ -216,6 +276,8 @@ impl Drop for CycleTimer {
 impl TurnOnError {
     pub fn text(&self) -> String {
         match self {
+            TurnOnError::PaymentRequired => "Subscribe to finish setting up Ardia Sync.".to_owned(),
+            TurnOnError::Relay(problem) => problem.clone(),
             TurnOnError::Unavailable => "Sync isn’t available in this build.".to_owned(),
             TurnOnError::Keychain(store) => format!("Couldn’t save the sync key in {store}."),
             TurnOnError::Folder(problem) => format!("Couldn’t use that folder: {problem}"),
@@ -228,72 +290,6 @@ pub use ardia_state::platform_copy::{COMPUTER, COMPUTER_TITLE, OS_NAME, SECRET_S
 fn now_ms() -> i64 {
     ardia_state::store::now_ms()
 }
-
-pub fn folder_answer_with(
-    chosen: Option<FolderInfo>,
-    cleanup_pending: bool,
-    drive_offered: bool,
-    icloud_available: bool,
-) -> Option<FolderInfo> {
-    chosen.or_else(|| {
-        (cleanup_pending && drive_offered).then(|| FolderInfo {
-            icloud_available,
-            drive_cleanup_pending: true,
-            ..FolderInfo::default()
-        })
-    })
-}
-
-pub fn answer_folder_path(
-    platform: ardia_state::platform_copy::Platform,
-    path: Option<String>,
-    enabled_folder: Option<&str>,
-    has_sync_data: impl FnOnce(&str) -> bool,
-) -> Option<String> {
-    let saved = enabled_folder.filter(|saved| !saved.trim().is_empty());
-    match path.filter(|path| !path.trim().is_empty()) {
-        Some(path)
-            if saved.is_some_and(|saved| {
-                folder_key(platform, saved) == folder_key(platform, &path)
-            }) =>
-        {
-            Some(path)
-        }
-        path => ardia_state::sync_api::chosen_folder(platform, path, has_sync_data),
-    }
-}
-
-fn folder_key(platform: ardia_state::platform_copy::Platform, path: &str) -> String {
-    if !matches!(platform, ardia_state::platform_copy::Platform::Windows) {
-        let kept = path.trim_end_matches('/').len().max(1).min(path.len());
-        return path[..kept].to_owned();
-    }
-    let key = path.replace('/', "\\").to_lowercase();
-    let trimmed = key.trim_end_matches('\\');
-    if trimmed.is_empty() {
-        return key;
-    }
-    if trimmed.len() < key.len() && is_drive(trimmed) {
-        return format!("{trimmed}\\");
-    }
-    trimmed.to_owned()
-}
-
-fn is_drive(path: &str) -> bool {
-    let mut chars = path.chars();
-    matches!(
-        (chars.next(), chars.next(), chars.next()),
-        (Some(letter), Some(':'), None) if letter.is_ascii_alphabetic()
-    )
-}
-
-pub fn this_device_details(version: String) -> DeviceDetails {
-    DeviceDetails {
-        version: Some(version),
-        os: host::os_label(),
-    }
-}
-
 impl SyncEngine {
     #[allow(clippy::too_many_arguments)]
     pub fn with_parts(
@@ -346,10 +342,11 @@ impl SyncEngine {
             .ok()
             .filter(|waiting| *waiting)
             .and_then(|_| store::migrate::legacy_doc(fs.as_ref(), data_dir))
-            .and_then(|doc| doc.device_id.filter(|_| doc.enabled))
-            .and_then(|device| {
+            .filter(|doc| doc.enabled)
+            .and_then(|doc| {
+                let device = doc.device_id.clone()?;
                 outside
-                    .key_for(&device)
+                    .key_for(&device, doc.folder.as_deref())
                     .ok()
                     .flatten()
                     .map(|key| (device, key))
@@ -438,6 +435,7 @@ impl SyncEngine {
             schedule: Arc::new(Mutex::new(Schedule::default())),
             wake: Arc::new(Condvar::new()),
             stopping: AtomicBool::new(false),
+            setup: Mutex::new(()),
             remote_edits: Mutex::new(()),
             folder_op: AtomicBool::new(false),
             drive_sign_in: AtomicBool::new(false),
@@ -450,6 +448,10 @@ impl SyncEngine {
             device_name,
             details,
             edit_clock: Mutex::new(Clock::new("", None)),
+            relay_clients: Mutex::new(std::collections::HashMap::new()),
+            relay_stream: Mutex::new(None),
+            active_pairing: Mutex::new(None),
+            pending_join: Mutex::new(None),
             #[cfg(test)]
             hooks: Mutex::new(TestHooks::default()),
         })
@@ -515,6 +517,26 @@ impl SyncEngine {
 
     pub fn folder_info(&self, path: Option<&str>) -> FolderInfo {
         let default = self.default_folder().unwrap_or_default();
+        let default_relay = relay_location(DEFAULT_RELAY_URL);
+        let path = if path.is_none() && !self.local_folders {
+            Some(default_relay.as_str())
+        } else {
+            path
+        };
+        if let Some((location, url)) = path.and_then(|path| relay_url(path).map(|url| (path, url)))
+        {
+            let reachable = relay::Relay::probe_health(url);
+            return FolderInfo {
+                path: location.to_owned(),
+                default_path: default.to_string_lossy().into_owned(),
+                icloud_available: self.icloud_available(),
+                in_icloud: false,
+                exists: reachable,
+                writable: reachable,
+                has_sync_data: false,
+                drive_cleanup_pending: false,
+            };
+        }
         if let Some((location, account)) =
             path.and_then(|path| google_drive_account(path).map(|account| (path, account)))
         {
@@ -557,17 +579,36 @@ impl SyncEngine {
             let doc = self.doc.lock();
             doc.enabled.then(|| doc.folder.clone()).flatten()
         };
+        let cleanup_pending = self.pending_drive_cleanup().is_some();
         let chosen = answer_folder_path(
             self.policy().platform,
             path,
             enabled_folder.as_deref(),
             |path| vault::has_sync_data(Path::new(path)),
         )
-        .or_else(|| self.default_folder_path())
+        .or_else(|| {
+            let default_folder = self.default_folder_path();
+            if default_folder
+                .as_deref()
+                .is_some_and(|p| vault::has_sync_data(Path::new(p)))
+            {
+                return default_folder;
+            }
+            if cleanup_pending && drive::configured() {
+                return None;
+            }
+            if !self.local_folders {
+                Some(ardia_state::sync_api::relay_location(
+                    ardia_state::sync_api::DEFAULT_RELAY_URL,
+                ))
+            } else {
+                default_folder
+            }
+        })
         .map(|path| self.folder_info(Some(&path)));
         folder_answer_with(
             chosen,
-            self.pending_drive_cleanup().is_some(),
+            cleanup_pending,
             drive::configured(),
             self.icloud_available(),
         )
@@ -587,16 +628,140 @@ impl SyncEngine {
         drive::Credentials::for_directory(&self.data_dir, account)
     }
 
-    fn vault_with_keys(
+    fn relay_for(
+        &self,
+        url: &str,
+        keys: &ardia_state::sync_engine::sync_core::SyncKeys,
+        device_id: &str,
+    ) -> Result<Arc<relay::Relay>, relay::RelayError> {
+        self.relay_with_key(url, keys, device_id, || {
+            relay::Relay::load_or_create_device_key(self.key_store.as_ref(), device_id)
+        })
+    }
+
+    fn relay_with_key(
+        &self,
+        url: &str,
+        keys: &ardia_state::sync_engine::sync_core::SyncKeys,
+        device_id: &str,
+        signing_key: impl FnOnce() -> Result<ed25519_dalek::SigningKey, relay::RelayError>,
+    ) -> Result<Arc<relay::Relay>, relay::RelayError> {
+        let key = (
+            url.trim_end_matches('/').to_owned(),
+            keys.chain_tag().to_owned(),
+            device_id.to_owned(),
+        );
+        if let Some(existing) = self.relay_clients.lock().get(&key) {
+            return Ok(Arc::clone(existing));
+        }
+        let signing_key = signing_key()?;
+        let client = Arc::new(relay::Relay::new(
+            key.0.clone(),
+            key.1.clone(),
+            key.2.clone(),
+            signing_key,
+        ));
+        self.relay_clients.lock().insert(key, Arc::clone(&client));
+        Ok(client)
+    }
+
+    fn discard_relay_device(&self, device: &str) {
+        relay::Relay::device_key_gone(self.key_store.as_ref(), device);
+        self.relay_clients
+            .lock()
+            .retain(|(_, _, known), _| known != device);
+    }
+
+    fn drop_relay_clients(&self) {
+        *self.relay_stream.lock() = None;
+        self.relay_clients.lock().clear();
+    }
+
+    pub fn uses_relay(&self) -> bool {
+        self.doc
+            .lock()
+            .folder
+            .as_deref()
+            .and_then(relay_url)
+            .is_some()
+    }
+
+    pub fn choose_relay(&self, url: Option<String>) -> Result<String, String> {
+        let target = url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_RELAY_URL);
+        let location = relay_location(target);
+        if relay_url(&location).is_none() {
+            return Err("Relay URL must use https:// (or http:// on localhost).".to_owned());
+        }
+        self.set_folder(&location)?;
+        Ok(location)
+    }
+
+    fn ensure_relay_stream(self: &Arc<Self>) {
+        let (enabled, folder, device) = {
+            let doc = self.doc.lock();
+            (doc.enabled, doc.folder.clone(), doc.device_id.clone())
+        };
+        let target = enabled
+            .then_some(())
+            .and_then(|_| folder.as_deref().and_then(relay_url).map(str::to_owned))
+            .zip(device)
+            .zip(self.keys.keys());
+        let Some(((url, device_id), keys)) = target else {
+            *self.relay_stream.lock() = None;
+            return;
+        };
+        let stream_key = format!("{url}|{}|{device_id}", keys.chain_tag());
+        if self
+            .relay_stream
+            .lock()
+            .as_ref()
+            .is_some_and(|(k, _)| k == &stream_key)
+        {
+            return;
+        }
+        if let Ok(client) = self.relay_for(&url, &keys, &device_id) {
+            let weak = Arc::downgrade(self);
+            let guard = client.spawn_stream(Arc::new(move || {
+                if let Some(me) = weak.upgrade() {
+                    me.schedule(Duration::ZERO);
+                }
+            }));
+            *self.relay_stream.lock() = Some((stream_key, guard));
+        }
+    }
+
+    fn vault_with_keys_and_device(
         &self,
         folder: &str,
         keys: Arc<ardia_state::sync_engine::sync_core::SyncKeys>,
+        device_id: Option<&str>,
     ) -> Vault {
+        if let Some(url) = relay_url(folder) {
+            let client = device_id.and_then(|device| {
+                self.relay_for(url, &keys, device)
+                    .inspect_err(|problem| log::warn!("[sync] no relay client: {problem}"))
+                    .ok()
+            });
+            return Vault::relay(keys, client);
+        }
         if let Some(account) = google_drive_account(folder) {
             Vault::google_drive(keys, self.drive_credentials(account))
         } else {
             Vault::new(Path::new(folder), keys, self.ubiquity.clone())
         }
+    }
+
+    fn vault_with_keys(
+        &self,
+        folder: &str,
+        keys: Arc<ardia_state::sync_engine::sync_core::SyncKeys>,
+    ) -> Vault {
+        let device = self.doc.lock().device_id.clone();
+        self.vault_with_keys_and_device(folder, keys, device.as_deref())
     }
 
     fn vault(&self, folder: &str) -> Option<Vault> {
@@ -674,7 +839,7 @@ impl SyncEngine {
             if enabled {
                 self.schedule(Duration::ZERO);
             } else {
-                self.set_folder(&chosen);
+                self.set_folder(&chosen)?;
             }
             ardia_telemetry::counts::count("sync_drive_connected");
             Ok(chosen)
@@ -683,146 +848,21 @@ impl SyncEngine {
         result
     }
 
-    pub fn start_loop(self: &Arc<Self>) {
-        let me = Arc::downgrade(self);
-        let schedule = Arc::clone(&self.schedule);
-        let wake = Arc::clone(&self.wake);
-        self.setting_edits.lock().looping = true;
-        let spawned = std::thread::Builder::new().name("ardia-sync".into()).spawn(
-            ardia_platform::scheduling::background(move || {
-                folder_news::run_loop(me, schedule, wake)
-            }),
-        );
-        if let Err(problem) = spawned {
-            self.setting_edits.lock().looping = false;
-            log::warn!("[sync] the sync thread couldn't start: {problem}");
-        }
-    }
-
-    pub fn prepare(&self) {
-        {
-            let inner = self.inner.lock();
-            inner
-                .writer
-                .consent_from(ardia_telemetry::counts::consent_in_scope());
-            let doc = inner.doc.lock();
-            if doc.enabled {
-                inner
-                    .writer
-                    .outside()
-                    .using(doc.device_id.as_deref(), doc.folder.as_deref());
-            }
-        }
-        let (enabled, device) = {
-            let inner = self.inner.lock();
-            let doc = inner.doc.lock();
-            (doc.enabled, doc.device_id.clone())
-        };
-        let problem = self.inner.lock().writer.problem();
-        if let Some(problem) = problem {
-            self.set_status(SyncState::Stalled, Some(problem), None);
-            return;
-        }
-        if enabled && let Some(device) = device {
-            let unlocked = self.unlock(&device);
-            self.inner.lock().writer.run_launch_effects();
-            if unlocked {
-                self.load_saved_state();
-                self.publish(None);
-                self.schedule(Duration::from_millis(500));
-            } else {
-                self.set_status(
-                    SyncState::Locked,
-                    Some(format!(
-                        "Enter your recovery phrase to keep syncing on this {COMPUTER}."
-                    )),
-                    None,
-                );
-            }
-        } else {
-            self.inner.lock().writer.run_launch_effects();
-            let retired = self.host.state().sync_retired();
-            if !retired.is_empty() {
-                self.host
-                    .post_action(ardia_state::actions::Action::ForgetSyncRetired {
-                        profiles: retired,
-                    });
-            }
-            self.settle_settings_without_sync();
-            self.publish(None);
-        }
-    }
-
-    pub fn shutdown(&self) -> bool {
-        self.shutdown_within(QUIT_WAIT)
-    }
-
-    pub fn shutdown_within(&self, wait: Duration) -> bool {
-        self.shutdown_by(Instant::now() + wait).succeeded
-    }
-
-    pub fn shutdown_by(&self, deadline: Instant) -> ardia_state::settled::Settled {
-        self.quitting.store(true, Ordering::Release);
-        let mut settled = true;
-        let mut committed = true;
-        {
-            let mut schedule = self.schedule.lock();
-            schedule.stop = true;
-            self.wake.notify_all();
-            while schedule.running && Instant::now() < deadline {
-                self.wake.wait_until(&mut schedule, deadline);
-            }
-            settled &= !schedule.running;
-        }
-        while (self.setting_edits_underway() || self.stopping.load(Ordering::Acquire))
-            && Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        settled &= self.setting_edits_ended() && !self.stopping.load(Ordering::Acquire);
-        let inner = self
-            .inner
-            .try_lock_for(deadline.saturating_duration_since(Instant::now()));
-        let inner_taken = inner.is_some();
-        if let Some(mut inner) = inner {
-            let Inner {
-                doc,
-                scopes,
-                writer,
-                clock,
-                ..
-            } = &mut *inner;
-            note_session_writes(&mut doc.lock(), scopes, writer);
-            let step = Step {
-                deltas: scopes.keys().cloned().collect(),
-                clock: clock.as_ref().map(Clock::last),
-                ..Step::default()
-            };
-            if let Err(problem) = writer.commit(doc, scopes, Live::None, step) {
-                log::warn!("[sync] couldn't save sync's state at quit: {problem}");
-                committed = false;
-            }
-        }
-        settled &= inner_taken;
-        if let Some(store) = &self.store {
-            match store.try_lock_for(deadline.saturating_duration_since(Instant::now())) {
-                Some(mut store) => store.close(),
-                None => {
-                    log::warn!("[sync] sync's state was busy at quit, so it wasn't closed");
-                    settled = false;
+    fn unlock(&self, device: &str) -> Unlock {
+        let relay = self.uses_relay();
+        match self.key_store.load(device) {
+            Some(secret) if keys::is_valid_key_secret(&secret, relay) => {
+                self.keys.set(Some(&secret));
+                if self.open_with_key(device) {
+                    Unlock::Opened
+                } else {
+                    Unlock::Locked
                 }
             }
-        }
-        ardia_state::settled::Settled::of(settled, committed)
-    }
-
-    fn unlock(&self, device: &str) -> bool {
-        match self.key_store.load(device) {
-            Some(entropy) if entropy.len() == keys::ENTROPY_BYTES => {
-                self.keys.set(Some(&entropy));
-                self.open_with_key(device)
+            Some(secret) if relay && keys::is_superseded_relay_secret(&secret) => {
+                Unlock::Superseded
             }
-            _ => false,
+            _ => Unlock::Locked,
         }
     }
 
@@ -1003,8 +1043,58 @@ impl SyncEngine {
     pub fn schedule(&self, delay: Duration) {
         let mut schedule = self.schedule.lock();
         let due = Instant::now() + delay;
-        schedule.due = Some(schedule.due.map_or(due, |known| known.min(due)));
+        if schedule.due.is_none_or(|known| due < known) {
+            schedule.due = Some(due);
+            schedule.due_kind = vault_parallel::DueKind::Sync;
+        }
         self.wake.notify_all();
+    }
+
+    pub(crate) fn idle_cycle_delay(&self) -> Duration {
+        if self.active_relay_ws_connected() {
+            Duration::from_millis(RELAY_IDLE_CYCLE_MS)
+        } else {
+            Duration::from_millis(CYCLE_MS)
+        }
+    }
+
+    fn active_relay_ws_connected(&self) -> bool {
+        let (enabled, folder, device) = {
+            let doc = self.doc.lock();
+            (doc.enabled, doc.folder.clone(), doc.device_id.clone())
+        };
+        let Some(url) = enabled
+            .then_some(())
+            .and_then(|_| folder.as_deref().and_then(relay_url))
+            .map(|u| u.trim_end_matches('/').to_owned())
+        else {
+            return false;
+        };
+        let Some(device) = device else {
+            return false;
+        };
+        let Some(keys) = self.keys.keys() else {
+            return false;
+        };
+        let key = (url, keys.chain_tag().to_owned(), device);
+        self.relay_clients
+            .lock()
+            .get(&key)
+            .is_some_and(|client| client.ws_connected())
+    }
+
+    pub(crate) fn mark_relay_reconcile_due(&self) {
+        for client in self.relay_clients.lock().values() {
+            client.mark_all_scopes_dirty();
+        }
+    }
+
+    fn edit_delay(&self) -> Duration {
+        if self.uses_relay() {
+            Duration::from_millis(RELAY_AFTER_EDIT_MS)
+        } else {
+            Duration::from_millis(AFTER_EDIT_MS)
+        }
     }
 
     pub fn watched_folder(&self) -> Option<String> {
@@ -1012,7 +1102,9 @@ impl SyncEngine {
         doc.enabled
             .then(|| doc.folder.clone())
             .flatten()
-            .filter(|f| !f.trim().is_empty() && google_drive_account(f).is_none())
+            .filter(|f| {
+                !f.trim().is_empty() && google_drive_account(f).is_none() && relay_url(f).is_none()
+            })
     }
 
     pub fn note_folder_changed_paths(&self, paths: &[String]) {
@@ -1101,6 +1193,7 @@ impl SyncEngine {
                 now_ms(),
             )
         };
+        snapshot.view.phrase = self.keys.phrase_availability();
         #[cfg(test)]
         if let Some(built) = built {
             built();
@@ -1198,15 +1291,24 @@ impl SyncEngine {
     }
 
     pub fn run_cycle_now(&self, retiring: bool, force_passwords: bool) {
-        self.exclusively(false, || {
-            let _span = ardia_profile::span(ardia_profile::Span::SyncCycle);
-            ardia_platform::scheduling::drained(|| self.cycle(retiring, force_passwords));
-        });
+        self.run_cycle_exclusively(retiring, force_passwords);
     }
 
-    fn cycle(&self, retiring: bool, force_passwords: bool) {
+    fn run_cycle_exclusively(
+        &self,
+        retiring: bool,
+        force_passwords: bool,
+    ) -> Option<relay::RelayRefusal> {
+        self.exclusively(false, || {
+            let _span = ardia_profile::span(ardia_profile::Span::SyncCycle);
+            ardia_platform::scheduling::drained(|| self.cycle(retiring, force_passwords))
+        })
+        .flatten()
+    }
+
+    fn cycle(&self, retiring: bool, force_passwords: bool) -> Option<relay::RelayRefusal> {
         if !retiring && self.stopping.load(Ordering::Acquire) {
-            return;
+            return None;
         }
         let consent = ardia_telemetry::counts::consent_in_scope();
         self.inner.lock().writer.consent_from(consent.clone());
@@ -1221,13 +1323,13 @@ impl SyncEngine {
                 1,
             );
             self.schedule(Duration::from_millis(AFTER_EDIT_MS));
-            return;
+            return None;
         }
         let (folder, device, setup) = {
             let inner = self.inner.lock();
             let doc = inner.doc.lock();
             if !doc.enabled || inner.status.state == SyncState::Locked {
-                return;
+                return None;
             }
             let setup = inner.writer.based_on().setup.clone();
             #[cfg(test)]
@@ -1236,23 +1338,34 @@ impl SyncEngine {
             began.into_iter().for_each(|began| began(&doc));
             match (doc.folder.clone(), doc.device_id.clone()) {
                 (Some(f), Some(d)) => (f, d, setup),
-                _ => return,
+                _ => return None,
             }
         };
         let _timed = CycleTimer::start(consent.clone());
-        let Some(vault) = self.vault(&folder) else {
-            return;
-        };
+        let vault = self.vault(&folder)?;
         #[cfg(test)]
         let hook = self.hooks.lock().vault_taken.take();
         #[cfg(test)]
         hook.into_iter().for_each(|hook| hook());
+        let finish = || {
+            let saved = self.save_landed();
+            vault
+                .relay_refusal()
+                .filter(|_| saved && self.inner.lock().writer.based_on().setup == setup)
+        };
         let was_offline = self.inner.lock().status.state == SyncState::Offline;
-        let chain = vault.status();
+        let (chain, relay_problem) = match vault.relay_hello() {
+            None => (vault.status(), None),
+            Some(Ok(_)) => (ChainStatus::Ok, None),
+            Some(Err(relay::RelayError::ChainMissing)) => (ChainStatus::Missing, None),
+            Some(Err(problem)) => (ChainStatus::Unavailable, Some(problem.to_string())),
+        };
         if chain != ChainStatus::Ok {
-            self.publish_chain_gone(chain, &folder, consent.as_ref(), was_offline);
-            self.save();
-            return;
+            if relay_problem.is_some() && !retiring {
+                let _ = self.journal_offline_edits(&device, setup.as_ref());
+            }
+            self.publish_chain_gone(chain, &folder, consent.as_ref(), was_offline, relay_problem);
+            return finish();
         }
         let outcome = ardia_telemetry::counts::counting_under(consent.clone(), || {
             self.reseed_pending(&vault, &device, setup.as_ref())
@@ -1261,20 +1374,20 @@ impl SyncEngine {
                 })
         });
         let broken = self.inner.lock().writer.take_broken();
-        match broken {
+        match &broken {
             Some(CommitError::Stale) => {
                 self.reload_from_head();
                 self.schedule(Duration::ZERO);
-                return;
+                return None;
             }
-            Some(CommitError::WrongSetup | CommitError::Closed) => return,
+            Some(CommitError::WrongSetup | CommitError::Closed) => return None,
             Some(problem) => {
                 self.inner.lock().writer.consent_from(consent.clone());
                 if outcome.is_ok() {
                     log::warn!("[sync] cycle couldn't save its state: {problem}");
                     self.publish_status(SyncState::Stalled, Some(problem.to_string()), None);
                     self.save();
-                    return;
+                    return None;
                 }
             }
             None => {}
@@ -1303,10 +1416,16 @@ impl SyncEngine {
                 }));
             }
             Err(problem) => {
-                self.cycle_failed(problem, &vault, &folder, consent.as_ref(), was_offline)
+                let relay_failure =
+                    broken.is_none() && matches!(problem, TransportError::Unreadable(_));
+                self.cycle_failed(problem, &vault, &folder, consent.as_ref(), was_offline);
+                if relay_failure {
+                    return finish();
+                }
             }
         }
         self.save();
+        None
     }
 
     fn cycle_failed(
@@ -1324,7 +1443,7 @@ impl SyncEngine {
                 self.schedule(Duration::ZERO);
             }
             Some(FolderLoss::Gone(status)) => {
-                self.publish_chain_gone(status, folder, consent, was_offline)
+                self.publish_chain_gone(status, folder, consent, was_offline, None)
             }
             None => match problem {
                 TransportError::Unreadable(_) => self.publish_status(
@@ -1348,6 +1467,7 @@ impl SyncEngine {
         folder: &str,
         consent: Option<&Consent>,
         was_offline: bool,
+        relay_problem: Option<String>,
     ) {
         let (state, error, data_missing) = match status {
             ChainStatus::Ok => return,
@@ -1355,7 +1475,11 @@ impl SyncEngine {
                 if !was_offline {
                     ardia_telemetry::counts::add_for(consent, "sync_folder_unavailable", 1);
                 }
-                let error = if let Some(account) = google_drive_account(folder) {
+                let error = if let Some(problem) = relay_problem {
+                    problem
+                } else if relay_url(folder).is_some() {
+                    relay::RelayError::Unavailable.to_string()
+                } else if let Some(account) = google_drive_account(folder) {
                     if self.drive_credentials(account).needs_access() {
                         drive::Problem::Access.to_string()
                     } else {
@@ -1612,7 +1736,7 @@ impl SyncEngine {
             log::warn!("[sync] recreating sync folder failed while uploading data: {message}");
             match folder_loss_after(&vault, &problem, false) {
                 Some(FolderLoss::Gone(status)) => {
-                    self.publish_chain_gone(status, folder, consent, false)
+                    self.publish_chain_gone(status, folder, consent, false, None)
                 }
                 _ => self.publish_status(SyncState::Stalled, Some(message.clone()), None),
             }
@@ -1620,162 +1744,6 @@ impl SyncEngine {
         }
         ardia_telemetry::counts::add_for(consent, "sync_folder_recreates", 1);
         FolderRecreateResult::Recreated
-    }
-
-    fn context(&self, inner: &Inner, device: &str, view: Option<&Arc<CycleView>>) -> CycleContext {
-        let doc = inner.doc.lock().clone();
-        let view = view
-            .cloned()
-            .unwrap_or_else(|| CycleView::new(&self.host, self.host.state()));
-        let state = view.state();
-        CycleContext {
-            removed_profile_keys: Arc::new(links::removed_record_keys(&doc, &inner.scopes, &state)),
-            removed_device_keys: Arc::new(links::removed_device_keys(&doc, &inner.scopes)),
-            keys: self.keys.keys(),
-            host: self.host.clone(),
-            view,
-            doc: inner.doc.clone(),
-            device_id: device.to_owned(),
-            device_name: self.device_name.clone(),
-            app_records: Arc::new(
-                inner
-                    .scopes
-                    .get(APP_SCOPE)
-                    .map(|s| s.records.clone())
-                    .unwrap_or_default(),
-            ),
-            memory: self.memory.clone(),
-            details: self.details.clone(),
-        }
-    }
-
-    fn sync_one(
-        &self,
-        inner: &mut Inner,
-        scope: &str,
-        vault: &Vault,
-        device: &str,
-        adapters: &mut [Box<dyn ardia_state::sync_engine::Adapter>],
-        view: Option<&Arc<CycleView>>,
-    ) -> Result<u64, TransportError> {
-        let history = scope != APP_SCOPE;
-        let quitting = self.quitting.clone();
-        let hold = move || quitting.load(Ordering::Acquire);
-        let Inner {
-            doc,
-            scopes,
-            writer,
-            clock,
-            ..
-        } = inner;
-        let doc: &Mutex<SyncDoc> = doc;
-        let clock = clock.get_or_insert_with(|| Clock::new(device, doc.lock().clock.as_deref()));
-        let mut state = scopes.shift_remove(scope).unwrap_or_default();
-        if writer.needs_reset(scope, &state)
-            && let Err(problem) =
-                writer.commit(doc, scopes, Live::State(scope, &mut state), Step::default())
-        {
-            scopes.insert(scope.to_owned(), state);
-            return Err(TransportError::Failed(problem.to_string()));
-        }
-        state.track_touched();
-        let expired =
-            |key: &str, value: &Value, now: i64| adapters::history::expired(key, value, now);
-        let result = {
-            let held = std::cell::RefCell::new((&mut *writer, &mut *scopes));
-            let scope_name = scope.to_owned();
-            let persist = |batches: &[ardia_state::sync_engine::LogFile]| {
-                let mut held = held.borrow_mut();
-                let (writer, others) = &mut *held;
-                let step = Step {
-                    outgoing: Some(batches.to_vec()),
-                    ..Step::default()
-                };
-                writer
-                    .commit(doc, others, Live::Named(&scope_name), step)
-                    .map(|_| ())
-                    .map_err(|problem| TransportError::Failed(problem.to_string()))
-            };
-            let persist_applying = |batch: &ardia_state::sync_engine::apply_batches::ApplyBatch| {
-                let mut held = held.borrow_mut();
-                let (writer, others) = &mut *held;
-                let step = Step {
-                    applying: ardia_state::sync_engine::apply_batches::chunks_of(batch),
-                    ..Step::default()
-                };
-                let written = writer
-                    .commit(doc, others, Live::Named(&scope_name), step)
-                    .map(|_| ())
-                    .map_err(|problem| TransportError::Failed(problem.to_string()));
-                if let Some(view) = view {
-                    view.refresh();
-                }
-                written
-            };
-            let before_apply = view.map(|view| {
-                Box::new(move || {
-                    view.refresh();
-                }) as Box<dyn FnMut()>
-            });
-            let before_durable = |durable: ardia_state::sync_engine::scope::Durable| {
-                let mut held = held.borrow_mut();
-                session_marks::moved(&mut doc.lock(), held.0, durable.session_writes);
-                Ok(())
-            };
-            let now = || now_ms();
-            #[allow(unused_mut)]
-            let mut options = ScopeOptions {
-                expired: history.then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
-                persist: Some(Box::new(persist)),
-                hold_apply: Some(&hold),
-                persist_applying: Some(Box::new(persist_applying)),
-                before_apply,
-                before_durable: Some(Box::new(before_durable)),
-                ..ScopeOptions::default()
-            };
-            #[cfg(test)]
-            {
-                let hooks = self.hooks.lock();
-                if let Some(launch) = hooks.launch.clone() {
-                    options.launch = launch;
-                }
-                if let Some(monotonic) = hooks.monotonic {
-                    options.monotonic = monotonic;
-                }
-            }
-            sync_scope(SyncScopeArgs {
-                scope,
-                state: &mut state,
-                transport: vault,
-                adapters,
-                clock,
-                device,
-                now: &now,
-                options,
-            })
-        };
-        if let Ok(cycle) = &result {
-            note_cycle_work(cycle.snapshot_bytes, cycle.reapplied);
-        }
-        let session_writes = take_session_base_writes(&mut state);
-        session_marks::moved(&mut doc.lock(), writer, session_writes);
-        let step = Step {
-            touched: Some(state.take_touched()),
-            deltas: vec![scope.to_owned()],
-            clock: Some(clock.last()),
-            ..Step::default()
-        };
-        if let Err(problem) = writer.commit(doc, scopes, Live::State(scope, &mut state), step) {
-            log::warn!("[sync] couldn't save this cycle's changes: {problem}");
-        }
-        let pending = state.pending;
-        scopes.insert(scope.to_owned(), state);
-        result.map(|cycle| {
-            ardia_telemetry::counts::add("sync_stamps_refused", cycle.stamps_refused);
-            ardia_telemetry::counts::add("sync_apply_steps_dropped", cycle.steps_dropped);
-            ardia_telemetry::counts::add("sync_applies_waited", cycle.applies_waited);
-            pending
-        })
     }
 
     fn cycle_scopes(
@@ -1856,6 +1824,7 @@ impl SyncEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        let split_history = vault.is_relay();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1879,7 +1848,13 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
-            let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
+            let mut list = adapters::profile_adapters_with_history(
+                &cx,
+                &profile,
+                retire,
+                force_passwords,
+                !split_history,
+            );
             self.sync_one(&mut inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
@@ -1895,6 +1870,41 @@ impl SyncEngine {
                 adapters::extensions::reconcile(&cx, &profile, &visible);
                 view.refresh();
             }
+            if split_history
+                && !retire
+                && !self.quitting.load(Ordering::Acquire)
+                && cx.type_synced("history", &profile)
+            {
+                let h_scope = history_scope(&link.sync_id);
+                inner
+                    .scopes
+                    .entry(h_scope.clone())
+                    .or_insert_with(|| links::scope_for_link(&link));
+                let h_cx = self.context(&inner, device, Some(&view));
+                let mut h_list = adapters::history_adapters(&h_cx, &profile);
+                if !h_list.is_empty() {
+                    self.sync_one(
+                        &mut inner,
+                        &h_scope,
+                        vault,
+                        device,
+                        &mut h_list,
+                        Some(&view),
+                    )?;
+                    pending += inner.scopes.get(&h_scope).map_or(0, |s| s.pending);
+                }
+            }
+            if split_history && retire {
+                let h_scope = history_scope(&link.sync_id);
+                if inner.scopes.get(&h_scope).is_some_and(owes_outgoing) {
+                    self.sync_one(&mut inner, &h_scope, vault, device, &mut [], Some(&view))?;
+                    pending += inner.scopes.get(&h_scope).map_or(0, |s| s.pending);
+                    if inner.scopes.get(&h_scope).is_some_and(owes_outgoing) {
+                        pending += 1;
+                        continue;
+                    }
+                }
+            }
             if retire {
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
@@ -1907,6 +1917,7 @@ impl SyncEngine {
                     }
                     drop(doc);
                     inner.scopes.shift_remove(&scope);
+                    inner.scopes.shift_remove(&history_scope(&link.sync_id));
                 }
             }
         }
@@ -1915,9 +1926,85 @@ impl SyncEngine {
 
     fn forget(&self, device: &str) {
         self.key_store.delete(device);
+        relay::Relay::device_key_gone(self.key_store.as_ref(), device);
+        self.drop_relay_clients();
         self.keys.set(None);
         owner_check::revoke();
         self.inner.lock().writer.outside().using(None, None);
+    }
+
+    fn journal_offline_edits(
+        &self,
+        device: &str,
+        setup: Option<&store::SetupId>,
+    ) -> Result<(), TransportError> {
+        struct OfflineTransport;
+        impl ardia_state::sync_engine::Transport for OfflineTransport {
+            fn max_payload_bytes(&self) -> Option<usize> {
+                Some(vault::RELAY_PAYLOAD_BYTES)
+            }
+            fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
+                Err(TransportError::Unreadable("offline".to_owned()))
+            }
+            fn read(
+                &self,
+                _scope: &str,
+                _known: &[String],
+            ) -> Result<ardia_state::sync_engine::Listing, TransportError> {
+                Err(TransportError::Unreadable("offline".to_owned()))
+            }
+            fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+                Err(TransportError::Unreadable("offline".to_owned()))
+            }
+        }
+        let mut inner = self.inner.lock();
+        SyncEngine::same_setup(&mut inner, setup)?;
+        let view = CycleView::new(&self.host, self.host.state());
+        let cx = self.context(&inner, device, Some(&view));
+        let mut app_list = adapters::app_adapters(&cx, false);
+        let offline = OfflineTransport;
+        let _ = self.sync_one_with(
+            &mut inner,
+            APP_SCOPE,
+            &offline,
+            device,
+            &mut app_list,
+            Some(&view),
+        );
+        drop(app_list);
+        let links_now: Vec<(String, ardia_state::sync::ProfileLink)> = inner
+            .doc
+            .lock()
+            .profiles
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (profile_id, link) in links_now {
+            let profile = ProfileId::new(profile_id.as_str());
+            let retiring = link.extra.get("retire") == Some(&Value::Bool(true));
+            if retiring || !link.enabled || !view.member(&profile) {
+                continue;
+            }
+            let scope = profile_scope(&link.sync_id);
+            if !inner.scopes.contains_key(&scope) {
+                continue;
+            }
+            let cx = self.context(&inner, device, Some(&view));
+            let mut prepared = None;
+            if let Some(state) = inner.scopes.get_mut(&scope) {
+                state.track_touched();
+                adapters::pinned::prepare_scope(&cx, &profile, state);
+                prepared = Some(state.take_touched());
+                view.refresh();
+            }
+            if let Some(touched) = prepared {
+                inner.writer.owe(&scope, touched);
+            }
+            let mut list = adapters::profile_adapters(&cx, &profile, false, false);
+            let _ =
+                self.sync_one_with(&mut inner, &scope, &offline, device, &mut list, Some(&view));
+        }
+        Ok(())
     }
 
     pub fn save(&self) {
@@ -2001,6 +2088,15 @@ impl SyncEngine {
             };
             if let Some(head) = writer.head() {
                 commits::carry_legacy_markers(&head.doc, &mut fresh);
+                fresh.pending_relay_devices = head.doc.pending_relay_devices.clone();
+            }
+            if let Some(url) = relay_url(folder)
+                && fresh
+                    .pending_relay_devices
+                    .get(url)
+                    .is_some_and(|id| id == device)
+            {
+                fresh.pending_relay_devices.shift_remove(url);
             }
             writer.consent_from(ardia_telemetry::counts::consent_in_scope());
             let here = self.host.state();
@@ -2052,6 +2148,21 @@ impl SyncEngine {
     }
 
     pub fn turn_on(&self, folder: &str) -> Result<(), TurnOnError> {
+        let default_relay;
+        let folder = if folder.is_empty() && !self.local_folders {
+            default_relay =
+                ardia_state::sync_api::relay_location(ardia_state::sync_api::DEFAULT_RELAY_URL);
+            default_relay.as_str()
+        } else {
+            folder
+        };
+        let _setup = self
+            .setup
+            .try_lock()
+            .ok_or_else(|| TurnOnError::Relay("Sync setup is already in progress.".to_owned()))?;
+        if let Some(url) = relay_url(folder) {
+            return self.turn_on_relay(url);
+        }
         if !self.policy().folder_sync_supported && google_drive_account(folder).is_none() {
             return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
         }
@@ -2059,10 +2170,11 @@ impl SyncEngine {
             .map_err(|_| TurnOnError::Unavailable)?;
         let entropy = ardia_state::sync_engine::sync_core::phrase::generate_entropy()
             .map_err(|_| TurnOnError::Unavailable)?;
-        if !self.key_store.save(&entropy[..], &device) {
+        let secret = keys::phrase_secret(&entropy, false).encode();
+        if !self.key_store.save(&secret, &device) {
             return Err(TurnOnError::Keychain(SECRET_STORE.to_owned()));
         }
-        self.keys.set(Some(&entropy[..]));
+        self.keys.set(Some(&secret));
         let ready = if google_drive_account(folder).is_some() {
             Ok(())
         } else {
@@ -2079,8 +2191,10 @@ impl SyncEngine {
             return Err(TurnOnError::Folder(problem));
         }
         if let Err(problem) = self.begin(folder, &device, false) {
-            if let Some(vault) = self.vault(folder)
-                && let Err(left) = vault.delete_chain()
+            if let Some(keys) = self.keys.keys()
+                && let Err(left) = self
+                    .vault_with_keys_and_device(folder, keys, Some(&device))
+                    .delete_chain()
             {
                 log::warn!("[sync] the new sync data couldn't be removed: {left}");
             }
@@ -2091,6 +2205,7 @@ impl SyncEngine {
     }
 
     pub fn enter_phrase(&self, folder: &str, text: &str) -> Result<(), PhraseProblem> {
+        let _setup = self.setup.try_lock().ok_or(PhraseProblem::Unavailable)?;
         let locked = {
             let inner = self.inner.lock();
             let doc = inner.doc.lock();
@@ -2108,41 +2223,77 @@ impl SyncEngine {
                 false,
             ),
         };
-        let entropy = phrase_entropy(text)?;
-        let keys = Arc::new(ardia_state::sync_engine::sync_core::SyncKeys::new(
-            &entropy[..],
-        ));
-        let probe = self.vault_with_keys(&folder, keys);
-        let matches = match probe.drive_chain_exists() {
-            Some(Err(drive::Problem::MarkerNotVisible)) => false,
-            Some(result) => result.map_err(|_| PhraseProblem::Unavailable)?,
-            None => probe.local_chain_state().map_err(|_| {
-                if vault::is_dir(Path::new(&folder)) {
-                    PhraseProblem::Unavailable
-                } else {
-                    PhraseProblem::FolderMissing
-                }
-            })?,
-        };
-        if !matches {
-            let found = if let Some(account) = google_drive_account(&folder) {
-                !drive::Drive::new(self.drive_credentials(account))
-                    .chains()
-                    .map_err(|_| PhraseProblem::Unavailable)?
-                    .is_empty()
-            } else {
-                vault::has_sync_data(Path::new(&folder))
-            };
-            return Err(if found {
-                PhraseProblem::Mismatch
-            } else {
-                PhraseProblem::NoData
-            });
+        let superseded = rejoin
+            && relay_url(&folder).is_some()
+            && self
+                .key_store
+                .load(&device)
+                .is_some_and(|stored| keys::is_superseded_relay_secret(&stored));
+        if superseded {
+            return Err(PhraseProblem::NoData);
         }
-        if !self.key_store.save(&entropy[..], &device) {
+        let entropy = phrase_entropy(text)?;
+        let secret = keys::phrase_secret(&entropy, relay_url(&folder).is_some());
+        let keys = Arc::new(secret.sync_keys());
+        let secret = secret.encode();
+        let mut enrolled = None;
+        if let Some(url) = relay_url(&folder) {
+            let client = self
+                .relay_for(url, &keys, &device)
+                .map_err(|_| PhraseProblem::Keychain)?;
+            if let Err(problem) = client.recover_with_entropy(&entropy[..]) {
+                if !rejoin {
+                    self.discard_relay_device(&device);
+                }
+                return Err(match problem {
+                    relay::RelayError::ChainMissing => PhraseProblem::NoData,
+                    relay::RelayError::Unauthorized => PhraseProblem::Mismatch,
+                    _ => PhraseProblem::Unavailable,
+                });
+            }
+            enrolled = (!rejoin).then_some(client);
+        } else {
+            let probe = self.vault_with_keys(&folder, keys);
+            let matches = match probe.drive_chain_exists() {
+                Some(Err(drive::Problem::MarkerNotVisible)) => false,
+                Some(result) => result.map_err(|_| PhraseProblem::Unavailable)?,
+                None => probe.local_chain_state().map_err(|_| {
+                    if vault::is_dir(Path::new(&folder)) {
+                        PhraseProblem::Unavailable
+                    } else {
+                        PhraseProblem::FolderMissing
+                    }
+                })?,
+            };
+            if !matches {
+                let found = if let Some(account) = google_drive_account(&folder) {
+                    !drive::Drive::new(self.drive_credentials(account))
+                        .chains()
+                        .map_err(|_| PhraseProblem::Unavailable)?
+                        .is_empty()
+                } else {
+                    vault::has_sync_data(Path::new(&folder))
+                };
+                return Err(if found {
+                    PhraseProblem::Mismatch
+                } else {
+                    PhraseProblem::NoData
+                });
+            }
+        }
+        let leave_relay = || {
+            if let Some(client) = &enrolled {
+                if let Err(left) = client.leave() {
+                    log::warn!("[sync] the relay still lists this device: {left}");
+                }
+                self.discard_relay_device(&device);
+            }
+        };
+        if !self.key_store.save(&secret, &device) {
+            leave_relay();
             return Err(PhraseProblem::Keychain);
         }
-        self.keys.set(Some(&entropy[..]));
+        self.keys.set(Some(&secret));
         if rejoin {
             if !self.open_with_key(&device) {
                 self.keys.set(None);
@@ -2156,6 +2307,7 @@ impl SyncEngine {
             self.schedule(Duration::ZERO);
         } else if let Err(problem) = self.begin(&folder, &device, true) {
             log::warn!("[sync] joining couldn't save sync.json: {problem}");
+            leave_relay();
             self.forget(&device);
             return Err(PhraseProblem::Unavailable);
         }
@@ -2195,8 +2347,24 @@ impl SyncEngine {
             .as_deref()
             .and_then(google_drive_account)
             .map(str::to_owned);
-        if self.status().state != SyncState::Locked {
-            self.run_cycle_now(true, false);
+        if let Some(url) = shown.as_deref().and_then(relay_url).filter(|_| delete_data) {
+            if let Err(problem) = self.delete_relay_data(url) {
+                self.stopping.store(false, Ordering::Release);
+                self.schedule(Duration::from_millis(AFTER_EDIT_MS));
+                return Err(problem);
+            }
+        } else if self.status().state != SyncState::Locked {
+            let refusal = self.run_cycle_exclusively(true, false);
+            if shown.as_deref().and_then(relay_url).is_some()
+                && refusal.is_none()
+                && self.inner.lock().scopes.iter().any(|(scope, state)| {
+                    scope.starts_with("p:") && scope.ends_with(":h") && owes_outgoing(state)
+                })
+            {
+                self.stopping.store(false, Ordering::Release);
+                self.schedule(Duration::from_millis(AFTER_EDIT_MS));
+                return Err("History changes are still waiting to sync. Reconnect and try turning sync off again.".into());
+            }
         }
         #[cfg(test)]
         let hook = self.hooks.lock().retired.take();
@@ -2226,12 +2394,16 @@ impl SyncEngine {
             };
             if let Some(head) = writer.head() {
                 commits::carry_legacy_markers(&head.doc, &mut fresh);
+                fresh.pending_relay_devices = head.doc.pending_relay_devices.clone();
             }
             let consent = ardia_telemetry::counts::consent_in_scope();
             writer.consent_from(consent.clone());
             let device = doc.lock().device_id.clone();
             writer.outside().using(None, None);
-            let target = delete_data.then(|| folder.clone().or(shown)).flatten();
+            let target = delete_data
+                .then(|| folder.clone().or(shown))
+                .flatten()
+                .filter(|location| relay_url(location).is_none());
             let unmigrated = writer.deferred();
             let stalled = self
                 .store
@@ -2261,6 +2433,8 @@ impl SyncEngine {
                         .map(|head| (*head.doc).clone())
                         .unwrap_or(fresh);
                     *doc.lock() = committed;
+                    self.keys.set(None);
+                    owner_check::revoke();
                     scopes.clear();
                     *clock = None;
                     *status = EngineStatus::default();
@@ -2274,6 +2448,7 @@ impl SyncEngine {
                 "Sync was turned off, but the disk hasn't confirmed it yet, so its key is kept until it does: {problem}"
             );
             self.memory.lock().clear();
+            self.drop_relay_clients();
             self.stopping.store(false, Ordering::Release);
             self.settle_settings_without_sync();
             self.publish_status(SyncState::Off, Some(error.clone()), None);
@@ -2290,6 +2465,7 @@ impl SyncEngine {
             return Err(error);
         }
         self.memory.lock().clear();
+        self.drop_relay_clients();
         {
             let mut schedule = self.schedule.lock();
             schedule.forget_wakes();
@@ -2302,6 +2478,22 @@ impl SyncEngine {
         } else {
             Ok(())
         }
+    }
+
+    fn delete_relay_data(&self, url: &str) -> Result<(), String> {
+        let device = self.doc.lock().device_id.clone();
+        let Some((keys, device)) = self.keys.keys().zip(device) else {
+            return Err(
+                "Enter your recovery phrase before deleting your synced data. Nothing was deleted."
+                    .to_owned(),
+            );
+        };
+        self.relay_for(url, &keys, &device)
+            .and_then(|relay| relay.delete_chain())
+            .map_err(|problem| match problem {
+                relay::RelayError::Unauthorized => "This device was removed from sync, so it can’t delete your synced data. Delete it from a device that’s still syncing.".to_owned(),
+                problem => format!("Your synced data wasn’t deleted, and sync is still on. {problem}"),
+            })
     }
 
     fn confirm_saved(&self) -> Result<(), String> {
@@ -2320,157 +2512,42 @@ impl SyncEngine {
         Err("Sync was turned off, but the disk hasn't confirmed it yet.".to_owned())
     }
 
-    fn doc_changed(&self) -> bool {
-        let saved = self.save_landed();
-        self.publish(None);
-        if self.enabled() {
-            self.schedule(Duration::ZERO);
-        }
-        saved
-    }
-
-    fn save_setting_alone(&self, op: &commits::DocOp) -> Result<(), CommitError> {
-        for attempt in 0..2 {
-            let mut inner = self.inner.lock();
-            inner
-                .writer
-                .consent_from(ardia_telemetry::counts::consent_in_scope());
-            let Inner {
-                doc,
-                scopes,
-                writer,
-                ..
-            } = &mut *inner;
-            let step = Step {
-                doc_edit: Some(commits::DocEdit(op.clone())),
-                ..Step::default()
-            };
-            match writer.commit(doc, scopes, Live::None, step) {
-                Ok(_) | Err(CommitError::Unsynced(_)) => return Ok(()),
-                Err(CommitError::Stale) if attempt == 0 => {
-                    writer.take_broken();
-                    drop(inner);
-                    self.reload_from_head();
-                }
-                Err(problem) => return Err(problem),
-            }
-        }
-        Err(CommitError::Stale)
-    }
-
-    fn edit_setting(&self, op: commits::DocOp, ack: Option<choices::ChoiceAck>) -> bool {
-        #[cfg(test)]
-        let staged = self.hooks.lock().setting_staged.take();
-        #[cfg(test)]
-        staged.into_iter().for_each(|staged| staged());
-        if let Err(problem) = self.save_setting_alone(&op) {
-            log::warn!(
-                "[sync] the sync setting couldn't be saved, so it wasn't applied: {problem}"
-            );
-            self.publish(None);
-            if let Some(ack) = ack {
-                ack.answer(false);
-            }
-            return false;
-        }
-        self.publish(None);
-        if let Some(ack) = ack {
-            ack.answer(true);
-        }
-        self.doc_changed();
-        true
-    }
-
-    pub fn edit_doc(&self, edit: impl FnOnce(&mut SyncDoc, &Scopes) -> bool) -> bool {
-        self.edit_doc_saved(edit).is_some()
-    }
-
-    fn edit_doc_saved(&self, edit: impl FnOnce(&mut SyncDoc, &Scopes) -> bool) -> Option<bool> {
-        let changed = {
-            let inner = self.inner.lock();
-            let mut doc = inner.doc.lock();
-            edit(&mut doc, &inner.scopes)
-        };
-        changed.then(|| self.doc_changed())
-    }
-
-    pub fn set_type_synced(&self, data_type: &str, on: bool) -> bool {
-        self.set_type_synced_then(data_type, on, None)
-    }
-
-    fn set_type_synced_then(
-        &self,
-        data_type: &str,
-        on: bool,
-        ack: Option<choices::ChoiceAck>,
-    ) -> bool {
-        let named = data_type.to_owned();
-        let landed = self.edit_setting(
-            Arc::new(move |doc: &mut SyncDoc| {
-                doc.types.insert(named.clone(), on);
-                true
-            }),
-            ack,
-        );
-        if landed && data_type == "settings" && !on {
-            self.settle_settings_without_sync();
-        }
-        landed
-    }
-
-    pub fn set_profile_synced(&self, profile: &ProfileId, on: bool) -> bool {
-        self.set_profile_synced_then(profile, on, None)
-    }
-
-    fn set_profile_synced_then(
-        &self,
-        profile: &ProfileId,
-        on: bool,
-        ack: Option<choices::ChoiceAck>,
-    ) -> bool {
-        let profile = profile.clone();
-        self.edit_setting(
-            Arc::new(move |doc: &mut SyncDoc| {
-                crate::profile_sync::mark_profile_synced(doc, &profile, on)
-            }),
-            ack,
-        )
-    }
-
-    pub fn set_open_tabs_synced(&self, profile: &ProfileId, on: bool) -> bool {
-        self.set_open_tabs_synced_then(profile, on, None)
-    }
-
-    fn set_open_tabs_synced_then(
-        &self,
-        profile: &ProfileId,
-        on: bool,
-        ack: Option<choices::ChoiceAck>,
-    ) -> bool {
-        let profile = profile.clone();
-        self.edit_setting(
-            Arc::new(move |doc: &mut SyncDoc| {
-                if !doc.profiles.contains_key(profile.as_str()) {
-                    return false;
-                }
-                crate::profile_sync::mark_open_tabs_synced(doc, &profile, on);
-                true
-            }),
-            ack,
-        )
-    }
-
-    pub fn set_folder(&self, path: &str) {
+    pub fn set_folder(&self, path: &str) -> Result<(), String> {
+        let _setup = self
+            .setup
+            .try_lock()
+            .ok_or("Sync setup is already in progress.")?;
         let mut previous = None;
-        let changed = self.edit_doc(|doc, _| {
-            if doc.enabled || doc.folder.as_deref() == Some(path) {
+        let mut enabled = false;
+        let saved = self.edit_doc_saved(|doc, _| {
+            enabled = doc.enabled;
+            if enabled || doc.folder.as_deref() == Some(path) {
                 return false;
             }
             previous = doc.folder.replace(path.to_owned());
             true
         });
-        if changed && let Some(account) = previous.as_deref().and_then(google_drive_account) {
-            self.drive_credentials(account).forget();
+        if enabled {
+            return Err("Stop syncing before choosing another sync location.".to_owned());
+        }
+        match saved {
+            None => Ok(()),
+            Some(true) => {
+                if let Some(account) = previous.as_deref().and_then(google_drive_account) {
+                    self.drive_credentials(account).forget();
+                }
+                Ok(())
+            }
+            Some(false) => {
+                self.edit_doc(|doc, _| {
+                    if doc.enabled || doc.folder.as_deref() != Some(path) {
+                        return false;
+                    }
+                    doc.folder = previous.take();
+                    true
+                });
+                Err("The sync location couldn’t be saved. Try again.".to_owned())
+            }
         }
     }
 
@@ -2610,6 +2687,25 @@ impl SyncEngine {
         if self.stopping() {
             return false;
         }
+        let (folder, my_device) = {
+            let doc = self.doc.lock();
+            (doc.folder.clone(), doc.device_id.clone())
+        };
+        if let (Some(url), Some(my_dev), Some(keys)) = (
+            folder.as_deref().and_then(relay_url),
+            my_device.as_deref(),
+            self.keys.keys(),
+        ) {
+            let revoked = self
+                .relay_for(url, &keys, my_dev)
+                .and_then(|client| client.revoke_device(id));
+            if let Err(problem) = revoked
+                && !matches!(problem, relay::RelayError::NotFound)
+            {
+                log::warn!("[sync] the relay still lists that device: {problem}");
+                return false;
+            }
+        }
         self.edit_doc(|doc, scopes| links::mark_device_removed(doc, scopes, id))
     }
 
@@ -2618,234 +2714,14 @@ impl SyncEngine {
     }
 
     pub fn note_store_edit(&self) {
-        if self.enabled() && !self.schedule.lock().running {
-            self.schedule(Duration::from_millis(AFTER_EDIT_MS));
-        }
-    }
-
-    pub fn note_pin_choices(
-        &self,
-        prev: &ardia_state::BrowserState,
-        next: &ardia_state::BrowserState,
-    ) {
-        if pin_choices::writing_from_sync() {
+        if !self.enabled() {
             return;
         }
-        let marks = pin_choices::choice_marks(prev, next);
-        if marks.is_empty() {
-            return;
-        }
-        let (device, saved_clock) = {
-            let doc = self.doc.lock();
-            (doc.device_id.clone().unwrap_or_default(), doc.clock.clone())
-        };
-        let stamps: Vec<String> = {
-            let mut clock = self.edit_clock.lock();
-            #[cfg(test)]
-            let hook = self.hooks.lock().edit_clock_held.clone();
-            #[cfg(test)]
-            hook.into_iter().for_each(|hook| hook());
-            if clock.device() != device {
-                let mut fresh = Clock::new(&device, saved_clock.as_deref());
-                fresh.observe(&clock.last());
-                *clock = fresh;
-            }
-            marks.iter().map(|_| clock.tick()).collect()
-        };
-        let store = self.host.store().clone();
-        let apply = move || {
-            pin_choices::from_sync(|| {
-                store.edit(|current| {
-                    let mut stamps = stamps.iter().cloned();
-                    let mut stamp = || stamps.next().unwrap_or_default();
-                    pin_choices::with_marks(current, &marks, &mut stamp).map(|next| (next, ()))
-                })
-            });
-        };
-        if self.host.has_main() {
-            self.host.post(move |_| apply());
-        } else {
-            apply();
+        let applied_by_cycle = self.schedule.lock().running && pin_choices::writing_from_sync();
+        if !applied_by_cycle {
+            self.schedule(self.edit_delay());
         }
     }
-
-    pub fn record_open_tab_closes(&self, closes: &[(ProfileId, String)]) {
-        if closes.is_empty() || self.quitting.load(Ordering::Acquire) {
-            return;
-        }
-        let recorded = adapters::tabs::record_open_tab_closes(&mut self.doc.lock(), closes);
-        if recorded {
-            self.schedule(Duration::from_millis(AFTER_EDIT_MS));
-        }
-    }
-}
-
-enum FolderLoss {
-    Back,
-    Gone(ChainStatus),
-}
-
-fn folder_loss_after(
-    vault: &Vault,
-    problem: &TransportError,
-    first_look: bool,
-) -> Option<FolderLoss> {
-    if !matches!(problem, TransportError::ChainMissing) {
-        return None;
-    }
-    Some(match vault.status() {
-        ChainStatus::Ok if first_look => FolderLoss::Back,
-        ChainStatus::Ok => FolderLoss::Gone(ChainStatus::Missing),
-        gone => FolderLoss::Gone(gone),
-    })
-}
-
-fn outage_consent(outage: &Value) -> Option<Consent> {
-    outage
-        .get("seen")
-        .and_then(Value::as_str)
-        .and_then(Consent::from_epoch)
-}
-
-pub fn note_chain_missing(
-    doc: &mut SyncDoc,
-    folder: &str,
-    consent: Option<&Consent>,
-    verdict: bool,
-) {
-    let mut outage = doc
-        .extra
-        .get(CHAIN_OUTAGE)
-        .filter(|outage| outage.get("folder").and_then(Value::as_str) == Some(folder))
-        .cloned()
-        .unwrap_or_else(|| {
-            serde_json::json!({
-                "folder": folder,
-                "seen": consent.map(|c| c.epoch().to_owned()),
-                "counted": false,
-            })
-        });
-    let seen = outage_consent(&outage);
-    let counted = outage.get("counted").and_then(Value::as_bool) == Some(true);
-    if verdict && !counted && ardia_telemetry::still_valid(seen.as_ref()) {
-        outage["counted"] = Value::Bool(true);
-        ardia_telemetry::counts::add_for(seen.as_ref(), "sync_chain_missing_cycles", 1);
-    }
-    doc.extra.insert(CHAIN_OUTAGE.into(), outage);
-}
-
-pub fn note_chain_healthy(doc: &mut SyncDoc, folder: &str) {
-    let Some(outage) = doc.extra.shift_remove(CHAIN_OUTAGE) else {
-        return;
-    };
-    let seen = outage_consent(&outage);
-    if outage.get("folder").and_then(Value::as_str) == Some(folder)
-        && outage.get("counted").and_then(Value::as_bool) == Some(true)
-        && ardia_telemetry::still_valid(seen.as_ref())
-    {
-        ardia_telemetry::counts::add_for(seen.as_ref(), "sync_chain_returns", 1);
-    }
-}
-
-pub fn reseed_scopes(doc: &SyncDoc) -> Vec<String> {
-    doc.extra
-        .get(RESEED_SCOPES)
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub fn reseeding(doc: &SyncDoc) -> bool {
-    !reseed_scopes(doc).is_empty()
-        || doc.extra.get(RESEED_CYCLE_OWED).and_then(Value::as_bool) == Some(true)
-}
-
-pub fn has_scope_data(state: &ScopeState) -> bool {
-    !state.records.is_empty()
-        || !state.outbox.is_empty()
-        || state.journal.as_ref().is_some_and(|j| !j.is_empty())
-        || !state.vv.is_empty()
-}
-
-fn reseed_one(
-    inner: &mut Inner,
-    scope: &str,
-    vault: &Vault,
-    device: &str,
-) -> Result<(), TransportError> {
-    let Inner {
-        doc,
-        scopes,
-        writer,
-        clock,
-        ..
-    } = inner;
-    let doc: &Mutex<SyncDoc> = doc;
-    let clock = clock.get_or_insert_with(|| Clock::new(device, doc.lock().clock.as_deref()));
-    let mut state = scopes.shift_remove(scope).unwrap_or_default();
-    state.track_touched();
-    state.files.clear();
-    state.damaged.clear();
-    state.pending_since = None;
-    state.pending = 0;
-    let expired = |key: &str, value: &Value, now: i64| adapters::history::expired(key, value, now);
-    let result = {
-        let held = std::cell::RefCell::new((&mut *writer, &mut *scopes));
-        let scope_name = scope.to_owned();
-        let persist = |batches: &[ardia_state::sync_engine::LogFile]| {
-            let mut held = held.borrow_mut();
-            let (writer, others) = &mut *held;
-            let step = Step {
-                outgoing: Some(batches.to_vec()),
-                ..Step::default()
-            };
-            writer
-                .commit(doc, others, Live::Named(&scope_name), step)
-                .map(|_| ())
-                .map_err(|problem| TransportError::Failed(problem.to_string()))
-        };
-        let before_durable = |durable: ardia_state::sync_engine::scope::Durable| {
-            let mut held = held.borrow_mut();
-            session_marks::moved(&mut doc.lock(), held.0, durable.session_writes);
-            Ok(())
-        };
-        let mut options = ScopeOptions {
-            expired: (scope != APP_SCOPE).then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
-            persist: Some(Box::new(persist)),
-            before_durable: Some(Box::new(before_durable)),
-            ..ScopeOptions::default()
-        };
-        compact(
-            &mut state,
-            vault,
-            scope,
-            device,
-            now_ms(),
-            &mut options,
-            true,
-        )
-    };
-    let step = Step {
-        touched: Some(state.take_touched()),
-        deltas: vec![scope.to_owned()],
-        clock: Some(clock.last()),
-        ..Step::default()
-    };
-    if let Err(problem) = writer.commit(doc, scopes, Live::State(scope, &mut state), step) {
-        log::warn!("[sync] couldn't save the reseeded scope: {problem}");
-    }
-    scopes.insert(scope.to_owned(), state);
-    result.map(|_| ())
-}
-
-fn note_session_writes(doc: &mut SyncDoc, scopes: &mut Scopes, writer: &mut Writer) {
-    let writes: u64 = scopes.values_mut().map(take_session_base_writes).sum();
-    session_marks::moved(doc, writer, writes);
 }
 
 fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
@@ -2853,14 +2729,6 @@ fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
         meta.extra.insert("tabCloses".into(), closes);
     }
     *doc = meta;
-}
-
-pub fn ordinary_default_folder() -> Option<PathBuf> {
-    host::ordinary_default_folder()
-}
-
-fn writable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| !m.permissions().readonly())
 }
 
 pub fn phrase_entropy(text: &str) -> Result<Zeroizing<[u8; 32]>, PhraseProblem> {
@@ -2873,13 +2741,6 @@ pub fn phrase_entropy(text: &str) -> Result<Zeroizing<[u8; 32]>, PhraseProblem> 
             tokens.get(index).map(|t| t.to_string()).unwrap_or_default(),
         )),
         Err(PhraseError::Checksum) => Err(PhraseProblem::Checksum),
-    }
-}
-
-impl Drop for SyncEngine {
-    fn drop(&mut self) {
-        self.schedule.lock().stop = true;
-        self.wake.notify_all();
     }
 }
 

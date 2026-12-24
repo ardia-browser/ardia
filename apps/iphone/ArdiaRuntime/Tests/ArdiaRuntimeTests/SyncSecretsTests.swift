@@ -115,6 +115,28 @@ struct SyncSecretsTests {
 
   func derived(_ entropy: Data) throws -> Data { try syncMaterialOf(entropy: entropy) }
 
+  @Test func relayMigrationKeepsBackgroundSyncSeparateFromPasswordAccess() async throws {
+    let item = KeychainItem.relayKeys(deviceId: device, origin: SyncRelay.origin)
+    let seed = Data(repeating: 9, count: 32)
+    try items.write(entropy + seed, to: item)
+    items.state.withLock { $0.failing = [item] }
+    await #expect(throws: KeychainProblem.failed(errSecIO)) { try await secrets.relayStart(deviceId: device) }
+    #expect(items[item] == entropy + seed)
+    items.state.withLock { $0.failing = [] }
+    let migrated = try await secrets.relayStart(deviceId: device)
+    #expect(items[item] == seed)
+    #expect(migrated.signingSeed == seed)
+    let material = try syncMaterialOf(entropy: entropy)
+    #expect(migrated.secret == material)
+    await keys.set(answer: .cancelled)
+    let reopened = try await secrets.relayStart(deviceId: device)
+    #expect(reopened.secret == material)
+    await #expect(throws: VaultKeyProblem.cancelled) { try await secrets.entropy(deviceId: device, reason: "Test") }
+    await keys.set(answer: nil)
+    let unlocked = try await secrets.entropy(deviceId: device, reason: "Test")
+    #expect(unlocked == entropy)
+  }
+
   @Test("An existing phone's phrase moves behind Face ID, and sync starts from material that can't open passwords")
   func migrates() async throws {
     try items.write(entropy, to: legacy)
@@ -356,6 +378,23 @@ struct SyncSecretsTests {
     items.state.withLock { $0.readProblem = nil }
     await sync.cycleNow()
     #expect(sync.session != nil)
+    await runtime.close()
+  }
+
+  @Test(
+    "A phone paired with the sync relay asks to connect again only when its key is gone",
+    arguments: [KeychainProblem.missing, .denied, .unavailable, .failed(errSecNotAvailable)])
+  func relayKeychainError(problem: KeychainProblem) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let pairing = SyncPairing(deviceId: device, deviceName: "iPhone", relayOrigin: SyncRelay.origin)
+    try SyncPairingStore(directory: scratch.paths.sync).save(pairing)
+    items.state.withLock { $0.readProblem = problem }
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.health == (problem == .missing ? .needsReset : .offline))
+    #expect(sync.pairing == pairing)
     await runtime.close()
   }
 

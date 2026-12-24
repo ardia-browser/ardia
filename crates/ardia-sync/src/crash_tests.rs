@@ -260,7 +260,11 @@ fn a_locked_keyring_prompts_once_for_a_removal_and_never_at_launch() {
         let forget = Effect::ForgetKey {
             device: "DEV".into(),
         };
-        for effect in [&delete, &forget] {
+        let leave = Effect::LeaveRelay {
+            folder: ardia_state::sync_api::relay_location("https://relay.invalid"),
+            device: "DEV".into(),
+        };
+        for effect in [&delete, &leave, &forget] {
             prompts.store(0, Ordering::Release);
             let removing = launch();
             for _ in 0..20 {
@@ -280,6 +284,7 @@ fn a_locked_keyring_prompts_once_for_a_removal_and_never_at_launch() {
         assert_eq!(unlocked.run(&forget, true), store::EffectOutcome::Done);
         assert!(FileKeyStore::new(dir.path()).load("DEV").is_none());
         assert_eq!(unlocked.run(&delete, true), store::EffectOutcome::Done);
+        assert_eq!(unlocked.run(&leave, true), store::EffectOutcome::Done);
     }
 }
 

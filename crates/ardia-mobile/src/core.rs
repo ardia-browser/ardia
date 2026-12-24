@@ -24,7 +24,6 @@ use crate::events::{CoreEvent, EventHub, EventStream};
 use crate::library::{Settings, SpaceBook};
 use crate::logging::{LogLevel, log};
 use crate::omnibox::{Omnibox, OmniboxState};
-use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart, SyncStarted};
 use crate::worker::Worker;
 
 const LONGEST_PATH: usize = 1024;
@@ -314,15 +313,6 @@ impl Core {
         Arc::new(Omnibox {
             inner: Arc::clone(&self.inner),
         })
-    }
-
-    pub async fn start_sync(
-        &self,
-        start: SyncStart,
-        folder: Arc<dyn SyncFolder>,
-        store: Arc<dyn LocalStore>,
-    ) -> CoreResult<SyncStarted> {
-        SyncSession::start(Arc::clone(&self.inner), start, folder, store).await
     }
 
     #[must_use]

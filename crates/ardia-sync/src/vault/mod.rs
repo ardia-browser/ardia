@@ -1,3 +1,4 @@
+mod relay;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -8,6 +9,9 @@ pub(crate) use unix::held;
 pub(crate) use windows::held;
 
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
+use super::relay::RelayError;
+pub(super) use relay::RELAY_PAYLOAD_BYTES;
+use relay::{RELAY_NAMES_ITS_FILES, RelayLink};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -120,6 +124,7 @@ pub struct Vault {
     ubiquity: Arc<dyn Ubiquity>,
     sealed_limit: usize,
     drive: Option<Drive>,
+    relay: Option<RelayLink>,
 }
 
 impl Vault {
@@ -130,6 +135,7 @@ impl Vault {
             ubiquity,
             sealed_limit: MAX_SEALED_FILE_BYTES,
             drive: None,
+            relay: None,
         }
     }
 
@@ -140,6 +146,7 @@ impl Vault {
             ubiquity: Arc::new(PlainFolders),
             sealed_limit: MEDIA_LIMIT,
             drive: Some(Drive::new(credentials)),
+            relay: None,
         }
     }
 
@@ -160,6 +167,9 @@ impl Vault {
     }
 
     pub fn chain_exists(&self) -> bool {
+        if let Some(exists) = self.relay_chain_exists() {
+            return exists.unwrap_or(false);
+        }
         if let Some(exists) = self.drive_chain_exists() {
             return exists.unwrap_or(false);
         }
@@ -170,6 +180,11 @@ impl Vault {
     }
 
     pub fn create_chain(&self) -> std::io::Result<()> {
+        if let Some(hello) = self.relay_hello() {
+            return hello
+                .map(|_| ())
+                .map_err(|e| std::io::Error::other(e.to_string()));
+        }
         if let Some(drive) = &self.drive {
             return drive
                 .create_chain(self.keys.chain_tag())
@@ -179,6 +194,13 @@ impl Vault {
     }
 
     pub fn status(&self) -> ChainStatus {
+        if let Some(exists) = self.relay_chain_exists() {
+            return match exists {
+                Ok(true) => ChainStatus::Ok,
+                Ok(false) => ChainStatus::Missing,
+                Err(_) => ChainStatus::Unavailable,
+            };
+        }
         if let Some(exists) = self.drive_chain_exists() {
             return match exists {
                 Ok(true) => ChainStatus::Ok,
@@ -197,6 +219,9 @@ impl Vault {
     }
 
     pub fn delete_chain(&self) -> std::io::Result<()> {
+        if let Some(relay) = self.relay_link().map_err(std::io::Error::other)? {
+            return relay.delete_chain().map_err(std::io::Error::other);
+        }
         if let Some(drive) = &self.drive {
             return drive
                 .delete_chain(self.keys.chain_tag())
@@ -220,6 +245,9 @@ impl Vault {
             .keys
             .seal(payload, &tag, id)
             .map_err(|e| TransportError::Failed(e.code().into()))?;
+        if self.relay.is_some() {
+            return Err(TransportError::Failed(RELAY_NAMES_ITS_FILES.to_owned()));
+        }
         if let Some(drive) = &self.drive {
             return self.write_to_drive(drive, &tag, id, &sealed);
         }
@@ -238,6 +266,9 @@ impl Vault {
     where
         F: Fn(&str) -> bool,
     {
+        if let Some(relay) = self.relay_link()? {
+            return self.read_relay_with(relay, scope, &is_known);
+        }
         if let Some(drive) = &self.drive {
             return self.read_drive_with(drive, scope, &is_known);
         }
@@ -468,6 +499,13 @@ impl Vault {
     }
 
     pub fn remove_files(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        if let Some(relay) = self.relay_link()? {
+            let scope_tag = self.keys.scope_tag(scope);
+            return relay
+                .remove_files(&scope_tag, ids)
+                .inspect_err(|e| self.note_relay_error(e))
+                .map_err(Into::into);
+        }
         if let Some(drive) = &self.drive {
             return self.remove_from_drive(drive, scope, ids);
         }
@@ -477,7 +515,11 @@ impl Vault {
 
 impl Transport for Vault {
     fn max_payload_bytes(&self) -> Option<usize> {
-        self.drive.as_ref().map(|_| MEDIA_LIMIT - 4096)
+        if self.relay.is_some() {
+            Some(RELAY_PAYLOAD_BYTES)
+        } else {
+            self.drive.as_ref().map(|_| MEDIA_LIMIT - 4096)
+        }
     }
 
     fn count_oversized(&self, count: u64) {
@@ -485,10 +527,21 @@ impl Transport for Vault {
     }
 
     fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
-        let id = ardia_state::sync_engine::sync_core::new_file_id()
-            .map_err(|e| TransportError::Failed(e.code().to_owned()))?;
         let restored = restore_legacy_passwords(payload.as_bytes(), &self.keys)
             .map_err(TransportError::Failed)?;
+        if let Some(relay) = self.relay_link()? {
+            let scope_tag = self.keys.scope_tag(scope);
+            return relay
+                .upload(&scope_tag, &restored, |id| {
+                    self.keys
+                        .seal(&restored, &scope_tag, id)
+                        .map_err(|_| RelayError::Invalid)
+                })
+                .inspect_err(|e| self.note_relay_error(e))
+                .map_err(Into::into);
+        }
+        let id = ardia_state::sync_engine::sync_core::new_file_id()
+            .map_err(|e| TransportError::Failed(e.code().to_owned()))?;
         self.write_with_id(scope, &restored, &id)?;
         Ok(id)
     }

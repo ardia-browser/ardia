@@ -23,6 +23,8 @@ pub enum DeviceKind {
 }
 
 const GOOGLE_DRIVE_PREFIX: &str = "ardia-google-drive:";
+const RELAY_PREFIX: &str = "ardia-relay:";
+pub const DEFAULT_RELAY_URL: &str = "https://sync.ardia.dev";
 
 pub fn google_drive_account(location: &str) -> Option<&str> {
     let account = location.strip_prefix(GOOGLE_DRIVE_PREFIX)?;
@@ -35,6 +37,30 @@ pub fn google_drive_account(location: &str) -> Option<&str> {
 
 pub fn google_drive_location(account: &str) -> String {
     format!("{GOOGLE_DRIVE_PREFIX}{account}")
+}
+
+pub fn relay_url(location: &str) -> Option<&str> {
+    let url = location.strip_prefix(RELAY_PREFIX)?.trim_end_matches('/');
+    if url.len() > 512 || url.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let bare = parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none();
+    let allowed = match (parsed.scheme(), parsed.host()?) {
+        ("https", _) => true,
+        ("http", url::Host::Domain(name)) => name == "localhost",
+        ("http", url::Host::Ipv4(address)) => address == std::net::Ipv4Addr::LOCALHOST,
+        ("http", url::Host::Ipv6(address)) => address == std::net::Ipv6Addr::LOCALHOST,
+        _ => false,
+    };
+    (bare && allowed).then_some(url)
+}
+
+pub fn relay_location(url: &str) -> String {
+    format!("{RELAY_PREFIX}{}", url.trim_end_matches('/'))
 }
 
 pub const STALE_ICLOUD_DEFAULTS: [&str; 2] = [
@@ -134,20 +160,73 @@ pub struct SendTarget {
     pub os: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhraseAvailability {
+    #[default]
+    Available,
+    PairedWithoutPhrase,
+}
+
+impl PhraseAvailability {
+    pub fn is_available(self) -> bool {
+        self == Self::Available
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SyncSetup {
+    #[default]
+    Idle,
+    PendingSubscription,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncEngineView {
     pub state: SyncState,
+    pub setup: SyncSetup,
     pub error: Option<String>,
     pub pending: u64,
     pub data_missing: bool,
     pub reseeding: bool,
     pub first_sync: bool,
+    pub phrase: PhraseAvailability,
     pub skipped_oversized: BTreeMap<&'static str, u64>,
     pub folder_info: Option<FolderInfo>,
     pub devices: Vec<SyncedDevice>,
     pub remote_profiles: Vec<RemoteProfile>,
     pub remote_tabs: BTreeMap<ProfileId, Vec<RemoteTabs>>,
     pub send_targets: BTreeMap<ProfileId, Vec<SendTarget>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingSlotView {
+    pub slot_id: String,
+    pub code: String,
+    pub expires_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingPollView {
+    pub status: String,
+    pub joiner_device_name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BillingState {
+    #[default]
+    Free,
+    Active,
+    Grace,
+    Expired,
+    Required,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BillingView {
+    pub state: BillingState,
+    pub current_period_end_ms: Option<i64>,
+    pub grace_until_ms: Option<i64>,
+    pub cancel_at_period_end: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -429,6 +508,10 @@ pub fn status_line(
 }
 
 impl SyncEngineView {
+    pub fn pending_subscription(&self) -> bool {
+        self.setup == SyncSetup::PendingSubscription
+    }
+
     pub fn status_line(
         &self,
         last_synced_at: Option<Millis>,
@@ -533,6 +616,44 @@ pub fn joined_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_urls_are_judged_by_their_parsed_host() {
+        let accepted = |url: &str| relay_url(&relay_location(url)).is_some();
+        for url in [
+            "https://sync.ardia.dev",
+            "https://sync.ardia.dev/",
+            "https://relay.example:8443/base",
+            "http://127.0.0.1",
+            "http://127.0.0.1:4321",
+            "http://localhost:4321",
+            "http://[::1]:4321",
+        ] {
+            assert!(accepted(url), "{url}");
+        }
+        for url in [
+            "https://?x",
+            "https://",
+            "https://sync.ardia.dev?x=1",
+            "https://sync.ardia.dev#x",
+            "https://user@sync.ardia.dev",
+            "http://127.0.0.1:@example.com",
+            "http://localhost:80@relay.example",
+            "http://localhost.example:4321",
+            "http://127.0.0.1.example:4321",
+            "http://sync.ardia.dev",
+            "http://192.168.1.5:4321",
+            "ftp://127.0.0.1",
+            "https://sync.ardia.dev/a b",
+        ] {
+            assert!(!accepted(url), "{url}");
+        }
+        assert_eq!(
+            relay_url("ardia-relay:https://sync.ardia.dev/"),
+            Some("https://sync.ardia.dev")
+        );
+        assert_eq!(relay_url("https://sync.ardia.dev"), None);
+    }
 
     #[test]
     fn copy_matches_the_old_sync_sheets() {

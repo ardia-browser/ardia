@@ -7,7 +7,7 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::SyncEngine;
 use crate::vault::held;
-use crate::vault_parallel::{Changed, MOST_CHANGED, NextStep, Schedule};
+use crate::vault_parallel::{Changed, DueKind, MOST_CHANGED, NextStep, Run, Schedule};
 
 #[derive(PartialEq, Eq)]
 struct Look {
@@ -67,6 +67,7 @@ fn next(schedule: &mut MutexGuard<'_, Schedule>, news: &mut FolderNews, now: Ins
             if MutexGuard::unlocked(schedule, || news.take_in(changed)) {
                 ardia_telemetry::counts::count("sync_folder_watch_wakeups");
                 schedule.due = Some(now);
+                schedule.due_kind = DueKind::Sync;
             }
             Next::LookAgain
         }
@@ -80,7 +81,7 @@ pub(crate) fn run_loop(
 ) {
     let mut news = FolderNews::default();
     loop {
-        let (me, job, changed) = {
+        let (me, run) = {
             let mut schedule = schedule_lock.lock();
             loop {
                 if schedule.stop {
@@ -106,14 +107,24 @@ pub(crate) fn run_loop(
             let Some(me) = engine.upgrade() else {
                 return;
             };
-            let (force, changed) = schedule.begin_run();
-            (me, force, changed)
+            (me, schedule.begin_run())
         };
+        let Run {
+            force_passwords,
+            reconcile,
+            changed,
+        } = run;
         news.take_in(changed);
-        ardia_platform::scheduling::drained(|| me.cycle(false, job));
+        ardia_platform::scheduling::drained(|| {
+            me.ensure_relay_stream();
+            if reconcile {
+                me.mark_relay_reconcile_due();
+            }
+            me.cycle(false, force_passwords);
+        });
         let mut schedule = schedule_lock.lock();
         let enabled = me.inner.try_lock().is_none_or(|i| i.doc.lock().enabled);
-        schedule.finish_run(enabled, Instant::now(), true);
+        schedule.finish_run_with_delay(enabled, Instant::now(), Some(me.idle_cycle_delay()));
         wake.notify_all();
         drop(schedule);
         drop(me);
@@ -155,8 +166,7 @@ mod tests {
                     continue;
                 }
                 cycles += 1;
-                let (_, changed) = schedule.begin_run();
-                self.news.take_in(changed);
+                self.news.take_in(schedule.begin_run().changed);
                 use_without_changing(file, SystemTime::now() + Duration::from_secs(tick));
                 schedule.note_folder_changed(self.now, &self.reported);
                 schedule.finish_run(true, self.now, true);

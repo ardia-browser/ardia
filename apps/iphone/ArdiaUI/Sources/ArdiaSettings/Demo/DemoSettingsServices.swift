@@ -57,6 +57,10 @@ public final class DemoSettingsServices: SettingsServices {
   }
 
   public func run(_ command: SettingsCommand) async -> Bool {
+    if case .joinRelay = command {
+      sync = SyncSummary(isEnabled: true, isRelay: true, statusText: String(localized: "Synced Just Now"))
+      return true
+    }
     commands.append(command)
     switch command {
     case .setAppIcon(let icon):
@@ -94,7 +98,7 @@ public final class DemoSettingsServices: SettingsServices {
     case .setOfferToSave(let on): passwords.offerToSave = on
     case .clearNeverSaved: passwords.neverSaved = 0
     case .setDeviceName(let name): sync.deviceName = name
-    case .stopSyncing: sync = .off
+    case .stopSyncing, .forgetRelayPairing: sync = .off
     case .usePhrase, .scannedCode: connect.phraseAdded = true
     case .setNotifications(let kind, let on):
       switch kind {
@@ -127,8 +131,8 @@ public final class DemoSettingsServices: SettingsServices {
 
   public static func named(_ name: String) -> DemoSettingsServices {
     let services = DemoSettingsServices()
-    let mac = SyncDeviceRow(id: "mac", name: "MacBook Pro", kind: .laptop, lastSeen: String(localized: "Just Now"))
-    let studio = SyncDeviceRow(id: "studio", name: "Mac Studio", kind: .desktop, lastSeen: String(localized: "3 hr. ago"))
+    let mac = SyncDeviceRow(id: "mac", name: "MacBook Pro", kind: .laptop, lastChange: String(localized: "Last change just now"))
+    let studio = SyncDeviceRow(id: "studio", name: "Mac Studio", kind: .desktop, lastChange: String(localized: "Last change 3 hr. ago"))
     switch name {
     case "connected", "passwords", "passwordsLost", "passwordsLocked":
       services.sync = SyncSummary(isEnabled: true, statusText: String(localized: "Synced Just Now"), deviceName: "Luke’s iPhone", folderName: "Ardia Sync", devices: [mac, studio])

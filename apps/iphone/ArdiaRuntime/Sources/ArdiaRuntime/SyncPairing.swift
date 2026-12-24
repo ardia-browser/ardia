@@ -8,6 +8,8 @@ nonisolated public struct SyncPairing: Codable, Hashable, Sendable {
   public var version: Int
   public var deviceId: String
   public var deviceName: String
+  public var relayOrigin: String?
+  var relayStop: SyncRelay.Stop?
   public var folderBookmark: Data
   public var folderName: String
   public var folderIdentity: String
@@ -30,6 +32,11 @@ nonisolated public struct SyncPairing: Codable, Hashable, Sendable {
     self.chainSeen = chainSeen
     self.ghosts = SyncStopping.unique(ghosts, excluding: deviceId)
     self.expoSeen = expoSeen
+  }
+
+  public init(deviceId: String, deviceName: String, relayOrigin: String) {
+    self.init(deviceId: deviceId, deviceName: deviceName, folderBookmark: Data(), folderName: "", folderIdentity: "")
+    self.relayOrigin = relayOrigin
   }
 
   public static func identity(of folder: URL) -> String {
@@ -62,18 +69,28 @@ nonisolated public struct SyncPairingStore: Sendable {
     defer { try? handle.close() }
     guard let data = try handle.read(upToCount: SyncPairing.largest + 1), data.count <= SyncPairing.largest,
       let pairing = try? JSONDecoder().decode(SyncPairing.self, from: data), pairing.version == SyncPairing.currentVersion,
-      !pairing.deviceId.isEmpty, pairing.deviceId.utf8.count <= 64
+      pairing.relayStop == nil || pairing.relayOrigin != nil,
+      !pairing.deviceId.isEmpty, pairing.deviceId.utf8.count <= (pairing.relayOrigin == nil ? 64 : 128)
     else { return nil }
     return pairing
   }
 
   public func save(_ pairing: SyncPairing) throws {
     let data = try JSONEncoder().encode(pairing)
+    guard data.count <= SyncPairing.largest else { throw CocoaError(.fileWriteUnknown) }
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
-  public func remove() {
-    try? FileManager.default.removeItem(at: file)
+  @discardableResult
+  public func remove() -> Bool {
+    do {
+      try FileManager.default.removeItem(at: file)
+      return true
+    } catch let error as CocoaError {
+      return error.code == .fileNoSuchFile
+    } catch {
+      return false
+    }
   }
 }

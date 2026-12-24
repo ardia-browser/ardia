@@ -22,17 +22,26 @@ pub enum FolderError {
     TooLarge,
     #[error("that item is already in the sync folder")]
     Exists,
+    #[error(transparent)]
+    Relay(#[from] crate::relay::RelayRefusal),
     #[error("the sync folder can't be used: {0}")]
     Io(String),
 }
 
 pub trait SyncFolder: Send + Sync {
+    fn relay(&self) -> Option<&crate::relay::RelayFolder> {
+        None
+    }
+
     fn list(&self, path: &str) -> Result<Vec<FolderEntry>, FolderError>;
     fn read(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, FolderError>;
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), FolderError>;
     fn create_directory(&self, path: &str) -> Result<(), FolderError>;
     fn remove(&self, path: &str) -> Result<(), FolderError>;
     fn start_download(&self, _path: &str) {}
+    fn requires_complete_reads(&self) -> bool {
+        false
+    }
 }
 
 fn checked(path: &str) -> Result<Vec<&str>, FolderError> {

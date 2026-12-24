@@ -1564,7 +1564,7 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "scripting.rs": 1,
     "shutdown_watchdog.rs": 1,
     "symbols/mod.rs": 1,
-    "crates/ardia-sync/src/lib.rs": 2,
+    "crates/ardia-sync/src/engine_thread.rs": 1,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });
@@ -6774,10 +6774,11 @@ test("the start after launch loads Sparkle on a worker, never on the main thread
 
 test("every sync cycle drains what Cocoa hands back to the sync thread (#13720)", () => {
   const loop = functionBody(production(read("crates/ardia-sync/src/folder_news.rs")), "run_loop");
-  assert.match(loop, /ardia_platform::scheduling::drained\(\|\| me\.cycle\(false, job\)\);/);
+  assert.match(loop, /ardia_platform::scheduling::drained\(\|\| \{\s*me\.ensure_relay_stream\(\);\s*if reconcile \{\s*me\.mark_relay_reconcile_due\(\);\s*\}\s*me\.cycle\(false, force_passwords\);\s*\}\);/);
   assert.equal(matches(loop, /\b(cycle)\b/g).length, 1, "no cycle runs outside the pool, however it is called");
-  const once = functionBody(production(read("crates/ardia-sync/src/lib.rs")), "run_cycle_now");
-  assert.match(once, /ardia_platform::scheduling::drained\(\|\| self\.cycle\(retiring, force_passwords\)\);/);
+  assert.equal(matches(loop, /\b(ensure_relay_stream|mark_relay_reconcile_due)\b/g).length, 2, "relay work stays inside the pool");
+  const once = functionBody(production(read("crates/ardia-sync/src/lib.rs")), "run_cycle_exclusively");
+  assert.match(once, /ardia_platform::scheduling::drained\(\|\| self\.cycle\(retiring, force_passwords\)\)/);
   assert.equal(matches(once, /\b(cycle)\b/g).length, 1, "no cycle runs outside the pool, however it is called");
   assert.match(functionBody(production(read("crates/ardia-platform/src/scheduling.rs")), "drained"), /crate::native::drained\(work\)/);
   assert.match(functionBody(production(read("crates/ardia-platform/src/macos/mod.rs")), "drained"), /objc2::rc::autoreleasepool\(\|_\| work\(\)\)/);

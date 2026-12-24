@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use ardia_mobile_sync::companion::send_state::SendState;
 use ardia_mobile_sync::engine::{CachedSnapshot, FolderCheck};
+use ardia_mobile_sync::relay::{LiveRelay, LiveWatch, RelayFolder};
 use ardia_mobile_sync::{
     ChainStatus, CycleOutcome, EngineOptions, HistoryRemoval, LocalBrowsing, ReceivedTab,
     SyncEngine, SyncError,
@@ -14,6 +15,7 @@ use ardia_mobile_store::now_ms;
 
 mod bridge;
 mod records;
+mod relay;
 
 pub(crate) use bridge::{FolderBridge, StoreBridge};
 pub use bridge::{
@@ -23,8 +25,9 @@ pub use records::{
     CachedSyncView, SyncAttention, SyncCycle, SyncSearch, SyncSnapshot, SyncStart, SyncStarted,
     SyncView,
 };
+pub use relay::RelayEnrollment;
 
-use crate::core::Inner;
+use crate::core::{Core, Inner};
 use crate::error::{CoreError, CoreResult, InvalidReason, SyncCode};
 use crate::events::CoreEvent;
 use crate::worker::Lane;
@@ -88,6 +91,46 @@ fn checked_reason(reason: &str) -> CoreResult<()> {
     }
 }
 
+#[uniffi::export]
+impl Core {
+    pub async fn start_sync(
+        &self,
+        start: SyncStart,
+        folder: Arc<dyn SyncFolder>,
+        store: Arc<dyn LocalStore>,
+    ) -> CoreResult<SyncStarted> {
+        SyncSession::start(
+            Arc::clone(&self.inner),
+            start,
+            SyncSource::Folder(folder),
+            store,
+        )
+        .await
+    }
+
+    pub async fn start_relay_sync(
+        &self,
+        start: SyncStart,
+        origin: String,
+        signing_seed: Vec<u8>,
+        store: Arc<dyn LocalStore>,
+    ) -> CoreResult<SyncStarted> {
+        let source = SyncSource::Relay {
+            origin,
+            signing_seed: Zeroizing::new(signing_seed),
+        };
+        SyncSession::start(Arc::clone(&self.inner), start, source, store).await
+    }
+}
+
+pub(crate) enum SyncSource {
+    Folder(Arc<dyn SyncFolder>),
+    Relay {
+        origin: String,
+        signing_seed: Zeroizing<Vec<u8>>,
+    },
+}
+
 #[derive(uniffi::Object)]
 pub struct SyncSession {
     inner: Arc<Inner>,
@@ -95,13 +138,15 @@ pub struct SyncSession {
     engine: Arc<Mutex<SyncEngine>>,
     cancel: ardia_mobile_sync::CancelToken,
     device_id: String,
+    live: Option<LiveRelay>,
+    watch: Mutex<Option<LiveWatch>>,
 }
 
 impl SyncSession {
     pub(crate) async fn start(
         inner: Arc<Inner>,
         start: SyncStart,
-        folder: Arc<dyn SyncFolder>,
+        source: SyncSource,
         store: Arc<dyn LocalStore>,
     ) -> CoreResult<SyncStarted> {
         let SyncStart {
@@ -119,19 +164,34 @@ impl SyncSession {
             ..EngineOptions::default()
         };
         let opening_device = device_id.clone();
-        let (engine, cached) = inner
-            .worker
+        inner.worker.ensure_open()?;
+        let lane = Lane::new("ardia-sync")?;
+        let (engine, cached, live) = lane
             .run(move || {
+                let mut live = None;
+                let folder: Arc<dyn ardia_mobile_sync::SyncFolder> = match source {
+                    SyncSource::Folder(folder) => Arc::new(FolderBridge(folder)),
+                    SyncSource::Relay {
+                        origin,
+                        signing_seed,
+                    } => {
+                        checked_entropy(&signing_seed)?;
+                        let relay =
+                            RelayFolder::new(&origin, &opening_device, &secret, &signing_seed)?;
+                        live = Some(relay.live());
+                        Arc::new(relay)
+                    }
+                };
                 let engine = SyncEngine::new(
                     &opening_device,
                     &secret,
-                    Arc::new(FolderBridge(folder)),
+                    folder,
                     &folder_identity,
                     Arc::new(StoreBridge(store)),
                     options,
                 )?;
                 let cached = engine.cached_snapshot();
-                Ok((engine, cached))
+                Ok((engine, cached, live))
             })
             .await?;
         let cancel = engine.cancel_token();
@@ -140,13 +200,14 @@ impl SyncSession {
         if let CachedSnapshot::Read(snapshot) = &cached {
             inner.spaces.learn(&snapshot.view, &inner.hub);
         }
-        let lane = Lane::new("ardia-sync")?;
         let session = Arc::new(Self {
             inner,
             lane,
             engine,
             cancel,
             device_id,
+            live,
+            watch: Mutex::new(None),
         });
         Ok(SyncStarted {
             session,
@@ -198,6 +259,21 @@ impl SyncSession {
 
     pub fn cancel(&self) {
         self.cancel.cancel();
+    }
+
+    pub fn watch_changes(&self) {
+        let Some(live) = &self.live else { return };
+        let mut watch = self.watch.lock();
+        if watch.is_none() {
+            let inner = Arc::clone(&self.inner);
+            *watch = live
+                .watch(move || inner.hub.send(CoreEvent::SyncChangesWaiting))
+                .ok();
+        }
+    }
+
+    pub fn stop_watching(&self) {
+        self.watch.lock().take();
     }
 
     pub async fn cycle(
@@ -387,8 +463,13 @@ impl SyncSession {
     pub async fn stop(&self, local: LocalBrowsing) -> CoreResult<bool> {
         self.cancel.cancel();
         let deadline = cycle_deadline(None);
-        self.with_engine(move |engine| Ok(engine.stop(&local, Some(deadline))?))
-            .await
+        let desk = self.inner.desk.clone();
+        self.with_engine(move |engine| {
+            engine.stop_with_drain(&local, Some(deadline), |engine| {
+                Ok(desk.drain(Some(engine), now_ms())?.waiting == 0)
+            })
+        })
+        .await
     }
 
     pub async fn forget(&self) -> CoreResult<()> {

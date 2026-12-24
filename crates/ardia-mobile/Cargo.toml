@@ -26,6 +26,13 @@ uniffi = { version = "=0.33.0", default-features = false, features = ["macro-sca
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros"] }
 thiserror.workspace = true
 ardia-sync-core = { workspace = true, features = ["rustcrypto"] }
+ardia-crypto = { workspace = true, features = ["rustcrypto"] }
+base64.workspace = true
+curve25519-dalek = { workspace = true, features = ["zeroize"] }
+ed25519-dalek = { workspace = true, features = ["zeroize"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde.workspace = true
+uuid.workspace = true
 zeroize.workspace = true
 parking_lot.workspace = true
 
@@ -34,6 +41,7 @@ ardia-mobile-store = { workspace = true, features = ["wait-probe"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 tempfile = "3"
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros", "time"] }
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 [lints]
 workspace = true

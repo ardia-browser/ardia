@@ -82,21 +82,37 @@ fun syncStatusWords(state: SyncState, now: Long = System.currentTimeMillis()): S
         now - health.syncedAtMs < DateUtils.MINUTE_IN_MILLIS -> "Synced just now"
         else -> "Synced ${DateUtils.getRelativeTimeSpanString(health.syncedAtMs, now, DateUtils.MINUTE_IN_MILLIS)}"
     }
-    SyncHealth.Offline -> if (state.usesDrive) "Can’t reach Google Drive right now" else "Can’t reach the sync folder right now"
-    SyncHealth.FolderProblem -> if (state.usesDrive) "Reconnect Google Drive" else "Choose the sync folder again"
+    SyncHealth.Offline -> when {
+        state.pairing?.relayStop != null -> "Waiting to finish disconnecting"
+        state.usesRelay -> "Can’t reach Ardia Sync right now"
+        state.usesDrive -> "Can’t reach Google Drive right now"
+        else -> "Can’t reach the sync folder right now"
+    }
+    SyncHealth.FolderProblem -> when {
+        state.usesRelay -> "Ardia Sync needs attention"
+        state.usesDrive -> "Reconnect Google Drive"
+        else -> "Choose the sync folder again"
+    }
     SyncHealth.NeedsReset -> "Needs to be set up again"
-    SyncHealth.ChainMissing -> "Your computer stopped syncing to this folder"
+    SyncHealth.ChainMissing -> if (state.usesRelay) "Ardia Sync data is missing" else "Your computer stopped syncing to this folder"
 }
 
-fun syncProblemTitle(state: SyncState): String = if (state.usesDrive) "Reconnect Google Drive" else "Choose Your Sync Folder Again"
+fun syncProblemTitle(state: SyncState): String = when {
+    state.usesRelay -> "Check Ardia Sync"
+    state.usesDrive -> "Reconnect Google Drive"
+    else -> "Choose Your Sync Folder Again"
+}
+
+private val SyncState.usesRelay: Boolean get() = pairing?.usesRelay == true
 
 private val SyncState.usesDrive: Boolean get() = pairing?.usesDrive == true
 
-private enum class SyncSetupStage { Overview, Connect, Phrase }
+private enum class SyncSetupStage { Relay, Overview, Connect, Phrase }
 
 @Composable
 fun SyncSettingsPage(sync: AndroidSync) {
     val state by sync.state.collectAsState()
+    val loaded by sync.loaded.collectAsState()
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) scope.launch { sync.useFolder(uri) }
@@ -126,20 +142,30 @@ fun SyncSettingsPage(sync: AndroidSync) {
     }
     LaunchedEffect(Unit) { sync.start() }
     val legacySyncProblem = state.legacySyncProblem
-    if (state.pairing == null && legacySyncProblem != null) {
+    if (!loaded && state.pairing == null) {
+        Explain("Checking sync settings…")
+    } else if (state.pairing == null && legacySyncProblem != null) {
         SettingsHero(
             title = "Sync With Computer",
             subtitle = legacySyncProblem,
             leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.blue) },
         )
     } else if (state.pairing == null) {
-        var stage by remember { mutableStateOf(if (state.phraseAdded) SyncSetupStage.Connect else SyncSetupStage.Overview) }
-        BackHandler(enabled = stage != SyncSetupStage.Overview && !state.connecting) {
-            stage = if (stage == SyncSetupStage.Phrase) SyncSetupStage.Connect else SyncSetupStage.Overview
+        var stage by remember { mutableStateOf(if (state.phraseAdded) SyncSetupStage.Connect else SyncSetupStage.Relay) }
+        fun showRelay() {
+            if (sync.leaveFolderSetup()) stage = SyncSetupStage.Relay
+        }
+        BackHandler(enabled = stage != SyncSetupStage.Relay && !state.connecting) {
+            when (stage) {
+                SyncSetupStage.Phrase -> stage = SyncSetupStage.Connect
+                SyncSetupStage.Connect -> stage = SyncSetupStage.Overview
+                else -> showRelay()
+            }
         }
         AnimatedContent(targetState = stage, label = "sync-setup-stage") { shown ->
             Column(Modifier.fillMaxWidth()) {
                 when (shown) {
+                    SyncSetupStage.Relay -> RelaySetup(sync, state)
                     SyncSetupStage.Overview -> SyncOverview(
                         offersDrive = useDrive != null,
                         onConnect = { stage = SyncSetupStage.Connect },
@@ -156,11 +182,82 @@ fun SyncSettingsPage(sync: AndroidSync) {
                         onDone = { stage = SyncSetupStage.Connect },
                     )
                 }
+                if (shown != SyncSetupStage.Phrase) {
+                    TextButton(
+                        enabled = !state.connecting,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                        onClick = {
+                            if (shown == SyncSetupStage.Relay) stage = SyncSetupStage.Overview else showRelay()
+                        },
+                    ) {
+                        Text(when {
+                            shown != SyncSetupStage.Relay -> "Use an Ardia Sync code"
+                            useDrive != null -> "Use a folder or Google Drive"
+                            else -> "Use a sync folder"
+                        })
+                    }
+                }
             }
         }
     } else {
         PairedPage(sync, state, choose = { picker.launch(null) }, useDrive = useDrive)
     }
+}
+
+@Composable
+private fun RelaySetup(sync: AndroidSync, state: SyncState) {
+    var input by remember { mutableStateOf("") }
+    val code = SyncLocation.Relay.code(input)
+    SettingsGroup(header = SyncLocation.Relay.name) {
+        if (state.waitingForApproval) {
+            item {
+                SettingsNavRow(
+                    title = "Waiting for approval",
+                    detail = "Approve ${sync.deviceName} on your computer.",
+                )
+            }
+            item { SettingsButtonRow(title = "Cancel", onClick = sync::cancelPairing) }
+        } else if (state.connecting) {
+            custom {
+                Row(Modifier.fillMaxWidth().padding(Spacing.page), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Connecting…", modifier = Modifier.weight(1f), style = MaterialType.bodyMedium)
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+            }
+        } else {
+            custom {
+                Column(Modifier.fillMaxWidth().padding(Spacing.page), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "On the computer with your Ardia Sync subscription, open Sync settings and choose Connect Another Device, then Get Pairing Code.",
+                        style = MaterialType.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { if (it.length <= 32) input = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("6-character code") },
+                        singleLine = true,
+                        isError = input.count { !it.isWhitespace() && it != '-' } >= 6 && code == null,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                    )
+                    Button(
+                        enabled = code != null,
+                        modifier = Modifier.align(Alignment.End),
+                        onClick = {
+                            sync.joinRelay(input)
+                            input = ""
+                        },
+                    ) { Text("Pair this phone") }
+                }
+            }
+        }
+    }
+    Problem(state.problem)
 }
 
 @Composable
@@ -467,6 +564,7 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
     val scope = rememberCoroutineScope()
     val now by rememberMinuteClock()
     var confirmStop by remember { mutableStateOf(false) }
+    var confirmForget by remember(state.pairing?.deviceId) { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val pairing = state.pairing ?: return
     val scheme = MaterialTheme.colorScheme
@@ -478,8 +576,8 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
         action = if (state.health is SyncHealth.Ok || state.health == SyncHealth.Offline || busy) {
             {
                 FilledTonalButton(
-                    enabled = !busy,
-                    onClick = { scope.launch { sync.cycleNow() } },
+                    enabled = !busy && !state.stopping,
+                    onClick = { scope.launch { sync.refresh() } },
                     shape = Corners.pill,
                 ) {
                     if (busy) {
@@ -506,7 +604,7 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
             }
         }
     }
-    healthAdvice(state.health, pairing.usesDrive)?.let { Explain(it) }
+    healthAdvice(state)?.let { Explain(it) }
     val devices = state.view?.devices.orEmpty().filter { !it.isCurrent }
     if (devices.isNotEmpty()) {
         SettingsGroup(header = "Devices") {
@@ -517,17 +615,26 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
     }
     SettingsGroup(
         header = "This Phone",
-        footer = "Shown on your computer. Encrypted so only your devices can read it.",
+        footer = "Encrypted so only your devices can read it.",
     ) {
         item {
             SettingsNavRow(
                 title = pairing.deviceName.ifEmpty { sync.deviceName },
-                detail = "Name your computer sees",
+                detail = "Name other devices see",
+                enabled = !state.stopping && pairing.relayStop == null,
                 leading = { SettingsIconBadge(ArdiaSymbols.iphone, SettingsBadgeTints.blue) },
                 onClick = { naming = true },
             )
         }
-        if (pairing.usesDrive) {
+        if (pairing.usesRelay) {
+            item {
+                SettingsNavRow(
+                    title = SyncLocation.Relay.name,
+                    detail = "End-to-end encrypted",
+                    leading = { SettingsIconBadge(ArdiaSymbols.checkmarkShieldFill, SettingsBadgeTints.blue) },
+                )
+            }
+        } else if (pairing.usesDrive) {
             val reconnect = state.health == SyncHealth.FolderProblem
             item {
                 SettingsNavRow(
@@ -580,12 +687,42 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
                 onClick = { confirmStop = true },
             )
         }
+        if (pairing.relayStop == RelayStop.PENDING && !state.stopping) {
+            item {
+                SettingsButtonRow(
+                    title = "Forget pairing on this phone…",
+                    destructive = true,
+                    leading = { SettingsIconBadge(ArdiaSymbols.stopCircleFill, SettingsBadgeTints.pink) },
+                    onClick = { confirmForget = true },
+                )
+            }
+        }
+    }
+    if (confirmForget && pairing.relayStop == RelayStop.PENDING && !state.stopping) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget pairing on this phone?") },
+            text = { Text("Your tabs stay here, but unsent changes will be lost. Remove this phone from Sync on your computer. To keep retrying instead, cancel.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmForget = false
+                    sync.stop(forgetRelayLocally = true)
+                }) { Text("Forget pairing", color = scheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
     }
     if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
             title = { Text("Stop syncing?") },
-            text = { Text(if (pairing.usesDrive) "This phone leaves sync, forgets its recovery phrase and signs out of Google Drive. To sync again, you’ll need your recovery phrase. Tabs already here stay." else "This phone leaves sync and forgets its recovery phrase. To sync again, you’ll need your recovery phrase. Tabs already here stay.") },
+            text = {
+                Text(when {
+                    pairing.usesRelay -> "This phone will remove its sync keys. Your tabs will stay here. To sync again, get a new code on your computer."
+                    pairing.usesDrive -> "This phone leaves sync, forgets its recovery phrase and signs out of Google Drive. To sync again, you’ll need your recovery phrase. Tabs already here stay."
+                    else -> "This phone leaves sync and forgets its recovery phrase. To sync again, you’ll need your recovery phrase. Tabs already here stay."
+                })
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmStop = false
@@ -630,10 +767,19 @@ private fun DeviceRow(device: ViewDevice, now: Long) {
     )
 }
 
-private fun healthAdvice(health: SyncHealth, drive: Boolean): String? = when (health) {
-    SyncHealth.FolderProblem -> if (drive) "Ardia can’t open Google Drive. Tap Google Drive below and choose your computer’s Google account." else "Ardia can’t open the sync folder. Choose it again below."
-    SyncHealth.NeedsReset -> "This phone’s sync data can’t be read. Stop syncing, then connect again with your recovery phrase."
-    SyncHealth.ChainMissing -> if (drive) "Your computer’s sync data is gone from Google Drive. Turn sync back on on your computer, or choose where it syncs now." else "Your computer’s sync data is gone from this folder. Turn sync back on on your computer, or choose the folder it uses now."
+private fun healthAdvice(state: SyncState): String? = when (state.health) {
+    SyncHealth.FolderProblem, SyncHealth.ChainMissing -> when {
+        state.usesRelay -> "Check that Ardia Sync is active on your computer. If the problem continues, stop syncing and pair this phone again."
+        state.health == SyncHealth.FolderProblem && state.usesDrive -> "Ardia can’t open Google Drive. Tap Google Drive below and choose your computer’s Google account."
+        state.health == SyncHealth.FolderProblem -> "Ardia can’t open the sync folder. Choose it again below."
+        state.usesDrive -> "Your computer’s sync data is gone from Google Drive. Turn sync back on on your computer, or choose where it syncs now."
+        else -> "Your computer’s sync data is gone from this folder. Turn sync back on on your computer, or choose the folder it uses now."
+    }
+    SyncHealth.NeedsReset -> if (state.usesRelay) {
+        "Stop syncing, then pair this phone with a new code from your computer."
+    } else {
+        "This phone’s sync data can’t be read. Stop syncing, then connect again with your recovery phrase."
+    }
     SyncHealth.Offline -> "Ardia will try again in a minute."
     else -> null
 }

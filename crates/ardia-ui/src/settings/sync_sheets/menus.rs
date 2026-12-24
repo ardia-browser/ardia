@@ -3,10 +3,28 @@ use ardia_state::platform_copy::{PLATFORM, Platform, file_manager};
 use crate::host::NativeMenuItem;
 
 pub fn more_menu_items(has_data: bool, no_icloud: bool) -> Vec<NativeMenuItem> {
-    let mut items = vec![
-        NativeMenuItem::new("folder", "Choose Sync Folder…", "folder"),
-        NativeMenuItem::separator(),
-    ];
+    more_menu_items_for(has_data, no_icloud, true)
+}
+
+pub fn more_menu_items_for(
+    has_data: bool,
+    no_icloud: bool,
+    using_relay: bool,
+) -> Vec<NativeMenuItem> {
+    let mut items = Vec::new();
+    if !using_relay {
+        items.push(NativeMenuItem::new(
+            "relay",
+            "Use Ardia Sync",
+            "arrow.triangle.2.circlepath",
+        ));
+    }
+    items.push(NativeMenuItem::new(
+        "folder",
+        "Choose Sync Folder…",
+        "folder",
+    ));
+    items.push(NativeMenuItem::separator());
     if has_data {
         items.push(
             NativeMenuItem::new("new", "Set Up Without Another Device", "plus.app")

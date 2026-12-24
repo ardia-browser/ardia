@@ -18,13 +18,13 @@ nonisolated public struct SyncDeviceRow: Hashable, Sendable, Identifiable {
   public var id: String
   public var name: String
   public var kind: Kind
-  public var lastSeen: String?
+  public var lastChange: String?
 
-  public init(id: String, name: String, kind: Kind, lastSeen: String? = nil) {
+  public init(id: String, name: String, kind: Kind, lastChange: String? = nil) {
     self.id = id
     self.name = name
     self.kind = kind
-    self.lastSeen = lastSeen
+    self.lastChange = lastChange
   }
 
   public var systemImage: String {
@@ -38,6 +38,8 @@ nonisolated public struct SyncDeviceRow: Hashable, Sendable, Identifiable {
 
 nonisolated public struct SyncSummary: Hashable, Sendable {
   public var isEnabled: Bool
+  public var isRelay: Bool
+  public var canForgetRelay: Bool
   public var attention: SyncAttention
   public var statusText: String
   public var hasOversized: Bool
@@ -46,8 +48,10 @@ nonisolated public struct SyncSummary: Hashable, Sendable {
   public var devices: [SyncDeviceRow]
   public var passwordsLeftOnPhone: Bool
 
-  public init(isEnabled: Bool = false, attention: SyncAttention = .none, statusText: String = "", hasOversized: Bool = false, deviceName: String = "iPhone", folderName: String? = nil, devices: [SyncDeviceRow] = [], passwordsLeftOnPhone: Bool = false) {
+  public init(isEnabled: Bool = false, isRelay: Bool = false, canForgetRelay: Bool = false, attention: SyncAttention = .none, statusText: String = "", hasOversized: Bool = false, deviceName: String = "iPhone", folderName: String? = nil, devices: [SyncDeviceRow] = [], passwordsLeftOnPhone: Bool = false) {
     self.isEnabled = isEnabled
+    self.isRelay = isRelay
+    self.canForgetRelay = canForgetRelay
     self.attention = attention
     self.statusText = statusText
     self.hasOversized = hasOversized
@@ -199,9 +203,30 @@ nonisolated public struct SettingsOffers: Hashable, Sendable {
   }
 }
 
+nonisolated public struct SyncPairingCode: Hashable, Sendable {
+  public static let length = 6
+
+  public let value: String
+
+  public static func typed(_ text: String) -> String {
+    String(text.prefix(32).filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(length)).uppercased()
+  }
+
+  public init?(_ text: String) {
+    guard text.utf8.count <= 32 else { return nil }
+    let compact = text.filter { !$0.isWhitespace && $0 != "-" }
+    guard compact.utf8.count == Self.length, compact.allSatisfy(\.isASCII) else { return nil }
+    let code = compact.uppercased()
+    guard code.allSatisfy({ "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains($0) }) else { return nil }
+    value = code
+  }
+}
+
 nonisolated public enum SettingsCommand: Hashable, Sendable {
+  case joinRelay(SyncPairingCode)
   case syncNow
   case stopSyncing
+  case forgetRelayPairing
   case removePasswordsFromPhone
   case chooseFolder
   case setDeviceName(String)

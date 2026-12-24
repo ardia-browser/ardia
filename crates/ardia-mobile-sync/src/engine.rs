@@ -1,6 +1,7 @@
 mod actions;
 mod host;
 mod journal;
+mod stop;
 
 use crate::cancel::{CancelToken, CycleTicket};
 use crate::companion::adapters::{LocalTab, LocalVisit};
@@ -11,7 +12,6 @@ use crate::host::ChainStatus;
 use crate::keys::{SyncKeys, is_tag};
 use crate::store::{LocalFile, LocalStore};
 use crate::vault::{Limits, Vault};
-use actions::saved;
 use ardia_sync_merge::{Millis, TransportError, now_ms};
 use host::{EngineHost, SealedRead, read_fresh, read_sealed, write_sealed};
 use journal::Origin;
@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
+use stop::Lifecycle;
 
 pub use journal::{JournalEntry, SyncJournal};
 
@@ -160,8 +161,9 @@ pub struct SyncEngine {
     companion: Companion,
     journal: RefCell<SyncJournal>,
     chain_seen: Cell<bool>,
+    relay_history: bool,
     loaded: bool,
-    retired: bool,
+    lifecycle: Lifecycle,
     cancel: CancelToken,
     options: EngineOptions,
     token: u64,
@@ -172,7 +174,7 @@ impl std::fmt::Debug for SyncEngine {
         f.debug_struct("SyncEngine")
             .field("device", &self.device)
             .field("loaded", &self.loaded)
-            .field("retired", &self.retired)
+            .field("lifecycle", &self.lifecycle)
             .finish_non_exhaustive()
     }
 }
@@ -209,7 +211,7 @@ impl SyncEngine {
             }
             live.insert(device_id.to_owned(), token);
         }
-        Ok(SyncEngine {
+        let engine = SyncEngine {
             device: device_id.to_owned(),
             keys,
             folder,
@@ -218,12 +220,26 @@ impl SyncEngine {
             companion: Companion::new(),
             journal: RefCell::new(SyncJournal::default()),
             chain_seen: Cell::new(options.chain_seen),
+            relay_history: false,
             loaded: false,
-            retired: false,
+            lifecycle: Lifecycle::Active,
             cancel: CancelToken::new(),
             options,
             token,
+        };
+        Ok(if engine.folder.relay().is_some() {
+            engine.with_relay_history()
+        } else {
+            engine
         })
+    }
+
+    #[must_use]
+    pub fn with_relay_history(mut self) -> Self {
+        self.relay_history = true;
+        self.options.limits.max_file_bytes =
+            self.options.limits.max_file_bytes.min(8 * 1024 * 1024);
+        self
     }
 
     pub fn prepare_fresh(
@@ -275,10 +291,9 @@ impl SyncEngine {
     }
 
     fn check_live(&self) -> Result<(), SyncError> {
-        if self.retired {
-            Err(SyncError::Retired)
-        } else {
-            Ok(())
+        match self.lifecycle {
+            Lifecycle::Active => Ok(()),
+            Lifecycle::Retired | Lifecycle::Stopped => Err(SyncError::Retired),
         }
     }
 
@@ -304,7 +319,9 @@ impl SyncEngine {
             device: &self.device,
             journal: &self.journal,
             chain_seen: &self.chain_seen,
+            relay_history: self.relay_history,
             timed_out: Cell::new(false),
+            relay_refusal: Cell::new(None),
             file_ids: &self.options.file_ids,
             now: &self.options.now,
         };
@@ -330,6 +347,14 @@ impl SyncEngine {
     }
 
     fn load(&mut self) -> Result<(), SyncError> {
+        self.load_for_stop()?;
+        if self.leave_pending() {
+            return Err(SyncError::Retired);
+        }
+        Ok(())
+    }
+
+    fn load_for_stop(&mut self) -> Result<(), SyncError> {
         if self.loaded {
             return Ok(());
         }
@@ -449,9 +474,13 @@ impl SyncEngine {
                 due
             },
         };
-        let (result, timed_out) = self.with_host(|companion, host, now| {
-            companion.cycle(&input, host, now).map(|out| (out, now))
+        let ((result, refusal), timed_out) = self.with_host(|companion, host, now| {
+            let outcome = companion.cycle(&input, host, now).map(|out| (out, now));
+            (outcome, host.relay_refusal.get())
         });
+        if retiring && let Some(reason) = refusal {
+            return Err(SyncError::Folder(reason.into()));
+        }
         let (output, now) = match result {
             Ok(out) => out,
             Err(CompanionError::Sync(TransportError::Cancelled)) => {
@@ -509,7 +538,7 @@ impl SyncEngine {
     }
 
     pub fn cached_snapshot(&self) -> CachedSnapshot {
-        if self.retired {
+        if self.lifecycle != Lifecycle::Active {
             return CachedSnapshot::Unreadable;
         }
         match read_sealed(self.store.as_ref(), &self.keys, LocalFile::Snapshot) {
@@ -522,75 +551,8 @@ impl SyncEngine {
         }
     }
 
-    pub fn change_folder(
-        &mut self,
-        folder: Arc<dyn SyncFolder>,
-        folder_identity: &str,
-    ) -> Result<(), SyncError> {
-        self.check_live()?;
-        self.load()?;
-        let identity = folder_identity.to_owned();
-        let (result, _) = self
-            .with_host(|companion, host, now| companion.change_folder(Some(identity), host, now));
-        saved(result)?;
-        self.folder = folder;
-        folder_identity.clone_into(&mut self.folder_identity);
-        self.chain_seen.set(false);
-        Ok(())
-    }
-
     pub fn forget_view(&mut self) {
         self.companion.forget_view();
-    }
-
-    pub fn stop(
-        &mut self,
-        local: &LocalBrowsing,
-        deadline: Option<Instant>,
-    ) -> Result<bool, SyncError> {
-        self.check_live()?;
-        let outcome = match self.cycle(local, true, deadline) {
-            Err(SyncError::Cancelled) => {
-                self.retire();
-                return Ok(false);
-            }
-            other => other?,
-        };
-        if outcome.status == ChainStatus::Unavailable {
-            self.retire();
-            return Ok(false);
-        }
-        self.forget();
-        Ok(true)
-    }
-
-    pub fn forget(&mut self) {
-        self.retire();
-        for file in [
-            LocalFile::State,
-            LocalFile::Journal,
-            LocalFile::Snapshot,
-            LocalFile::Fresh,
-        ] {
-            self.store.remove(file).ok();
-        }
-        *self.journal.borrow_mut() = SyncJournal::default();
-    }
-
-    pub fn set_aside(&mut self, reason: &str) {
-        self.retire();
-        self.set_aside_files(reason, true, true);
-    }
-
-    pub fn retire(&mut self) {
-        if self.retired {
-            return;
-        }
-        self.retired = true;
-        self.cancel.cancel();
-        self.companion.unload();
-        self.loaded = false;
-        self.release();
     }
 }
 

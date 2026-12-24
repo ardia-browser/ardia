@@ -41,7 +41,7 @@ members = [
   "third_party/gpui/gpui_linux",
   "third_party/gpui/gpui_apple",
 ]
-exclude = ["packages/core-rs"]
+exclude = ["packages/core-rs", "apps/sync-relay"]
 
 [workspace.package]
 version = "0.3.0"
@@ -113,6 +113,8 @@ gpui_macos = { path = "third_party/gpui/gpui_macos" }
 gpui_platform = { path = "third_party/gpui/gpui_platform" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aes = { version = "0.8", features = ["zeroize"] }
+curve25519-dalek = { version = "5.1", default-features = false }
+ed25519-dalek = { version = "3", default-features = false }
 sha2 = { version = "0.10", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }

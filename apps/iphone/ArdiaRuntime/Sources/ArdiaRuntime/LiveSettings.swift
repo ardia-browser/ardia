@@ -130,17 +130,21 @@ public final class LiveSettings: SettingsServices {
     let devices = (coordinator.view?.devices ?? []).filter { !$0.isCurrent }.map { device in
       SyncDeviceRow(
         id: device.id, name: device.name, kind: Self.kind(device),
-        lastSeen: device.lastSeen.map { Date(unixMilliseconds: $0).formatted(.relative(presentation: .numeric, unitsStyle: .narrow)) })
+        lastChange: device.lastSeen.map { SettingsCopy.lastChange(at: Date(unixMilliseconds: $0)) })
     }
     return SyncSummary(
       isEnabled: coordinator.isEnabled,
+      isRelay: coordinator.isRelay,
+      canForgetRelay: coordinator.pairing?.relayStop == .pending && !coordinator.isStopping,
       attention: Self.attention(coordinator.health),
-      statusText: coordinator.isHeldByLegacyInbox && coordinator.isEnabled
+      statusText: coordinator.isStopping || coordinator.pairing?.relayStop != nil
+        ? SettingsCopy.disconnecting(isStopping: coordinator.isStopping)
+        : coordinator.isHeldByLegacyInbox && coordinator.isEnabled
         ? String(localized: "Sync paused. Ardia will retry pending history changes from before the update.")
-        : Self.status(coordinator.health, pending: coordinator.pending),
+        : Self.status(coordinator.health, pending: coordinator.pending, isRelay: coordinator.isRelay, hasSession: coordinator.session != nil),
       hasOversized: false,
       deviceName: coordinator.deviceName,
-      folderName: coordinator.pairing?.folderName,
+      folderName: coordinator.isRelay ? nil : coordinator.pairing?.folderName,
       devices: devices,
       passwordsLeftOnPhone: false
     )
@@ -162,15 +166,18 @@ public final class LiveSettings: SettingsServices {
     }
   }
 
-  nonisolated static func status(_ health: SyncHealth, pending: UInt64) -> String {
+  nonisolated static func status(_ health: SyncHealth, pending: UInt64, isRelay: Bool = false, hasSession: Bool = true) -> String {
     switch health {
     case .off: ""
     case .connecting: String(localized: "Connecting…")
     case .ok(let at):
       if pending > 0 { String(localized: "Waiting to send \(pending) changes") }
-      else if let at { String(localized: "Synced \(Date(unixMilliseconds: at).formatted(.relative(presentation: .named)))") }
+      else if let at { SettingsCopy.synced(at: Date(unixMilliseconds: at)) }
       else { String(localized: "Synced") }
-    case .offline: String(localized: "Waiting for iCloud Drive")
+    case .offline:
+      if !isRelay { String(localized: "Waiting for iCloud Drive") }
+      else if hasSession { String(localized: "Waiting for Ardia Sync") }
+      else { String(localized: "This iPhone is paired, but sync couldn’t start. Tap Sync Now to retry.") }
     case .folderProblem: String(localized: "Ardia can’t find the sync folder.")
     case .chainMissing: String(localized: "Your computer hasn’t synced to this folder yet.")
     case .needsReset: String(localized: "Sync needs to be set up again.")
@@ -309,13 +316,14 @@ public final class LiveSettings: SettingsServices {
 
   public func run(_ command: SettingsCommand) async -> Bool {
     switch command {
+    case .joinRelay(let code):
+      return await busy(.connecting) { await self.coordinator.joinRelay(code: code.value) }
     case .syncNow:
-      return await busy(.syncing) {
-        await self.coordinator.cycleNow()
-        return true
-      }
+      return await busy(.syncing) { await self.coordinator.cycleNow() }
     case .stopSyncing:
       return await busy(.stopping) { await self.coordinator.stop() }
+    case .forgetRelayPairing:
+      return await busy(.stopping) { await self.coordinator.stop(forgetRelayLocally: true) }
     case .removePasswordsFromPhone:
       return vault.removeFromPhone()
     case .chooseFolder:

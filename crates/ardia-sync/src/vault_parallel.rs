@@ -19,6 +19,13 @@ pub(crate) enum NextWake {
     Immediate,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DueKind {
+    #[default]
+    Sync,
+    Reconcile,
+}
+
 #[derive(Default)]
 pub(crate) struct Changed {
     pub(crate) paths: HashSet<String>,
@@ -35,6 +42,12 @@ impl Changed {
     }
 }
 
+pub(crate) struct Run {
+    pub(crate) force_passwords: bool,
+    pub(crate) reconcile: bool,
+    pub(crate) changed: Changed,
+}
+
 pub(crate) enum NextStep {
     Cycle,
     LookAtFolder(Changed),
@@ -45,6 +58,7 @@ pub(crate) enum NextStep {
 pub(crate) struct Schedule {
     pub(crate) due: Option<Instant>,
     pub(crate) next_wake: NextWake,
+    pub(crate) due_kind: DueKind,
     pub(crate) force_passwords: bool,
     pub(crate) stop: bool,
     pub(crate) running: bool,
@@ -68,23 +82,38 @@ impl Schedule {
         std::mem::take(&mut self.changed)
     }
 
-    pub(crate) fn begin_run(&mut self) -> (bool, Changed) {
+    pub(crate) fn begin_run(&mut self) -> Run {
         self.due = None;
         self.next_wake = NextWake::None;
         self.running = true;
-        (
-            std::mem::take(&mut self.force_passwords),
-            self.take_changed(),
-        )
+        Run {
+            force_passwords: std::mem::take(&mut self.force_passwords),
+            reconcile: std::mem::take(&mut self.due_kind) == DueKind::Reconcile,
+            changed: self.take_changed(),
+        }
     }
 
     pub(crate) fn forget_wakes(&mut self) {
         self.due = None;
+        self.due_kind = DueKind::default();
         self.next_wake = NextWake::None;
         self.take_changed();
     }
 
     pub(crate) fn finish_run(&mut self, enabled: bool, now: Instant, schedule_default: bool) {
+        self.finish_run_with_delay(
+            enabled,
+            now,
+            schedule_default.then(|| Duration::from_millis(CYCLE_MS)),
+        );
+    }
+
+    pub(crate) fn finish_run_with_delay(
+        &mut self,
+        enabled: bool,
+        now: Instant,
+        default_delay: Option<Duration>,
+    ) {
         self.running = false;
         let next_wake = std::mem::take(&mut self.next_wake);
         if !enabled || self.stop {
@@ -94,13 +123,20 @@ impl Schedule {
         if self.look_due.is_some() {
             self.look_due = Some(now + Duration::from_millis(FOLDER_WATCH_DEBOUNCE_MS));
         }
-        let next_due = match next_wake {
-            NextWake::Immediate => Some(now),
-            NextWake::None => (schedule_default && self.due.is_none())
-                .then(|| now + Duration::from_millis(CYCLE_MS)),
+        let (next_due, due_kind) = match next_wake {
+            NextWake::Immediate => (Some(now), DueKind::Sync),
+            NextWake::None => (
+                default_delay
+                    .filter(|_| self.due.is_none())
+                    .map(|delay| now + delay),
+                DueKind::Reconcile,
+            ),
         };
-        if let Some(due) = next_due {
-            self.due = Some(self.due.map_or(due, |known| known.min(due)));
+        if let Some(due) = next_due
+            && self.due.is_none_or(|known| due < known)
+        {
+            self.due = Some(due);
+            self.due_kind = due_kind;
         }
     }
 

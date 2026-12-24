@@ -256,6 +256,13 @@ impl DataDir {
         }
     }
 
+    pub(crate) fn subfolder(&self, path: &Path) -> Self {
+        DataDir {
+            root: self.root.join(path),
+            ..self.clone()
+        }
+    }
+
     pub fn fence(&self) -> &std::sync::Arc<WriteFence> {
         &self.fence
     }
@@ -286,7 +293,11 @@ impl DataDir {
     }
 
     #[cfg_attr(debug_assertions, track_caller)]
-    fn read_again(&self, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, PersistError> {
+    pub(crate) fn read_again(
+        &self,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
         ardia_profile::strict::blocking(ardia_profile::strict::Blocking::File);
         let path = self.path(name)?;
         let found = self.locks.read_again(&path, max_bytes as u64 + 1)?;

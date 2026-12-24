@@ -1,5 +1,5 @@
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -131,19 +131,14 @@ fn set_aside_sessions(dir: &DataDir) -> Vec<SetAside> {
         .collect()
 }
 
-fn read_up_to_the_limit(path: &Path) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(Limits::SESSION.max_bytes as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
 fn set_aside_session(dir: &DataDir, stamp: &str) -> Option<Vec<u8>> {
-    let path = dir.root().join(RECOVERY_FOLDER).join(stamp).join(SESSION);
-    fs::symlink_metadata(&path)
+    let folder = dir.subfolder(&Path::new(RECOVERY_FOLDER).join(stamp));
+    fs::symlink_metadata(folder.root().join(SESSION))
         .is_ok_and(|found| found.is_file())
-        .then(|| read_up_to_the_limit(&path).unwrap_or_default())
+        .then(|| {
+            let read = folder.read_again(SESSION, Limits::SESSION.max_bytes);
+            read.ok().flatten().unwrap_or_default()
+        })
 }
 
 fn tried(dir: &DataDir) -> Option<Try> {

@@ -56,8 +56,7 @@ using password_manager::StoredCredential;
 using password_manager_util::GetLoginMatchType;
 using Credentials = std::vector<StoredCredential>;
 using CredentialsOrError = base::expected<Credentials, PasswordStoreBackendError>;
-using Candidates =
-    std::vector<raw_ptr<const StoredCredential, VectorExperimental>>;
+using Candidates = std::vector<raw_ptr<const StoredCredential>>;
 using Stores = std::vector<scoped_refptr<PasswordStoreInterface>>;
 using Found = base::OnceCallback<void(Credentials, bool complete)>;
 

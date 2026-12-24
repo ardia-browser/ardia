@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/sys_string_conversions.h"
@@ -12,6 +13,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/ui/autofill/address_bubbles_controller.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_base.h"
 #include "chrome/browser/ui/autofill/payments/iban_bubble_controller_impl.h"
@@ -21,6 +23,7 @@
 #include "chrome/browser/ui/autofill/payments/save_card_ui.h"
 #include "chrome/browser/ui/autofill/save_address_bubble_controller.h"
 #include "chrome/browser/ui/autofill/update_address_bubble_controller.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile_comparator.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
@@ -211,7 +214,8 @@ class UpdateAddressPrompt : public Prompt {
       : Prompt(contents), controller_(std::move(controller)) {}
 
   NSDictionary<NSString*, id>* Describe() const override {
-    const std::string& locale = g_browser_process->GetApplicationLocale();
+    const base::i18n::LanguageTag& locale =
+        g_browser_process->GetFeatures()->application_locale_storage()->GetTag();
     const std::vector<autofill::ProfileValueDifference> diff = autofill::GetProfileDifferenceForUi(
         controller_->GetProfileToSave(), controller_->GetOriginalProfile(), locale);
     bool adds_only = true;

@@ -109,7 +109,8 @@ class ACAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   autofill::AutofillBubbleBase* ShowAddressSignInPromo(
       content::WebContents* web_contents,
-      const autofill::AutofillProfile& autofill_profile) override;
+      const autofill::AutofillProfile& autofill_profile,
+      base::OnceClosure on_bubble_closed_callback) override;
 #endif
   autofill::AutofillBubbleBase* ShowUpdateAddressProfileBubble(
       content::WebContents* web_contents,
@@ -320,7 +321,6 @@ class ACBrowserWindow : public BrowserWindow,
       base::OnceClosure failure_callback,
       const SurveyBitsData& product_specific_bits_data,
       const SurveyStringData& product_specific_string_data) override {}
-  ExclusiveAccessContext* GetExclusiveAccessContext() override;
   std::string GetWorkspace() const override;
   bool IsVisibleOnAllWorkspaces() const override;
   void ShowEmojiPanel() override;

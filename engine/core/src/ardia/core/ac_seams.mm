@@ -38,7 +38,7 @@
 #include "ardia/core/ac_profile_acquired.h"
 #include "ardia/core/ac_session_ending.h"
 #include "ardia/core/ac_windowless_page.h"
-#include "ui/base/cocoa/drag_permission.h"
+#include "ui/base/cocoa/drag_coordinator.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/mac/coordinate_conversion.h"
 #import "ardia/core/ardiacore_api_internal.h"
@@ -128,6 +128,10 @@ std::unique_ptr<BrowserWebContentsDelegate> CreateWebContentsDelegate(
       ours->host_weak());
 }
 
+ExclusiveAccessContext* ExclusiveAccessContextFor(BrowserWindow* window) {
+  return ACBrowserWindow::FromWindow(window);
+}
+
 const char* BrowserTypeName(const BrowserWindowInterface* browser) {
   if (DesktopBrowserWindowCapabilities::IsDocumentPictureInPicture(browser)) {
     return "picture_in_picture";
@@ -215,6 +219,7 @@ void InstallChromeHooks() {
   g_ardia_keeps_window_without_tabs = &KeepsWindowWithoutTabs;
   g_ardia_outlives_its_tabs = &OutlivesItsTabs;
   g_ardia_devtools_dock_changed = &DevToolsDockChanged;
+  g_ardia_exclusive_access_context = &ExclusiveAccessContextFor;
   g_ardia_create_web_contents_delegate = &CreateWebContentsDelegate;
   g_ardia_initial_main_document_accessed = &InitialMainDocumentAccessed;
   g_ardia_live_tab_skips_restore = &LiveTabSkipsRestore;

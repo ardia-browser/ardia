@@ -72,7 +72,7 @@ mod new_tab_home;
 mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
-mod popup_focus;
+pub(crate) mod popup_focus;
 #[cfg(test)]
 mod probes;
 #[cfg(test)]
@@ -86,6 +86,7 @@ mod switcher_focus;
 mod toolbar_popovers;
 
 use frame_lists::ShownToasts;
+use popup_focus::ExtensionPopupKeys as _;
 use store_draw::{StoreDiff, StoreDraw};
 
 #[derive(Clone, Debug, PartialEq)]

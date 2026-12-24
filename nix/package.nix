@@ -46,12 +46,15 @@
   vulkan-loader,
   xdg-utils,
 }:
+let
+  cpu = if stdenvNoCC.hostPlatform.isAarch64 then "arm64" else "x64";
+in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "ardia";
   inherit (release) version;
 
   src = fetchurl {
-    url = "https://github.com/ardia-browser/ardia/releases/download/v${finalAttrs.version}/Ardia-${finalAttrs.version}-linux-x64.tar.xz";
+    url = "https://github.com/ardia-browser/ardia/releases/download/v${finalAttrs.version}/Ardia-${finalAttrs.version}-linux-${cpu}.tar.xz";
     inherit (release) hash;
   };
 
@@ -117,7 +120,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     cd "$out/lib/ardia"
     ${lib.optionalString enableCli ''
       mkdir -p "$out/lib/ardia-cli/current"
-      tar -xzf cli/ardia-cli-${finalAttrs.version}-linux-x64.tar.gz \
+      tar -xzf cli/ardia-cli-${finalAttrs.version}-linux-${cpu}.tar.gz \
         --strip-components=1 -C "$out/lib/ardia-cli/current"
       ln -s "$out/lib/ardia-cli/current/bin/ardia" "$out/bin/ardia-cli"
     ''}
@@ -185,7 +188,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     homepage = "https://ardia.dev";
     license = lib.licenses.gpl3Only;
     mainProgram = "ardia";
-    platforms = [ "x86_64-linux" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };
 })

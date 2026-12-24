@@ -6,15 +6,23 @@
   outputs =
     { self, nixpkgs, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
+      eachSystem = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
       package =
-        pin:
-        pkgs.callPackage ./nix/package.nix {
-          release = builtins.fromJSON (builtins.readFile pin);
+        system: file:
+        let
+          pin = builtins.fromJSON (builtins.readFile file);
+        in
+        nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix {
+          release = if system == "aarch64-linux" then pin.arm64 else pin;
         };
-      ardia = package ./nix/stable.json;
-      nightly = package ./nix/nightly.json;
+      packages = eachSystem (system: rec {
+        ardia = package system ./nix/stable.json;
+        nightly = package system ./nix/nightly.json;
+        default = ardia;
+      });
       app = pkg: {
         type = "app";
         program = nixpkgs.lib.getExe pkg;
@@ -22,15 +30,12 @@
       };
     in
     {
-      packages.${system} = {
-        inherit ardia nightly;
-        default = ardia;
-      };
+      inherit packages;
 
-      apps.${system} = {
-        default = app ardia;
-        nightly = app nightly;
-      };
+      apps = eachSystem (system: {
+        default = app packages.${system}.ardia;
+        nightly = app packages.${system}.nightly;
+      });
 
       overlays.default = final: _prev: {
         inherit (self.packages.${final.stdenv.hostPlatform.system}) ardia;
@@ -42,8 +47,11 @@
         ardia = import ./nix/hm-module.nix self;
       };
 
-      checks.${system} =
+      checks = eachSystem (
+        system:
         let
+          pkgs = nixpkgs.legacyPackages.${system};
+          inherit (packages.${system}) ardia nightly;
           evalHm =
             ardiaCfg:
             pkgs.lib.evalModules {
@@ -153,7 +161,8 @@
         in
         {
           inherit ardia nightly hm-module;
-        };
-      formatter.${system} = pkgs.nixfmt;
+        }
+      );
+      formatter = eachSystem (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

@@ -256,7 +256,7 @@ impl UiHost for AppCoordinator {
         frames: Vec<(TabId, Rect)>,
         holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
-        if self.is_shutting_down() || self.store.snapshot().window(window.as_str()).is_none() {
+        if self.store.snapshot().window(window.as_str()).is_none() {
             return;
         }
         let holes = if crate::popup_host::needs_page_holes(self.backend()) {
@@ -265,6 +265,9 @@ impl UiHost for AppCoordinator {
             Vec::new()
         };
         let mut bridge = self.bridge.lock();
+        if self.is_shutting_down() && !bridge.asks_in(&frames) {
+            return;
+        }
         let same_holes = bridge
             .page_holes
             .get(&window)
@@ -823,8 +826,8 @@ impl UiHost for AppCoordinator {
         self.ask_in_window(&window_id, question)
     }
 
-    fn profile_data_stays(&self, profile: &ProfileId) -> Receiver<bool> {
-        self.profile_data_stays(profile)
+    fn data_deleted_with(&self, profile: &ProfileId) -> ardia_ui::settings::DeletedReply {
+        self.data_deleted_with(profile)
     }
 
     fn confirm_attached(
@@ -973,6 +976,10 @@ impl UiHost for AppCoordinator {
         platform::will_exit_page_full_screen(self);
     }
 
+    fn window_sight(&self, window: &gpui::Window) -> ardia_ui::window::lost_screen::Sighting {
+        platform::window_sight(self, window)
+    }
+
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {
         crate::window_corner::corner(window)
     }
@@ -986,13 +993,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn page_editing_text(&self, tab_id: &TabId) -> Option<bool> {
-        let engine_tab = self.engine_tabs.left(tab_id)?;
-        let engine = self.engine()?;
-        self.forget_gone_views();
-        let view = self.side()?.borrow().views.get(&engine_tab)?.clone();
-        engine
-            .page_view(&view, ardia_engine::PageViewQuery::IsEditingText)
-            .ok()
+        self.page_editing_text_of(tab_id)
     }
 
     fn sidebar_player_tab(&self, window_id: &WindowId, profile_id: &ProfileId) -> Option<TabId> {
@@ -1404,6 +1405,7 @@ impl UiHost for AppCoordinator {
 
     fn note_usable_window(&self) {
         crate::telemetry_events::launch_mark_arrived();
+        self.window_became_visible();
     }
 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {

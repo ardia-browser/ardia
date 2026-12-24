@@ -64,6 +64,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/linux_formats.py`](linux_formats.py) | Builds the `.deb` (its `Depends` read from the binaries), the `.rpm` (rpm's own dependency generator) and the AppImage from package.py's staged tree, and the Flatpak bundle and its Flathub manifest from the tarball |
 | [`scripts/linux/deb-install-test.sh`](deb-install-test.sh) | Upgrades a `.deb` from a pre-rename build of itself while its browser runs, then purges it, in Debian 13 and Ubuntu 24.04 containers |
 | [`scripts/linux/rpm-install-test.sh`](rpm-install-test.sh) | Signs an `.rpm` with a key made for the run, then installs it, upgrades to it from a pre-rename file and from its signed repository, refuses tampered metadata and a package signed by another key, and removes it, in Fedora 43 and AlmaLinux 9 (dnf) and openSUSE Tumbleweed (zypper) containers |
+| [`scripts/linux/prepare-install-tools.sh`](prepare-install-tools.sh) | Installs the `.rpm` and Flatpak install tests' tools in a container with a time limit. At the limit it sends SIGKILL to the `docker` client only, on purpose: the container keeps running, so the log can show its processes and the end of its tool log before the caller removes it (#15009) |
 | [`scripts/linux/rpm/`](rpm) | The `.rpm`'s scriptlets and repository files (`ardia.repo` for dnf, `ardia-zypper.repo`), the public signing key `ardia.asc`, `new-signing-key.sh` (makes the key), `sign-release.sh` (signs the `.rpm` and builds and signs its dnf and zypper repository), `repodata.py` (checks that repository), `previous-repodata.sh` (what a stable carries of the last one's) and the install test's helpers |
 | [`scripts/linux/release-assets.sh`](release-assets.sh) | Checks a Linux release folder can ship and lists its uploads: the packages and their `.sha256` files, the signed `.rpm` and, for a stable, its repository |
 | [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle, or CI's exported OSTree repository, in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
@@ -222,6 +223,18 @@ package job red after almost every merge.
      hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
      and the button that follows it, by the layout it shows at that moment.
 
+     After its clean quit, the X11 smoke launches Ardia once more on the same data folder and compares what the main
+     thread did before the first window with the ceilings in `scripts/linux/launch-work.json`
+     (`scripts/linux/launch-work.mjs`). It counts work and never times it, since runners are too noisy. `strace`
+     without `-f` follows `bin/ardia` through its `exec`s into the browser's main thread alone, and the first window is
+     the first X11 `MapWindow` request that thread writes. A preloaded `pthread_join` marks each join in the trace,
+     since a thread that already ended is joined without a system call. Joins at the end of a `thread::scope` and waits
+     on a channel aren't counted. A lower count warns until its ceiling is lowered, and raising one needs a new reason
+     under `justifications`. Releases, Wayland and arm64 skip it. Repeat the counts on a package with
+     `node scripts/linux/launch-work.mjs --package <tar.xz> --out <dir> --launches 10`, and keep a new count only
+     when every launch agrees. A count that only the app can know, such as GPU pipelines built, should come from a log
+     line that nothing prints unless this check's `RUST_LOG` asks for it, never from telemetry.
+
      Headless sway can focus a window with no keyboard on the seat. The smoke keeps an idle `wtype -` connected
      across the input checks so the seat keeps a keyboard between chords. Before the first Ctrl+T it waits for
      sway to focus `ardia` and for GPUI to dispatch the initial modifiers to a focused window after binding the
@@ -324,6 +337,9 @@ fails `window-state`. `old` fails the gate unless
 `--allow-old-engine` is passed. CI and `release.sh` pass it only for an engine that isn't the commit's own.
 
 It takes about 8 s without the CLI, and writes `results.json`, the launch logs and `cli.log`.
+
+The smoke's debugging port or pipe also keeps the profile loaded, so it can't show what happens when a profile unloads
+([testing.md](../../.agents/guides/testing.md#test-instances)).
 
 A headless smoke can't cover focus, GPU, keyring or desktop dialogs; the [reauth check](#reauth-check) covers the keyring and the login-password dialog.
 

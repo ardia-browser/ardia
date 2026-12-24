@@ -878,19 +878,17 @@ impl AppCoordinator {
         let owner = blocker_owner(profile);
         if let (Some(id), Some(engine)) = (self.engine_profile(&owner), self.engine())
             && self.bridge.lock().blocker.maybe_lost.contains(&id)
+            && crate::reconcile::engine_profile_gone(engine.as_ref(), id)
         {
-            if crate::reconcile::engine_profile_gone(engine.as_ref(), id) {
-                if let Some(private) = self.engine_profile(profile).filter(|own| *own != id) {
-                    self.forget_engine_profile(private);
-                }
-                self.forget_engine_profile(id);
-                let _ = self.resolve_profile(&owner);
-                self.mark_dirty();
-                return false;
+            if let Some(private) = self.engine_profile(profile).filter(|own| *own != id) {
+                self.forget_engine_profile(private);
             }
-            self.look_for_lost_blocker(&owner, id, engine.as_ref());
+            self.forget_engine_profile(id);
+            let _ = self.resolve_profile(&owner);
+            self.mark_dirty();
+            return false;
         }
-        self.start_missed_blocker(profile);
+        self.bring_back_blocker(profile);
         true
     }
 
@@ -1928,6 +1926,8 @@ fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value
 
 #[cfg(test)]
 mod tests {
+    mod adopted_pages;
+
     use super::*;
     use ardia_engine::ProfileCommand;
     use serde_json::json;
@@ -2548,9 +2548,28 @@ mod tests {
         work: ProfileId,
     }
 
+    impl AppCoordinator {
+        pub(crate) fn lose_blocker(&self, id: EngineProfileId, started: bool) {
+            let mut bridge = self.bridge.lock();
+            let blocker = &mut bridge.blocker;
+            blocker.starting.remove(&id);
+            if started {
+                blocker.loaded.insert(id, scripts::EXTENSION_ID.into());
+                blocker.maybe_lost.insert(id);
+            } else {
+                blocker.loaded.remove(&id);
+                blocker.missed_starts.insert(id, 1);
+            }
+        }
+    }
+
     impl BlockerWorld {
         fn new() -> Self {
-            let world = crate::tab_lifecycle::tests::World::new(0);
+            Self::on(ardia_engine::EngineBackend::Mock)
+        }
+
+        fn on(backend: ardia_engine::EngineBackend) -> Self {
+            let world = crate::tab_lifecycle::tests::World::on(backend, 0);
             let app = &world.app;
             app.bridge.lock().blocker.launch.settle();
             app.bridge.lock().blocker.idle_after = Some(Duration::from_millis(50));
@@ -2666,7 +2685,11 @@ mod tests {
 
     impl BlockerWorld {
         fn blocked_and_idle() -> (Self, EngineProfileId) {
-            let world = Self::new();
+            Self::blocked_and_idle_on(ardia_engine::EngineBackend::Mock)
+        }
+
+        fn blocked_and_idle_on(backend: ardia_engine::EngineBackend) -> (Self, EngineProfileId) {
+            let world = Self::on(backend);
             let app = &world.world.app;
             let id = app.engine_profile(&world.personal).unwrap();
             app.content_blocker_profile_loaded(&world.personal, id);

@@ -5294,6 +5294,7 @@ mod tests {
         speaks_v2: AtomicBool,
         sink: Mutex<Option<Sink>>,
         questions: Mutex<Option<ardia_engine::desktop::Questions>>,
+        loses_profiles: AtomicBool,
     }
 
     struct SharedTransport(Arc<SlotTransport>);
@@ -5315,12 +5316,23 @@ mod tests {
                 self.0.held_creates.lock().push(done);
                 return;
             }
+            if verb == "profile.op"
+                && args["op"] == "info"
+                && self.0.loses_profiles.load(Ordering::Relaxed)
+            {
+                return done(Err(ardia_engine::EngineError::Failed(
+                    "profile not loaded".into(),
+                )));
+            }
             let offered_id = args["adopt"]
                 .as_str()
                 .and_then(|adopt| adopt.strip_prefix("ardiacore:"))
                 .and_then(|id| id.parse::<u64>().ok());
             let reply = match verb {
-                "tab.create" if offered_id.is_some() => json!({ "tab": offered_id }),
+                "tab.create" if offered_id.is_some() => {
+                    self.0.loses_profiles.store(false, Ordering::Relaxed);
+                    json!({ "tab": offered_id })
+                }
                 "tab.create" => json!({
                     "tab": self.0.next_tab.fetch_add(1, Ordering::Relaxed) + 1
                 }),
@@ -5379,6 +5391,7 @@ mod tests {
                 speaks_v2: AtomicBool::new(false),
                 sink: Mutex::new(None),
                 questions: Mutex::new(None),
+                loses_profiles: AtomicBool::new(false),
             });
             #[allow(clippy::arc_with_non_send_sync)]
             let engine: Arc<dyn BrowserEngine> =
@@ -7212,6 +7225,34 @@ mod tests {
             .and_then(|args| args["key"].as_str().map(str::to_owned))
             .expect("the adoption names its key");
         (tab, key)
+    }
+
+    #[test]
+    fn looking_for_a_lost_blocker_never_costs_the_tab_the_engine_opened() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for blocker_started in [true, false] {
+                let _scope = crate::control_scope::ControlScope::isolated();
+                let h = SlotApp::build(backend, false);
+                h.slots(Vec::new());
+                let profile = h.app.engine_tab(&h.tab).and_then(|tab| {
+                    let engine = h.app.engine()?;
+                    engine.tab_info(tab).ok()?.profile
+                });
+                h.transport.speaks_v2.store(true, Ordering::Relaxed);
+                h.app.lose_blocker(profile.unwrap(), blocker_started);
+                h.transport.loses_profiles.store(true, Ordering::Relaxed);
+                let (tab, key) =
+                    adopt_offer_into(&h, "ardiacore:65", "https://offered.test/", false);
+                h.pump_all();
+                let asked = |args: &Value| args["op"] == "info";
+                assert!(h.calls_of("profile.op").iter().any(asked), "{backend:?}");
+                let discarded = h.calls_of("tab.discard");
+                assert!(discarded.is_empty(), "{backend:?} {blocker_started}");
+                let closed = h.calls_of("tab.close");
+                assert!(!closed.iter().any(|args| args["key"] == key.as_str()));
+                assert!(h.app.store().snapshot().tab(tab.as_str()).is_some());
+            }
+        }
     }
 
     #[test]

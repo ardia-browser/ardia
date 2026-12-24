@@ -15,6 +15,7 @@ const DEFER_PRELOAD_MARGIN = "300px 0px";
 const SCROLL_IDLE_MS = 220;
 const HERO_WAIT_MS = 1200;
 const WARM_IDLE_MS = 1500;
+const QUIET_MS = 400;
 const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
 
@@ -55,9 +56,14 @@ function restWhileFar(box: HTMLElement) {
   observer.observe(box);
 }
 
+const takeover = matchMedia("(prefers-reduced-motion: no-preference)");
+
+function spareData() {
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+  return document.documentElement.dataset.device === "phone" || !!connection?.saveData || (connection?.effectiveType ?? "4g") !== "4g";
+}
+
 async function warmCache(src: string) {
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-  if (document.documentElement.dataset.device === "phone" || connection?.saveData || (connection?.effectiveType ?? "4g") !== "4g") return;
   const page = new URL(src, location.href);
   const html = await fetch(page, { priority: "low" }).then((response) => response.text());
   const files = new Set([...html.matchAll(/"(\.\/[\w./-]+\.(?:js|wasm))"/g)].map(([, file]) => file!));
@@ -87,6 +93,9 @@ function whenHeroSettles(run: () => void) {
 
 function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc: string, onLoad: () => void) {
   let started = false;
+  let awake = false;
+  let warmed = false;
+  let quietTimer = 0;
   let inView = false;
   let visibleObserver: IntersectionObserver | null = null;
   let heroObserver: MutationObserver | null = null;
@@ -99,6 +108,8 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     heroObserver?.disconnect();
     clearTimeout(heroTimer);
     clearTimeout(scrollIdleTimer);
+    clearTimeout(quietTimer);
+    for (const type of SIGNS_OF_LIFE) removeEventListener(type, stir);
     removeEventListener("scroll", onScroll);
     document.removeEventListener("click", onNavClick, true);
     poster?.removeEventListener("pointerdown", loadNow);
@@ -114,10 +125,29 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     frameEl.src = deferredSrc;
   };
 
+  const warm = () => {
+    if (warmed || started) return;
+    warmed = true;
+    warmCache(deferredSrc).catch(() => {});
+  };
+
+  const stir = () => {
+    clearTimeout(quietTimer);
+    quietTimer = window.setTimeout(() => {
+      whenHeroSettles(() => {
+        awake = true;
+        scheduleWhenIdle();
+      });
+    }, QUIET_MS);
+    if (!warmed) whenHeroSettles(warm);
+  };
+
+  const resting = () => takeover.matches && window.scrollY === 0 && !awake;
+
   const isScrolling = () => lastScrollAt > 0 && performance.now() - lastScrollAt < SCROLL_IDLE_MS;
 
   const scheduleWhenIdle = () => {
-    if (started || !inView) return;
+    if (started || !inView || resting()) return;
     const elapsed = lastScrollAt > 0 ? performance.now() - lastScrollAt : SCROLL_IDLE_MS;
     clearTimeout(scrollIdleTimer);
     if (elapsed >= SCROLL_IDLE_MS) {
@@ -131,7 +161,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   };
 
   const loadAfterHero = () => {
-    if (started || !inView) return;
+    if (started || !inView || resting()) return;
     const hero = document.querySelector<HTMLElement>("[data-meadow]");
     if (!hero || hero.dataset.meadow === "ready" || hero.dataset.meadow === "failed" || window.scrollY >= DEFER_SCROLL_PX) {
       loadNow();
@@ -147,7 +177,14 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
 
   const onScroll = () => {
     if (document.documentElement.hasAttribute("data-takeover")) {
-      if (inView && window.scrollY > 0 && rootEl.getBoundingClientRect().bottom > 0) loadNow();
+      if (started || !inView || window.scrollY === 0) return;
+      warm();
+      lastScrollAt = performance.now();
+      clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = window.setTimeout(() => {
+        scrollIdleTimer = 0;
+        if (inView && rootEl.getBoundingClientRect().bottom > 0) loadNow();
+      }, SCROLL_IDLE_MS);
       return;
     }
     lastScrollAt = performance.now();
@@ -178,7 +215,6 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   visibleObserver = new IntersectionObserver(
     (entries) => {
       inView = entries[entries.length - 1]?.isIntersecting ?? false;
-      if (document.documentElement.hasAttribute("data-takeover") && window.scrollY === 0) return;
       if (inView) scheduleWhenIdle();
       else clearTimeout(scrollIdleTimer);
     },
@@ -191,13 +227,8 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   poster?.addEventListener("pointerdown", loadNow, { passive: true });
   poster?.addEventListener("pointerenter", onPointerEnter, { passive: true });
   if (location.hash === "#demo") loadNow();
-  const warm = () => {
-    for (const type of SIGNS_OF_LIFE) removeEventListener(type, warm);
-    whenHeroSettles(() => {
-      if (!started) warmCache(deferredSrc).catch(() => {});
-    });
-  };
-  for (const type of SIGNS_OF_LIFE) addEventListener(type, warm, { passive: true });
+  if (spareData()) return;
+  for (const type of SIGNS_OF_LIFE) addEventListener(type, stir, { passive: true });
 }
 
 function start(rootEl: HTMLElement, box: HTMLElement, frameEl: HTMLIFrameElement) {

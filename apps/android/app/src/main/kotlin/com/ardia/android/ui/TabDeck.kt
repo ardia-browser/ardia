@@ -266,7 +266,8 @@ fun TabDeck(
     val values by browser.store.settingValues.collectAsState()
     val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
     val pictureRevision by browser.pictures.revision.collectAsState()
-    var query by remember(incognito) { mutableStateOf("") }
+    val currentSpaceId = if (incognito) null else snapshot.spaces.current
+    var query by remember(incognito, currentSpaceId) { mutableStateOf("") }
     var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
     val visits = remember { DeckVisits() }
     val visit = visits.current(leaving = exiting)
@@ -326,29 +327,33 @@ fun TabDeck(
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
                 )
             } else if (grid) {
-                TabGrid(
-                    browser = browser,
-                    tabs = tabs,
-                    g = remember(maxWidth, maxHeight) { TabGridGeometry.of(maxWidth.value, maxHeight.value) },
-                    selectedId = selectedId,
-                    hiddenTabId = hiddenTabId,
-                    exiting = exiting,
-                    backEnabled = backEnabled,
-                    transition = transition,
-                    onOpenTab = onOpenTab,
-                    pictureRevision = pictureRevision,
-                    incognito = incognito,
-                    top = status + Bar.touchTarget + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
-                    groups = groups,
-                    groupNames = groupNames,
-                    onNewGroup = onNewGroup,
-                )
+                key(incognito, currentSpaceId) {
+                    TabGrid(
+                        browser = browser,
+                        tabs = tabs,
+                        g = remember(maxWidth, maxHeight) { TabGridGeometry.of(maxWidth.value, maxHeight.value) },
+                        selectedId = selectedId,
+                        hiddenTabId = hiddenTabId,
+                        exiting = exiting,
+                        backEnabled = backEnabled,
+                        transition = transition,
+                        onOpenTab = onOpenTab,
+                        pictureRevision = pictureRevision,
+                        incognito = incognito,
+                        top = status + Bar.touchTarget + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
+                        groups = groups,
+                        groupNames = groupNames,
+                        onNewGroup = onNewGroup,
+                    )
+                }
             } else {
-                DeckCards(browser, visit, tabs, all, geometry, selectedId, hiddenTabId, exiting, backEnabled, onOpenTab, pictureRevision, groups, groupNames, onNewGroup)
+                key(incognito, currentSpaceId) {
+                    DeckCards(browser, visit, tabs, all, geometry, selectedId, hiddenTabId, exiting, backEnabled, onOpenTab, pictureRevision, groups, groupNames, onNewGroup)
+                }
             }
         }
         Box(Modifier.graphicsLayer { alpha = chromeAlpha }) {
-            DeckTopBar(browser, incognito, groups, ordered.map { it.id }) { group -> naming = GroupNaming.Rename(group.id, group.name) }
+            DeckTopBar(browser, incognito, groups, ordered.map { it.id }, active = !exiting && !overlayVisible) { group -> naming = GroupNaming.Rename(group.id, group.name) }
         }
         val flying = activeTransition?.takeUnless { it.phase == DeckTransitionPhase.SettlingTab }
         if (flying != null) {

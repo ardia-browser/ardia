@@ -43,12 +43,87 @@ fun remoteTitle(title: String, url: String): String = title.trim().ifEmpty { hos
 
 fun syncedView(state: SyncState?): SyncView? = state?.takeIf { it.isEnabled }?.view
 
-fun shownProfile(view: SyncView?, spaces: TabSpaces?): ViewProfile? {
-    val profiles = view?.profiles.orEmpty()
+fun shownProfile(view: SyncView?, spaces: TabSpaces?): ViewProfile? =
+    shownProfile(view?.profiles.orEmpty(), spaces)
+
+fun shownProfile(profiles: List<ViewProfile>, spaces: TabSpaces?): ViewProfile? {
     if (profiles.isEmpty()) return null
     return spaces?.current?.let { id -> profiles.firstOrNull { it.syncId == id } }
         ?: profiles.firstOrNull { it.isDefault }
         ?: profiles.first()
+}
+
+data class ParsedSpaceIcon(val symbol: String?, val emoji: String?)
+
+fun parseSpaceIcon(raw: String?): ParsedSpaceIcon {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return ParsedSpaceIcon(null, null)
+    if (trimmed.startsWith("symbol:")) {
+        val name = trimmed.removePrefix("symbol:").take(64)
+        return ParsedSpaceIcon(name.ifEmpty { null }, null)
+    }
+    if (trimmed.startsWith("ardia-icon:")) {
+        return ParsedSpaceIcon(null, null)
+    }
+    val clipped = trimmed.take(64)
+    val isSymbol = clipped.all { it.code < 128 }
+    return if (isSymbol) ParsedSpaceIcon(clipped, null) else ParsedSpaceIcon(null, clipped)
+}
+
+sealed interface DeckHeaderState {
+    data class Plain(val title: String) : DeckHeaderState
+    data class SingleSpace(val profile: ViewProfile) : DeckHeaderState
+    data class SpaceMenu(val current: ViewProfile, val profiles: List<ViewProfile>) : DeckHeaderState
+}
+
+fun deckHeaderState(
+    incognito: Boolean,
+    syncEnabled: Boolean,
+    profiles: List<ViewProfile>,
+    spaces: TabSpaces?,
+): DeckHeaderState {
+    if (incognito) return DeckHeaderState.Plain("Incognito")
+    if (!syncEnabled || profiles.isEmpty()) return DeckHeaderState.Plain("Tabs")
+    if (profiles.size == 1) return DeckHeaderState.SingleSpace(profiles.first())
+    val current = shownProfile(profiles, spaces) ?: profiles.first()
+    return DeckHeaderState.SpaceMenu(current, profiles)
+}
+
+fun chooseSpace(browser: Browser, spaces: List<ViewProfile>, id: String): Boolean {
+    val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull() ?: return false
+    val saved = runCatching { browser.store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.syncId, known = spaces.map { it.syncId })) }.isSuccess
+    browser.store.refreshTabs()
+    return saved
+}
+
+fun stepSpaceId(profiles: List<ViewProfile>, currentId: String, delta: Int): String? {
+    if (profiles.size < 2 || delta == 0) return null
+    val index = profiles.indexOfFirst { it.syncId == currentId }.takeIf { it >= 0 } ?: 0
+    val next = ((index + delta) % profiles.size + profiles.size) % profiles.size
+    return profiles[next].syncId.takeIf { it != currentId }
+}
+
+class SpaceSwitchGate(initialActive: Boolean = true) {
+    private var active: Boolean = initialActive
+    private var generation: Int = 0
+
+    fun setActive(isActive: Boolean) {
+        if (active == isActive) return
+        active = isActive
+        if (!isActive) generation++
+    }
+
+    fun invalidate() {
+        generation++
+    }
+
+    fun begin(): Int? {
+        if (!active) return null
+        generation++
+        return generation
+    }
+
+    fun canCommit(token: Int, stillAllowed: () -> Boolean = { true }): Boolean =
+        active && token == generation && stillAllowed()
 }
 
 data class SyncedBookmarkGroup(val key: String, val title: String?, val items: List<ViewBookmark>)

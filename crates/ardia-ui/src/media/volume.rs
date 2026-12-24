@@ -48,7 +48,7 @@ pub fn volume_dragging(key: &str) -> bool {
     state_of(key).drag.is_some()
 }
 
-pub fn held_under(owner: &str) -> bool {
+pub(super) fn held_under(owner: &str) -> bool {
     let prefix = format!("{owner}:");
     VOLUMES.with(|v| {
         v.borrow()
@@ -57,7 +57,7 @@ pub fn held_under(owner: &str) -> bool {
     })
 }
 
-pub fn release_under(owner: &str) {
+pub(super) fn release_under(owner: &str) {
     let prefix = format!("{owner}:");
     release_where(|key| key.starts_with(&prefix));
     prune_pills(owner, |_| false);

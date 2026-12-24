@@ -191,6 +191,7 @@ impl BrowserWindowView {
             || self.ui.peek_hover
             || self.sidebar_edge.empty.shown
             || self.sidebar_peek_in_use(window)
+            || crate::sidebar::hover_card::mini_held(self.window_id.as_str())
     }
 
     pub(super) fn sidebar_peek_in_use(&self, window: &Window) -> bool {

@@ -1131,6 +1131,7 @@ impl BrowserWindowView {
         };
         self.drop_menu_without_target();
         self.settle_picture(cx);
+        self.drop_closed_player(window, cx);
         crate::sidebar::tab_switcher::note_closed_after_asking(
             &self.state,
             self.window_id.as_str(),

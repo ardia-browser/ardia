@@ -21,6 +21,9 @@ use crate::sidebar::row_look;
 use crate::window::backdrop_fallback::PanelFallback;
 use crate::window::chrome::Chrome;
 
+mod mini_hold;
+pub(crate) use mini_hold::mini_held;
+
 pub const WIDTH: f32 = 264.0;
 pub const GAP: f32 = ardia_theme::tokens::space::M;
 pub const PAD: f32 = ardia_theme::tokens::space::ML;
@@ -265,7 +268,7 @@ pub(crate) fn refresh_once_faded(
 }
 
 fn interrupt_state(window_key: &str) -> (bool, Option<LeaveHook>) {
-    crate::media::volume::release_under(&mini_owner(window_key));
+    mini_hold::release(window_key);
     let had = with_state(window_key, |s| {
         let had = s.pending.is_some() || s.shown.is_some() || s.leaving.is_some();
         s.pending = None;
@@ -334,7 +337,7 @@ pub fn interrupt(window_key: &str, window: &mut Window, cx: &mut App) {
 }
 
 pub fn dismiss(window_key: &str, window: &mut Window, cx: &mut App) {
-    crate::media::volume::release_under(&mini_owner(window_key));
+    mini_hold::release(window_key);
     let key = window_key.to_owned();
     let now = crate::sidebar::motion_clock::now_in(cx);
     let still = crate::sidebar::motion_clock::still();
@@ -534,7 +537,7 @@ fn row_hovered(
                 let held = blocked(&key);
                 let now = crate::sidebar::motion_clock::now_in(cx);
                 let still = crate::sidebar::motion_clock::still();
-                with_state(&key, |s| {
+                let presented = with_state(&key, |s| {
                     if held
                         || s.generation != generation
                         || s.pending.as_ref() != Some(&target)
@@ -566,7 +569,11 @@ fn row_hovered(
                         crate::press_telemetry::note_hover_card_shown();
                     }
                     true
-                })
+                });
+                if presented {
+                    mini_hold::release(&key);
+                }
+                presented
             },
         );
         return;
@@ -737,15 +744,6 @@ fn hold_for_aim(
             });
         })
         .detach();
-}
-
-fn mini_owner(window_key: &str) -> String {
-    format!("mini:{window_key}")
-}
-
-fn mini_held(window_key: &str) -> bool {
-    with_state(window_key, |s| s.shown.is_some())
-        && crate::media::volume::held_under(&mini_owner(window_key))
 }
 
 fn card_hover(key: String, generation: u64) -> impl Fn(&bool, &mut Window, &mut App) {
@@ -1042,11 +1040,12 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         WIDTH
     };
     let (x, y) = card_origin_sized(state.anchor, frame, scale, width);
+    let was_held = mini_held(key);
     let mini = player
         .then(|| crate::media::mini_player::hover_player(&surface, tab))
         .flatten();
     if mini.is_none() {
-        crate::media::volume::release_under(&mini_owner(key));
+        mini_hold::release(key);
     }
     let own_surface = mini.or_else(|| crate::live::views::calendar_card(&surface, tab));
     let panel = card_container(
@@ -1055,7 +1054,8 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         key,
         state.generation,
         false,
-    );
+    )
+    .children(mini_hold::dismiss_after_loss(key, was_held));
     let panel = match own_surface {
         Some(body) => panel
             .child(crate::content::web_slot::page_hole(radius::card()))

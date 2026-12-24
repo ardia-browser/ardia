@@ -480,14 +480,250 @@ fn a_volume_drag_past_the_hover_players_edge_keeps_it_until_release(cx: &mut Tes
         waited += 16;
         assert!(waited < 1500, "letting go off the card dismisses it");
     }
-    assert!(!crate::media::volume::held_under(&format!(
-        "mini:{}",
-        browser.window
-    )));
+    assert!(!mini_held(&browser));
+}
+
+fn seeks_sent(browser: &Browser) -> Vec<f64> {
+    browser
+        .host
+        .calls()
+        .iter()
+        .filter_map(|call| match call {
+            HostCall::MediaAction {
+                action: crate::media::session::MediaAction::SeekTo(seconds),
+                ..
+            } => Some(*seconds),
+            _ => None,
+        })
+        .collect()
+}
+
+fn drag_seek_off_the_card(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+) -> Point<Pixels> {
+    let player = open_hover_player(browser, cx, tab);
+    let start = point(player.left() + px(180.), pill(browser, cx).center().y);
+    let outside = point(player.right() + px(80.), start.y);
+    move_to(browser, cx, start);
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        crate::media::seek::seek_dragging(&format!("{}:seek", key(browser, tab))),
+        "the press lands on the seek bar"
+    );
+
+    visual.simulate_mouse_move(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    for _ in 0..30 {
+        tick(browser, cx, 16);
+    }
+    outside
+}
+
+#[gpui::test]
+fn a_seek_drag_past_the_hover_players_edge_seeks_on_release(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    let outside = drag_seek_off_the_card(&browser, cx, &tab);
+    assert!(
+        browser.bounds(cx, "mini-player").is_some(),
+        "a seek drag that runs past the card keeps it up"
+    );
+    assert!(
+        seeks_sent(&browser).is_empty(),
+        "nothing seeks before release"
+    );
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(seeks_sent(&browser), vec![240.0]);
+    assert!(!mini_held(&browser));
+    card_goes(&browser, cx, "letting go off the card dismisses it");
+}
+
+#[gpui::test]
+fn a_seek_drag_released_back_on_the_hover_player_keeps_it(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    drag_seek_off_the_card(&browser, cx, &tab);
+
+    let back = browser.drawn(cx, "mini-player").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(back, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_up(back, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    for _ in 0..30 {
+        tick(&browser, cx, 16);
+    }
+    assert_eq!(seeks_sent(&browser).len(), 1);
+    assert!(browser.bounds(cx, "mini-player").is_some());
+    assert!(!mini_held(&browser));
+
+    move_to(&browser, cx, point(px(900.), px(600.)));
+    card_goes(&browser, cx, "the next leave dismisses the card");
+}
+
+#[gpui::test]
+fn a_seek_drag_whose_release_never_arrives_lets_the_card_go(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    let outside = drag_seek_off_the_card(&browser, cx, &tab);
+    assert!(mini_held(&browser));
+
+    move_to(&browser, cx, outside);
+    assert!(!mini_held(&browser));
+    assert!(seeks_sent(&browser).is_empty());
+    card_goes(&browser, cx, "a move without the button dismisses the card");
+}
+
+#[gpui::test]
+fn interrupting_the_card_mid_seek_drops_the_drag(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    let outside = drag_seek_off_the_card(&browser, cx, &tab);
+    assert!(mini_held(&browser));
+
+    let window = browser.window.as_str().to_owned();
+    browser.update(cx, |_, window_ref, cx| {
+        crate::sidebar::hover_card::interrupt(&window, window_ref, cx)
+    });
+    tick(&browser, cx, 16);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(seeks_sent(&browser).is_empty());
+    let seek = format!("{}:seek", key(&browser, &tab));
+    assert!(!crate::media::seek::seek_dragging(&seek));
+}
+
+#[gpui::test]
+fn a_seek_drag_holds_the_floating_sidebar_until_release(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    super::sidebar_peek_holds::hide_sidebar(&browser, cx);
+    super::sidebar_peek_holds::peek_out(&browser, cx);
+    for _ in 0..60 {
+        tick(&browser, cx, 16);
+    }
+
+    let outside = drag_seek_off_the_card(&browser, cx, &tab);
+    for _ in 0..60 {
+        tick(&browser, cx, 16);
+    }
+    assert!(super::support::peeking(&browser));
+    assert!(browser.bounds(cx, "mini-player").is_some());
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(seeks_sent(&browser), vec![240.0]);
+    for _ in 0..60 {
+        tick(&browser, cx, 16);
+    }
+    assert!(
+        !super::support::peeking(&browser),
+        "letting go lets the sidebar close"
+    );
+}
+
+#[gpui::test]
+fn closing_the_tab_mid_seek_lets_other_hover_players_open(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    let other = pinned_playing(&browser, cx, "https://music.example.com/watch", true);
+    rest(&browser, cx);
+    let outside = drag_seek_off_the_card(&browser, cx, &tab);
+
+    cx.update(|_| {
+        use crate::host::UiHost;
+        browser.host.dispatch(ardia_state::Action::SetPin {
+            tab: tab.clone(),
+            pin: None,
+        });
+        browser.host.dispatch(ardia_state::Action::CloseTabs {
+            tabs: vec![tab.clone()],
+            last_closes_window: false,
+        });
+    });
+    cx.run_until_parked();
+    tick(&browser, cx, 16);
+    assert!(browser.state().tab(tab.as_str()).is_none());
+    assert!(!mini_held(&browser));
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(outside, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    open_hover_player(&browser, cx, &other);
+}
+
+#[gpui::test]
+fn a_seek_pressed_on_a_fading_card_does_not_hold_the_next_one(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    let other = pinned_playing(&browser, cx, "https://music.example.com/watch", true);
+    rest(&browser, cx);
+    let player = open_hover_player(&browser, cx, &tab);
+    let start = point(player.left() + px(180.), pill(&browser, cx).center().y);
+    move_to(&browser, cx, start);
+    move_to(&browser, cx, point(player.right() + px(80.), start.y));
+    tick(&browser, cx, 16);
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(start, None, Modifiers::none());
+    visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    let seek = format!("{}:seek", key(&browser, &tab));
+    assert!(
+        crate::media::seek::seek_dragging(&seek),
+        "the press lands on the fading card"
+    );
+    card_goes(&browser, cx, "the fade finishes under the press");
+
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(start, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    open_hover_player(&browser, cx, &other);
+    assert!(!mini_held(&browser));
+
+    move_to(&browser, cx, point(px(900.), px(600.)));
+    card_goes(&browser, cx, "the next card leaves with the pointer");
+}
+
+#[gpui::test]
+fn losing_the_duration_mid_seek_dismisses_the_card_left_behind(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
+    rest(&browser, cx);
+    drag_seek_off_the_card(&browser, cx, &tab);
+    assert!(mini_held(&browser));
+
+    let mut live = report(true, 0.5);
+    live.duration = None;
+    browser.host.set_now_playing(&tab, Some(live), now_ms());
+    card_goes(&browser, cx, "a card nobody holds or points at leaves");
+    assert!(seeks_sent(&browser).is_empty());
 }
 
 fn mini_held(browser: &Browser) -> bool {
-    crate::media::volume::held_under(&format!("mini:{}", browser.window))
+    crate::sidebar::hover_card::mini_held(browser.window.as_str())
 }
 
 fn slider_focused(browser: &Browser, cx: &mut TestAppContext) -> bool {

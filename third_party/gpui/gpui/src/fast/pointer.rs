@@ -1,7 +1,20 @@
-use crate::{DispatchPhase, MouseExitEvent, Window};
+use crate::{DispatchPhase, MouseExitEvent, StyleRefinement, Window};
+
+fn only_recolors_text(style: &StyleRefinement) -> bool {
+    if style.text.color.is_none() {
+        return false;
+    }
+    let mut rest = style.clone();
+    rest.text.color = None;
+    rest.background = None;
+    rest.border_color = None;
+    rest.opacity = None;
+    rest == StyleRefinement::default()
+}
 
 pub(crate) fn note_painted_hover(
     state: &Option<std::rc::Rc<std::cell::RefCell<crate::ElementHoverState>>>,
+    style: Option<&StyleRefinement>,
     group: bool,
     hitbox: &crate::HitboxId,
     window: &mut Window,
@@ -10,18 +23,26 @@ pub(crate) fn note_painted_hover(
         return;
     };
     let hovered = !window.last_input_was_touch() && hitbox.is_hovered(window);
-    {
+    let laid_out_hovered = {
         let mut state = state.borrow_mut();
-        if group {
-            state.group = hovered;
+        let laid_out = if group {
+            &mut state.group
         } else {
-            state.element = hovered;
-        }
-    }
+            &mut state.element
+        };
+        std::mem::replace(laid_out, hovered)
+    };
 
     let state = state.clone();
     let current_view = window.current_view();
     let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
+    if laid_out_hovered != hovered && style.is_some_and(only_recolors_text) {
+        window
+            .retained_state
+            .subtrees_dirty_next_frame
+            .extend(subtrees.iter().cloned());
+        window.request_animation_frame();
+    }
     window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
         if phase != DispatchPhase::Capture {
             return;

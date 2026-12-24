@@ -275,3 +275,94 @@ mod hover_style_after_window_exit {
         assert_eq!(hover_width.get(), px(10.));
     }
 }
+
+mod hover_text_color_after_layout_moves {
+    use crate::{
+        AnyWindowHandle, AppContext as _, Context, Entity, Hsla, InteractiveElement, IntoElement,
+        ParentElement, Render, Styled, TestAppContext, Window, blue, div,
+        fast::tests::oracle::GlyphBoxTextSystem, point, px, red,
+    };
+    use std::sync::Arc;
+
+    struct Label {
+        group: bool,
+    }
+
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let label = div().id("label").size_full().text_color(blue());
+            let label = if self.group {
+                label.group_hover("row", |style| style.text_color(red()))
+            } else {
+                label.hover(|style| style.text_color(red()))
+            };
+            div().size_full().group("row").child(label.child("label"))
+        }
+    }
+
+    struct Root {
+        top: f32,
+        label: Entity<Label>,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .absolute()
+                    .top(px(self.top))
+                    .size(px(40.))
+                    .child(self.label.clone()),
+            )
+        }
+    }
+
+    fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Hsla, usize) {
+        cx.update_window(window, |_, window, cx| {
+            let mut frames = 0;
+            while frames < 5 {
+                window.draw(cx).clear(cx);
+                frames += 1;
+                if window.retained_state.dirty_subtrees.is_empty() {
+                    break;
+                }
+            }
+            let sprites = &window.rendered_frame.scene.monochrome_sprites;
+            assert!(!sprites.is_empty());
+            (sprites[0].color, frames)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn text_follows_the_hover_when_layout_moves_it_under_a_still_pointer() {
+        for group in [false, true] {
+            let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(
+                crate::NoopTextSystem,
+            )));
+            let window = cx.add_window(|_, cx| Root {
+                top: 100.,
+                label: cx.new(|_| Label { group }),
+            });
+            let any = AnyWindowHandle::from(window);
+            settle(&mut cx, any);
+            cx.update_window(any, |_, window, cx| {
+                window.simulate_mouse_move(point(px(5.), px(5.)), cx);
+            })
+            .unwrap();
+            assert_eq!(settle(&mut cx, any).0, blue());
+
+            for (top, color) in [(0., red()), (100., blue()), (0., red())] {
+                window
+                    .update(&mut cx, |root, _, cx| {
+                        root.top = top;
+                        cx.notify();
+                    })
+                    .unwrap();
+                let (painted, frames) = settle(&mut cx, any);
+                assert_eq!(painted, color, "group: {group}, top: {top}");
+                assert!(frames < 5, "the correction settles");
+            }
+        }
+    }
+}

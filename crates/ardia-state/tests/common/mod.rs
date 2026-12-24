@@ -268,37 +268,13 @@ fn blank_copy_left_the_pins(before: &BrowserState, action: &Action, tab: &Tab) -
         && other_copies(before, tab).any(|t| t.url.is_empty() && moved.contains(&t.id))
 }
 
-fn blank_page_stayed_after_a_split(
-    before: &BrowserState,
-    after: &BrowserState,
-    was: &Tab,
-    now: &Tab,
-) -> bool {
-    let PageKind::Frozen { holder } = &now.page.kind else {
-        return false;
-    };
-    let home = was.pinned_url.as_ref();
-    let at_home = home.is_some_and(|home| same_address(home, &was.url));
-    let split_ended = [&was.id, holder]
-        .into_iter()
-        .any(|id| before.split_of(id.as_str()).is_some() && after.split_of(id.as_str()).is_none());
-    was.page.has_page() && at_home && split_ended && now.url.is_empty()
-}
-
 fn known_replacement(
     before: &BrowserState,
     action: &Action,
-    after: &BrowserState,
     was: &Tab,
     now: &Tab,
 ) -> Option<&'static str> {
-    if !before.in_pinned_container(was.id.as_str()) {
-        return None;
-    }
-    if blank_page_stayed_after_a_split(before, after, was, now) {
-        return Some("#16190");
-    }
-    if was.page.has_page() {
+    if !before.in_pinned_container(was.id.as_str()) || was.page.has_page() {
         return None;
     }
     if now.url.is_empty() && blank_copy_left_the_pins(before, action, was) {
@@ -375,7 +351,7 @@ fn replaced_pages(
     stayed
         .filter(|(was, now)| !asked_for(before, action, was, now) && !kept(was))
         .map(|(was, now)| {
-            let known = known_replacement(before, action, after, was, now);
+            let known = known_replacement(before, action, was, now);
             (was.id.clone(), known)
         })
         .collect()

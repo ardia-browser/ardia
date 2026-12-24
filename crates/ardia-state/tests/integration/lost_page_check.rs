@@ -473,7 +473,7 @@ fn split_about_to_end(p: &mut Pins) -> Action {
 }
 
 #[test]
-fn a_pins_home_is_still_lost_when_a_split_ends_and_its_blank_page_stays() {
+fn a_pins_home_is_lost_without_its_entry_when_a_split_ends_and_its_blank_page_stays() {
     for kind in [Kind::Row, Kind::TopApp] {
         for url in ["", OTHER] {
             let why = format!("{kind:?}, the split is on {url:?}");
@@ -484,13 +484,16 @@ fn a_pins_home_is_still_lost_when_a_split_ends_and_its_blank_page_stays() {
             let tabs = &p.w.state.tabs;
             assert!(tabs[&home].page.has_page() && tabs[&half].page.has_page());
             assert_eq!((&*tabs[&home].url, &*tabs[&half].url), (HOME, url), "{why}");
-            let step = Step::take(p.w, ends);
+            let mut step = Step::take(p.w, ends);
             assert_eq!(step.w.state.tabs[&home].url, url, "{why}");
-            if url.is_empty() {
-                is_known(&step, HOME, "#16190", &why);
+            assert_eq!(step.explained(), [], "{why}");
+            Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+            let lost: &[_] = if url.is_empty() {
+                &[(HOME.to_owned(), None)]
             } else {
-                assert_eq!(step.explained(), [], "{why}");
-            }
+                &[]
+            };
+            assert_eq!(step.explained(), lost, "{why}");
         }
     }
 }

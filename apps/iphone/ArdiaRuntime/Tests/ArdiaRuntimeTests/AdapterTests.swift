@@ -416,6 +416,10 @@ struct AdapterTests {
     let telemetry = try #require(keys[.telemetrySharing])
     try client.settings.set(key: telemetry, value: try #require(SettingsBridge.coreValue(.bool(true), for: .telemetrySharing)))
     #expect(SettingsBridge.appValue(client.settings.get(key: telemetry), for: .telemetrySharing) == .bool(true))
+    let tint = try #require(keys[.barTint])
+    #expect(SettingsBridge.unchosen(client.settings) == [.barTint])
+    try client.settings.set(key: tint, value: .text("none"))
+    #expect(SettingsBridge.unchosen(client.settings).isEmpty)
     await runtime.close()
   }
 

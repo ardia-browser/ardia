@@ -21,6 +21,8 @@ inline constexpr std::string_view kCanvas2dDeferredFlush =
     "Canvas2dDeferredFlush";
 inline constexpr std::string_view kRustParsers =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+inline constexpr std::string_view kWebRtcLocalNetworkChecks =
+    "LocalNetworkAccessChecksWebRTC";
 
 inline std::string_view Trimmed(std::string_view entry) {
   constexpr std::string_view kSpace = " \t\r\n\v\f";

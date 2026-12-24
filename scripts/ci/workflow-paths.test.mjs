@@ -2691,12 +2691,12 @@ test("Windows configures Git through the environment and selects the newest work
   const tools = jobs["gpui-x64"].steps.find((step) => step.run?.includes("nohup bash node24.sh"));
   const select = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
   assert.ok(tools);
-  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-arm64", "gpui-x64-build", "gpui-arm64-build"]) {
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64", "gpui-arm64-update", "gpui-x64-build", "gpui-arm64-build"]) {
     const { steps } = jobs[id];
     const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=6"));
     assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
     assert.doesNotMatch(setup.run, /git config --(global|system)/);
-    if (id === "gpui-x64" || id === "gpui-x64-smoke") {
+    if (["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"].includes(id)) {
       assert.equal(setup.run, tools.run);
       const finish = steps.findIndex((step) => step.id === "tools");
       assert.equal(steps[finish].run, select.run);
@@ -2839,7 +2839,7 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   assert.equal(build[upload].with.path, "${{ runner.temp }}/win-bins/*.zst");
   assert.equal(build[upload].with["compression-level"], 0);
   checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
-  for (const id of ["gpui-x64", "gpui-x64-smoke"]) {
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"]) {
     const { steps } = jobs[id];
     const download = artifact(steps);
     assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
@@ -2894,7 +2894,7 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   }));
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
   assert.deepEqual(expansion("gpui-arm64-build"), expansion("gpui-x64-build"));
-  for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
+  for (const id of ["gpui-arm64", "gpui-arm64-update", "gpui-x64-smoke", "gpui-x64-update"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
     ...tracked().filter((path) => /^(crates|third_party\/gpui|packages\/core-rs\/crates)\/[^/]+\/(Cargo\.toml|build\.rs|src\/(lib|main|gpui_\w+)\.rs)$/.test(path)),
@@ -3553,7 +3553,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
 
 test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
-  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke"]) {
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64-update"]) {
     const { steps } = jobs[id];
     const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
     const join = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");
@@ -3572,7 +3572,7 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
     for (const action of ["checkout", "download-artifact", "cache/restore"]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
     }
-    if (id !== "gpui-arm64") {
+    if (id.startsWith("gpui-x64")) {
       const node = setup.find((step) => step.uses?.startsWith("actions/setup-node@"));
       assert.match(setup.find((step) => step.run?.includes("node24.sh")).run, /process.versions.node.*=== '24'/);
       assert.match(node.if, /steps.tools.outputs.node24 != 'true'/);
@@ -3906,7 +3906,7 @@ test("Windows skips installer compression only for unversioned runs", () => {
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
     ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],
-    ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
+    ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-16vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-16vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
     assert.match(text, /^      package_build: \$\{\{ steps\.depth\.outputs\.package_build \}\}$/m);

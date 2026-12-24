@@ -60,3 +60,30 @@ test("Windows packaging overlaps dependency-check with make-installer and releas
     assert.equal(steps.some((step) => step.id === "release-files"), false);
   }
 });
+
+test("Windows installer checks split into two shards that together run every check, and a release runs them all on the installer it ships", () => {
+  const { jobs } = workflow();
+  const script = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
+  assert.match(script, /\[ValidateSet\("all", "1", "2"\)\]\[string\]\$Shard = "all"/);
+  assert.match(script, /function Test-InShard\(\[string\]\$part\) \{ return \$Shard -eq "all" -or \$Shard -eq \$part \}/);
+  const cases = script.split("\n").filter((line) => /@\{.*Who = "/.test(line));
+  assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([12])"; Who = "/)?.[1]), ["2", "2", "1", "2"]);
+  assert.match(script, /foreach \(\$case in \$cases \| Where-Object \{ Test-InShard \$_\.Shard \}\)/);
+  const gates = [...script.matchAll(/Test-InShard ("?[^)\s]+)/g)].map((match) => match[1]);
+  assert.deepEqual(gates, ['$_.Shard', '"1"', '"1"']);
+  assert.equal(script.match(/\$Shard\b/g).length, 3);
+  for (const [cpu, runner] of [["x64", "windows-latest"], ["arm64", "windows-11-arm"]]) {
+    const first = jobs[`gpui-${cpu}`].steps.find((step) => step.id === "installer-check");
+    assert.equal(first.env.CHECK_SHARD, "${{ inputs.version != '' && 'all' || '1' }}");
+    assert.match(first.run, /installer-check\.ps1 .* -Shard \$env:CHECK_SHARD$/m);
+    const update = jobs[`gpui-${cpu}-update`];
+    assert.equal(update["runs-on"], runner);
+    assert.match(update.if, /inputs\.version == ''/);
+    const second = update.steps.at(-1);
+    assert.match(second.run, /installer-check\.ps1 .* -Shard 2$/);
+    assert.equal(second.if, "${{ !cancelled() && steps.installer.outcome == 'success' }}");
+    const app = (id) => jobs[id].steps.find((step) => step.id === "assemble").run;
+    assert.equal(app(`gpui-${cpu}-update`), app(`gpui-${cpu}`));
+    assert.match(update.steps.find((step) => step.id === "installer").run, /make-installer\.ps1 .* -FastCompression$/);
+  }
+});

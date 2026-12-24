@@ -442,5 +442,8 @@ Both jobs and the Windows test build skip draft pull requests unless labelled `f
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
+`windows.yml` splits `scripts/windows/installer-check.ps1` with `-Shard 1` and `-Shard 2`; without `-Shard` it runs
+everything. Give a new slow check a shard, and keep the two about equally long ([CI runners](ci-runners.md)).
+
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.

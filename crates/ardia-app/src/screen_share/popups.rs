@@ -2,15 +2,15 @@ use super::*;
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static MINI_PLAYER_TAKES_KEYS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    pub(super) static MINI_PLAYER_PRESSED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-fn mini_player_takes_keys() -> bool {
+fn mini_player_just_pressed() -> bool {
     #[cfg(test)]
-    if let Some(answer) = MINI_PLAYER_TAKES_KEYS.get() {
+    if let Some(answer) = MINI_PLAYER_PRESSED.get() {
         return answer;
     }
-    crate::platform::coordinator_platform::document_pip_takes_keys()
+    crate::platform::coordinator_platform::document_pip_just_pressed()
 }
 
 impl ShareState {
@@ -170,7 +170,7 @@ impl AppCoordinator {
             || (asked["clicked"] == Value::Bool(true)
                 && self.bridge.lock().media.pip_kinds.get(tab)
                     == Some(&ardia_engine::PipKind::Document)
-                && mini_player_takes_keys())
+                && mini_player_just_pressed())
     }
 
     pub(super) fn popup_page_message(&self, popup: EngineTabId, message: &PageMessage) {

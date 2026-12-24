@@ -66,10 +66,7 @@ extern "C" bool ardia_pip_window_is_key(void) {
   return NSApp.isActive && ardia_pip_is_video_window((__bridge void *)NSApp.keyWindow);
 }
 
-extern "C" bool ardia_pip_document_takes_keys(void) {
-  NSWindow *key = NSThread.isMainThread ? NSApp.keyWindow : nil;
-  return key && ardia_pip::IsChromeDocumentPictureInPicture(key) && ardia_pip::IsChromeFloatingWindow(key);
-}
+extern "C" bool ardia_pip_document_just_pressed(void) { return ardia_pip::DocumentJustPressed(); }
 
 extern "C" bool ardia_pip_consume_activation(void) { return ardia_pip::ConsumeBackToTabActivation(); }
 

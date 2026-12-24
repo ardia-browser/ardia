@@ -37,9 +37,17 @@ extern "C" bool ardia_bridge_background_guard_installed(void) { return true; }
 
 static int gFailures;
 
-static NSWindow *gKeyWindow;
+extern "C" bool ardia_pip_document_just_pressed(void);
 
-extern "C" bool ardia_pip_document_takes_keys(void);
+static NSEvent *PressIn(NSWindow *window) {
+  return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(20, 20) modifierFlags:0 timestamp:0
+                        windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+
+static NSEvent *KeyIn(NSWindow *window, NSEventModifierFlags modifiers) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:modifiers timestamp:0
+                      windowNumber:window.windowNumber context:nil characters:@" " charactersIgnoringModifiers:@" " isARepeat:NO keyCode:49];
+}
 
 static void Expect(bool held, const char *what) {
   printf("%s %s\n", held ? "ok" : "FAILED", what);
@@ -559,16 +567,18 @@ int main() {
     Expect(ardia_pip::PreventsActivation(window), "a press or drag on the document window leaves the app in the back");
     Expect(ardia_pip::JoinsFullScreenSpaces(window), "the document window still joins full-screen Spaces");
 
-    ardia_runtime::ReplaceMethod(NSApplication.class, @selector(keyWindow), ^id(IMP) {
-      return ^NSWindow *(NSApplication *) { return gKeyWindow; };
-    });
-    Expect(!ardia_pip_document_takes_keys(), "without a key window the document window takes no keys");
-    gKeyWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    gKeyWindow.releasedWhenClosed = NO;
-    Expect(!ardia_pip_document_takes_keys(), "a press in the browser window leaves the keys out of the document window");
-    gKeyWindow = window;
-    Expect(ardia_pip_document_takes_keys(), "a press in the document window gives it the keys");
-    gKeyWindow = nil;
+    NSWindow *browser = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    browser.releasedWhenClosed = NO;
+    Expect(!ardia_pip_document_just_pressed(), "an untouched document window was not pressed");
+    ardia_pip::NoteDocumentPress(PressIn(window));
+    Expect(ardia_pip_document_just_pressed(), "a click in the document window counts");
+    ardia_pip::NoteDocumentPress(PressIn(browser));
+    Expect(!ardia_pip_document_just_pressed(), "a later click in the browser window ends it");
+    ardia_pip::NoteDocumentPress(KeyIn(window, 0));
+    Expect(ardia_pip_document_just_pressed(), "a key pressed in the document window counts");
+    ardia_pip::NoteDocumentPress(KeyIn(window, NSEventModifierFlagCommand));
+    Expect(!ardia_pip_document_just_pressed(), "a shortcut typed in the document window does not count");
+    [browser close];
 
     BOOL fromOtherApp = YES;
     Expect(!ardia_pip::TabRequestedActivationFor(tab, NO, &fromOtherApp) && !fromOtherApp,

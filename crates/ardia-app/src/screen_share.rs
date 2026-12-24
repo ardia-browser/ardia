@@ -1317,9 +1317,9 @@ mod tests {
     fn call_behind_another_tab(
         kind: Option<ardia_engine::PipKind>,
         clicked: Option<bool>,
-        player_takes_keys: bool,
+        player_pressed: bool,
     ) -> (bool, bool, bool) {
-        popups::MINI_PLAYER_TAKES_KEYS.set(Some(player_takes_keys));
+        popups::MINI_PLAYER_PRESSED.set(Some(player_pressed));
         let (_scope, app, _engine, call) = share_test_app();
         if let Some(kind) = kind {
             app.bridge.lock().media.pip_kinds.insert(call.clone(), kind);

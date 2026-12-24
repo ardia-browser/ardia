@@ -203,11 +203,11 @@ pub(crate) fn pip_window_is_key() -> bool {
     unsafe { ardia_pip_window_is_key() }
 }
 
-pub(crate) fn document_pip_takes_keys() -> bool {
+pub(crate) fn document_pip_just_pressed() -> bool {
     unsafe extern "C" {
-        fn ardia_pip_document_takes_keys() -> bool;
+        fn ardia_pip_document_just_pressed() -> bool;
     }
-    unsafe { ardia_pip_document_takes_keys() }
+    unsafe { ardia_pip_document_just_pressed() }
 }
 
 pub(crate) fn set_meadow_alpha(alpha: f64) {

@@ -129,7 +129,7 @@ pub(crate) fn pip_window_is_key() -> bool {
     false
 }
 
-pub(crate) fn document_pip_takes_keys() -> bool {
+pub(crate) fn document_pip_just_pressed() -> bool {
     false
 }
 

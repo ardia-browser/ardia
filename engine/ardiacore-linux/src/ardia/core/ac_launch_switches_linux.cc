@@ -552,6 +552,9 @@ void InitializeLinuxLaunchConfig() {
                                  kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 ardia::desktop_memory::kHeapCheckFeatures,
+                                 kDisableFeaturesSwitch);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,

@@ -21,7 +21,9 @@ PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,Partitio
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,HoldCompositorWhileOccluded:hold_for/120s,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s,\
 LazyKeyedServiceInstantiation,DeferSpellcheckInitialization,\
-UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
+UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,\
+PartitionAllocWithAdvancedChecks:enabled-processes/all-processes,\
+PartitionAllocSchedulerLoopQuarantine:PartitionAllocSchedulerLoopQuarantineConfig/%7B%22browser%22%3A%7B%22main%22%3A%7B%22branch-capacity-in-bytes%22%3A524288%2C%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22%3Afalse%7D%7D%2C%22%2A%22%3A%7B%22main%22%3A%7B%22branch-capacity-in-bytes%22%3A524288%2C%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22%3Afalse%7D%2C%22amsc%22%3A%7B%22branch-capacity-in-bytes%22%3A524288%2C%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22%3Afalse%7D%7D%7D";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
@@ -743,6 +745,24 @@ mod tests {
         options.passthrough = strings(&["--disable-features=Canvas2dDeferredFlush"]);
         let args = options.to_args();
         assert!(!enabled_features(&args).contains(&f) && disabled_features(&args).contains(&f));
+    }
+
+    #[test]
+    fn every_process_checks_freed_memory_unless_disabled() {
+        let checked = |args: &[String]| {
+            let mut names = enabled_features(args);
+            names.retain(|feature| {
+                feature == "PartitionAllocWithAdvancedChecks:enabled-processes/all-processes"
+                    || feature.starts_with("PartitionAllocSchedulerLoopQuarantine:")
+            });
+            names.len()
+        };
+        let mut options = hidden_test_launch();
+        assert_eq!(checked(&options.to_args()), 2);
+        options.passthrough = strings(&[
+            "--disable-features=PartitionAllocWithAdvancedChecks,PartitionAllocSchedulerLoopQuarantine",
+        ]);
+        assert_eq!(checked(&options.to_args()), 0);
     }
 
     #[test]

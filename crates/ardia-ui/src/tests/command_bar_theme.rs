@@ -166,13 +166,10 @@ fn hex(text: &str) -> Hsla {
 
 #[gpui::test]
 fn the_command_bar_paints_a_theme_files_selected_row_and_panel(cx: &mut TestAppContext) {
-    for (bar_role, vibrancy) in [("panel", false), ("panel", true), ("ntpBarSolid", true)] {
+    for bar_role in ["panel", "ntpBarSolid"] {
         let _theme = base_theme_here(theme_file(bar_role));
         for case in cases() {
-            let browser = Browser::open_with(cx, |host| seed(host, case));
-            browser.visual(cx).set_composites_visual_effects(vibrancy);
-            crate::look::note_vibrancy_available(vibrancy);
-            show_results(&browser, "ardia", cx);
+            let browser = open_with_results(case, cx);
             let dark = browser.view(cx, |view| view.look().dark);
             assert_eq!(
                 dark,
@@ -377,6 +374,52 @@ fn a_selected_extension_icon_sits_on_a_tile_it_shows_against(cx: &mut TestAppCon
             let faint = tile.a < 0.9 || tile.l > 0.6;
             assert!(!faint, "{appearance}: a white icon on {tile:?}");
         }
+        close(&browser, cx);
+    }
+}
+
+#[gpui::test]
+fn the_switch_arrow_shows_on_its_tile_with_a_see_through_selection(cx: &mut TestAppContext) {
+    let text = serde_json::json!({
+        "light": {"commandBarSelected": "#00000020"},
+        "dark": {"commandBarSelected": "#FFFFFF20"}
+    });
+    let _theme = base_theme_here(parse_theme_file("faint.json", &text.to_string()).roles);
+    for appearance in ["dark", "light"] {
+        let browser = Browser::open(cx);
+        browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
+        browser.new_tab(cx, "https://docs.example/");
+        browser.new_tab(cx, "https://other.example/");
+        show_results(&browser, "docs.example", cx);
+
+        let slot = browser.drawn(cx, "suggestion-switch-0");
+        let (arrow, tile) = browser.update(cx, |view, window, _| {
+            let scale = window.scale_factor();
+            let inside = |bounds: gpui::Bounds<gpui::ScaledPixels>| {
+                let at = bounds.center();
+                slot.contains(&gpui::point(
+                    gpui::px(at.x.0 / scale),
+                    gpui::px(at.y.0 / scale),
+                ))
+            };
+            let scene = window.rendered_scene().flatten_groups();
+            let arrow = scene
+                .monochrome_sprites
+                .iter()
+                .find(|sprite| inside(sprite.bounds))
+                .map(|sprite| sprite.color);
+            (
+                arrow.expect("the arrow is drawn"),
+                view.look().theme.command_bar_selection().1,
+            )
+        });
+        let arrow = gpui::Rgba::from(arrow);
+        let arrow = RgbaColor::new(arrow.r, arrow.g, arrow.b, arrow.a).over(tile);
+        let contrast = arrow.contrast_ratio(tile);
+        assert!(
+            contrast >= 3.0,
+            "{appearance}: the arrow shows at {contrast}"
+        );
         close(&browser, cx);
     }
 }

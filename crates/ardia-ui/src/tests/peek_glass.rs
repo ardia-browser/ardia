@@ -187,57 +187,6 @@ fn horizontal(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn command_bar_blurs_the_page_when_liquid_glass_is_unavailable(cx: &mut TestAppContext) {
-    for (style, reduce_transparency, plates) in [
-        ("glass", false, 1),
-        ("classic", false, 0),
-        ("glass", true, 0),
-    ] {
-        let browser = open(cx, SettingsPatch::new().set("newTabOpens", "commandBar"));
-        crate::look::note_liquid_glass_available(false);
-        crate::look::note_vibrancy_available(true);
-        let options = crate::look::DisplayOptions {
-            increase_contrast: false,
-            reduce_transparency,
-        };
-        cx.update(|cx| options.apply(cx));
-        let style_patch = SettingsPatch::new()
-            .set("interfaceStyle", style)
-            .set("glassTintAmount", 0.4);
-        browser.patch(cx, style_patch);
-        browser.redraw(cx);
-        browser.new_tab(cx, "https://news.example/story");
-        browser.keys(cx, "cmd-t");
-        settle(&browser, cx);
-
-        let panel = browser.drawn(cx, "command-panel");
-        let blurs = cx.in_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            window
-                .rendered_scene()
-                .flatten_groups()
-                .visual_effect_regions
-                .iter()
-                .filter(|region| inside(region.bounds, scale, panel))
-                .filter(|region| region.blending == gpui::VisualEffectBlending::WithinWindow)
-                .count()
-        });
-        assert_eq!(
-            blurs, plates,
-            "{style}, reduce transparency {reduce_transparency}"
-        );
-        let clear = crate::look::DisplayOptions {
-            increase_contrast: false,
-            reduce_transparency: false,
-        };
-        cx.update(|cx| clear.apply(cx));
-        browser.remove_window(cx);
-    }
-}
-
-#[gpui::test]
 fn command_glass_keeps_one_plate_and_the_same_body_width_across_the_morph(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
     let browser = open(cx, SettingsPatch::new().set("addressBar", "sidebar"));

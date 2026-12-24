@@ -564,7 +564,7 @@ fn row_title(
         .into_any_element()
 }
 
-fn switch_to_tab(index: usize, ink: Hsla, fill: Hsla) -> AnyElement {
+fn switch_to_tab(index: usize, ink: Hsla, arrow: Hsla) -> AnyElement {
     div()
         .debug_selector(move || format!("suggestion-switch-{index}"))
         .flex_none()
@@ -585,7 +585,7 @@ fn switch_to_tab(index: usize, ink: Hsla, fill: Hsla) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::ArrowRight, ROW_ARROW, fill)),
+                .child(icon(Icon::ArrowRight, ROW_ARROW, arrow)),
         )
         .into_any_element()
 }
@@ -602,6 +602,9 @@ fn suggestion_row(
     let removable = live && removable_url(Some(s)).is_some();
     let group = SharedString::from(format!("suggestion-row-{index}"));
     let (selected_fill, selected_ink) = c.look.theme.command_bar_selection();
+    let arrow_ink = selected_fill
+        .over(c.look.theme.roles.ntp_bar_solid)
+        .opaque();
     let (selected_fill, selected_ink) = (hsla(selected_fill), hsla(selected_ink));
     let ink = selected.then_some(selected_ink);
     let switch = selected && switches_tab(s);
@@ -662,7 +665,7 @@ fn suggestion_row(
         )
     })
     .when(switch, |this| {
-        this.child(switch_to_tab(index, selected_ink, selected_fill))
+        this.child(switch_to_tab(index, selected_ink, hsla(arrow_ink)))
     })
     .when(remove_shown, |this| {
         this.child(
@@ -941,10 +944,6 @@ fn dropped_files_land(
     }
 }
 
-fn themed_bar(p: &crate::look::Palette) -> bool {
-    p.ntp_bar != hsla(ardia_theme::tokens::roles(p.dark).ntp_bar_solid)
-}
-
 pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let variant = panel.variant;
     let frame = if variant == Variant::Floating && panel.compact_mode(&c.state.settings) {
@@ -981,9 +980,6 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let shell = if c.p.glass {
         c.p.passive_command_panel("command-panel", outline)
             .p(px(inset))
-    } else if crate::look::vibrancy_shown(&c.state.settings) && !themed_bar(c.p) {
-        c.p.passive_command_panel("command-panel", outline)
-            .when(variant.hero(), |this| this.p(px(HERO_INSET)))
     } else {
         crate::content::web_slot::page_hole_shell(
             surface(c, variant, outline).id("command-panel"),

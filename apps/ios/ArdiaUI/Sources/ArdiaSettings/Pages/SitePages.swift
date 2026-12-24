@@ -833,6 +833,8 @@ struct MyFiltersPage: View {
                 .allowsHitTesting(false)
             }
           }
+      } footer: {
+        if services.myFiltersSkipped > 0 { Text("Some rules need features Safari can’t run.").textRole(.tiny) }
       }
       Section {
         Link(destination: URL(string: "https://github.com/gorhill/uBlock/wiki/Static-filter-syntax")!) {

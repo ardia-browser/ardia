@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
@@ -20,9 +21,23 @@ type Ask = (oneshot::Sender<()>, Thread);
 pub(super) struct LinkReads {
     asked: Mutex<Option<Vec<Ask>>>,
     last_late: Mutex<Option<oneshot::Receiver<()>>>,
+    deciding: AtomicBool,
+}
+
+struct Deciding<'a>(&'a AtomicBool);
+
+impl Drop for Deciding<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 impl LinkReads {
+    fn decide(&self) -> Deciding<'_> {
+        self.deciding.store(true, Ordering::Relaxed);
+        Deciding(&self.deciding)
+    }
+
     fn next(&self) -> Option<Vec<Ask>> {
         let mut asked = self.asked.lock();
         let next = asked.take().filter(|asks| !asks.is_empty())?;
@@ -100,9 +115,14 @@ impl AppCoordinator {
             return then(self, DecideRules::default());
         };
         let slot = slot_for(&config, &data);
+        if slot.links.deciding.load(Ordering::Relaxed) {
+            return then(self, self.reread_decide_hooks());
+        }
         let mut read = reread(&slot, config, data);
         if !slot.links.a_link_is_late() && arrives_within(&mut read, self.config.link_rules_wait) {
-            return then(self, self.reread_decide_hooks());
+            let rules = self.reread_decide_hooks();
+            let _deciding = slot.links.decide();
+            return then(self, rules);
         }
         let (opened, once_opened) = oneshot::channel::<()>();
         let link_before = slot.links.last_late.lock().replace(once_opened);
@@ -120,7 +140,10 @@ impl AppCoordinator {
             } else {
                 me.active_decide_hooks()
             };
-            then(&me, rules);
+            {
+                let _deciding = slot.links.decide();
+                then(&me, rules);
+            }
             drop(opened);
         });
     }
@@ -226,5 +249,106 @@ mod tests {
         let state = app.store().snapshot();
         let opened = |link: &str| state.tabs.values().any(|tab| tab.url == link);
         assert!(links.into_iter().all(opened));
+    }
+
+    fn hold_the_reader(slot: &RuleSlot) {
+        *slot.links.asked.lock() = Some(Vec::new());
+    }
+
+    fn let_the_reader_answer(app: &AppCoordinator, slot: &RuleSlot) {
+        let (config, data) = app.rule_dirs().expect("folders");
+        slot.answer_links(&config, &data);
+        for _ in 0..12 {
+            wait_for_the_reader(slot);
+            app.poll_parked();
+            app.pump();
+        }
+    }
+
+    #[test]
+    fn links_waiting_at_launch_open_once_and_in_order_when_the_disk_is_slow() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (_dir, app) = coordinator_waiting(NO_HOOKS, Duration::ZERO);
+        app.store()
+            .dispatch(ardia_state::Action::SetAirTraffic {
+                config: ardia_state::air_traffic::AirTrafficConfig::from_value(
+                    &serde_json::json!({
+                        "version": 2,
+                        "rules": [{
+                            "id": "r1",
+                            "enabled": true,
+                            "from": null,
+                            "when": {"kind": "site", "host": "rule.test"},
+                            "open": "window",
+                            "profileId": null
+                        }]
+                    }),
+                ),
+            })
+            .expect("the routing rule");
+        let sent = [
+            "https://one.test/",
+            "file:///tmp/two.html",
+            "https://three.test/",
+            "https://four.test/",
+            "https://rule.test/",
+        ];
+        let opened: Arc<Mutex<Vec<(ardia_state::TabId, String)>>> = Arc::default();
+        let _watching =
+            app.store()
+                .subscribe(ardia_state::Interest::Topics(ardia_state::Topics::ALL), {
+                    let opened = Arc::clone(&opened);
+                    move |update| {
+                        let mut opened = opened.lock();
+                        for tab in update.state.tabs.values() {
+                            if sent.contains(&tab.url.as_str())
+                                && opened.iter().all(|(id, _)| *id != tab.id)
+                            {
+                                opened.push((tab.id.clone(), tab.url.clone()));
+                            }
+                        }
+                    }
+                });
+        let slot = slot_of(&app);
+        hold_the_reader(&slot);
+        app.set_waker(|| {});
+        app.queue_urls(sent[..3].iter().map(|link| (*link).to_owned()));
+        app.start();
+        app.pump();
+        app.queue_urls([sent[3].to_owned()]);
+        app.pump();
+        app.queue_urls([sent[4].to_owned()]);
+        app.pump();
+        assert!(opened.lock().is_empty(), "the disk hasn't answered yet");
+        assert!(app.links_wait_on_hooks());
+        let_the_reader_answer(&app, &slot);
+        assert!(!app.links_wait_on_hooks());
+        let opened: Vec<String> = opened.lock().iter().map(|(_, url)| url.clone()).collect();
+        assert_eq!(opened, sent);
+    }
+
+    #[test]
+    fn a_plugins_new_window_gets_its_real_answer_when_the_disk_is_slow() {
+        use crate::plugins::v3::env::{CoordinatorV3Env, V3Env as _};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (_dir, app) = coordinator_waiting(NO_HOOKS, Duration::ZERO);
+        app.set_waker(|| {});
+        app.start();
+        app.pump();
+        let slot = slot_of(&app);
+        hold_the_reader(&slot);
+        let (send, answer) = std::sync::mpsc::channel();
+        CoordinatorV3Env::new(app.weak()).control(
+            crate::control_protocol::OPEN_WINDOW,
+            serde_json::json!({ "urls": ["https://one.test/"] }),
+            Box::new(move |reply| send.send(reply).expect("the test listens")),
+        );
+        app.pump();
+        assert!(answer.try_recv().is_err(), "the disk hasn't answered yet");
+        let_the_reader_answer(&app, &slot);
+        assert_eq!(
+            answer.try_recv().expect("an answer"),
+            Ok(serde_json::json!({ "opened": true, "links": 1 }))
+        );
     }
 }

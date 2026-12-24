@@ -5894,7 +5894,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
     let mut lock = window_state.as_ref().lock();
     lock.invalidate_screen_cache();
     if let FrameSource::Metal(metal_frames) = &lock.frame_source
-        && (metal_frames.is_attached() || metal_frames.is_in_gesture_mode())
+        && metal_frames.is_in_gesture_mode()
     {
         metal_frames.set_refresh_interval(gesture_present::refresh_interval(&lock));
     } else {

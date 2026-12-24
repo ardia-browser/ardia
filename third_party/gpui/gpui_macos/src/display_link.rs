@@ -321,6 +321,7 @@ pub struct MetalFrames {
     dispatch_invalidated: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
     gesture: Option<GestureFrames>,
+    links_attached: Cell<u64>,
 }
 
 pub struct DeferredGesture {
@@ -778,6 +779,9 @@ impl MetalFrames {
 
     pub fn replace(&self, source: Option<MetalFrameSource>) {
         self.demand.reset_link();
+        if source.is_some() {
+            self.links_attached.set(self.links_attached.get() + 1);
+        }
         let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
         drop(previous);
         if self.demand.pending()
@@ -859,6 +863,7 @@ impl MetalFrames {
         serde_json::json!({
             "kind": "CAMetalDisplayLink",
             "attached": self.is_attached(),
+            "links_attached": self.links_attached.get(),
             "paused": paused,
             "frame_latency": frame_latency,
             "latency_log": self

@@ -247,6 +247,7 @@ mod macos {
             a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration();
             hosted_window_can_be_replaced_at_once();
             hosted_window_will_close_stops_display_link_immediately();
+            a_screen_change_replaces_an_attached_display_link();
             a_hidden_first_frame_stays_quiet_after_its_drawable_lands();
             own_window_tears_down_with_its_glass();
             own_window_presents_material_changes_with_the_transaction();
@@ -2818,6 +2819,38 @@ mod macos {
         let state = window.debug_state();
         assert_eq!(state["frame_source"]["attached"], false, "{state}");
         assert_eq!(state["renderer"]["display_link_attached"], false);
+    }
+
+    fn a_screen_change_replaces_an_attached_display_link() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 186, &host, None);
+        set_host_visible(&host, true);
+        if window.debug_state()["frame_source"]["kind"] != "CAMetalDisplayLink" {
+            println!("attached_macos: no CAMetalDisplayLink here, skipping the screen change check");
+            let _: () = unsafe { msg_send![&*host, close] };
+            return;
+        }
+        let links_attached = || {
+            window.debug_state()["frame_source"]["links_attached"]
+                .as_u64()
+                .expect("a Metal frame source counts its links")
+        };
+        start_link_burst(&*window);
+        let before = links_attached();
+        unsafe {
+            let name = ns_string(c"NSWindowDidChangeScreenNotification");
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, postNotificationName: &*name, object: &*host];
+        }
+        let state = window.debug_state();
+        assert_eq!(
+            state["frame_source"]["links_attached"].as_u64(),
+            Some(before + 1),
+            "a screen change kept the link made for the previous screen: {state}"
+        );
+        assert_eq!(state["frame_source"]["attached"], true, "{state}");
+        let _: () = unsafe { msg_send![&*host, close] };
     }
 
     fn cv_display_link_fallback_renders_and_handles_occlusion() {

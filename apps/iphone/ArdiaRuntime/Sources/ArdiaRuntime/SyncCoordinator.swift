@@ -91,7 +91,7 @@ public final class SyncCoordinator {
   public var deviceName: String { pairing?.deviceName ?? defaultDeviceName }
 
   public func start() async {
-    if events == nil { listenForEvents() }
+    if events == nil { listenForChanges() }
     let generation = stopGeneration
     while session == nil, !Task.isCancelled, generation == stopGeneration {
       if let connecting {
@@ -116,12 +116,13 @@ public final class SyncCoordinator {
     return await cycleNow(deadline: deadline)
   }
 
-  private func listenForEvents() {
+  private func listenForChanges() {
     let stream = runtime.mobileEvents()
     events = Task { [weak self] in
       for await event in stream {
         guard let self else { return }
-        self.handle(event)
+        guard case .syncChangesWaiting = event, isForeground, pairing != nil, pairing?.relayStop == nil, !isStopping else { continue }
+        Task { await self.cycleNow() }
       }
     }
   }
@@ -240,7 +241,7 @@ public final class SyncCoordinator {
       return nil
     case .migrated(var adopted):
       if adopted.deviceId == current.deviceId {
-        adopted.ghosts = SyncStopping.unique(current.ghosts + adopted.ghosts, excluding: adopted.deviceId)
+        adopted.ghosts = SyncStopping.unique(adopted.ghosts + current.ghosts, excluding: adopted.deviceId)
         try? pairingStore.save(adopted)
       } else {
         try? SyncStopping.ghost([current.deviceId] + current.ghosts, directory: paths.sync)
@@ -807,19 +808,6 @@ public final class SyncCoordinator {
     onViewChanged?(view)
   }
 
-  private func handle(_ event: MobileEvent) {
-    guard pairing != nil, pairing?.relayStop == nil, !isStopping else { return }
-    switch event {
-    case .syncNeedsAttention(.stateUnreadable): health = .needsReset
-    case .syncNeedsAttention(.chainMissing): health = isRelay ? .offline : .chainMissing
-    case .syncStatusChanged(let status, _, let pending):
-      self.pending = pending
-      if status == .unavailable, case .ok = health { health = .offline }
-    case .syncChangesWaiting where isForeground: Task { await cycleNow() }
-    default: break
-    }
-  }
-
   func joinRelay(code: String) async -> Bool {
     guard !isConnecting, !isStopping, pairing == nil else { return false }
     await start()
@@ -942,7 +930,8 @@ public final class SyncCoordinator {
       let stopped = stopping.list?.deviceIds ?? []
       let replaced = (self.pairing.map { [$0.deviceId] + $0.ghosts } ?? []) + stopped
       let retiring = (try? LegacySyncPairing.retiring(directory: paths.sync)) ?? []
-      let ghosts = SyncStopping.unique(replaced + retiring, excluding: deviceId)
+      let kept = [self.pairing?.deviceId, stopping.list?.pending?.deviceId].compactMap(\.self) + retiring
+      let ghosts = SyncStopping.unique(kept + replaced, excluding: deviceId)
       try syncPrepareFresh(store: ProtectedLocalStore(directory: paths.sync), deviceId: deviceId, ghosts: ghosts)
       let pairing = SyncPairing(
         deviceId: deviceId, deviceName: deviceName, folderBookmark: bookmark, folderName: url.lastPathComponent,

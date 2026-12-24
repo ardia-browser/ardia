@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,7 +88,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?) {
+internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -178,6 +179,25 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, d
                     browser, preview.tab, pictureRevision,
                     modifier = Modifier.blockPreviewTouches().graphicsLayer { alpha = deckTransition.currentOverlayAlpha() },
                 )
+            } else if (cover != RestoreCover.Hidden) {
+                selected?.let { tab ->
+                    var restorePicture by remember(tab.id, tab.isPrivate) {
+                        mutableStateOf(if (tab.isPrivate) null else browser.pictures.cached(tab.id))
+                    }
+                    LaunchedEffect(tab.id, tab.isPrivate, tab.snapshotFile, pictureRevision) {
+                        restorePicture = if (tab.isPrivate) null else browser.pictures.load(tab.id, tab.snapshotFile)
+                    }
+                    Box(
+                        Modifier.fillMaxSize().background(scheme.surface).blockPreviewTouches(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (cover == RestoreCover.Picture && restorePicture != null) {
+                            TabSwipeCard(browser, tab, pictureRevision, initialPicture = restorePicture)
+                        } else {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
             }
             if (activeDrag) {
                 Box(

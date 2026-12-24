@@ -24,7 +24,6 @@ import com.ardia.mobile.PhraseCheck
 import com.ardia.mobile.Received
 import com.ardia.mobile.ReceivedTab
 import com.ardia.mobile.RelayEnrollment
-import com.ardia.mobile.SyncAttention
 import com.ardia.mobile.SyncCode
 import com.ardia.mobile.SyncCycle
 import com.ardia.mobile.SyncSession
@@ -63,6 +62,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -734,20 +734,8 @@ class AndroidSync(
     private fun listen() {
         if (events != null) return
         events = scope.launch {
-            store.core.events().asFlow().collect { event ->
-                if (stateFlow.value.stopping || stateFlow.value.pairing?.relayStop != null) return@collect
-                when (event) {
-                    is CoreEvent.SyncNeedsAttention -> when (event.reason) {
-                        SyncAttention.STATE_UNREADABLE -> showHealth(SyncHealth.NeedsReset)
-                        SyncAttention.CHAIN_MISSING -> stateFlow.update { it.copy(health = SyncHealth.ChainMissing) }
-                    }
-                    is CoreEvent.SyncStatusChanged -> stateFlow.update { current ->
-                        val health = if (event.status == ChainStatus.UNAVAILABLE && current.health is SyncHealth.Ok) SyncHealth.Offline else current.health
-                        current.copy(pending = event.pending, health = health)
-                    }
-                    is CoreEvent.SyncChangesWaiting -> if (isForeground) launch { cycleNow() }
-                    else -> Unit
-                }
+            store.core.events().asFlow().filterIsInstance<CoreEvent.SyncChangesWaiting>().collect {
+                if (isForeground && !stateFlow.value.stopping && stateFlow.value.pairing?.relayStop == null) launch { cycleNow() }
             }
         }
     }
@@ -1060,9 +1048,8 @@ class AndroidSync(
                 return@io null
             }
             if (!vault.write(deviceId, entropy)) return@io null
-            val stopped = SyncStopping.load(directory)?.deviceIds ?: emptyList()
-            val replaced = (previous?.let { listOf(it.deviceId) + it.ghosts } ?: emptyList()) + stopped
-            val ghosts = SyncPairing.uniqueIds(replaced, excluding = deviceId)
+            val stopped = SyncStopping.load(directory)
+            val ghosts = SyncPairing.replacedIds(previous, stopped, excluding = deviceId)
             val pairing = SyncPairing(
                 deviceId = deviceId,
                 deviceName = deviceName,
@@ -1084,7 +1071,7 @@ class AndroidSync(
                 vault.delete(deviceId)
                 return@io null
             }
-            for (id in stopped) if (id != deviceId) vault.delete(id)
+            for (id in stopped?.deviceIds.orEmpty()) if (id != deviceId) vault.delete(id)
             SyncStopping.clear(directory)
             previous?.let { leave(it, pairing) }
             pairing

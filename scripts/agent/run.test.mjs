@@ -32,7 +32,7 @@ mkdirSync(join(repo, "scripts", "agent"), { recursive: true });
 mkdirSync(join(repo, "crates", "ardia-ui", "src"), { recursive: true });
 mkdirSync(bin);
 mkdirSync(locks);
-for (const name of ["run", "locked", "ci-status", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
+for (const name of ["run", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
 copyFileSync(join(here, "..", "gpui-checks.sh"), join(repo, "scripts", "gpui-checks.sh"));
 writeFileSync(join(repo, "scripts", "agent", "pick-host"), `#!/bin/bash\necho "$PICK_HOSTS" >> "${pickLog}"\necho "\${FAKE_PICK:-localhost}"\n`);
 chmodSync(join(repo, "scripts", "agent", "pick-host"), 0o755);
@@ -73,6 +73,7 @@ case "$*" in
   *"actions/runs/5150 --jq .html_url") echo https://example.invalid/runs/5150 ;;
   *"actions/runs/5150 --jq"*) [ -z "$FAKE_GH_CACHE_BACK" ] || { : > "$FAKE_GH_CACHE_BACK"; echo "in_progress "; exit 0; }; echo "completed $FAKE_GH_CONCLUSION" ;;
   *"actions/runs/5150/jobs"*) ;;
+  "run view 5150 --log") [ -f "$FAKE_GH_LOG" ] && cat "$FAKE_GH_LOG" ;;
   "run download 5150 "*) [ -f "$FAKE_GH_ARTIFACT" ] && cp "$FAKE_GH_ARTIFACT" "\${!#}/artifact.tgz" ;;
   *) exit 1 ;;
 esac
@@ -227,6 +228,30 @@ test("a failed CI run fails the command", { skip: !canLock && "needs lockf or fl
   const result = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "failure" }), encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /CI run failed \(failure\)/);
+});
+
+test("a CI run prints its output even when GitHub names no step, and a failed one leads with failures the tail cuts off", { skip: !canLock && "needs lockf or flock" }, () => {
+  const log = join(scratch, "ci-log");
+  const logs = join(scratch, "tmp-logs");
+  mkdirSync(logs);
+  const passing = Array.from({ length: 200 }, (_, index) => `test case_${index} ... ok`);
+  const output = ["error[raw-state-file-write]: writes a file in place", "\x1b[31mtest closing::keeps_the_page ... FAILED\x1b[0m", ...passing, "##[error]Process completed with exit code 1."];
+  const setup = ["##[group]Run actions/checkout", "error: this is the setup's own", "##[group]Run bash", '^[[36;1mexec bash -c "$AGENT_COMMAND"^[[0m', "env:", "  AGENT_COMMAND: cargo test", "##[endgroup]"];
+  for (const [step, before, after] of [["Run", setup.slice(2), []], ["UNKNOWN STEP", setup, ["Post job cleanup.", "cleanup noise"]]]) {
+    writeFileSync(log, [...before, ...output, ...after].map((line) => `Command\t${step}\t2026-12-25T01:02:03.4567890Z ${line}\n`).join("") + "Delete the scratch branch\tUNKNOWN STEP\t2026-12-25T01:02:03.4567890Z other job\n");
+    for (const conclusion of ["failure", "success"]) {
+      const result = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: conclusion, FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
+      assert.equal(result.status, conclusion === "success" ? 0 : 1, result.stderr);
+      const lines = result.stdout.trimEnd().split("\n");
+      if (conclusion === "failure") assert.deepEqual(lines.slice(0, 4), ["== failure lines before the last 120 ==", "1: error[raw-state-file-write]: writes a file in place", "2: test closing::keeps_the_page ... FAILED", "== last 120 lines =="], step);
+      assert.deepEqual(lines.slice(-120), output.slice(-120), step);
+      assert.equal(lines.length, conclusion === "failure" ? 124 : 120, step);
+      const saved = result.stderr.match(/whole output in (\S+)/)[1];
+      assert.equal(readFileSync(saved, "utf8"), `${output.join("\n").replace(/\x1b\[\d+m/g, "")}\n`, step);
+    }
+  }
+  const silent = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "failure" }), encoding: "utf8", timeout: 60_000 });
+  assert.match(silent.stderr, /GitHub gave no output for this run; try later: gh run view 5150 --log/);
 });
 
 test("a CI run sends its artifact back when it passes and when it fails, and a failed run still fails", { skip: !canLock && "needs lockf or flock" }, () => {

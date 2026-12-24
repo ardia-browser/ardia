@@ -553,6 +553,7 @@ mod macos {
 
     fn drawn(window: &dyn PlatformWindow, scene: &Scene) -> bool {
         gpui_macos::wait_for_drawable(window).expect("a drawable to draw into");
+        gpui_macos::wait_for_group_drawables(window, scene).expect("a drawable for each group");
         window.draw(scene)
     }
 
@@ -2049,6 +2050,12 @@ mod macos {
         window.debug_state()["frame_source"]["gesture_mode"] == true
     }
 
+    fn gesture_entries(window: &dyn PlatformWindow) -> u64 {
+        window.debug_state()["frame_source"]["gesture_entries"]
+            .as_u64()
+            .expect("the window counts its gesture mode entries")
+    }
+
     fn hosted_window_presents_pinches_over_the_page_beneath_like_its_own() {
         let platform = MacPlatform::new_attached();
         let host_window = plain_host_window();
@@ -2785,15 +2792,20 @@ mod macos {
             return;
         }
         let wake = window.frame_waker().unwrap();
-        window.on_request_frame(Box::new(move |options| {
-            if options.target_presented_at.is_none() {
-                wake();
+        let seen_attached = Rc::new(Cell::new(false));
+        window.on_request_frame(Box::new({
+            let seen_attached = seen_attached.clone();
+            move |options| {
+                if !seen_attached.get() || options.target_presented_at.is_none() {
+                    wake();
+                }
             }
         }));
         window.schedule_frame();
         assert!(run_main_queue_until(
             || window.debug_state()["frame_source"]["attached"] == true
         ));
+        seen_attached.set(true);
     }
 
     fn hosted_window_will_close_stops_display_link_immediately() {
@@ -5924,6 +5936,8 @@ mod macos {
                 } else {
                     settled()
                 };
+                gpui_macos::wait_for_group_drawables(&*window, &scene)
+                    .expect("a drawable for the fade");
                 window.draw(&scene);
                 if options.target_presented_at.is_some() {
                     link_frames.set(link_frames.get() + 1);
@@ -5984,9 +5998,10 @@ mod macos {
         set_host_visible(&host, true);
         start_link_burst(&*window);
         let onset = Rc::new(Cell::new(None));
+        let entries_at_onset = Rc::new(Cell::new(0));
         window.on_request_frame(Box::new({
             let window = Rc::downgrade(&window);
-            let onset = onset.clone();
+            let (onset, entries_at_onset) = (onset.clone(), entries_at_onset.clone());
             move |options| {
                 if onset.get().is_some() || options.target_presented_at.is_none() {
                     return;
@@ -6003,10 +6018,13 @@ mod macos {
                 if chrome {
                     scene.traffic_lights = Some((point(px(30.), px(26.)), 1.));
                 }
+                gpui_macos::wait_for_group_drawables(&*window, &scene)
+                    .expect("a drawable for the material");
                 let drew = window.draw(&scene);
                 let state = window.debug_state();
                 assert_eq!(state["composited_groups"]["frames"], u64::from(composited));
                 assert_eq!(state["composited_groups"]["link_frames_deferred"], 0);
+                entries_at_onset.set(gesture_entries(&*window));
                 onset.set(Some((
                     drew,
                     state["frame_source"]["gesture_mode"] == false,
@@ -6027,7 +6045,12 @@ mod macos {
             return;
         }
         assert_eq!(onset.get(), Some((true, true, true, true)));
-        assert!(run_main_queue_until(|| in_gesture_mode(&*window)));
+        let one_more = entries_at_onset.get() + 1;
+        assert!(
+            run_main_queue_until(|| gesture_entries(&*window) == one_more),
+            "the material's onset hands the window to gesture mode: {}",
+            window.debug_state()
+        );
         assert_eq!(
             window.debug_state()["renderer"]["commit_request_pending"],
             false
@@ -6038,6 +6061,12 @@ mod macos {
                 && state["frame_source"]["attached"]
                     == (state["present_mode"]["direct_present"] != true)
         }));
+        assert_eq!(
+            gesture_entries(&*window),
+            one_more,
+            "one onset enters gesture mode once: {}",
+            window.debug_state()
+        );
         set_host_visible(&host, false);
     }
 

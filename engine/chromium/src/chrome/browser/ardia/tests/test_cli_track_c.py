@@ -159,6 +159,29 @@ int main() {
 """)
             self.run_binary([scenario], [], "close passed")
 
+    def test_downloads_in_unseen_agent_tabs_never_open_a_save_dialog(self):
+        patch = (ROOT.parents[4] / "patches/chromium-agent-tab-interceptors.patch").read_text()
+        determiner = patch.split("+++ b/chrome/browser/download/download_target_determiner.cc\n", 1)[1]
+        determiner = determiner.split("\n--- a/", 1)[0]
+        added = "\n".join(line[1:] for line in determiner.splitlines() if line.startswith("+"))
+        for guard in (
+            "content::DownloadItemUtils::GetWebContents(download)",
+            "if (ardia_saves_without_asking)\n      return DownloadConfirmationReason::NONE;",
+            "if (!ardia_saves_without_asking &&\n      download_->GetTargetDisposition() ==",
+            "if (!ardia_saves_without_asking && download_prefs_->PromptForDownload())",
+            "if (ArdiaSavesWithoutAsking(download_)) {\n        local_path_ = virtual_path_;",
+            "DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED",
+        ):
+            self.assertIn(guard, added)
+
+        calls = (ROOT / "ac_cli_tab_interceptors_calls.cc").read_text()
+        hook = calls.split("bool AgentSavesWithoutAsking(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("IsCliOwnedTab(contents) && !ardiacore::TabWasInShownSlot(contents)", hook)
+        self.assertIn("ResolveTabDownloadTarget(contents).saves_without_asking", hook)
+        interceptors = (ROOT / "ac_cli_tab_interceptors.cc").read_text()
+        install = interceptors.split("void InstallCliTabInterceptors() {", 1)[1].split("\n}", 1)[0]
+        self.assertIn("g_ardia_agent_saves_without_asking = &AgentSavesWithoutAsking;", install)
+
     def test_cross_platform_wiring_and_native_hooks(self):
         signals = (ROOT / "ac_cli_page_signals.cc").read_text()
         policy = (ROOT / "ac_cli_token_policy.cc").read_text()

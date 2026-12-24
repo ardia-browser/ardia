@@ -500,6 +500,7 @@ void InstallCliTabInterceptors() {
   g_ardia_agent_file_chooser = &AgentFileChooserHook;
   g_ardia_agent_allows_background_file_chooser = &AgentAllowsBackgroundFileChooserHook;
   g_ardia_agent_suppress_permission_embargo = &AgentSuppressPermissionEmbargoHook;
+  g_ardia_agent_saves_without_asking = &AgentSavesWithoutAsking;
 }
 
 void EnsureOwnedTabInterceptors(content::WebContents* contents) {
@@ -509,8 +510,8 @@ void EnsureOwnedTabInterceptors(content::WebContents* contents) {
 DownloadTargetResolution ResolveTabDownloadTarget(
     content::WebContents* contents) {
   TabInterceptorHost* host = TabInterceptorHost::MaybeFor(contents);
-  return host ? ResolveAgentDownloadTarget(host->policy().download)
-              : DownloadTargetResolution();
+  return ResolveAgentDownloadTarget(
+      (host ? host->policy() : OwnedTabDefaultInterceptorPolicy()).download);
 }
 
 std::optional<bool> EvaluateAgentPermissionDecision(

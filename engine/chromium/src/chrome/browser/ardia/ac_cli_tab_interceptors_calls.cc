@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "ardia/core/ac_host_visibility.h"
 #include "base/containers/flat_map.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
@@ -22,6 +23,7 @@
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/ardia/ac_cli_ops.h"
+#include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors_fs.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors_policy.h"
 #include "chrome/browser/ardia/ac_engine.h"
@@ -450,6 +452,11 @@ std::unique_ptr<permissions::PermissionPrompt> MaybeCreateAgentPermissionPrompt(
     }
   }
   return std::make_unique<AgentPermissionPrompt>(delegate, *allow);
+}
+
+bool AgentSavesWithoutAsking(content::WebContents* contents) {
+  return IsCliOwnedTab(contents) && !ardiacore::TabWasInShownSlot(contents) &&
+         ResolveTabDownloadTarget(contents).saves_without_asking;
 }
 
 bool CanOpenSelectFileForContents(content::WebContents* contents) {

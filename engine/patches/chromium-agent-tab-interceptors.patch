@@ -148,3 +148,79 @@
    delegate_->RunBeforeUnloadConfirm(this, is_reload,
                                      std::move(dialog_closed_callback));
  }
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -94,6 +94,11 @@
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+ #endif
+ 
++extern bool (*g_ardia_agent_saves_without_asking)(
++    content::WebContents* contents);
++bool (*g_ardia_agent_saves_without_asking)(content::WebContents* contents) =
++    nullptr;
++
+ using content::BrowserThread;
+ using download::DownloadItem;
+ using download::DownloadPathReservationTracker;
+@@ -104,6 +109,12 @@
+ const base::FilePath::CharType kCrdownloadSuffix[] =
+     FILE_PATH_LITERAL(".crdownload");
+ 
++bool ArdiaSavesWithoutAsking(const DownloadItem* download) {
++  return g_ardia_agent_saves_without_asking &&
++         g_ardia_agent_saves_without_asking(
++             content::DownloadItemUtils::GetWebContents(download));
++}
++
+ // Condenses the results from HistoryService::GetVisibleVisitCountToHost() to a
+ // single bool. A host is considered visited before if prior visible visits were
+ // found in history and the first such visit was earlier than the most recent
+@@ -716,6 +727,15 @@
+ 
+     // If there is a non-neutral confirmation reason, prompt the user.
+     if (confirmation_reason_ != DownloadConfirmationReason::NONE) {
++      if (ArdiaSavesWithoutAsking(download_)) {
++        local_path_ = virtual_path_;
++        intermediate_path_ = GetCrDownloadPath(local_path_);
++        ScheduleCallbackAndDeleteSelf(
++            confirmation_reason_ == DownloadConfirmationReason::NAME_TOO_LONG
++                ? download::DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG
++                : download::DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED);
++        return QUIT_DOLOOP;
++      }
+       base::FilePath sanitized_path = virtual_path_;
+ #if BUILDFLAG(IS_WIN)
+       // Windows prompt dialog will resolve all env variables in the file name,
+@@ -1245,7 +1265,11 @@
+   if (download_->IsTransient())
+     return DownloadConfirmationReason::NONE;
+ 
++  const bool ardia_saves_without_asking = ArdiaSavesWithoutAsking(download_);
+   if (is_resumption_) {
++    if (ardia_saves_without_asking)
++      return DownloadConfirmationReason::NONE;
++
+     // For resumed downloads, if the target disposition or prefs require
+     // prompting, the user has already been prompted. Try to respect the user's
+     // selection, unless we've discovered that the target path cannot be used
+@@ -1285,8 +1309,9 @@
+     return DownloadConfirmationReason::NONE;
+ 
+   // Prompt if this is a 'Save As' download.
+-  if (download_->GetTargetDisposition() ==
+-      DownloadItem::TARGET_DISPOSITION_PROMPT)
++  if (!ardia_saves_without_asking &&
++      download_->GetTargetDisposition() ==
++          DownloadItem::TARGET_DISPOSITION_PROMPT)
+     return DownloadConfirmationReason::SAVE_AS;
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+@@ -1306,7 +1331,7 @@
+   // The user may still be prompted even if this pref is disabled due to, for
+   // example, there being an unresolvable filename conflict or the target path
+   // is not writable, or if the path is blocked by DLP.
+-  if (download_prefs_->PromptForDownload()) {
++  if (!ardia_saves_without_asking && download_prefs_->PromptForDownload()) {
+     return DownloadConfirmationReason::PREFERENCE;
+   } else {
+     return isDefaultPathDlpBlocked ? DownloadConfirmationReason::DLP_BLOCKED

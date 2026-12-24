@@ -220,4 +220,7 @@ extern bool (*g_ardia_agent_file_chooser)(
 extern bool (*g_ardia_agent_suppress_permission_embargo)(
     content::WebContents* contents);
 
+extern bool (*g_ardia_agent_saves_without_asking)(
+    content::WebContents* contents);
+
 #endif

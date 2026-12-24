@@ -11,8 +11,8 @@
 +
  namespace {
  
- struct AdditionalParams {
-@@ -889,6 +894,17 @@
+ using DocumentPipCreateResult =
+@@ -906,6 +911,17 @@
          params->browser->GetTabStripModel()->GetActiveWebContents();
    }
  

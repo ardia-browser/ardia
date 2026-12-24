@@ -17,8 +17,8 @@ tabs_util::ValidateTabForMove, so before windows.create makes its window.
 +#endif
  #include "components/tab_groups/tab_group_id.h"
  #include "components/tabs/public/tab_interface.h"
- #include "extensions/browser/api/constants.h"
-@@ -36,6 +39,20 @@
+ #include "content/public/browser/web_contents.h"
+@@ -37,6 +40,20 @@
      "The tab of an Isolated Web App cannot be moved.";
  #endif
  
@@ -39,7 +39,7 @@ tabs_util::ValidateTabForMove, so before windows.create makes its window.
  // Returns the tab group ID for the tab at `index`. Returns nullopt if the index
  // is out of range, the tab is not found, or the tab is not part of a group.
  std::optional<tab_groups::TabGroupId> GetTabGroupForTab(
-@@ -84,6 +101,9 @@
+@@ -85,6 +102,9 @@
      return base::unexpected(
          ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError);
    }
@@ -49,7 +49,7 @@ tabs_util::ValidateTabForMove, so before windows.create makes its window.
  #if !BUILDFLAG(IS_ANDROID)
    BrowserWindowInterface* source_browser = source_window->GetBrowser();
    CHECK(source_browser);
-@@ -151,6 +171,13 @@
+@@ -158,6 +178,13 @@
      return -1;
    }
  

@@ -24,6 +24,17 @@ pub(super) struct LinkReads {
     deciding: AtomicBool,
 }
 
+struct Reader<'a>(&'a LinkReads);
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let unanswered = self.0.asked.lock().take();
+            drop(unanswered);
+        }
+    }
+}
+
 struct Deciding<'a>(&'a AtomicBool);
 
 impl Drop for Deciding<'_> {
@@ -54,8 +65,11 @@ impl LinkReads {
 
 impl RuleSlot {
     fn answer_links(&self, config: &Path, data: &Path) {
+        let _reader = Reader(&self.links);
         while let Some(asks) = self.links.next() {
             while !refresh_detached(&self.loaded, config, data) {}
+            #[cfg(test)]
+            self.crash_if_told();
             for (done, asker) in asks {
                 let _ = done.send(());
                 asker.unpark();
@@ -350,5 +364,59 @@ mod tests {
             answer.try_recv().expect("an answer"),
             Ok(serde_json::json!({ "opened": true, "links": 1 }))
         );
+    }
+
+    #[test]
+    fn links_open_after_the_reader_crashed_and_so_do_the_ones_that_came_meanwhile() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (_dir, app) = coordinator_waiting(NO_HOOKS, Duration::ZERO);
+        app.set_waker(|| {});
+        app.start();
+        app.pump();
+        let slot = slot_of(&app);
+        let ends = |ended: &dyn Fn(&Option<Vec<Ask>>) -> bool| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !ended(&slot.links.asked.lock()) {
+                assert!(Instant::now() < until, "the reader's claim is stuck");
+                std::thread::yield_now();
+            }
+        };
+        let open = |link: &str| {
+            app.queue_urls([link.to_owned()]);
+            app.pump();
+        };
+        while slot.refreshing.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        slot.crashes.store(true, Ordering::Relaxed);
+        let stalled = slot.loaded.lock();
+        open("https://one.test/");
+        ends(&|asked| asked.as_ref().is_some_and(Vec::is_empty));
+        open("https://meanwhile.test/");
+        drop(stalled);
+        ends(&|asked| asked.is_none());
+        assert!(!slot.crashes.load(Ordering::Relaxed), "the reader crashed");
+        open("https://next.test/");
+        for _ in 0..12 {
+            ends(&|asked| asked.is_none());
+            app.poll_parked();
+            app.pump();
+        }
+        assert!(!app.links_wait_on_hooks());
+        let state = app.store().snapshot();
+        for link in ["one", "meanwhile", "next"] {
+            let url = format!("https://{link}.test/");
+            let opened = state.tabs.values().filter(|tab| tab.url == url).count();
+            assert_eq!(opened, 1, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_reader_that_ends_normally_leaves_the_next_readers_links_alone() {
+        let links = LinkReads::default();
+        let reader = Reader(&links);
+        *links.asked.lock() = Some(vec![(oneshot::channel().0, std::thread::current())]);
+        drop(reader);
+        assert_eq!(links.asked.lock().as_ref().map(Vec::len), Some(1));
     }
 }

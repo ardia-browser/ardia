@@ -121,17 +121,16 @@ impl AppCoordinator {
     }
 
     fn read_shims_later(&self, folder: ShimsFolder) {
-        if !shims::claim_reading() {
+        let Some(claim) = shims::claim_reading() else {
             return;
-        }
+        };
         let me = self.weak();
         let scope = crate::control_scope::ControlScope::current();
         let spawned =
             crate::counted::utility_under("installed-apps", crate::counted::token(), move || {
-                let changed = scope.run(|| {
-                    let changed = shims::read(&folder, Instant::now());
-                    shims::finish_reading();
-                    changed
+                let changed = scope.run(move || {
+                    let _claim = claim;
+                    shims::read(&folder, Instant::now())
                 });
                 if changed && let Some(me) = me.upgrade() {
                     me.tell_installed_apps_changed();
@@ -139,7 +138,6 @@ impl AppCoordinator {
             });
         if let Err(problem) = spawned {
             log::warn!("couldn't look for installed apps: {problem}");
-            shims::finish_reading();
         }
     }
 

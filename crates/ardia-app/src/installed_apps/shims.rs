@@ -95,12 +95,17 @@ impl ShimsCache {
     }
 }
 
-pub(super) fn finish_reading() {
-    CACHE.with(|cache| cache.reading = false);
+pub(super) struct ReadingClaim(());
+
+impl Drop for ReadingClaim {
+    fn drop(&mut self) {
+        CACHE.with(|cache| cache.reading = false);
+    }
 }
 
-pub(super) fn claim_reading() -> bool {
-    CACHE.with(|cache| !std::mem::replace(&mut cache.reading, true))
+pub(super) fn claim_reading() -> Option<ReadingClaim> {
+    let free = CACHE.with(|cache| !std::mem::replace(&mut cache.reading, true));
+    free.then(|| ReadingClaim(()))
 }
 
 pub(super) fn read(folder: &ShimsFolder, began: Instant) -> bool {
@@ -654,8 +659,8 @@ mod tests {
         };
         clear_injected_shims();
         assert_eq!(shown("https://first.test/", start), (None, true));
-        assert!(claim_reading());
-        assert!(!claim_reading(), "one read at a time");
+        let claim = claim_reading().expect("nobody reads yet");
+        assert!(claim_reading().is_none(), "one read at a time");
         assert!(read(&f, start), "the first read finds the app");
         assert_eq!(
             shown("https://first.test/", start),
@@ -671,8 +676,12 @@ mod tests {
             "a stale answer still shows while the folder is read again"
         );
         assert_eq!(shown("https://second.test/", later), (None, true));
-        finish_reading();
-        assert!(claim_reading(), "a finished read lets the next one start");
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _claim = claim;
+            panic!("told to crash");
+        }));
+        assert!(crashed.is_err());
+        let _claim = claim_reading().expect("a read that ended lets the next one start");
         read(&f, later);
         assert_eq!(
             shown("https://second.test/", later),

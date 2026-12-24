@@ -81,6 +81,31 @@ struct RuleSlot {
     refreshing: AtomicBool,
     notices: Mutex<crate::approval_notices::Notices>,
     links: link_rules::LinkReads,
+    #[cfg(test)]
+    crashes: AtomicBool,
+}
+
+struct Refreshing(std::sync::Arc<RuleSlot>);
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        self.0.refreshing.store(false, Ordering::Release);
+    }
+}
+
+impl RuleSlot {
+    fn claim_refresh(self: &std::sync::Arc<Self>) -> Option<Refreshing> {
+        let free = !self.refreshing.swap(true, Ordering::AcqRel);
+        free.then(|| Refreshing(std::sync::Arc::clone(self)))
+    }
+
+    #[cfg(test)]
+    fn crash_if_told(&self) {
+        assert!(
+            !self.crashes.swap(false, Ordering::Relaxed),
+            "told to crash"
+        );
+    }
 }
 
 type RuleSlots = std::collections::HashMap<(PathBuf, PathBuf), std::sync::Arc<RuleSlot>>;
@@ -106,13 +131,12 @@ fn refresh_in_background_then(
     data: PathBuf,
     then: Option<Box<dyn FnOnce() + Send>>,
 ) {
-    if slot.refreshing.swap(true, Ordering::AcqRel) {
+    let Some(refreshing) = slot.claim_refresh() else {
         if let Some(then) = then {
             then();
         }
         return;
-    }
-    let running = slot.clone();
+    };
     let scope = crate::control_scope::ControlScope::current();
     let carried = crate::counted::carried();
     let spawned = std::thread::Builder::new()
@@ -120,14 +144,16 @@ fn refresh_in_background_then(
         .spawn(move || {
             let _counting = carried.enter();
             let _scope = scope.enter();
-            refresh_detached(&running.loaded, &config, &data);
-            running.refreshing.store(false, Ordering::Release);
+            refresh_detached(&refreshing.0.loaded, &config, &data);
+            #[cfg(test)]
+            refreshing.0.crash_if_told();
+            drop(refreshing);
             if let Some(then) = then {
                 then();
             }
         });
-    if spawned.is_err() {
-        slot.refreshing.store(false, Ordering::Release);
+    if let Err(problem) = spawned {
+        log::warn!("[automation] couldn't refresh the rules: {problem}");
     }
 }
 
@@ -646,6 +672,23 @@ pub(crate) mod tests {
             },
         );
         (dir, app)
+    }
+
+    #[test]
+    fn a_crashed_refresh_lets_the_next_one_start() {
+        let dir = tempfile::tempdir().expect("dir");
+        let config = dir.path().join("config");
+        let slot = std::sync::Arc::new(RuleSlot::default());
+        slot.crashes.store(true, Ordering::Relaxed);
+        refresh_in_background(slot.clone(), config, dir.path().to_path_buf());
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while slot.refreshing.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < until, "the claim is stuck");
+            std::thread::yield_now();
+        }
+        assert!(!slot.crashes.load(Ordering::Relaxed), "the refresh crashed");
+        assert!(slot.claim_refresh().is_some());
+        assert!(slot.claim_refresh().is_some(), "a dropped claim is free");
     }
 
     #[test]

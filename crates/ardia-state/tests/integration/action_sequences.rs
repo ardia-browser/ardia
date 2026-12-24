@@ -1,4 +1,6 @@
-use crate::common::{T0, World, check_invariants, lost_for_good, reloaded};
+use crate::common::{
+    T0, World, check_invariants, lost_for_good, pages_taken_from_the_front, reloaded,
+};
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfileLane};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::docks::{DockEdge, DockOp};
@@ -1067,6 +1069,13 @@ fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
                 let (was, action) = &asked;
                 let lost = lost_for_good(was, action, &w.state, w.now);
                 prop_assert!(lost.is_empty(), "{} lost {:?} for good", shown, lost);
+                let taken = pages_taken_from_the_front(was, &w.state);
+                prop_assert!(
+                    taken.is_empty(),
+                    "{} took {:?} from the front",
+                    shown,
+                    taken
+                );
                 if let Action::ClearUnpinned { window } = action
                     && was.cleared.get(window) != w.state.cleared.get(window)
                     && let Some(cleared) = w.state.cleared.get(window)

@@ -55,6 +55,7 @@ mod split_origins;
 mod sync_mark;
 mod tab_mirror;
 mod tab_ops;
+mod tear_off;
 mod tidy_ops;
 mod tile_folders;
 mod top_app_mirror;
@@ -1062,28 +1063,6 @@ impl BrowserState {
         }
         self.refresh_frozen_count();
         self
-    }
-
-    fn tear_off(
-        &self,
-        tabs: &[TabId],
-        frame: Option<Frame>,
-        now: Millis,
-        ids: &IdGen,
-    ) -> Result<(BrowserState, Outcome), ActionError> {
-        let mut seen = HashSet::new();
-        let tabs: Vec<TabId> = tabs.iter().filter(|t| seen.insert(*t)).cloned().collect();
-        let mut next = self.clone();
-        let mut tx = Tx::new(&mut next, now, ids);
-        let (window, blank) = tx.open_torn_off_window(&tabs, frame)?;
-        let out = std::mem::take(&mut tx.out);
-        let (opened, out) = next.settled_with(self, now, ids, Some(out), &HashSet::new(), None);
-        let mut next = opened.clone();
-        let mut tx = Tx::new(&mut next, now, ids);
-        tx.out = out;
-        tx.move_torn_off(&tabs, &window, &blank)?;
-        let out = std::mem::take(&mut tx.out);
-        Ok(next.settled_with(&opened, now, ids, Some(out), &HashSet::new(), None))
     }
 
     pub fn settled_after(self, prev: &BrowserState, now: Millis, ids: &IdGen) -> BrowserState {

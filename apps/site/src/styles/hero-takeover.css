@@ -180,7 +180,7 @@
     }
   }
 
-  & .scene-stage[data-interactive]:has([data-demo][data-engaged]:not([data-host-hero])) .site-window {
+  & .scene-stage[data-interactive][data-elsewhere] .site-window {
     visibility: hidden;
     pointer-events: none;
   }

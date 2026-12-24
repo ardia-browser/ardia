@@ -1703,6 +1703,15 @@
   "synced": false
  },
  {
+  "key": "openLinksInBackground",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "openLinksInApps",
   "schema": {
    "type": "boolean"

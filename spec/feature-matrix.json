@@ -911,6 +911,13 @@
         "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_APP_SHIMS"
       ]
     },
+    "openLinksInBackground": {
+      "macos": "not-applicable:launch-services-brings-the-app-forward-first",
+      "windows": "tracked:#15836",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
     "openLinksInLittleArdia": {
       "macos": "implemented",
       "windows": "implemented",

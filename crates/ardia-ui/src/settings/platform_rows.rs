@@ -14,6 +14,13 @@ pub(super) const MAC_ONLY: When = if PlatformProfile::current().platform.is_mac(
     When::Unavailable
 };
 
+pub(super) const BACKGROUND_LINKS: When =
+    if PlatformProfile::current().capabilities.background_links() {
+        When::Always
+    } else {
+        When::Unavailable
+    };
+
 pub(super) const fn address_bar_action_for(platform: Platform) -> Options {
     if PlatformProfile::for_os(platform)
         .capabilities

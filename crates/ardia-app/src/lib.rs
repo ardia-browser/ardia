@@ -14,6 +14,7 @@ pub mod auto_clean_up;
 pub mod automation_rules;
 pub mod automations;
 pub mod backdrop;
+pub mod background_links;
 pub mod bookmark_actions;
 pub mod bookmark_engine;
 pub mod bookmark_merge;

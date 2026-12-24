@@ -788,6 +788,7 @@
   "offerWebKitForProtectedVideo": true,
   "omniboxProviders": [],
   "openLinksInApps": true,
+  "openLinksInBackground": false,
   "openLinksInLittleArdia": true,
   "optShiftClickOpensInGroup": true,
   "pageEngine": "chromium",

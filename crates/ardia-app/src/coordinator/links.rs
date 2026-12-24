@@ -161,7 +161,7 @@ impl AppCoordinator {
         activation: LinkActivation,
     ) -> bool {
         let front_incognito = crate::links::front_incognito(&self.store.snapshot());
-        self.open_url_seen(url, batch, front_incognito, activation)
+        self.open_url_seen(url, batch, front_incognito, activation.into())
     }
 
     pub(crate) fn open_url_seen(
@@ -169,7 +169,7 @@ impl AppCoordinator {
         url: &str,
         batch: Batch,
         front_incognito: Option<crate::links::FrontIncognito>,
-        activation: LinkActivation,
+        arrival: LinkOrigin,
     ) -> bool {
         self.link_batches.lock().arrived();
         let state = self.store.snapshot();
@@ -190,7 +190,7 @@ impl AppCoordinator {
         }
         let origin = LinkOrigin {
             return_to: crate::little_handoff::app_for_link(source.bundle_id.as_deref()),
-            activation,
+            ..arrival
         };
         drop(state);
         let ask = crate::control_decide::OpeningAsk {
@@ -380,6 +380,7 @@ impl AppCoordinator {
             log::info!("dropped a link for a private window whose profile is gone");
             return;
         };
+        let origin = crate::background_links::quietened(&state.settings, &plan, origin);
         let opened = opened.clone();
         if !options.skip_capture
             && self.capture_external_link(&url, &plan, batch, &origin, &opened, &options)
@@ -453,6 +454,7 @@ impl AppCoordinator {
                 });
                 let tab = outcome.and_then(|o| o.tab);
                 let opened_tab = tab.is_some();
+                let quiet_tab = tab.clone();
                 if opened_tab && private_window.is_some() {
                     ardia_telemetry::counts::count("external_links_front_incognito");
                 }
@@ -471,6 +473,9 @@ impl AppCoordinator {
                         .is_some()
                 {
                     ardia_telemetry::counts::count("air_traffic_group_links");
+                }
+                if let Some(tab) = quiet_tab.filter(|_| origin.notice) {
+                    self.notice_background_link(&tab);
                 }
                 if opened_tab && origin.activation != LinkActivation::Background {
                     self.focus_existing_link_window(window, origin.activation);

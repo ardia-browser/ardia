@@ -56,6 +56,10 @@ impl PlatformCapabilities {
         self.0.is_mac()
     }
 
+    pub const fn background_links(self) -> bool {
+        matches!(self.0, Platform::Linux)
+    }
+
     pub const fn app_icon_tint(self) -> bool {
         self.0.is_mac()
     }

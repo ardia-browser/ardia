@@ -1,4 +1,5 @@
 mod command_bar;
+mod external_links;
 mod link_options;
 mod little_ardia;
 
@@ -937,9 +938,8 @@ pub const ROWS: &[Row] = &[
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     little_ardia::OPEN_LINKS,
-    row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
-        .says("They go to the top, just below your pinned tabs.")
-        .keys("external links other apps default browser top first left position"),
+    external_links::IN_BACKGROUND,
+    external_links::FIRST,
     row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps"))
         .says("Links to a site you installed as an app open in that app.")
         .keys("installed app pwa web app open links target blank new tab external links site installed")

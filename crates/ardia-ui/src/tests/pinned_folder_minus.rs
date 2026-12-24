@@ -106,6 +106,11 @@ fn the_minus_unloads_and_folds_a_folder_whose_tabs_are_off_screen(cx: &mut TestA
     let f = pinned_folder(cx);
     f.browser.activate_tab(cx, &f.outside);
     f.press_minus(cx);
+    assert_eq!(
+        f.browser.host.take_sleeps_from_menu(),
+        std::slice::from_ref(&f.members),
+        "one press is one ask that tells which tabs stayed awake"
+    );
     assert!(f.open_members().is_empty());
     assert!(f.collapsed());
     assert_eq!(f.browser.active(), f.outside);
@@ -142,6 +147,11 @@ fn the_top_strip_minus_folds_then_unloads_the_tab_on_screen_once_reopened(cx: &m
     let on_screen = f.members[0].clone();
     f.top_strip_on(cx, on_screen.clone());
     f.press_strip_minus(cx);
+    assert_eq!(
+        f.browser.host.take_sleeps_from_menu(),
+        [f.members[1..].to_vec()],
+        "one press is one ask that tells which tabs stayed awake"
+    );
     assert!(f.collapsed(), "the first press folds the group");
     assert_eq!(f.open_members(), vec![on_screen.clone()]);
     assert_eq!(f.browser.active(), on_screen);

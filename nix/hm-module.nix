@@ -8,21 +8,21 @@ self:
 let
   cfg = config.programs.ardia;
 
+  overrideArgs = lib.functionArgs (cfg.package.override or (_: { }));
+
   supportsFeatureOverrides =
-    (cfg.package ? override)
-    && (
-      let
-        args = lib.functionArgs cfg.package.override;
-      in
-      (args ? enableContentBlocker) || (args ? enableCli)
-    );
+    (cfg.package ? override) && ((overrideArgs ? enableContentBlocker) || (overrideArgs ? enableCli));
 
   basePackage =
     if supportsFeatureOverrides && (!cfg.ublock.enable || !cfg.cli.enable) then
-      cfg.package.override {
-        enableContentBlocker = cfg.ublock.enable;
-        enableCli = cfg.cli.enable;
-      }
+      cfg.package.override (
+        lib.optionalAttrs (overrideArgs ? enableContentBlocker) {
+          enableContentBlocker = cfg.ublock.enable;
+        }
+        // lib.optionalAttrs (overrideArgs ? enableCli) {
+          enableCli = cfg.cli.enable;
+        }
+      )
     else
       cfg.package;
 
@@ -85,6 +85,7 @@ let
           fi
           mkdir -p "$out/share/applications"
           for desktop in "${basePackage}"/share/applications/*.desktop; do
+            [ -e "$desktop" ] || continue
             name=$(basename "$desktop")
             rm -f "$out/share/applications/$name"
             cp "$desktop" "$out/share/applications/$name"
@@ -125,7 +126,7 @@ let
         blockAutoplayEverywhere = true;
       };
       description = ''
-        Content-blocker settings merged into `config/config.json`'s flat
+        Content-blocker settings merged into `config.json`'s flat
         `settings` object alongside `settings`.
       '';
     };
@@ -134,7 +135,7 @@ let
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "nord";
-      description = "Theme name written to `config/config.json`.";
+      description = "Theme name written to `config.json`.";
     };
 
     themes = lib.mkOption {
@@ -147,7 +148,7 @@ let
           };
         };
       };
-      description = "Custom theme definitions written to `config/themes/<name>.json`.";
+      description = "Custom theme definitions written to `themes/<name>.json`.";
     };
 
     hooks = lib.mkOption {
@@ -156,7 +157,7 @@ let
       example = {
         hooks = [ ];
       };
-      description = "Automation rules written to `config/hooks.json`.";
+      description = "Automation rules written to `hooks.json`.";
     };
 
     settings = lib.mkOption {
@@ -168,7 +169,7 @@ let
         blockAutoplayEverywhere = true;
       };
       description = ''
-        Declarative settings written to `config/config.json` for allowlisted
+        Declarative settings written to `config.json` for allowlisted
         Ardia settings keys.
       '';
     };

@@ -227,7 +227,9 @@ for step in "${steps[@]}"; do
         set_shader_flags "${tested[@]}"
         clippy_flags=()
         if [ "${GPUI_MACOS_CLIPPY_INCREMENTAL:-}" = 1 ]; then
-          clippy_flags=(--config profile.dev.package.ardia-app.incremental=true --config profile.dev.package.ardia-ui.incremental=true)
+          for crate in ardia-app ardia-ui ardia-engine ardia-state ardia-webkit; do
+            clippy_flags+=(--config "profile.dev.package.$crate.incremental=true")
+          done
         fi
         cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets ${clippy_flags[@]+"${clippy_flags[@]}"} -- -D warnings
       fi

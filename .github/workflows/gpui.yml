@@ -57,7 +57,6 @@ on:
       - "scripts/ci/metal-fallback/xcrun"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/ci/rustup.sh"
-      - "scripts/ci/free-disk.sh"
       - "scripts/ci/gpui-rustdoc.rs"
       - "scripts/ci/gpui-tests.py"
       - "scripts/ci/gpui-tests.test.py"
@@ -318,7 +317,6 @@ jobs:
             /rust-toolchain.toml
             /.github/actions/rust-env/
             /.github/actions/tune-runner/
-            /scripts/ci/free-disk.sh
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/gpui-linux-dev-packages.sh
             /scripts/ci/gpui-linux-sticky.sh
@@ -354,7 +352,7 @@ jobs:
               if gitdir=$(git rev-parse --git-dir); then
                 rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
               fi
-              "${limit[@]}" git "${args[@]}" <<< "${GPUI_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
+              "${limit[@]}" git "${args[@]}" <<< "${GPUI_SOURCES:-${SHARD_SOURCES:-$WINDOWS_SOURCES}}" || rc=$?
               [[ $rc == 0 ]] && break
               echo "Sparse checkout attempt $attempt failed ($rc)"
               [[ $attempt == 3 ]] || sleep "$attempt"
@@ -379,8 +377,6 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - name: Free disk
-        run: scripts/ci/free-disk.sh
       - name: Mount lint sticky disk (read-only)
         id: sticky_reader
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
@@ -517,7 +513,7 @@ jobs:
     name: GPUI Linux (x64) build
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: never
@@ -563,8 +559,6 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - name: Free disk
-        run: scripts/ci/free-disk.sh
       - name: Mount Linux build sticky disk (read-only)
         id: sticky_reader
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
@@ -685,6 +679,14 @@ jobs:
             /scripts/ci/gpui-plan.py
             /scripts/ci/gpui-tests.py
             /scripts/linux/apt-install.sh
+      - name: Check out Linux shard sources during test download
+        env:
+          SHARD_SOURCES: |
+            /.github/actions/tune-runner/action.yml
+            /scripts/ci/tune-runner.sh
+            /scripts/ci/gpui-plan.py
+            /scripts/ci/gpui-tests.py
+            /scripts/linux/apt-install.sh
             /scripts/linux/install.sh
             /scripts/linux/package.py
             /scripts/linux/linux_formats.py
@@ -709,6 +711,7 @@ jobs:
             /packages/ardiacore/ios/page_script.js
             /packages/import/fixtures/
             /packages/sync/tests/fixtures/
+        run: *expand-sources
       - id: apt-meta
         env:
           LINUX_OS: ${{ needs.plan.outputs.run_linux_os }}
@@ -773,6 +776,14 @@ jobs:
         with:
           name: gpui-linux-tests
           path: ${{ runner.temp }}/gpui-linux-tests
+      - name: Finish Linux shard checkout
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Linux source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Linux source checkout failed"; exit 1; }
       - name: Map the build workspace path for compiled-in test paths
         run: |
           build_root=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["root"])' "$RUNNER_TEMP/gpui-linux-tests/manifest.json")
@@ -1170,13 +1181,12 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - *macos-checkout
-      - uses: ./.github/actions/tune-runner
       - *start-macos-sources
+      - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-macos-clippy-v2
-          cache_window_hours: "2"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
           metal: "if-needed"
@@ -1529,7 +1539,7 @@ jobs:
     name: GPUI Windows (x64) build
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' }}
-    runs-on: blacksmith-8vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never

@@ -42,13 +42,13 @@ const BLACKSMITH_ALLOWED = {
   "engine-seed-tree.yml": { chunk: "blacksmith-32vcpu-ubuntu-2404" },
   "gpui.yml": {
     lint: "blacksmith-4vcpu-ubuntu-2404",
-    linux: "blacksmith-8vcpu-ubuntu-2404",
+    linux: "blacksmith-16vcpu-ubuntu-2404",
     "linux-test": "blacksmith-4vcpu-ubuntu-2404",
     macos: "blacksmith-12vcpu-macos-27",
     "macos-lint": "blacksmith-6vcpu-macos-27",
     bundle: "blacksmith-6vcpu-macos-27",
     "windows-lint": "blacksmith-4vcpu-ubuntu-2404",
-    "windows-build": "blacksmith-8vcpu-windows-2025",
+    "windows-build": "blacksmith-16vcpu-windows-2025",
   },
   "mobile-core.yml": {
     rust: "blacksmith-4vcpu-ubuntu-2404",

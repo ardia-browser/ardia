@@ -370,7 +370,7 @@ The shard scheduler assigns heavier chunks first to the least loaded shard, acco
 and Windows harnesses. A sweep that runs for a minute holds one core while every other test finishes
 around it. Split such a sweep into one test per case or part, with a test that proves the parts still cover every case (`config_matrix`,
 `nested_fold` and `command_routes` show the pattern). Windows runs `race_lab::` chunks first and two at a time.
-On the 8-vCPU Windows runner, `GPUI Windows (x64) build` compiles the test binaries
+On the 16-vCPU Windows runner, `GPUI Windows (x64) build` compiles the test binaries
 once (`gpui-tests.py windows-build`), packs every test, harness and non-test binary, workspace cdylib and
 workspace build-script `OUT_DIR` (the `gpui_windows` debug shaders, the `fake_engine` DLL) into one zstd tar beside a
 `manifest.json` of their repo-relative paths, uploads the archive as `gpui-windows-tests`, and saves the cache.
@@ -411,8 +411,11 @@ just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even
 Long Windows command lines can put `--test` inside an `@file`. Filter those invocations too. Keep rustdoc for
 possible code blocks, included or generated docs, and sources outside the crate.
 `GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
-containing `ardia-app` or `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards. Other scopes use one shard for
-one or two crates, then one per crate up to 12. The first shard reports doctests and the last runs the
+containing `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes with `ardia-app` but not `ardia-ui` use 6.
+Other scopes use one shard for one or two crates, then one per crate up to 12. Tests that mostly sleep on a real
+timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
+worker. List a test there only when its time barely changes between runs and it has
+no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The first shard reports doctests and the last runs the
 attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
@@ -433,11 +436,11 @@ macOS Clippy runs in its own scoped `GPUI lint (macOS)` job (`macos-lint`) on `b
 `gpui-macos-clippy-v2` so the shared native test cache stays lean. Add a harness to a parallel lane only when it uses
 its own scratch dir and port and never takes key focus. The GPUI crates
 job checks the inventories against the passing reports. Tests already marked ignored are counted
-separately. `GPUI Linux (x64) build` runs on `blacksmith-8vcpu-ubuntu-2404`. Both lint jobs use
+separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Both lint jobs use
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64) build` runs on
-`blacksmith-8vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
-free `windows-latest`. `GPUI macOS (native)` and `GPUI macOS bundle` both run on `blacksmith-6vcpu-macos-27`.
+`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
+free `windows-latest`. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
 Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

@@ -312,13 +312,12 @@ impl AppCoordinator {
                     }
                 }
                 batch.tallies.entry("favorites").or_default().done += essentials;
-                batch.tallies.entry("tabs").or_default().done += essentials;
                 ardia_telemetry::counts::add("imported_essentials", essentials as u64);
             }
             if let Some((dia_spaces, primary)) = profile.dia_spaces.take() {
                 let primary = primary.or_else(|| dia_spaces.first().map(|s| s.id.clone()));
-                let (mut tabs, mut groups_made, mut own) = (0, 0, 0);
-                for space in &dia_spaces {
+                let (mut tabs, mut favorites_made, mut groups_made, mut own) = (0, 0, 0, 0);
+                for mut space in dia_spaces {
                     let into = if Some(&space.id) == primary.as_ref() {
                         Some(destination.clone())
                     } else {
@@ -343,12 +342,16 @@ impl AppCoordinator {
                         crate::import_readers::favicon_pages(
                             None,
                             &[],
-                            std::slice::from_ref(space),
+                            std::slice::from_ref(&space),
                             &[],
                         ),
                     );
+                    let favorites = std::mem::take(&mut space.favorites);
+                    if !favorites.is_empty() {
+                        favorites_made += self.import_favorites(&into, &favorites);
+                    }
                     let before = self.bridge.lock().import_groups_made;
-                    let (made, skipped) = self.import_space(&into, space);
+                    let (made, skipped) = self.import_space(&into, &space);
                     tabs += made;
                     groups_made += self.bridge.lock().import_groups_made - before;
                     if skipped > 0 {
@@ -363,7 +366,7 @@ impl AppCoordinator {
                     batch.tallies.entry("pinnedTabs").or_default();
                 }
                 if wants(&plan, "favorites") {
-                    batch.tallies.entry("favorites").or_default();
+                    batch.tallies.entry("favorites").or_default().done += favorites_made;
                 }
                 ardia_telemetry::counts::add("import_dia_groups", groups_made as u64);
                 ardia_telemetry::counts::add("import_dia_space_profiles", own as u64);

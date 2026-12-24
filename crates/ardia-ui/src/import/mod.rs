@@ -1413,7 +1413,8 @@ pub fn summary(progress: &ImportProgress) -> Vec<String> {
             )
         }),
         (cards > 0).then(|| plural(cards, "card")),
-        counted("tabs", "tab"),
+        counted("tabs", "tab").or_else(|| counted("pinnedTabs", "pinned tab")),
+        counted("favorites", "favorite"),
         counted("linkRules", "Air Traffic Control rule"),
         counted("archive", "archived tab"),
     ]
@@ -2040,6 +2041,48 @@ mod tests {
             Some("Arc searches with DuckDuckGo. Ardia kept the search engine you chose.")
         );
         assert_eq!(kind_look("autofill").0, "Addresses and cards");
+    }
+
+    fn imported(stages: &[(&str, usize)]) -> ImportProgress {
+        let stages = stages
+            .iter()
+            .map(|&(key, done)| ImportStage {
+                state: StageState::Done,
+                done,
+                ..ImportStage::new(key, key)
+            })
+            .collect();
+        ImportProgress::new(1, "Arc", stages)
+    }
+
+    #[test]
+    fn the_done_step_counts_favorites_and_pinned_tabs_once() {
+        let mut partial = imported(&[("favorites", 3)]);
+        partial.stages[0].state = StageState::Failed("Work: refused".into());
+        assert_eq!(summary(&partial), ["3 favorites"]);
+        assert_eq!(failures(&partial), ["Favorites import failed"]);
+        let by_spaces = [
+            ("tabs", 6),
+            ("spaces", 6),
+            ("pinnedTabs", 6),
+            ("favorites", 3),
+        ];
+        assert_eq!(summary(&imported(&by_spaces)), ["6 tabs", "3 favorites"]);
+        assert_eq!(summary(&imported(&[("pinnedTabs", 1)])), ["1 pinned tab"]);
+    }
+
+    #[test]
+    fn the_done_step_names_every_kind_not_already_shown_elsewhere() {
+        const REPEATS_THE_TABS_COUNT: &str = "spaces";
+        const HAS_ITS_OWN_LIST_IN_THE_WINDOW: &str = "extensions";
+        let unnamed: Vec<&str> = KIND_ORDER
+            .into_iter()
+            .filter(|&kind| summary(&imported(&[(kind, 1)])).is_empty())
+            .collect();
+        assert_eq!(
+            unnamed,
+            [REPEATS_THE_TABS_COUNT, HAS_ITS_OWN_LIST_IN_THE_WINDOW]
+        );
     }
 
     fn settings_with_taken_shortcuts() -> ardia_state::settings::Settings {

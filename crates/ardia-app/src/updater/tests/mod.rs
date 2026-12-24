@@ -465,7 +465,7 @@ fn a_click_on_a_staged_update_has_exactly_one_outcome_on_every_path() {
 }
 
 #[test]
-fn a_click_ends_with_a_failed_drop_a_skip_or_a_channel_switch_and_never_holds_a_quit() {
+fn a_click_ends_with_a_failed_drop_a_skip_or_a_channel_switch_and_a_quit_waits_only_for_its_read() {
     let _g = CleanState;
     let caches = tempfile::tempdir().unwrap();
     staged_copies::under_for_test(caches.path().to_path_buf());
@@ -474,9 +474,19 @@ fn a_click_ends_with_a_failed_drop_a_skip_or_a_channel_switch_and_never_holds_a_
         let read = begin_read("142", NIGHTLY).expect("a read");
         assert!(rejected_update_outstanding());
         on_updater(Updater::install_now);
-        assert!(!rejected_update_outstanding(), "the click held the quit");
+        assert!(
+            rejected_update_outstanding(),
+            "the click ended the quit's wait"
+        );
         read
     };
+
+    let read = click_update();
+    feed_wait_over(read);
+    assert!(
+        !rejected_update_outstanding(),
+        "the quit outwaited the read"
+    );
 
     let read = click_update();
     staged_checked("142".into(), NIGHTLY, read, ok("143"));

@@ -75,8 +75,7 @@ pub const REJECTED_UPDATE_HOLD: Duration = Duration::from_secs(8);
 pub fn rejected_update_outstanding() -> bool {
     let dropping = STAGED_ACTION
         .with(|action| matches!(action.borrow().as_ref(), Some((_, StagedAction::Drop))));
-    let checking = click().is_none()
-        && READING.with(|reading| reading.borrow().is_some())
+    let checking = READING.with(|reading| reading.borrow().is_some())
         && STAGED.with(|staged| staged.borrow().is_some());
     dropping || checking || skip_unconfirmed()
 }

@@ -206,3 +206,68 @@ struct PageTitleCommitTests {
     }
   }
 }
+
+@Suite("Back and Forward keep the tab's history while another site's page is waiting", .serialized, .timeLimit(.minutes(2)))
+struct StepWhileWaitingTests {
+  static func history(_ view: WKWebView) -> [[URL]] {
+    let list = view.backForwardList
+    return [list.backList.map(\.url), [list.currentItem?.url].compactMap(\.self), list.forwardList.map(\.url)]
+  }
+
+  private static func open(_ url: URL, byLink: Bool, untilRequested: Bool, in tab: WebTab, _ server: SiteServer) async throws {
+    var isAllowed = false
+    tab.session?.prepareNavigation = { _, host, _ in isAllowed = isAllowed || host == url.host() }
+    server.silentPath = url.path()
+    if byLink {
+      _ = try await tab.webView?.evaluateJavaScript("location.href = '\(url)'; 1")
+    } else {
+      tab.load(url)
+    }
+    try await PageTitleCommitTests.waitUntil("the other site's page to be waiting", { [] }) { _ in
+      isAllowed && (!untilRequested || server.isAsked)
+    }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+
+  @Test("Back, then Forward, moves through the same list", arguments: [false, true], [false, true])
+  func stepsKeepTheList(byLink: Bool, untilRequested: Bool) async throws {
+    let server = try await SiteServer()
+    defer { server.stop() }
+    try await PageTitleCommitTests.browse(title: "") { _, tab, view, stored in
+      let first = try server.address("/untitled"), home = try server.address("/titled")
+      for page in [first, home] {
+        tab.load(page)
+        try await PageTitleCommitTests.waitUntil("\(page)", stored) { $0.first == page.absoluteString && !view.isLoading }
+      }
+      let other = try server.address("/unanswered", host: "localhost")
+      try await Self.open(other, byLink: byLink, untilRequested: untilRequested, in: tab, server)
+      tab.goBack()
+      try await PageTitleCommitTests.waitUntil("Back", stored) { $0.first == first.absoluteString && !view.isLoading }
+      #expect(Self.history(view) == [[], [first], [home]])
+
+      try await Self.open(other, byLink: byLink, untilRequested: untilRequested, in: tab, server)
+      tab.goForward()
+      try await PageTitleCommitTests.waitUntil("Forward", stored) { $0.first == home.absoluteString && !view.isLoading }
+      #expect(Self.history(view) == [[first], [home], []])
+    }
+  }
+
+  @Test("Back within the page ends the other site's load", arguments: [false, true])
+  func stepWithinThePage(byLink: Bool) async throws {
+    let server = try await SiteServer()
+    defer { server.stop() }
+    try await PageTitleCommitTests.browse(title: "") { _, tab, view, stored in
+      let page = try server.address("/titled"), moved = try server.address("/moved")
+      tab.load(page)
+      try await PageTitleCommitTests.waitUntil("the page", stored) { $0.first == page.absoluteString && !view.isLoading }
+      _ = try await view.evaluateJavaScript("history.pushState({}, '', '/moved'); 1")
+      try await PageTitleCommitTests.waitUntil("the moved address", stored) { $0.first == moved.absoluteString }
+      try await Self.open(try server.address("/unanswered", host: "localhost"), byLink: byLink, untilRequested: false, in: tab, server)
+      tab.goBack()
+      try await Task.sleep(for: .seconds(1))
+      #expect(!view.isLoading)
+      #expect(view.url == page)
+      #expect(Self.history(view) == [[], [page], [moved]])
+    }
+  }
+}

@@ -210,6 +210,7 @@ chromium chromium-html-fastpath-sectioning-tags.patch
 chromium chromium-split-view-needs-new-active-tab.patch
 chromium chromium-page-storage-open-retry.patch
 chromium chromium-blank-page-embedded-document.patch
+chromium chromium-stack-protector-strong.patch mac,linux
 
 layer engine/chromium
 layer engine/ardiacore mac

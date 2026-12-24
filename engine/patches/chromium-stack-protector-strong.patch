@@ -1,0 +1,31 @@
+SPDX-License-Identifier: GPL-3.0-only
+Release builds for macOS and Linux check the stack in every function that has a local array or takes the address of a
+local variable (-fstack-protector-strong). Chromium's -fstack-protector covers only functions with a character array
+of 8 bytes or more, and keeps the strong one for debug builds and ChromeOS because of its size. The idea is
+Vanadium's and Trivalent's. clang-cl ignores the flag, so Windows isn't covered.
+
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -458,20 +458,12 @@
+       cflags += scs_parameters
+       ldflags += scs_parameters
+     } else {
+-      if (is_apple) {
+-        # The strong variant of the stack protector significantly increases
+-        # binary size, so only enable it in debug mode.
+-        if (is_debug) {
+-          cflags += [ "-fstack-protector-strong" ]
+-        } else {
+-          cflags += [ "-fstack-protector" ]
+-        }
+-      } else if (is_chromeos) {
++      if (is_apple || is_chromeos) {
+         cflags += [ "-fstack-protector-strong" ]
+       } else if (is_posix || is_fuchsia) {
+         if (current_os != "aix") {
+           # Not available on aix.
+-          cflags += [ "-fstack-protector" ]
++          cflags += [ "-fstack-protector-strong" ]
+         }
+       }
+     }

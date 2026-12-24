@@ -2355,7 +2355,7 @@ impl MacWindow {
             && (scene.traffic_lights.is_some()
                 || native_view_layout.changes_composited_groups(&this)
                 || (link_callback && !supports_gesture_present));
-        this.renderer.set_chrome_transaction(chrome_transaction);
+        let chrome_transaction = this.renderer.set_chrome_transaction(chrome_transaction);
         if this.in_commit_frame
             && !material_changes
             && presentation == first_frame::Presentation::Normal
@@ -2412,12 +2412,15 @@ impl MacWindow {
         }
         let draws_into_link_drawable =
             link_callback && matches!(drawable, frame_drawable::FrameDrawable::Supplied);
+        let leaves_surfaces = this.renderer.chrome_surfaces_suspended()
+            && (this.renderer.chrome_surfaces_bound() || !this.deferred_presents.is_empty());
         if draws_into_link_drawable
-            && !this.renderer.uses_chrome_surfaces()
-            && composited_groups::moves_groups(
-                &this.composited_groups.placed_keys(),
-                &composited.groups,
-            )
+            && (leaves_surfaces
+                || !this.renderer.uses_chrome_surfaces()
+                    && composited_groups::moves_groups(
+                        &this.composited_groups.placed_keys(),
+                        &composited.groups,
+                    ))
         {
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded = true;
@@ -4834,6 +4837,15 @@ pub(crate) fn wait_for_drawable(window: &dyn PlatformWindow) -> Result<()> {
 #[cfg(feature = "test-support")]
 pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::GpuQueueStall> {
     test_window_state(window)?.lock().renderer.stall_gpu_queue()
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn report_slow_chrome_allocations(window: &dyn PlatformWindow) -> Result<()> {
+    test_window_state(window)?
+        .lock()
+        .renderer
+        .report_slow_chrome_allocations();
+    Ok(())
 }
 
 #[cfg(feature = "test-support")]

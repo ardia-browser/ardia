@@ -15,6 +15,7 @@ const DEFER_PRELOAD_MARGIN = "300px 0px";
 const SCROLL_IDLE_MS = 220;
 const HERO_WAIT_MS = 1200;
 const WARM_IDLE_MS = 1500;
+const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
 
 const root = document.querySelector<HTMLElement>("[data-demo]");
@@ -66,6 +67,11 @@ async function warmCache(src: string) {
       await response.body?.pipeTo(new WritableStream());
     }),
   );
+}
+
+function sparing() {
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+  return matchMedia("(pointer: coarse)").matches || !!connection?.saveData || /(^|-)[23]g$/.test(connection?.effectiveType ?? "");
 }
 
 function whenHeroSettles(run: () => void) {
@@ -190,9 +196,14 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   poster?.addEventListener("pointerdown", loadNow, { passive: true });
   poster?.addEventListener("pointerenter", onPointerEnter, { passive: true });
   if (location.hash === "#demo") loadNow();
-  whenHeroSettles(() => {
-    if (!started) warmCache(deferredSrc).catch(() => {});
-  });
+  if (sparing()) return;
+  const warm = () => {
+    for (const type of SIGNS_OF_LIFE) removeEventListener(type, warm);
+    whenHeroSettles(() => {
+      if (!started) warmCache(deferredSrc).catch(() => {});
+    });
+  };
+  for (const type of SIGNS_OF_LIFE) addEventListener(type, warm, { passive: true });
 }
 
 function start(rootEl: HTMLElement, box: HTMLElement, frameEl: HTMLIFrameElement) {

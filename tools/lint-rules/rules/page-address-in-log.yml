@@ -1,0 +1,36 @@
+id: page-address-in-log
+language: rust
+severity: error
+message: "A log line with a page's whole address keeps its path and query, which can hold sign-in codes and reset links. Log crate::logging::origin_only(url)."
+note: "Release builds log at info to stderr, which a Linux desktop session usually keeps in the system journal (#251)."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - kind: string_content
+          regex: '\{(\w+_)?(url|href)(:[^}]*)?\}'
+        - all:
+            - kind: identifier
+              regex: ^(\w+_)?(url|href)$
+            - not:
+                inside:
+                  stopBy: end
+                  kind: token_tree
+                  follows:
+                    kind: identifier
+                    regex: ^origin_only$
+    - inside:
+        stopBy: end
+        kind: macro_invocation
+        has:
+          field: macro
+          regex: ^((log|tracing)::)?(trace|debug|info|warn|error)$
+    - not:
+        matches: in-test-code

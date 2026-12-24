@@ -77,7 +77,8 @@ export const ASSERTIONS = ["ldd", "shell-ui", "bootstrap", "native-tab", "sandbo
 const FORBIDDEN_SWITCHES = ["--no-sandbox", "--disable-seccomp-filter-sandbox", "--disable-namespace-sandbox", "--disable-setuid-sandbox", "--disable-gpu-sandbox", "--no-zygote-sandbox", "--single-process", "--in-process-gpu"];
 const TREE_FORBIDDEN_SWITCHES = ["--no-sandbox", "--disable-seccomp-filter-sandbox", "--disable-namespace-sandbox", "--disable-setuid-sandbox"];
 const WINDOW_DESKTOP_ENTRIES = ["ardia-little.desktop", "ardia-settings.desktop", "ardia-import.desktop"];
-const DESKTOP_ENTRIES = ["ardia.desktop", ...WINDOW_DESKTOP_ENTRIES];
+const SHORTCUT_DESKTOP_ENTRIES = ["dev.ardia.Shortcuts.Search.desktop", "dev.ardia.Shortcuts.Little.desktop"];
+const DESKTOP_ENTRIES = ["ardia.desktop", ...WINDOW_DESKTOP_ENTRIES, ...SHORTCUT_DESKTOP_ENTRIES];
 const STAGED_FILES = [
   { path: "usr/bin/ardia", mode: 0o755 },
   ...DESKTOP_ENTRIES.map((name) => ({ path: `usr/share/applications/${name}`, mode: 0o644 })),
@@ -954,7 +955,7 @@ class Smoke {
     if (await fileInfo(join(this.runtime, "chrome-sandbox"))) problems.push("the AppImage carries chrome-sandbox, which can't be setuid there");
     const desktop = await readFile(join(this.root, "ardia.desktop"), "utf8").catch(() => "");
     if (!/^Exec=AppRun /m.test(desktop)) problems.push("the AppImage's desktop entry does not run AppRun");
-    for (const name of WINDOW_DESKTOP_ENTRIES) {
+    for (const name of [...WINDOW_DESKTOP_ENTRIES, ...SHORTCUT_DESKTOP_ENTRIES]) {
       const hidden = await readFile(join(this.root, "share/applications", name), "utf8").catch(() => "");
       if (!/^Exec=AppRun /m.test(hidden)) problems.push(`the AppImage's ${name} does not run AppRun`);
     }

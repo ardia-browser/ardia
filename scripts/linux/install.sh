@@ -113,7 +113,7 @@ launcher=$(mktemp)
 printf '#!/usr/bin/env sh\nexec "%s/lib/ardia/ardia-launch" "$@"\n' "$prefix" > "$launcher"
 install -m 0755 "$launcher" "$target/bin/ardia"
 
-for entry in "$source_root"/share/applications/ardia*.desktop; do
+for entry in "$source_root"/share/applications/ardia*.desktop "$source_root"/share/applications/dev.ardia.Shortcuts.*.desktop; do
   sed "s|^Exec=ardia |Exec=$prefix/bin/ardia |" "$entry" > "$launcher"
   install -m 0644 "$launcher" "$target/share/applications/${entry##*/}"
 done

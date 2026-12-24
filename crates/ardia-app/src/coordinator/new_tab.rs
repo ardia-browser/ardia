@@ -6,7 +6,12 @@ use super::{AppCoordinator, action_name};
 pub(super) fn dispatch_from_ui(app: &AppCoordinator, action: Action) {
     app.note_find_closed(&action);
     app.show_held_windows_clicked_into(&action);
+    let picked = crate::global_hotkey::picked_role(&action);
+    app.shortcuts_picked.lock().extend(picked);
     dispatch(app, action);
+    if picked.is_some() {
+        app.sync_global_hotkey();
+    }
 }
 
 pub(super) fn dispatch(app: &AppCoordinator, action: Action) {

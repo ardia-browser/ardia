@@ -113,6 +113,10 @@ impl<H: Copy + PartialEq> Registry<H> {
         Some(chord)
     }
 
+    pub fn forget_refusal(&mut self, role: HotKeyRole) {
+        self.slot(role).refused = None;
+    }
+
     fn release<A: GlobalShortcut<Handle = H>>(&mut self, adapter: &mut A, role: HotKeyRole) {
         let slot = self.slot(role);
         if let Some((_, handle)) = slot.registered.take() {
@@ -524,6 +528,29 @@ mod tests {
                 Some((HotKeyRole::Search, chord(0), Claim::Registered))
             ]
         );
+    }
+
+    #[test]
+    fn a_refused_chord_picked_again_is_tried_again_once() {
+        for role in HotKeyRole::ALL {
+            let mut os = Os::new([false; 2]);
+            let mut registry = Registry::default();
+            let keys = HotKeys::of(
+                (role == HotKeyRole::Little).then(|| chord(1)),
+                (role == HotKeyRole::Search).then(|| chord(2)),
+            );
+            registry.sync(&mut os, keys, false);
+            os.revoke(&mut registry, role);
+            assert!(registry.sync(&mut os, keys, false)[role.index()].is_none());
+            registry.forget_refusal(role);
+            assert!(matches!(
+                registry.sync(&mut os, keys, false)[role.index()],
+                Some((_, _, Claim::Registered))
+            ));
+            registry.forget_refusal(role);
+            assert!(registry.sync(&mut os, keys, false)[role.index()].is_none());
+            assert_eq!(os.live_count(), 1);
+        }
     }
 
     #[test]

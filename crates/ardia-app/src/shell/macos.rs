@@ -81,6 +81,8 @@ impl ShellBackend for Shell {
         }
     }
 
+    fn window_came_to_front(_: &App) {}
+
     fn activate_app(cx: &mut App) {
         cx.activate(true);
     }

@@ -2547,6 +2547,13 @@ impl App {
         self.platform.compositor_name()
     }
 
+    #[allow(missing_docs)]
+    pub fn portal_parent(
+        &self,
+    ) -> futures::future::BoxFuture<'static, Option<Arc<dyn std::any::Any + Send + Sync>>> {
+        self.platform.portal_parent()
+    }
+
     /// Returns the host OS and application target reported by the backend.
     pub fn platform_info(&self) -> crate::PlatformInfo {
         self.platform.platform_info()

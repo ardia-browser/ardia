@@ -276,6 +276,8 @@ def deb_version(version):
 MAIN_DESKTOP_ENTRY = ('[Desktop Entry]\nType=Application\nName=Ardia\nExec=ardia %U\nIcon=ardia\nTerminal=false\n'
                       'Categories=Network;WebBrowser;\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\n'
                       'StartupWMClass=ardia\n')
+SHORTCUT_APPS = ('dev.ardia.Shortcuts.Search', 'dev.ardia.Shortcuts.Little')
+SHORTCUT_DESKTOP_ENTRY = '[Desktop Entry]\nType=Application\nName=Ardia\nExec=ardia %U\nIcon=ardia\nTerminal=false\nNoDisplay=true\n'
 WINDOW_CLASSES = {'ardia-little': 'Little Ardia', 'ardia-settings': 'Ardia Settings', 'ardia-import': 'Ardia Import'}
 
 
@@ -286,7 +288,8 @@ def window_desktop_entry(window_class, name):
 
 def desktop_entries():
     return {'ardia.desktop': MAIN_DESKTOP_ENTRY,
-            **{f'{window_class}.desktop': window_desktop_entry(window_class, name) for window_class, name in WINDOW_CLASSES.items()}}
+            **{f'{window_class}.desktop': window_desktop_entry(window_class, name) for window_class, name in WINDOW_CLASSES.items()},
+            **{f'{name}.desktop': SHORTCUT_DESKTOP_ENTRY for name in SHORTCUT_APPS}}
 
 
 def flatpak_desktop_id(window_class):

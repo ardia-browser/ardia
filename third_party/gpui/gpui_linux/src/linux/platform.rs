@@ -1106,6 +1106,18 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().compositor_name()
     }
 
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    fn portal_parent(
+        &self,
+    ) -> futures::future::BoxFuture<'static, Option<Arc<dyn std::any::Any + Send + Sync>>> {
+        let identifier = self.connection.borrow().window_identifier();
+        Box::pin(async move {
+            identifier
+                .await
+                .map(|parent| Arc::new(parent) as Arc<dyn std::any::Any + Send + Sync>)
+        })
+    }
+
     fn graphical_environment(&self) -> Option<GraphicalEnvironment> {
         self.connection.borrow().graphical_environment()
     }

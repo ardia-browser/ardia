@@ -77,6 +77,7 @@ crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_
 crates/ardia-app/src/file_arms/paths.rs::private_folder from crates/ardia-app/src/file_arms/mod.rs::download_picks create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/file_arms/paths.rs::remove_empty_dir from crates/ardia-app/src/file_arms/mod.rs::finish remove_dir deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/folder_watch/backend.rs::flush from stop recv_timeout at quit, waits for the folder watcher for up to 10 s, outside the quit deadline (#13501)
+crates/ardia-app/src/global_hotkey/linux/answers.rs::remember from crates/ardia-app/src/global_hotkey/linux/portal.rs::claim write_atomic claim runs only inside serve, on the ardia-global-shortcuts thread that Portal::start makes
 crates/ardia-app/src/global_hotkey/windows.rs::start from sync recv waits, with no limit, for the new shortcut thread to run once (#13501)
 crates/ardia-app/src/history_sync.rs::history_worker from apply block_on waits only in tests that have no spawner; the app awaits the worker
 crates/ardia-app/src/history_sync.rs::history_worker from carry block_on waits only in tests that have no spawner; the app awaits the worker

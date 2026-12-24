@@ -43,6 +43,10 @@ impl ShellBackend for Shell {
         None
     }
 
+    fn window_came_to_front(cx: &App) {
+        crate::platform::global_hotkey::question_window(cx.portal_parent());
+    }
+
     fn install_identity(_: &mut App) {}
     fn observe_utility(&self, _: UtilityWindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn restore_minimized(_: &mut Window) {}

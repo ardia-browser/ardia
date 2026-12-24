@@ -31,10 +31,10 @@ use objc2_web_kit::{
 use super::first_load::{
     FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, OwnNavigations, PageHold,
     PageNavigationTarget, SavedHistory, Step, StepTarget, begin_first_load, begin_navigation,
-    begin_page_navigation, begin_step, begin_worker_load, parks_until_adopted,
+    begin_page_navigation, begin_step, begin_worker_load, next_ticket, parks_until_adopted,
     proceed_still_warning, same_request, waits_for_rules,
 };
-use super::stopped_load::StoppedLoad;
+use super::stopped_load::{Asked, HistoryStep, StoppedLoad};
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
     PageSpec, PageTheme, Pictured, Rgba, application_name, clear_types, count_script, default_zoom,
@@ -125,6 +125,7 @@ pub struct Ivars {
     error_document: Cell<bool>,
     first_load: FirstLoadSlot,
     stopped_load: Cell<StoppedLoad>,
+    history_step: RefCell<HistoryStep>,
     own_navigations: RefCell<OwnNavigations<Retained<WKNavigation>>>,
     own_requests: RefCell<OwnNavigations<String>>,
 }
@@ -183,6 +184,7 @@ impl Ivars {
             error_document: Cell::new(false),
             first_load: FirstLoadSlot::default(),
             stopped_load: Cell::default(),
+            history_step: RefCell::default(),
             own_navigations: RefCell::new(OwnNavigations::default()),
             own_requests: RefCell::new(OwnNavigations::default()),
         }
@@ -204,6 +206,11 @@ impl PageDelegate {
         let result = step(&mut load);
         self.ivars().stopped_load.set(load);
         result
+    }
+
+    fn settle_load(&self) -> bool {
+        self.ivars().history_step.borrow_mut().settled();
+        self.track_stop(StoppedLoad::settled)
     }
 
     fn emit(&self, event: WebKitEvent) {
@@ -280,6 +287,10 @@ impl PageDelegate {
                 }
             }
             "hasOnlySecureContent" | "serverTrust" => emit_security(self),
+            "URL" => {
+                note_address_returned(self);
+                self.queue_navigation();
+            }
             _ => self.queue_navigation(),
         }
     }
@@ -357,7 +368,7 @@ impl PageDelegate {
     }
 
     fn on_commit(&self, web: &WKWebView, finished_pending: bool) {
-        self.track_stop(StoppedLoad::settled);
+        self.settle_load();
         self.reveal_after_first_paint(web);
         let url = current_url(web);
         let host = host_of(&url);

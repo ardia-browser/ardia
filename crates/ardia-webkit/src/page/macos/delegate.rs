@@ -26,6 +26,7 @@ define_class!(
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             unsafe fn started(&self, web: &WKWebView, navigation: Option<&WKNavigation>) {
                 self.track_stop(StoppedLoad::started);
+                self.ivars().history_step.borrow_mut().started();
                 self.ivars().site_data_navigation.replace(navigation.map(|navigation| navigation.retain()));
                 drop_waiting_for_page_navigation(self, navigation);
                 provisional_started(self, web);
@@ -65,7 +66,11 @@ define_class!(
                 navigation: Option<&WKNavigation>,
                 error: &NSError,
             ) {
-                self.track_stop(StoppedLoad::settled);
+                let loading = still_loading(web);
+                if !loading {
+                    self.ivars().history_step.borrow_mut().settled();
+                }
+                self.track_stop(|load| load.failed(loading));
                 if let Some(navigation) = navigation {
                     with_safety(self, |s| s.pending_block_pages.failed(navigation));
                 }
@@ -87,7 +92,7 @@ define_class!(
 
             #[unsafe(method(webViewWebContentProcessDidTerminate:))]
             unsafe fn terminated(&self, web: &WKWebView) {
-                self.track_stop(StoppedLoad::settled);
+                self.settle_load();
                 with_safety(self, |s| s.pending_block_pages.clear());
                 reveal_initial_page(web);
                 if let Some(tab) = self.ivars().tab.borrow().as_ref()
@@ -343,6 +348,8 @@ crate::context_menu::mac::present(
                 if let Some(web) = self.web() {
                     if self.ivars().stopped_load.get().owes_stop() {
                         stop_load(self, &web);
+                    } else if self.track_stop(StoppedLoad::take_lost) {
+                        reopen_lost_redirect(self, &web);
                     }
                     let mut nav = snapshot(&web);
                     if let Some(color) = self.ivars().reported_theme.borrow().clone() {

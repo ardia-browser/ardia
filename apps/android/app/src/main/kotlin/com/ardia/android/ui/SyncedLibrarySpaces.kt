@@ -82,6 +82,7 @@ private val spaceOpenMemory = mutableStateMapOf<String, SpaceOpen>()
 private val tileMinWidth = 76.dp
 private val tileFaceHeight = 56.dp
 private val spaceIndent = 20.dp
+internal val pinnedTileContainerShape = Corners.topOf(Corners.field)
 
 @Composable
 fun rememberAndroidSync(): AndroidSync? {
@@ -402,7 +403,7 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(Corners.field)
+                .clip(pinnedTileContainerShape)
                 .combinedClickable(
                     onClick = { if (folder != null) onMenu(key) else actions.open(tab.url, title, tab.key) },
                     onLongClick = { onMenu(key) },

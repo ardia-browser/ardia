@@ -1,5 +1,8 @@
 package com.ardia.android.ui
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Density
+import com.ardia.design.Corners
 import com.ardia.mobile.BookmarkRoot
 import com.ardia.mobile.DeviceKind
 import com.ardia.mobile.ViewBookmark
@@ -11,7 +14,9 @@ import com.ardia.mobile.ViewPinnedTab
 import com.ardia.mobile.ViewPinnedTile
 import com.ardia.mobile.ViewProfile
 import com.ardia.mobile.ViewTab
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -111,5 +116,42 @@ class SyncedSpaceRowsTest {
         assertEquals("#A1B2C3", spaceGroupColor("#a1b2c3"))
         assertEquals(null, spaceGroupColor("#abc"))
         assertEquals(null, spaceGroupColor("url(x)"))
+    }
+
+    private fun syncedLibrarySpacesSource(): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            listOf(
+                "src/main/kotlin/com/ardia/android/ui/SyncedLibrarySpaces.kt",
+                "app/src/main/kotlin/com/ardia/android/ui/SyncedLibrarySpaces.kt",
+                "apps/android/app/src/main/kotlin/com/ardia/android/ui/SyncedLibrarySpaces.kt",
+            ).map { File(dir, it) }.firstOrNull { it.isFile }?.let { return it.readText() }
+            dir = dir.parentFile
+        }
+        error("SyncedLibrarySpaces.kt not found from ${System.getProperty("user.dir")}")
+    }
+
+    @Test
+    fun pinnedTileContainerShapeLeavesBottomCornersSquare() {
+        val size = Size(100f, 100f)
+        val density = Density(1f)
+        assertEquals(0f, pinnedTileContainerShape.bottomStart.toPx(size, density), 0f)
+        assertEquals(0f, pinnedTileContainerShape.bottomEnd.toPx(size, density), 0f)
+        val expectedTop = Corners.field.topStart.toPx(size, density)
+        assertTrue(expectedTop > 0f)
+        assertEquals(expectedTop, pinnedTileContainerShape.topStart.toPx(size, density), 0f)
+        assertEquals(Corners.field.topEnd.toPx(size, density), pinnedTileContainerShape.topEnd.toPx(size, density), 0f)
+    }
+
+    @Test
+    fun pinnedTileOuterColumnDoesNotClipBottomLabelCorners() {
+        val source = syncedLibrarySpacesSource()
+        val pinnedTile = source.substringAfter("private fun PinnedTile(")
+        val outerColumn = pinnedTile.substringAfter("Column(")
+        assertTrue("PinnedTile inner tile Box not found", "Box(" in outerColumn)
+        val outerColumnHeader = outerColumn.substringBefore("Box(")
+        val clipCalls = Regex("""\.clip\s*\(""").findAll(outerColumnHeader).count()
+        assertEquals("PinnedTile outer Column must only clip with pinnedTileContainerShape", 1, clipCalls)
+        assertTrue("PinnedTile outer Column must use pinnedTileContainerShape", ".clip(pinnedTileContainerShape)" in outerColumnHeader)
     }
 }

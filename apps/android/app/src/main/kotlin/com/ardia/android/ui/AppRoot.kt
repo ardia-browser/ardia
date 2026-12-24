@@ -172,6 +172,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val library by browser.library.collectAsState()
     val archive by browser.archiveOpen.collectAsState()
     val settingsOpen by browser.settingsOpen.collectAsState()
+    val screenOpen = settingsOpen || library != null || archive
     val pageMenu by browser.pageMenuOpen.collectAsState()
     val linkMenu by browser.linkMenu.collectAsState()
     val peek by browser.peek.collectAsState()
@@ -248,7 +249,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     ArdiaRustTheme(choice, synced, incognito = privateContext, pageTone = pageTone.takeIf { surface == Surface.Browsing }) {
         val scheme = MaterialTheme.colorScheme
         val dark = LocalAppDark.current
-        val covered = settingsOpen || library != null || archive || !onboarded
+        val covered = screenOpen || !onboarded
         val browsing = surface == Surface.Browsing
         val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
         val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
@@ -374,10 +375,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             if (peekRequest == null && surface == Surface.Browsing && !covered) peek?.page?.let { UntrustedCertificatePrompt(it, dismissedCertificates) }
             DownloadConfirmHost(browser)
             ReadingOverlays(browser.reading, page, browsing = surface == Surface.Browsing)
-            SnackbarHost(
-                snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, surface, barCollapsed)),
-            ) { Snackbar(it) }
+            if (!screenOpen) {
+                SnackbarHost(
+                    snackbar,
+                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, surface, barCollapsed)),
+                ) { Snackbar(it) }
+            }
         }
     }
     ArdiaRustTheme(choice, synced) {
@@ -389,6 +392,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 (library ?: lastSection.value)?.let { LibraryScreen(browser, it) }
             }
             BrowserOverlay(visible = settingsOpen) { SettingsScreen(browser) }
+            if (screenOpen) {
+                SnackbarHost(
+                    snackbar,
+                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars),
+                ) { Snackbar(it) }
+            }
             NativeOnboarding(browser, visible = !onboarded)
         }
     }

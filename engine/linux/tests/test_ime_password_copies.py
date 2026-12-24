@@ -1,4 +1,5 @@
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -264,14 +265,17 @@ class ImePasswordCopiesTests(unittest.TestCase):
                                'surrounding_text_tracker_.OnSetCompositionText(MaskedComposition(preedit));'),
                               ('surrounding_text_tracker_.OnSetCompositionText(composition_text);',
                                'MaskedComposition(composition_text));'),
-                              ('surrounding_text_tracker_.Update(text, utf16_offset, selection_range);',
-                               'surrounding_text_tracker_.Update(MaskedText(text), utf16_offset,'),
-                              ('text_utf16,', 'MaskedText(text_utf16),')):
+                              ('surrounding_text_tracker_.Update(text, text_range.GetMin(), selection_range);',
+                               'surrounding_text_tracker_.Update(MaskedText(text), text_range.GetMin(),'),
+                              ('text, TextInputClient::InsertTextCursorBehavior::kMoveCursorAfterText);', 'MaskedText(text),')):
             at = [index for index, line in enumerate(added) if line.strip() == masked]
             self.assertEqual(len(at), 1, masked)
             branch = added[at[0] - 3:at[0] + 6]
             self.assertTrue(any(line.strip() == 'if (MasksTrackedText()) {' for line in branch), masked)
             self.assertTrue(any(line.strip() == plain for line in branch), plain)
+        self.assertEqual(len(re.findall(r'(?m)^-\s+surrounding_text_tracker_\.OnInsertText\($', context)), 3)
+        self.assertEqual([line.strip() for line in added if line.strip().startswith('TrackInsertedText(')],
+                         ['TrackInsertedText(composed);', 'TrackInsertedText(text);', 'TrackInsertedText(text_utf16);'])
         self.assertIn('  return attributes_.input_type == TEXT_INPUT_TYPE_PASSWORD;', added)
         self.assertIn('  attributes_ = new_client_attributes;\n+  if (MasksTrackedText()) {\n+    surrounding_text_tracker_.Reset();\n'
                       '+    surrounding_text_offset_ = 0;\n+  }', context)
@@ -280,7 +284,7 @@ class ImePasswordCopiesTests(unittest.TestCase):
         for unit in ("masked += u'x';", "masked += u'\\u00b7';", "masked += u'\\u2022';", 'masked += u"\\U0001F511";'):
             self.assertIn(unit, mask)
         for wipe in ('  WipeText(preedit.text);', '  WipeText(composition_text.text);', '  WipeText(text_utf16);',
-                     '  WipeText(converted);', '    WipeText(converted);', '  WipeText(composed);'):
+                     '  WipeText(converted);', '    WipeText(converted);', '  WipeText(composed);', '  WipeText(text);'):
             self.assertIn(wipe, added)
         test = patched_hunks(self.patch, 'ui/ozone/platform/wayland/host/wayland_input_method_context_unittest.cc')
         self.assertIn('+TEST_P(WaylandInputMethodContextTest, PasswordClientTextIsTrackedMasked) {', test)
@@ -316,6 +320,7 @@ class ImePasswordCopiesTests(unittest.TestCase):
         self.assertIn('result_text_->append(text);', removed)
         self.assertEqual(added.count('WipeText(result_text);'), 3)
         gtk = patched_hunks(self.patch, 'ui/gtk/input_method_context_impl_gtk.cc')
+        self.assertIn('     delegate_->OnPreeditChanged(preedit);\n+    ui::WipeText(preedit.text);', gtk)
         self.assertIn('+  ui::WipeText(committed);', gtk)
         self.assertIn('+  ui::WipeText(composition_text.text);', gtk)
         self.assertIn('+    for (char& byte : UNSAFE_BUFFERS(base::span(str, strlen(str)))) {\n+      *static_cast<volatile char*>(&byte) = 0;', gtk)

@@ -197,7 +197,7 @@ pub fn tidy_plan(
 fn twin_of<'a>(home: &str, among: impl IntoIterator<Item = &'a Tab>) -> Option<TabId> {
     among
         .into_iter()
-        .find(|t| !t.pin_home().is_empty() && crate::tabs::same_page_key(t.pin_home(), home))
+        .find(|t| !t.pin_home().is_empty() && crate::actions::same_address(t.pin_home(), home))
         .map(|t| t.id.clone())
 }
 
@@ -741,7 +741,7 @@ mod tests {
             "https://github.com/a",
             "https://example.com/",
             "https://github.com/b",
-            "https://github.com/a#top",
+            "https://github.com/a/",
         ]);
         pin_rows(&store, &ids);
         let state = store.snapshot();
@@ -791,7 +791,26 @@ mod tests {
         }
         assert_eq!(
             undone.tab(restored[3].as_str()).map(|t| t.url.clone()),
-            Some("https://github.com/a#top".to_owned())
+            Some("https://github.com/a/".to_owned())
+        );
+    }
+
+    #[test]
+    fn tidy_pins_keeps_two_pins_of_one_app_on_different_screens() {
+        let (store, window, ids) = store_with(&[
+            "https://mail.google.com/mail/u/0/#inbox",
+            "https://mail.google.com/mail/u/0/#sent",
+            "https://app.test/#/a",
+            "https://app.test/#/b",
+        ]);
+        pin_rows(&store, &ids);
+        let state = store.snapshot();
+        let plan = tidy_plan_in(&state, window.as_str(), None, TidyScope::Pins).expect("a plan");
+        assert!(plan.closes.is_empty(), "{:?}", plan.closes);
+        let grouped: Vec<&Vec<TabId>> = plan.new_groups.iter().map(|(tabs, _)| tabs).collect();
+        assert_eq!(
+            grouped,
+            vec![&vec![ids[0].clone(), ids[1].clone()], &vec![ids[2].clone(), ids[3].clone()]]
         );
     }
 

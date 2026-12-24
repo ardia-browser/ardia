@@ -3267,7 +3267,7 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
   assert.ok(emailRectCalls > 0, "loginFieldKind still runs and measures eligible login inputs");
 });
 
-const displayMediaPage = ({ active, everActive }) => {
+const displayMediaPage = ({ active, everActive, native }) => {
   const state = { active, everActive };
   class UserActivation {
     get isActive() {
@@ -3278,7 +3278,8 @@ const displayMediaPage = ({ active, everActive }) => {
     }
   }
   class MediaDevices {
-    getDisplayMedia() {
+    getDisplayMedia(...args) {
+      if (native) return native(...args);
       return Promise.reject(new Error("the native picker must not open"));
     }
     getUserMedia() {
@@ -3309,6 +3310,142 @@ test("a click's live activation still asks for the screen", () => {
   const { mediaDevices, asks } = displayMediaPage({ active: true, everActive: true });
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
+});
+
+test("a native display answer runs the native picker with the original constraints and resolves with its stream", async () => {
+  const stream = { nativeStream: true };
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve(stream);
+    },
+  });
+  const constraints = { video: true, audio: true };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  env.receive("displayMedia", JSON.stringify({ id: asks()[0].id, native: true }));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], constraints, "the native call keeps the page's constraints");
+  assert.equal(await share, stream);
+});
+
+test("a host that never answers falls back to the native picker after the silent timeout", async () => {
+  const stream = { nativeStream: true };
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve(stream);
+    },
+  });
+  const constraints = { video: true };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  assert.equal(asks().length, 1);
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [1000], "the fallback waits for the host's silent timeout");
+  assert.equal(calls.length, 0, "the native picker does not open before the timeout");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], constraints);
+  assert.equal(await share, stream);
+});
+
+test("a host that acknowledges the request keeps the native picker closed and still answers normally", async () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  assert.ok(env.pendingDelays().includes(1000), "the request arms the fallback timer before the host answers");
+  env.receive("displayMediaSeen", JSON.stringify({ id }));
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "the acknowledgment clears the fallback timer");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "an acknowledged request never falls back to the native picker");
+  env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+  assert.deepEqual(await share, { native: true });
+});
+
+test("a host that never answers gets a cancel for the request before the native picker opens", async () => {
+  const stream = { nativeStream: true };
+  const seenAtNative = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      seenAtNative.push(env.messages.filter((m) => m.kind.startsWith("displayMedia")).map((m) => m.kind));
+      return Promise.resolve(stream);
+    },
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.runDueTimers(1000);
+  const cancels = env.messages.filter((m) => m.kind === "displayMediaCancel").map((m) => m.data);
+  assert.deepEqual(cancels, [{ id }], "the timer cancels the abandoned request with its id");
+  assert.deepEqual(seenAtNative, [["displayMedia", "displayMediaCancel"]], "the cancel goes out before the native picker opens");
+  assert.equal(await share, stream);
+});
+
+test("an acknowledged request never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMediaSeen", JSON.stringify({ id }));
+  env.runDueTimers(1000);
+  env.receive("displayMedia", JSON.stringify({ id, sourceId: "screen:1:0", audio: false }));
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
+test("a native display answer never sends a cancel", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: () => Promise.resolve({ nativeStream: true }),
+  });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  const id = asks()[0].id;
+  env.receive("displayMedia", JSON.stringify({ id, native: true }));
+  env.runDueTimers(1000);
+  await share;
+  assert.deepEqual(env.messages.filter((m) => m.kind === "displayMediaCancel"), []);
+});
+
+test("a throwing option getter rejects without sending a request or arming the native fallback", async () => {
+  const calls = [];
+  const { env, mediaDevices, asks } = displayMediaPage({
+    active: true,
+    everActive: true,
+    native: (...args) => {
+      calls.push(args);
+      return Promise.resolve({ nativeStream: true });
+    },
+  });
+  const failure = new Error("blocked audio");
+  const constraints = {
+    video: true,
+    get audio() {
+      throw failure;
+    },
+  };
+  const share = mediaDevices.getDisplayMedia(constraints);
+  await assert.rejects(share, (error) => error === failure);
+  assert.deepEqual(asks(), [], "no display request goes out");
+  assert.deepEqual(env.pendingDelays().filter((ms) => ms === 1000), [], "no fallback timer stays armed");
+  env.runDueTimers(1000);
+  assert.equal(calls.length, 0, "the native picker never opens");
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {

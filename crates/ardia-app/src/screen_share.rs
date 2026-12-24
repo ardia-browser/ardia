@@ -15,6 +15,7 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 
 mod bar;
 mod native;
+mod native_fallback;
 mod popups;
 
 const MAX_PENDING: usize = 16;
@@ -329,27 +330,6 @@ impl AppCoordinator {
         }
     }
 
-    fn call_engine_frame(&self, engine_tab: EngineTabId, frame: &str, kind: &str, json: String) {
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        let command = if frame.is_empty() {
-            TabCommand::CallPage {
-                kind: kind.into(),
-                json,
-            }
-        } else {
-            TabCommand::CallFrame {
-                frame: frame.into(),
-                kind: kind.into(),
-                json,
-            }
-        };
-        if let Err(problem) = engine.tab_command(engine_tab, command) {
-            log::debug!("{engine_tab} didn't take {kind}: {problem}");
-        }
-    }
-
     fn share_page_message(&self, tab: &TabId, popup: Option<EngineTabId>, message: &PageMessage) {
         match message.kind.as_str() {
             "displayMediaHello" => {
@@ -372,6 +352,7 @@ impl AppCoordinator {
                 let Some(page_id) = display_id(&data) else {
                     return;
                 };
+                self.acknowledge_display_request(tab, popup, message, page_id);
                 let refuse = || {
                     if let Some(page) = popup.or_else(|| self.engine_tab(tab)) {
                         self.answer_engine_page(page, &message.frame_id, page_id, None, false);
@@ -463,6 +444,7 @@ impl AppCoordinator {
                 }
                 self.signal.emit(HostTopics::PAGE);
             }
+            "displayMediaCancel" => self.cancel_display_request(Some(tab), popup, message),
             _ => {}
         }
     }
@@ -2098,7 +2080,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unlisted_page_that_is_no_known_popup_is_refused_not_left_pending() {
+    fn an_unlisted_page_that_is_no_known_popup_is_answered_with_the_native_picker() {
         let (_scope, app, engine, tab) = share_test_app();
         let popup = huddle_popup(&app, &engine, &tab);
         app.bridge.lock().share.popups.remove(&popup);
@@ -2107,8 +2089,29 @@ mod tests {
         assert!(app.display_request_for(&tab).is_none());
         assert_eq!(
             answers_to(&engine, popup),
-            vec![json!({ "id": 18, "sourceId": null, "audio": false })]
+            vec![json!({ "id": 18, "native": true })]
         );
+    }
+
+    #[test]
+    fn a_listed_tabs_share_request_is_acknowledged_before_the_picker_answers() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let page = app.engine_tab(&tab).expect("the tab's page");
+        send_display_request(&app, &tab, 21);
+        let seen: Vec<Value> = engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Tab(
+                    called,
+                    TabCommand::CallFrame { frame, kind, json },
+                ) if called == page && frame == "frame-1" && kind == "displayMediaSeen" => {
+                    serde_json::from_str(&json).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seen, vec![json!({ "id": 21 })]);
     }
 
     #[test]
@@ -2468,5 +2471,190 @@ mod tests {
             ardia_engine::mock::MockCall::Tab(tab, TabCommand::CallFrame { frame, kind, .. })
                 if tab == popup && frame == "popup-frame" && kind == "config"
         )));
+    }
+
+    fn send_display_cancel(app: &AppCoordinator, tab: &TabId, id: u32, frame: &str) {
+        app.note_share_event(&EngineEvent::PageMessage {
+            tab: app.engine_tab(tab).expect("the tab's page"),
+            message: PageMessage {
+                kind: "displayMediaCancel".into(),
+                json: json!({ "id": id }).to_string(),
+                frame_id: frame.into(),
+                origin: Some("https://meet.example".into()),
+                main_frame: true,
+            },
+        });
+    }
+
+    fn display_answers_to(
+        engine: &ardia_engine::MockBrowserEngine,
+        page: ardia_engine::EngineTabId,
+        frame: &str,
+    ) -> Vec<Value> {
+        engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                ardia_engine::mock::MockCall::Tab(
+                    called,
+                    TabCommand::CallFrame {
+                        frame: called_frame,
+                        kind,
+                        json,
+                    },
+                ) if called == page && called_frame == frame && kind == "displayMedia" => {
+                    serde_json::from_str(&json).ok()
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cancel_drops_the_matching_pending_request_without_answering_the_page() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let page = app.engine_tab(&tab).expect("the tab's page");
+        send_display_request(&app, &tab, 5);
+        assert!(app.display_request_for(&tab).is_some());
+        let before = app.signal.revision();
+        let _ = engine.take_calls();
+
+        send_display_cancel(&app, &tab, 5, "frame-1");
+        assert!(
+            app.display_request_for(&tab).is_none(),
+            "the abandoned request is dropped"
+        );
+        assert!(
+            app.signal.revision() > before,
+            "the host is told the picker changed"
+        );
+        assert!(
+            display_answers_to(&engine, page, "frame-1").is_empty(),
+            "a cancel is never answered to the page"
+        );
+    }
+
+    #[test]
+    fn a_cancel_for_another_id_frame_or_page_leaves_the_pending_request_alone() {
+        let (_scope, app, _engine, tab) = share_test_app();
+        let other = second_tab(&app, "https://notes.example/");
+        send_display_request(&app, &tab, 5);
+
+        send_display_cancel(&app, &tab, 6, "frame-1");
+        send_display_cancel(&app, &tab, 5, "frame-2");
+        send_display_cancel(&app, &other, 5, "frame-1");
+        assert_eq!(
+            app.display_request_for(&tab).map(|request| request.origin),
+            Some("https://meet.example".into()),
+            "a cancel with another id, frame or page keeps the pending request"
+        );
+        assert!(app.display_request_for(&other).is_none());
+    }
+
+    #[test]
+    fn a_display_request_followed_by_its_cancel_leaves_no_picker() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let page = app.engine_tab(&tab).expect("the tab's page");
+        engine.emit(EngineEvent::PageMessage {
+            tab: page,
+            message: PageMessage {
+                kind: "displayMedia".into(),
+                json: json!({ "id": 9, "audio": false, "systemAudio": false, "windowAudio": "system", "controller": false }).to_string(),
+                frame_id: "frame-1".into(),
+                origin: Some("https://meet.example".into()),
+                main_frame: true,
+            },
+        });
+        engine.emit(EngineEvent::PageMessage {
+            tab: page,
+            message: PageMessage {
+                kind: "displayMediaCancel".into(),
+                json: json!({ "id": 9 }).to_string(),
+                frame_id: "frame-1".into(),
+                origin: Some("https://meet.example".into()),
+                main_frame: true,
+            },
+        });
+        pump_share(&app);
+        assert!(
+            app.display_request_for(&tab).is_none(),
+            "a late request and cancel leave no picker"
+        );
+        assert!(display_answers_to(&engine, page, "frame-1").is_empty());
+    }
+
+    #[test]
+    fn a_cancel_for_a_popup_drops_only_its_matching_request() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+        popup_asks_to_share(&app, &engine, popup, 3);
+        assert!(app.display_request_for(&tab).is_some());
+
+        engine.emit(EngineEvent::PageMessage {
+            tab: popup,
+            message: PageMessage {
+                kind: "displayMediaCancel".into(),
+                json: json!({ "id": 4 }).to_string(),
+                frame_id: "popup-frame".into(),
+                origin: Some("https://huddle.example".into()),
+                main_frame: true,
+            },
+        });
+        pump_share(&app);
+        assert!(
+            app.display_request_for(&tab).is_some(),
+            "a cancel for another id keeps the popup's request"
+        );
+
+        engine.emit(EngineEvent::PageMessage {
+            tab: popup,
+            message: PageMessage {
+                kind: "displayMediaCancel".into(),
+                json: json!({ "id": 3 }).to_string(),
+                frame_id: "popup-frame".into(),
+                origin: Some("https://huddle.example".into()),
+                main_frame: true,
+            },
+        });
+        pump_share(&app);
+        assert!(
+            app.display_request_for(&tab).is_none(),
+            "the popup's matching request is dropped"
+        );
+        assert!(
+            answers_to(&engine, popup).is_empty(),
+            "a cancel is never answered to the popup"
+        );
+    }
+
+    #[test]
+    fn a_cancel_from_a_popup_with_no_target_still_drops_its_request() {
+        let (_scope, app, engine, tab) = share_test_app();
+        let popup = huddle_popup(&app, &engine, &tab);
+        popup_asks_to_share(&app, &engine, popup, 8);
+        assert!(app.display_request_for(&tab).is_some());
+        let home = app
+            .engine_window(&app.window_of(&tab).expect("the opener's window"))
+            .expect("the opener's engine window");
+        let opener_page = app.engine_tab(&tab).expect("the opener's page");
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.tabs.remove_right(&opener_page);
+            bridge.windows.remove_right(&home);
+        }
+
+        engine.emit(EngineEvent::PageMessage {
+            tab: popup,
+            message: PageMessage {
+                kind: "displayMediaCancel".into(),
+                json: json!({ "id": 8 }).to_string(),
+                frame_id: "popup-frame".into(),
+                origin: Some("https://huddle.example".into()),
+                main_frame: true,
+            },
+        });
+        pump_share(&app);
+        assert!(app.display_request_for(&tab).is_none());
+        assert!(answers_to(&engine, popup).is_empty());
     }
 }

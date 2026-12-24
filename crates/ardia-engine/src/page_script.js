@@ -59,6 +59,7 @@
       } catch (e) {}
     };
   const scheduleLater = setTimeout;
+  const cancelLater = clearTimeout;
   const later = (fn, ms) => {
     let queued = false;
     return () => {
@@ -72,6 +73,7 @@
   };
 
   const displayRequests = new Map();
+  const HOST_SILENT_MS = 1000;
   let displaySeq = 0;
   let displayMediaShim = null;
   let nativeGetDisplayMedia = null;
@@ -158,6 +160,17 @@
       self !== devices ||
       (options !== undefined && options !== null && typeof options !== "object" && typeof options !== "function") ||
       (policy && allowsFeature && !apply(allowsFeature, policy, ["display-capture"]));
+    const runNative = (request) => {
+      displayRequests.delete(request.id);
+      let pending;
+      try {
+        pending = apply(nativeGetDisplayMedia, request.self, [request.constraints]);
+      } catch (error) {
+        request.reject(error);
+        return;
+      }
+      pending.then(request.resolve, request.reject);
+    };
     displayMediaShim = asNative(nativeGetDisplayMedia, (target, self, args) => {
       const constraints = args[0];
       if (nativeRejects(self, constraints)) return apply(target, self, args);
@@ -177,9 +190,20 @@
       return new Promise((resolve, reject) => {
         const id = ++displaySeq;
         const options = constraints || {};
-        displayRequests.set(id, { self, resolve, reject, constraints: options, controller });
         const windowAudio = options.windowAudio === "exclude" || options.windowAudio === "window" ? options.windowAudio : "system";
-        send("displayMedia", { id, audio: !!options.audio, systemAudio: options.systemAudio !== "exclude", windowAudio, controller: controller !== undefined });
+        const message = { id, audio: !!options.audio, systemAudio: options.systemAudio !== "exclude", windowAudio, controller: controller !== undefined };
+        const request = { id, self, resolve, reject, constraints: options, controller };
+        displayRequests.set(id, request);
+        request.timer = apply(scheduleLater, window, [
+          guard(() => {
+            const pending = displayRequests.get(id);
+            if (!pending) return;
+            send("displayMediaCancel", { id });
+            runNative(pending);
+          }),
+          HOST_SILENT_MS,
+        ]);
+        send("displayMedia", message);
       });
     });
     proto.getDisplayMedia = displayMediaShim;
@@ -189,9 +213,14 @@
       if (track) controllerTracks.set(controller, track);
       return stream;
     };
-    handlers.displayMedia = ({ id, sourceId, audio }) => {
+    handlers.displayMedia = ({ id, sourceId, audio, native }) => {
       const request = displayRequests.get(id);
       if (!request) return;
+      apply(cancelLater, window, [request.timer]);
+      if (native) {
+        runNative(request);
+        return;
+      }
       displayRequests.delete(id);
       if (!sourceId) {
         request.reject(new DOMException("Permission denied", "NotAllowedError"));
@@ -205,6 +234,12 @@
           video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: sourceId, maxWidth: 3840, maxHeight: 2160, maxFrameRate: +frameRate || 30 } },
         },
       ]).then((stream) => request.resolve(bindController(request.controller, stream)), request.reject);
+    };
+    handlers.displayMediaSeen = ({ id }) => {
+      const request = displayRequests.get(id);
+      if (!request) return;
+      apply(cancelLater, window, [request.timer]);
+      request.timer = 0;
     };
   };
   installDisplayMedia();

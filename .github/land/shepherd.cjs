@@ -35,7 +35,8 @@ const PR_EVENTS = new Set(["pull_request", "pull_request_target"]);
 const LAND_WORKFLOW = "land.yml";
 const ACTIVE_RUN_STATUSES = ["in_progress", "queued", "pending"];
 const LAND_RUN_STALE_MS = 90 * 60 * 1000;
-const LAND_RUN_LIST_PER_PAGE = 10;
+const LAND_RUN_LIST_PER_PAGE = 100;
+const LAND_SINGLE_PR_EVENT = "pull_request_target";
 const CONTEXT_CONCURRENCY = 5;
 const MAX_WAKE_NUMBERS = 20;
 const CACHES_WORKFLOW = "caches.yml";
@@ -618,9 +619,9 @@ async function wakeLand(github, repo, defaultBranch, target, core, dryRun, now =
         status,
         per_page: LAND_RUN_LIST_PER_PAGE,
       });
-      const active = ((data && data.workflow_runs) || []).find((run) => isFreshActiveRun(run, now));
+      const active = ((data && data.workflow_runs) || []).find((run) => run && run.event !== LAND_SINGLE_PR_EVENT && isFreshActiveRun(run, now));
       if (active) {
-        core.info(`Land run ${active.id} (${active.status || status}) is already active: nothing to wake for ${target.head.slice(0, 9)}.`);
+        core.info(`Land sweep ${active.id} (${active.status || status}) is already active: nothing to wake for ${target.head.slice(0, 9)}.`);
         return null;
       }
     }

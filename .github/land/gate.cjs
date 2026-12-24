@@ -4,11 +4,10 @@ const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
 const ANCHOR_WORKFLOW = "Conventions";
-const MERGE_CHECK = { workflow: "Merge check", job: "rule tests on today's main" };
 const DRAFT_RUN = " (draft)";
 const ANCHOR_EVENT = "pull_request";
 const ANCHOR_VOUCH_JOB = "gate";
-const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"]]);
+const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"], ["Merge check", "pull_request"]]);
 const ISSUE_EXEMPT_BOTS = new Set(["dependabot"]);
 const TRUSTED = "vouch:trusted";
 const CODEX_APP = "chatgpt-codex-connector";
@@ -1001,9 +1000,6 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
-  const merged = latest.some((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === MERGE_CHECK.workflow && context.event === ANCHOR_EVENT && context.name === MERGE_CHECK.job && context.conclusion !== "SKIPPED");
-  if (names.has(LAND) && !merged) waits.push(`${MERGE_CHECK.workflow} hasn't tested this head (if it doesn't start, resolve any merge conflict and update the branch from \`main\` or push a new commit — re-adding \`${LAND}\` won't refresh an older test merge)`);
-
   if (!names.has(CODEX_WAIVED)) {
     const reviewed = codexReason(codex);
     if (reviewed.fail) failures.push(reviewed.fail);
@@ -1161,7 +1157,7 @@ async function openPullsAtHead(github, repo, sha) {
   return nodes.filter((node) => node && node.state === "OPEN" && node.headRefOid === sha).map((node) => node.number);
 }
 
-async function gateHead(github, repo, sha, known, core, caches = {}) {
+async function readHead(github, repo, sha, known, core, caches) {
   const { issueCache, visualCache, uiSurfaceCache } = caches || {};
   let numbers = [...new Set(known || [])];
   const pulls = [];
@@ -1183,8 +1179,21 @@ async function gateHead(github, repo, sha, known, core, caches = {}) {
     throw error;
   }
   if (!pulls.length) return null;
-  const verdict = combineVerdicts(pulls.map((pull) => [pull.number, evaluate(pull)]));
-  return writeGate(github, repo, sha, pulls[0].contexts, verdict, core, pulls.map((pull) => `#${pull.number}`).join(","));
+  return {
+    verdict: combineVerdicts(pulls.map((pull) => [pull.number, evaluate(pull)])),
+    contexts: pulls[0].contexts,
+    label: pulls.map((pull) => `#${pull.number}`).join(","),
+  };
+}
+
+async function gateHead(github, repo, sha, known, core, caches = {}) {
+  const read = await readHead(github, repo, sha, known, core, caches);
+  if (!read) return null;
+  const plan = await writeGate(github, repo, sha, read.contexts, read.verdict, core, read.label);
+  if (read.verdict.state !== "success" || plan.action === "none") return plan;
+  const reread = await readHead(github, repo, sha, known, core, caches);
+  if (!reread || reread.verdict.state === "success") return plan;
+  return writeGate(github, repo, sha, reread.contexts.filter((context) => !isGateRun(context)), reread.verdict, core, reread.label);
 }
 
 async function gatePull(github, repo, pull, core) {
@@ -1408,7 +1417,6 @@ module.exports = {
   GATE,
   GATE_WORKFLOW,
   ANCHOR_WORKFLOW,
-  MERGE_CHECK,
   ANCHOR_VOUCH_JOB,
   DRAFT_RUN,
   HEAD_UNREAD,

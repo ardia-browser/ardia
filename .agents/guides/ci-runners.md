@@ -9,7 +9,7 @@ On 2026-12-22 heavy jobs filled GitHub's cap: seven-second gates waited three mi
 and `GPUI lint (macOS)` waited up to 30 minutes for a five-minute run. Compare queue time plus run time, never run
 time alone, before moving a job to GitHub.
 
-Still on GitHub on purpose: every vouch gate and the merge check (untrusted code starts no paid job, and the landing
+Still on GitHub on purpose: every vouch gate and the manual merge check (untrusted code starts no paid job, and the landing
 rules pin their machine), `checks.yml`'s repository tests (`signed-carryover.test.mjs` starts a script that changes
 keychains and refuses any machine but GitHub's, and `crash-report-test.test.mjs` needs a network namespace with only
 loopback, which Blacksmith doesn't give), signing and notarizing, Windows and Arm64 verification, and the release and packaging jobs in

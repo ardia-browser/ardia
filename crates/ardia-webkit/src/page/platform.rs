@@ -108,8 +108,9 @@ pub fn focus_fullscreen_window(
     tab: &TabId,
     owner_window: Option<ardia_engine::NativeWindowHandle>,
     pip_key_window: Option<usize>,
+    activating: bool,
 ) -> bool {
-    let _ = (tab, owner_window, pip_key_window);
+    let _ = (tab, owner_window, pip_key_window, activating);
     false
 }
 

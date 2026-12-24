@@ -68,6 +68,7 @@ struct Order {
     coordinator: Option<ArcWeak<AppCoordinator>>,
     placements: Vec<Placement>,
     activated_at: Option<Instant>,
+    link_at: Option<Instant>,
     little_link_at: Option<Instant>,
     shortcut_at: Option<Instant>,
     kept_early: bool,
@@ -158,6 +159,7 @@ pub fn link_arrived(urls: &[String]) {
     if !on_main_thread() || !INSTALLED.get() {
         return;
     }
+    with(|order| order.link_at = Some(Instant::now()));
     if !opens_in_little_ardia(links_open_in_little_ardia(), urls) {
         with(|order| order.little_link_at = None);
         return release(true, true);
@@ -274,11 +276,33 @@ fn little_link_expected(order: &Order) -> bool {
     within(order.little_link_at, ARRIVAL_PAIRING_SECONDS)
 }
 
+fn little_ardia_expected(order: &Order) -> bool {
+    within(order.shortcut_at, ARRIVAL_PAIRING_SECONDS) || little_link_expected(order)
+}
+
+pub(crate) fn little_ardia_may_open() -> bool {
+    crate::link_activation::little_ardia_may_open(
+        with(|order| little_ardia_expected(order)),
+        activated_without_windows,
+        little_links_possible,
+        || stage_manager::on() || left_to_window_manager_now(&on_screen_windows()),
+    )
+}
+
+pub(crate) fn opened_little_ardia() -> Option<Retained<AnyObject>> {
+    with(|order| order.opened.as_ref().and_then(Weak::load)).filter(|window| {
+        let visible: bool = unsafe { msg_send![&**window, isVisible] };
+        visible
+    })
+}
+
+pub(crate) fn link_just_came() -> bool {
+    with(|order| within(order.link_at, PAIRING_SECONDS))
+}
+
 fn will_become_active() {
     release(false, true);
-    let expected = with(|order| {
-        within(order.shortcut_at, ARRIVAL_PAIRING_SECONDS) || little_link_expected(order)
-    });
+    let expected = with(|order| little_ardia_expected(order));
     let on_screen = listed_for_activation(expected, little_links_possible, on_screen_windows);
     let placements = on_screen.as_deref().map(placements).unwrap_or_default();
     let may_carry = with(|order| {
@@ -346,18 +370,19 @@ fn activated_without_windows() -> bool {
         return false;
     }
     let event: Option<Retained<AnyObject>> = unsafe { msg_send![app, currentEvent] };
-    let Some(event) = event else {
-        return false;
-    };
-    let kind: usize = unsafe { msg_send![&*event, type] };
+    event.is_some_and(|event| activates_without_windows(&event))
+}
+
+fn activates_without_windows(event: &AnyObject) -> bool {
+    let kind: usize = unsafe { msg_send![event, type] };
     if kind != APPKIT_DEFINED {
         return false;
     }
-    let subtype: i16 = unsafe { msg_send![&*event, subtype] };
+    let subtype: i16 = unsafe { msg_send![event, subtype] };
     if subtype != APPLICATION_ACTIVATED {
         return false;
     }
-    let data: isize = unsafe { msg_send![&*event, data2] };
+    let data: isize = unsafe { msg_send![event, data2] };
     data & ACTIVATED_WITHOUT_WINDOWS_FLAG != 0
 }
 
@@ -472,4 +497,57 @@ fn keep_early(kept: Kept) {
         report(kept);
     }
     raise_unless_opened(snapshot());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINK: isize = 0x440;
+    const DOCK_CLICK_OR_COMMAND_TAB: isize = 0x50;
+    const DOCK_MENU_WINDOW: isize = 0x40;
+
+    fn activation(data: isize) -> Retained<AnyObject> {
+        let context: *const AnyObject = std::ptr::null();
+        unsafe {
+            msg_send![
+                class!(NSEvent),
+                otherEventWithType: APPKIT_DEFINED,
+                location: NSPoint::new(0.0, 0.0),
+                modifierFlags: 0usize,
+                timestamp: 0.0f64,
+                windowNumber: 0isize,
+                context: context,
+                subtype: APPLICATION_ACTIVATED,
+                data1: 0isize,
+                data2: data
+            ]
+        }
+    }
+
+    #[test]
+    fn a_link_that_came_before_the_activation_expects_little_ardia() {
+        assert!(!little_ardia_expected(&Order::default()));
+        assert!(little_ardia_expected(&Order {
+            little_link_at: Some(Instant::now()),
+            ..Order::default()
+        }));
+    }
+
+    #[test]
+    fn a_little_ardia_opened_by_the_shortcut_or_a_search_is_expected() {
+        assert!(little_ardia_expected(&Order {
+            shortcut_at: Some(Instant::now()),
+            ..Order::default()
+        }));
+    }
+
+    #[test]
+    fn only_a_link_activates_ardia_without_its_windows() {
+        assert!(activates_without_windows(&activation(LINK)));
+        assert!(!activates_without_windows(&activation(
+            DOCK_CLICK_OR_COMMAND_TAB
+        )));
+        assert!(!activates_without_windows(&activation(DOCK_MENU_WINDOW)));
+    }
 }

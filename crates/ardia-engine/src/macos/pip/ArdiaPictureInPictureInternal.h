@@ -237,6 +237,7 @@ void PreventActivation(NSWindow *window);
 BOOL PreventsActivation(NSWindow *window);
 extern NSInteger gActivations;
 void MarkBackToTabActivation();
+BOOL BackToTabActivationPending();
 BOOL ConsumeBackToTabActivation();
 BOOL ActivateApp(NSString *why);
 void ActivateWithOnlyPictureInPicture(ArdiaPiPController *controller, BOOL move);

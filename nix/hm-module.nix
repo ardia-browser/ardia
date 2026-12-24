@@ -8,21 +8,21 @@ self:
 let
   cfg = config.programs.ardia;
 
+  overrideArgs = lib.functionArgs (cfg.package.override or (_: { }));
+
   supportsFeatureOverrides =
-    (cfg.package ? override)
-    && (
-      let
-        args = lib.functionArgs cfg.package.override;
-      in
-      (args ? enableContentBlocker) || (args ? enableCli)
-    );
+    (cfg.package ? override) && ((overrideArgs ? enableContentBlocker) || (overrideArgs ? enableCli));
 
   basePackage =
     if supportsFeatureOverrides && (!cfg.ublock.enable || !cfg.cli.enable) then
-      cfg.package.override {
-        enableContentBlocker = cfg.ublock.enable;
-        enableCli = cfg.cli.enable;
-      }
+      cfg.package.override (
+        lib.optionalAttrs (overrideArgs ? enableContentBlocker) {
+          enableContentBlocker = cfg.ublock.enable;
+        }
+        // lib.optionalAttrs (overrideArgs ? enableCli) {
+          enableCli = cfg.cli.enable;
+        }
+      )
     else
       cfg.package;
 
@@ -85,6 +85,7 @@ let
           fi
           mkdir -p "$out/share/applications"
           for desktop in "${basePackage}"/share/applications/*.desktop; do
+            [ -e "$desktop" ] || continue
             name=$(basename "$desktop")
             rm -f "$out/share/applications/$name"
             cp "$desktop" "$out/share/applications/$name"

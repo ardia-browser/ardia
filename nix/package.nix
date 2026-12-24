@@ -167,18 +167,32 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   installCheckPhase = ''
     runHook preInstallCheck
     "$out/lib/ardia/ardia" --version
-    "$out/bin/ardia" --json --version
-    ${lib.optionalString enableCli ''
-      "$out/bin/ardia-cli" --version
-    ''}
+    ${
+      if enableCli then
+        ''
+          "$out/bin/ardia" --json --version
+          "$out/bin/ardia-cli" --version
+        ''
+      else
+        ''
+          test ! -e "$out/bin/ardia-cli"
+        ''
+    }
     desktop-file-validate "$out"/share/applications/*.desktop
     test "$(cat "$out/lib/ardia/VERSION")" = "${finalAttrs.version}"
     test "$(env -i "$out/lib/ardia/ardia-update" kind)" = managed
     test "$(cat "$out/lib/ardia/package-manager")" = nix
     if "$out/lib/ardia/ardia-update" install "$TMPDIR"; then exit 1; fi
-    ${lib.optionalString enableContentBlocker ''
-      test -s "$out/lib/ardia/Resources/Extensions/ublock/manifest.json"
-    ''}
+    ${
+      if enableContentBlocker then
+        ''
+          test -s "$out/lib/ardia/Resources/Extensions/ublock/manifest.json"
+        ''
+      else
+        ''
+          test ! -e "$out/lib/ardia/Resources/Extensions/ublock"
+        ''
+    }
     test -s "$out/share/icons/hicolor/256x256/apps/ardia.png"
     runHook postInstallCheck
   '';

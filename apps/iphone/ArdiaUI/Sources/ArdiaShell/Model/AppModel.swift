@@ -224,6 +224,7 @@ public final class AppModel {
     if isSearchClosing, case .openSearch(let requested) = event, resumesFold(requested) {
       isSearchClosing = false
       if requested != shell.search { shell.handle(event) }
+      settleMode(after: event, from: shell.surface)
       searchResumeRequests += 1
       return
     }

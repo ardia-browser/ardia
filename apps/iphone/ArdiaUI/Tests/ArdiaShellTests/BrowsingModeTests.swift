@@ -97,9 +97,16 @@ struct BrowsingModeTests {
     #expect(model.shell.search?.incognito == false)
   }
 
-  @Test func `a plain search link replaces an Incognito search a view opened itself`() throws {
+  @Test(arguments: [false, true])
+  func `a plain search link replaces an Incognito search a view opened itself`(askedAgainWhileFolding: Bool) throws {
     let model = model(on: "regular")
-    model.send(.openSearch(SearchSession(anchor: nil, incognito: true)))
+    let session = SearchSession(anchor: nil, incognito: true)
+    model.send(.openSearch(session))
+    if askedAgainWhileFolding {
+      model.isIncognito = false
+      _ = model.beginSearchClose()
+      model.send(.openSearch(session))
+    }
     #expect(model.isIncognito)
     let epoch = model.searchEpoch
     model.receive(url: try #require(URL(string: "ardiarust://search")))

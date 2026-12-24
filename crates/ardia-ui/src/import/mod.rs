@@ -1642,6 +1642,8 @@ fn done_body(
 ) -> gpui::AnyElement {
     let summary = summary(progress);
     let failed = failures(progress);
+    let listing = progress.extensions.as_ref();
+    let extensions = listing.map(|listing| steps::listing_body(view, listing));
     if !failed.is_empty() {
         return div()
             .child(title_block(
@@ -1696,9 +1698,7 @@ fn done_body(
                         "You can retry the import later from the app menu.",
                     )),
             )
-            .when_some(progress.extensions.as_ref(), |this, listing| {
-                this.child(steps::listing_body(view, listing))
-            })
+            .children(extensions)
             .into_any_element();
     }
     div()
@@ -1744,9 +1744,7 @@ fn done_body(
                     .child(progress.notes.join(" ")),
             )
         })
-        .when_some(progress.extensions.as_ref(), |this, listing| {
-            this.child(steps::listing_body(view, listing))
-        })
+        .children(extensions)
         .into_any_element()
 }
 

@@ -8228,14 +8228,14 @@ mod tests {
             let home_window = open_window(&h, WindowKind::Main, Some(home.clone()));
             attach_window(&h, &home_window, 0x20);
             let closed = private_profile_of_a_closed_window(&h, &home);
-            bring_to_front(&h, &home_window);
 
-            for _ in 0..2 {
+            for (front, expected) in [(&home_window, &home), (&h.window, &work)] {
+                bring_to_front(&h, front);
                 let owner = h.app.profile_owner(closed).expect("a private profile");
-                assert!(!owner.certain, "{backend:?}");
+                assert!(owner.matched && !owner.certain, "{backend:?}");
                 assert_eq!(
                     owner.owner,
-                    crate::maps::ProfileOwner::Private(home.clone())
+                    crate::maps::ProfileOwner::Private(expected.clone())
                 );
             }
         }

@@ -120,6 +120,7 @@ impl AppCoordinator {
             return Some(Owner {
                 owner,
                 certain: true,
+                matched: true,
             });
         }
         let info = self.engine()?.profile_info(engine_profile).ok()?;
@@ -127,25 +128,33 @@ impl AppCoordinator {
             return None;
         }
         let state = self.store.snapshot();
-        let Some(original) = self.private_original(&state, &info.path) else {
+        let Some((original, certain)) = self.private_original(&state, &info.path) else {
             log::info!("{engine_profile} is private, but its own profile isn't known yet");
             return Some(Owner {
                 owner: ProfileOwner::Private(state.last_active_profile()),
                 certain: false,
+                matched: false,
             });
         };
         let owner = ProfileOwner::Private(original);
-        self.bridge
-            .lock()
-            .profiles
-            .note_owner(engine_profile, owner.clone());
+        if certain {
+            self.bridge
+                .lock()
+                .profiles
+                .note_owner(engine_profile, owner.clone());
+        }
         Some(Owner {
             owner,
-            certain: true,
+            certain,
+            matched: true,
         })
     }
 
-    fn private_original(&self, state: &ardia_state::BrowserState, path: &str) -> Option<ProfileId> {
+    fn private_original(
+        &self,
+        state: &ardia_state::BrowserState,
+        path: &str,
+    ) -> Option<(ProfileId, bool)> {
         if path.is_empty() {
             return None;
         }
@@ -159,7 +168,7 @@ impl AppCoordinator {
                 (!own.is_empty() && private.starts_with(&own)).then(|| (own.len(), profile.clone()))
             })
             .max_by_key(|(length, _)| *length)
-            .map(|(_, profile)| profile);
+            .map(|(_, profile)| (profile, true));
         by_path.or_else(|| {
             let names: Vec<&std::ffi::OsStr> = [
                 private.file_name(),
@@ -168,7 +177,7 @@ impl AppCoordinator {
             .into_iter()
             .flatten()
             .collect();
-            let mut matches = state
+            let matches: Vec<&ProfileId> = state
                 .profile_order
                 .iter()
                 .filter(|profile| !profile.is_incognito())
@@ -180,9 +189,16 @@ impl AppCoordinator {
                             *name == std::ffi::OsStr::new(&folder)
                                 || *name == std::ffi::OsStr::new(&chromium)
                         })
-                });
-            let only = matches.next()?;
-            matches.next().is_none().then(|| only.clone())
+                })
+                .collect();
+            let first = *matches.first()?;
+            let last_active = state.last_active_profile();
+            let chosen = if matches.contains(&&last_active) {
+                last_active
+            } else {
+                first.clone()
+            };
+            Some((chosen, matches.len() == 1))
         })
     }
 

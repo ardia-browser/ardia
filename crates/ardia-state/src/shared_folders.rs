@@ -2367,6 +2367,30 @@ mod tests {
         assert!(!planned.ops.iter().any(|op| {
             matches!(op, FolderOp::Write { path, .. } | FolderOp::Delete { path, .. } if path != MANIFEST)
         }));
+
+        let base = vec![BaseEntry::Link {
+            key: "t1".into(),
+            file: "Login.webloc".into(),
+            name: "Login".into(),
+            url: url.into(),
+            id: Some("idl".into()),
+        }];
+        let local = vec![LocalEntry::Link {
+            key: "t1".into(),
+            name: "Login".into(),
+            url: url.into(),
+        }];
+        let synced = merge_folder(&base, &local, &remote);
+        assert_eq!(synced.level.entries.len(), 1);
+        assert_eq!(synced.level.entries[0].key(), Some("t1"));
+        let planned = plan_files(&synced.level, &base, 1);
+        assert_eq!(planned.base, base);
+        assert!(
+            planned
+                .ops
+                .iter()
+                .all(|op| { matches!(op, FolderOp::Write { path, .. } if path == MANIFEST) })
+        );
     }
 
     #[test]

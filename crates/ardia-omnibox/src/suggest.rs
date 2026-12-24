@@ -3189,6 +3189,7 @@ mod tests {
     fn keys_normalize_root_slashes_and_routes() {
         assert_eq!(with_root_slash("https://a.com"), "https://a.com/");
         assert_eq!(with_root_slash("https://a.com?x"), "https://a.com/?x");
+        assert_eq!(with_root_slash(r"https://a.com\b/c"), r"https://a.com\b/c");
         assert_eq!(with_root_slash("ftp://a"), "ftp://a");
         assert_eq!(
             page_key("https://a.com/x/#/route"),

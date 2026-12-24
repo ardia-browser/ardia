@@ -62,5 +62,4 @@ url-host-split-misses-backslash crates/ardia-ui/src/settings/data.rs 1 existing 
 url-host-split-misses-backslash crates/ardia-ui/src/settings/general_subpages.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120
 url-host-split-misses-backslash crates/ardia-ui/src/settings/rows/addresses.rs 2 existing hand split predates the rule; move it to host_of or give its reason under #15120
 url-host-split-misses-backslash crates/ardia-ui/src/shell_widgets.rs 1 refuses an address with a backslash in its host
-url-host-split-misses-backslash crates/ardia-ui/src/site/model.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120
 url-host-split-misses-backslash crates/ardia-ui/src/window/page_overlays.rs 1 existing hand split predates the rule; move it to host_of or give its reason under #15120

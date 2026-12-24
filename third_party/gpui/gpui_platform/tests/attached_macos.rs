@@ -1061,6 +1061,7 @@ mod macos {
             }
             scene.finish();
             assert!(drawn(&*window, &scene));
+            gpui_macos::wait_for_last_frame(&*window).expect("a rendered frame");
             finish_single_present(&*window);
             unsafe {
                 let _: () = msg_send![&*host_window, displayIfNeeded];

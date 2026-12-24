@@ -668,7 +668,7 @@ fn tile(
     let joined = seat.is_some();
     let frame_lit = seat.is_some_and(|seat| seat.open);
     let lit_face = active || frame_lit;
-    let selected = pinned_split::draws_selected(c.is_selected(&tab.id), active, joined);
+    let selected = pinned_split::tile_selected(c, &tab.id, active, joined);
     let bare = row_look::closed_top_app(c.state, tab);
     let theme = icon_theme(c, tab);
     let selection = (active && !quiet && !joined).then(|| selected_face(theme, c.look, style.mode));

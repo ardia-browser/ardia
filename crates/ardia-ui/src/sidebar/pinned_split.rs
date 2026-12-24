@@ -43,6 +43,42 @@ pub fn split_runs<T: PartialEq>(splits: &[Option<T>], columns: usize) -> Vec<Ran
     runs
 }
 
+pub fn split_partner(
+    state: &ardia_state::BrowserState,
+    active: Option<&ardia_state::TabId>,
+    tab: &ardia_state::TabId,
+) -> bool {
+    let Some(active) = active.filter(|active| *active != tab) else {
+        return false;
+    };
+    state.split_of(active.as_str()).is_some_and(|split| {
+        split.contains(tab.as_str())
+            && ardia_state::tidy::split_row_panes_of(state, split).is_empty()
+    })
+}
+
+pub fn partners_active(c: &crate::window::chrome::Chrome, tab: &ardia_state::TabId) -> bool {
+    split_partner(c.state, c.active.map(|active| &active.id), tab)
+}
+
+pub fn row_selected(
+    c: &crate::window::chrome::Chrome,
+    tab: &ardia_state::TabId,
+    active: bool,
+) -> bool {
+    !active && (c.is_selected(tab) || partners_active(c, tab))
+}
+
+pub fn tile_selected(
+    c: &crate::window::chrome::Chrome,
+    tab: &ardia_state::TabId,
+    active: bool,
+    joined: bool,
+) -> bool {
+    let partner = !joined && partners_active(c, tab);
+    draws_selected(c.is_selected(tab) || partner, active, joined)
+}
+
 pub fn draws_selected(in_selection: bool, active: bool, joined: bool) -> bool {
     in_selection && (joined || !active)
 }

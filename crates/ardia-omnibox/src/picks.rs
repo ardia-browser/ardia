@@ -124,7 +124,7 @@ impl Picks {
                 .filter_map(Pick::parse)
                 .filter(|row| seen.insert((row.text.clone(), row.url.as_deref().map(page_key))))
                 .collect();
-            newest_first(&mut valid);
+            settle(&mut valid);
             if !valid.is_empty() {
                 profiles.insert(engine.clone(), valid);
             }
@@ -171,11 +171,7 @@ impl Picks {
         let Some(text) = pick_text(typed) else {
             return false;
         };
-        let url = match url.map(page_url) {
-            Some(None) => return false,
-            Some(page) => page,
-            None => None,
-        };
+        let url = url.and_then(page_url);
         let corrects = || self.leading(engine, &text, at).is_some();
         if url.is_none() && !corrects() && !self.of(engine).iter().any(|r| r.text == text) {
             return false;
@@ -207,7 +203,10 @@ impl Picks {
             hits,
             last_used: at,
         });
-        newest_first(rows);
+        settle(rows);
+        if rows.is_empty() {
+            self.profiles.shift_remove(engine);
+        }
         true
     }
 
@@ -217,6 +216,7 @@ impl Picks {
         };
         let before = rows.len();
         rows.retain(keep);
+        settle(rows);
         let changed = rows.len() != before;
         if rows.is_empty() {
             self.profiles.shift_remove(engine);
@@ -245,9 +245,18 @@ impl Picks {
     }
 }
 
-fn newest_first(rows: &mut Vec<Pick>) {
+fn settle(rows: &mut Vec<Pick>) {
     rows.sort_by_key(|row| std::cmp::Reverse(row.last_used));
     rows.truncate(MAX_PER_PROFILE);
+    let learned: Vec<String> = rows
+        .iter()
+        .filter(|row| row.url.is_some())
+        .map(|row| row.text.clone())
+        .collect();
+    rows.retain(|row| {
+        let corrects = |text: &String| *text == row.text || starts_most_of(&row.text, text);
+        row.url.is_some() || learned.iter().any(corrects)
+    });
 }
 
 #[cfg(test)]

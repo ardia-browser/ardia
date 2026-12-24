@@ -56,6 +56,40 @@ fn choosing_something_else_twice_stops_a_page_from_leading() {
 }
 
 #[test]
+fn choosing_a_page_that_is_never_learned_still_stops_another_from_leading() {
+    for other in ["file:///Users/me/t3.html", "ardia://settings"] {
+        let mut picks = picked(2, "t3", T3);
+        picks.record("", "t3", Some(other), NOW + 10);
+        picks.record("", "t3", Some(other), NOW + 11);
+        assert_eq!(leads(&picks, "t3", NOW + 11), None, "{other}");
+        assert!(
+            picks
+                .of("")
+                .iter()
+                .all(|row| row.url.as_deref() != Some(other))
+        );
+    }
+}
+
+#[test]
+fn a_search_never_outlives_the_page_it_corrected() {
+    for typed in ["t3 code", "t3 co"] {
+        let mut picks = picked(2, "t3 code", T3);
+        assert!(picks.record("", typed, None, NOW + 10));
+        assert!(picks.remove_urls("", &[T3.to_owned()]));
+        assert!(picks.is_empty(), "{typed}");
+        assert!(!picks.record("", typed, None, NOW + 11));
+    }
+    let mut searched = picked(2, "t3", T3);
+    for at in 0..10 {
+        searched.record("", "t3", None, NOW + 10 + at);
+    }
+    assert!(searched.is_empty());
+    let orphan = json!({ "": [{ "text": "t3", "url": null, "hits": 3, "lastUsed": NOW }] });
+    assert!(Picks::from_value(Some(&orphan)).is_empty());
+}
+
+#[test]
 fn a_search_is_kept_only_where_a_page_was_learned() {
     let mut picks = picked(2, "t3", T3);
     assert!(!picks.record("", "private words", None, NOW));
@@ -155,6 +189,7 @@ fn every_short_run_of_picks_keeps_the_list_sound() {
             }
             let rows = picks.of("");
             assert!(rows.len() <= choices.len());
+            assert!(rows.is_empty() || rows.iter().any(|row| row.url.is_some()));
             assert!(
                 rows.iter()
                     .all(|row| row.hits > 0.0 && row.hits <= MAX_HITS)

@@ -1,6 +1,6 @@
 use super::{
     Candidate, SuggestOptions, Suggestion, SuggestionIndex, SuggestionResult, SuggestionVia, Tabs,
-    page_key, typed_end,
+    page_key, plain_fragment, typed_end,
 };
 use crate::picks::pick_text;
 
@@ -43,20 +43,25 @@ pub(super) fn lead(
     let key = page_key(learned.url);
     let is_learned =
         |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if page_key(url) == key);
+    let section = plain_fragment(learned.url);
+    let leads_already = |row: &Suggestion| {
+        is_learned(row) && row.url().is_some_and(|url| plain_fragment(url) == section)
+    };
     if options.current_url.is_some_and(|url| page_key(url) == key)
-        || result.items.first().is_some_and(is_learned)
+        || result.items.first().is_some_and(leads_already)
     {
         return result;
     }
     let page = index
         .by_key
         .get(key.as_str())
-        .and_then(|at| index.pages.get(*at));
+        .and_then(|at| index.pages.get(*at))
+        .filter(|page| plain_fragment(&page.url) == section);
     let open_tab = options
         .switch_to_open_tab
         .then(|| tabs.open_at(learned.url, false))
         .flatten();
-    let Some(row) = open_tab.or_else(|| page.map(|page| page.row(None))) else {
+    let Some(row) = open_tab.or_else(|| index.row_at(learned.url).map(|(row, _)| row)) else {
         return result;
     };
     let row_key = row.key();

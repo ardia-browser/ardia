@@ -946,33 +946,7 @@ fn suggest(
             .then(|| tabs.open_at(url, literal))
             .flatten()
     };
-    let known = |url: &str| -> Option<(Suggestion, bool)> {
-        let (url, at) = with_host_case(url, |url| index.by_key.get(page_key(url).as_str()))?;
-        let url = url.as_ref();
-        let c = index.pages.get(*at)?;
-        let opened = with_root_slash(url);
-        if with_root_slash(&c.url) == opened {
-            return Some((c.row(None), false));
-        }
-        let visit = index.visits_at.get(opened.as_str());
-        let mark = index.marks_at.get(opened.as_str());
-        let (title, favicon) = match visit.or(mark) {
-            Some(saved) => (
-                saved.title.to_string(),
-                saved.favicon.as_deref().map(str::to_owned),
-            ),
-            None => (c.title.to_string(), c.favicon.as_deref().map(str::to_owned)),
-        };
-        let row = Suggestion::Page {
-            url: visit.map_or(opened, |v| v.url.to_string()),
-            title,
-            favicon,
-            tab_id: None,
-            bookmarked: mark.is_some(),
-            visited: visit.is_some_and(|v| v.visits > 0),
-        };
-        Some((row, true))
-    };
+    let known = |url: &str| index.row_at(url);
     let literal = |is: bool| is.then_some(SuggestionVia::Literal);
     let mut tagged: Vec<(Suggestion, SuggestionVia)> = Vec::new();
     let mut tag = |row: Suggestion, via: Option<SuggestionVia>| {

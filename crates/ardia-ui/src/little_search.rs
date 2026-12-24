@@ -385,9 +385,8 @@ impl LittleSearchView {
     }
 
     fn run_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pick) = self.panel.take_pick(&self.state, &self.window_id) {
-            self.host.dispatch(pick);
-        }
+        self.panel
+            .record_pick(&*self.host, &self.state, &self.window_id);
         if let Some(url) = opened_url(&outcome) {
             ardia_telemetry::counts::count("little_ardia_search_bar_submits");
             self.host.open_in_little_ardia(url.to_owned());

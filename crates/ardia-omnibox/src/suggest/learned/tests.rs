@@ -75,6 +75,23 @@ fn a_learned_page_whose_address_starts_with_the_text_completes_it() {
 }
 
 #[test]
+fn a_learned_section_opens_that_section() {
+    const INTRO: &str = "https://docs.example/guide#intro";
+    const INSTALL: &str = "https://docs.example/guide#install";
+    let index = SuggestionIndex::build([page(INTRO, "Intro", 9), page(INSTALL, "Install", 1)], []);
+    let engines = built_in_engines();
+    for (section, text) in [(INTRO, "guide"), (INSTALL, "guide"), (INSTALL, "docs")] {
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.learned = exact(section);
+        let result = build_suggestions(text, &index, &[], &options);
+        assert_eq!(urls(&result).first(), Some(&section), "{text}");
+        if section == INSTALL {
+            assert_eq!(result.completion, "");
+        }
+    }
+}
+
+#[test]
 fn a_learned_page_that_is_open_switches_to_its_tab() {
     let id = TabId::from("t1".to_owned());
     let tabs = [OpenTabRow {

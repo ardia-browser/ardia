@@ -1,4 +1,4 @@
-use super::{Arc, Context, Entity, LittleArdiaWindowView, PanelMsg, TextInput, Window};
+use super::{Arc, Context, Entity, LittleArdiaWindowView, PanelMsg, SubmitKind, TextInput, Window};
 use crate::omnibox::IndexReady;
 
 impl LittleArdiaWindowView {
@@ -20,6 +20,12 @@ impl LittleArdiaWindowView {
             self.handle_panel_msg(PanelMsg::Key(key), window, cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn submit(&mut self, kind: SubmitKind, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.state.default_search_engine();
+        let outcome = self.panel.submit_in_place(kind, &engine, cx);
+        self.run_panel_outcome(outcome, window, cx);
     }
 
     pub(super) fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {

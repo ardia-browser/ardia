@@ -524,6 +524,98 @@ fn closing_back_to_the_pinned_url_takes_the_home_pages_title_from_history() {
     assert_eq!(w.state.tabs[&p].title, "Home");
 }
 
+fn visit(w: &mut World, url: &str, title: &str) {
+    let profile = w.default_profile();
+    w.act(Action::RecordVisit {
+        profile,
+        url: url.into(),
+        title: title.into(),
+        favicon: Some(format!("https://icons.example/{title}.png")),
+    });
+}
+
+#[test]
+fn another_windows_copy_of_a_pin_is_named_after_the_page_it_opens() {
+    let plain = "https://app.example.com/home";
+    let plain_away = "https://app.example.com/settings";
+    let inbox = "https://mail.google.com/mail/u/0/#inbox";
+    let message = "https://mail.google.com/mail/u/0/#inbox/FMfcgzQZT";
+    let anchor = "https://app.example.com/home#team";
+    let diet = "https://en.wikipedia.org/wiki/Cat#Diet";
+    let behavior = "https://en.wikipedia.org/wiki/Cat#Behavior";
+    let cases = [
+        (plain, plain_away, true, plain, plain, "Home"),
+        (plain, plain_away, true, "", plain, ""),
+        (plain, plain_away, false, plain, plain_away, "Settings"),
+        (plain, plain, true, plain, plain, "Settings"),
+        (plain, anchor, true, "", plain, "Settings"),
+        (HOME, AWAY, true, HOME, HOME, "Home"),
+        (HOME, AWAY, true, "", HOME, ""),
+        (inbox, message, true, inbox, inbox, "Settings"),
+        (diet, behavior, true, diet, diet, "Settings"),
+        (diet, behavior, true, "", diet, "Settings"),
+        (diet, plain_away, true, behavior, diet, "Home"),
+        (diet, plain_away, true, "", diet, ""),
+    ];
+    for pin in [TabPin::Row, TabPin::TILE] {
+        for (home, now, reopens, visited, url, title) in cases {
+            let case = format!("{pin:?} pinned at {home}, now at {now}, visited {visited}");
+            let mut w = World::new();
+            reopen_setting(&mut w, reopens);
+            let win = window_at(&mut w, "https://a.com/");
+            let p = w.open_tab(&win, home);
+            w.set_pin(&p, Some(pin.clone()));
+            w.act(Action::ActivateTab { tab: p.clone() });
+            if !visited.is_empty() {
+                visit(&mut w, visited, "Home");
+            }
+            move_to(&mut w, &p, now);
+            w.act(Action::UpdatePage {
+                tab: p.clone(),
+                update: PageUpdate {
+                    favicon: Some(Some("https://icons.example/Settings.png".into())),
+                    ..PageUpdate::default()
+                },
+            });
+            if now != home {
+                visit(&mut w, now, "Settings");
+            }
+            let second = w.open();
+            let copy = copy_in(&w, &second, home).expect("the new window has the pin");
+            let copy = &w.state.tabs[&copy];
+            assert_eq!(copy.url, url, "{case}");
+            assert_eq!(copy.title, title, "{case}");
+            let icon = (!title.is_empty()).then(|| format!("https://icons.example/{title}.png"));
+            assert_eq!(copy.favicon, icon, "{case}");
+            check_invariants(&w.state);
+        }
+    }
+    for pin in [TabPin::Row, TabPin::TILE] {
+        for (visited, title) in [(true, "Reports"), (false, "")] {
+            let reports = "https://app.example.com/#/reports";
+            let mut w = World::new();
+            let (first, p) = pinned_at(&mut w, HOME, HOME);
+            w.set_pin(&p, Some(pin.clone()));
+            move_to(&mut w, &p, HOME);
+            visit(&mut w, HOME, "Settings");
+            if visited {
+                visit(&mut w, reports, "Reports");
+            }
+            let second = w.open();
+            let copy = copy_in(&w, &second, HOME).expect("the new window has the pin");
+            assert_eq!(w.state.tabs[&copy].title, "Settings");
+            w.act(Action::SetPinnedUrl {
+                tab: p.clone(),
+                url: Some(reports.into()),
+            });
+            assert_eq!(copy_in(&w, &first, reports), Some(p));
+            assert_eq!(w.state.tabs[&copy].url, reports);
+            assert_eq!(w.state.tabs[&copy].title, title, "{pin:?}");
+            check_invariants(&w.state);
+        }
+    }
+}
+
 #[test]
 fn a_parked_pin_never_takes_a_restore_key_another_open_tab_holds() {
     let mut w = World::new();

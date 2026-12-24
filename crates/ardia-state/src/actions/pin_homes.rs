@@ -68,6 +68,16 @@ fn same_pin_page(a: &ClosedTab, b: &ClosedTab) -> bool {
     a.tab.profile_id == b.tab.profile_id && pin_of(a) == pin_of(b) && a.tab.url == b.tab.url
 }
 
+fn shares_page_name(url: &str, home: &str) -> bool {
+    use crate::omnibox::suggest;
+    if crate::tabs::is_blank_address(url) || crate::tabs::is_blank_address(home) {
+        return url == home;
+    }
+    !left_pinned_page(url, home)
+        || (crate::tabs::same_page_key(url, home)
+            && suggest::route_of(url) == suggest::route_of(home))
+}
+
 pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
     if !housed {
         return None;
@@ -195,6 +205,30 @@ impl Tx<'_> {
             kept.push(entry);
         }
         self.closed_mut().push_tabs(kept);
+    }
+
+    pub(super) fn name_copies_after_their_pages(
+        &mut self,
+        profile: &ProfileId,
+        placed: &[(TabId, Arc<Tab>)],
+    ) {
+        let history = self.s.history_of(profile).cloned();
+        let mut pages = history.as_deref().map(HistoryPageLookup::new);
+        for (id, source) in placed {
+            let Some(copy) = self
+                .tab_mut(id)
+                .filter(|copy| !shares_page_name(&source.url, &copy.url))
+            else {
+                continue;
+            };
+            let seen = pages
+                .as_mut()
+                .filter(|_| !crate::tabs::is_blank_address(&copy.url))
+                .and_then(|pages| pages.find(&copy.url))
+                .filter(|page| shares_page_name(&page.url, &copy.url));
+            copy.title = seen.map(|page| page.title.clone()).unwrap_or_default();
+            copy.favicon = seen.and_then(|page| page.favicon.clone());
+        }
     }
 
     pub(super) fn close_asked_tabs(&mut self, ids: &[TabId], last_closes_window: bool) {

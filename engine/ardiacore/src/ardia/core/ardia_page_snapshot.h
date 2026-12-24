@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -45,6 +44,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/ascii_ctype.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "ui/accessibility/ax_enums.mojom-blink.h"
+#include "ui/accessibility/ax_error_types.h"
 #include "ui/accessibility/ax_mode.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/accessibility/ax_tree_update.h"
@@ -311,7 +311,7 @@ inline void ArdiaCapturePageSnapshot(
         ax_limit > total_ax_nodes ? ax_limit - total_ax_nodes : 0;
     if (ax_budget > 0) {
       ui::AXTreeUpdate tree_update;
-      std::set<ui::AXSerializationErrorFlag> errors;
+      ui::AXSerializationErrorFlagSet errors;
       AXObjectCache* cache = AXObjectCache::CreateSnapshotter(
           *doc, ui::AXMode(ui::AXMode::kWebContents | ui::AXMode::kHTML));
       if (cache) {

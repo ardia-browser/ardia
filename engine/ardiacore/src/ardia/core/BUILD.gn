@@ -220,6 +220,7 @@ source_set("core") {
     "//components/web_modal",
     "//components/webdata/common",
     "//components/zoom",
+    "//components/application_locale_storage",
     "//components/autofill/content/browser",
     "//components/autofill/core/browser",
     "//components/autofill/core/common",

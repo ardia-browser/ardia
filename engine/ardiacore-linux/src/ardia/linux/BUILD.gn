@@ -454,6 +454,7 @@ source_set("linux") {
     "//chrome/browser/ui/views:window_sizer_linux",
     "//chrome/browser/ui/views/frame:browser_frame_view",
     "//chrome/common",
+    "//components/application_locale_storage",
     "//components/autofill/content/browser",
     "//components/infobars/content",
     "//components/infobars/core",

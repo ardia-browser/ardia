@@ -88,7 +88,10 @@ PY
 
 hook "$src/chrome/browser/ui/browser_window/internal/browser_window_features.cc" "BrowserWindowFeatures' WebContentsDelegate" <<'PY'
 at = "BrowserWindowFeatures::BrowserWindowFeatures() = default;\n"
-decl = """// Ardia: ArdiaCore (engine/ardiacore) makes the WebContentsDelegate of the Browsers it hosts.
+decl = """// Ardia: ArdiaCore (engine/ardiacore) makes the WebContentsDelegate of the Browsers it hosts,
+// and its window is their ExclusiveAccessContext.
+ExclusiveAccessContext* (*g_ardia_exclusive_access_context)(
+    BrowserWindow* window) = nullptr;
 std::unique_ptr<BrowserWebContentsDelegate> (
     *g_ardia_create_web_contents_delegate)(
     BrowserWindowInterface* browser,
@@ -123,10 +126,25 @@ new = """  // Ardia: ArdiaCore
         *desktop_browser_window_capabilities_, *browser_ui_controller_);
   }
 """
+context_old = """  exclusive_access_manager_ = std::make_unique<ExclusiveAccessManager>(
+      browser, exclusive_access_context_.get(),
+"""
+context_new = """  ExclusiveAccessContext* exclusive_access_context =
+      exclusive_access_context_.get();
+  // Ardia: ArdiaCore
+  if (!exclusive_access_context && g_ardia_exclusive_access_context) {
+    exclusive_access_context =
+        g_ardia_exclusive_access_context(BrowserWindow::FromBrowser(browser));
+  }
+  exclusive_access_manager_ = std::make_unique<ExclusiveAccessManager>(
+      browser, exclusive_access_context,
+"""
 def edit(s):
-    assert s.count(at) == 1 and s.count(old) == 1
-    return s.replace(at, decl + at).replace(old, new)
-hook(["    *g_ardia_create_web_contents_delegate)(\n",
+    assert s.count(at) == 1 and s.count(old) == 1 and s.count(context_old) == 1
+    return s.replace(at, decl + at).replace(old, new).replace(context_old, context_new)
+hook(["ExclusiveAccessContext* (*g_ardia_exclusive_access_context)(\n",
+      "        g_ardia_exclusive_access_context(BrowserWindow::FromBrowser(browser));\n",
+      "    *g_ardia_create_web_contents_delegate)(\n",
       "    browser_web_contents_delegate_ = g_ardia_create_web_contents_delegate(\n"], edit, HOOKS)
 PY
 
@@ -480,8 +498,8 @@ decl = """
 int (*g_ardia_external_protocol_document_commits)(
     content::WebContents* web_contents) = nullptr;
 """
-old = """  shell_integration::DefaultSchemeHandlerWorkerCallback callback =
-      base::BindOnce(&OnDefaultSchemeClientWorkerFinished, escaped_url,"""
+old = """  auto completion_callback = base::BindOnce(
+      &OnDefaultSchemeClientWorkerFinished, escaped_url,"""
 new = """  if (!g_external_protocol_handler_delegate && web_contents) {
     content::WebContents* outermost = web_contents->GetOutermostWebContents();
     content::WeakDocumentPtr asked_primary_document =
@@ -526,8 +544,8 @@ new = """  if (!g_external_protocol_handler_delegate && web_contents) {
         std::move(web_contents_getter), asked_primary_document,
         had_primary_document, asked_document_commits);
   }
-  shell_integration::DefaultSchemeHandlerWorkerCallback callback =
-      base::BindOnce(&OnDefaultSchemeClientWorkerFinished, escaped_url,"""
+  auto completion_callback = base::BindOnce(
+      &OnDefaultSchemeClientWorkerFinished, escaped_url,"""
 rfh_include = '#include "content/public/browser/render_frame_host.h"\n'
 def edit(s):
     assert s.count(old) == 1
@@ -1014,82 +1032,108 @@ hook(["int g_ardia_disk_space_check_seconds = 0;\n",
       "  if (g_ardia_disk_space_check_seconds > 0) {\n"], edit, CONTENT_HOOKS)
 PY
 
-hook "$src/extensions/browser/api/storage/settings_storage_quota_enforcer.cc" "unlimited storage writes skip the usage scan" <<'PY'
-at = "namespace extensions {\n"
-decl = """bool g_ardia_lazy_storage_usage = false;
-
-namespace {
-
-template <typename Write>
-value_store::ValueStore::WriteResult ArdiaWriteAfterValueRestore(Write write) {
-  value_store::ValueStore::WriteResult result = write();
-  if (result.status().restore_status ==
-      value_store::ValueStore::VALUE_RESTORE_DELETE_SUCCESS) {
-    result = write();
-  }
-  return result;
-}
-
-}
-
-"""
+hook "$src/components/value_store/quota_enforcer.cc" "unlimited storage writes skip the usage scan" <<'PY'
+at = "namespace value_store {\n"
+decl = "bool g_ardia_lazy_storage_usage = false;\n\n"
 edits = [
-    ("""    WriteOptions options, const std::string& key, const base::Value& value) {
-  LazyCalculateUsage();
-""", """    WriteOptions options, const std::string& key, const base::Value& value) {
-  if (g_ardia_lazy_storage_usage && !usage_calculated_ &&
-      (options & IGNORE_QUOTA)) {
-    return ArdiaWriteAfterValueRestore(
-        [&] { return HandleResult(delegate_->Set(options, key, value)); });
+    ("""  enforcer_->LazyCalculateUsage();
+  staged_used_total_ = enforcer_->used_total_;
+  staged_used_per_setting_ = enforcer_->used_per_setting_;
+}
+""", """  if (g_ardia_lazy_storage_usage && !enforcer_->usage_calculated_) {
+    return;
   }
-  LazyCalculateUsage();
+  enforcer_->LazyCalculateUsage();
+  staged_used_total_ = enforcer_->used_total_;
+  staged_used_per_setting_ = enforcer_->used_per_setting_;
+}
+
+bool QuotaEnforcer::ScopedQuotaTransaction::ArdiaSkipsUsage(
+    WriteOptions options) {
+  if (!g_ardia_lazy_storage_usage || enforcer_->usage_calculated_) {
+    return false;
+  }
+  if (options & IGNORE_QUOTA) {
+    return true;
+  }
+  enforcer_->LazyCalculateUsage();
+  staged_used_total_ = enforcer_->used_total_;
+  staged_used_per_setting_ = enforcer_->used_per_setting_;
+  return false;
+}
 """),
-    ("""    const base::DictValue& values) {
-  LazyCalculateUsage();
-""", """    const base::DictValue& values) {
-  if (g_ardia_lazy_storage_usage && !usage_calculated_ &&
-      (options & IGNORE_QUOTA)) {
-    return ArdiaWriteAfterValueRestore(
-        [&] { return HandleResult(delegate_->Set(options, values)); });
+    ("""  if (!enforcer_->NeedsQuotaCalculation()) {
+    return Status();
   }
-  LazyCalculateUsage();
-"""),
-    ("""    const std::string& key) {
-  LazyCalculateUsage();
-  WriteResult result = HandleResult(delegate_->Remove(key));
-""", """    const std::string& key) {
-  if (g_ardia_lazy_storage_usage && !usage_calculated_) {
-    return ArdiaWriteAfterValueRestore(
-        [&] { return HandleResult(delegate_->Remove(key)); });
+  if (Status status = StageKey(""", """  if (!enforcer_->NeedsQuotaCalculation() || ArdiaSkipsUsage(options)) {
+    return Status();
   }
-  LazyCalculateUsage();
-  WriteResult result = HandleResult(delegate_->Remove(key));
-"""),
-    ("""ValueStore::WriteResult SettingsStorageQuotaEnforcer::Clear() {
-  LazyCalculateUsage();
-""", """ValueStore::WriteResult SettingsStorageQuotaEnforcer::Clear() {
-  if (g_ardia_lazy_storage_usage && !usage_calculated_) {
-    return ArdiaWriteAfterValueRestore(
-        [&] { return HandleResult(delegate_->Clear()); });
+  if (Status status = StageKey("""),
+    ("""  if (!enforcer_->NeedsQuotaCalculation()) {
+    return Status();
   }
-  LazyCalculateUsage();
+  const bool retain_json =
+      serialized_values &&
+""", """  if (!enforcer_->NeedsQuotaCalculation() || ArdiaSkipsUsage(options)) {
+    return Status();
+  }
+  const bool retain_json =
+      serialized_values &&
 """),
 ]
 def edit(s):
     assert s.count(at) == 1
-    for old, _ in edits:
-        assert s.count(old) == 1, old
-    i = s.index(at)
-    s = s[:i] + decl + s[i:]
+    s = s.replace(at, decl + at)
     for old, new in edits:
+        assert s.count(old) == 1
         s = s.replace(old, new)
     return s
 hook(["bool g_ardia_lazy_storage_usage = false;\n",
-      "value_store::ValueStore::WriteResult ArdiaWriteAfterValueRestore(Write write) {\n",
-      "        [&] { return HandleResult(delegate_->Set(options, key, value)); });\n",
-      "        [&] { return HandleResult(delegate_->Set(options, values)); });\n",
-      "        [&] { return HandleResult(delegate_->Remove(key)); });\n",
-      "        [&] { return HandleResult(delegate_->Clear()); });\n"], edit, CONTENT_HOOKS)
+      "bool QuotaEnforcer::ScopedQuotaTransaction::ArdiaSkipsUsage(\n"], edit)
+PY
+
+hook "$src/components/value_store/quota_enforcer.h" "unlimited storage writes skip the usage scan (header)" <<'PY'
+old = "    Status Check(WriteOptions options) const;\n"
+decl = "    bool ArdiaSkipsUsage(WriteOptions options);\n"
+def edit(s):
+    assert s.count(old) == 1
+    return s.replace(old, old + decl)
+hook([decl], edit)
+PY
+
+hook "$src/components/value_store/leveldb_value_store.cc" "a write replaces a corrupt value without the usage scan" <<'PY'
+at = "namespace value_store {\n"
+decl = "extern bool g_ardia_lazy_storage_usage;\n\n"
+edits = [
+    ("""    status.Merge(Read(key, &old_value));
+    if (!status.ok())
+""", """    Status read_status = Read(key, &old_value);
+    if (g_ardia_lazy_storage_usage &&
+        read_status.restore_status == VALUE_RESTORE_DELETE_SUCCESS) {
+      read_status = Read(key, &old_value);
+    }
+    status.Merge(read_status);
+    if (!status.ok())
+"""),
+    ("""    Status status = Read(key, &old_value);
+    if (!status.ok()) {
+""", """    Status status = Read(key, &old_value);
+    if (g_ardia_lazy_storage_usage &&
+        status.restore_status == VALUE_RESTORE_DELETE_SUCCESS) {
+      status = Read(key, &old_value);
+    }
+    if (!status.ok()) {
+"""),
+]
+def edit(s):
+    assert s.count(at) == 1
+    s = s.replace(at, decl + at)
+    for old, new in edits:
+        assert s.count(old) == 1
+        s = s.replace(old, new)
+    return s
+hook([decl, "      read_status = Read(key, &old_value);\n",
+      "      status = Read(key, &old_value);\n"], edit)
 PY
 
 hook "$src/device/fido/cable/v2_discovery.h" "hybrid WebAuthn scans only while its sheet shows" <<'PY'

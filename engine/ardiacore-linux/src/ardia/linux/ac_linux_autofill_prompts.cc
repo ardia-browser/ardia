@@ -8,6 +8,7 @@
 #include "ardia/linux/ac_linux_page_prompt_policy.h"
 #include "ardia/linux/ac_linux_page_prompts_internal.h"
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -16,6 +17,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/ui/autofill/address_bubbles_controller.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_base.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
@@ -26,6 +28,7 @@
 #include "chrome/browser/ui/autofill/payments/save_card_ui.h"
 #include "chrome/browser/ui/autofill/save_address_bubble_controller.h"
 #include "chrome/browser/ui/autofill/update_address_bubble_controller.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile_comparator.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card.h"
@@ -181,7 +184,8 @@ class UpdateAddressPrompt : public Prompt {
       : Prompt(contents), controller_(std::move(controller)) {}
 
   base::DictValue Describe() const override {
-    const std::string& locale = g_browser_process->GetApplicationLocale();
+    const base::i18n::LanguageTag& locale =
+        g_browser_process->GetFeatures()->application_locale_storage()->GetTag();
     const std::vector<autofill::ProfileValueDifference> diff = autofill::GetProfileDifferenceForUi(
         controller_->GetProfileToSave(), controller_->GetOriginalProfile(), locale);
     bool adds_only = true;
@@ -373,7 +377,8 @@ class LinuxAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
   }
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   autofill::AutofillBubbleBase* ShowAddressSignInPromo(content::WebContents* web_contents,
-                                                       const autofill::AutofillProfile&) override {
+                                                       const autofill::AutofillProfile&,
+                                                       base::OnceClosure) override {
     return new SkippedBubble(
         web_contents, base::BindOnce([](content::WebContents* contents, autofill::AutofillBubbleBase* bubble) {
           auto* controller = autofill::AddressBubblesController::FromWebContents(contents);

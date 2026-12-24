@@ -25,6 +25,7 @@ def patched_source():
     delegate = section("chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.mm",
                        "static bool g_override =")
     live = section("content/browser/webauth/is_uvpaa.cc", "namespace {", "#elif BUILDFLAG(IS_WIN)")
+    live = "\n".join(line for line in live.splitlines() if not line.startswith("#")) + "\n}\n"
     source = "namespace device::fido::icloud_keychain {\n" + cache + "}\n" + delegate + "\n" + live
     source = re.sub(
         r"\[ASAuthorizationWebBrowserPublicKeyCredentialManager\s+isDeviceConfiguredForPasskeys\]",

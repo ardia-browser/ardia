@@ -112,9 +112,8 @@ class ControlServer {
     SetLiveGeneration(generation_);
     error_.clear();
     std::vector<uint8_t> secret = base::RandBytesAsVector(32);
-    token_.clear();
-    base::Base64UrlEncode(secret, base::Base64UrlEncodePolicy::OMIT_PADDING,
-                          &token_);
+    token_ = base::Base64UrlEncode(
+        secret, base::Base64UrlEncodePolicy::OMIT_PADDING);
     auto factory = MakeLoopbackSocketFactory();
     factory_ = factory.get();
     state_ = State::kStarting;
@@ -262,10 +261,8 @@ class ControlServer {
 
   static std::string FreshToken() {
     std::vector<uint8_t> secret = base::RandBytesAsVector(32);
-    std::string token;
-    base::Base64UrlEncode(secret, base::Base64UrlEncodePolicy::OMIT_PADDING,
-                          &token);
-    return token;
+    return base::Base64UrlEncode(
+        secret, base::Base64UrlEncodePolicy::OMIT_PADDING);
   }
 
   void ArmGrantExpiry() {

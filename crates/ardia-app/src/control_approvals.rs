@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 #[cfg(unix)]
 use crate::control_scope::PerScope;
 
+mod agents;
+pub(crate) use agents::{agent_parts, bind_agent};
+
 pub const FILE_NAME: &str = "ArdiaControlApprovals.json";
 pub const MAX_ENTRIES: usize = 64;
 pub const MAX_BYTES: u64 = 256 * 1024;
@@ -27,7 +30,8 @@ pub enum ProfileAccess {
 pub enum Access {
     #[default]
     Full,
-    Profiles(std::collections::BTreeMap<String, ProfileAccess>),
+    Profiles(agents::Rules),
+    Agents(agents::Agents),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -270,7 +274,7 @@ fn private_file(meta: &std::fs::Metadata) -> bool {
 pub fn read_wire(dir: &Path, now_seconds: f64, doorbell: bool) -> Value {
     let loaded = load(dir, now_seconds);
     let mut out = json!({
-        "approvals": loaded.entries.iter().map(StoredApproval::wire).collect::<Vec<_>>(),
+        "approvals": loaded.entries.iter().flat_map(StoredApproval::settings_rows).collect::<Vec<_>>(),
         "doorbell": doorbell,
     });
     if let Some(problem) = loaded.problem {
@@ -283,6 +287,19 @@ pub fn revoke(dir: &Path, key: &str, now_seconds: f64) -> Result<bool, String> {
     let loaded = load(dir, now_seconds);
     if loaded.problem.is_some() {
         return Ok(false);
+    }
+    if let Some((id, parent)) = agent_parts(key) {
+        let mut entries = loaded.entries;
+        let Some(entry) = entries.iter_mut().find(|a| a.key == parent) else {
+            return Ok(false);
+        };
+        let Access::Agents(agents) = &mut entry.access else {
+            return Ok(false);
+        };
+        if agents.remove(id).is_none() {
+            return Ok(false);
+        }
+        return save(dir, &entries).map(|()| true);
     }
     let kept: Vec<StoredApproval> = loaded
         .entries
@@ -319,38 +336,19 @@ pub fn set_access(
     now: f64,
 ) -> Result<StoredApproval, String> {
     let mut loaded = load(dir, now);
+    let (agent, parent) = agent_parts(key).map_or((None, key), |(id, parent)| (Some(id), parent));
     let entry = loaded
         .entries
         .iter_mut()
-        .find(|a| a.key == key)
+        .find(|a| a.key == parent)
         .ok_or("Approval no longer available")?;
-    match (&mut entry.access, data, rule) {
-        (access, None, "limit") => *access = Access::Profiles(Default::default()),
-        (Access::Profiles(rules), Some(id), "deny") => {
-            rules.remove(id);
-        }
-        (Access::Profiles(rules), Some(id), "ask" | "always") => {
-            rules.insert(
-                id.to_owned(),
-                if rule == "ask" {
-                    ProfileAccess::Ask
-                } else {
-                    ProfileAccess::Always
-                },
-            );
-        }
-        _ => return Err("Invalid profile permission".into()),
-    }
-    let saved = entry.clone();
+    let saved = agents::edit(entry, agent, data, rule)?;
     save(dir, &loaded.entries)?;
     Ok(saved)
 }
 
 fn save(dir: &Path, entries: &[StoredApproval]) -> Result<(), String> {
-    let data = if entries
-        .iter()
-        .any(|a| matches!(a.access, Access::Profiles(_)))
-    {
+    let data = if entries.iter().any(|a| !matches!(a.access, Access::Full)) {
         serde_json::to_vec(&json!({"profile_approvals_v1":entries}))
     } else {
         serde_json::to_vec(entries)

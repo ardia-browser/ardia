@@ -98,7 +98,7 @@ ardia-fs = { workspace = true, features = ["test-hooks"] }
 ardia-sync = { workspace = true, features = ["test-hooks"] }
 ardia-webkit = { workspace = true, features = ["test-hooks"] }
 tempfile = "3"
-ed25519-dalek = { version = "2", default-features = false }
+ed25519-dalek = { version = "2", default-features = false, features = ["zeroize"] }
 proptest = "1"
 ardia-state = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }

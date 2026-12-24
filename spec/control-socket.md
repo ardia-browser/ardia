@@ -858,6 +858,33 @@ For a program with full access, `control.devtoolsEndpoint` still takes no argume
 `{port, token, generation}`. The engine publishes discovery metadata in `ArdiaControl.json` without a bearer token.
 Clients must obtain a token through the socket and keep the connection open. Never fall back to a token file.
 
+### Agent verification
+
+A program with **Separate agents** starts every connection with zero profile permissions. The CLI must authenticate
+on that same connection before selecting a profile. `hello`, `caller`, task names and process IDs cannot select a key.
+
+1. Send `{"id":1,"method":"access.challenge","params":{}}`. Read `result.challenge`, a string made of the
+   literal prefix `ardia-agent-v1:` and a fresh canonical UUID v4. Check the prefix and nonce before signing.
+2. Sign the exact UTF-8 bytes of that string with a dedicated Ed25519 key. Send
+   `{"id":2,"method":"access.identify","params":{"publicKey":"…","signature":"…"}}`.
+   Encode the 32-byte public key and 64-byte signature with unpadded URL-safe base64.
+3. Check that `result.publicKey` matches the signing key. `result.new` means Ardia just registered this key under
+   the approved program with no permissions. Display the full public key for comparison in Settings.
+   Wait for the response before sending any scoped request.
+
+Challenges expire after 60 seconds. A new challenge replaces the last, and a verification attempt consumes it.
+A verified connection cannot change keys. On error, stop the request. Never fall back to an unverified connection
+or reuse a connection for a different agent. Reconnect and authenticate separately for each DevTools store.
+The program's expiry bounds every grant. Enrollment stops at 16 keys or the approval file's size limit, without
+evicting another agent.
+
+The [test client](../crates/ardia-app/examples/agent_control.rs) accepts a trusted scratch socket or pipe path.
+Its launcher supplies 32 binary signing seed bytes on a private stdin pipe followed by newline-delimited requests
+with IDs. The first output line contains the verified public key and registration status. Use fresh test keys.
+The example assumes the launcher has already authenticated the server endpoint. A production launcher must
+isolate signing authority per worker and validate the endpoint before signing. Never put a seed in arguments,
+the environment, the JSON protocol, or logs.
+
 ### Scoped connections
 
 A scoped client can use `hello`, `caller`, `methods`, a reduced `status` with `profileScoped: true`, and these requests.

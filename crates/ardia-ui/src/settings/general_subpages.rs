@@ -315,6 +315,24 @@ fn program_rows(
                 ),
             ),
     )];
+    if approval.separate_agents {
+        let id = format!("agents:{}", approval.key);
+        let item = row(id.clone(), &p)
+            .title_line("Verify each agent")
+            .description(
+                "Match each connected agent's public key below. New agents have no profile access.",
+            );
+        rows.push(tagged(id, item));
+        return rows;
+    }
+    if !approval.key.starts_with("agent:") {
+        let id = format!("agents:{}", approval.key);
+        let item = row(id.clone(), &p)
+            .title_line("Agent permissions")
+            .description("Disconnect this program and replace its rules. Each agent needs a compatible client and its own key.")
+            .child(button(view, id.clone(), "Separate agents", command(None, "agents")));
+        rows.push(tagged(id, item));
+    }
     if let Some(rules) = approval.rules {
         let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
         for profile in view

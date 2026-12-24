@@ -56,7 +56,7 @@ impl AppCoordinator {
                         .iter()
                         .find(|a| {
                             a.key == key
-                                && matches!(a.access, crate::control_approvals::Access::Profiles(_))
+                                && !matches!(a.access, crate::control_approvals::Access::Full)
                         })
                         .cloned(),
                     key: Some(key),

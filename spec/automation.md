@@ -20,10 +20,29 @@ that program, or **Don't Allow**. Lists never prompt. Temporary permissions end 
 The program's original expiry still applies. Choosing Ask again clears a temporary permission. Changing a profile rule
 closes connections using that profile's DevTools token. Remove the program to disconnect it and forget all its rules.
 
-These permissions apply to the executable identified by Ardia. Agents running the same approved command share its
-permissions. Ardia's own trusted code and same-user scratch instances retain their existing privileges. This feature
-does not isolate processes running under your OS account, protect data already returned, or control a web app running
-in another browser. Mobile has no desktop automation listener.
+### Separate agents using one command
+
+By default, every agent using the same approved program shares its rules. To keep them separate, use
+**Separate agents** under **Programs you let in**. This disconnects the program and clears its previous rules.
+Choose this only with a client that supports [agent verification](control-socket.md#agent-verification).
+To go back to program-wide rules, remove the program and approve it again.
+
+Give each agent its own signing key through a trusted launcher. After the agent first connects, compare its full
+public key with the one in Settings before granting access. Each new key starts denied. Set one agent to Always
+for Personal, another to Always for WhatsApp Personal, and a third to Always for WhatsApp Business. Leave the
+other rows denied, or use Ask where you want a prompt. The profile names under each key identify the data stores
+available to that agent. Shared profiles stay together.
+
+Allow Once belongs to one connection. A 30-minute grant belongs to one program, agent key and data store.
+Removing a key disconnects that agent and revokes its DevTools grants. If it reconnects, it starts denied.
+Removing the program clears all its agents. Each program can remember up to 16 keys.
+
+The browser verifies a key. It cannot identify the person or model using it. Anyone with access to the same
+signer or an authenticated connection shares its permissions. The launcher must keep other agents' signing keys,
+signing services and connections inaccessible. Use OS isolation for mutually untrusted processes. Programs
+running with your account's full file access can modify local browser data. Ardia's own code and same-user
+scratch instances retain their existing privileges. These rules cannot recall data already returned or control
+an app running in another browser. Mobile has no desktop automation listener.
 
 ## The control socket
 

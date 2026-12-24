@@ -255,6 +255,22 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "{ tab }",
     },
     MethodSpec {
+        name: "access.challenge",
+        area: "access",
+        mutates: true,
+        description: "Start verification for a program configured to separate agents.",
+        params: none,
+        result: "{ challenge }",
+    },
+    MethodSpec {
+        name: "access.identify",
+        area: "access",
+        mutates: true,
+        description: "Bind this connection to an agent using an Ed25519 signature.",
+        params: || json!({"type":"object","properties":{"publicKey":{"type":"string"},"signature":{"type":"string"}},"required":["publicKey","signature"],"additionalProperties":false}),
+        result: "{ publicKey, new }",
+    },
+    MethodSpec {
         name: "access.request",
         area: "access",
         mutates: true,

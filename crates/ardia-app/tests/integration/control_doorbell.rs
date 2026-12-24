@@ -811,3 +811,73 @@ fn ardia_itself_still_gets_the_servers_token() {
     );
     assert_eq!(asked.lock().as_slice(), &[serde_json::json!({})]);
 }
+
+#[test]
+fn timed_agent_approval_never_crosses_keys_on_the_same_socket_program() {
+    use ardia_app::control_approvals::{Access, ProfileAccess, add};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+
+    let rig = Rig::new(Policy::default());
+    let (asked, revoked) = token_engine(&rig);
+    let peer = agent();
+    let key = peer.approval_key().unwrap();
+    let mut entry = peer.approval(&key, now_seconds(), None);
+    let public = |secret: &SigningKey| URL_SAFE_NO_PAD.encode(secret.verifying_key().as_bytes());
+    let keys = [
+        SigningKey::from_bytes(&[7; 32]),
+        SigningKey::from_bytes(&[9; 32]),
+    ];
+    let state = rig.app.store().snapshot();
+    let id = &state.profile_order[0];
+    let folder = ardia_state::profiles::chromium_profile_folder(&state.engine_profile(id));
+    entry.access = Access::Agents(
+        keys.iter()
+            .map(|secret| {
+                (
+                    public(secret),
+                    [(folder.clone(), ProfileAccess::Ask)].into(),
+                )
+            })
+            .collect(),
+    );
+    add(rig.file(), entry, now_seconds()).unwrap();
+    let connect = |secret: &SigningKey| {
+        let mut client = Client::open(&rig);
+        client.send(r#"{"id":1,"method":"profiles.list"}"#);
+        assert_eq!(client.next(&rig).unwrap()["result"], json!([]));
+        client.send(r#"{"id":2,"method":"access.challenge"}"#);
+        let start = client.next(&rig).unwrap();
+        let message = start["result"]["challenge"].as_str().unwrap();
+        let signature = URL_SAFE_NO_PAD.encode(secret.sign(message.as_bytes()).to_bytes());
+        client.send(&json!({"id":3,"method":"access.identify","params":{"publicKey":public(secret),"signature":signature}}).to_string());
+        assert_eq!(client.next(&rig).unwrap()["result"]["new"], false);
+        client
+    };
+    let mut first = connect(&keys[0]);
+    let mut second = connect(&keys[1]);
+    first.send(&json!({"id":4,"method":"access.request","params":{"profile":id}}).to_string());
+    let question = rig.question();
+    assert!(question.message().contains(&public(&keys[0])));
+    rig.app
+        .answer_control_peer(question.ask, PromptResult::Chose(Some(1)));
+    assert_eq!(first.next(&rig).unwrap()["result"]["allowed"], true);
+    let mut sibling = connect(&keys[0]);
+    assert_eq!(
+        ask_for_token(&rig, &mut sibling)["result"]["token"],
+        PROGRAM_TOKEN
+    );
+    assert!(asked.lock()[0]["until"].is_number());
+    assert_eq!(ask_for_token(&rig, &mut second)["error"]["code"], "refused");
+    assert_eq!(asked.lock().len(), 1);
+    let _revoke = rig.app.settings_call(SettingsCall::RevokeApproval(format!(
+        "agent:{}:{key}",
+        public(&keys[0])
+    )));
+    let records = wait_for(&rig, &revoked, "agent endpoint revoked");
+    assert_eq!(records[0]["grant"], asked.lock()[0]["grant"]);
+    assert!(first.next(&rig).is_none());
+    second.send(r#"{"id":5,"method":"profiles.list"}"#);
+    assert_eq!(second.next(&rig).unwrap()["result"], json!([]));
+}

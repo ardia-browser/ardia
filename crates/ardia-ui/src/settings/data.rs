@@ -1019,6 +1019,7 @@ pub fn whats_sent_groups() -> Vec<(&'static str, &'static [String])> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlApproval {
+    pub separate_agents: bool,
     pub rules: Option<Value>,
     pub key: String,
     pub name: String,
@@ -1041,6 +1042,8 @@ pub fn control_approvals_of(value: &Value) -> ControlApprovals {
             .filter_map(|row| {
                 let key = text(row, "key");
                 (!key.is_empty()).then(|| ControlApproval {
+                    separate_agents: row.pointer("/access/agents").and_then(Value::as_bool)
+                        == Some(true),
                     rules: row.pointer("/access/profiles").cloned(),
                     key,
                     name: text(row, "name"),
@@ -1068,6 +1071,7 @@ pub fn approval_line(approval: &ControlApproval, now_ms: f64) -> String {
                 format!("Allowed for {minutes} more minutes")
             }
         }
+        None if approval.separate_agents => "Separate agents".to_owned(),
         None if approval.rules.is_some() => "Selected profiles only".to_owned(),
         None => "Always allowed".to_owned(),
     };

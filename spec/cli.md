@@ -103,6 +103,8 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   `control.devtoolsEndpoint` on an approved socket. Keep the socket open. `ArdiaControl.json` contains metadata only.
   File-only clients need an update. The CLI is maintained separately. A scoped client must send `access.request`
   explicitly for Ask profiles and select a profile for the endpoint when more than one is available.
+  With Separate agents, perform [agent verification](control-socket.md#agent-verification) on each new socket.
+  Pool connections only within a single agent identity. A client without this handshake has no profile access in that mode.
   See [Scoped connections](control-socket.md#scoped-connections) for the wire sequence and supported operations.
 
   The engine compares random tokens in constant time and listens only on loopback.

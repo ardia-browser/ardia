@@ -158,6 +158,9 @@ fn answer_parsed(
         );
     };
     let _span = ardia_profile::span(ardia_profile::Span::ControlRequest);
+    if matches!(method.as_str(), "access.challenge" | "access.identify") {
+        return reply(id, coordinator.agent_access(connection, &method, &params));
+    }
     if method == "access.request" {
         return reply(id, coordinator.request_profile_access(connection, &params));
     }

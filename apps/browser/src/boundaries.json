@@ -733,14 +733,15 @@
     {
       "id": "rust-socket-area:access",
       "source": "socket",
-      "guard": "Scoped programs use an explicit method allowlist and live grants keyed by the data profile. Listings omit denied profiles. Only explicit requests for Ask can prompt. No subscriptions, batches or global operations.",
+      "guard": "Separate agents must prove possession of their Ed25519 key over a single-use connection challenge. Each key starts denied. Scoped programs use an explicit method allowlist and live grants keyed by the data profile. Listings omit denied profiles. Only explicit requests for Ask can prompt. No subscriptions, batches or global operations.",
       "checks": [
+        "crates/ardia-app/src/control_doorbell/agents.rs#agent_access",
         "crates/ardia-app/src/control_doorbell/profiles.rs#check_profile_method",
         "crates/ardia-app/src/control_doorbell/profiles.rs#allowed_data",
         "crates/ardia-app/src/control_doorbell/profiles.rs#request_profile_access",
         "crates/ardia-app/src/control_doorbell/profiles.rs#scoped_answer"
       ],
-      "count": 1
+      "count": 3
     },
     {
       "id": "control-socket:devtools-endpoint",

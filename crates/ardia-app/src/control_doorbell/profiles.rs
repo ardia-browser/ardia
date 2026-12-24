@@ -10,7 +10,7 @@ use crate::reconcile::canonical_profile_folder;
 
 static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1 << 63);
 
-fn refused() -> ControlError {
+pub(super) fn refused() -> ControlError {
     ControlError::new(
         "refused",
         "This program needs permission for that profile or operation.",
@@ -67,7 +67,7 @@ impl AppCoordinator {
         if let Some(data) = data {
             state.temporary.remove(&(key.to_owned(), data.to_owned()));
             for (&connection, live) in &mut state.live {
-                if live.retired || live.grant.key.as_deref() != Some(key) {
+                if live.retired || live.principal() != Some(key) {
                     continue;
                 }
                 if live.grant.scoped.is_none() || live.endpoint_data.as_deref() == Some(data) {
@@ -119,6 +119,8 @@ impl AppCoordinator {
                     | "tabs.reload"
                     | "tabs.back"
                     | "tabs.forward"
+                    | "access.challenge"
+                    | "access.identify"
                     | "access.request"
                     | crate::control_methods::DEVTOOLS_ENDPOINT
             )
@@ -158,6 +160,9 @@ impl AppCoordinator {
             .filter(|l| !l.retired)
             .ok_or_else(refused)?;
         let approval = live.grant.scoped.as_ref().ok_or_else(refused)?;
+        if matches!(approval.access, Access::Agents(_)) {
+            return Ok(BTreeMap::new());
+        }
         let Access::Profiles(rules) = &approval.access else {
             return Err(refused());
         };
@@ -331,7 +336,7 @@ impl AppCoordinator {
         if live.peer.left() {
             return Err(refused());
         }
-        let key = live.grant.key.clone().ok_or_else(refused)?;
+        let key = live.principal().ok_or_else(refused)?.to_owned();
         if !live
             .grant
             .scoped

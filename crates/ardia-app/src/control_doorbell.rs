@@ -11,6 +11,7 @@ use crate::coordinator::AppCoordinator;
 
 #[cfg(any(unix, windows))]
 mod admission;
+mod agents;
 mod coordinator;
 mod profiles;
 use crate::platform::doorbell_prompt as prompt;
@@ -533,9 +534,15 @@ struct GateState {
 
 impl GateState {
     fn retire_key(&mut self, key: &str, revoking: &mut Vec<String>) {
-        self.temporary.retain(|(program, _), _| program != key);
+        self.temporary.retain(|(program, _), _| {
+            program != key
+                && !crate::control_approvals::agent_parts(program)
+                    .is_some_and(|(_, parent)| parent == key)
+        });
         for (&conn, live) in &mut self.live {
-            if !live.grant.instance && live.grant.key.as_deref() == Some(key) {
+            if !live.grant.instance
+                && (live.grant.key.as_deref() == Some(key) || live.principal() == Some(key))
+            {
                 live.retire();
                 if std::mem::take(&mut live.issued_token) {
                     revoking.push(token_grant_for_connection(conn));
@@ -546,6 +553,7 @@ impl GateState {
 }
 
 struct LiveConnection {
+    challenge: Option<(String, std::time::Instant)>,
     grant: Grant,
     endpoint_data: Option<String>,
     once: HashSet<String>,
@@ -559,6 +567,7 @@ impl LiveConnection {
         Self {
             grant,
             peer,
+            challenge: None,
             endpoint_data: None,
             once: HashSet::new(),
             issued_token: false,

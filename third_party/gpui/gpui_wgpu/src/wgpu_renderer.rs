@@ -2660,10 +2660,10 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
         size: Size<DevicePixels>,
     ) -> anyhow::Result<image::RgbaImage> {
         anyhow::ensure!(
-            scene.groups.is_empty(),
-            "{} groups would be missing from the image: this renderer draws none, so call \
-             set_window_composites_opacity_groups(window, false) first",
-            scene.groups.len()
+            !scene.holds_groups(),
+            "the image would miss what the window painted as groups, which this renderer doesn't \
+             draw: call set_window_composites_opacity_groups(window, false), then paint the \
+             window again before taking the image"
         );
         self.render(scene, size)?;
         self.read_image()

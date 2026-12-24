@@ -178,14 +178,20 @@ impl Tx<'_> {
             && crate::pin_share::holder_of(self.s, &tab.id).is_none()
     }
 
-    pub(super) fn list_closed_pins(&mut self, entries: Vec<ClosedTab>) {
+    pub(super) fn list_closed_pins(&mut self, entries: Vec<ClosedTab>, had_page: &HashSet<TabId>) {
+        let from_a_page = |entry: &ClosedTab| {
+            entry
+                .tab_id
+                .as_ref()
+                .is_some_and(|id| had_page.contains(id))
+        };
         if entries.is_empty() {
             return;
         }
 
         let mut kept: Vec<ClosedTab> = Vec::new();
         for entry in entries {
-            kept.retain(|other| !same_pin_page(other, &entry));
+            kept.retain(|other| from_a_page(other) || !same_pin_page(other, &entry));
             kept.push(entry);
         }
         self.closed_mut().push_tabs(kept);

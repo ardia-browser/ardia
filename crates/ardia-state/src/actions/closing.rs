@@ -1135,7 +1135,12 @@ impl Tx<'_> {
         if unloading.is_empty() {
             return;
         }
-        unloading.sort_by_key(|id| self.s.tabs.get(id).is_some_and(|t| t.page.has_page()));
+        let had_page: HashSet<TabId> = unloading
+            .iter()
+            .filter(|id| self.s.tabs.get(*id).is_some_and(|t| t.page.has_page()))
+            .cloned()
+            .collect();
+        unloading.sort_by_key(|id| had_page.contains(id));
         let mut closing: HashSet<TabId> = asked.iter().cloned().collect();
         closing.extend(unloading.iter().cloned());
         let gone: HashSet<TabId> = unloading.iter().cloned().collect();
@@ -1182,7 +1187,7 @@ impl Tx<'_> {
                 self.copy_kept_page(id, &batch);
             }
         }
-        self.list_closed_pins(unloaded);
+        self.list_closed_pins(unloaded, &had_page);
         let mut planned: Vec<(WindowId, ProfileId, bool, Option<TabId>)> = Vec::new();
         for w in &windows {
             for (profile, active) in w.active_tab_ids.iter().filter(|(_, a)| gone.contains(*a)) {

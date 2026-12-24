@@ -2,7 +2,7 @@ use crate::common::{World, check_invariants, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::closed::MAX_CLOSED_TABS;
 use ardia_state::ids::{IdGen, ProfileId, TabId, WindowId};
-use ardia_state::model::{PageKind, TabPin};
+use ardia_state::model::{Orientation, PageKind, TabPin};
 use ardia_state::tab_use::TabUse;
 use ardia_state::windows::WindowKind;
 
@@ -417,6 +417,53 @@ fn closing_a_pin_on_the_same_page_twice_keeps_the_older_entry_and_its_history() 
         assert_eq!(back.url, PIN_PAGE, "{case}");
         let history = older.restore_from.as_deref().unwrap_or(pin.as_str());
         assert_eq!(back.page.pending_restore(), Some(history), "{case}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn closing_a_pinned_split_in_two_windows_at_once_lists_the_page_of_each() {
+    for reversed in [false, true] {
+        let mut w = World::new();
+        let first = w.open();
+        let pin = w.open_tab(&first, PIN_HOME);
+        let beside = w.open_tab(&first, "https://beside.example/");
+        w.act(Action::SplitTabs {
+            tabs: vec![pin.clone(), beside],
+            orientation: Orientation::Horizontal,
+        });
+        w.act(Action::PinTabs {
+            tabs: vec![pin.clone()],
+            pin: Some(TabPin::Row),
+        });
+        let second = w.open();
+        let copy = copy_in(&w, &second, &pin);
+        for pane in [&pin, &copy] {
+            assert!(w.state.split_of(pane.as_str()).is_some());
+            w.act(Action::ActivateTab { tab: pane.clone() });
+            go_to(&mut w, pane, PIN_PAGE);
+        }
+        let mut panes = [&pin, &copy];
+        assert!(panes.iter().all(|id| w.state.tabs[*id].page.has_page()));
+        if reversed {
+            panes.reverse();
+        }
+        w.act(close(&panes));
+        for pane in panes {
+            let entries = w.state.closed.tabs.iter().filter(|c| c.tab.url == PIN_PAGE);
+            let entry = entries
+                .filter(|c| c.tab_id.as_ref() == Some(pane))
+                .map(|c| c.id.clone())
+                .next()
+                .unwrap_or_else(|| panic!("{pane} isn't listed, reversed: {reversed}"));
+            w.act(Action::RestoreClosed {
+                id: entry,
+                window: None,
+            });
+            let back = &w.state.tabs[pane];
+            assert_eq!(back.url, PIN_PAGE);
+            assert_eq!(back.page.pending_restore(), Some(pane.as_str()));
+        }
         check_invariants(&w.state);
     }
 }

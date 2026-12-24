@@ -400,4 +400,46 @@ mod hover_text_color_after_layout_moves {
             assert!(frames < SETTLE_LIMIT, "group: {group}");
         }
     }
+
+    #[test]
+    fn a_later_layout_change_repaints_text_after_a_hover_ran_out_of_corrections() {
+        for group in [false, true] {
+            let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(
+                crate::NoopTextSystem,
+            )));
+            let window = cx.add_window(|_, cx| Root {
+                top: 100.,
+                label: cx.new(|_| Label {
+                    group,
+                    shrinks: true,
+                }),
+            });
+            let any = AnyWindowHandle::from(window);
+            settle(&mut cx, any);
+            cx.update_window(any, |_, window, cx| {
+                window.simulate_mouse_move(point(px(30.), px(5.)), cx);
+            })
+            .unwrap();
+            assert_eq!(settle(&mut cx, any).0, blue());
+
+            let label = window
+                .update(&mut cx, |root, _, cx| {
+                    root.top = 0.;
+                    cx.notify();
+                    root.label.clone()
+                })
+                .unwrap();
+            assert!(settle(&mut cx, any).1 < SETTLE_LIMIT, "group: {group}");
+
+            cx.update(|cx| {
+                label.update(cx, |label, cx| {
+                    label.shrinks = false;
+                    cx.notify();
+                })
+            });
+            let (painted, frames) = settle(&mut cx, any);
+            assert_eq!(painted, red(), "group: {group}");
+            assert!(frames < SETTLE_LIMIT, "group: {group}");
+        }
+    }
 }

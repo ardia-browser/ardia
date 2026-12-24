@@ -2,6 +2,30 @@ use crate::{DispatchPhase, MouseExitEvent, StyleRefinement, Window};
 
 const MAX_CORRECTIONS_IN_A_ROW: u8 = 3;
 
+#[derive(Copy, Clone, Default, Eq, PartialEq)]
+pub(crate) struct HoverFlips {
+    sequence: u32,
+    in_a_row: u8,
+}
+
+impl HoverFlips {
+    fn note(&mut self, flipped: bool, sequence: u32) -> u8 {
+        if self.sequence != sequence || !flipped {
+            self.in_a_row = 0;
+        }
+        self.sequence = sequence;
+        self.in_a_row = self.in_a_row.saturating_add(flipped as u8);
+        self.in_a_row
+    }
+}
+
+pub(crate) fn finish_frame(window: &mut Window) {
+    let state = &mut window.retained_state;
+    if !std::mem::take(&mut state.hover_correction_requested) {
+        state.hover_correction_sequence = state.hover_correction_sequence.wrapping_add(1);
+    }
+}
+
 fn only_recolors_text(style: &StyleRefinement) -> bool {
     if style.text.color.is_none() {
         return false;
@@ -33,12 +57,8 @@ pub(crate) fn note_painted_hover(
         } else {
             (&mut state.element, &mut state.element_flips)
         };
-        *flips = if std::mem::replace(laid_out, hovered) == hovered {
-            0
-        } else {
-            flips.saturating_add(1)
-        };
-        *flips
+        let flipped = std::mem::replace(laid_out, hovered) != hovered;
+        flips.note(flipped, window.retained_state.hover_correction_sequence)
     };
 
     let state = state.clone();
@@ -49,6 +69,7 @@ pub(crate) fn note_painted_hover(
             .retained_state
             .subtrees_dirty_next_frame
             .extend(subtrees.iter().cloned());
+        window.retained_state.hover_correction_requested = true;
         window.request_animation_frame();
     }
     window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {

@@ -89,6 +89,7 @@ public final class LiveSettings: SettingsServices {
     if keys.isEmpty { keys = SettingsBridge.coreKeys(settings) }
     var next: [SettingsKey: SettingsValue] = [:]
     for (key, core) in keys { next[key] = SettingsBridge.appValue(settings.get(key: core), for: key) }
+    for key in SettingsBridge.unchosen(settings) { next[key] = .unset }
     if next != values { values = next }
     UserDefaults.standard.set(bool(.pageSummaries), forKey: SettingsKey.pageSummaries.rawValue)
   }

@@ -2,10 +2,11 @@ import Testing
 @testable import ArdiaDesign
 
 @Suite struct BarPreferencesTests {
-  @Test func `the bar follows the page and stays untinted by default`() {
+  @Test func `the bar follows the page and takes the Space tint by default`() {
     let preferences = BarPreferences()
     #expect(preferences.matchesPage)
-    #expect(preferences.glassTint(for: SpaceLook(preset: .plum), incognito: false) == nil)
+    #expect(preferences.tinted)
+    #expect(BarPreferences(tinted: false).glassTint(for: SpaceLook(preset: .plum), incognito: false) == nil)
   }
 
   @Test func `a tinted bar takes the Space glass tint outside Incognito`() {

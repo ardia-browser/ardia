@@ -58,7 +58,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .color, .customTheme: .unset
     case .presetThemes: .text("{}")
     case .barMatchesPage: .bool(true)
-    case .barTint: .text(BarTint.none.rawValue)
+    case .barTint: .text(BarTint.bar.rawValue)
     case .schemeChoice: .text(SchemeChoice.system.rawValue)
     case .glassClarity: .number(0.5)
     case .keepsPlaying, .autoPictureInPicture: .bool(true)

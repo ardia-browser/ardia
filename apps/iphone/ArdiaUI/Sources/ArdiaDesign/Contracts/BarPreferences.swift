@@ -4,7 +4,7 @@ nonisolated public struct BarPreferences: Hashable, Sendable {
   public var matchesPage: Bool
   public var tinted: Bool
 
-  public init(matchesPage: Bool = true, tinted: Bool = false) {
+  public init(matchesPage: Bool = true, tinted: Bool = true) {
     self.matchesPage = matchesPage
     self.tinted = tinted
   }

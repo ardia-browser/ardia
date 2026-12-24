@@ -48,7 +48,7 @@ extension SettingsKey {
     }
   }
 
-  static let unreadSettings: Set<SettingsKey> = [.barMatchesPage, .barTint, .collapseBottomBar, .swipeNavigation]
+  static let unreadSettings: Set<SettingsKey> = [.collapseBottomBar, .swipeNavigation]
 
   static let readByTheCore: [SettingsKey: String] = [.clearDataOnExit: "\\.beginLeaving\\("]
 

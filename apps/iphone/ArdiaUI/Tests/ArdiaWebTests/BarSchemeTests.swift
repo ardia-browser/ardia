@@ -1,6 +1,5 @@
 import SwiftUI
 import Testing
-@testable import ArdiaBrowsing
 @testable import ArdiaWeb
 
 @Suite struct BarSchemeTests {

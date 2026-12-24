@@ -8,14 +8,12 @@ public protocol OnboardingSettings: AnyObject, Observable {
   var startedFromSettings: Bool { get }
   var archiveInterval: ArchiveInterval { get }
   var selectedPreset: SpacePreset { get }
-  var prefersGlass: Bool { get }
   var appearanceScheme: String { get }
   var searchEngineID: String { get }
   var deckGrid: Bool { get }
   func value(for key: OnboardingSettingKey) -> Bool
   func set(_ key: OnboardingSettingKey, to value: Bool)
   func setPreset(_ preset: SpacePreset)
-  func setPrefersGlass(_ glass: Bool)
   func setAppearanceScheme(_ scheme: String)
   func setSearchEngine(_ id: String)
   func setDeckGrid(_ grid: Bool)
@@ -29,12 +27,10 @@ extension OnboardingSettings {
   }
 
   public var selectedPreset: SpacePreset { .plum }
-  public var prefersGlass: Bool { true }
   public var appearanceScheme: String { "system" }
   public var searchEngineID: String { "google" }
   public var deckGrid: Bool { false }
   public func setPreset(_ preset: SpacePreset) {}
-  public func setPrefersGlass(_ glass: Bool) {}
   public func setAppearanceScheme(_ scheme: String) {}
   public func setSearchEngine(_ id: String) {}
   public func setDeckGrid(_ grid: Bool) {}

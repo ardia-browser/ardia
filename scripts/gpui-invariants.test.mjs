@@ -1741,7 +1741,8 @@ test("every WebKit request, even one inside define_class!, is sent only from the
       const raw = /^start_loading$/.test(fn?.name ?? "") && /loadRequest|loadFileURL/.test(call[0]);
       const gatedLoad = fn?.name === "load" && /FirstLoadTarget$/.test(trait) && /start_loading/.test(call[0]);
       const gatedStep = fn?.name === "step" && /StepTarget$/.test(trait);
-      if (!raw && !gatedLoad && !gatedStep) {
+      const listRepair = fn?.name === "repair_list" && path.endsWith("/page/macos/gate.rs") && /goToBackForwardListItem/.test(call[0]);
+      if (!raw && !gatedLoad && !gatedStep && !listRepair) {
         const line = code.slice(0, call.index).split("\n").length;
         offenders.push(`${path}:${line} ${call[0].replace(/\s+/g, " ")} in fn ${fn?.name ?? "?"}`);
       }
@@ -1818,6 +1819,15 @@ test("a Stop on a WebKit tab whose restored load hasn't started waits for that s
     "ask hold_stop_until_start before stop_load");
   assert.match(body("delegate.rs", "started"), /\bpass_on_held_stop\([^;]*\);\s*\}$/,
     "pass a held Stop on last, once the start is recorded");
+});
+
+test("a WebKit history repair is refused before anything else decides, by its own navigation and only as a history move", () => {
+  const folder = "crates/ardia-webkit/src/page/macos";
+  const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
+  assert.match(body("navigation.rs", "decide_navigation"), /^\{\s*if refuse_stopped_load\(delegate, action\) \{(?:(?!\breturn;)[^])*\breturn;\s*\}\s*let\s+repair\s*=\s*repair_named_by\s*\([^;]*;\s*if\s+repair\s*==\s*Some\s*\(\s*current_item\s*\(\s*web\s*\)\s*\)\s*&&\s*unsafe\s*\{\s*action\s*\.\s*navigationType\s*\(\s*\)\s*\}\s*==\s*WKNavigationType::BackForward\s*\{\s*handler\s*\.\s*call\s*\(\s*\(\s*WKNavigationActionPolicy::Cancel\b/,
+    "WebKit hands the repair's navigation to a link that gets in first, so refuse only a move to the entry the repair names, right after a stopped load and before a hold, policy or gate sees it");
+  assert.match(body("gate.rs", "repair_named_by"), /\bmain_frame_navigation\s*\(\s*action\s*\)\?\s*==\s*Retained::as_ptr\s*\(/,
+    "recognise the repair by the WKNavigation it returned, never by its URL or by being the next Back or Forward");
 });
 
 const pageDecisionBypass = /\bsite_settings::apply\s*\(|\bsite_gate::hold\s*\(|\.\s*give\s*\(\s*WKNavigationActionPolicy::Allow\b|\bhandler\s*\.\s*call\s*\(\s*\(\s*WKNavigationActionPolicy::Allow\b/;

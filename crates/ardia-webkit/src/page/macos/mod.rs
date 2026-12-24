@@ -129,6 +129,8 @@ pub struct Ivars {
     stopped_load: Cell<StoppedLoad>,
     own_navigations: RefCell<OwnNavigations<Retained<WKNavigation>>>,
     own_requests: RefCell<OwnNavigations<String>>,
+    list_repair: RefCell<Option<(Retained<WKNavigation>, usize)>>,
+    kept_address: RefCell<Option<Retained<NSURL>>>,
     early_stop: RefCell<EarlyStop<Retained<WKNavigation>>>,
 }
 
@@ -189,6 +191,8 @@ impl Ivars {
             stopped_load: Cell::default(),
             own_navigations: RefCell::new(OwnNavigations::default()),
             own_requests: RefCell::new(OwnNavigations::default()),
+            list_repair: RefCell::new(None),
+            kept_address: RefCell::new(None),
             early_stop: RefCell::new(EarlyStop::default()),
         }
     }

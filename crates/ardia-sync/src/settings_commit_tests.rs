@@ -12,7 +12,7 @@ use super::adapters::DeviceDetails;
 use super::keys::FileKeyStore;
 use super::store::durable::{read_capped, read_regular_capped};
 use super::vault::PlainFolders;
-use super::{Durable, RealFs, SETTING_EDITS_REFUSED, SyncEngine};
+use super::{Durable, RealFs, SETTING_EDITS_REFUSED, SyncEngine, choices};
 
 struct CappedReads {
     cap: AtomicU64,
@@ -208,6 +208,51 @@ fn a_setting_whose_own_step_is_refused_is_never_shown_as_applied() {
     drop(on);
     let relaunched = engine(data.path(), fs);
     assert!(!history_synced(&relaunched));
+}
+
+#[test]
+fn a_setting_that_crashes_while_it_is_saved_never_holds_up_the_next_one_or_a_quit() {
+    let _started = ardia_telemetry::test_client::start_shared(true);
+    refused_counted();
+    let (data, _folder, fs, on) = set_up(SMALL_CAP);
+    let synced = |engine: &SyncEngine, kind: &str| engine.doc.lock().types.get(kind).copied();
+    on.hooks.lock().setting_staged = Some(Arc::new(|| panic!("told to crash")));
+    let (answer, answered) = std::sync::mpsc::channel();
+    let ack = choices::ChoiceAck::new(move |landed| answer.send(landed).unwrap());
+    on.queue_type_synced_then("history", false, Some(ack));
+    on.queue_type_synced("bookmarks", false);
+    assert!(on.setting_edits_saved(), "the next setting still waits");
+    assert!(
+        !answered.try_recv().unwrap(),
+        "a crashed setting isn't saved"
+    );
+    assert!(history_synced(&on));
+    assert_eq!(synced(&on, "bookmarks"), Some(false));
+    assert_eq!(refused_counted(), 1);
+    let drained = on.shutdown_by(std::time::Instant::now() + std::time::Duration::from_secs(5));
+    assert!(drained.finished, "{drained:?}");
+    drop(on);
+    let relaunched = engine(data.path(), fs);
+    assert_eq!(synced(&relaunched, "bookmarks"), Some(false));
+}
+
+#[test]
+fn a_crash_while_showing_the_settings_never_holds_up_the_next_one() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let (_data, _folder, _fs, on) = set_up(SMALL_CAP);
+    on.queue_setting_edit(
+        |_| {},
+        |engine, _| {
+            engine.hooks.lock().publication_built = Some(Arc::new(|| panic!("told to crash")));
+            true
+        },
+        None,
+    );
+    assert!(on.setting_edits_saved());
+    assert!(on.hooks.lock().publication_built.is_none(), "it crashed");
+    on.queue_type_synced("bookmarks", false);
+    assert!(on.setting_edits_saved(), "the next setting still waits");
+    assert!(!on.published().types["bookmarks"]);
 }
 
 #[test]

@@ -77,6 +77,40 @@ fn a_save_held_at_its_rename_keeps_saved_by_waiting_until_it_lands() {
 }
 
 #[test]
+fn a_save_that_crashes_never_loses_the_next_pick_or_holds_up_a_quit() {
+    use ardia_state::settled::Settled;
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let data = tempfile::tempdir().unwrap();
+    launch_in(data.path());
+    let writes = super::STORE.with(|store| Arc::clone(&store.writes));
+    let crash = || {
+        writes
+            .crashes
+            .store(true, std::sync::atomic::Ordering::Relaxed)
+    };
+    let soon = || std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (reached, resume) = ardia_state::persistence::pause_next_rename_in(data.path());
+    crash();
+    set("ocean", true);
+    reached
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the icon save reached its rename");
+    set("midnight", true);
+    resume.send(()).unwrap();
+    assert_eq!(saved_by(soon()), Settled::DONE);
+    assert_eq!(
+        saved_in(data.path()),
+        serde_json::json!({ "icon": "midnight" })
+    );
+
+    crash();
+    set("plum-flat", true);
+    assert_eq!(saved_by(soon()), Settled::FAILED, "the quit goes on");
+    set("mono-flat", true);
+    assert_eq!(saved_by(soon()), Settled::DONE);
+}
+
+#[test]
 fn the_window_icon_is_prepared_off_the_ui_thread_and_skipped_once_the_desktop_refuses_it() {
     use super::Step;
     let _scope = crate::control_scope::ControlScope::isolated();

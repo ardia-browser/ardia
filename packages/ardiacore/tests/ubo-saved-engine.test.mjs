@@ -492,10 +492,23 @@ test("a reload asked for while another runs applies every later change, also aft
   await settlesWith(undo, [...lists, compiled(OLD)]);
   await settlesWith(() => (µb.selectedFilterLists = ["user-filters", "easylist"]), ["easylist", compiled(OLD)]);
   const { loadRedirectResources } = µb;
-  µb.loadRedirectResources = async () => {
-    throw new Error("can't be read");
+  const reloadThatFails = () => {
+    µb.loadRedirectResources = () => new Promise((_, fail) => time.set(() => fail(new Error("can't be read")), 2_000));
+    const failed = assert.rejects(µb.loadFilterLists(), /can't be read/);
+    µb.loadRedirectResources = loadRedirectResources;
+    return failed;
   };
-  await assert.rejects(µb.loadFilterLists(), /can't be read/);
-  µb.loadRedirectResources = loadRedirectResources;
-  await settlesWith(undo, ["easylist", compiled(OLD)]);
+  const alone = reloadThatFails();
+  await time.runTo(time.now() + 3_000);
+  await alone;
+  const next = µb.loadFilterLists();
+  await time.runTo(time.now() + 20_000);
+  await next;
+  const failed = reloadThatFails();
+  await time.runTo(time.now() + 1_000);
+  await undo();
+  const queued = µb.loadFilterLists();
+  await time.runTo(time.now() + 20_000);
+  await Promise.all([failed, queued]);
+  assert.deepEqual(plain(extended.active).toSorted(), ["easylist", compiled(OLD)].toSorted());
 });

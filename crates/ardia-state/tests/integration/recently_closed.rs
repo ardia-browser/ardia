@@ -285,6 +285,21 @@ fn pin_away_from_home(w: &mut World, window: &WindowId) -> TabId {
     pin
 }
 
+#[test]
+fn closing_a_pin_keeps_pages_that_differ_only_by_a_trailing_slash() {
+    let mut w = World::new();
+    let window = w.open();
+    let pin = pin_away_from_home(&mut w, &window);
+    let pages = ["https://page.example/docs", "https://page.example/docs/"];
+    for page in pages {
+        go_to(&mut w, &pin, page);
+        w.close(&[&pin]);
+    }
+    let mut listed = pages_listed(&w);
+    listed.sort();
+    assert_eq!(listed, pages);
+}
+
 fn copy_in(w: &World, window: &WindowId, pin: &TabId) -> TabId {
     w.order(window)
         .into_iter()
@@ -369,7 +384,7 @@ fn relaunched_pin_in_two_windows(asleep: bool) -> (World, TabId, TabId) {
     w.act(Action::ActivateTab { tab: shown });
     w.open_tab(&first, "https://front.example/");
     w.open_tab(&second, "https://front.example/");
-    w.state = reloaded(&w.state, w.now).into();
+    w.state = reloaded(&w.state, w.now);
     let copy = copy_in(&w, &second, &pin);
     let pin = copy_in(&w, &first, &pin);
     if !asleep {
@@ -389,9 +404,11 @@ fn closing_a_sleeping_copy_lists_nothing_while_its_page_plays_elsewhere() {
     check_invariants(&w.state);
 }
 
+type Closes = fn(&TabId, &TabId) -> Vec<Action>;
+
 #[test]
 fn closing_a_pin_with_a_sleeping_copy_lists_its_page_once() {
-    let closes: [(&str, bool, fn(&TabId, &TabId) -> Vec<Action>); 4] = [
+    let closes: [(&str, bool, Closes); 4] = [
         ("both asleep, one after the other", true, |pin, copy| {
             vec![close(&[copy]), close(&[pin])]
         }),

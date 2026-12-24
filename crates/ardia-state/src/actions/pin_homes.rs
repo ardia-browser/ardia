@@ -69,7 +69,7 @@ fn same_pin_page(a: &ClosedTab, b: &ClosedTab) -> bool {
         && b.pinned_tile
         && a.tab.profile_id == b.tab.profile_id
         && pin_of(a) == pin_of(b)
-        && same_address(&a.tab.url, &b.tab.url)
+        && a.tab.url == b.tab.url
 }
 
 pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {

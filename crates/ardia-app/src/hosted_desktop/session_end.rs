@@ -472,8 +472,8 @@ mod tests {
         if scenario == "hangup ignored" {
             send(libc::SIGHUP, me);
             std::thread::sleep(SOON);
-            let status = std::fs::read_to_string("/proc/self/status").unwrap();
-            assert!(is_set(&status, "SigIgn:", libc::SIGHUP), "{status}");
+            let hangup = swap_handler(libc::SIGHUP, None).unwrap();
+            assert_eq!(hangup.sa_sigaction, libc::SIG_IGN);
             assert!(is_ours(libc::SIGTERM), "an ignored SIGHUP ended the app");
         }
         send(signals[0], me);

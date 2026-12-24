@@ -1,4 +1,5 @@
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 nonisolated enum RowMetrics {
@@ -63,6 +64,7 @@ struct SearchRowActions {
 }
 
 struct SearchRowView: View, Equatable {
+  let session: SearchSession
   let row: SearchRow
   let typedPrefix: Int?
   let incognito: Bool
@@ -75,7 +77,7 @@ struct SearchRowView: View, Equatable {
   @ScaledMetric(relativeTo: .body) private var tile = RowMetrics.tile
 
   nonisolated static func == (lhs: SearchRowView, rhs: SearchRowView) -> Bool {
-    lhs.row == rhs.row && lhs.typedPrefix == rhs.typedPrefix && lhs.incognito == rhs.incognito
+    lhs.session == rhs.session && lhs.row == rhs.row && lhs.typedPrefix == rhs.typedPrefix && lhs.incognito == rhs.incognito
       && lhs.highlighted == rhs.highlighted && lhs.wraps == rhs.wraps && lhs.placement == rhs.placement
   }
 

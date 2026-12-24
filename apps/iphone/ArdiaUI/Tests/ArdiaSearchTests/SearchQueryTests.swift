@@ -854,4 +854,32 @@ struct SearchGeometryTests {
     #expect(toggle.contains("SearchFieldAccessoryButton("))
     #expect(toggle.contains(#"title: "Voice Search""#))
   }
+
+  @Test func `a result row is rebuilt when its stage is handed another search`() {
+    let row = SearchRow(id: "q", kind: .query(text: "swift", url: "", bangEngine: nil, remembered: false))
+    let actions = SearchRowActions(
+      open: { _ in },
+      fill: { _ in },
+      copyLink: { _ in },
+      copyValue: { _ in },
+      share: { _ in },
+      openOtherSide: { _ in },
+      delete: { _ in }
+    )
+    func view(_ session: SearchSession) -> SearchRowView {
+      SearchRowView(
+        session: session,
+        row: row,
+        typedPrefix: nil,
+        incognito: true,
+        highlighted: false,
+        wraps: false,
+        placement: .phone,
+        actions: actions
+      )
+    }
+    let normal = SearchSession(anchor: nil, incognito: false)
+    #expect(view(normal) == view(normal))
+    #expect(view(normal) != view(SearchSession(anchor: nil, incognito: true)))
+  }
 }

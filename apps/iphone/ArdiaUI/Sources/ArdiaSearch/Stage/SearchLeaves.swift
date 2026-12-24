@@ -29,6 +29,7 @@ nonisolated struct SearchListScroll: Equatable, Sendable {
 }
 
 struct SearchCompanion: View {
+  let session: SearchSession
   let query: SearchQuery
   let width: CGFloat
   let allowsPins: Bool
@@ -176,6 +177,7 @@ struct SearchCompanion: View {
     return VStack(spacing: 0) {
       ForEach(opensUpward ? ranked.reversed() : ranked, id: \.element.id) { index, row in
         SearchRowView(
+          session: session,
           row: row,
           typedPrefix: row.typedPrefixLength(for: typed),
           incognito: incognito,

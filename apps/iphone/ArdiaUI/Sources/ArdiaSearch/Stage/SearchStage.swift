@@ -173,6 +173,7 @@ struct SearchStage: View {
 
   private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat, listsPins: Bool, upwardLimit: CGFloat? = nil) -> some View {
     SearchCompanion(
+      session: session,
       query: query,
       width: width,
       allowsPins: opened && listsPins,

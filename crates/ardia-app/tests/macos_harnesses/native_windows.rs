@@ -139,12 +139,16 @@ mod macos {
                     && (at.origin.y - from.origin.y).abs() <= 40.0
             };
             run.check(
-                &format!("a new window ({name}) is only ever placed beside its source at full size"),
+                &format!(
+                    "a new window ({name}) is only ever placed beside its source at full size"
+                ),
                 !set.is_empty() && set.iter().all(near),
             );
             let at = frame(made);
             run.check(
-                &format!("a new window ({name}) ends at full size, shifted only where there is room"),
+                &format!(
+                    "a new window ({name}) ends at full size, shifted only where there is room"
+                ),
                 same_size(at, from) && (at.origin != from.origin) == shift,
             );
             close(made);

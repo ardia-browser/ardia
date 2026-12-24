@@ -259,10 +259,16 @@ struct WaylandHostedWindow {
   void FallBackIfStillFailing();
 };
 ''' + record + '\n' + fallback + r'''
+struct Buffer {
+  std::optional<bool> explicit_sync;
+  void set_attached_with_explicit_sync(bool value) { explicit_sync = value; }
+};
 struct Surface {
   WaylandHostedWindow* root_window_ = nullptr;
   bool surface_sync_ = false;
+  Buffer buffer;
   struct {
+    Buffer* buffer = nullptr;
     gfx::GpuFenceHandle acquire_fence;
     std::vector<int> damage_px;
     int buffer_id = 0;
@@ -270,6 +276,8 @@ struct Surface {
   int attached = 0;
   void AttachBuffer(std::nullptr_t) { pending_state_.buffer_id = 0; }
   std::optional<bool> Apply(int id, bool fence, std::optional<bool> result) {
+    buffer = {};
+    pending_state_.buffer = &buffer;
     pending_state_.buffer_id = id;
     pending_state_.damage_px.push_back(id);
     if (fence) pending_state_.acquire_fence.present = true;
@@ -289,8 +297,11 @@ int main() {
   assert(page.pending_state_.buffer_id == 0);
   assert(page.pending_state_.acquire_fence.is_null());
   assert(page.pending_state_.damage_px.empty());
+  assert(!page.buffer.explicit_sync.has_value());
   assert(page.Apply(2, false, false).value());
+  assert(page.buffer.explicit_sync == false);
   assert(page.Apply(3, true, true).value());
+  assert(page.buffer.explicit_sync == true);
   page.surface_sync_ = true;
   assert(!page.Apply(4, true, std::nullopt).has_value());
   assert(page.pending_state_.acquire_fence.is_null());

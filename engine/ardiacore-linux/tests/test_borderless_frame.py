@@ -80,8 +80,7 @@ class BorderlessFrameTests(unittest.TestCase):
         toplevel = files['ui/ozone/platform/wayland/host/xdg_toplevel.cc']
         self.contains('void (*g_ardia_linux_compositor_decoration_changed)(gfx::AcceleratedWidget widget) = nullptr;\n\n'
                       'namespace ui {\n', toplevel)
-        self.contains('  self->decoration_mode_ = ToDecorationMode(mode);\n'
-                      '  self->compositor_decoration_mode_ = mode;\n'
+        self.contains('  self->compositor_decoration_mode_ = mode;\n'
                       '  if (g_ardia_linux_compositor_decoration_changed && self->window()) {\n'
                       '    g_ardia_linux_compositor_decoration_changed(self->window()->GetWidget());\n  }\n}\n', toplevel)
         self.assertNotIn('g_ardia_linux_compositor_decoration_mode', PATCH.read_text())
@@ -129,7 +128,7 @@ class BorderlessFrameTests(unittest.TestCase):
                       '  if (ArdiaLinuxBorderlessFrame(GetBrowserView())) {\n    return 0;\n  }\n', native)
         self.contains('    gfx::Canvas* canvas) const {\n'
                       '  if (ArdiaLinuxBorderlessFrame(GetBrowserView())) {\n    return;\n  }\n'
-                      '  layout_->GetFrameProvider()->PaintWindowFrame(\n', native)
+                      '  auto* frame_provider = layout_->GetFrameProvider();\n', native)
 
     def test_a_thin_band_along_the_edges_still_resizes_the_window(self):
         view = self.patched()['browser_frame_view_linux.cc']
@@ -153,9 +152,11 @@ class BorderlessFrameTests(unittest.TestCase):
                       '  UpdateDecorationInsets();\n}\n',
                       files['ui/ozone/platform/x11/x11_window.cc'])
         self.contains('void BrowserDesktopWindowTreeHostLinux::FrameTypeChanged() {\n'
-                      '  DesktopWindowTreeHostPlatform::FrameTypeChanged();\n  UpdateFrameHints();\n'
+                      '  if (!ArdiaLinuxBorderlessFrame(browser_view_)) {\n'
+                      '    DesktopWindowTreeHostLinux::FrameTypeChanged();\n    return;\n  }\n'
+                      '  DesktopWindowTreeHostPlatform::FrameTypeChanged();\n'
                       '  if (auto* x11_extension = GetX11Extension()) {\n'
-                      '    x11_extension->RefreshDecorationInsets();\n  }\n}\n',
+                      '    x11_extension->RefreshDecorationInsets();\n  }\n  UpdateFrameHints();\n}\n',
                       files['browser_desktop_window_tree_host_linux.cc'])
         refresh = self.host[self.host.index('void ShellHostView::RefreshEngineFrame() {'):]
         self.contains('GetWidget()->FrameTypeChanged();', refresh[:refresh.index('\n}\n')])

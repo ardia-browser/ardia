@@ -1060,9 +1060,8 @@ mod macos {
                 scene.insert_liquid_glass(*region);
             }
             scene.finish();
-            if window.draw(&scene) {
-                finish_single_present(&*window);
-            }
+            assert!(drawn(&*window, &scene));
+            finish_single_present(&*window);
             unsafe {
                 let _: () = msg_send![&*host_window, displayIfNeeded];
             }
@@ -1095,10 +1094,15 @@ mod macos {
             tiles.contains(&button_view),
             "the button takes the view of the tile that left"
         );
-        assert!(group_sizes().contains(&[60., 40.]));
+        let sizes = group_sizes();
+        assert!(sizes.contains(&[60., 40.]));
         assert!(
-            !group_sizes().contains(&[90., 28.]),
+            !sizes.contains(&[90., 28.]),
             "the tiles' group also draws the button"
+        );
+        assert!(
+            !sizes.contains(&[70., 44.]),
+            "the tiles' group still draws the tile that left"
         );
 
         drop(window);

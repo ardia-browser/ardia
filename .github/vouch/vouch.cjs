@@ -665,16 +665,21 @@ async function candidateWorkflowsForRerun(session, pr) {
   return GATED_WORKFLOWS.filter((workflow) => matched.has(workflow));
 }
 
-async function coreRateLimitRemaining(session) {
+function rerunFloorOf(limit) {
+  return typeof limit === "number" && limit > 0 ? Math.min(SWEEP_RERUN_MIN_REMAINING, Math.floor(limit / 2)) : SWEEP_RERUN_MIN_REMAINING;
+}
+
+async function coreRateLimitStatus(session) {
   const rateLimit = session.github.rest && session.github.rest.rateLimit;
-  if (!rateLimit || typeof rateLimit.get !== "function") return Infinity;
+  if (!rateLimit || typeof rateLimit.get !== "function") return { remaining: Infinity, floor: SWEEP_RERUN_MIN_REMAINING };
   try {
     const { data } = await rateLimit.get();
-    const remaining = data && data.resources && data.resources.core && data.resources.core.remaining;
-    return typeof remaining === "number" ? remaining : 0;
+    const core = data && data.resources && data.resources.core;
+    const remaining = core && typeof core.remaining === "number" ? core.remaining : 0;
+    return { remaining, floor: rerunFloorOf(core && core.limit) };
   } catch (error) {
     session.core.warning(`Could not read REST rate limit (${error.message}); stopping sweep build re-runs`);
-    return 0;
+    return { remaining: 0, floor: SWEEP_RERUN_MIN_REMAINING };
   }
 }
 
@@ -1485,12 +1490,12 @@ async function sweep(session, { dryRun }) {
   }
   if (!dryRun && mayHaveWaitingBuild.length) {
     for (let index = 0; index < mayHaveWaitingBuild.length; index += 1) {
-      const remaining = await coreRateLimitRemaining(session);
-      if (remaining < SWEEP_RERUN_MIN_REMAINING) {
+      const { remaining, floor } = await coreRateLimitStatus(session);
+      if (remaining < floor) {
         const skipped = mayHaveWaitingBuild.length - index;
-        report.rerunStopped = { remaining, skipped };
+        report.rerunStopped = { remaining, floor, skipped };
         core.warning(
-          `Stopped sweep build re-runs with ${remaining} core REST requests remaining (budget floor ${SWEEP_RERUN_MIN_REMAINING}); ${skipped} pull ${skipped === 1 ? "request" : "requests"} left unchecked`,
+          `Stopped sweep build re-runs with ${remaining} core REST requests remaining (budget floor ${floor}); ${skipped} pull ${skipped === 1 ? "request" : "requests"} left unchecked`,
         );
         break;
       }
@@ -1502,8 +1507,8 @@ async function sweep(session, { dryRun }) {
         }
       } catch (error) {
         const skipped = mayHaveWaitingBuild.length - index;
-        const left = await coreRateLimitRemaining(session);
-        report.rerunStopped = { remaining: left, skipped, error: error.message };
+        const status = await coreRateLimitStatus(session);
+        report.rerunStopped = { remaining: status.remaining, floor: status.floor, skipped, error: error.message };
         core.warning(
           `Stopped sweep build re-runs on pull request #${pr.number} (${error.message}); ${skipped} pull ${skipped === 1 ? "request" : "requests"} left unchecked`,
         );

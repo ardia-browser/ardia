@@ -180,6 +180,7 @@ function fakeGithub({
   defaultBranch = "main",
   unassignable = [],
   rateLimit = 5000,
+  rateLimitCap = 5000,
   rerunSuites = null,
 } = {}) {
   const calls = [];
@@ -201,7 +202,7 @@ function fakeGithub({
             ? (remainingQueue.length > 1 ? remainingQueue.shift() : remainingQueue[0])
             : rateLimit;
         if (value instanceof Error) throw value;
-        return { data: { resources: { core: { remaining: value } } } };
+        return { data: { resources: { core: { limit: rateLimitCap, remaining: value } } } };
       }),
     },
     repos: {
@@ -726,12 +727,29 @@ test("sweep stops build re-runs cleanly below 2500 remaining REST requests and s
   });
   const { result, core } = await invoke("run", { github, eventName: "schedule", now: () => Date.parse(later) });
   assert.deepEqual(result.rerun.map((item) => item.number), [1]);
-  assert.deepEqual(result.rerunStopped, { remaining: 2499, skipped: 2 });
+  assert.deepEqual(result.rerunStopped, { remaining: 2499, floor: 2500, skipped: 2 });
   assert.ok(core.warnings.some((w) => w.includes("2499") && w.includes("2 pull requests left unchecked")));
   assert.deepEqual(result.claims.released, [{ number: 30, logins: ["stranger"] }]);
   assert.ok(result.rules.some((change) => change.number === 40 && change.add.includes(vouch.READY)));
   assert.equal(core.summaries.length, 1);
   assert.match(core.summaries[0], /2499 core REST requests remaining \(2 pull requests left unchecked\)/);
+});
+
+test("sweep derives a 500-request floor on a 1000-limit GITHUB_TOKEN so newly vouched builds still start", async () => {
+  const github = fakeGithub({
+    rateLimitCap: 1000,
+    rateLimit: [800, 499],
+    pulls: [
+      pr(1, "alice", { labels: [vouch.UNVOUCHED], sha: "a1", updated_at: OLD }),
+      pr(2, "alice", { labels: [vouch.UNVOUCHED], sha: "a2", updated_at: OLD }),
+    ],
+    runs: { a1: [runOf(1, 101)], a2: [runOf(2, 201)] },
+    jobs: { 101: GATE_SKIPPED, 201: GATE_SKIPPED },
+  });
+  const { result, core } = await invoke("run", { github, eventName: "schedule" });
+  assert.deepEqual(result.rerun.map((item) => item.number), [1]);
+  assert.deepEqual(result.rerunStopped, { remaining: 499, floor: 500, skipped: 1 });
+  assert.ok(core.warnings.some((w) => w.includes("499") && w.includes("budget floor 500") && w.includes("1 pull request left unchecked")));
 });
 
 test("sweep stops re-runs immediately when rateLimit starts below 2500 or fails to read, and still finishes the sweep", async () => {

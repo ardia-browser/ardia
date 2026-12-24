@@ -126,8 +126,9 @@ jobs:
             draft=$DRAFT
             labels=$LABELS
             if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
-              draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
-              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+              pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.draft) \([.labels[].name])"')
+              draft=${pull%% *}
+              labels=${pull#* }
             fi
             case "$labels" in *'"full-ci"'* | *'"land"'*) force_native=true ;; esac
             if [ "$draft" = true ] && [ "$force_native" = false ]; then

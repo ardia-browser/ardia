@@ -25,6 +25,53 @@ test("nightly publications wait behind pending stable updates to the shared Arch
   assert.deepEqual(publish.concurrency, { group: "arch-repo", queue: "max" });
 });
 
+test("no workflow step reads the same pull request twice", () => {
+  for (const path of globSync(".github/workflows/*.yml", { cwd: REPO })) {
+    for (const [name, job] of Object.entries(YAML.parse(repoFile(path), { merge: true }).jobs || {})) {
+      for (const step of job.steps || []) {
+        const reads = [...(step.run || "").matchAll(/gh api "?(repos\/[^\s"]+\/pulls\/[^\s"]+)/g)].map(([, route]) => route);
+        assert.equal(new Set(reads).size, reads.length, `${path} ${name}: ${step.name || step.id} fetches ${reads.join(", ")}`);
+      }
+    }
+  }
+});
+
+test("a re-run resolves draft and labels from one pull request read, and a first attempt from none", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "draft-step-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const resolve = (file, job, env, gh = 'printf "%s\\n" "$LIVE"') => {
+    const step = YAML.parse(workflow(file)).jobs[job].steps.find((item) => item.id === "draft");
+    const [output, calls] = [join(dir, "output"), join(dir, "calls")];
+    writeFileSync(output, "");
+    writeFileSync(calls, "");
+    const stub = `gh() { printf "%s\\n" "$2" >>"$CALLS"; ${gh}; }`;
+    const run = spawnSync("bash", ["-c", `${stub}\n${step.run}`], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "o/r", PR: "7", GITHUB_OUTPUT: output, CALLS: calls, ...env },
+    });
+    return {
+      status: run.status,
+      outputs: Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").filter((line) => line && !line.startsWith("::")).map((line) => line.split("="))),
+      calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean),
+    };
+  };
+  const cases = [
+    ["false []", { macos: "true", full_ci: "false", land: "true" }, { heavy: "true", force_native: "false" }],
+    ["true []", { macos: "false", full_ci: "false", land: "false" }, { heavy: "false", force_native: "false" }],
+    ['true ["needs review","full-ci"]', { macos: "true", full_ci: "true", land: "false" }, { heavy: "true", force_native: "true" }],
+    ['true ["two words","land"]', { macos: "true", full_ci: "false", land: "true" }, { heavy: "true", force_native: "true" }],
+  ];
+  for (const [live, gpui, mobile] of cases) {
+    for (const [file, job, outputs] of [["gpui.yml", "plan", gpui], ["mobile-core.yml", "changes", mobile]]) {
+      const [draft, labels] = [live.slice(0, live.indexOf(" ")), live.slice(live.indexOf(" ") + 1)];
+      const stale = { DRAFT: draft === "true" ? "false" : "true", LABELS: '["stale"]', LIVE: live };
+      assert.deepEqual(resolve(file, job, { ...stale, GITHUB_RUN_ATTEMPT: "2" }), { status: 0, outputs, calls: ["repos/o/r/pulls/7"] }, `${file} re-run: ${live}`);
+      assert.deepEqual(resolve(file, job, { DRAFT: draft, LABELS: labels, GITHUB_RUN_ATTEMPT: "1" }), { status: 0, outputs, calls: [] }, `${file} first attempt: ${live}`);
+      assert.notEqual(resolve(file, job, { ...stale, GITHUB_RUN_ATTEMPT: "2" }, "return 1").status, 0, `${file} stops when the read fails`);
+    }
+  }
+});
+
 test("GPUI release smoke records failed extraction and returns its failure status", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-ux-setup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

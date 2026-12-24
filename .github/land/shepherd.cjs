@@ -42,6 +42,8 @@ const MAX_WAKE_NUMBERS = 20;
 const CACHES_WORKFLOW = "caches.yml";
 const CACHE_USAGE_ROUTE = "GET /repos/{owner}/{repo}/actions/cache/usage";
 const CACHE_DISPATCH_BYTES = 7.5e9;
+const CACHE_URGENT_BYTES = 8.5e9;
+const CACHE_PRUNE_COOLDOWN_MS = 30 * 60 * 1000;
 const FLAKY_PATH = path.join(__dirname, "flaky.json");
 const OWNER_PATH = path.join(__dirname, "..", "OWNER.td");
 
@@ -542,7 +544,14 @@ async function fetchCacheUsage(github, repo) {
   return null;
 }
 
-async function guardCacheUsage(github, repo, defaultBranch, core, dryRun) {
+function cachePruneDue(bytes, now, lastPruneAt) {
+  if (!Number.isFinite(bytes) || bytes <= CACHE_DISPATCH_BYTES) return false;
+  if (bytes > CACHE_URGENT_BYTES) return true;
+  const elapsed = now - Date.parse(lastPruneAt || "");
+  return !(elapsed >= 0 && elapsed < CACHE_PRUNE_COOLDOWN_MS);
+}
+
+async function guardCacheUsage(github, repo, defaultBranch, core, dryRun, now = Date.now(), lastPruneAt = null) {
   try {
     const response = await fetchCacheUsage(github, repo);
     if (!response) {
@@ -551,7 +560,7 @@ async function guardCacheUsage(github, repo, defaultBranch, core, dryRun) {
     }
     const { data } = response;
     const bytes = Number(data && data.active_caches_size_in_bytes);
-    if (!Number.isFinite(bytes) || bytes <= CACHE_DISPATCH_BYTES) return null;
+    if (!cachePruneDue(bytes, now, lastPruneAt)) return null;
     if (!dryRun) {
       await github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: CACHES_WORKFLOW, ref: defaultBranch });
     }
@@ -802,8 +811,9 @@ async function run({ github, context, core, now = Date.now(), appToken = process
     entries.push(boardEntry(pr, verdict, reasons, flagged));
   }
 
-  const cacheAction = await guardCacheUsage(github, repo, defaultBranch, core, dryRun);
+  const cacheAction = await guardCacheUsage(github, repo, defaultBranch, core, dryRun, now, state.cachePruneAt);
   if (cacheAction) actions.push(cacheAction);
+  const cachePruneAt = cacheAction ? new Date(now).toISOString() : state.cachePruneAt;
 
   const wakeAction = await wakeLand(github, repo, defaultBranch, pickLandWakeTarget(prs, byHead, unseenSiblings, rawVerdicts, rerunNumbers), core, dryRun, now);
   if (wakeAction) actions.push(wakeAction);
@@ -826,7 +836,7 @@ async function run({ github, context, core, now = Date.now(), appToken = process
     autoMergeAllowed,
     prs: entries,
     actions,
-    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP) },
+    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), cachePruneAt },
   };
   if (dryRun) core.info(JSON.stringify({ actions, prs: entries.length }, null, 1));
   else await writeBoard(github, repo, board, refSha);
@@ -849,6 +859,9 @@ module.exports = {
   CACHES_WORKFLOW,
   CACHE_USAGE_ROUTE,
   CACHE_DISPATCH_BYTES,
+  CACHE_URGENT_BYTES,
+  CACHE_PRUNE_COOLDOWN_MS,
+  cachePruneDue,
   guardCacheUsage,
   gateStateMatches,
   pickLandWakeTarget,

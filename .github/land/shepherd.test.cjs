@@ -957,6 +957,25 @@ test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun,
   assert.match(warnings.join("\n"), /cache usage guard: dispatch 502/);
 });
 
+test("a cache prune holds off the next one for 30 minutes unless usage passes 8.5 GB", async () => {
+  const boardWith = (cachePruneAt) => ({ version: shepherd.BOARD_VERSION, state: { cachePruneAt } });
+  const shepherded = async (cacheUsage, cachePruneAt, options = {}) => {
+    const github = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage, state: boardWith(cachePruneAt), ...options });
+    const board = await shepherd.run({ github, context, core, now: NOW, appToken: "" });
+    return { dispatched: github.calls.filter((call) => call.kind === "dispatch").length, cachePruneAt: board.state.cachePruneAt };
+  };
+  const started = ago(0);
+  assert.deepEqual(await shepherded(7.7e9, undefined), { dispatched: 1, cachePruneAt: started });
+  assert.deepEqual(await shepherded(7.7e9, ago(5)), { dispatched: 0, cachePruneAt: ago(5) });
+  assert.deepEqual(await shepherded(8.5e9, ago(29)), { dispatched: 0, cachePruneAt: ago(29) });
+  assert.deepEqual(await shepherded(7.7e9, ago(30)), { dispatched: 1, cachePruneAt: started });
+  assert.deepEqual(await shepherded(8.6e9, ago(5)), { dispatched: 1, cachePruneAt: started });
+  assert.deepEqual(await shepherded(7.4e9, ago(60)), { dispatched: 0, cachePruneAt: ago(60) });
+  assert.deepEqual(await shepherded(7.7e9, ago(60), { dispatchError: new Error("502") }), { dispatched: 0, cachePruneAt: ago(60) });
+  for (const unusable of ["garbage", ago(-10), null]) assert.equal(shepherd.cachePruneDue(7.7e9, NOW, unusable), true, String(unusable));
+  for (const bytes of [NaN, 0, shepherd.CACHE_DISPATCH_BYTES]) assert.equal(shepherd.cachePruneDue(bytes, NOW, null), false, String(bytes));
+});
+
 test("the cache-usage guard uses the real REST route, falls back to getActionsCacheUsage, and warns when unavailable", async () => {
   const source = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
   assert.ok(source.includes("GET /repos/{owner}/{repo}/actions/cache/usage"));

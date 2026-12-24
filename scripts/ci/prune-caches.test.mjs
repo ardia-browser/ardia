@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GB, matchesPrefix, openCachedPulls, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
+import { cachesNeedingPullState, GB, matchesPrefix, openCachedPulls, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 
 const YAML = requirePackage("yaml");
@@ -55,6 +55,28 @@ test("PR lookups skip branches, deduplicate merge refs and paginate only above 2
     assert.deepEqual(args, ["api", "--paginate", "repos/o/r/pulls?state=open&per_page=100", "--jq", ".[].number"]);
     return "1\n21\n";
   }), [1, 21]);
+});
+
+test("PR state is read only for caches no prefix rule already deletes, and the plan stays the same", () => {
+  const rules = { newestOnly: [], mainOnly: ["node-cache-"], dropPrefixes: ["pods-"] };
+  const caches = [
+    cache(1, "node-cache-a", "refs/pull/1/merge", "2026-12-01"),
+    cache(2, "pods-a", "refs/pull/2/merge", "2026-12-02"),
+    cache(3, "turbo-a", "refs/pull/3/merge", "2026-12-03"),
+    cache(4, "turbo-b", "refs/pull/4/merge", "2026-12-04"),
+    cache(5, "node-cache-b", MAIN, "2026-12-05"),
+  ];
+  const calls = [];
+  const openPulls = openCachedPulls("o/r", cachesNeedingPullState(caches, rules), (args) => {
+    calls.push(args[1]);
+    return args[1].endsWith("/4") ? "open" : "closed";
+  });
+  assert.deepEqual(calls, ["repos/o/r/pulls/3", "repos/o/r/pulls/4"]);
+  const doomed = plan({ ...rules, caches, openPulls });
+  assert.deepEqual(doomed.map((item) => item.id), [1, 2, 3]);
+  assert.deepEqual(doomed.map((item) => item.id), plan({ ...rules, caches, openPulls: [1, 2, 4] }).map((item) => item.id));
+  assert.match(doomed[0].why, /only refs\/heads\/main keeps node-cache- caches/);
+  assert.match(doomed[2].why, /#3 is closed/);
 });
 
 test("each kept Rust target and nextest runner retains its own newest version on main while Blacksmith-only toolchains and nextest are dropped", () => {

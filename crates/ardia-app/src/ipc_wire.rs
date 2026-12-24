@@ -49,11 +49,7 @@ fn listing_gap(coordinator: &AppCoordinator, method: &str) -> Option<StartGap> {
         .flatten()
 }
 
-fn listing_reply(
-    id: Value,
-    answer: Result<Value, ControlError>,
-    gap: Option<StartGap>,
-) -> Value {
+fn listing_reply(id: Value, answer: Result<Value, ControlError>, gap: Option<StartGap>) -> Value {
     let gap = gap.filter(|_| answer.is_ok());
     let mut reply = reply(id, answer);
     if let Some(gap) = gap {

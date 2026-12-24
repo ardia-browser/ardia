@@ -15,6 +15,11 @@ impl MockUiHost {
         self.recorded.lock().last_extension_anchor.take()
     }
 
+    pub fn set_settings_extension_install(&self, install: Option<ExtensionInstallView>) {
+        self.recorded.lock().settings_install = install;
+        self.signal.emit(HostTopics::EXTENSIONS);
+    }
+
     pub fn set_extension_install(&self, window: WindowId, install: ExtensionInstallView) {
         self.recorded.lock().installs.insert(window, install);
         self.signal.emit(HostTopics::EXTENSIONS);

@@ -223,6 +223,7 @@ pub struct SettingsWindowView {
     search_empty_noted: bool,
     blocker_outage_noted: bool,
     last_blocker: Option<crate::site::model::ContentBlockerView>,
+    last_install: Option<(String, bool)>,
     pub(crate) rename_input: Entity<TextInput>,
     pub(crate) rename_sheet: Option<ardia_state::ProfileId>,
     pub(crate) container_name: Entity<TextInput>,
@@ -329,6 +330,7 @@ impl SettingsWindowView {
             }),
             cx.on_release(|this, cx| {
                 this.host.settings_pane_shown(None);
+                this.host.settings_closed();
                 this.save_edits(cx);
                 crate::window::set_theme_key_look_hold(false, &mut this.holding_theme_key_look, cx);
             }),
@@ -396,6 +398,7 @@ impl SettingsWindowView {
         let host_link = HostLink::new(
             host.host_signal(),
             HostTopics::SYNC
+                | HostTopics::EXTENSIONS
                 | HostTopics::APP_ICONS
                 | HostTopics::PLUGINS
                 | HostTopics::PEOPLE
@@ -451,6 +454,7 @@ impl SettingsWindowView {
             search_empty_noted: false,
             blocker_outage_noted: false,
             last_blocker,
+            last_install: None,
             rename_input,
             rename_sheet: None,
             container_name,
@@ -935,6 +939,20 @@ impl SettingsWindowView {
     }
 
     fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
+        if topics.contains(HostTopics::EXTENSIONS) {
+            let install = self
+                .host
+                .settings_extension_install()
+                .map(|install| (install.request_id, install.icon.is_some()));
+            if install != self.last_install {
+                self.last_install = install;
+                cx.notify();
+            }
+        }
+        let topics = topics.without(HostTopics::EXTENSIONS);
+        if topics.is_empty() {
+            return;
+        }
         if topics == HostTopics::APP_ICONS {
             cx.notify();
             return;
@@ -2248,6 +2266,14 @@ impl SettingsWindowView {
     }
 
     pub(crate) fn dismiss_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(install) = self.host.settings_extension_install() {
+            self.host
+                .extension_command(crate::host::ExtensionCommand::ResolveInstall {
+                    request_id: install.request_id,
+                    accepted: false,
+                });
+            return;
+        }
         if automations::cancel_rule_drag(window, cx) {
             cx.notify();
         } else if self.sync.sheet.is_some() && self.menu.is_none() && !self.scale_menu {

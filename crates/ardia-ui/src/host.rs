@@ -302,6 +302,8 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn raise_window(&self, _window_id: WindowId) {}
     fn settings_pane_shown(&self, _pane: Option<&'static str>) {}
 
+    fn settings_closed(&self) {}
+
     fn replace_note(&self, _tab_id: &TabId) -> Option<ReplaceNote> {
         None
     }
@@ -361,6 +363,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
 
     fn side_panel_wanted(&self, window_id: &WindowId) -> bool {
         self.side_panel(window_id).is_some()
+    }
+
+    fn settings_extension_install(&self) -> Option<crate::host_data::ExtensionInstallView> {
+        None
     }
 
     fn extension_install(

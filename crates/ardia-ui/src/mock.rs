@@ -412,6 +412,7 @@ struct Recorded {
     icon_themes: HashMap<TabId, IconTheme>,
     find_matches: u32,
     installs: HashMap<WindowId, ExtensionInstallView>,
+    settings_install: Option<ExtensionInstallView>,
     pin_dialog: Option<WindowId>,
     extensions: Vec<ExtensionItem>,
     extension_new_tab_page: Option<String>,
@@ -2062,6 +2063,10 @@ impl UiHost for MockUiHost {
             self.store
                 .read(|state| state.tab(tab_id.as_str()).and_then(|t| t.live.icon_theme))
         })
+    }
+
+    fn settings_extension_install(&self) -> Option<ExtensionInstallView> {
+        self.recorded.lock().settings_install.clone()
     }
 
     fn extension_install(&self, window_id: &WindowId) -> Option<ExtensionInstallView> {

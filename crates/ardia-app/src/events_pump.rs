@@ -1208,12 +1208,22 @@ impl AppCoordinator {
                 tab,
                 ref prompt,
             } => {
-                if let Some(source) = tab
-                    && self
+                let in_settings = self
+                    .bridge
+                    .lock()
+                    .settings_services
+                    .turning_on_extension(profile, &prompt.id);
+                let in_window = match tab {
+                    Some(source) => self
                         .state_tab(source)
                         .and_then(|t| self.window_of(&t))
-                        .is_none()
-                {
+                        .is_some(),
+                    None => {
+                        !matches!(prompt.kind.as_str(), "re-enable" | "remote")
+                            || !self.store.snapshot().focus_order.is_empty()
+                    }
+                };
+                if !in_settings && !in_window {
                     if let Some(engine) = self.engine()
                         && let Err(problem) =
                             engine.resolve_extension_install(&prompt.request_id, false)

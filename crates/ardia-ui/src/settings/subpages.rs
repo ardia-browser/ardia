@@ -3436,6 +3436,13 @@ fn install_sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement
 pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title};
     use crate::primitives::tokens::SheetSize;
+    if let Some(install) = view.host.settings_extension_install() {
+        return Some(crate::popovers::extension_dialogs::install_sheet(
+            &view.emit,
+            &install,
+            &view.look.p,
+        ));
+    }
     if let Some(install) = install_sheet(view, cx) {
         return Some(install);
     }

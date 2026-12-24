@@ -970,6 +970,7 @@ public final class SyncCoordinator {
       let settled = stamped(current)
       updatePairing(of: current.deviceId) { $0 = settled }
       do { try SyncStopping.record(settled, directory: paths.sync) } catch { return false }
+      secrets.removeMatchingExpo(deviceId: settled.deviceId)
       try? LegacySyncPairing.markRecovered(directory: paths.sync)
     }
     stopGeneration += 1
@@ -990,7 +991,6 @@ public final class SyncCoordinator {
       if !landed { try? await session.retire() }
     }
     pairingStore.remove()
-    secrets.pruneMatchingExpo(deviceId: pairing.deviceId)
     if landed {
       try? SyncStopping.landed(pairing.deviceId, directory: paths.sync)
       secrets.remove(deviceId: pairing.deviceId)

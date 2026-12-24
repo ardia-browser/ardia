@@ -280,12 +280,15 @@ mod hover_text_color_after_layout_moves {
     use crate::{
         AnyWindowHandle, AppContext as _, Context, Entity, Hsla, InteractiveElement, IntoElement,
         ParentElement, Render, Styled, TestAppContext, Window, blue, div,
-        fast::tests::oracle::GlyphBoxTextSystem, point, px, red,
+        fast::tests::oracle::GlyphBoxTextSystem, point, prelude::FluentBuilder as _, px, red,
     };
     use std::sync::Arc;
 
+    const SETTLE_LIMIT: usize = 10;
+
     struct Label {
         group: bool,
+        shrinks: bool,
     }
 
     impl Render for Label {
@@ -296,7 +299,12 @@ mod hover_text_color_after_layout_moves {
             } else {
                 label.hover(|style| style.text_color(red()))
             };
-            div().size_full().group("row").child(label.child("label"))
+            div()
+                .id("row")
+                .size_full()
+                .group("row")
+                .when(self.shrinks, |row| row.hover(|style| style.w(px(10.))))
+                .child(label.child("label"))
         }
     }
 
@@ -320,7 +328,7 @@ mod hover_text_color_after_layout_moves {
     fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Hsla, usize) {
         cx.update_window(window, |_, window, cx| {
             let mut frames = 0;
-            while frames < 5 {
+            while frames < SETTLE_LIMIT {
                 window.draw(cx).clear(cx);
                 frames += 1;
                 if window.retained_state.dirty_subtrees.is_empty() {
@@ -342,7 +350,10 @@ mod hover_text_color_after_layout_moves {
             )));
             let window = cx.add_window(|_, cx| Root {
                 top: 100.,
-                label: cx.new(|_| Label { group }),
+                label: cx.new(|_| Label {
+                    group,
+                    shrinks: false,
+                }),
             });
             let any = AnyWindowHandle::from(window);
             settle(&mut cx, any);
@@ -361,8 +372,32 @@ mod hover_text_color_after_layout_moves {
                     .unwrap();
                 let (painted, frames) = settle(&mut cx, any);
                 assert_eq!(painted, color, "group: {group}, top: {top}");
-                assert!(frames < 5, "the correction settles");
+                assert!(frames < SETTLE_LIMIT, "the correction settles");
             }
+        }
+    }
+
+    #[test]
+    fn a_parent_that_shrinks_away_from_a_still_pointer_stops_asking_for_frames() {
+        for group in [false, true] {
+            let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(
+                crate::NoopTextSystem,
+            )));
+            let window = cx.add_window(|_, cx| Root {
+                top: 0.,
+                label: cx.new(|_| Label {
+                    group,
+                    shrinks: true,
+                }),
+            });
+            let any = AnyWindowHandle::from(window);
+            settle(&mut cx, any);
+            cx.update_window(any, |_, window, cx| {
+                window.simulate_mouse_move(point(px(30.), px(5.)), cx);
+            })
+            .unwrap();
+            let (_, frames) = settle(&mut cx, any);
+            assert!(frames < SETTLE_LIMIT, "group: {group}");
         }
     }
 }

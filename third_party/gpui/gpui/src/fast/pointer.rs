@@ -1,5 +1,7 @@
 use crate::{DispatchPhase, MouseExitEvent, StyleRefinement, Window};
 
+const MAX_CORRECTIONS_IN_A_ROW: u8 = 3;
+
 fn only_recolors_text(style: &StyleRefinement) -> bool {
     if style.text.color.is_none() {
         return false;
@@ -23,20 +25,26 @@ pub(crate) fn note_painted_hover(
         return;
     };
     let hovered = !window.last_input_was_touch() && hitbox.is_hovered(window);
-    let laid_out_hovered = {
+    let flips = {
         let mut state = state.borrow_mut();
-        let laid_out = if group {
-            &mut state.group
+        let state = &mut *state;
+        let (laid_out, flips) = if group {
+            (&mut state.group, &mut state.group_flips)
         } else {
-            &mut state.element
+            (&mut state.element, &mut state.element_flips)
         };
-        std::mem::replace(laid_out, hovered)
+        *flips = if std::mem::replace(laid_out, hovered) == hovered {
+            0
+        } else {
+            flips.saturating_add(1)
+        };
+        *flips
     };
 
     let state = state.clone();
     let current_view = window.current_view();
     let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
-    if laid_out_hovered != hovered && style.is_some_and(only_recolors_text) {
+    if (1..=MAX_CORRECTIONS_IN_A_ROW).contains(&flips) && style.is_some_and(only_recolors_text) {
         window
             .retained_state
             .subtrees_dirty_next_frame

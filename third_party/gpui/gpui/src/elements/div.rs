@@ -7052,6 +7052,9 @@ pub struct ElementHoverState {
 
     /// True if this element is hovered, false otherwise
     pub element: bool,
+
+    pub(crate) group_flips: u8,
+    pub(crate) element_flips: u8,
 }
 
 pub(crate) enum ActiveTooltip {

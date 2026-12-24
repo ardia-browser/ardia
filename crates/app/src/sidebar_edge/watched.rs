@@ -1,6 +1,6 @@
-use ui::sidebar::edge_peek::{SidebarEdgeSink, SidebarEdgeWatch};
 use objc2::rc::Weak;
 use objc2::runtime::AnyObject;
+use ui::sidebar::edge_peek::{SidebarEdgeSink, SidebarEdgeWatch};
 
 use crate::sidebar_edge::{Frame, far_outside};
 
@@ -24,6 +24,13 @@ impl Watched {
     pub(super) fn in_place_of(mut self, previous: Option<&Self>) -> Self {
         self.counted_far = self.watch.out && previous.is_some_and(|entry| entry.counted_far);
         self
+    }
+
+    pub(super) fn held_by_press_at(&self, x: f64) -> bool {
+        self.watch.while_pressed
+            && self.window.load().is_some_and(|window| {
+                !far_outside(x, super::window_frame(&window), self.watch.trailing)
+            })
     }
 
     pub(super) fn first_held_far_outside(&mut self, x: f64, frame: Frame) -> bool {

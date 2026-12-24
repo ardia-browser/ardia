@@ -54,7 +54,7 @@ export const GET: APIRoute = async ({ site }) => {
     `- **Linux (x86-64 and Arm64, Wayland and X11):**`,
     `  - Linux x64 tarball (v${LINUX_VERSION}): ${LINUX_TARBALL}`,
     `  - Linux Arm64 tarball (v${LINUX_ARM_VERSION}): ${LINUX_ARM_TARBALL}`,
-    "  - Not tested on Arm64 yet: protected video, Raspberry Pi and Asahi Linux",
+    "  - Not tried yet: Raspberry Pi and Asahi Linux",
     "  - Install command after unpacking: `sudo ardia/install.sh`",
     `- **iPhone & iPad (TestFlight, syncs with desktop, on-device Browse for Me & Talk to Me):** ${TESTFLIGHT}`,
     `- **Android (signed APK, direct from GitHub):** v${ANDROID_VERSION} — ${ANDROID_APK}`,

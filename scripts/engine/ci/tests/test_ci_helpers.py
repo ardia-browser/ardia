@@ -1687,7 +1687,7 @@ esac
         self.assertIn("!cancelled()", verdict)
         self.assertIn("needs.main-tree.result != 'cancelled'", verdict)
         pr_mac = workflow.split("\n  pr-mac:\n", 1)[1].split("\n\n  ", 1)[0]
-        self.assertIn("runs-on: blacksmith-6vcpu-macos-27", pr_mac)
+        self.assertIn("runs-on: blacksmith-12vcpu-macos-27", pr_mac)
         checks = workflow.split("\n  checks:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("git config --global checkout.workers 0", checks)
         self.assertNotIn("filter: blob:none", checks)
@@ -1723,7 +1723,7 @@ esac
         self.assertNotIn("AC_LOCK_ROOT=$root/.locks", publish_sh)
         workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
         main_mac = workflow.split("\n  main-mac:\n", 1)[1].split("\n\n  ", 1)[0]
-        self.assertIn("runs-on: blacksmith-6vcpu-macos-27", main_mac)
+        self.assertIn("runs-on: blacksmith-12vcpu-macos-27", main_mac)
         publish_step = main_mac.split("      - id: publish\n", 1)[1].split("      - id: pack\n", 1)[0]
         pack_step = main_mac.split("      - id: pack\n", 1)[1].split("      - id: upload-overlay\n", 1)[0]
         pub_script = "\n".join(line[10:] for line in publish_step.split("        run: |\n", 1)[1].splitlines())

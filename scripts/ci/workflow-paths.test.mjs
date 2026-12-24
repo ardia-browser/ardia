@@ -5151,7 +5151,7 @@ test("the cargo-path checkout and filter checks catch a helper left out of a con
   }
 });
 
-test("release preflight waits boundedly for in-progress checks and engine main-mac overlaps publish with pack on 6vcpu", () => {
+test("release preflight waits boundedly for in-progress checks and engine main-mac overlaps publish with pack on 12vcpu", () => {
   const release = YAML.parse(workflow("release.yml"));
   assert.equal(release.concurrency["cancel-in-progress"], false);
   assert.ok(release.jobs.preflight["timeout-minutes"] >= 12);
@@ -5161,7 +5161,7 @@ test("release preflight waits boundedly for in-progress checks and engine main-m
   assert.ok(plan.indexOf("has failed checks:") < plan.indexOf("while [ -n \"$unfinished\" ]"));
 
   const engine = YAML.parse(workflow("engine-ci.yml"));
-  assert.equal(engine.jobs["main-mac"]["runs-on"], "blacksmith-6vcpu-macos-27");
+  assert.equal(engine.jobs["main-mac"]["runs-on"], "blacksmith-12vcpu-macos-27");
   assert.equal(engine.jobs["main-mac"].concurrency["cancel-in-progress"], false);
   const publish = engine.jobs["main-mac"].steps.find((step) => step.id === "publish");
   const pack = engine.jobs["main-mac"].steps.find((step) => step.id === "pack");

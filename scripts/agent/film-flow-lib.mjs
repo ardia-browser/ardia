@@ -1235,10 +1235,6 @@ export function pickScratchSpec({ scratchRoot, home = homedir(), runId }) {
   throw new Error(`cannot allocate a private scratch directory <= ${MAX_DATA_DIR_BYTES} bytes under ${realHome}`);
 }
 
-export function pickScratchBase({ scratchRoot, home = homedir(), runId }) {
-  return pickScratchSpec({ scratchRoot, home, runId }).runScratch;
-}
-
 export function assertOutputsOutsideDir(outputPaths, containerDir, label = "scratch run directory") {
   for (const outputPath of outputPaths) {
     if (isPathInsideOrEqual(outputPath, containerDir)) {

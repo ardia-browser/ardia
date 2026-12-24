@@ -458,7 +458,10 @@ impl AppCoordinator {
                 if let Some(stale) = stale {
                     self.answer_page(tab, &stale, None, false);
                 }
-                if popup.is_some() || self.opened_a_share_popup(tab) {
+                if popup.is_some()
+                    || self.opened_a_share_popup(tab)
+                    || self.has_document_mini_player(tab)
+                {
                     self.bring_forward(tab);
                 }
                 self.signal.emit(HostTopics::PAGE);
@@ -1302,6 +1305,61 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn call_behind_another_tab(kind: Option<ardia_engine::PipKind>) -> (bool, bool, bool) {
+        let (_scope, app, _engine, call) = share_test_app();
+        if let Some(kind) = kind {
+            app.bridge.lock().media.pip_kinds.insert(call.clone(), kind);
+        }
+        let window = app.window_of(&call).expect("the call's window");
+        app.dispatch_quietly(Action::NewTab {
+            window: window.clone(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://notes.example/".into()),
+                ..Default::default()
+            },
+        });
+        pump_share(&app);
+        let shown = |app: &AppCoordinator| {
+            app.store
+                .snapshot()
+                .active_tab(window.as_str())
+                .map(|tab| tab.id.clone())
+        };
+        assert_ne!(shown(&app).as_ref(), Some(&call), "another tab is in front");
+        let _ = app.take_effects();
+        send_display_request(&app, &call, 4);
+        let raised = app.take_effects().iter().any(|effect| {
+            matches!(
+                effect,
+                crate::coordinator::ShellEffect::FocusWindow { window: raised } if raised == &window
+            )
+        });
+        (
+            app.display_request_for(&call).is_some(),
+            shown(&app).as_ref() == Some(&call),
+            raised,
+        )
+    }
+
+    #[test]
+    fn a_share_request_from_a_calls_mini_player_shows_its_tab_so_the_picker_can_be_seen() {
+        assert_eq!(
+            call_behind_another_tab(Some(ardia_engine::PipKind::Document)),
+            (true, true, true)
+        );
+    }
+
+    #[test]
+    fn a_hidden_tab_without_a_mini_player_of_its_own_never_comes_forward_to_share() {
+        for kind in [None, Some(ardia_engine::PipKind::Video)] {
+            assert_eq!(
+                call_behind_another_tab(kind),
+                (true, false, false),
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]

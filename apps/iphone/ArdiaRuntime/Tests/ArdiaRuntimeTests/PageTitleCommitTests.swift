@@ -223,10 +223,10 @@ struct StepWhileWaitingTests {
     } else {
       tab.load(url)
     }
-    try await PageTitleCommitTests.waitUntil("the other site's page to be waiting", { [] }) { _ in
-      isAllowed && (!untilRequested || server.isAsked)
+    try await PageTitleCommitTests.waitUntil("WebKit to hold the other site's page", { [] }) { _ in
+      let process = tab.webView?.value(forKey: "_provisionalWebProcessIdentifier") as? Int32 ?? 0
+      return isAllowed && process > 0 && (!untilRequested || server.isAsked)
     }
-    try await Task.sleep(for: .milliseconds(100))
   }
 
   @Test("Back, then Forward, moves through the same list", arguments: [false, true], [false, true])

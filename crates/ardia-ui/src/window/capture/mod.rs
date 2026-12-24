@@ -12,7 +12,6 @@ pub use overlay::{CAPTURE_HINT, CaptureScene, LensScene, capture_block_hint_on};
 use std::sync::Arc;
 use std::time::Instant;
 
-use ardia_state::TabId;
 use gpui::{
     Context, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     RenderImage, ScrollDelta, ScrollEvent, ScrollPhase, Task, Window,
@@ -138,7 +137,7 @@ impl BrowserWindowView {
             return None;
         }
         let picture = shown.picture.clone()?;
-        let pane = self.capture_viewport(page, &shown.tab);
+        let pane = self.page_beside_devtools(self.active_pane(page, &shown.tab), &shown.tab);
         let size = pane_points(pane);
         let fits = model::frame_fits(size, shown.picture_points);
         if fits {
@@ -171,22 +170,6 @@ impl BrowserWindowView {
             lens,
             blocks_hint: self.capture.blocks.outlines_blocks(),
         })
-    }
-
-    fn capture_viewport(&self, page: Rect, tab: &TabId) -> Rect {
-        let pane = self.active_pane(page, tab);
-        let docked = self
-            .host
-            .tab_native_views(tab.clone())
-            .is_some_and(|views| views.devtools_view.is_some());
-        if !docked {
-            return pane;
-        }
-        let scale = crate::scale::current();
-        let size = pane_points(pane);
-        let layout = self.host.devtools_layout(tab.clone(), [size.0, size.1]);
-        let (x, y, w, h) = crate::content::web_slot::page_area(size, layout);
-        Rect::new(pane.x + x / scale, pane.y + y / scale, w / scale, h / scale)
     }
 
     fn paint(

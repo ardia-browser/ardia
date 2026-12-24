@@ -361,6 +361,23 @@ impl BrowserWindowView {
         }
         page
     }
+
+    pub(crate) fn page_beside_devtools(&self, pane: Rect, tab: &TabId) -> Rect {
+        let docked = self
+            .host
+            .tab_native_views(tab.clone())
+            .is_some_and(|views| views.devtools_view.is_some());
+        if !docked {
+            return pane;
+        }
+
+        let scale = crate::scale::current();
+        let size = (pane.w * scale, pane.h * scale);
+        let layout = self.host.devtools_layout(tab.clone(), [size.0, size.1]);
+        let (x, y, w, h) = crate::content::web_slot::page_area(size, layout);
+        Rect::new(pane.x + x / scale, pane.y + y / scale, w / scale, h / scale)
+    }
+
     pub(crate) fn prompt_target<'a>(
         &'a self,
         c: &Chrome,

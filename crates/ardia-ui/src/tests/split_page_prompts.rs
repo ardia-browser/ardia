@@ -1,8 +1,9 @@
+use ardia_engine::{DevToolsLayout, Rect as EngineRect};
 use ardia_state::model::Orientation;
 use ardia_state::{Action, PageUpdate, TabId};
 use gpui::TestAppContext;
 
-use super::support::send_and_park as send;
+use super::support::{handle_of, send_and_park as send};
 use crate::msg::Msg;
 use crate::site::model::{PageSelection, PermissionAsk, SelectionRect};
 use crate::site::{SiteMsg, SitePage};
@@ -192,6 +193,153 @@ fn a_peek_starts_at_the_click_in_the_pane_below_its_toolbar_at_any_scale(cx: &mu
             }
         });
     }
+}
+
+#[gpui::test]
+fn a_peek_starts_at_the_click_in_the_page_beside_docked_devtools(cx: &mut TestAppContext) {
+    const DOCK: f32 = 120.0;
+
+    for orientation in [Orientation::Horizontal, Orientation::Vertical] {
+        let (_clock, browser, first, second) = split_browser(cx, orientation);
+        for tab in [&first, &second] {
+            browser.host.set_native_views(
+                tab.clone(),
+                Some(handle_of(0x4600_0100)),
+                Some(handle_of(0x4600_0200)),
+            );
+        }
+
+        browser.view(cx, |view| {
+            let layout = view.layout.expect("laid out");
+            let page = layout.page();
+            let start = |tab: &TabId, click: [f32; 2]| {
+                let peek = ardia_state::windows::PeekCard {
+                    tab_id: TabId::new("p"),
+                    source_tab_id: Some(tab.clone()),
+                    click_px: Some(click),
+                };
+                view.peek_start(&layout, page, &peek, 2.0)
+                    .expect("a start point")
+            };
+
+            for scale in [1.0, 1.25] {
+                for tab in [&first, &second] {
+                    let pane = view.active_pane(page, tab);
+                    let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
+                    let listed = view.state.tab(tab.as_str()).expect("tab");
+                    let bar = crate::content::toolbar::PaneBadges::new(listed, false).bar_height(
+                        &view.state,
+                        &layout,
+                        local,
+                    );
+                    let (w, h) = (pane.w * scale, (pane.h - bar) * scale);
+
+                    for (side, x, y, width, height) in [
+                        ("left", DOCK, 0.0, w - DOCK, h),
+                        ("top", 0.0, DOCK, w, h - DOCK),
+                        ("right", 0.0, 0.0, w - DOCK, h),
+                        ("bottom", 0.0, 0.0, w, h - DOCK),
+                    ] {
+                        let rect = |x: f32, y: f32, w: f32, h: f32| {
+                            EngineRect::new(x.into(), y.into(), w.into(), h.into())
+                        };
+                        browser.host.set_devtools_layout(
+                            tab.clone(),
+                            Some(DevToolsLayout {
+                                devtools: rect(0.0, 0.0, w, h),
+                                page: rect(x, y, width, height),
+                            }),
+                        );
+                        let _ = browser.host.take_devtools_sizes();
+
+                        let before = crate::scale::current();
+                        crate::scale::set(scale);
+                        let near = start(tab, [100.0, 50.0]);
+                        let past_the_page = start(tab, [1.0e6, 1.0e6]);
+                        crate::scale::set(before);
+
+                        let corner = [pane.x + x / scale, pane.y + bar + y / scale];
+                        let expected_near = [corner[0] + 50.0 / scale, corner[1] + 25.0 / scale];
+                        let expected_edge = [corner[0] + width / scale, corner[1] + height / scale];
+                        for (got, want) in [(near, expected_near), (past_the_page, expected_edge)] {
+                            assert!(
+                                (got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01,
+                                "{tab} with DevTools on the {side} at {scale}: {got:?} vs {want:?}"
+                            );
+                        }
+
+                        let sizes = browser.host.take_devtools_sizes();
+                        assert!(!sizes.is_empty(), "the DevTools layout was never asked for");
+                        for size in sizes {
+                            assert!((size[0] - w).abs() < 0.01 && (size[1] - h).abs() < 0.01);
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn assert_a_peek_starts_beside_left_docked_devtools(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+) {
+    const DOCK: f32 = 120.0;
+
+    browser.host.set_native_views(
+        tab.clone(),
+        Some(handle_of(0x4600_0100)),
+        Some(handle_of(0x4600_0200)),
+    );
+    browser.view(cx, |view| {
+        let layout = view.layout.expect("laid out");
+        let page = layout.page();
+        let scale = crate::scale::current();
+        let (w, h) = (f64::from(page.w * scale), f64::from(page.h * scale));
+        browser.host.set_devtools_layout(
+            tab.clone(),
+            Some(DevToolsLayout {
+                devtools: EngineRect::new(0.0, 0.0, w, h),
+                page: EngineRect::new(DOCK.into(), 0.0, w - f64::from(DOCK), h),
+            }),
+        );
+
+        let peek = ardia_state::windows::PeekCard {
+            tab_id: TabId::new("p"),
+            source_tab_id: Some(tab.clone()),
+            click_px: Some([100.0, 50.0]),
+        };
+        let [left, top] = view.peek_start(&layout, page, &peek, 2.0).expect("a start");
+        let (x, y) = (page.x + (DOCK + 50.0) / scale, page.y + 25.0 / scale);
+        assert!(
+            (left - x).abs() < 0.01 && (top - y).abs() < 0.01,
+            "[{left}, {top}] vs [{x}, {y}]"
+        );
+    });
+}
+
+#[gpui::test]
+fn a_peek_from_an_unsplit_tab_starts_beside_docked_devtools(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://alone.example/");
+    browser.redraw(cx);
+
+    assert_a_peek_starts_beside_left_docked_devtools(&browser, cx, &tab);
+}
+
+#[gpui::test]
+fn a_peek_from_a_full_screen_pane_starts_beside_docked_devtools(cx: &mut TestAppContext) {
+    let (_clock, browser, _, second) = split_browser(cx, Orientation::Horizontal);
+    let update = PageUpdate {
+        fullscreen: Some(true),
+        ..PageUpdate::default()
+    };
+    browser.update_page(cx, &second, update);
+    browser.redraw(cx);
+
+    assert_a_peek_starts_beside_left_docked_devtools(&browser, cx, &second);
 }
 
 #[gpui::test]

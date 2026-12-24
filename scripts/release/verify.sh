@@ -104,7 +104,7 @@ for helper in "$fwv"/Helpers/*"GPU).app"; do
 done
 for code in "$app" "$fwv"/Helpers/*.app "$fwv/Helpers/chrome_crashpad_handler"; do
   code_ents="$(entitlements "$code" | tr -d '[:space:]')"
-  for entry in 'hardened-process</key><true/>' 'hardened-process.dyld-ro</key><true/>' 'hardened-process.enhanced-security-version-string</key><string>2</string>' 'hardened-process.hardened-heap</key><true/>'; do
+  for entry in 'hardened-process</key><true/>' 'hardened-process.checked-allocations</key><true/>' 'hardened-process.checked-allocations.soft-mode</key><true/>' 'hardened-process.dyld-ro</key><true/>' 'hardened-process.enhanced-security-version-string</key><string>2</string>' 'hardened-process.hardened-heap</key><true/>'; do
     [[ "$code_ents" == *"<key>com.apple.security.$entry"* ]] || die "$(basename "$code") isn't signed with com.apple.security.${entry/<\/key>/ }"
   done
 done

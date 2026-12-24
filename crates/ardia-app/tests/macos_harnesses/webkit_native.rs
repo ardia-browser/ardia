@@ -20,9 +20,9 @@ mod macos {
     use ardia_state::TabId;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
     use objc2_app_kit::NSView;
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
     use objc2_web_kit::{
         WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
         WKWebViewConfiguration, WKWebpagePreferences,
@@ -1082,6 +1082,224 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         if let Some(window) = window {
             let _: () = unsafe { msg_send![&*window, close] };
         }
+    }
+
+    fn history_listed(web: &WKWebView) -> String {
+        let named = |address: String| address.rsplit('/').next().unwrap_or_default().to_owned();
+        let entry = |item: Retained<AnyObject>| {
+            let text: Option<Retained<NSString>> = unsafe {
+                let url: Option<Retained<AnyObject>> = msg_send![&*item, URL];
+                url.and_then(|url| msg_send![&*url, absoluteString])
+            };
+            named(text.map_or_else(String::new, |text| text.to_string()))
+        };
+        let (back, forward): (Retained<NSArray<AnyObject>>, Retained<NSArray<AnyObject>>) = unsafe {
+            let list: Retained<AnyObject> = msg_send![web, backForwardList];
+            (msg_send![&*list, backList], msg_send![&*list, forwardList])
+        };
+        let mut entries: Vec<String> = back.iter().map(entry).collect();
+        entries.push(format!("[{}]", named(history_address(web))));
+        entries.extend(forward.iter().map(entry));
+        entries.join(" ")
+    }
+
+    fn turn_page_cache_off(web: &WKWebView) -> bool {
+        unsafe {
+            let configuration = web.configuration();
+            let preferences: Retained<AnyObject> = msg_send![&*configuration, preferences];
+            let able: bool = msg_send![&*preferences, respondsToSelector: sel!(_setUsesPageCache:)];
+            if able {
+                let _: () = msg_send![&*preferences, _setUsesPageCache: false];
+            }
+            able
+        }
+    }
+
+    fn answer_held_page(server: &Server) {
+        HOLD_RESTORED.store(false, std::sync::atomic::Ordering::SeqCst);
+        let held = server.pending.lock().expect("held page").take();
+        if let Some(mut stream) = held {
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<title>restored-held</title>",
+            );
+        }
+    }
+
+    struct HeldStep {
+        tab: TabId,
+        web: Retained<WKWebView>,
+        documents: i32,
+        ready: bool,
+    }
+
+    impl HeldStep {
+        fn start(
+            name: &str,
+            server: &Server,
+            [first, held, shown]: [&str; 3],
+            forward: bool,
+        ) -> Option<Self> {
+            answer_held_page(server);
+            let tab = TabId::new(name);
+            page::open(spec(&tab, first.to_owned(), &Seen::default()))?;
+            let web = page::web_of(&tab)?;
+            let settled_on =
+                |address: &str| !services::page_loading(&tab) && page::current_url(&web) == address;
+            let arrives = |address: &str, act: &dyn Fn()| {
+                let before = page::document_count(&tab);
+                act();
+                wait(10, || {
+                    page::document_count(&tab) > before && settled_on(address)
+                })
+            };
+            let visit = |address: &str| arrives(address, &|| page::load(&tab, address));
+            let uncached = turn_page_cache_off(&web);
+            let opened = wait(10, || page::document_count(&tab) > 0 && settled_on(first));
+            let visited = if forward {
+                visit(shown) && visit(held) && arrives(shown, &|| page::go_back(&tab))
+            } else {
+                visit(held) && visit(shown)
+            };
+            let filled = evaluated_on(
+                &tab,
+                "document.body.innerHTML = '<input id=typed><a id=jump href=\"#s\">jump</a>'; document.getElementById('typed').value = 'kept'; post('result', 'filled')",
+            );
+            let documents = page::document_count(&tab);
+            HOLD_RESTORED.store(true, std::sync::atomic::Ordering::SeqCst);
+            if forward {
+                page::go_forward(&tab);
+            } else {
+                page::go_back(&tab);
+            }
+            let asked = wait(10, || {
+                server.pending.lock().is_ok_and(|request| request.is_some())
+            });
+            let same_site = page::host_of(held) == page::host_of(shown);
+            let moved = !same_site || wait(5, || history_address(&web) == held);
+            let ready = uncached && opened && visited && filled.is_some() && asked && moved;
+            if !ready {
+                eprintln!(
+                    "{name}: page cache off {uncached}, opened {opened}, visited {visited}, filled {filled:?}, asked {asked}, history moved {moved}, history {}, {}",
+                    history_listed(&web),
+                    load_state(&tab)
+                );
+            }
+            Some(Self {
+                tab,
+                web,
+                documents,
+                ready,
+            })
+        }
+
+        fn click_link(&self) -> bool {
+            evaluated_on(
+                &self.tab,
+                "document.getElementById('jump').click(); post('result', 'clicked')",
+            )
+            .is_some()
+        }
+
+        fn same_document(&self) -> bool {
+            evaluated_on(
+                &self.tab,
+                "post('result', document.getElementById('typed')?.value ?? 'gone')",
+            )
+            .as_deref()
+                == Some("kept")
+                && page::document_count(&self.tab) == self.documents
+        }
+
+        fn lists(&self, wanted: &str) -> bool {
+            wait(10, || {
+                !services::page_loading(&self.tab) && history_listed(&self.web) == wanted
+            })
+        }
+
+        fn finish(self, run: &mut Run, server: &Server, name: &str, passed: bool) {
+            if !passed {
+                eprintln!(
+                    "{name}: ready {}, documents {} then {}, history {}, {}",
+                    self.ready,
+                    self.documents,
+                    page::document_count(&self.tab),
+                    history_listed(&self.web),
+                    load_state(&self.tab)
+                );
+            }
+            run.check(name, self.ready && passed);
+            answer_held_page(server);
+            page::close(&self.tab);
+        }
+    }
+
+    fn a_page_link_during_back_or_forward_keeps_the_history(
+        run: &mut Run,
+        base: &str,
+        server: &Server,
+    ) {
+        let first = format!("{base}/theme");
+        let held = format!("{base}/restored-held");
+        let shown = format!("{base}/strict");
+        for (tab, name, forward, jumped, returned) in [
+            (
+                "native-link-during-back",
+                "a # link clicked during Back keeps the page Back was going to in the history",
+                false,
+                "theme restored-held strict [strict#s]",
+                "theme restored-held [strict] strict#s",
+            ),
+            (
+                "native-link-during-forward",
+                "a # link clicked during Forward adds its own entry after the page still shown",
+                true,
+                "theme strict [strict#s]",
+                "theme [strict] strict#s",
+            ),
+        ] {
+            let step = HeldStep::start(tab, server, [&first, &held, &shown], forward);
+            let Some(step) = step else {
+                run.check(name, false);
+                continue;
+            };
+            let jumps = step.click_link() && step.lists(jumped) && step.same_document();
+            if !jumps {
+                eprintln!("{name}: after the link {}", history_listed(&step.web));
+            }
+            page::go_back(&step.tab);
+            let returns = step.lists(returned) && step.same_document();
+            step.finish(run, server, name, jumps && returns);
+        }
+
+        let name = "a # link clicked during Back to another site leaves that Back running";
+        let elsewhere = format!("http://localhost:{}/restored-held", server.port);
+        let pages = [first.as_str(), &elsewhere, &shown];
+        if let Some(step) = HeldStep::start("native-link-during-far-back", server, pages, false) {
+            let clicked = step.click_link();
+            answer_held_page(server);
+            let arrived = wait(10, || {
+                page::document_count(&step.tab) > step.documents
+                    && !services::page_loading(&step.tab)
+                    && page::current_url(&step.web) == elsewhere
+            });
+            step.finish(run, server, name, clicked && arrived);
+        } else {
+            run.check(name, false);
+        }
+
+        let name =
+            "a # link to the place already shown, clicked during Back, doesn't reload the page";
+        let place = format!("{shown}#s");
+        let pages = [first.as_str(), &held, &place];
+        if let Some(step) = HeldStep::start("native-link-to-same-place", server, pages, false) {
+            let clicked = step.click_link();
+            wait(10, || !services::page_loading(&step.tab));
+            let kept = step.same_document();
+            step.finish(run, server, name, clicked && kept);
+        } else {
+            run.check(name, false);
+        }
+        answer_held_page(server);
     }
 
     fn last_navigation(seen: &Seen, from: usize) -> Option<WebKitNavigation> {
@@ -3496,6 +3714,7 @@ true"#,
 
         theme_removals_resample_the_page(&mut run, &base);
         an_early_stop_ends_only_the_load_it_was_pressed_for(&mut run, &base, &server);
+        a_page_link_during_back_or_forward_keeps_the_history(&mut run, &base, &server);
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(&mut run, &base, &server);
         webkit_switch_frame_follows_native_visibility(&mut run, &base);
         worker_opener_follows_native_visibility(&mut run, &base);

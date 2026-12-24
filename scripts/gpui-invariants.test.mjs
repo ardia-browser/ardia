@@ -1676,6 +1676,28 @@ test("every Stop on a WebKit page is kept until the load starts or goes through 
     "refuse a stopped load first of all, forget its address, so the page can't use it to skip the content rules, and stop an older load that is still running");
 });
 
+test("a # link clicked during a same-site Back or Forward ends that load first, and only that click does", () => {
+  const navigation = maskLiterals(production(read(`${webkit}/page/macos/navigation.rs`)));
+  const decide = functionBody(navigation, "decide_navigation");
+  assert.match(decide, /\bpolicy_for\([^]*\bif let Some\(url\) = page_link_during_history_step\(web, action\) \{\s*handler\.call\(\(\s*WKNavigationActionPolicy::Cancel\b[^;]*;\s*stop_load\(delegate, web\);\s*queue_delegate_load\(delegate, url\);\s*return;\s*\}[^]*\bsettle_page_decision\(/,
+    "WebKit writes the shown page over the entry Back was going to: refuse the click, stop the Back, then send the address again, after policy_for has taken new-tab clicks and downloads");
+  const guard = functionBody(navigation, "page_link_during_history_step");
+  assert.ok(guard, "page_link_during_history_step is missing");
+  assert.match(guard, /\blet clicked = [^;]*\bnavigationType\(\)[^;]*== WKNavigationType::LinkActivated;\s*if !clicked \|\| !still_loading\(web\) \|\| !responds\(web, sel!\(_provisionalWebProcessIdentifier\)\) \{\s*return None;/,
+    "a script that sets location.hash reads it straight back: refuse only a clicked link, while a load runs");
+  assert.match(guard, /\blet link = main_frame_url\(action\)\?;\s*let \(page, _\) = link\.split_once\([^)]*\)\?;\s*let shown = address_on_screen\(web\)\?/,
+    "compare a main-frame # link with the address WebKit committed");
+  assert.match(functionBody(navigation, "address_on_screen"), /!responds\(web, sel!\(_committedURL\)\)[^]*\bmsg_send!\[web, _committedURL\]/,
+    "read the committed address from WebKit, not from the history, which has already moved");
+  assert.match(guard, /\blet within_page = shown\.split\([^)]*\)\.next\(\) == Some\(page\) && link != shown;/,
+    "only a link within the shown page qualifies, and sending the address already shown reloads the page and loses typed text");
+  assert.match(guard, /\blet listed = [^;]*\bbackForwardList\(\)\.currentItem\(\)[^;]*;/, "read the entry the history has moved to");
+  assert.match(guard, /\blet other_process: i32 = [^;]*\bmsg_send!\[web, _provisionalWebProcessIdentifier\]/,
+    "ask WebKit whether the load runs in another process");
+  assert.match(guard, /\(within_page && item_url\(&listed\) != shown && other_process == 0\)\.then_some\(link\)\s*\}$/,
+    "act only once the history has moved, and never on a Back to another site, which a # link doesn't cancel");
+});
+
 test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
   const open = functionBody(source, "open");
@@ -1811,7 +1833,7 @@ test("a Stop on a WebKit tab whose restored load hasn't started waits for that s
     return [...code.matchAll(call)].map((found) => innermost(fns, found.index)?.name);
   }).sort();
   assert.deepEqual(callers(/\bstopLoading\b/g), ["retire", "stop_load"], "stop a load through stop_load");
-  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "stop"],
+  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "decide_navigation", "flush", "pass_on_held_stop", "stop"],
     "WebKit ignores stopLoading before a load starts: stop a tab through commands::stop");
   const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
   assert.match(body("commands.rs", "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,

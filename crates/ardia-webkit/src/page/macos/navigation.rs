@@ -199,6 +199,12 @@ pub(super) fn decide_navigation(
         handler.call((policy, NonNull::from(preferences)));
         return;
     };
+    if let Some(url) = page_link_during_history_step(web, action) {
+        handler.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
+        stop_load(delegate, web);
+        queue_delegate_load(delegate, url);
+        return;
+    }
     let owner = delegate
         .ivars()
         .tab
@@ -237,6 +243,20 @@ pub(super) fn decide_navigation(
     } else {
         queue_page_decision(delegate, settle);
     }
+}
+
+fn page_link_during_history_step(web: &WKWebView, action: &WKNavigationAction) -> Option<String> {
+    let clicked = (unsafe { action.navigationType() }) == WKNavigationType::LinkActivated;
+    if !clicked || !still_loading(web) || !responds(web, sel!(_provisionalWebProcessIdentifier)) {
+        return None;
+    }
+    let link = main_frame_url(action)?;
+    let (page, _) = link.split_once('#')?;
+    let shown = address_on_screen(web)?.absoluteString()?.to_string();
+    let listed = unsafe { web.backForwardList().currentItem() }?;
+    let other_process: i32 = unsafe { msg_send![web, _provisionalWebProcessIdentifier] };
+    let within_page = shown.split('#').next() == Some(page) && link != shown;
+    (within_page && item_url(&listed) != shown && other_process == 0).then_some(link)
 }
 
 struct PageDecision {
@@ -418,6 +438,10 @@ fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
     if !load_dropped(web) {
         return listed_address(web);
     }
+    address_on_screen(web)
+}
+
+fn address_on_screen(web: &WKWebView) -> Option<Retained<NSURL>> {
     if !responds(web, sel!(_committedURL)) {
         return None;
     }

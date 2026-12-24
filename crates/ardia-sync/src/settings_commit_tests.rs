@@ -255,6 +255,135 @@ fn a_crash_while_showing_the_settings_never_holds_up_the_next_one() {
     assert!(!on.published().types["bookmarks"]);
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    Saved,
+    Refused,
+    Crashed,
+    ShowingCrashed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NextComes {
+    WhileSaving,
+    WhileShowing,
+    Afterwards,
+}
+
+type Steps = Arc<[(Ends, NextComes)]>;
+type Answers = Arc<parking_lot::Mutex<Vec<(usize, bool)>>>;
+
+fn every_order(most: usize, arrivals: &[NextComes]) -> Vec<Steps> {
+    let ends = [
+        Ends::Saved,
+        Ends::Refused,
+        Ends::Crashed,
+        Ends::ShowingCrashed,
+    ];
+    let longer = |before: &[Vec<(Ends, NextComes)>], arrivals: &[NextComes]| {
+        let mut orders = Vec::new();
+        for order in before {
+            for end in ends {
+                for next in arrivals {
+                    orders.push([order.as_slice(), &[(end, *next)]].concat());
+                }
+            }
+        }
+        orders
+    };
+    let mut before = vec![Vec::new()];
+    let mut all = Vec::new();
+    for _ in 0..most {
+        all.extend(longer(&before, &[NextComes::Afterwards]));
+        before = longer(&before, arrivals);
+    }
+    all.into_iter().map(Arc::from).collect()
+}
+
+fn queue_step(on: &Arc<SyncEngine>, steps: &Steps, at: usize, answers: &Answers) {
+    let Some(&(ends, next)) = steps.get(at) else {
+        return;
+    };
+    let answered = Arc::clone(answers);
+    let ack = choices::ChoiceAck::new(move |landed| answered.lock().push((at, landed)));
+    let (me, later, kept) = (Arc::clone(on), Arc::clone(steps), Arc::clone(answers));
+    let queue_next = move || queue_step(&me, &later, at + 1, &kept);
+    let crash = || std::panic::resume_unwind(Box::new("told to crash"));
+    on.queue_setting_edit(
+        |_| {},
+        move |engine, ack| {
+            if next == NextComes::WhileSaving {
+                queue_next();
+            }
+            engine.hooks.lock().publication_built = Some(Arc::new(move || {
+                if next == NextComes::WhileShowing {
+                    queue_next();
+                }
+                if ends == Ends::ShowingCrashed {
+                    crash();
+                }
+            }));
+            if ends == Ends::Crashed {
+                crash();
+            }
+            let landed = ends != Ends::Refused;
+            ack.unwrap().answer(landed);
+            landed
+        },
+        Some(ack),
+    );
+}
+
+fn expected_answers(steps: &Steps) -> Vec<(usize, bool)> {
+    let landed = |ends| matches!(ends, Ends::Saved | Ends::ShowingCrashed);
+    steps
+        .iter()
+        .enumerate()
+        .map(|(at, (ends, _))| (at, landed(*ends)))
+        .collect()
+}
+
+#[test]
+fn every_order_of_three_settings_that_save_fail_or_crash_answers_each_once_in_turn() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let (_data, _folder, _fs, on) = set_up(SMALL_CAP);
+    let arrivals = [
+        NextComes::WhileSaving,
+        NextComes::WhileShowing,
+        NextComes::Afterwards,
+    ];
+    let orders = every_order(3, &arrivals);
+    assert_eq!(orders.len(), 4 + 12 * 4 + 12 * 12 * 4);
+    for steps in orders {
+        let answers = Answers::default();
+        let mut at = 0;
+        while at < steps.len() {
+            queue_step(&on, &steps, at, &answers);
+            assert!(on.setting_edits_saved(), "a setting waits: {steps:?}");
+            let answered = answers.lock().len();
+            assert!(answered > at, "no answer: {steps:?}");
+            at = answered;
+        }
+        assert_eq!(*answers.lock(), expected_answers(&steps), "{steps:?}");
+    }
+}
+
+#[test]
+fn a_quit_ends_after_every_order_of_two_settings_that_save_fail_or_crash() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let orders = every_order(2, &[NextComes::WhileSaving, NextComes::WhileShowing]);
+    assert_eq!(orders.len(), 4 + 8 * 4);
+    for steps in orders {
+        let (_data, _folder, _fs, on) = set_up(SMALL_CAP);
+        let answers = Answers::default();
+        queue_step(&on, &steps, 0, &answers);
+        let drained =
+            on.shutdown_by(std::time::Instant::now() + std::time::Duration::from_secs(10));
+        assert!(drained.finished, "{steps:?}: {drained:?}");
+        assert_eq!(*answers.lock(), expected_answers(&steps), "{steps:?}");
+    }
+}
+
 #[test]
 fn a_background_save_while_a_setting_waits_never_carries_it_past_its_refusal() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();

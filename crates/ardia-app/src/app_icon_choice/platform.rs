@@ -61,8 +61,11 @@ struct Writes {
     state: Mutex<WriteState>,
     settled: Condvar,
     #[cfg(test)]
-    crashes: std::sync::atomic::AtomicBool,
+    after_write: Mutex<Option<AfterWrite>>,
 }
+
+#[cfg(test)]
+type AfterWrite = Box<dyn FnOnce() -> bool + Send>;
 
 #[derive(Default)]
 struct WriteState {
@@ -210,11 +213,12 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
         let written = catch_unwind(AssertUnwindSafe(|| {
             let written = write(dir);
             #[cfg(test)]
-            assert!(
-                !writes
-                    .crashes
-                    .swap(false, std::sync::atomic::Ordering::Relaxed)
-            );
+            {
+                let told = held(&writes.after_write).take();
+                if let Some(told) = told {
+                    return told();
+                }
+            }
             written
         }))
         .unwrap_or_else(|_| {

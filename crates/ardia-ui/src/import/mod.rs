@@ -1,9 +1,11 @@
 pub mod engine_offer;
+mod quiet;
 mod restyle;
 pub mod steps;
 mod window_events;
 
 pub use engine_offer::{OfferedEngine, offered_engine};
+pub use quiet::{QuietPart, quiet_note};
 
 use crate::primitives::tokens::typography::TextRole;
 use std::sync::Arc;
@@ -1544,13 +1546,13 @@ fn progress_body(
             true,
             p,
         ))
-        .child(
+        .child(quiet::notice(view, source, p).unwrap_or_else(|| {
             div()
                 .mb(px(space::L))
                 .text_size(px(TypeSize::Small.points()))
                 .text_color(p.text_secondary)
-                .child(crate::i18n::t("Hold on while we fetch your data…")),
-        )
+                .child(crate::i18n::t("Hold on while we fetch your data…"))
+        }))
         .child(
             div()
                 .flex()

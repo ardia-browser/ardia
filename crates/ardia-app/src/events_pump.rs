@@ -27,6 +27,7 @@ mod activation;
 mod app_links;
 mod downloads;
 mod new_tab_home;
+mod page_question;
 mod recovery;
 mod resync_page;
 
@@ -1541,6 +1542,7 @@ impl AppCoordinator {
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::Responsive { .. } => {}
+            EngineEvent::PageQuestionShown { tab } => self.page_question_shown(tab),
             EngineEvent::NavigationBecameDownload { tab, url } => {
                 self.little_page_became_download(tab, url);
             }
@@ -1684,13 +1686,6 @@ impl AppCoordinator {
             });
             crate::control_events::note_prompts(&self.store.snapshot(), tab, &entries);
         }
-    }
-
-    pub(crate) fn window_of(&self, tab: &TabId) -> Option<WindowId> {
-        self.store
-            .snapshot()
-            .tab(tab.as_str())
-            .map(|tab| tab.window_id.clone())
     }
 
     fn on_started(&self) {

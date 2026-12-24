@@ -880,6 +880,56 @@ struct SyncSecretsTests {
     await runtime.close()
   }
 
+  @Test("An Expo replacement waits for the old device ids without starting the old pairing", arguments: ["retry", "stop", "interrupted stop"])
+  func replacementWaitsForCleanup(action: String) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let directory = scratch.paths.sync
+    _ = try writeExpo(scratch)
+    var current = try pair(scratch)
+    current.deviceId = "phoneold"
+    current.ghosts = ["phoneolder"]
+    let store = SyncPairingStore(directory: directory)
+    try store.save(current)
+    try items.write(entropy, to: .expoSyncEntropy(deviceId: current.deviceId))
+    let slots = SyncStopping.files.map { directory.appending(path: $0) }
+    for slot in slots { try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: false) }
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.health == .offline)
+    #expect(sync.pairing == nil)
+    #expect(sync.session == nil)
+    #expect(try store.load() == current)
+    #expect(try !LegacySyncPairing.unhandledExpo(directory: directory).isHandled)
+    #expect(items[.expoSyncEntropy(deviceId: device)] == entropy)
+    #expect(items[.expoSyncEntropy(deviceId: current.deviceId)] == entropy)
+    for slot in slots { try FileManager.default.removeItem(at: slot) }
+    if action == "retry" {
+      await sync.start()
+      #expect(sync.pairing?.deviceId == device)
+      #expect(SyncStopping.load(directory: directory)?.ghosts == ["phoneold", "phoneolder"])
+    } else {
+      if action == "stop" {
+        #expect(await sync.stop())
+      } else {
+        var pending = current
+        pending.expoSeen = try LegacySyncPairing.expoStamp(directory: directory)
+        pending.ghosts = [device] + current.ghosts
+        pending.needsExpoCleanup = true
+        try SyncStopping.record(pending, directory: directory)
+      }
+      let relaunched = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+      await relaunched.start()
+      #expect(relaunched.pairing == nil)
+      #expect(relaunched.health == .off)
+      #expect(try store.load() == nil)
+      #expect(SyncStopping.load(directory: directory)?.ghosts == [device, "phoneolder"])
+    }
+    #expect(try LegacySyncPairing.unhandledExpo(directory: directory).isHandled)
+    await runtime.close()
+  }
+
   func startHeldBeforeItsSession(_ scratch: Scratch) async throws -> (CoreRuntime, SyncCoordinator, Task<Void, Never>) {
     _ = try pair(scratch)
     try syncPrepareFresh(store: ProtectedLocalStore(directory: scratch.paths.sync), deviceId: device, ghosts: [])

@@ -115,11 +115,11 @@ public final class SyncCoordinator {
   private func performStart() async {
     await replayLegacyInbox()
     guard !Task.isCancelled else { return }
-    guard let pairing = loadPairing() else {
-      Task { await self.retirePending() }
+    pairing = loadPairing()
+    guard let pairing else {
+      if !pairingUnread { Task { await self.retirePending() } }
       return
     }
-    self.pairing = pairing
     health = .connecting
     if LegacySyncPairing.expoSettled(for: pairing, directory: paths.sync) {
       _ = await secrets.migrate(deviceId: pairing.deviceId)
@@ -166,7 +166,10 @@ public final class SyncCoordinator {
     let stopping = SyncStopping.read(directory: paths.sync)
     try stopping.finishExpoCleanup(using: secrets)
     guard let pairing = try pairingStore.load() else { return try migrateExpo(canImport: stopping.problem == nil) }
-    if stopping.list?.pending?.deviceId == pairing.deviceId {
+    if let pending = stopping.list?.pending, pending.deviceId == pairing.deviceId {
+      if let stamp = pending.expoSeen, stamp != pairing.expoSeen {
+        try LegacySyncPairing.saveHandled(stamp: stamp, directory: paths.sync)
+      }
       pairingStore.remove()
       health = .off
       return nil
@@ -175,8 +178,9 @@ public final class SyncCoordinator {
     return adoptExpo(replacing: pairing)
   }
 
-  private func migrateLegacy(canImport: Bool = true) throws -> LegacySyncPairing.Outcome {
-    let outcome = try LegacySyncPairing.migrate(directory: paths.sync, defaultDeviceName: defaultDeviceName) { deviceId throws(KeychainProblem) in
+  private func migrateLegacy(replacing current: SyncPairing? = nil, canImport: Bool = true) throws -> LegacySyncPairing.Outcome {
+    let outcome = try LegacySyncPairing.migrate(directory: paths.sync, defaultDeviceName: defaultDeviceName, replacing: current) {
+      deviceId throws(KeychainProblem) in
       guard canImport else { throw .unavailable }
       return try secrets.items.read(.expoSyncEntropy(deviceId: deviceId))
     }
@@ -214,7 +218,7 @@ public final class SyncCoordinator {
   private func adoptExpo(replacing current: SyncPairing) -> SyncPairing? {
     let outcome: LegacySyncPairing.Outcome
     do {
-      outcome = try migrateLegacy()
+      outcome = try migrateLegacy(replacing: current)
     } catch {
       logUnread(error)
       return current
@@ -223,20 +227,12 @@ public final class SyncCoordinator {
     case .later:
       health = .offline
       return nil
-    case .migrated(var adopted):
-      if adopted.deviceId == current.deviceId {
-        adopted.ghosts = SyncStopping.unique(adopted.ghosts + current.ghosts, excluding: adopted.deviceId)
-        try? pairingStore.save(adopted)
-      } else {
-        try? SyncStopping.ghost([current.deviceId] + current.ghosts, directory: paths.sync)
-      }
+    case .migrated(let adopted):
       return adopted
     case .lost(let lost) where lost.contains(current.deviceId):
-      pairingStore.remove()
       health = .pairingLost
       return nil
     case .stopping(let stopped) where stopped.deviceId == current.deviceId:
-      try? SyncStopping.ghost(current.ghosts, directory: paths.sync)
       pairingStore.remove()
       health = .off
       return nil
@@ -250,7 +246,12 @@ public final class SyncCoordinator {
         try? pairingStore.save(kept)
         return kept
       }
-      try? SyncStopping.ghost([current.deviceId] + current.ghosts, directory: paths.sync)
+      do {
+        try SyncStopping.ghost([current.deviceId] + current.ghosts, directory: paths.sync)
+      } catch {
+        health = .offline
+        return nil
+      }
       pairingStore.remove()
       if case .lost = outcome { health = .pairingLost } else { health = .off }
       return nil
@@ -969,21 +970,34 @@ public final class SyncCoordinator {
     Task { await cycleNow() }
   }
 
-  public func stop() async -> Bool {
-    guard !isStopping else { return false }
-    var cleaned = false
+  private func recordStop() throws -> SyncPairing? {
     if let current = pairing {
       var settled = stamped(current)
       updatePairing(of: current.deviceId) { $0 = settled }
       settled.needsExpoCleanup = true
-      do { try SyncStopping.record(settled, directory: paths.sync) } catch { return false }
-      let stopping = SyncStopping.read(directory: paths.sync)
-      cleaned = stopping.list?.pending?.deviceId == settled.deviceId && (try? stopping.finishExpoCleanup(using: secrets)) != nil
-      try? LegacySyncPairing.markRecovered(directory: paths.sync)
+      try SyncStopping.record(settled, directory: paths.sync)
+      return settled
     }
+    guard health == .offline, var deferred = try pairingStore.load() else { return nil }
+    let expo = try LegacySyncPairing.unhandledExpo(directory: paths.sync)
+    deferred.expoSeen = expo.stamp
+    deferred.ghosts = SyncStopping.unique(expo.deviceIds + deferred.ghosts, excluding: deferred.deviceId)
+    deferred.needsExpoCleanup = true
+    try SyncStopping.record(deferred, directory: paths.sync)
+    try LegacySyncPairing.saveHandled(stamp: expo.stamp, directory: paths.sync)
+    return deferred
+  }
+
+  public func stop() async -> Bool {
+    guard !isStopping else { return false }
+    let stopping: SyncPairing?
+    do { stopping = try recordStop() } catch { return false }
     stopGeneration += 1
     connecting?.cancel()
-    guard let pairing else { return true }
+    guard let pairing = stopping else { return true }
+    let slots = SyncStopping.read(directory: paths.sync)
+    let cleaned = slots.list?.pending?.deviceId == pairing.deviceId && (try? slots.finishExpoCleanup(using: secrets)) != nil
+    try? LegacySyncPairing.markRecovered(directory: paths.sync)
     isStopping = true
     defer { isStopping = false }
     cancelCycle()

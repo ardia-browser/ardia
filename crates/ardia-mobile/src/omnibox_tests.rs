@@ -225,5 +225,54 @@ async fn switch_to_open_tab_setting_controls_default_tab_row() {
         off.items.first(),
         Some(Suggestion::Page { tab_id: None, .. })
     ));
+
+    let plan_tab = core
+        .tabs()
+        .apply(opening("https://docs.example/q4", false), 2)
+        .unwrap()
+        .opened
+        .unwrap();
+    core.tabs()
+        .commit_navigation(ardia_mobile_store::navigation::NavigationCommit {
+            tab_id: plan_tab.id.clone(),
+            navigation_id: 1,
+            url: "https://docs.example/q4".to_owned(),
+            title: "Quarterly plan".to_owned(),
+            favicon_url: None,
+            transition: ardia_mobile_store::history::Transition::Typed,
+            can_go_back: false,
+            can_go_forward: false,
+            committed_ms: 3,
+        })
+        .await
+        .unwrap();
+    omnibox
+        .configure(SearchConfig {
+            website_first: false,
+            switch_to_open_tab: true,
+            ..google()
+        })
+        .unwrap();
+    let promoted = omnibox
+        .suggest("quarterly".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        promoted.items.first(),
+        Some(Suggestion::Page { tab_id: Some(id), .. }) if id == &plan_tab.id
+    ));
+    core.tabs()
+        .apply(
+            ardia_mobile_store::TabAction::Close {
+                id: plan_tab.id.clone(),
+            },
+            4,
+        )
+        .unwrap();
+    let closed = omnibox
+        .suggest("quarterly".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert!(matches!(closed.items.first(), Some(Suggestion::Search { .. })));
     core.close().await.unwrap();
 }

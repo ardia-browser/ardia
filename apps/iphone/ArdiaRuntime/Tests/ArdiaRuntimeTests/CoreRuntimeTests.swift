@@ -214,6 +214,16 @@ struct CoreRuntimeTests {
     if case .page(_, _, _, _, let matchedTabId) = searchFirst.items.first {
       #expect(matchedTabId == nil)
     }
+    try client.settings.set(key: .switchToOpenTab, value: .bool(true))
+    runtime.configureOmnibox(client, customEngines: [])
+    _ = try runtime.apply(.close(id: tabId), nowMs: 40)
+    let closedHistory = try await omnibox.suggest("quarterly", options: options)
+    if case .search = closedHistory.items.first {
+    } else {
+      Issue.record("Expected closed history to keep web search first when websiteFirst is false, got \(closedHistory.items)")
+    }
+    try client.settings.set(key: .switchToOpenTab, value: .bool(false))
+    runtime.configureOmnibox(client, customEngines: [])
     await runtime.close()
     let (reopened, report) = await scratch.openRuntime()
     try #require(report.phase == .open)

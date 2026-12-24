@@ -496,7 +496,9 @@ Log("stop_fn_(now)", 'x', 1'000);
     def test_a_hidden_page_stops_rendering_but_its_window_stays_mapped_for_gpui(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         left = host[host.index('void NoteShownTabLeft('):host.index('void HidePage(')]
-        self.assertIn('NoteTabShownByHost(shown, false);\n    shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);', left)
+        self.assertIn('content::WebContents* shown) {\n    extension_windows_.TabHidden(shown);\n    NoteTabShownByHost(shown, false);\n'
+                      '    shown->UpdateWebContentsVisibility(content::Visibility::HIDDEN);\n'
+                      '    performance_manager::PageLiveStateDecorator::SetIsActiveTab(shown, false);\n', left)
         hide = host[host.index('void HidePage('):host.index('void CreateTab(')]
         self.assertLess(hide.index('if (content::WebContents* shown = FindTab(hosted.shown)) {'),
                         hide.index('NoteShownTabLeft(browser, shown);'))

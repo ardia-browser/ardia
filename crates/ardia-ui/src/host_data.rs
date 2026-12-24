@@ -743,6 +743,7 @@ pub struct ListedExtension {
     pub web_store_url: String,
     pub off_in_source: bool,
     pub pinned_in_source: bool,
+    pub source: std::path::PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -750,6 +751,24 @@ pub struct ExtensionTarget {
     pub profile_id: ProfileId,
     pub profile_name: String,
     pub extensions: Vec<ListedExtension>,
+}
+
+impl ExtensionTarget {
+    pub fn addable(&self) -> impl Iterator<Item = &ListedExtension> {
+        self.extensions.iter().filter(|e| !e.off_in_source)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AddingExtensions {
+    #[default]
+    Offered,
+    Running,
+    Finished {
+        added: usize,
+        missing: Vec<String>,
+        without_settings: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -793,11 +812,16 @@ pub struct ExtensionListing {
     pub targets: Vec<ExtensionTarget>,
     pub left_out: Vec<LeftOutExtension>,
     pub store_opened: bool,
+    pub adding: AddingExtensions,
 }
 
 impl ExtensionListing {
     pub fn listed_count(&self) -> usize {
         self.targets.iter().map(|t| t.extensions.len()).sum()
+    }
+
+    pub fn addable_count(&self) -> usize {
+        self.targets.iter().map(|t| t.addable().count()).sum()
     }
 }
 

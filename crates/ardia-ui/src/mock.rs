@@ -209,6 +209,7 @@ pub enum HostCall {
     },
     RunImport(crate::host_data::ImportPlan),
     CancelImport,
+    AddImportedExtensions,
     ForgetImportKeys,
     RefreshImportBrowsers,
     OpenFile(WindowId),
@@ -2466,6 +2467,7 @@ impl UiHost for MockUiHost {
             }
             ImportCommand::Cancel => self.record(HostCall::CancelImport),
             ImportCommand::ForgetKeys => self.record(HostCall::ForgetImportKeys),
+            ImportCommand::AddExtensions => self.record(HostCall::AddImportedExtensions),
             ImportCommand::OpenFullDiskAccess
             | ImportCommand::OpenExtensionStorePages { .. }
             | ImportCommand::NoteStorePagesOpened => {}

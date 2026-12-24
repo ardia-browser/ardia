@@ -1691,6 +1691,7 @@ impl UiHost for AppCoordinator {
                 self.open_store_pages(&profile, &urls);
             }
             ImportCommand::NoteStorePagesOpened => self.mark_store_pages_opened(),
+            ImportCommand::AddExtensions => self.add_imported_extensions(),
         }
     }
 

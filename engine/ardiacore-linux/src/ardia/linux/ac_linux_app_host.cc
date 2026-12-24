@@ -72,6 +72,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/nix/xdg_util.h"
 #include "base/no_destructor.h"
 #include "base/one_shot_event.h"
 #include "base/path_service.h"
@@ -1195,6 +1196,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!activate || !window) {
       return false;
     }
+    RequestAppLinkToken(window->GetTabStripModel()->GetActiveWebContents());
     for (const auto& [browser, hosted] : hosted_) {
       if (browser != window) {
         continue;
@@ -2217,6 +2219,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       base::DictValue result;
       result.Set("tab", AppTabObserver::TabIdOf(offered));
       reply.SendDict(std::move(result));
+      SendAppLink();
       return;
     }
     if (content::WebContents* existing = FindTab(key)) {
@@ -3483,6 +3486,64 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return DesktopNameOfProfile(profile);
   }
 
+  bool OpenedByFocusedApp(content::WebContents* contents) const {
+    if (contents->GetOriginalWindowOpenDisposition() !=
+        WindowOpenDisposition::kNewForegroundTab) {
+      return false;
+    }
+    content::WebContents* opener =
+        contents->GetFirstWebContentsInLiveOriginalOpenerChain();
+    Browser* app = opener ? BrowserOf(opener) : nullptr;
+    return app && app->GetType() == BrowserWindowInterface::TYPE_APP &&
+           !hosted_.contains(app) && app->GetWindow() &&
+           app->GetWindow()->IsActive();
+  }
+
+  void RequestAppLinkToken(content::WebContents* shown) {
+    content::WebContents* link = std::exchange(app_link_, nullptr).get();
+    const AppTabObserver* observer =
+        link ? AppTabObserver::FromWebContents(link) : nullptr;
+    if (!link || link != shown || (observer && !observer->key().empty())) {
+      return;
+    }
+    shown_app_link_ = link->GetWeakPtr();
+    app_link_token_.reset();
+    base::nix::CreateXdgActivationToken(
+        base::BindOnce(&LinuxAppHost::TakeAppLinkToken,
+                       weak_factory_.GetWeakPtr(), link->GetWeakPtr()));
+  }
+
+  void TakeAppLinkToken(base::WeakPtr<content::WebContents> link,
+                        std::string token) {
+    if (link && link.get() == shown_app_link_.get()) {
+      app_link_token_ = std::move(token);
+      SendAppLink();
+    }
+  }
+
+  void SendAppLink() {
+    content::WebContents* link = shown_app_link_.get();
+    const AppTabObserver* observer =
+        link ? AppTabObserver::FromWebContents(link) : nullptr;
+    if (!app_link_token_ || !observer || observer->key().empty()) {
+      return;
+    }
+    shown_app_link_ = nullptr;
+    std::string token = *std::exchange(app_link_token_, std::nullopt);
+    const uint64_t parent = ParentOfBrowser(BrowserOf(link));
+    if (observer->closed_by_host() || !attached_windows_.Contains(parent) ||
+        linux_app::IsHiddenParent(parent)) {
+      return;
+    }
+    base::DictValue event;
+    event.Set("event", "appLinkShown");
+    event.Set("windowHandle", FormatDecimalUint64(parent));
+    if (!token.empty()) {
+      event.Set("activationToken", std::move(token));
+    }
+    Emit("bridge", std::move(event));
+  }
+
   void NoteOpenedTab(Browser* browser,
                      TabStripModel* model,
                      content::WebContents* contents,
@@ -3501,6 +3562,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     core_.NoteOffer(contents, parent, kOfferDeadline, ui_task_runner_,
                     *offered_profile);
+    app_link_ = OpenedByFocusedApp(contents) ? contents->GetWeakPtr() : nullptr;
     ardia::desktop::DesktopOpenedTab opened = core_.BuildOpenedTab(
         browser, model, contents, index, foreground, parent, *offered_profile);
     extension_windows_.DescribeOffer(opened.payload, contents);
@@ -3626,6 +3688,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::map<std::string, HostedExtensionView> extension_views_;
   std::map<uint64_t, Browser*> extension_view_browsers_;
   ardia::desktop::DesktopHostCore core_;
+  base::WeakPtr<content::WebContents> app_link_;
+  base::WeakPtr<content::WebContents> shown_app_link_;
+  std::optional<std::string> app_link_token_;
   std::map<Profile*, std::string> profile_names_;
   std::map<uint64_t, std::string> keyboard_wanted_;
   linux_app::ExtensionWindows extension_windows_{*this};

@@ -115,6 +115,10 @@ pub enum EngineEvent {
         window: EngineWindowId,
         active: bool,
     },
+    AppLinkShown {
+        window: EngineWindowId,
+        activation: LinkActivation,
+    },
     WindowCloseCancelled {
         window: EngineWindowId,
     },
@@ -407,6 +411,7 @@ impl EngineEvent {
             | PasswordPrompt { window, .. }
             | AutofillPrompt { window, .. }
             | ShowRequested { window, .. }
+            | AppLinkShown { window, .. }
             | WindowCloseCancelled { window }
             | WindowCanTakeTabs { window }
             | ConfirmCloseWithDownloads { window, .. }
@@ -481,13 +486,8 @@ impl EngineEvent {
             }
             | WindowRequested {
                 urls, activation, ..
-            } => {
-                urls.iter().map(String::len).sum::<usize>()
-                    + match activation {
-                        LinkActivation::Token(token) => token.len(),
-                        _ => 0,
-                    }
-            }
+            } => urls.iter().map(String::len).sum::<usize>() + activation.weight(),
+            AppLinkShown { activation, .. } => activation.weight(),
             ExtensionFilesDropped { paths, .. } => paths
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())

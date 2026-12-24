@@ -277,7 +277,9 @@ fn seek_bar(
                     let tab = commit_tab.clone();
                     let up_released = on_release.clone();
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                        if phase != gpui::DispatchPhase::Capture {
+                        if phase != gpui::DispatchPhase::Capture
+                            || event.button != MouseButton::Left
+                        {
                             return;
                         }
                         let state = seek_state(&up_key);

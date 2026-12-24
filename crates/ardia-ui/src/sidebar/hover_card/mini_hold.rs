@@ -17,10 +17,15 @@ pub(super) fn release(window_key: &str) {
 }
 
 impl BrowserWindowView {
-    pub(crate) fn drop_closed_player(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn drop_departed_player(&self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.window_id.as_str();
-        let closed = shown_tab(key).is_some_and(|tab| self.state.tab(tab.as_str()).is_none());
-        if closed && mini_held(key) {
+        if !mini_held(key) {
+            return;
+        }
+
+        let departed = shown_tab(key)
+            .is_some_and(|tab| !self.state.view_tabs(key, None).iter().any(|t| t.id == tab));
+        if departed {
             interrupt(key, window, cx);
         }
     }

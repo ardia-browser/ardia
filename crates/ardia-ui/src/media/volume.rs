@@ -454,7 +454,9 @@ impl RenderOnce for VolumePill {
                         let up_tab = commit_tab.clone();
                         let up_released = released.clone();
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Capture {
+                            if phase != gpui::DispatchPhase::Capture
+                                || event.button != MouseButton::Left
+                            {
                                 return;
                             }
                             let state = state_of(&up_key);

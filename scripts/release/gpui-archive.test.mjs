@@ -367,6 +367,7 @@ test("an Apple Silicon archive keeps appcast.xml and the bundler's arguments", o
   assert.equal(args.includes("--arch"), false, args.join(" "));
   const app = join(dist, "Ardia.xcarchive/Products/Applications/Ardia.app");
   assert.equal(runTool("plutil", ["-extract", "SUFeedURL", "raw", join(app, "Contents/Info.plist")]).trim(), "https://ardia.dev/appcast.xml");
+  assert.equal(runTool("plutil", ["-extract", "SUVerifyUpdateBeforeExtraction", "raw", join(app, "Contents/Info.plist")]).trim(), "true");
   assert.doesNotMatch(readFileSync(join(dist, "provenance.txt"), "utf8"), /^arch /m);
 });
 
@@ -411,6 +412,39 @@ test("both signing jobs restore the target bundle for Developer ID and keep its 
     runTool(join(root, "scripts/lib/pack-symbols.sh"), ["--app", app, join(restored, "Ardia.xcarchive/dSYMs"), join(work, "symbols.tar.xz"), join(work, "uuids")]);
     assert.ok(readFileSync(join(work, "uuids"), "utf8").includes(`\t${arch}\t`));
   }
+});
+
+test("a release that would unpack an update before checking its signature is refused", onMac, () => {
+  const work = realpathSync(testFolder("gpui-verify-"));
+  const app = join(work, "Ardia.app");
+  for (const dir of ["Frameworks/Chromium Framework.framework/Versions/Current", "Frameworks/Sparkle.framework", "Helpers/ArdiaPluginHost"])
+    mkdirSync(join(app, "Contents", dir), { recursive: true });
+  mkdirSync(join(work, "dSYMs/Ardia.app.dSYM"), { recursive: true });
+  const fakeBin = join(work, "bin");
+  mkdirSync(fakeBin);
+  for (const tool of ["codesign", "python3"]) {
+    writeFileSync(join(fakeBin, tool), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fakeBin, tool), 0o755);
+  }
+  const plist = join(app, "Contents/Info.plist");
+  const verify = (setting) => {
+    copyFileSync(join(root, "crates/ardia-app/resources/release/Info.plist"), plist);
+    const keys = {
+      ArdiaMacApp: "gpui", CFBundleIdentifier: "com.ardia.browser", CFBundleExecutable: "Ardia", CFBundleShortVersionString: "0.2.52-nightly.1",
+      CFBundleVersion: "150", ACUpdateChannel: "nightly", ArdiaGpuiCommit: "abc", NSCameraUsageDescription: "a", NSMicrophoneUsageDescription: "a",
+      NSBluetoothAlwaysUsageDescription: "a", NSLocationUsageDescription: "a", NSLocalNetworkUsageDescription: "a",
+    };
+    for (const [key, value] of Object.entries(keys)) runTool("plutil", ["-replace", key, "-string", value, plist]);
+    if (setting === "missing") runTool("plutil", ["-remove", "SUVerifyUpdateBeforeExtraction", plist]);
+    if (setting === "off") runTool("plutil", ["-replace", "SUVerifyUpdateBeforeExtraction", "-bool", "NO", plist]);
+    const result = spawnSync("bash", [join(root, "scripts/release/verify.sh"), app, work, "0.2.52-nightly.1", "150"], {
+      cwd: root, encoding: "utf8", env: { ...process.env, ARDIA_ARCH: "arm64", PATH: `${fakeBin}:${process.env.PATH}` },
+    });
+    assert.notEqual(result.status, 0);
+    return result.stderr;
+  };
+  for (const setting of ["missing", "off"]) assert.match(verify(setting), /SUVerifyUpdateBeforeExtraction isn't on/);
+  assert.match(verify("on"), /the retired plugin host is still in the app/);
 });
 
 test("the signing runner enforces the same archive checks on plain tar and zstd", () => {

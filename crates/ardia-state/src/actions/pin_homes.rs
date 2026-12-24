@@ -65,11 +65,7 @@ fn same_pin_page(a: &ClosedTab, b: &ClosedTab) -> bool {
             .or(c.tab_id.as_ref().map(TabId::to_string))
     };
 
-    a.pinned_tile
-        && b.pinned_tile
-        && a.tab.profile_id == b.tab.profile_id
-        && pin_of(a) == pin_of(b)
-        && a.tab.url == b.tab.url
+    a.tab.profile_id == b.tab.profile_id && pin_of(a) == pin_of(b) && a.tab.url == b.tab.url
 }
 
 pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
@@ -187,12 +183,12 @@ impl Tx<'_> {
             return;
         }
 
-        let closed = self.closed_mut();
+        let mut kept: Vec<ClosedTab> = Vec::new();
         for entry in entries {
-            closed.tabs.retain(|listed| !same_pin_page(listed, &entry));
-            closed.tabs.push(entry);
+            kept.retain(|other| !same_pin_page(other, &entry));
+            kept.push(entry);
         }
-        closed.push_tabs([]);
+        self.closed_mut().push_tabs(kept);
     }
 
     pub(super) fn close_asked_tabs(&mut self, ids: &[TabId], last_closes_window: bool) {

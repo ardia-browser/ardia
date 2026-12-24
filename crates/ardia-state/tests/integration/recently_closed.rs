@@ -285,21 +285,6 @@ fn pin_away_from_home(w: &mut World, window: &WindowId) -> TabId {
     pin
 }
 
-#[test]
-fn closing_a_pin_keeps_pages_that_differ_only_by_a_trailing_slash() {
-    let mut w = World::new();
-    let window = w.open();
-    let pin = pin_away_from_home(&mut w, &window);
-    let pages = ["https://page.example/docs", "https://page.example/docs/"];
-    for page in pages {
-        go_to(&mut w, &pin, page);
-        w.close(&[&pin]);
-    }
-    let mut listed = pages_listed(&w);
-    listed.sort();
-    assert_eq!(listed, pages);
-}
-
 fn copy_in(w: &World, window: &WindowId, pin: &TabId) -> TabId {
     w.order(window)
         .into_iter()
@@ -404,14 +389,43 @@ fn closing_a_sleeping_copy_lists_nothing_while_its_page_plays_elsewhere() {
     check_invariants(&w.state);
 }
 
+#[test]
+fn closing_a_pin_on_the_same_page_twice_keeps_the_older_entry_and_its_history() {
+    for from_the_copy in [true, false] {
+        let case = format!("second close from the sleeping copy: {from_the_copy}");
+        let (mut w, pin, copy) = relaunched_pin_in_two_windows(false);
+        w.act(close(&[&pin]));
+        assert_eq!(pages_listed(&w), [PIN_PAGE], "{case}");
+        let older = w.state.closed.tabs[0].clone();
+        assert_eq!(older.tab_id.as_ref(), Some(&pin), "{case}");
+        if from_the_copy {
+            assert_eq!(w.state.tabs[&copy].url, PIN_PAGE, "{case}");
+            assert!(!w.state.tabs[&copy].page.has_page(), "{case}");
+            w.act(close(&[&copy]));
+        } else {
+            w.act(Action::ActivateTab { tab: pin.clone() });
+            go_to(&mut w, &pin, PIN_PAGE);
+            w.act(close(&[&pin]));
+        }
+        assert_eq!(pages_listed(&w), [PIN_PAGE, PIN_PAGE], "{case}");
+        assert_eq!(w.state.closed.tabs[0], older, "{case}");
+        w.act(Action::RestoreClosed {
+            id: older.id.clone(),
+            window: None,
+        });
+        let back = &w.state.tabs[&pin];
+        assert_eq!(back.url, PIN_PAGE, "{case}");
+        let history = older.restore_from.as_deref().unwrap_or(pin.as_str());
+        assert_eq!(back.page.pending_restore(), Some(history), "{case}");
+        check_invariants(&w.state);
+    }
+}
+
 type Closes = fn(&TabId, &TabId) -> Vec<Action>;
 
 #[test]
-fn closing_a_pin_with_a_sleeping_copy_lists_its_page_once() {
-    let closes: [(&str, bool, Closes); 4] = [
-        ("both asleep, one after the other", true, |pin, copy| {
-            vec![close(&[copy]), close(&[pin])]
-        }),
+fn one_close_of_a_pin_and_its_sleeping_copy_lists_the_page_once() {
+    let closes: [(&str, bool, Closes); 3] = [
         ("both asleep, together", true, |pin, copy| {
             vec![close(&[pin, copy])]
         }),
@@ -438,6 +452,15 @@ fn closing_a_pin_with_a_sleeping_copy_lists_its_page_once() {
         }
         check_invariants(&w.state);
     }
+}
+
+#[test]
+fn closing_two_sleeping_copies_one_after_the_other_lists_the_page_for_each() {
+    let (mut w, pin, copy) = relaunched_pin_in_two_windows(true);
+    w.act(close(&[&copy]));
+    w.act(close(&[&pin]));
+    assert_eq!(pages_listed(&w), [PIN_PAGE, PIN_PAGE]);
+    check_invariants(&w.state);
 }
 
 fn close(tabs: &[&TabId]) -> Action {

@@ -10,7 +10,7 @@ const NOT_RUN = {
   "packages/phone/android/src/androidTest/": { files: 28, why: "needs a device, #13260" },
   "packages/sync/tests/": { files: 12, why: "tests the Swift sync core no app links, #13153" },
 };
-const MOST_UNCOMPILED = 95;
+const MOST_UNCOMPILED = 73;
 
 const repo = repository();
 const uncompiled = JSON.parse(repo.read(MANIFEST)).uncompiled;

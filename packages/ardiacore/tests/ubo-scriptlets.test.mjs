@@ -221,6 +221,41 @@ test("the bundled scriptlets run a higher priority first and keep uBlock Origin'
   assert.deepEqual([...ctx.__order], ["first", "hostname", "self.$scriptletArglistPriorities$"]);
 });
 
+test("every open tab of a site gets its scriptlets when uBlock Origin starts", bundled, async () => {
+  const tab = (id, url, more) => ({ id, url, status: "complete", ...more });
+  const tabs = [
+    tab(1, "https://www.youtube.com/"),
+    tab(2, "https://www.youtube.com/watch?v=a"),
+    tab(3, "https://www.youtube.com/watch?v=b"),
+    tab(4, "https://plain.example/"),
+    tab(5, "https://plain.example/again"),
+    tab(6, "https://www.youtube.com/", { discarded: true }),
+  ];
+  const event = { addListener() {} };
+  const injected = [];
+  const hostnames = [];
+  const { browser } = globalThis;
+  globalThis.browser = {
+    webNavigation: { onBeforeNavigate: event, onCommitted: event },
+    tabs: { onRemoved: event, query: async () => tabs, executeScript: async (id, { code }) => injected.push([id, code.split("\n")[0]]) },
+  };
+  const source = readFileSync(new URL("js/vapi-scripting.js", VENDOR_EXT), "utf8");
+  const ownBrowser = new URL("js/vapi-scripting-open-tabs.js", VENDOR_EXT);
+  writeFileSync(ownBrowser, source.replace("import webext from './webext.js';", "const webext = browser;"));
+  try {
+    const scripting = await import(ownBrowser.href);
+    await scripting.start((url) => {
+      const { hostname } = new URL(url);
+      hostnames.push(hostname);
+      return { hostname, mainCode: hostname === "plain.example" ? "" : "1" };
+    });
+  } finally {
+    globalThis.browser = browser;
+  }
+  assert.deepEqual(injected, [1, 2, 3].map((id) => [id, "// www.youtube.com"]));
+  assert.deepEqual(hostnames, ["www.youtube.com", "plain.example"]);
+});
+
 test("the bundled x.com rules leave toString alone and keep the XHR wrapper safe from cycles", bundled, async () => {
   const { builtinScriptlets } = await import(new URL("js/resources/scriptlets.js", VENDOR_EXT).href);
   const xRules = readFileSync(new URL("assets/ublock/privacy.min.txt", VENDOR_EXT), "utf8")

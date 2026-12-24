@@ -240,12 +240,16 @@ public final class WebTab: NSObject {
     let wasLoading = webView.isLoading
     webView.stopLoading()
     if stoppedLoad.stopSent(stillLoading: webView.isLoading) {
-      loadEnded()
-      loadingChanged(false)
-      urlChanged(pageURL)
+      showDroppedLoad()
     } else if wasLoading {
       repairHistory(in: webView)
     }
+  }
+
+  private func showDroppedLoad() {
+    loadEnded()
+    loadingChanged(false)
+    urlChanged(pageURL)
   }
 
   private func loadEnded() {
@@ -297,7 +301,10 @@ public final class WebTab: NSObject {
   private func stopUnshownPage(ifCanStep canStep: Bool) {
     guard let webView, canStep, isProvisional || hasAllowedPage || webView.isLoading && webView.estimatedProgress <= 0.1 else { return }
     hasAllowedPage = false
+    stoppedLoad.stopPressed()
     webView.stopLoading()
+    if stoppedLoad.stopSent(stillLoading: webView.isLoading) { showDroppedLoad() }
+    stoppedLoad.loadAsked()
   }
 
   public func goBack() {
@@ -704,14 +711,14 @@ public final class WebTab: NSObject {
         }
       })
     }
-    watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading) }
+    watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading && !tab.stoppedLoad.isDropped) }
     watch(\.estimatedProgress) { tab, view in
       tab.progressChanged(view.estimatedProgress)
       if view.estimatedProgress >= 1, tab.stoppedLoad.progressFilled() {
         Task { if tab.stoppedLoad.owesStop { tab.sendStop() } }
       }
     }
-    watch(\.url) { tab, view in tab.urlChanged(view.url) }
+    watch(\.url) { tab, _ in tab.urlChanged(tab.pageURL) }
     watch(\.title) { tab, view in
       let title = Self.title(of: view)
       if tab.state.title != title, !title.isEmpty || view.url != nil {

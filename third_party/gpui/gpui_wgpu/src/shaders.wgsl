@@ -1447,17 +1447,13 @@ struct PolySpriteVarying {
     @location(4) @interpolate(flat) tap_limits: vec4<f32>,
 }
 
-const MAX_SINGLE_TEXEL_TAPS: f32 = 16.0;
-const MAX_TEXEL_PAIR_TAPS: f32 = 64.0;
+const MAX_MINIFICATION_TAPS: f32 = 128.0;
 
 fn minification_footprint(drawn_size: vec2<f32>, tile: AtlasTile) -> vec4<f32> {
     let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
     let texels_per_pixel = vec2<f32>(tile.bounds.size) / max(drawn_size, vec2<f32>(1.0));
     let shrinks_past_half = any(texels_per_pixel > vec2<f32>(2.02));
-    let single_texel_taps = max(ceil(texels_per_pixel - 0.01), vec2<f32>(1.0));
-    let texel_pair_taps = min(ceil(texels_per_pixel * 0.5 - 0.01), vec2<f32>(MAX_TEXEL_PAIR_TAPS));
-    let minified_taps = select(single_texel_taps, texel_pair_taps, single_texel_taps > vec2<f32>(MAX_SINGLE_TEXEL_TAPS));
-    let taps = select(vec2<f32>(1.0), minified_taps, shrinks_past_half);
+    let taps = select(vec2<f32>(1.0), clamp(ceil(texels_per_pixel - 0.01), vec2<f32>(1.0), vec2<f32>(MAX_MINIFICATION_TAPS)), shrinks_past_half);
     return vec4<f32>(texels_per_pixel / atlas_size, taps);
 }
 
@@ -1474,14 +1470,11 @@ fn sample_minified(tile_position: vec2<f32>, footprint: vec4<f32>, tap_limits: v
     let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
     let tap_step = footprint.xy / taps;
     let first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
-    let taps_skip_texels = tap_step * atlas_size > vec2<f32>(1.01);
     var total = vec4<f32>(0.0);
     for (var y = 0.0; y < taps.y; y += 1.0) {
         for (var x = 0.0; x < taps.x; x += 1.0) {
             let tap_texel = (first_tap + vec2<f32>(x, y) * tap_step) * atlas_size;
-            let texel_center = floor(tap_texel) + 0.5;
-            let texel_pair_middle = floor(tap_texel + 0.5);
-            let snapped_texel = select(tap_texel, select(texel_center, texel_pair_middle, taps_skip_texels), taps > vec2<f32>(1.0));
+            let snapped_texel = select(tap_texel, floor(tap_texel) + 0.5, taps > vec2<f32>(1.0));
             let tile_texel = clamp(snapped_texel, tap_limits.xy, tap_limits.zw);
             let texel = textureSampleLevel(t_sprite, s_sprite, tile_texel / atlas_size, 0.0);
             total += vec4<f32>(texel.rgb * texel.a, texel.a);

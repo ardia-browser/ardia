@@ -1479,6 +1479,83 @@ fn image_cover(tile: AtlasTile, bounds: Bounds<ScaledPixels>, opacity: f32) -> P
     }
 }
 
+fn shrunk_image_rows(
+    harness: &mut Harness,
+    id: usize,
+    side: i32,
+    offset: f32,
+    texel: impl Fn(i32) -> [u8; 4],
+) -> Vec<Vec<u8>> {
+    let bytes = (0..side * side)
+        .flat_map(|i| texel(i % side))
+        .collect::<Vec<u8>>();
+    let key = AtlasKey::Image(RenderImageParams {
+        image_id: ImageId(id),
+        frame_index: 0,
+        half_float: false,
+    });
+    let tile = harness
+        .atlas
+        .get_or_insert_with(key, &mut || {
+            Ok(Some((device_size(side, side), Cow::Borrowed(&bytes))))
+        })
+        .expect("image uploaded")
+        .expect("image tile");
+    let mut scene = Scene::default();
+    scene.insert_primitive(image_cover(tile, sp(offset, offset, 16., 16.), 1.));
+    scene.finish();
+    let pixels = harness.render(&scene, device_size(16, 16), rgba(0xffffffff));
+    (0..16)
+        .map(|y| (0..16).map(|x| pixel(&pixels, 16, x, y)[0]).collect())
+        .collect()
+}
+
+#[test]
+fn a_shrunk_image_averages_all_its_texels() {
+    let mut harness = Harness::new().expect("a Direct3D 11 or WARP device");
+    for (id, side) in [(9_300, 64), (9_301, 256), (9_302, 512), (9_303, 1024)] {
+        let rows = shrunk_image_rows(&mut harness, id, side, 0., |x| {
+            let level = if x % 4 == 3 { 255 } else { 0 };
+            [level, level, level, 255]
+        });
+        assert!(
+            rows.iter().flatten().all(|shown| shown.abs_diff(64) <= 2),
+            "{side}px image: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shrunk_image_takes_no_color_from_transparent_texels() {
+    let mut harness = Harness::new().expect("a Direct3D 11 or WARP device");
+    for (id, side) in [(9_310, 64), (9_311, 512), (9_312, 1024)] {
+        let rows = shrunk_image_rows(&mut harness, id, side, 0., |x| {
+            if x % 2 == 0 { [255; 4] } else { [0; 4] }
+        });
+        assert!(
+            rows.iter().flatten().all(|shown| *shown >= 253),
+            "{side}px image: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shrunk_image_off_the_pixel_grid_takes_nothing_from_its_atlas_neighbors() {
+    let mut harness = Harness::new().expect("a Direct3D 11 or WARP device");
+    for offset in [0.25, -0.25] {
+        for image in 0..32 {
+            let level = if image % 2 == 0 { 0 } else { 255 };
+            let rows = shrunk_image_rows(&mut harness, 9_400 + image, 64, offset, |_| {
+                [level, level, level, 255]
+            });
+            assert!(
+                rows.iter().flatten().all(|shown| *shown == level),
+                "image {image} at {offset}: {rows:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn drawing_the_last_sprite_releases_both_atlas_bindings() {
     use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;

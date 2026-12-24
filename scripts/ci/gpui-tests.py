@@ -335,6 +335,7 @@ GPUI_WINDOWS_CHECKS = (
     ("taskbar icon", "taskbar_icon::", ("--test-threads=1",), 7),
     ("file dialogs", "dialog::tests::", ("--include-ignored", "--test-threads=1"), 13),
     ("shadow knockout", "fast::layers::tests::a_knocked_out_shadow", (), 1),
+    ("shrunk images", "fast::layers::tests::a_shrunk_image", (), 3),
 )
 
 

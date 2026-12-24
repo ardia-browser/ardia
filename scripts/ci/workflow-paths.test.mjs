@@ -885,6 +885,7 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
       ["taskbar_icon::", '("--test-threads=1",)', 7],
       ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 13],
       ["fast::layers::tests::a_knocked_out_shadow", "()", 1],
+      ["fast::layers::tests::a_shrunk_image", "()", 3],
     ],
     "every gpui_windows check keeps its selector, options and exact passing count",
   );

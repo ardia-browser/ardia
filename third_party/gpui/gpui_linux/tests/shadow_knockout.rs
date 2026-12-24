@@ -291,7 +291,13 @@ fn a_shrunk_image_takes_no_color_from_transparent_texels() {
     let Some(mut renderer) = headless_renderer() else {
         return;
     };
-    for (image, side) in [(9_003, 48), (9_005, 64), (9_006, 80)] {
+    for (image, side) in [
+        (9_003, 48),
+        (9_005, 64),
+        (9_006, 80),
+        (9_010, 512),
+        (9_011, 1024),
+    ] {
         let row = drawn_row(&mut renderer, image, side, |x| {
             if x % 2 == 0 { [255; 4] } else { [0; 4] }
         });

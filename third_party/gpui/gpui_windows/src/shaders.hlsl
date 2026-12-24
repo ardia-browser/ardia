@@ -1357,18 +1357,14 @@ struct PolychromeSpriteFragmentInput {
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
 
-static const float MAX_SINGLE_TEXEL_TAPS = 16.0;
-static const float MAX_TEXEL_PAIR_TAPS = 64.0;
+static const float MAX_MINIFICATION_TAPS = 128.0;
 
 float4 minification_footprint(float2 drawn_size, AtlasTile tile) {
     float2 atlas_size;
     t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
     float2 texels_per_pixel = float2(tile.bounds.size) / max(drawn_size, 1.0);
     bool shrinks_past_half = any(texels_per_pixel > 2.02);
-    float2 single_texel_taps = max(ceil(texels_per_pixel - 0.01), 1.0);
-    float2 texel_pair_taps = min(ceil(texels_per_pixel * 0.5 - 0.01), MAX_TEXEL_PAIR_TAPS);
-    float2 minified_taps = single_texel_taps > MAX_SINGLE_TEXEL_TAPS ? texel_pair_taps : single_texel_taps;
-    float2 taps = shrinks_past_half ? minified_taps : float2(1.0, 1.0);
+    float2 taps = shrinks_past_half ? clamp(ceil(texels_per_pixel - 0.01), 1.0, MAX_MINIFICATION_TAPS) : float2(1.0, 1.0);
     return float4(texels_per_pixel / atlas_size, taps);
 }
 
@@ -1386,14 +1382,11 @@ float4 sample_minified(float2 tile_position, float4 footprint, float4 tap_limits
     t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
     float2 tap_step = footprint.xy / taps;
     float2 first_tap = tile_position - 0.5 * (footprint.xy - tap_step);
-    bool2 taps_skip_texels = tap_step * atlas_size > 1.01;
     float4 total = 0.0;
     [loop] for (float y = 0.0; y < taps.y; y += 1.0) {
         [loop] for (float x = 0.0; x < taps.x; x += 1.0) {
             float2 tap_texel = (first_tap + float2(x, y) * tap_step) * atlas_size;
-            float2 texel_center = floor(tap_texel) + 0.5;
-            float2 texel_pair_middle = floor(tap_texel + 0.5);
-            float2 snapped_texel = taps > 1.0 ? (taps_skip_texels ? texel_pair_middle : texel_center) : tap_texel;
+            float2 snapped_texel = taps > 1.0 ? floor(tap_texel) + 0.5 : tap_texel;
             float2 tile_texel = clamp(snapped_texel, tap_limits.xy, tap_limits.zw);
             float4 tap = t_sprite.SampleLevel(s_sprite, tile_texel / atlas_size, 0.0);
             total += float4(tap.rgb * tap.a, tap.a);

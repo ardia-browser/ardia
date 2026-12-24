@@ -127,3 +127,5 @@ metal-layer-presentation-outside-renderer third_party/gpui/gpui_macos/src/window
 single-tab-close-ignores-window-policy crates/ardia-ui/src/onboarding/pins.rs::pin_sites_into onboarding closes the duplicate tab it opened itself, never one a person pointed at
 set-modified-read-only crates/ardia-app/src/installed_apps/shims.rs::a_rescan_follows_a_different_shims_folder a Unix-only test ages a folder, which can't be opened for writing
 set-modified-read-only crates/ardia-hotpatch/src/cgu_graph.rs::the_newest_finished_session_is_picked a macOS-only crate ages a folder, which can't be opened for writing
+page-opened-without-blocker-check crates/ardia-app/src/content_blocker/mod.rs::blocker_page uBlock Origin's own hidden page, opened after the blocker loaded
+page-opened-without-blocker-check crates/ardia-app/src/live/session.rs::run_on_coordinator a hidden github.com page that only reads the signed-in session; it shows no ads

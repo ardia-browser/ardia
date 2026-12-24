@@ -275,6 +275,7 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
 test("lint starts with the size rule for agents, leaves it to the pull request's own checks in CI, and names a test that exists", () => {
   const name = /^structure_rule="\^(.+)\$"$/m.exec(readFileSync(join(repo, "scripts", "gpui-checks.sh"), "utf8"))[1];
   assert.ok(readFileSync(join(repo, "scripts", "gpui-invariants.test.mjs"), "utf8").includes(`\ntest("${name}", `), "a pattern that matches no test passes without checking anything");
+  assert.match(readFileSync(join(repo, "scripts", "gpui-invariants.test.mjs"), "utf8"), /const crateRustPaths = [^;]*existsSync\(join\(root, path\)\)[^;]*;/, "lint runs before a commit, when a deleted file can still be in the index");
   const files = {
     "gpui-invariants.test.mjs": `import { test } from "node:test";\nimport { appendFileSync } from "node:fs";\ntest("${name}", () => { appendFileSync(process.env.FAKE_LOG, "size-rule\\n"); if (process.env.FAKE_TOO_BIG) throw new Error("crates/a.rs 603 exceeds 600"); });\ntest("another rule", () => { throw new Error("lint runs only the size rule"); });\n`,
     "lint-patterns.sh": '#!/bin/sh\necho "lint-patterns $*" >> "$FAKE_LOG"\n',

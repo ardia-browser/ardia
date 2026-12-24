@@ -37,6 +37,7 @@ public final class AppModel {
   public var isIncognito = false
   public private(set) var isSearchClosing = false
   public private(set) var isClosingPrivateCover = false
+  var incognitoViews: Set<UUID> = []
   public private(set) var searchEpoch = 0
   public private(set) var searchResumeRequests = 0
   public var onboardingStep: Int?
@@ -62,6 +63,7 @@ public final class AppModel {
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var refreshSpaceScope: () -> Void = {}
+  @ObservationIgnored public var deckShowsIncognito: () -> Bool = { false }
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var makeSettingsSearch: () -> (any SettingsSearching)? = { nil }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }

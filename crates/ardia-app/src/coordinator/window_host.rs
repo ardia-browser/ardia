@@ -168,11 +168,11 @@ impl AppCoordinator {
             .into_iter()
             .flatten()
             .collect();
-            state
+            let mut matches = state
                 .profile_order
                 .iter()
                 .filter(|profile| !profile.is_incognito())
-                .find(|profile| {
+                .filter(|profile| {
                     let folder = state.engine_profile(profile);
                     let chromium = crate::reconcile::chromium_profile_folder(&folder);
                     is_private_name_of(path, &folder)
@@ -180,8 +180,9 @@ impl AppCoordinator {
                             *name == std::ffi::OsStr::new(&folder)
                                 || *name == std::ffi::OsStr::new(&chromium)
                         })
-                })
-                .cloned()
+                });
+            let only = matches.next()?;
+            matches.next().is_none().then(|| only.clone())
         })
     }
 

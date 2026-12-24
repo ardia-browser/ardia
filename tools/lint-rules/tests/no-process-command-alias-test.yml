@@ -10,6 +10,8 @@ valid:
   - "use crate::cli::Command; type Cmd = Command;"
   - "use std::process::CommandArgs; use crate::cli::Command; type Cmd = Command;"
   - "use std::process::{Child, CommandArgs}; use crate::cli::Command; type Cmd = Command;"
+  - "use std::process::{Child as Command}; type Cmd = Command;"
+  - "use std::process::{Child /* Command */}; use crate::cli::Command; type Cmd = Command;"
 invalid:
   - "use std::process::Command as Cmd;"
   - "use tokio::process::Command as TokioCommand;"
@@ -19,3 +21,4 @@ invalid:
   - "pub(crate) type Spawner = tokio::process::Command;"
   - "use std::process::Command; type Cmd = Command;"
   - "use std::process::{Child, Command}; type Cmd = Command;"
+  - "use std::{io, process::{\n    Child,\n    Command,\n}}; type Cmd = Command;"

@@ -24,7 +24,7 @@ rule:
         has:
           kind: use_declaration
           stopBy: end
-          regex: '\bprocess::(Command\b|\{[^{}]*\bCommand\b)'
+          regex: '\bprocess::(Command\b|\{([^{}]*,)?\s*Command\s*[,}])'
     - kind: use_as_clause
       any:
         - has:

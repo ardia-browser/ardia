@@ -57,17 +57,17 @@ pub(crate) const SIDEBAR: Part = data("Sidebar", &["tabs", "spaces", "pinnedTabs
 pub(crate) const ICONS: Part = data("Site icons", &[]);
 pub(crate) const SEARCH_ENGINE: Part = data("Search engine", &[]);
 pub(crate) const PROFILES: Part = data("Profiles", &[]);
-pub(crate) const ARC_FOLDER: Part = data(
-    "Profiles",
-    &[
-        "tabs",
-        "spaces",
-        "pinnedTabs",
-        "favorites",
-        "linkRules",
-        "archive",
-    ],
-);
+const NEEDS_ARC_SPACES: [&str; 6] = [
+    "tabs",
+    "spaces",
+    "pinnedTabs",
+    "favorites",
+    "linkRules",
+    "archive",
+];
+pub(crate) const ARC_FOLDER: Part = data("Profiles", &NEEDS_ARC_SPACES);
+pub(crate) const ARC_SIDEBAR: Part = data("Sidebar", &NEEDS_ARC_SPACES);
+pub(crate) const DIA_PROFILES: Part = data("Profiles", &["tabs", "pinnedTabs"]);
 pub(crate) const DIA_APP: Part = asked("Tabs", &["tabs", "pinnedTabs"], GIVE_UP_AFTER);
 pub(crate) const KEY: Part = asked("Encryption key", &[], A_PERSON_ANSWERS);
 
@@ -257,6 +257,7 @@ impl<'a> Patience<'a> {
             }
             if quiet >= limit {
                 pulse.stop();
+                self.stop_naming();
                 self.misses.set(self.misses.get() + u32::from(part.shrinks));
                 return None;
             }

@@ -319,23 +319,16 @@ fn read_profiles(
         })
         .flatten()
         .flatten();
-    let arc = arc_folder.clone().and_then(|folder| {
-        patience
-            .part(&patience::SIDEBAR, move |_| {
-                crate::import_readers::arc_sidebar::load(&folder)
-            })
-            .flatten()
+    let arc = arc_folder.clone().map(|folder| {
+        patience.part(&patience::ARC_SIDEBAR, move |_| {
+            crate::import_readers::arc_sidebar::load(&folder)
+        })
     });
+    let arc_spaces_known = !matches!(arc, Some(None));
+    let arc = arc.flatten().flatten();
     let app_kinds = from_app(plan, asks);
     let mut dia: Option<Option<Result<DiaTabsResult, String>>> = None;
-    let disk = if app_kinds.is_empty() {
-        Vec::new()
-    } else {
-        let own = plan.clone();
-        patience
-            .part(&patience::PROFILES, move |_| dia_disk_profiles(&own))
-            .unwrap_or_else(|| listed_profiles(plan))
-    };
+    let mut disk: Option<Option<Vec<(String, String)>>> = None;
     let mut out = Vec::new();
     for (index, profile) in plan.profiles.iter().enumerate() {
         if patience.cancelled() {
@@ -401,14 +394,21 @@ fn read_profiles(
                     .ok_or_else(|| ARC_SIDEBAR_UNREAD.to_owned()),
             );
         }
-        if let Some(folder) = arc_folder.as_deref().filter(|_| index == 0) {
+        if let Some(folder) = arc_folder
+            .as_deref()
+            .filter(|_| index == 0 && arc_spaces_known)
+        {
             read_arc_extras(plan, home, folder, arc.as_ref(), &mut read, patience);
         }
-        if read.dia.apple_script {
-            let asked = dia.get_or_insert_with(dia_tabs);
-            match asked {
+        if read.dia.apple_script
+            && let Some(disk) = disk.get_or_insert_with(|| {
+                let own = plan.clone();
+                patience.part(&patience::DIA_PROFILES, move |_| dia_disk_profiles(&own))
+            })
+        {
+            match dia.get_or_insert_with(dia_tabs) {
                 Some(Ok(result)) => {
-                    let brought = crate::import_readers::dia_tabs::profiles_for(result, &disk)
+                    let brought = crate::import_readers::dia_tabs::profiles_for(result, disk)
                         .get(&profile.id)
                         .map(|found| dia_profile_tabs(plan, found))
                         .unwrap_or_default();
@@ -437,7 +437,7 @@ fn read_profiles(
         read.unanswered = patience.take_unanswered(plan);
         out.push(read);
     }
-    if let Some(Some(Ok(result))) = &dia {
+    if let (Some(Some(Ok(result))), Some(Some(disk))) = (&dia, &disk) {
         if result.window_count == 0
             && let Some(first) = out.iter_mut().find(|r| r.dia.apple_script)
         {
@@ -445,13 +445,13 @@ fn read_profiles(
         }
         let extra = crate::import_readers::dia_tabs::profiles_without_folder(
             result,
-            &disk,
+            disk,
             wants(plan, "pinnedTabs"),
             wants(plan, "tabs"),
         );
         ardia_telemetry::counts::add(
             "import_dia_profiles_matched",
-            crate::import_readers::dia_tabs::profiles_for(result, &disk).len() as u64,
+            crate::import_readers::dia_tabs::profiles_for(result, disk).len() as u64,
         );
         ardia_telemetry::counts::add("import_dia_profiles_without_folder", extra.len() as u64);
         for extra in extra {

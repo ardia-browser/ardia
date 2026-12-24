@@ -349,6 +349,48 @@ fn a_dia_that_cannot_be_asked_never_shows_its_tabs_as_done() {
     ));
 }
 
+fn read_with_one_stuck(family: &str, stuck: &'static str) -> Vec<ReadProfile> {
+    let home = fixture("home");
+    let plan = every_family(&home)
+        .into_iter()
+        .find(|case| case.name == family)
+        .unwrap()
+        .plan;
+    let waits = Hand::waits(move |hand, title, read| {
+        if title == stuck {
+            hand.never_answer();
+        }
+        read();
+    });
+    read_by_hand(&plan, &home, waits)
+}
+
+#[test]
+fn a_stuck_arc_sidebar_brings_nothing_whose_space_it_would_name() {
+    let read = read_with_one_stuck("arc", "Sidebar");
+    assert!(
+        read[0].arc_archive.is_none(),
+        "from which spaces isn't known"
+    );
+    assert!(
+        read[0].arc_routing.is_none(),
+        "for which spaces isn't known"
+    );
+    for kind in ["archive", "linkRules", "spaces", "tabs"] {
+        assert!(read[0].unanswered.contains(&kind), "{kind}");
+    }
+    assert!(read[0].history.as_ref().is_some_and(Result::is_ok));
+}
+
+#[test]
+fn a_dia_whose_profile_list_never_answers_brings_no_profiles_tabs() {
+    let read = read_with_one_stuck("dia", "Profiles");
+    let names: Vec<&str> = read.iter().map(|read| read.name.as_str()).collect();
+    assert_eq!(names, ["Personal"], "a profile nobody chose came over");
+    assert!(read[0].tabs.is_none(), "whose tabs these are isn't known");
+    assert_eq!(read[0].unanswered, ["tabs", "pinnedTabs"]);
+}
+
 #[test]
 fn a_key_nobody_unlocks_fails_what_needs_it_after_five_minutes() {
     let cancel = AtomicBool::new(false);

@@ -4,11 +4,12 @@ BookmarkStorage waits 2.5 seconds before it writes. When the session ends, Brows
 profiles' preferences and the local state and the process ended at once, so a bookmark, folder or change from those last
 seconds was lost. A normal quit deletes the model, and that writes it.
 
-EndSession() now also asks each loaded profile's bookmark model to write what it still holds back. It waits for that with
-the counter it already waits for the preferences with, 10 seconds at most. The main thread is blocked during that wait, so
-BookmarkStorage reports back on its own task runner. It reports even when nothing was held back, because a write may
-already be under way, and one task later, because the second (encrypted or plain) file is written by a task the first
-write posts. A model that doesn't exist or isn't loaded is left alone.
+EndSession() now also asks each loaded profile's bookmark model to write what it still holds back. All of it starts
+together, but the preferences are waited for first and keep their own limit; the bookmarks get at most one second more, so
+a slow disk can't hold up the end for long. Ardia's own save, with the tabs, is done before EndSession() writes anything.
+The main thread is blocked during the wait, so BookmarkStorage reports back on its own task runner. It reports even when
+nothing was held back, because a write may already be under way, and one task later, because the second (encrypted or
+plain) file is written by a task the first write posts. A model that doesn't exist or isn't loaded is left alone.
 
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
@@ -29,19 +30,36 @@ write posts. A model that doesn't exist or isn't loaded is left alone.
  #include "components/breadcrumbs/core/application_breadcrumbs_logger.h"
  #include "components/breadcrumbs/core/breadcrumb_persistent_storage_util.h"
  #include "components/breadcrumbs/core/breadcrumbs_status.h"
-@@ -957,6 +960,12 @@
+@@ -945,6 +948,7 @@
+   ProfileManager* pm = profile_manager();
+   scoped_refptr<RundownTaskCounter> rundown_counter =
+       base::MakeRefCounted<RundownTaskCounter>();
++  auto bookmarks_counter = base::MakeRefCounted<RundownTaskCounter>();
+   for (Profile* profile : pm->GetLoadedProfiles()) {
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+     ExitTypeService* exit_type_service =
+@@ -956,6 +960,12 @@
+     if (profile->GetPrefs()) {
        profile->GetPrefs()->CommitPendingWrite(
            base::OnceClosure(), rundown_counter->GetRundownClosure());
-     }
++    }
 +    bookmarks::BookmarkModel* bookmark_model =
 +        BookmarkModelFactory::GetForBrowserContextIfExists(profile);
 +    if (bookmark_model && bookmark_model->loaded()) {
 +      bookmarks::BookmarkStorage::SaveModelNowAndRun(
-+          bookmark_model, rundown_counter->GetRundownClosure());
-+    }
++          bookmark_model, bookmarks_counter->GetRundownClosure());
+     }
    }
  
-   // Tell the metrics service it was cleanly shutdown.
+@@ -1016,6 +1026,8 @@
+   // processes to launch, this can result in a hang. See
+   // http://crbug.com/40341017.
+   rundown_counter->TimedWait(kEndSessionTimeout);
++  constexpr base::TimeDelta kBookmarksTimeout = base::Seconds(1);
++  bookmarks_counter->TimedWait(kBookmarksTimeout);
+ #else
+   NOTIMPLEMENTED();
+ #endif
 --- a/components/bookmarks/browser/bookmark_storage.cc
 +++ b/components/bookmarks/browser/bookmark_storage.cc
 @@ -7,9 +7,11 @@

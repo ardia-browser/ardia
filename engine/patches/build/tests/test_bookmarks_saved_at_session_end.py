@@ -115,7 +115,9 @@ class BookmarksSavedAtSessionEndTests(unittest.TestCase):
         session_end = added('chrome/browser/browser_process_impl.cc')
         self.assertIn('GetForBrowserContextIfExists(profile)', session_end)
         self.assertIn('bookmark_model && bookmark_model->loaded()', session_end)
-        self.assertIn('rundown_counter->GetRundownClosure()', session_end)
+        self.assertIn('bookmarks_counter->GetRundownClosure()', session_end)
+        self.assertIn('kBookmarksTimeout = base::Seconds(1)', session_end)
+        self.assertIn('bookmarks_counter->TimedWait(kBookmarksTimeout)', session_end)
 
     @unittest.skipUnless(COMPILER, 'needs a C++ compiler')
     def test_it_reports_once_after_both_files_of_every_store(self):

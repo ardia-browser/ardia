@@ -370,6 +370,7 @@ impl AppCoordinator {
         self.wake_lifecycle();
         self.resume_new_tab_wait_expiry();
         self.control_quit_cancelled();
+        self.place_every_page_again();
     }
 
     pub(crate) fn quit_cancelled_by_engine(&self) {
@@ -381,6 +382,7 @@ impl AppCoordinator {
             .store(applied.saturating_add(1).min(seen), Ordering::Release);
         let ended = self.system_quit.lock().cancelled();
         self.engine_quit_ended(ended.app);
+        self.bridge.lock().asking_tab = None;
         if !self.engine_shutting_down_again() {
             self.leave_shutdown();
         }
@@ -573,6 +575,7 @@ impl AppCoordinator {
 
     pub fn session_goes_on(&self) {
         *self.waited_for_session_end.lock() = std::time::Duration::ZERO;
+        saving::after_the_session_goes_on(self);
     }
 }
 

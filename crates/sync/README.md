@@ -102,6 +102,59 @@ What stays:
   tab awake, after a restart, or if sync was turned off and on just before.
 - If an earlier left-over tab was cleaned up on only one computer, a shared tab can become two (#18731).
 
+## Deleted Spaces
+
+Deleting a profile on a computer keeps its `prof:` record, so other computers can still add it. Phones can't delete a
+Space themselves, so a computer tells them (#13529, #14689). A phone then permanently deletes the history it kept for that
+Space, moves the Space's open tabs to Archive and stops listing the Space. Tabs already in Archive stay, and so do cookies
+and logins, which all Spaces share on a phone. The synced files stay in the folder, and the phone's encrypted copy of them
+stays too, so a Space that comes back has its synced history again.
+
+A computer's `dev:<device id>` record in the `app` scope also has `c`, its computer id. The `spaces:<computer id>` record in the
+`spaces` scope is `{ h: [sync ids], g: { <sync id>: ms }, o: [computer ids] }`: the Spaces that computer has, the ones it deleted
+with their data, and the other computers it knows.
+
+- **What a computer says.** Each computer keeps one `spaces:` record under a random id that survives turning sync off and on
+  (`crates/sync/src/adapters/spaces.rs`). `h` lists every Space it has a copy of, including ones with sync turned
+  off, ones missing from an older session, and ones it was paired with in an earlier setup. A Space moves from `h` to `g`
+  only after the deletion is saved and the browsing data is deleted. When the data stays on the computer (it is shared, or
+  in Chromium's `Default` folder), the Space stays in `h`. While a computer is joining, `h` is left out.
+- **Nobody else changes it.** Leaving sync, Remove Device and compaction don't touch the record, so a computer that is gone
+  still counts. A computer that finds its own record changed by something it didn't write (it was restored from a backup,
+  or a copy of it is running) takes a new id and leaves the old record as it is, except
+  that it fills in an empty `hold-` record it wrote itself. It then counts twice, and phones keep
+  every Space in either.
+- **Devices.** Computers also write a record under each device id they see in `dev:`. It says the device is accounted for (a
+  phone, or a computer with its own record), or it is empty for a computer on an older version, which counts as "may have
+  it" until that computer updates. A device that left before any computer wrote one could have been either, so phones wait
+  while its `dev:` tombstone exists.
+- **A copied data folder** (a new computer set up from an old one) would share the old computer's identity. The ledger
+  remembers the machine it was made on, kept only on that computer. On another machine it takes a new id, and sync asks for
+  the recovery phrase and joins as a new device, as it already did wherever the key isn't copied.
+- **Their own scope.** The records live in a scope named `spaces`. A computer numbers its files there under an id made for
+  each launch, not its device id, and reads the scope again from the start. Two computers with the same history (copied
+  before this version, or restored from a backup) would otherwise use the same number twice, and other devices read only
+  one of two files with the same number. A launch that changes nothing writes nothing. A phone reads the scope once some
+  `dev:` record has a `c`.
+- **While a file is downloading or unreadable**, a computer can't tell what it said last, so it leaves its record alone. If
+  what it has differs from that record, or that record isn't the last one it wrote, it lists what it has under a separate
+  `hold-` id. It empties that list once every file is read and the record
+  it wrote last, or a newer one, is there.
+- **When a phone acts** (`crates/mobile-sync/src/companion/spaces.rs`). Some `g` names the Space, no `h` does, every
+  record has its `h`, every device in `dev:` and `o` is accounted for, no file is downloading, unreadable or missing from a
+  sequence, and another Space is left. Anything else keeps everything.
+- **Never a deletion.** A `prof:` record that disappears, Remove from Sync, turning sync off for a profile or a computer,
+  deleting the sync data, and a new recovery phrase.
+- **Once.** The phone keeps which deletions it acted on in the same transaction, so a crash repeats it and a tab restored
+  from Archive later stays open. Another computer naming the same deletion later changes nothing. Until that is done, the Space's tabs and visits are left out of sync, since those of an
+  unknown Space go to the default one. After that only a computer that has the Space again and says so (one on an older version can't) brings it back.
+- **Known limits.** A computer that added the Space while offline isn't known until it syncs. Two kinds of computer on an
+  older version can't be seen at all: one that turned sync off before any computer had this version, and longer ago than
+  its `dev:` tombstone lasts (45 to 90 days), and one that shares another's device id (above), until it updates. Two
+  running copies that also have the same machine id (a cloned virtual machine) look like one until both have changed the
+  record. A computer that never comes back, was erased without turning sync off, never updated, was restored from a
+  backup made before its Spaces changed, or left sync before it updated keeps its Spaces on the phones for good.
+
 ## A page visited at two addresses
 
 The history lists `docs`, `docs/` and `docs#part` as one entry, but each address has a record of its own in sync (#18490).

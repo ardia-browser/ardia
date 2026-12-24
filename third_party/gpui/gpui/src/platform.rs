@@ -1454,6 +1454,9 @@ pub type PointerTarget = (AnyWindowHandle, Point<Pixels>);
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
+    fn cross_window_bounds(&self) -> Bounds<Pixels> {
+        self.bounds()
+    }
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
     #[allow(missing_docs)]

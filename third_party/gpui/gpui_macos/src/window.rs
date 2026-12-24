@@ -873,12 +873,36 @@ pub(crate) struct MacWindowState {
     deferred_present_delivery: Option<deferred_presents::DeferredPresentDelivery>,
     cached_view_frame: Cell<Option<NSRect>>,
     cached_content_size: Cell<Option<Size<Pixels>>>,
-    cached_bounds: Cell<Option<(u64, Bounds<Pixels>)>>,
+    cached_bounds: Cell<Option<(u64, WindowFrames)>>,
     cached_scale_factor: Cell<Option<(u64, f32)>>,
     cached_display_id: Cell<Option<(u64, Option<CGDirectDisplayID>)>>,
     cached_refresh_interval: Cell<Option<(u64, f64)>>,
     cached_appearance: Cell<Option<(u64, WindowAppearance)>>,
     cached_is_active: Cell<Option<bool>>,
+}
+
+#[derive(Clone, Copy)]
+struct WindowFrames {
+    display: Bounds<Pixels>,
+    desktop: Bounds<Pixels>,
+}
+
+impl WindowFrames {
+    fn new(frame: NSRect, screen: NSRect) -> Self {
+        let size = size(px(frame.size.width as f32), px(frame.size.height as f32));
+        let left = frame.origin.x;
+        let top = frame.origin.y + frame.size.height;
+        Self {
+            display: Bounds::new(
+                point(
+                    px((left - screen.origin.x) as f32),
+                    px((screen.origin.y + screen.size.height - top) as f32),
+                ),
+                size,
+            ),
+            desktop: Bounds::new(point(px(left as f32), px(-top as f32)), size),
+        }
+    }
 }
 
 impl MacWindowState {
@@ -1665,33 +1689,28 @@ impl MacWindowState {
     }
 
     fn bounds(&self) -> Bounds<Pixels> {
+        self.window_frames().display
+    }
+
+    fn window_frames(&self) -> WindowFrames {
         let generation = DISPLAY_GENERATION.load(Ordering::Acquire);
-        if let Some((cached_gen, bounds)) = self.cached_bounds.get()
+        if let Some((cached_gen, frames)) = self.cached_bounds.get()
             && cached_gen == generation
         {
-            return bounds;
+            return frames;
         }
-        let mut window_frame = self.native_window().frame();
-        let Some(screen) = self.native_window().screen() else {
-            return Bounds::new(point(px(0.), px(0.)), gpui::DEFAULT_WINDOW_SIZE);
+        let window = self.native_window();
+        let frame = window.frame();
+        let Some(screen) = window.screen() else {
+            let fallback = Bounds::new(Point::default(), gpui::DEFAULT_WINDOW_SIZE);
+            return WindowFrames {
+                display: fallback,
+                desktop: fallback,
+            };
         };
-        let screen_frame = screen.frame();
-
-        window_frame.origin.y =
-            screen_frame.size.height - window_frame.origin.y - window_frame.size.height;
-
-        let bounds = Bounds::new(
-            point(
-                px((window_frame.origin.x - screen_frame.origin.x) as f32),
-                px((window_frame.origin.y + screen_frame.origin.y) as f32),
-            ),
-            size(
-                px(window_frame.size.width as f32),
-                px(window_frame.size.height as f32),
-            ),
-        );
-        self.cached_bounds.set(Some((generation, bounds)));
-        bounds
+        let frames = WindowFrames::new(frame, screen.frame());
+        self.cached_bounds.set(Some((generation, frames)));
+        frames
     }
 
     pub(crate) fn content_size(&self) -> Size<Pixels> {
@@ -2906,6 +2925,10 @@ fn zoom_window(state: &Rc<Mutex<MacWindowState>>, fill: bool) {
 impl PlatformWindow for MacWindow {
     fn bounds(&self) -> Bounds<Pixels> {
         self.0.as_ref().lock().bounds()
+    }
+
+    fn cross_window_bounds(&self) -> Bounds<Pixels> {
+        self.0.lock().window_frames().desktop
     }
 
     fn window_bounds(&self) -> WindowBounds {
@@ -7455,6 +7478,21 @@ fn test_pasteboard() -> Retained<objc2_app_kit::NSPasteboard> {
 mod tests {
     use super::*;
     use objc2_app_kit::NSPasteboardTypeString;
+
+    #[test]
+    fn cross_window_bounds_keep_display_offsets_and_flip_the_vertical_axis_once() {
+        for x in [-1920., 0., 1920.] {
+            for y in [-1080., 0., 1080.] {
+                let screen = NSRect::new(NSPoint::new(x, y), NSSize::new(1920., 1080.));
+                let frame = NSRect::new(NSPoint::new(x + 40., y + 100.), NSSize::new(900., 650.));
+                let frames = WindowFrames::new(frame, screen);
+                assert_eq!(frames.display.origin, point(px(40.), px(330.)));
+                assert_eq!(frames.desktop.size, frames.display.size);
+                let pointer = frames.desktop.origin + point(px(75.), px(120.));
+                assert_eq!(pointer, point(px(x as f32 + 115.), px(-y as f32 - 630.)));
+            }
+        }
+    }
 
     #[test]
     fn an_occluded_burst_keeps_frame_demand_without_polling_an_absent_link() {

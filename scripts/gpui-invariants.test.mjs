@@ -870,6 +870,18 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
+test("tab drag targets and pointer events share desktop coordinates across displays (#14578)", () => {
+  const handlers = rustFns(production(read("crates/ardia-ui/src/sidebar/drag/cross_window.rs")));
+  for (const name of ["track_cross_window", "note_cross_move", "land_cross"]) {
+    const { body } = handlers.find((fn) => fn.name === name);
+    assert.match(body, /\.cross_window_bounds\(\)/, name);
+    assert.doesNotMatch(body, /\.bounds\(\)/, name);
+    if (name !== "track_cross_window") {
+      assert.match(body, /note_windows_above_source\(win, cx\)/, name);
+    }
+  }
+});
+
 test("macOS cancels drawable prefetch before attaching a Metal display link", () => {
   let callers = 0;
   for (const path of rust("third_party/gpui/gpui_macos/src")) {

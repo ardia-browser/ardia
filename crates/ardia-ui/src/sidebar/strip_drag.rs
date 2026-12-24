@@ -12,6 +12,9 @@ use crate::sidebar::drag_motion::{MORPH_OMEGA, Preview, ROOM_OMEGA, Slide, aim_p
 use crate::sidebar::motion_clock;
 use crate::sidebar::strip_layout::{GAP, STRIP_HEIGHT, Slot};
 
+mod window_target;
+use window_target::over;
+
 pub const INCOMING_REACH: f32 = 24.0;
 pub const STRIP_LIFT_SLOP: f32 = 16.0;
 pub const HOLD_BAND: f32 = 0.25;
@@ -156,6 +159,7 @@ pub struct CrossDrag {
     pub point: Option<(f32, f32)>,
     pub windows: HashMap<WindowId, ScreenRect>,
     window_order: Arc<Vec<WindowId>>,
+    pub(super) above_source: Vec<WindowId>,
     floating_windows: HashSet<WindowId>,
     hidden_windows: HashSet<WindowId>,
     pub inserts: HashMap<WindowId, usize>,
@@ -163,6 +167,14 @@ pub struct CrossDrag {
     snapshots: HashMap<WindowId, Box<dyn FnOnce() -> StripSnapshot>>,
     pub locals: HashMap<WindowId, LocalDrag>,
     pub landed: HashMap<WindowId, LandedMotion>,
+}
+
+impl CrossDrag {
+    pub(super) fn set_point(&mut self, point: (f32, f32)) {
+        if self.point.replace(point) != Some(point) {
+            self.inserts.clear();
+        }
+    }
 }
 
 thread_local! {
@@ -176,6 +188,7 @@ pub fn with<R>(f: impl FnOnce(&mut CrossDrag) -> R) -> R {
 pub(crate) fn forget_window(window: &WindowId) {
     with(|c| {
         c.windows.remove(window);
+        c.above_source.retain(|id| id != window);
         c.floating_windows.remove(window);
         c.hidden_windows.remove(window);
         c.inserts.remove(window);
@@ -192,6 +205,10 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
         let kept = |name, present: bool| (name, usize::from(present));
         vec![
             kept("strip_drag::CROSS.windows", c.windows.contains_key(window)),
+            kept(
+                "strip_drag::CROSS.above_source",
+                c.above_source.contains(window),
+            ),
             kept(
                 "strip_drag::CROSS.floating_windows",
                 c.floating_windows.contains(window),
@@ -212,9 +229,7 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
 }
 
 pub fn note_bounds(window: &WindowId, rect: ScreenRect) {
-    with(|c| {
-        c.windows.insert(window.clone(), rect);
-    });
+    with(|c| c.windows.insert(window.clone(), rect));
 }
 
 pub fn note_window_order(front_to_back: Arc<Vec<WindowId>>) {
@@ -847,7 +862,7 @@ pub fn moved(window: &WindowId, tab: &TabId, point: (f32, f32)) -> bool {
         let was_over = c.point.and_then(|p| over(c, p, &c.window_order)).cloned();
         c.tab = Some(tab.clone());
         c.from = Some(window.clone());
-        c.point = Some(point);
+        c.set_point(point);
         let now_over = over(c, point, &c.window_order).cloned();
         let entered = now_over.as_ref().filter(|w| *w != window);
         if entered.is_some() && entered != was_over.as_ref().filter(|w| *w != window) {
@@ -855,27 +870,6 @@ pub fn moved(window: &WindowId, tab: &TabId, point: (f32, f32)) -> bool {
         }
         was_over != now_over || now_over.as_ref().is_some_and(|w| w != window)
     })
-}
-
-fn over<'a>(c: &'a CrossDrag, point: (f32, f32), order: &[WindowId]) -> Option<&'a WindowId> {
-    if let Some(source) = c.from.as_ref().filter(|id| {
-        !c.hidden_windows.contains(*id)
-            && c.windows.get(*id).is_some_and(|rect| rect.contains(point))
-    }) {
-        return Some(source);
-    }
-    c.windows
-        .iter()
-        .filter(|(id, rect)| !c.hidden_windows.contains(*id) && rect.contains(point))
-        .map(|(id, _)| id)
-        .min_by_key(|id| {
-            let priority = order.iter().position(|window| window == *id);
-            (
-                !c.floating_windows.contains(*id),
-                priority.unwrap_or(usize::MAX),
-                *id,
-            )
-        })
 }
 
 pub fn incoming(window: &WindowId, focus_order: &[WindowId]) -> Option<(f32, f32)> {
@@ -941,7 +935,6 @@ pub enum Release {
     Outside { tab: TabId, at: (f32, f32) },
 }
 
-#[cfg(test)]
 pub fn has_cross_for(window: &WindowId) -> bool {
     with(|c| c.from.as_ref() == Some(window) && c.tab.is_some())
 }
@@ -953,6 +946,7 @@ pub fn cancel_cross(window: &WindowId) -> bool {
         }
         c.tab = None;
         c.from = None;
+        c.above_source.clear();
         c.point = None;
         c.inserts.clear();
         true
@@ -969,6 +963,7 @@ pub fn release(window: &WindowId, focus_order: &[WindowId]) -> Option<Release> {
         let target = point.and_then(|p| over(c, p, focus_order)).cloned();
         let index = target.as_ref().and_then(|w| c.inserts.get(w).copied());
         c.from = None;
+        c.above_source.clear();
         c.inserts.clear();
         let point = point?;
         if let Some(target) = &target
@@ -984,11 +979,7 @@ pub fn release(window: &WindowId, focus_order: &[WindowId]) -> Option<Release> {
         }
         match target {
             Some(target) if target == *window => None,
-            Some(target) => Some(Release::Across(Landing {
-                tab,
-                window: target,
-                index,
-            })),
+            Some(window) => Some(Release::Across(Landing { tab, window, index })),
             None => {
                 let source = c.windows.get(window)?;
                 Some(Release::Outside {
@@ -1067,6 +1058,51 @@ mod tests {
         note_bounds(&wa, rect(ax, y));
         note_bounds(&wb, rect(bx, y));
         (wa, wb)
+    }
+
+    #[test]
+    fn cross_window_overlap_uses_only_visible_windows_above_the_source() {
+        let tab = TabId::new("tab");
+        let (source, near) = pair("source", 0., "near", 100., 0.);
+        let front = WindowId::new("front");
+        note_bounds(&front, rect(200., 0.));
+        let order = [source.clone(), near.clone(), front.clone()];
+        for show_front in [false, true] {
+            for show_near in [false, true] {
+                note_window_visibility(&front, show_front);
+                note_window_visibility(&near, show_near);
+                for x in [50., 150., 250.] {
+                    with(|drag| drag.above_source = vec![front.clone(), near.clone()]);
+                    moved(&source, &tab, (x, 20.));
+                    let expected = if show_front && x >= 200. {
+                        Some(&front)
+                    } else if show_near && x >= 100. {
+                        Some(&near)
+                    } else {
+                        None
+                    };
+                    for id in [&near, &front] {
+                        assert_eq!(incoming(id, &order).is_some(), expected == Some(id));
+                    }
+                    match release(&source, &order) {
+                        Some(Release::Across(landing)) => {
+                            assert_eq!(Some(&landing.window), expected)
+                        }
+                        None => assert!(expected.is_none()),
+                        _ => panic!("a covered point is never desktop"),
+                    }
+                    assert!(with(|drag| drag.above_source.is_empty()));
+                }
+            }
+        }
+        with(|drag| drag.above_source = vec![front.clone()]);
+        moved(&source, &tab, (250., 20.));
+        assert!(cancel_cross(&source));
+        moved(&source, &tab, (250., 20.));
+        assert!(release(&source, &order).is_none());
+        for window in &order {
+            forget_window(window);
+        }
     }
 
     #[test]

@@ -2068,30 +2068,6 @@ pub fn incoming(c: &Chrome) -> Option<Incoming> {
     Some(spot)
 }
 
-pub fn note_window_bounds(c: &Chrome) -> AnyElement {
-    let window = c.window.id.clone();
-    let order = c.state.focus_order.clone();
-    gpui::canvas(
-        move |_, w, _| {
-            let b = w.bounds();
-            crate::sidebar::strip_drag::note_window_order(order.clone());
-            crate::sidebar::strip_drag::note_bounds(
-                &window,
-                crate::sidebar::strip_drag::ScreenRect {
-                    x: crate::scale::points(b.origin.x),
-                    y: crate::scale::points(b.origin.y),
-                    w: crate::scale::points(b.size.width),
-                    h: crate::scale::points(b.size.height),
-                },
-            );
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0()
-    .into_any_element()
-}
-
 pub const MAX_DROPPED_TABS: usize = 50;
 
 pub fn dropped_file_urls(paths: &[std::path::PathBuf]) -> Vec<String> {

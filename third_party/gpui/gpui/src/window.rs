@@ -5252,6 +5252,11 @@ impl Window {
         self.platform_window.bounds()
     }
 
+    #[allow(missing_docs)]
+    pub fn cross_window_bounds(&self) -> Bounds<Pixels> {
+        self.platform_window.cross_window_bounds()
+    }
+
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
         self.platform_window.insets()

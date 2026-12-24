@@ -391,6 +391,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
                             ardia_win::launch_features::kRustParsers);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kOriginProcesses);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kNetworkServiceSandbox);
   ardia::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
@@ -1037,6 +1039,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
                             ardia_win::launch_features::kRustParsers);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kOriginProcesses);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kNetworkServiceSandbox);
   ardia::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {

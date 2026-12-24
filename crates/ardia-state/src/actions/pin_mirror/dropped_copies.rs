@@ -20,13 +20,66 @@ fn is_entry_of(entry: &crate::closed::ClosedTab, tab: &Tab) -> bool {
     entry.tab_id.as_ref() == Some(&tab.id) && entry.tab.url == tab.url
 }
 
+fn is_entry_of_pin(entry: &crate::closed::ClosedTab, tab: &Tab) -> bool {
+    let id = entry.tab_id.as_ref().map(TabId::as_str);
+    entry.pin_key.as_deref().or(id) == Some(tab.pin_key())
+        && entry.tab.profile_id == tab.profile_id
+        && entry.tab.url == tab.url
+}
+
 fn was_opened(tab: &Tab) -> bool {
     tab.page.wake.is_some() || tab.last_active_at > tab.created_at
 }
 
-fn is_untouched(tab: &Tab) -> bool {
+fn is_at_home(tab: &Tab) -> bool {
     let home = tab.pinned_url.as_deref();
-    !was_opened(tab) && home.is_some_and(|home| same_address(home, &tab.url))
+    home.is_some_and(|home| same_address(home, &tab.url))
+}
+
+fn replaced_by_pictures(
+    before: &BrowserState,
+    authored: &BrowserState,
+    settled: &BrowserState,
+) -> Vec<Arc<Tab>> {
+    let was_open = |id: &TabId| before.tabs.get(id).is_some_and(|t| t.page.has_page());
+    let is_picture = |id: &TabId| {
+        let now = settled.tabs.get(id);
+        now.is_some_and(|t| crate::pin_share::holder_of_page(Some(t)).is_some())
+    };
+    let changed = crate::state::changed_tab_ids(&settled.tabs, &authored.tabs);
+    changed
+        .iter()
+        .filter(|id| was_open(id) && is_picture(id))
+        .filter_map(|id| authored.tabs.get(id))
+        .filter(|t| holds_address(t) && !is_at_home(t))
+        .filter(|t| !authored.closed.tabs.iter().any(|c| is_entry_of_pin(c, t)))
+        .cloned()
+        .collect()
+}
+
+impl BrowserState {
+    pub(in crate::actions) fn settle_pins_between_windows(
+        &mut self,
+        prev: &BrowserState,
+        now: Millis,
+        ids: &IdGen,
+        mut out: Outcome,
+    ) -> Outcome {
+        let Some(settled) = crate::pin_share::settle_shared_pins(self, prev) else {
+            return out;
+        };
+        let replaced = replaced_by_pictures(prev, self, &settled);
+        out.changes.note_settled(self, &settled);
+        *self = settled;
+        let mut tx = Tx::new(self, now, ids);
+        tx.out = out;
+        tx.record_left_pages(replaced);
+        tx.out
+    }
+}
+
+fn is_untouched(tab: &Tab) -> bool {
+    !was_opened(tab) && is_at_home(tab)
 }
 
 impl Tx<'_> {

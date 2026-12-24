@@ -1120,7 +1120,7 @@ impl BrowserState {
         } else {
             self.refresh_frozen_count();
         }
-        let out = self.finish_settling(prev, now, out, false);
+        let out = self.finish_settling(prev, now, out, Some(ids));
         (self, out)
     }
 
@@ -1129,7 +1129,7 @@ impl BrowserState {
         prev: &BrowserState,
         now: Millis,
         mut out: Outcome,
-        plain: bool,
+        shares: Option<&IdGen>,
     ) -> Outcome {
         let next = self;
         if crate::auto_clean_up::settle_changes(next, prev, now) {
@@ -1139,9 +1139,8 @@ impl BrowserState {
             next.groups = Arc::new(groups);
             out.changes.note(Topics::GROUPS, false);
         }
-        if !plain && let Some(settled) = crate::pin_share::settle_shared_pins(next, prev) {
-            out.changes.note_settled(next, &settled);
-            *next = settled;
+        if let Some(ids) = shares {
+            out = next.settle_pins_between_windows(prev, now, ids, out);
         }
         if let Some(settled) = peek::settle_stranded_peeks(next) {
             out.changes.note_settled(next, &settled);

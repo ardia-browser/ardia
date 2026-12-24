@@ -419,21 +419,32 @@ float lakeBank(vec2 p) {
 }
 `;
 
-const TERRAIN_VS = `${HEADER}${COMMON}${LAKE}
-layout(location = 0) in vec2 aUv;
-uniform mat4 uViewProj;
+const GROUND = `
 uniform sampler2D uHeightTex;
 uniform float uHillScale;
+
+float groundAt(vec2 uv, vec2 p) {
+  float h = p.y < 60.0 ? meadowHeight(p) : mix(meadowHeight(p), bakedHeight(uHeightTex, uv), uHillScale);
+  if (uWinter && uLake.z > 0.0) {
+    h = mix(iceHeight(p.y), h, smoothstep(1.015, 1.13, lakeBank(lakeShore(lakePoint(p)))));
+    h = mix(uBayPlane.x, h, smoothstep(1.06, 1.24, bayBank(bayPoint(p))));
+  }
+  return h;
+}
+`;
+
+const TERRAIN_VS = `${HEADER}${COMMON}${LAKE}${GROUND}
+layout(location = 0) in vec2 aUv;
+uniform mat4 uViewProj;
+uniform bool uGroundTable;
+uniform highp sampler2D uGround;
 out vec2 vUv;
 out vec3 vWorld;
 
 void main() {
   vec2 p = terrainWorld(aUv);
-  float h = p.y < 60.0 ? meadowHeight(p) : mix(meadowHeight(p), bakedHeight(uHeightTex, aUv), uHillScale);
-  if (uWinter && uLake.z > 0.0) {
-    h = mix(iceHeight(p.y), h, smoothstep(1.015, 1.13, lakeBank(lakeShore(lakePoint(p)))));
-    h = mix(uBayPlane.x, h, smoothstep(1.06, 1.24, bayBank(bayPoint(p))));
-  }
+  int columns = textureSize(uGround, 0).x;
+  float h = uGroundTable ? texelFetch(uGround, ivec2(gl_VertexID % columns, gl_VertexID / columns), 0).r : groundAt(aUv, p);
   vWorld = vec3(p.x, h, p.y);
   vUv = aUv;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
@@ -1111,6 +1122,29 @@ void main() {
 }
 `;
 
+const precise = (value: number) => value.toPrecision(9);
+
+const { taps: PAINT_TAPS, weights: PAINT_WEIGHTS } = (() => {
+  const totals = [0, 0, 0, 0];
+  let taps = "";
+  for (let j = -3; j <= 3; j++) {
+    for (let i = -3; i <= 3; i++) {
+      const x = i / 3;
+      const y = j / 3;
+      const distance = x * x + y * y;
+      if (distance > 1.05) continue;
+      const weight = Math.exp(-distance * 1.6);
+      taps += `  c = texture(uScene, vUv + axisA * (${precise(x)}) + axisB * (${precise(y)})).rgb;\n  cw = c * ${precise(weight)};\n  c2w = cw * c;\n`;
+      [x >= 0 && y >= 0, x <= 0 && y >= 0, x <= 0 && y <= 0, x >= 0 && y <= 0].forEach((inside, sector) => {
+        if (!inside) return;
+        totals[sector] += weight;
+        taps += `  sum${sector} += cw;\n  sq${sector} += c2w;\n`;
+      });
+    }
+  }
+  return { taps, weights: totals.map((total, sector) => `  const float w${sector} = ${precise(total)};\n`).join("") };
+})();
+
 const PAINT_FS = `${HEADER}
 uniform sampler2D uScene;
 uniform sampler2D uFlow;
@@ -1132,23 +1166,8 @@ void main() {
   vec2 axisB = across * radius / stretch * uTexel;
   vec3 sum0 = vec3(0.0), sum1 = vec3(0.0), sum2 = vec3(0.0), sum3 = vec3(0.0);
   vec3 sq0 = vec3(0.0), sq1 = vec3(0.0), sq2 = vec3(0.0), sq3 = vec3(0.0);
-  float w0 = 0.0, w1 = 0.0, w2 = 0.0, w3 = 0.0;
-  for (int j = -3; j <= 3; j++) {
-    for (int i = -3; i <= 3; i++) {
-      vec2 q = vec2(float(i), float(j)) / 3.0;
-      float d2 = dot(q, q);
-      if (d2 > 1.05) continue;
-      vec3 c = texture(uScene, vUv + axisA * q.x + axisB * q.y).rgb;
-      float w = exp(-d2 * 1.6);
-      vec3 cw = c * w;
-      vec3 c2w = c * c * w;
-      if (q.x >= 0.0 && q.y >= 0.0) { sum0 += cw; sq0 += c2w; w0 += w; }
-      if (q.x <= 0.0 && q.y >= 0.0) { sum1 += cw; sq1 += c2w; w1 += w; }
-      if (q.x <= 0.0 && q.y <= 0.0) { sum2 += cw; sq2 += c2w; w2 += w; }
-      if (q.x >= 0.0 && q.y <= 0.0) { sum3 += cw; sq3 += c2w; w3 += w; }
-    }
-  }
-  vec3 m0 = sum0 / w0, m1 = sum1 / w1, m2 = sum2 / w2, m3 = sum3 / w3;
+${PAINT_WEIGHTS}  vec3 c, cw, c2w;
+${PAINT_TAPS}  vec3 m0 = sum0 / w0, m1 = sum1 / w1, m2 = sum2 / w2, m3 = sum3 / w3;
   float v0 = dot(abs(sq0 / w0 - m0 * m0), vec3(1.0));
   float v1 = dot(abs(sq1 / w1 - m1 * m1), vec3(1.0));
   float v2 = dot(abs(sq2 / w2 - m2 * m2), vec3(1.0));
@@ -1164,11 +1183,13 @@ void main() {
 }
 `;
 
-const STROKE_CELLS = `
+const STROKE_FRAME = `
 uniform sampler2D uFlow;
 uniform vec2 uResolution;
 uniform float uDpr;
+`;
 
+const STROKE_CELLS = `${STROKE_FRAME}
 vec2 hash22(vec2 p) {
   return vec2(hash12(p), hash12(p + 19.19));
 }
@@ -1205,17 +1226,185 @@ void main() {
 }
 `;
 
-const FINAL_FS = `${HEADER}${COMMON}${STROKE_CELLS}
+const DAB = `
+struct Dab {
+  vec2 local;
+  vec2 size;
+  float order;
+  float seed;
+  float region;
+};
+
+float dabRelief(Dab stroke) {
+  float across = abs(stroke.local.y);
+  float body = sqrt(max(1.0 - across * across, 0.0)) * (1.0 - smoothstep(0.8, 1.0, abs(stroke.local.x)));
+  float groove = 1.0 - abs(valueNoise(vec2(stroke.local.x * 0.8, stroke.local.y * 4.2) + stroke.seed * 61.0));
+  float bristles = mix(0.45, groove * groove, 1.0 - smoothstep(0.45, 0.9, 4.2 / stroke.size.y));
+  float lipWidth = max(0.12, 1.6 / stroke.size.x);
+  float lip = exp(-pow((stroke.local.x - 0.8) / lipWidth, 2.0)) * (1.0 - across * 0.7) * 0.12 / lipWidth;
+  float banks = smoothstep(0.6, 0.86, across) * (1.0 - smoothstep(0.86, 1.0, across)) * smoothstep(0.6, 1.4, 0.14 * stroke.size.y);
+  float gain = stroke.region < 0.25 ? 0.78 : stroke.region < 0.75 ? 1.0 : 0.7;
+  return (0.4 * body + 0.3 * bristles * body + 0.34 * lip + 0.2 * banks + stroke.order * 0.16) * gain;
+}
+
+vec3 dabColor(vec3 base, vec3 dab, Dab stroke) {
+  return mix(base, dab, 0.55) * (1.0 - 0.05 * stroke.local.x);
+}
+
+bool insideDab(vec2 d, vec2 along, vec2 size, out vec2 local) {
+  float a = dot(d, along) / size.x;
+  if (abs(a) >= 1.0) return false;
+  float b = dot(d, vec2(-along.y, along.x)) / (size.y * (1.0 - 0.35 * smoothstep(0.1, 1.0, a)));
+  local = vec2(a, b);
+  return abs(b) < 1.0 && pow(abs(a), 2.6) + b * b < 1.0;
+}
+`;
+
+const GRAIN = `
+float canvasGrain(vec2 pixel) {
+  vec2 weave = sin(pixel / uDpr * vec2(1.05, 1.15));
+  return weave.x * weave.y * 0.5 + valueNoise(pixel / uDpr * 0.7) * 0.5 * (1.0 - smoothstep(0.35, 0.7, 0.7 / uDpr));
+}
+`;
+
+const STROKE_SURFACE = `
 uniform sampler2D uPaint;
-uniform sampler2D uSmear;
-uniform sampler2D uFlakes;
-uniform bool uSnowfall;
-uniform sampler2D uHorizonTex;
+
+struct Surface {
+  vec3 color;
+  float height;
+  float shine;
+};
+
+Surface surfaceAt(vec2 pixel, vec3 base, vec3 color, float height, float region, float regionAtPixel) {
+  float grain = canvasGrain(pixel);
+  float shine = mix(0.1, 0.22, region);
+  if (uWinter && abs(regionAtPixel - 0.5) < 0.04) {
+    color = mix(base, color, 0.19);
+    height *= 0.15;
+    grain *= 0.2;
+    shine = 0.018;
+  } else if (uWinter && abs(regionAtPixel - CREATURE_REGION) <= 0.04) {
+    color = mix(base, color, 0.38);
+    height *= 0.42;
+  }
+  return Surface(color * (1.0 + grain * 0.03), height + grain * 0.012, shine);
+}
+`;
+
+const SURFACE_STORE = `
+const float COLOR_ROOM = 1.15;
+const float SHINE_ROOM = 0.25;
+const float SHINE_STEP = 4.0;
+`;
+
+const SURFACE_OUT = `${SURFACE_STORE}
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outRelief;
+
+void store(Surface surface) {
+  outColor = vec4(surface.color / COLOR_ROOM, 1.0);
+  outRelief = vec4(floor(surface.shine / SHINE_ROOM * 255.0 + 0.5) * SHINE_STEP + surface.height, 0.0, 0.0, 1.0);
+}
+`;
+
+const STROKE_VS = `${HEADER}
+layout(location = 0) in uvec2 aSlot;
+uniform sampler2D uPaint;
 uniform highp sampler2D uCellShape;
 uniform highp sampler2D uCellStroke;
-uniform bool uCellTable;
+uniform vec2 uResolution;
 uniform vec2 uCellOrigin;
-uniform ivec2 uCellCount;
+flat out vec4 vShape;
+flat out vec4 vStroke;
+flat out vec4 vDab;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+const vec2 OUTLINE[8] = vec2[8](
+  vec2(1.0, -0.42), vec2(1.0, 0.42), vec2(0.55, -1.0), vec2(0.55, 1.0),
+  vec2(-0.55, -1.0), vec2(-0.55, 1.0), vec2(-1.0, -0.42), vec2(-1.0, 0.42)
+);
+
+void main() {
+  ivec2 slot = ivec2(aSlot);
+  vShape = texelFetch(uCellShape, slot, 0);
+  vStroke = texelFetch(uCellStroke, slot, 0);
+  float seed = hash12(vec2(slot) + uCellOrigin + 19.19);
+  vec2 center = vShape.xy;
+  vDab = vec4(textureLod(uPaint, center / uResolution, 0.0).rgb * (0.96 + seed * 0.08), seed);
+  vec2 corner = OUTLINE[gl_VertexID] * (vStroke.xy + 1.0);
+  vec2 pixel = center + vShape.zw * corner.x + vec2(-vShape.w, vShape.z) * corner.y;
+  gl_Position = vec4(pixel / uResolution * 2.0 - 1.0, 1.0 - 2.0 * vStroke.w, 1.0);
+}
+`;
+
+const STROKE_FS = `${HEADER}${COMMON}${STROKE_FRAME}${GRAIN}${DAB}${STROKE_SURFACE}${SURFACE_OUT}
+flat in vec4 vShape;
+flat in vec4 vStroke;
+flat in vec4 vDab;
+
+void main() {
+  vec2 pixel = gl_FragCoord.xy;
+  vec2 local;
+  if (!insideDab(pixel - vShape.xy, vShape.zw, vStroke.xy, local)) discard;
+  float regionAtPixel = texture(uFlow, pixel / uResolution).a;
+  if (step(abs(vStroke.z - CREATURE_REGION), 0.04) < step(abs(regionAtPixel - CREATURE_REGION), 0.04)) discard;
+  vec3 base = texture(uPaint, pixel / uResolution).rgb;
+  Dab stroke = Dab(local, vStroke.xy, vStroke.w, vDab.a, vStroke.z);
+  store(surfaceAt(pixel, base, dabColor(base, vDab.rgb, stroke), dabRelief(stroke), vStroke.z, regionAtPixel));
+}
+`;
+
+const BARE_FS = `${HEADER}${COMMON}${STROKE_FRAME}${GRAIN}${STROKE_SURFACE}${SURFACE_OUT}
+void main() {
+  vec2 pixel = gl_FragCoord.xy;
+  vec3 base = texture(uPaint, pixel / uResolution).rgb;
+  store(surfaceAt(pixel, base, base, 0.0, 0.0, texture(uFlow, pixel / uResolution).a));
+}
+`;
+
+const LIGHT_VS = `${HEADER}${COMMON}
+uniform sampler2D uHorizonTex;
+uniform vec3 uLight;
+flat out vec4 vHalfway;
+flat out vec3 vGlow;
+
+void main() {
+  vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vec3 halfway = normalize(uLight + vec3(0.0, 0.0, 1.0));
+  vHalfway = vec4(halfway, pow(halfway.z, 18.0));
+  float sunVisible = smoothstep(-0.03, 0.06, asin(uSunDir.y) - shadowHorizon(textureLod(uHorizonTex, terrainUv(uCamPos.xz), 0.0)));
+  vGlow = pow(uGlow * 1.4 + vec3(0.035, 0.018, 0.0), vec3(1.0 / 2.2)) * 0.5 * sunVisible * (1.0 - uNight);
+  gl_Position = vec4(corner * 2.0 - 1.0, 1.0, 1.0);
+}
+`;
+
+const REVEAL = `
+  if (uReveal < 1.0) {
+    float regionAtPixel = texture(uFlow, pixel / uResolution).a;
+    float grain = canvasGrain(pixel) * (uWinter && abs(regionAtPixel - 0.5) < 0.04 ? 0.2 : 1.0);
+    float py = 1.0 - pixel.y / uResolution.y;
+    float px = pixel.x / uResolution.x;
+    float sweep = fbm(vec2(px * 1.8 + 1.1, py * 4.2 + 0.5), 2) * 0.5 + 0.5;
+    float bristle = valueNoise(vec2(px * 3.8 + 0.9, py * 28.0 + 2.1)) * 0.026 + valueNoise(vec2(px * 7.5 + 4.2, py * 64.0 + 1.7)) * 0.012;
+    float front = max(0.065, py * 0.62 + sweep * 0.13 + px * 0.04 + bristle + 0.09);
+    float coverage = smoothstep(front - 0.06, front + 0.08, uReveal);
+    float finish = smoothstep(0.92, 1.0, uReveal);
+    coverage = clamp(max(coverage, finish), 0.0, 1.0);
+    vec3 linen = (uInk ? vec3(0.9569, 0.9647, 0.9804) : vec3(0.9451, 0.9255, 0.8863)) * (1.0 + grain * 0.026);
+    vec3 paintedLayer = mix(texture(uPaint, uv).rgb, color, smoothstep(0.15, 0.85, coverage));
+    color = mix(linen, paintedLayer, coverage);
+  }
+`;
+
+const lit = (revealing: boolean) => `
+uniform sampler2D uFlakes;
+uniform bool uSnowfall;
 uniform vec3 uLight;
 uniform vec3 uSpecColor;
 uniform vec2 uSunPx;
@@ -1223,14 +1412,76 @@ uniform vec2 uMoonPx;
 uniform float uSunRadiusPx;
 uniform float uRelief;
 uniform float uReveal;
-in vec2 vUv;
+flat in vec4 vHalfway;
+flat in vec3 vGlow;
+
+vec4 lit(vec2 pixel, vec2 uv, Surface surface) {
+  vec3 normal = normalize(vec3(-dFdx(surface.height) * uRelief * uDpr, -dFdy(surface.height) * uRelief * uDpr, 1.0));
+  float diffuse = dot(normal, uLight) - uLight.z;
+  float spec = max(pow(max(dot(normal, vHalfway.xyz), 0.0), 18.0) - vHalfway.w, 0.0);
+  vec3 color = surface.color * (1.0 + diffuse * 0.8) + uSpecColor * spec * surface.shine;
+
+  if (uNight < 1.0) {
+    float sunDistance = length(pixel - uSunPx);
+    color += vGlow * (exp(-max(sunDistance - uSunRadiusPx, 0.0) / (uSunRadiusPx * 0.8)) * 0.4 + exp(-sunDistance / (uSunRadiusPx * 5.0)) * 0.14);
+  }
+  if (uNight > 0.0) {
+    float moonDistance = length(pixel - uMoonPx);
+    color += vec3(0.55, 0.62, 0.8) * exp(-max(moonDistance - uSunRadiusPx * 0.8, 0.0) / (uSunRadiusPx * 1.4)) * 0.3 * uNight;
+  }
+
+  if (uSnowfall) {
+    vec4 flake = texture(uFlakes, uv);
+    color = flake.rgb + color * (1.0 - flake.a);
+  }
+
+${revealing ? REVEAL : ""}
+  color += (hash12(pixel + fract(uTime * 3.7) * 97.0) - 0.5) / 255.0;
+  return vec4(color, 1.0);
+}
+`;
+
+const LIGHT_STROKED = `
+  float relief = texelFetch(uStrokeRelief, ivec2(pixel), 0).r;
+  float shine = floor((relief + 1.0) / SHINE_STEP);
+  Surface surface = Surface(texelFetch(uStrokeColor, ivec2(pixel), 0).rgb * COLOR_ROOM, relief - shine * SHINE_STEP, shine / 255.0 * SHINE_ROOM);
+`;
+
+const LIGHT_BARE = `
+  vec3 base = texture(uPaint, pixel / uResolution).rgb;
+  Surface surface = surfaceAt(pixel, base, base, 0.0, 0.0, texture(uFlow, pixel / uResolution).a);
+`;
+
+const lightFs = (revealing: boolean) => `${HEADER}${COMMON}${STROKE_FRAME}${GRAIN}${STROKE_SURFACE}${SURFACE_STORE}${lit(revealing)}
+uniform highp sampler2D uStrokeColor;
+uniform highp sampler2D uStrokeRelief;
+uniform bool uStroked;
+out vec4 outColor;
+
+void main() {
+  vec2 pixel = gl_FragCoord.xy;
+${revealing ? `  if (!uStroked) {${LIGHT_BARE}
+    outColor = lit(pixel, pixel / uResolution, surface);
+    return;
+  }
+` : ""}${LIGHT_STROKED}
+  outColor = lit(pixel, pixel / uResolution, surface);
+}
+`;
+
+const FINAL_FS = `${HEADER}${COMMON}${STROKE_CELLS}${GRAIN}${DAB}${STROKE_SURFACE}${lit(true)}
+uniform sampler2D uSmear;
+uniform highp sampler2D uCellShape;
+uniform highp sampler2D uCellStroke;
+uniform bool uCellTable;
+uniform vec2 uCellOrigin;
+uniform ivec2 uCellCount;
 out vec4 outColor;
 
 void main() {
   vec2 pixel = gl_FragCoord.xy;
   vec2 smear = uWinter ? vec2(0.0) : texture(uSmear, pixel / uResolution).xy;
   float regionAtPixel = texture(uFlow, pixel / uResolution).a;
-  bool onSnow = uWinter && abs(regionAtPixel - 0.5) < 0.04;
   vec2 painted = pixel - smear * uResolution * mix(0.35, 1.0, regionAtPixel);
   float creatureAtPixel = step(abs(regionAtPixel - CREATURE_REGION), 0.04);
   vec2 uv = painted / uResolution;
@@ -1270,12 +1521,10 @@ void main() {
         stroke = strokeShape(id, center, along);
       }
       if (stroke.w <= bestOrder || step(abs(stroke.z - CREATURE_REGION), 0.04) < creatureAtPixel) continue;
-      float a = dot(d, along) / stroke.x;
-      if (abs(a) >= 1.0) continue;
-      float b = dot(d, vec2(-along.y, along.x)) / (stroke.y * (1.0 - 0.35 * smoothstep(0.1, 1.0, a)));
-      if (abs(b) < 1.0 && pow(abs(a), 2.6) + b * b < 1.0) {
+      vec2 local;
+      if (insideDab(d, along, stroke.xy, local)) {
         bestOrder = stroke.w;
-        bestLocal = vec2(a, b);
+        bestLocal = local;
         bestCenter = center;
         bestSeed = hash12(id + 19.19);
         bestRegion = stroke.z;
@@ -1287,64 +1536,11 @@ void main() {
   float height = 0.0;
   vec3 color = base;
   if (bestOrder >= 0.0) {
-    float across = abs(bestLocal.y);
-    float body = sqrt(max(1.0 - across * across, 0.0)) * (1.0 - smoothstep(0.8, 1.0, abs(bestLocal.x)));
-    float groove = 1.0 - abs(valueNoise(vec2(bestLocal.x * 0.8, bestLocal.y * 4.2) + bestSeed * 61.0));
-    float bristles = mix(0.45, groove * groove, 1.0 - smoothstep(0.45, 0.9, 4.2 / bestSize.y));
-    float lipWidth = max(0.12, 1.6 / bestSize.x);
-    float lip = exp(-pow((bestLocal.x - 0.8) / lipWidth, 2.0)) * (1.0 - across * 0.7) * 0.12 / lipWidth;
-    float banks = smoothstep(0.6, 0.86, across) * (1.0 - smoothstep(0.86, 1.0, across)) * smoothstep(0.6, 1.4, 0.14 * bestSize.y);
-    float gain = bestRegion < 0.25 ? 0.78 : bestRegion < 0.75 ? 1.0 : 0.7;
-    height = (0.4 * body + 0.3 * bristles * body + 0.34 * lip + 0.2 * banks + bestOrder * 0.16) * gain;
-    vec3 dab = texture(uPaint, bestCenter / uResolution).rgb * (0.96 + bestSeed * 0.08);
-    color = mix(base, dab, 0.55) * (1.0 - 0.05 * bestLocal.x);
+    Dab stroke = Dab(bestLocal, bestSize, bestOrder, bestSeed, bestRegion);
+    height = dabRelief(stroke);
+    color = dabColor(base, texture(uPaint, bestCenter / uResolution).rgb * (0.96 + bestSeed * 0.08), stroke);
   }
-  vec2 weave = sin(pixel / uDpr * vec2(1.05, 1.15));
-  float grain = weave.x * weave.y * 0.5 + valueNoise(pixel / uDpr * 0.7) * 0.5 * (1.0 - smoothstep(0.35, 0.7, 0.7 / uDpr));
-  if (onSnow) {
-    color = mix(base, color, 0.19);
-    height *= 0.15;
-    grain *= 0.2;
-  } else if (uWinter && creatureAtPixel > 0.5) {
-    color = mix(base, color, 0.38);
-    height *= 0.42;
-  }
-  height += grain * 0.012;
-
-  vec3 normal = normalize(vec3(-dFdx(height) * uRelief * uDpr, -dFdy(height) * uRelief * uDpr, 1.0));
-  float diffuse = dot(normal, uLight) - uLight.z;
-  vec3 halfway = normalize(uLight + vec3(0.0, 0.0, 1.0));
-  float spec = max(pow(max(dot(normal, halfway), 0.0), 18.0) - pow(halfway.z, 18.0), 0.0);
-  color = color * (1.0 + diffuse * 0.8) * (1.0 + grain * 0.03) + uSpecColor * spec * (onSnow ? 0.018 : mix(0.1, 0.22, bestRegion));
-
-  float sunDistance = length(pixel - uSunPx);
-  float sunVisible = smoothstep(-0.03, 0.06, asin(uSunDir.y) - shadowHorizon(texture(uHorizonTex, terrainUv(uCamPos.xz))));
-  float glow = exp(-max(sunDistance - uSunRadiusPx, 0.0) / (uSunRadiusPx * 0.8)) * 0.4 + exp(-sunDistance / (uSunRadiusPx * 5.0)) * 0.14;
-  color += pow(uGlow * 1.4 + vec3(0.035, 0.018, 0.0), vec3(1.0 / 2.2)) * glow * 0.5 * sunVisible * (1.0 - uNight);
-  float moonDistance = length(pixel - uMoonPx);
-  color += vec3(0.55, 0.62, 0.8) * exp(-max(moonDistance - uSunRadiusPx * 0.8, 0.0) / (uSunRadiusPx * 1.4)) * 0.3 * uNight;
-
-  if (uSnowfall) {
-    vec4 flake = texture(uFlakes, uv);
-    color = flake.rgb + color * (1.0 - flake.a);
-  }
-
-  if (uReveal < 1.0) {
-    float py = 1.0 - pixel.y / uResolution.y;
-    float px = pixel.x / uResolution.x;
-    float sweep = fbm(vec2(px * 1.8 + 1.1, py * 4.2 + 0.5), 2) * 0.5 + 0.5;
-    float bristle = valueNoise(vec2(px * 3.8 + 0.9, py * 28.0 + 2.1)) * 0.026 + valueNoise(vec2(px * 7.5 + 4.2, py * 64.0 + 1.7)) * 0.012;
-    float front = max(0.065, py * 0.62 + sweep * 0.13 + px * 0.04 + bristle + 0.09);
-    float coverage = smoothstep(front - 0.06, front + 0.08, uReveal);
-    float finish = smoothstep(0.92, 1.0, uReveal);
-    coverage = clamp(max(coverage, finish), 0.0, 1.0);
-    vec3 linen = (uInk ? vec3(0.9569, 0.9647, 0.9804) : vec3(0.9451, 0.9255, 0.8863)) * (1.0 + grain * 0.026);
-    vec3 paintedLayer = mix(base, color, smoothstep(0.15, 0.85, coverage));
-    color = mix(linen, paintedLayer, coverage);
-  }
-
-  color += (hash12(pixel + fract(uTime * 3.7) * 97.0) - 0.5) / 255.0;
-  outColor = vec4(color, 1.0);
+  outColor = lit(pixel, uv, surfaceAt(pixel, base, color, height, bestRegion, regionAtPixel));
 }
 `;
 
@@ -1365,6 +1561,17 @@ void main() {
   BladeSite site = bladeSite(cellIndex, hash12(cellIndex + 0.37), hash12(cellIndex + 17.3));
   outRoot = vec4(site.root, site.ground, site.depthT);
   outShape = vec4(site.clump, site.meadowPatch, site.cellX, 1.0);
+}
+`;
+
+const GROUND_FS = `${HEADER}${COMMON}${LAKE}${GROUND}
+uniform vec2 uGroundGrid;
+out vec4 outGround;
+
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy) / uGroundGrid;
+  vec2 uv = vec2(cell.x, 1.0 - pow(1.0 - cell.y, 1.5));
+  outGround = vec4(groundAt(uv, terrainWorld(uv)), 0.0, 0.0, 1.0);
 }
 `;
 
@@ -1472,8 +1679,15 @@ export const SHADERS = {
   grassFs: GRASS_FS,
   paintFs: PAINT_FS,
   finalFs: FINAL_FS,
+  strokeVs: STROKE_VS,
+  strokeFs: STROKE_FS,
+  bareFs: BARE_FS,
+  lightVs: LIGHT_VS,
+  lightFs: lightFs(false),
+  revealFs: lightFs(true),
   cellFs: CELL_FS,
   probeFs: PROBE_FS,
+  groundFs: GROUND_FS,
   mistFs: MIST_FS,
   bladeFs: BLADE_FS,
   particleVs: PARTICLE_VS,

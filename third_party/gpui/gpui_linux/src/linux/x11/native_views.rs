@@ -1325,6 +1325,7 @@ impl X11NativeViews {
         if focus.focus == self.window
             || self.is_key_window(focus.focus)
             || (focus.focus != press.child && self.id_for_view(focus.focus).is_some())
+            || self.receives_unheld_keys(focus.focus)
         {
             self.move_focus(press.child, x11rb::CURRENT_TIME);
         }
@@ -1439,6 +1440,45 @@ impl X11NativeViews {
         }
     }
 
+    fn window_manager_runs(&self) -> bool {
+        self.xcb
+            .get_window_attributes(self.root())
+            .ok()
+            .and_then(|cookie| cookie.reply().log_err())
+            .is_none_or(|root| {
+                root.all_event_masks
+                    .contains(xproto::EventMask::SUBSTRUCTURE_REDIRECT)
+            })
+    }
+
+    fn pointer_is_over_window(&self) -> bool {
+        self.xcb
+            .query_pointer(self.root())
+            .ok()
+            .and_then(|cookie| cookie.reply().log_err())
+            .is_some_and(|pointer| pointer.child == self.window)
+    }
+
+    fn receives_unheld_keys(&self, focus: xproto::Window) -> bool {
+        focus == u32::from(xproto::InputFocus::POINTER_ROOT)
+            && !self.window_manager_runs()
+            && self.pointer_is_over_window()
+    }
+
+    fn take_unheld_keys(&self, time: xproto::Timestamp) -> bool {
+        let takes = self.has_views()
+            && self
+                .xcb
+                .get_input_focus()
+                .ok()
+                .and_then(|cookie| cookie.reply().log_err())
+                .is_some_and(|focus| self.receives_unheld_keys(focus.focus));
+        if takes {
+            self.focus_key_window(time);
+        }
+        takes
+    }
+
     pub(crate) fn move_keys_off_window(&self, time: xproto::Timestamp) {
         let leaves_keys = self.leaves_keys_to_pointer.get() && self.focused.get().is_none();
         if leaves_keys || !self.has_views() {
@@ -1507,7 +1547,7 @@ impl X11NativeViews {
                     self.leave_keys_on_window();
                 } else if self.input_focus_is_in_a_view() {
                     self.focus_key_window(x11rb::CURRENT_TIME);
-                } else {
+                } else if !self.take_unheld_keys(x11rb::CURRENT_TIME) {
                     self.move_keys_off_window(x11rb::CURRENT_TIME);
                 }
             }

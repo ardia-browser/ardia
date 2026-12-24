@@ -427,6 +427,7 @@ mod linux_host {
         a_window_builds_no_pipelines_until_it_draws(&host, &platform, &engine);
         a_page_waits_for_its_window_while_another_app_has_the_keys(&host, &platform, &engine);
         a_window_manager_can_give_a_dialog_the_keys_after_ardia_moved_them(&host, &platform);
+        keys_nobody_holds_go_to_ardias_field_or_a_clicked_page(&host, &platform, &engine);
         input_waiting_after_a_late_frame_goes_before_the_hosts_work(&host, &platform, &engine);
         if window_manager_runs(&engine) {
             assert!(
@@ -1962,6 +1963,142 @@ mod linux_host {
         assert_eq!(focus(), page, "so the page takes them");
 
         focus_window(host, engine, engine.setup().roots[0].root);
+        drop(attachment);
+        drop(window);
+        engine.destroy_window(page).unwrap();
+        engine.destroy_window(other_app).unwrap();
+        engine.sync().unwrap();
+        host.pump_for(Duration::from_millis(50));
+    }
+
+    fn keys_nobody_holds_go_to_ardias_field_or_a_clicked_page(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        if window_manager_runs(engine) {
+            eprintln!("attached_linux: unheld keys skipped, a window manager gives out the keys");
+            return;
+        }
+        let root = engine.setup().roots[0].root;
+        let nobody = u32::from(xproto::InputFocus::POINTER_ROOT);
+        let (window, xid) = open_window(platform, 44);
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let scale = window.scale_factor();
+        let gpui_keys = Rc::new(Cell::new(0));
+        window.on_input(Box::new({
+            let gpui_keys = gpui_keys.clone();
+            move |input| {
+                if matches!(input, PlatformInput::KeyDown(_)) {
+                    gpui_keys.set(gpui_keys.get() + 1);
+                }
+                DispatchEventResult::default()
+            }
+        }));
+        let page = create_page(engine);
+        let id = NativeViewId::for_test(44);
+        let view = NonNull::new(page as usize as *mut c_void).unwrap();
+        let attachment = unsafe { window.attach_native_view(id, view) }.expect("a page attaches");
+        window.draw(&scene_with_page(id, scale));
+        host.pump_until(|| is_viewable(engine, page), "the page to show");
+        let other_app = create_page(engine);
+        engine.map_window(other_app).unwrap();
+        engine.sync().unwrap();
+
+        let focus = || engine.get_input_focus().unwrap().reply().unwrap().focus;
+        let point_at = |x: i16, y: i16| {
+            fake_pointer(engine, xproto::MOTION_NOTIFY_EVENT, 0, Some((x, y)));
+        };
+        let inside = device([150., 150., 0., 0.], scale);
+        let on_page = engine
+            .translate_coordinates(xid, root, inside[0] as i16, inside[1] as i16)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let settle = || host.pump_for(Duration::from_millis(50));
+        let field_takes_focus = || {
+            window.leave_keys_to_pointer(false);
+            window.set_focused_native_view(None);
+            settle();
+        };
+
+        focus_window(host, engine, nobody);
+        point_at(on_page.dst_x, on_page.dst_y);
+        window.leave_keys_to_pointer(true);
+        window.set_focused_native_view(None);
+        settle();
+        assert_eq!(focus(), nobody, "without a field the keys stay with nobody");
+        field_takes_focus();
+        engine_events(engine);
+        press_key(engine);
+        host.pump_until(|| gpui_keys.get() > 0, "Ardia's field to hear the key");
+        assert!(
+            !engine_events(engine)
+                .iter()
+                .any(|event| matches!(event, Event::KeyPress(_))),
+            "the page under the pointer doesn't hear a key typed in Ardia's field"
+        );
+
+        focus_window(host, engine, nobody);
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        host.pump_until(|| focus() == page, "a clicked page to take the keys");
+
+        focus_window(host, engine, other_app);
+        field_takes_focus();
+        assert_eq!(focus(), other_app, "another app keeps its keys");
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        settle();
+        assert_eq!(focus(), other_app, "also when the page is clicked");
+
+        focus_window(host, engine, nobody);
+        engine
+            .configure_window(
+                other_app,
+                &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE),
+            )
+            .unwrap();
+        let above = engine
+            .translate_coordinates(other_app, root, 5, 5)
+            .unwrap()
+            .reply()
+            .unwrap();
+        point_at(above.dst_x, above.dst_y);
+        field_takes_focus();
+        assert_eq!(
+            focus(),
+            nobody,
+            "keys going to an app under the pointer stay there"
+        );
+
+        engine
+            .change_window_attributes(
+                root,
+                &xproto::ChangeWindowAttributesAux::new()
+                    .event_mask(xproto::EventMask::SUBSTRUCTURE_REDIRECT),
+            )
+            .unwrap()
+            .check()
+            .expect("no window manager runs here");
+        point_at(on_page.dst_x, on_page.dst_y);
+        field_takes_focus();
+        assert_eq!(
+            focus(),
+            nobody,
+            "a window manager gives out the keys itself"
+        );
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        settle();
+        assert_eq!(focus(), nobody, "also when the page is clicked");
+        engine
+            .change_window_attributes(
+                root,
+                &xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::NO_EVENT),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+
+        focus_window(host, engine, root);
         drop(attachment);
         drop(window);
         engine.destroy_window(page).unwrap();

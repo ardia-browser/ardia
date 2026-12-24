@@ -16,7 +16,7 @@ async function sources(t) {
   built ??= patchedUblock(UBO_SCRIPT).then(({ ext, remove }) => {
     const read = (name) => readFileSync(new URL(`js/${name}`, ext), "utf8");
     try {
-      return { storage: read("storage.js"), start: read("start.js") };
+      return { storage: read("storage.js"), start: read("start.js"), engine: read("ardia-engine.js").replaceAll("export const", "const") };
     } finally {
       remove();
     }
@@ -76,7 +76,7 @@ function clock() {
   };
 }
 
-function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, compileMs = () => 0, storeMs = () => 0, version = "1.77.4.52", lastVersion = version } = {}) {
+function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, compileMs = () => 0, storeMs = () => 0, builder = {}, version = "1.77.4.52", lastVersion = version } = {}) {
   const time = clock();
   const later = (ms, value) => new Promise((done) => time.set(() => done(value), ms));
   const engine = () => ({
@@ -99,6 +99,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     },
     fromSelfie(saved) {
       if (saved.damaged) throw new TypeError("Bad selfie");
+      this.collected = saved.active.slice();
       this.active = saved.active.slice();
       return true;
     },
@@ -111,6 +112,34 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
   const extended = engine();
   const holds = { depth: 0, since: 0, longest: 0 };
   const passes = { count: 0 };
+  const workers = new Set();
+  class Worker {
+    asked = 0;
+    engine = engine();
+    constructor() {
+      workers.add(this);
+    }
+    terminate() {
+      workers.delete(this);
+    }
+    answer({ what, content }) {
+      const list = content?.replace(/^1\n/, "");
+      if (list) this.engine.fromCompiled(list);
+      if (what === "apply") return { entryCount: 1, entryUsedCount: 1 };
+      this.engine.freeze();
+      const built = { network: this.engine.toSelfie(), extended: this.engine.toSelfie(), hints: {} };
+      if (builder.fails === "damaged") built.network.damaged = true;
+      return what === "save" ? { ...built, texts: { network: "from the worker", extended: "from the worker" } } : built;
+    }
+    postMessage(message) {
+      this.asked += 1;
+      time.set(() => {
+        if (!workers.has(this)) return;
+        if (this.asked < 2 || !["dies", "silent"].includes(builder.fails)) return this.onmessage({ data: { result: this.answer(message) } });
+        if (builder.fails === "dies") this.onerror({ message: "out of memory" });
+      }, builder.ms ?? 0);
+    }
+  }
   const µb = {
     hiddenSettings: { selfieDelayInSeconds: 3 },
     systemSettings: { selfieMagic: 1, compiledMagic: 1 },
@@ -131,6 +160,8 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     compileFilters: compile,
     ardiaCompileInSlices: (text) => later(compileMs(text), compile(text)),
     scheduleAssetUpdater() {},
+    ardiaCosmeticOptions: () => ({}),
+    loadUserFilters: async () => ({ content: lists["user-filters"] ?? "" }),
     applyCompiledFilters(content) {
       const list = content.replace(/^1\n/, "");
       if (list === "") return;
@@ -165,6 +196,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
           if (--holds.depth === 0) holds.longest = Math.max(holds.longest, time.now() - holds.since);
         },
       },
+      localStorage: { setItem() {} },
       storage: { set() {} },
     },
     io: {
@@ -179,11 +211,11 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         later(storeMs(content)).then(() => {
           lists[assetKey] = content;
         }),
-      toCache: async (key, value) => {
+      toCache: async (key, value, text) => {
         if (key.startsWith("compiled/") && storeMs(value)) await later(storeMs(value));
         if (key.startsWith("compiled/")) compiled[key] = value;
         else disk[key] = plain(value);
-        if (key === KEYS[2]) saves.push(plain(value.active));
+        if (key === KEYS[2]) saves.push(Object.assign(plain(value.active), { text }));
         µb.assetObserver?.("after-asset-updated", { assetKey: key, content: value });
       },
       fromCache: async (key) => key.startsWith("compiled/") ? (compiled[key] ?? "") : (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
@@ -192,6 +224,10 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },
+    Worker,
+    setTimeout: time.set,
+    clearTimeout: time.clear,
+    cosmeticFilteringEngine: { acceptedCount: 0, discardedCount: 0 },
     staticNetFilteringEngine: network,
     staticExtFilteringEngine: extended,
     redirectEngine: { freeze() {}, invalidateResourcesSelfie() {} },
@@ -211,6 +247,8 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     µb.assetObserver = observe;
   };`;
   const lineup = [
+    source.engine,
+    section(source.storage, "µb.appendUserFilters = ", "\n};\n"),
     "const ardiaCleanupGate = Promise.resolve();\n",
     section(source.storage, "µb.saveUserFilters = ", "\n};\n"),
     section(source.storage, "const ardiaCompiling = new Map();", "\n    ardiaCompiling.set(assetKey, job);\n};\n"),
@@ -218,12 +256,12 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     section(source.storage, "µb.removeCompiledFilterList = ", "\n};\n"),
     section(source.storage, "µb.assetObserver = ", "\n};\n").replace("µb.assetObserver = ", "const observe = "),
   ].join("");
-  vm.runInContext(`${lineup}\n${block(source.storage, "const loadedListKeys = [];")}\n${block(source.storage, "µb.selfieManager = { load, create, destroy };")}\n${functions}`, context);
+  vm.runInContext(`${lineup}\n${block(source.storage, "const loadedListKeys = [];")}\n${block(source.storage, "µb.selfieManager = { load, create, destroy, saveBuilt };")}\n${functions}`, context);
   const update = (assetKey, content) => {
     lists[assetKey] = content;
     µb.assetObserver("after-asset-updated", { assetKey, content });
   };
-  return { µb, disk, compiled, saves, network, extended, time, update, holds, passes };
+  return { µb, disk, compiled, saves, network, extended, time, update, holds, passes, workers };
 }
 
 async function nextStart(source, disk, options = {}) {
@@ -362,7 +400,7 @@ test("an update saves no engine until the new lists are in it, even when it ends
   assert.deepEqual([first.saves, Object.keys(first.disk)], [[], []], "the old engine is neither saved nor kept");
   await first.time.runTo(60_000);
   const updated = ["easylist, second update", CHOSEN[2]];
-  assert.deepEqual(first.saves.map((active) => active.toSorted()), [updated], "the new engine is saved once");
+  assert.deepEqual(first.saves.map((active) => plain(active).toSorted()), [updated], "the new engine is saved once");
   first.µb.assetObserver("after-asset-updated", { assetKey: "a list nobody chose" });
   await first.time.runTo(70_000);
   assert.equal(first.saves.length, 2, "dropping an unused list leaves the engine current, so it's saved again");
@@ -402,7 +440,47 @@ test("a list that changes while it loads isn't saved without the change, and ask
     await first.time.runTo(at);
   }
   await first.time.runTo(90_000);
-  assert.deepEqual(first.saves.map((active) => active.toSorted()), [updated], "only the finished engine is saved");
+  assert.deepEqual(first.saves.map((active) => plain(active).toSorted()), [updated], "only the finished engine is saved");
+});
+
+test("after a start the old engine filters until a worker has built the new one, and a rule added meanwhile is in it", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const first = start(source, { builder: { ms: 2_000 } });
+  void first.µb.start();
+  await first.time.runTo(10_000);
+  first.saves.length = 0;
+  first.update("easylist", "easylist, updated");
+  let told;
+  void first.µb.loadFilterLists().then(() => {
+    told = plain(first.network.active).toSorted();
+  });
+  await first.time.runTo(15_000);
+  assert.deepEqual(plain(first.network.active).toSorted(), lists.toSorted());
+  void first.µb.appendUserFilters("example.com##.ad");
+  await first.time.runTo(15_001);
+  assert.ok(first.network.active.includes("example.com##.ad"), "the rule works at once");
+  await first.time.runTo(60_000);
+  const updated = ["easylist, updated", "example.com##.ad", CHOSEN[2]];
+  assert.deepEqual([plain(first.network.active).toSorted(), told], [updated, updated]);
+  assert.deepEqual(first.saves.map((active) => [plain(active).toSorted(), active.text]), [[updated, "from the worker"]]);
+  assert.deepEqual([first.holds.depth, first.holds.longest, first.workers.size], [0, 0, 0]);
+});
+
+test("a worker that dies, never answers or builds a damaged engine leaves the lists to be loaded in place", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  for (const fails of ["dies", "silent", "damaged"]) {
+    const first = start(source, { builder: { fails } });
+    void first.µb.start();
+    await first.time.runTo(10_000);
+    first.update("easylist", "easylist, updated");
+    void first.µb.loadFilterLists();
+    await first.time.runTo(120_000);
+    const updated = ["easylist, updated", CHOSEN[2]];
+    assert.deepEqual([plain(first.network.active).toSorted(), first.disk[KEYS[2]].active.toSorted()], [updated, updated], fails);
+    assert.deepEqual([first.holds.depth, first.workers.size], [0, 0], fails);
+  }
 });
 
 test("asking again for a load that's running starts another only when something it reads has changed", async (t) => {
@@ -480,7 +558,7 @@ test("a load that fails after it emptied the engine is tried once more before he
   if (!source) return;
   for (const failures of [1, 2]) {
     const arrives = {};
-    const first = start(source, { arrives });
+    const first = start(source, { arrives, builder: { fails: "dies" } });
     void first.µb.start();
     await first.time.runTo(10_000);
     arrives[CHOSEN[2]] = { ms: 5_000 };
@@ -501,4 +579,23 @@ test("a load that fails after it emptied the engine is tried once more before he
     assert.deepEqual([first.passes.count, failed, first.holds.depth], [2, failures === 2, 0]);
     if (failures === 1) assert.deepEqual(plain(first.network.active).toSorted(), [...lists, "||memory.example^"].toSorted());
   }
+});
+
+test("a load in place that fails after a silent worker isn't handed to a worker again while requests wait", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const first = start(source, { builder: { fails: "silent" } });
+  void first.µb.start();
+  await first.time.runTo(10_000);
+  first.µb.inMemoryFilters.push("||memory.example^");
+  const apply = first.µb.applyCompiledFilters;
+  let left = 1;
+  first.µb.applyCompiledFilters = (content) => {
+    if (content.includes("memory") && left-- > 0) throw new Error("can't be applied");
+    apply(content);
+  };
+  void first.µb.loadFilterLists();
+  await first.time.runTo(200_000);
+  assert.deepEqual(plain(first.network.active).toSorted(), [...lists, "||memory.example^"].toSorted());
+  assert.deepEqual([first.holds.longest, first.holds.depth, first.workers.size], [0, 0, 0]);
 });

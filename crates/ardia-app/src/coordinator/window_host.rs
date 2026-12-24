@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use ardia_engine::desktop::{private_original, wire_profile_name};
 use ardia_engine::{
     BrowserEngine, CastRoute, EngineBackend, EngineProfileId, EngineTabId, EngineWindowId,
     NativeView, NativeViewHandle, NativeWindow,
@@ -10,6 +11,11 @@ use ardia_ui::HostTabView;
 
 use super::{AppCoordinator, HostedWindow, Owner, Presentation, platform};
 use crate::maps::ProfileOwner;
+
+fn is_private_name_of(name: &str, folder: &str) -> bool {
+    let folder = crate::reconcile::chromium_profile_folder(folder);
+    private_original(name) == Some(wire_profile_name(&folder))
+}
 
 impl AppCoordinator {
     pub fn follow_platform_focus(&self, window: Option<&WindowId>) {
@@ -169,10 +175,11 @@ impl AppCoordinator {
                 .find(|profile| {
                     let folder = state.engine_profile(profile);
                     let chromium = crate::reconcile::chromium_profile_folder(&folder);
-                    names.iter().any(|name| {
-                        *name == std::ffi::OsStr::new(&folder)
-                            || *name == std::ffi::OsStr::new(&chromium)
-                    })
+                    is_private_name_of(path, &folder)
+                        || names.iter().any(|name| {
+                            *name == std::ffi::OsStr::new(&folder)
+                                || *name == std::ffi::OsStr::new(&chromium)
+                        })
                 })
                 .cloned()
         })
@@ -405,5 +412,42 @@ impl AppCoordinator {
             devtools_view,
             ..empty
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_private_name_belongs_to_the_profile_after_its_first_at_sign() {
+        for (name, folder) in [
+            ("private-1@", ""),
+            ("private-1@", "Default"),
+            ("private-1@Work", "Work"),
+            ("private-1@Work", "Profile Work"),
+            ("private-12@me@home", "me@home"),
+            ("private-3@@", "@"),
+        ] {
+            assert!(is_private_name_of(name, folder), "{name} {folder:?}");
+        }
+        for (name, folder) in [
+            ("private-1@Work", ""),
+            ("private-1@Work", "Workshop"),
+            ("private-1@me@home", "home"),
+            ("private-1@", "Work"),
+            ("me@Work", "Work"),
+            ("@Work", "Work"),
+            ("private-@Work", "Work"),
+            ("private-1a@Work", "Work"),
+            ("private-1", "Work"),
+            ("Work", "Work"),
+            ("", ""),
+            ("/Users/me@", ""),
+            ("/Users/me@home/Profile 1", "home/Profile 1"),
+            ("C:\\Users\\me@Work", "Work"),
+        ] {
+            assert!(!is_private_name_of(name, folder), "{name} {folder:?}");
+        }
     }
 }

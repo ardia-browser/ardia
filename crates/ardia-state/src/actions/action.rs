@@ -622,6 +622,7 @@ pub enum Action {
         favicon: Option<String>,
         counts_visit: bool,
     },
+    RecordPick(ProfileId, crate::omnibox::picks::ChosenRow),
     ReplaceHistory {
         profile: ProfileId,
         entries: Vec<crate::history::HistoryEntry>,

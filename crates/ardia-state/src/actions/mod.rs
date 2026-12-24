@@ -951,9 +951,7 @@ impl<'a> Tx<'a> {
                 favicon,
             } => self.update_visit(profile, url, title, favicon),
             Action::RemoveHistory { profile, url } => self.remove_history(profile, url),
-            Action::RemoveHistoryPages { profile, urls } => {
-                self.remove_history_pages(profile, urls)
-            }
+            Action::RemoveHistoryPages { profile, urls } => self.remove_pages(profile, urls),
             Action::ClearHistory {
                 profile,
                 since,
@@ -977,6 +975,7 @@ impl<'a> Tx<'a> {
                     counts_visit,
                 },
             ),
+            Action::RecordPick(profile, row) => self.record_pick(&profile, &row),
             Action::ReplaceHistory { profile, entries } => self.replace_history(profile, entries),
             Action::AddBookmark {
                 profile,

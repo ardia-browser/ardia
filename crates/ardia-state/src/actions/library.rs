@@ -208,7 +208,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn remove_history_pages(
+    pub(super) fn remove_pages(
         &mut self,
         profile: ProfileId,
         urls: Vec<String>,
@@ -230,8 +230,20 @@ impl Tx<'_> {
         edit: impl FnOnce(&mut crate::omnibox::typed_redirects::TypedRedirects, &str) -> bool,
     ) {
         let engine = self.s.engine_profile(profile);
+        self.edit_typed_redirects_of(&engine, edit);
+    }
+
+    pub(super) fn forget_typed_redirects(&mut self, engine: &str) {
+        self.edit_typed_redirects_of(engine, |list, engine| list.forget(engine));
+    }
+
+    fn edit_typed_redirects_of(
+        &mut self,
+        engine: &str,
+        edit: impl FnOnce(&mut crate::omnibox::typed_redirects::TypedRedirects, &str) -> bool,
+    ) {
         let mut next = (*self.s.typed_redirects).clone();
-        if edit(&mut next, &engine) {
+        if edit(&mut next, engine) {
             self.s.typed_redirects = Arc::new(next);
             self.out.changes.note(Topics::TYPED_REDIRECTS, false);
         }
@@ -246,6 +258,21 @@ impl Tx<'_> {
             return Ok(());
         }
         self.edit_typed_redirects(profile, |list, engine| list.upsert(engine, visit));
+        Ok(())
+    }
+
+    pub(super) fn record_pick(
+        &mut self,
+        profile: &ProfileId,
+        row: &crate::omnibox::picks::ChosenRow,
+    ) -> Result<(), ActionError> {
+        if profile.is_incognito() || !self.s.settings.command_bar_history {
+            return Ok(());
+        }
+        let at = self.now;
+        self.edit_typed_redirects(profile, |list, engine| {
+            list.picks.record(engine, &row.text, row.url.as_deref(), at)
+        });
         Ok(())
     }
 

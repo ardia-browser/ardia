@@ -378,6 +378,8 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.panel
+            .record_pick(&*self.host, &self.state, &self.window_id);
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_panel(window, cx),

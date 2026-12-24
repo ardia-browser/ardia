@@ -357,6 +357,11 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         ardia_telemetry::counts::count("split_pane_suggestion_picks");
+        if let Some(pane) = self.split_empty.panes.get_mut(tab) {
+            pane.panel.note_pick(Some(&pick));
+            pane.panel
+                .record_pick(&*self.host, &self.state, &self.window_id);
+        }
         match pick {
             Suggestion::Page {
                 tab_id: Some(target),
@@ -442,21 +447,6 @@ impl BrowserWindowView {
         pane.selected = usize::try_from(next)
             .ok()
             .and_then(|i| suggestions.get(i).cloned());
-    }
-
-    pub(crate) fn focus_split_empty(
-        &mut self,
-        tab: &TabId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pane) = self.split_empty.panes.get_mut(tab) else {
-            return false;
-        };
-        pane.typing = true;
-        crate::primitives::text_input::focus_input(&pane.panel.input, window, cx);
-        cx.notify();
-        true
     }
 
     pub(crate) fn split_empty_escape(

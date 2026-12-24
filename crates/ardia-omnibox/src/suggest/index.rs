@@ -131,6 +131,34 @@ impl SuggestionIndex {
         index
     }
 
+    pub(super) fn row_at(&self, url: &str) -> Option<(Suggestion, bool)> {
+        let (url, at) = with_host_case(url, |url| self.by_key.get(page_key(url).as_str()))?;
+        let url = url.as_ref();
+        let c = self.pages.get(*at)?;
+        let opened = with_root_slash(url);
+        if with_root_slash(&c.url) == opened {
+            return Some((c.row(None), false));
+        }
+        let visit = self.visits_at.get(opened.as_str());
+        let mark = self.marks_at.get(opened.as_str());
+        let (title, favicon) = match visit.or(mark) {
+            Some(saved) => (
+                saved.title.to_string(),
+                saved.favicon.as_deref().map(str::to_owned),
+            ),
+            None => (c.title.to_string(), c.favicon.as_deref().map(str::to_owned)),
+        };
+        let row = Suggestion::Page {
+            url: visit.map_or(opened, |v| v.url.to_string()),
+            title,
+            favicon,
+            tab_id: None,
+            bookmarked: mark.is_some(),
+            visited: visit.is_some_and(|v| v.visits > 0),
+        };
+        Some((row, true))
+    }
+
     pub(super) fn ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         self.history
             .iter()

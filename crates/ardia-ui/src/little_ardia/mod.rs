@@ -466,13 +466,9 @@ impl LittleArdiaWindowView {
         }
     }
 
-    fn submit(&mut self, kind: SubmitKind, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.state.default_search_engine();
-        let outcome = self.panel.submit_in_place(kind, &engine, cx);
-        self.run_panel_outcome(outcome, window, cx);
-    }
-
     fn run_panel_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel
+            .record_pick(&*self.host, &self.state, &self.window_id);
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.dismiss_open_panel(window, cx),

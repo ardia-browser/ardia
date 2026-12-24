@@ -69,6 +69,7 @@ mod hover_flicker;
 mod import_steps;
 pub(crate) mod interactive_motion;
 mod keyboard_owner;
+mod learned_picks;
 mod list_perf;
 mod little_ardia_corner;
 mod little_ardia_counts;

@@ -1,5 +1,6 @@
 use crate::Millis;
 use crate::engines::SearchEngine;
+use crate::picks::Picks;
 use crate::suggest::{PageRow, page_key};
 use crate::url::host_of;
 use indexmap::IndexMap;
@@ -159,6 +160,7 @@ fn newest_first(rows: &mut Vec<TypedRedirect>) {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TypedRedirects {
     profiles: IndexMap<String, Vec<TypedRedirect>>,
+    pub picks: Picks,
 }
 
 impl TypedRedirects {
@@ -180,7 +182,10 @@ impl TypedRedirects {
                 profiles.insert(engine.clone(), valid);
             }
         }
-        TypedRedirects { profiles }
+        TypedRedirects {
+            profiles,
+            picks: Picks::from_value(doc.get("picks")),
+        }
     }
 
     pub fn to_value(&self) -> Value {
@@ -194,11 +199,11 @@ impl TypedRedirects {
                 )
             })
             .collect();
-        json!({ "profiles": profiles })
+        json!({ "profiles": profiles, "picks": self.picks.to_value() })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.profiles.is_empty()
+        self.profiles.is_empty() && self.picks.is_empty()
     }
 
     pub fn profiles(&self) -> impl Iterator<Item = (&str, &[TypedRedirect])> {
@@ -301,21 +306,32 @@ impl TypedRedirects {
             .iter()
             .map(|url| page_key(&normalized_url(url)))
             .collect();
-        self.retain(engine, |row| {
-            !gone.contains(&page_key(&row.url))
-                && !gone.contains(&page_key(&normalized_url(&row.target_url)))
-        })
+        let leads_to_gone =
+            |row: &TypedRedirect| gone.contains(&page_key(&normalized_url(&row.target_url)));
+        let mut unlearned = urls.to_vec();
+        let sources = self.of(engine).iter().filter(|row| leads_to_gone(row));
+        unlearned.extend(sources.map(|row| row.url.clone()));
+        let redirects = self.retain(engine, |row| {
+            !gone.contains(&page_key(&row.url)) && !leads_to_gone(row)
+        });
+        self.picks.remove_urls(engine, &unlearned) || redirects
     }
 
     pub fn clear_between(&mut self, engine: &str, since: Option<Millis>, until: Millis) -> bool {
         let from = since.unwrap_or(Millis::MIN);
-        self.retain(engine, |row| {
+        let redirects = self.retain(engine, |row| {
             row.last_visit < from || row.last_visit > until
-        })
+        });
+        self.picks.clear_between(engine, from, until) || redirects
     }
 
     pub fn forget(&mut self, engine: &str) -> bool {
-        self.profiles.shift_remove(engine).is_some()
+        let redirects = self.profiles.shift_remove(engine).is_some();
+        self.picks.forget(engine) || redirects
+    }
+
+    pub fn same_rows(&self, other: &TypedRedirects, engine: &str) -> bool {
+        self.of(engine) == other.of(engine)
     }
 }
 
@@ -370,6 +386,17 @@ mod tests {
         assert!(!leaves_the_site(GMAIL, "file://mail.google.com/x"));
         assert!(!leaves_the_site("https://user@gmail.com/", INBOX));
         assert!(!leaves_the_site("https://has space.test/", INBOX));
+    }
+
+    #[test]
+    fn removing_where_an_address_leads_forgets_the_picks_of_that_address() {
+        let mut list = TypedRedirects::default();
+        list.upsert("", visit(GMAIL, INBOX, 1));
+        list.picks.record("", "gma", Some(GMAIL), 1);
+        list.picks.record("", "gma", Some(GMAIL), 2);
+        assert!(list.picks.leading("", "gma", 2).is_some());
+        assert!(list.remove_urls("", &[INBOX.to_owned()]));
+        assert!(list.is_empty());
     }
 
     fn engine(url: &str) -> SearchEngine {
@@ -505,6 +532,7 @@ mod tests {
                     }));
                     long
                 })]),
+                picks: Picks::default(),
             }
             .to_value()
             .as_object()

@@ -5,6 +5,21 @@ use crate::omnibox::{IndexReady, PanelKey};
 use crate::primitives::text_input::InputEvent;
 
 impl BrowserWindowView {
+    pub(crate) fn focus_split_empty(
+        &mut self,
+        tab: &TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.split_empty.panes.get_mut(tab) else {
+            return false;
+        };
+        pane.typing = true;
+        crate::primitives::text_input::focus_input(&pane.panel.input, window, cx);
+        cx.notify();
+        true
+    }
+
     pub(super) fn subscribe_split_index(
         tab: TabId,
         panel: &CommandPanel,

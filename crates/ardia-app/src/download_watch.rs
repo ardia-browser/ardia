@@ -12,6 +12,7 @@ use crate::counted::Counted;
 use crate::events_pump::state_download;
 
 pub const SCRATCH_DOWNLOADS: &str = "Downloads";
+const SAME_BATCH_MS: f64 = 15_000.0;
 
 pub fn unreached_new_download(
     seen_before: bool,
@@ -52,6 +53,19 @@ pub fn scratch_download_folder(
     (unset || in_users).then_some(target)
 }
 
+fn joins_a_batch(state: &BrowserState, incoming: &Download, window: &WindowId) -> bool {
+    let Some(started) = incoming.start_time else {
+        return false;
+    };
+    state.downloads.items().iter().any(|other| {
+        other.id != incoming.id
+            && other
+                .start_time
+                .is_some_and(|at| (started - at).abs() <= SAME_BATCH_MS)
+            && ardia_state::downloads::download_visible_in(state, other, window)
+    })
+}
+
 pub fn downloads_panel_opens_for(
     state: &BrowserState,
     before: Option<&Download>,
@@ -71,6 +85,7 @@ pub fn downloads_panel_opens_for(
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
+        || (!held && joins_a_batch(state, incoming, window))
     {
         return None;
     }
@@ -578,6 +593,31 @@ mod tests {
             popover(&app, &window),
             None,
             "an update to a listed download doesn't reopen it"
+        );
+    }
+
+    #[test]
+    fn a_batch_of_downloads_opens_the_panel_once_unless_one_needs_keep() {
+        let (app, window, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        see(&app, row("one", &profile, at(0.0)));
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+        set_popover(&app, &window, None);
+        for (id, ms) in [("two", 1_000.0), ("three", 16_000.0), ("four", 15_500.0)] {
+            see(&app, row(id, &profile, at(ms)));
+            assert_eq!(popover(&app, &window), None, "{id} joins the batch");
+        }
+        let mut held = at(17_000.0);
+        held["url"] = json!("http://dl.example/held");
+        held["dangerous"] = json!(true);
+        see(&app, row("held", &profile, held));
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+        set_popover(&app, &window, None);
+        see(&app, row("later", &profile, at(32_001.0)));
+        assert_eq!(
+            popover(&app, &window),
+            Some(Popover::Downloads),
+            "a download after the batch opens the panel again"
         );
     }
 

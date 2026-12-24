@@ -3976,7 +3976,10 @@ impl PlatformWindow for MacWindow {
     }
 
     fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
-        None
+        Some(gpui::GpuSpecs {
+            device_name: self.0.lock().renderer.device_name(),
+            ..Default::default()
+        })
     }
 
     fn debug_state(&self) -> serde_json::Value {

@@ -79,6 +79,7 @@ mod front_window;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
+mod graphics_report;
 pub mod handoff;
 #[cfg(test)]
 mod held_clock_tests;

@@ -1574,14 +1574,7 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        let mut state = self.state.lock();
-        if let Err(error) = state.profile(profile) {
-            return Reply::err(error);
-        }
-        state
-            .calls
-            .push(MockCall::ContainerDelete(profile, container.to_owned()));
-        Reply::ok(())
+        Reply::ready(self.answer_container_delete(profile, container))
     }
 
     fn app_window_closed(&self, native: u64) {

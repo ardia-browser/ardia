@@ -186,8 +186,7 @@ final class NightShadeReplies: NSObject, WKScriptMessageHandlerWithReply {
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
     guard message.frameInfo.isMainFrame,
-      let host = message.webView?.url?.host() ?? message.frameInfo.request.url?.host(),
-      !host.isEmpty
+      let host = [message.frameInfo.securityOrigin.host, message.frameInfo.request.url?.host() ?? ""].first(where: { !$0.isEmpty })
     else {
       return (["mode": SiteNightShade.disabled.rawValue, "knownDark": false], nil)
     }
@@ -210,7 +209,7 @@ public final class NightShadeController {
 
   @ObservationIgnored private let sites: SiteStore
   @ObservationIgnored private let globalMode: () -> SiteNightShade
-  @ObservationIgnored private let webViews: () -> [(webView: WKWebView, isPrivate: Bool)]
+  @ObservationIgnored private let webViews: () -> [(webView: WKWebView, host: String?, isPrivate: Bool)]
   @ObservationIgnored private let onActiveChanged: (WKWebView, RGB?) -> Void
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var installed = NSHashTable<WKUserContentController>.weakObjects()
@@ -220,7 +219,7 @@ public final class NightShadeController {
   public init(
     sites: SiteStore,
     globalMode: @escaping () -> SiteNightShade,
-    webViews: @escaping () -> [(webView: WKWebView, isPrivate: Bool)],
+    webViews: @escaping () -> [(webView: WKWebView, host: String?, isPrivate: Bool)],
     defaults: UserDefaults = .standard,
     onActiveChanged: @escaping (WKWebView, RGB?) -> Void = { _, _ in }
   ) {
@@ -238,7 +237,7 @@ public final class NightShadeController {
       globalMode: { SettingsBridge.nightShade(runtime.client?.settings.get(key: .nightShade) ?? .unset) },
       webViews: { [weak web, weak model] in
         guard let web, let model else { return [] }
-        return model.tabs.tabs.compactMap { tab in web.existingTab(tab.id)?.webView.map { ($0, tab.isPrivate) } }
+        return model.tabs.tabs.compactMap { tab in web.existingTab(tab.id).flatMap { page in page.webView.map { ($0, page.pageURL?.host(), tab.isPrivate) } } }
       },
       onActiveChanged: { [weak web, weak model] webView, surface in
         let tabs = (model?.tabs.tabs ?? []).compactMap { web?.existingTab($0.id) } + [web?.peek?.tab].compactMap(\.self)
@@ -323,14 +322,14 @@ public final class NightShadeController {
   }
 
   public func installAll() {
-    for (webView, isPrivate) in webViews() { install(in: webView, isPrivate: isPrivate) }
+    for (webView, host, isPrivate) in webViews() { install(in: webView, host: host, isPrivate: isPrivate) }
   }
 
   public func applyAll() {
     installAll()
     let world = WKContentWorld.world(name: NightShadeScript.worldName)
-    for (webView, isPrivate) in webViews() {
-      guard let host = webView.url?.host(), !host.isEmpty else { continue }
+    for (webView, host, isPrivate) in webViews() {
+      guard let host, !host.isEmpty else { continue }
       let next = mode(for: host, isPrivate: isPrivate)
       if next == .disabled { onActiveChanged(webView, nil) }
       webView.evaluateJavaScript(NightShadeScript.apply(next), in: nil, in: world, completionHandler: nil)
@@ -338,7 +337,7 @@ public final class NightShadeController {
   }
 
   func prepare(_ webView: WKWebView, host: String?, isPrivate: Bool) {
-    install(in: webView, isPrivate: isPrivate)
+    install(in: webView, host: host, isPrivate: isPrivate)
     bake(startState(for: host, isPrivate: isPrivate), into: webView.configuration.userContentController)
   }
 
@@ -359,7 +358,7 @@ public final class NightShadeController {
     controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
   }
 
-  func install(in webView: WKWebView, isPrivate: Bool) {
+  func install(in webView: WKWebView, host: String?, isPrivate: Bool) {
     let controller = webView.configuration.userContentController
     guard !installed.contains(controller) else { return }
     installed.add(controller)
@@ -377,9 +376,9 @@ public final class NightShadeController {
       }
     )
     controller.addScriptMessageHandler(replies, contentWorld: world, name: NightShadeScript.handler)
-    let start = startState(for: webView.url?.host(), isPrivate: isPrivate)
+    let start = startState(for: host, isPrivate: isPrivate)
     bake(start, into: controller)
-    guard webView.url != nil else { return }
+    guard host != nil else { return }
     webView.evaluateJavaScript(NightShadeScript.source(start), in: nil, in: world, completionHandler: nil)
   }
 }

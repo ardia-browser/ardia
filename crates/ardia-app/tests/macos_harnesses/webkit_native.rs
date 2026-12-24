@@ -2981,6 +2981,21 @@ true"#,
             "a copy of a closed page starts with its saved back and forward history",
             in_the_middle && opens_in_the_middle(&TabId::new("native-copy-of-closed")),
         );
+        let moved_on = TabId::new("native-copy-moved-on");
+        let moved_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let elsewhere = page::open(spec(&moved_on, format!("{base}/third"), &moved_seen)).is_some()
+            && wait(10, || landed(&moved_seen, "/third", false, false));
+        page::copy_history(&source, &moved_on, "native-test");
+        let own_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        run.check(
+            "a copy of a page that moved on gives way to the tab's own saved history",
+            in_the_middle
+                && elsewhere
+                && page::open(spec(&source, format!("{base}/again"), &own_seen)).is_some()
+                && wait(15, || landed(&own_seen, "/again", true, true)),
+        );
+        page::close(&source);
+        page::close(&moved_on);
 
         let origin = format!("http://127.0.0.1:{}", server.port);
         let cookie_seen: Seen = Arc::new(Mutex::new(Vec::new()));

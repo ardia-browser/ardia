@@ -94,12 +94,11 @@ private final class IsolatingServer {
   }
 }
 
-@Suite("Back in a restored tab to a page that now asks for a process of its own", .serialized, .timeLimit(.minutes(5)))
+@Suite("Back to a page that now asks for a process of its own", .serialized, .timeLimit(.minutes(5)))
 struct IsolatedBackTests {
   private struct Visit {
     let site: IsolatingServer
     let tab: WebTab
-    let view: WKWebView
     let runtime: CoreRuntime
     let item: URL
     let landing: URL
@@ -135,7 +134,9 @@ struct IsolatedBackTests {
     }
   }
 
-  private static func back(to path: String, after earlier: [String] = [], holding: Bool = false, _ steps: (Visit) async throws -> Void) async throws {
+  private static func back(
+    to path: String, after earlier: [String] = [], restored: Bool = false, holding: Bool = false, _ steps: (Visit) async throws -> Void
+  ) async throws {
     let site = try await IsolatingServer()
     defer { site.stop() }
     let scratch = try Scratch()
@@ -149,80 +150,106 @@ struct IsolatedBackTests {
     let opened = try runtime.apply(.open(url: "https://start.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
     let id = try #require(opened.selectedId)
 
-    let first = WebTab(id: id, isPrivate: false, url: nil, title: "", session: session)
-    first.makeLive()
-    for page in try earlier.map({ try site.address($0, host: $0 == "/elsewhere" ? "localhost" : "127.0.0.1") }) + [item, home] {
-      first.load(page)
-      try await until("\(page) to open") { first.lastCommittedURL == page && !first.state.isLoading }
-    }
-    try #require(first.saveState() != nil)
-    await first.lastNavigationCommit?.value
-    first.discard()
-    await session.sessions.flushed()
-
-    let tab = WebTab(id: id, isPrivate: false, url: home, title: "", session: session)
+    var tab = WebTab(id: id, isPrivate: false, url: nil, title: "", session: session)
     tab.makeLive()
     defer { withExtendedLifetime((model, session)) { tab.discard() } }
-    try await until("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
-    let view = try #require(tab.webView)
+    for page in try earlier.map({ try site.address($0, host: $0 == "/elsewhere" ? "localhost" : "127.0.0.1") }) + [item, home] {
+      tab.load(page)
+      try await until("\(page) to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
+    }
+    if restored {
+      try #require(tab.saveState() != nil)
+      await tab.lastNavigationCommit?.value
+      tab.discard()
+      await session.sessions.flushed()
+      tab = WebTab(id: id, isPrivate: false, url: home, title: "", session: session)
+      tab.makeLive()
+      try await until("the restored page") { tab.lastCommittedURL == home && !tab.state.isLoading }
+    } else {
+      let preferences = try #require(tab.webView).configuration.preferences
+      try #require(preferences.responds(to: NSSelectorFromString("_setUsesPageCache:")))
+      preferences.setValue(false, forKey: "usesPageCache")
+    }
     site.isolates = true
     site.asked = []
     if holding { site.holds = [landingPath] }
     tab.goBack()
     try await until("the isolated page") { tab.state.title == landingPath }
-    try await steps(Visit(site: site, tab: tab, view: view, runtime: runtime, item: item, landing: try site.address(landingPath)))
-    #expect(site.asked.count { $0 == landingPath } == 1)
+    try await steps(Visit(site: site, tab: tab, runtime: runtime, item: item, landing: try site.address(landingPath)))
     await runtime.close()
   }
 
-  @Test("It stops loading at the address it arrived at, after one request", arguments: [("/moves", false), ("/isolated", false), ("/moves", true)])
-  func ends(path: String, arrivesSlowly: Bool) async throws {
-    try await Self.back(to: path, holding: arrivesSlowly) { visit in
-      if arrivesSlowly {
-        try await Self.remains("the page is still arriving") { visit.shows(visit.landing, loading: true) }
-        visit.site.release()
-      }
+  private static func open(_ path: String, in visit: Visit) async throws {
+    let next = try visit.site.address(path)
+    let staysLoading = visit.tab.state.isLoading
+    visit.site.isolates = false
+    visit.site.holds = [path]
+    visit.tab.load(next)
+    try await until("the next page") {
+      #expect(!staysLoading || visit.tab.state.isLoading)
+      return visit.tab.state.title == path
+    }
+    try await remains("the next page is still arriving") { visit.shows(next, loading: true) }
+    visit.site.release()
+    try await until("the next load to end") { visit.shows(next, loading: false) }
+    #expect(await visit.stored() == [next.absoluteString])
+  }
+
+  @Test("In a restored tab it loads until it has arrived, once and at its own address, and may then move to the address it was asked at")
+  func arrivesSlowly() async throws {
+    try await Self.back(to: "/moves", restored: true, holding: true) { visit in
+      try await Self.remains("the page is still arriving") { visit.shows(visit.landing, loading: true) }
+      visit.site.release()
       try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
       try await Self.remains("the load has ended") { visit.shows(visit.landing, loading: false) }
-      #expect(visit.site.asked == (path == "/moves" ? ["/moves", "/isolated"] : ["/isolated"]))
+      #expect(visit.site.asked == ["/moves", "/isolated"])
       #expect(visit.tab.state.canGoForward)
+      #expect(visit.tab.saveState() != nil)
       #expect(await visit.stored() == [visit.landing.absoluteString])
-      #expect(try await visit.visits(to: visit.landing) > 0)
-      if path == "/moves" { #expect(try await visit.visits(to: visit.item) == 1) }
+      #expect(try await visit.visits(to: visit.item) == 1)
+
+      _ = try await visit.tab.webView?.evaluateJavaScript("history.pushState(null, '', '/moves'); 1")
+      try await Self.until("the address the page moved to") { visit.shows(visit.item, loading: false) }
+      #expect(await visit.stored() == [visit.item.absoluteString])
     }
   }
 
-  @Test("An older visit to the address it was asked at isn't taken for the page on screen")
-  func repeats() async throws {
-    try await Self.back(to: "/moves", after: ["/moves", "/between"]) { visit in
+  @Test("A page isolated at the same address ends too, and the next load shows as loading")
+  func sameAddress() async throws {
+    try await Self.back(to: "/isolated") { visit in
       try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
-      try await Self.remains("the page keeps its address") { visit.shows(visit.landing, loading: false) }
+      try await Self.remains("the load has ended") { visit.shows(visit.landing, loading: false) }
+      #expect(visit.site.asked == ["/isolated"])
+      try await Self.open("/next", in: visit)
+    }
+  }
+
+  @Test("An older visit to the address it was asked at isn't taken for it, and loading that address while it arrives keeps showing as loading")
+  func loadsWhileArriving() async throws {
+    try await Self.back(to: "/moves", after: ["/moves", "/between"], holding: true) { visit in
+      try await Self.remains("the page is still arriving") { visit.shows(visit.landing, loading: true) }
       #expect(await visit.stored() == [visit.landing.absoluteString])
       #expect(try await visit.visits(to: visit.item) == 2)
+      try await Self.open("/moves", in: visit)
     }
   }
 
-  @Test("Stop ends it while it is still arriving")
+  @Test("Stop ends it while it is arriving, and Stop during the next Back, to another site, keeps its address and its place in history")
   func stops() async throws {
-    try await Self.back(to: "/moves", holding: true) { visit in
+    try await Self.back(to: "/moves", after: ["/elsewhere"], holding: true) { visit in
       try await Self.remains("the page is still arriving") { visit.shows(visit.landing, loading: true) }
       visit.tab.stopLoading()
-      try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
+      try await Self.until("Stop to end the load") { visit.shows(visit.landing, loading: false) }
       try await Self.remains("the load has ended") { visit.shows(visit.landing, loading: false) }
       #expect(visit.tab.state.failure == nil)
-    }
-  }
 
-  @Test("Stop during the next Back, to another site, keeps its address and its place in history")
-  func stopsTheNextBack() async throws {
-    try await Self.back(to: "/moves", after: ["/elsewhere"]) { visit in
-      try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
+      let view = try #require(visit.tab.webView)
       visit.site.silent = "/elsewhere"
       visit.tab.goBack()
       try await Self.until("the other site to be asked") { visit.site.asked.contains("/elsewhere") }
       visit.tab.stopLoading()
       try await Self.until("history to return to the page") {
-        visit.view.backForwardList.backList.count == 1 && !visit.view.isLoading && visit.shows(visit.landing, loading: false)
+        view.backForwardList.backList.count == 1 && !view.isLoading && visit.shows(visit.landing, loading: false)
       }
       try await Self.remains("the page keeps its address") { visit.shows(visit.landing, loading: false) }
       #expect(visit.site.asked == ["/moves", "/isolated", "/elsewhere"])
@@ -230,40 +257,6 @@ struct IsolatedBackTests {
       let home = try visit.site.address("/home")
       visit.tab.goForward()
       try await Self.until("Forward to the next page") { visit.shows(home, loading: false) }
-    }
-  }
-
-  @Test("The page can change its address, even to the one it was asked at", arguments: ["/pushed", "/moves"])
-  func pushes(path: String) async throws {
-    try await Self.back(to: "/moves") { visit in
-      try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
-      let pushed = try visit.site.address(path)
-      _ = try await visit.view.evaluateJavaScript("history.pushState(null, '', '\(path)'); 1")
-      try await Self.until("the new address") { visit.shows(pushed, loading: false) }
-      #expect(await visit.stored() == [pushed.absoluteString])
-    }
-  }
-
-  @Test("The next load shows as loading and ends", arguments: ["/next", "/moves"], [false, true])
-  func loadsNext(path: String, whileArriving: Bool) async throws {
-    try await Self.back(to: "/moves", holding: whileArriving) { visit in
-      try await Self.until("the isolated page's address") { visit.shows(visit.landing, loading: whileArriving) }
-      let next = try visit.site.address(path)
-      visit.site.isolates = false
-      visit.site.holds = [path]
-      visit.tab.load(next)
-      if whileArriving {
-        try await Self.until("the next page") {
-          #expect(visit.tab.state.isLoading)
-          return visit.tab.state.title == path
-        }
-      } else {
-        try await Self.until("the next page") { visit.tab.state.title == path }
-      }
-      try await Self.remains("the next page is still arriving") { visit.shows(next, loading: true) }
-      visit.site.release()
-      try await Self.until("the next load to end") { visit.shows(next, loading: false) }
-      #expect(await visit.stored() == [next.absoluteString])
     }
   }
 }

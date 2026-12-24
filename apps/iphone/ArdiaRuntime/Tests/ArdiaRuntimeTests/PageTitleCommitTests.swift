@@ -15,6 +15,8 @@ final class SiteServer {
     "/shown": "<title>Shown</title><a href='/titled'>Next</a>",
   ]
   let listener: NWListener
+  var pages = SiteServer.pages
+  var redirects: [String: URL] = [:]
   var connections: [NWConnection] = []
   var silentPath: String? { didSet { isAsked = false } }
   private(set) var isAsked = false
@@ -47,8 +49,9 @@ final class SiteServer {
       MainActor.assumeIsolated {
         let path = String(target.prefix { $0 != "?" })
         if path == self.silentPath { self.isAsked = true }
-        guard path != self.silentPath, let page = Self.pages[path] else { return }
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        guard path != self.silentPath, let page = self.redirects[path] == nil ? self.pages[path] : "" else { return }
+        let status = self.redirects[path].map { "302 Found\r\nLocation: \($0)" } ?? "200 OK"
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         connection.send(content: Data((head + page).utf8), completion: .contentProcessed { _ in connection.cancel() })
       }
     }

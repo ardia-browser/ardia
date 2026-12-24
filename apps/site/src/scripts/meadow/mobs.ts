@@ -1082,7 +1082,7 @@ export class Mobs {
     }
   }
 
-  private ground(x: number, z: number) {
+  ground(x: number, z: number) {
     const meadow = meadowHeight(x, z);
     if (z < MEADOW_EDGE || !this.terrain) return meadow;
     return meadow + (this.baked(x, z) - meadow) * this.hillScale;

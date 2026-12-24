@@ -221,6 +221,49 @@ test("the bundled scriptlets run a higher priority first and keep uBlock Origin'
   assert.deepEqual([...ctx.__order], ["first", "hostname", "self.$scriptletArglistPriorities$"]);
 });
 
+test("every open tab of a site gets its scriptlets when uBlock Origin starts", bundled, async () => {
+  const source = readFileSync(new URL("js/vapi-scripting.js", VENDOR_EXT), "utf8");
+  const { hostnameFromURI } = await import(new URL("js/uri-utils.js", VENDOR_EXT).href);
+  const event = { addListener() {} };
+  const scriptlet = (hostname) => `mark('${hostname}')`;
+  const states = [{ status: "complete" }, { status: "unloaded" }, { status: "complete", discarded: true }];
+  for (const first of states) {
+    for (const second of states) {
+      const tabs = [
+        { id: 1, url: "https://www.youtube.com/", ...first },
+        { id: 2, url: "https://plain.example/", status: "complete" },
+        { id: 3, url: "https://x.com/", status: "complete" },
+        { id: 4, url: "https://www.youtube.com/watch?v=a", ...second },
+        { id: 5, url: "https://plain.example/again", status: "complete" },
+        { id: 6, url: "https://www.youtube.com/watch?v=b", status: "complete" },
+      ];
+      const injected = [];
+      const hostnames = [];
+      const browser = {
+        webNavigation: { onBeforeNavigate: event, onCommitted: event },
+        tabs: {
+          onRemoved: event,
+          query: async () => tabs,
+          executeScript(id, { code }) {
+            const tab = tabs.find((tab) => tab.id === id);
+            assert.ok(code.includes(scriptlet(new URL(tab.url).hostname)), `wrong scriptlet for tab ${id}`);
+            injected.push(id);
+          },
+        },
+      };
+      const start = run(`${stripExports(source)}\nstart`, vm.createContext({ browser, webext: browser, hostnameFromURI }));
+      await start((url) => {
+        const { hostname } = new URL(url);
+        hostnames.push(hostname);
+        return { hostname, mainCode: hostname === "plain.example" ? "" : scriptlet(hostname) };
+      });
+      const expected = tabs.filter((tab) => tab.status === "complete" && !tab.discarded && new URL(tab.url).hostname !== "plain.example");
+      assert.deepEqual(injected, expected.map(({ id }) => id));
+      assert.deepEqual(hostnames.sort(), ["plain.example", "www.youtube.com", "x.com"]);
+    }
+  }
+});
+
 test("the bundled x.com rules leave toString alone and keep the XHR wrapper safe from cycles", bundled, async () => {
   const { builtinScriptlets } = await import(new URL("js/resources/scriptlets.js", VENDOR_EXT).href);
   const xRules = readFileSync(new URL("assets/ublock/privacy.min.txt", VENDOR_EXT), "utf8")

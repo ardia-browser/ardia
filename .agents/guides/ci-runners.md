@@ -12,7 +12,7 @@ time alone, before moving a job to GitHub.
 Still on GitHub on purpose: every vouch gate and the merge check (untrusted code starts no paid job, and the landing
 rules pin their machine), `checks.yml`'s repository tests (`signed-carryover.test.mjs` starts a script that changes
 keychains and refuses any machine but GitHub's, and `crash-report-test.test.mjs` needs a network namespace with only
-loopback, which Blacksmith doesn't give), signing and notarizing, Windows and Arm64 verification, and the release and packaging jobs in
+loopback, which Blacksmith doesn't give), signing and notarizing, Windows verification, and the release and packaging jobs in
 `release.yml`, `linux.yml` and `windows.yml`.
 
 GitHub's five Macs are left to these jobs, which `GITHUB_MAC_JOBS` in `scripts/ci/runners.test.mjs` lists:
@@ -69,7 +69,8 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-pgo.yml` `build` (Linux and Windows x64 cross-builds need the Chromium sticky disk), `engine-seed-tree.yml` `chunk`, `engine-series-base.yml` `pack-linux` |
 | `blacksmith-16vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` (x64) for releases only (`inputs.version != ''`), `android-release.yml` `release` |
 | `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-arm64` whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
-| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --runner ubuntu`, `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to `blacksmith-4vcpu-ubuntu-2404`), `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI, with X11 and Wayland on separate free `ubuntu-24.04` runners) |
+| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --runner ubuntu`, `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to `blacksmith-4vcpu-ubuntu-2404`), `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI), `linux.yml` `gpui-verify` (X11 and Wayland smokes, one runner each) and `gpui-install` (one runner per deb, RPM and Flatpak suite) |
+| `blacksmith-8vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-verify-arm64` (X11 and Wayland smokes, one runner each) |
 | `blacksmith-4vcpu-ubuntu-2404` | `gpui.yml` `linux-test` shards, `linux-engine-fixtures.yml` `checks`, `kani.yml` `prove`, `rust.yml`'s Linux test jobs, `mobile-core.yml` `rust`, `android` and `android-engine`, `verus.yml` `trust-gate`, `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles Windows GPUI test binaries once for free `windows-latest` shards), `windows.yml` `gpui-x64-build` (build-only; smoke/packaging/install verification runs on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
@@ -86,6 +87,11 @@ test binaries once on an 8-vCPU Blacksmith runner with a sticky disk and fans sh
 runners, while `lint` and `windows-lint` run on 4-vCPU Blacksmith runners with sticky disks; all link with mold
 (`use_mold` in `rust-env`, which installs it with the dev packages) and keep their caches on Blacksmith instead of
 GitHub's repository cache. `linux.yml` links through `cargo-zigbuild`'s zig, so it keeps lld.
+
+`linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on 8-vCPU Blacksmith machines (#16255): on GitHub's 4 vCPUs
+they took 77–223 seconds after the build and decided the workflow's wall clock. Their `actions/cache` entries live in
+Blacksmith's cache, so the versioned release jobs on GitHub's runners don't share them. `Linux GPUI scripts` stays on
+`ubuntu-24.04` because it runs beside the build and ends before verification does.
 
 `linux.yml` and `windows.yml` build the x64 app, package it and smoke test it on `main`, on a release, on a pull
 request labelled `full-ci`, and on a ready-for-review pull request whose diff touches a packaging, platform, engine or dependency path

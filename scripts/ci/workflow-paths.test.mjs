@@ -1170,8 +1170,9 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
   assert.match(jobs["gpui-x64"].if, /inputs\.cpu != 'arm64'/);
   assert.ok(jobs["gpui-arm64"].if.includes("(inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true'))"));
-  assert.equal(jobs["gpui-verify"]["runs-on"], "ubuntu-24.04");
-  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "ubuntu-24.04-arm");
+  assert.equal(jobs["gpui-verify"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-install"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404-arm");
   for (const [id, build, prerequisites] of [
     ["gpui-verify", "gpui-x64", ["gate", "identity"]],
     ["gpui-install", "gpui-x64", ["gate", "identity"]],

@@ -92,7 +92,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `pr-mac` and `main-mac` run on
   `blacksmith-6vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
-  Each non-release Linux display smoke runs on its own free runner.
+  Each non-release Linux display smoke and install suite runs on its own 8-vCPU Blacksmith runner (Arm64 smokes on the Arm one).
   Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and
   Wayland and publishes Arch and CLI assets. On x64, Debian runs the Widevine and Debian smokes alongside
   its install test, while RPM and AppImage share the third runner. Keep each runner within two browser slots.

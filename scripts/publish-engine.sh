@@ -84,7 +84,7 @@ uuids_file="$out/$(engine_uuids_name "$tag" "$cpu")"
 work="$out/pack"
 mkdir -p "$work/Ardia.app/Contents/Frameworks"
 echo "==> Copy the engine"
-copy=(bash -c 'cp -cR "$1" "$2" && mkdir -p "$4" && find "$3" -maxdepth 1 -name "*.dSYM" -exec cp -cR {} "$4/" ";"' copy
+copy=(bash -c '/bin/cp -cR "$1" "$2" && mkdir -p "$4" && find "$3" -maxdepth 1 -name "*.dSYM" -exec /bin/cp -cR {} "$4/" ";"' copy
   "$framework" "$work/Ardia.app/Contents/Frameworks/" "$(dirname "$framework")" "$out/dsyms")
 case "$framework" in
   "$chromium_src/"*) "$root/scripts/agent/locked" chromium --wait 500 -- "${copy[@]}" ;;

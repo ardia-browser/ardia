@@ -243,7 +243,7 @@ swap_binary() {
   if [[ $entitlements -eq 0 ]]; then
     [[ ! "$bin" -ef "$dst" ]] || return 0
   else
-    wanted="$bin $(stat -f '%d %i %m %z' "$bin") $(sha256 "$entitlements_file")"
+    wanted="$bin $(/usr/bin/stat -f '%d %i %m %z' "$bin") $(sha256 "$entitlements_file")"
     [[ -f "$signed" ]] && IFS= read -r recorded <"$signed"
     [[ ! -x "$dst" || "$recorded" != "$wanted" ]] || return 0
   fi

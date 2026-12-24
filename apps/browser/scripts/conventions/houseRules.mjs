@@ -231,6 +231,18 @@ export function shellUncheckedFolders(code) {
   return [...code.matchAll(/(?<![\w./-])mktemp\b/g)].filter(({ index }) => /(?:^|[\s;&|(`{])(?:cd|pushd)\s+(?:-[A-Za-z@]+\s+|--\s+)*["']?(?:\$\(|`)[^()`]*$/.test(code.slice(0, index))).length;
 }
 
+export function shellMacTools(code) {
+  return [...code.matchAll(/(?<![\w./-])(?:cp\s+(?:-\w+\s+)*-\w*c\w*|(?:ln|mv)\s+-\w*h\w*|stat\s+-f|date\s+-j|sed\s+-i\s+'')(?=\s)/g)].filter(({ index }) => {
+    const before = /[^\n;]*$/.exec(code.slice(0, index))[0];
+    const after = /^[^\n;]*/.exec(code.slice(index))[0];
+    return !before.includes("||") && !after.includes("||") && !/!\s+$/.test(before);
+  }).length;
+}
+
+export function jsMacTools(codeAndStrings) {
+  return [...codeAndStrings.matchAll(/(["'`])(?:cp\1\s*,\s*\[\s*(["'`])-\w*c\w*\2|stat\1\s*,\s*\[\s*(["'`])-f)/g)].length;
+}
+
 const SHELL_DASH_C = /(?:^|[\s;&|(`])(?:[\w./-]*\/)?(?:ba|da|z|k)?sh\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c[A-Za-z]*\s+/g;
 
 export function shellInlineScripts({ src, code, codeAndStrings, strings }) {

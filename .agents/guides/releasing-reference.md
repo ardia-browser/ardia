@@ -584,7 +584,7 @@ the lock and upload the pair under the exact names `symbolicate-crash.sh` downlo
 ```sh
 key=<tree:12> dir="dist/engine-$key-backfill" release_out="${AC_CHROMIUM_BUILD:?}/chromium_git/chromium/src/out/Release_GN_arm64"
 mkdir -p "$dir/dsyms"
-scripts/agent/locked chromium -- bash -c 'cp -cR "$1/Chromium Framework.framework" "$2/" && cp -cR "$1"/*.dSYM "$2/dsyms/"' copy "$release_out" "$dir"
+scripts/agent/locked chromium -- bash -c '/bin/cp -cR "$1/Chromium Framework.framework" "$2/" && /bin/cp -cR "$1"/*.dSYM "$2/dsyms/"' copy "$release_out" "$dir"
 scripts/lib/pack-symbols.sh "$dir/Chromium Framework.framework" "$dir/dsyms" "$dir/ArdiaCore-$key-symbols.tar.xz" "$dir/ArdiaCore-$key-uuids.txt"
 gh release upload "engine-$key" -R ardia-browser/ardia --clobber "$dir/ArdiaCore-$key-symbols.tar.xz" "$dir/ArdiaCore-$key-uuids.txt"
 ```

@@ -120,7 +120,7 @@ export function cloneTree(source, destination, { python = usablePython() } = {})
     if (kernel.status === 0) return { ok: true, via: "clonefile" };
     fs.rmSync(destination, { recursive: true, force: true });
   }
-  const result = spawnSync("cp", ["-cR", source, destination], { encoding: "utf8" });
+  const result = spawnSync("/bin/cp", ["-cR", source, destination], { encoding: "utf8" });
   if (result.error) return { ok: false, reason: result.error.message };
   if (result.status !== 0) return { ok: false, reason: (result.stderr || `cp exited ${result.status}`).trim() };
   return { ok: true, via: "cp -c" };

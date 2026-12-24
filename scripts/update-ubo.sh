@@ -76,7 +76,7 @@ restore_pin() {
   echo "error: uBO $latest didn't install; the pin stays at $current" >&2
   exit 1
 }
-sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_ASSET_ID=\".*\"$/UBO_ASSET_ID=\"$asset_id\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
+/usr/bin/sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_ASSET_ID=\".*\"$/UBO_ASSET_ID=\"$asset_id\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
 "$root/packages/ardiacore/scripts/ubo.sh" || restore_pin
 [ "$(sed 's/-[^-]*$//' "$ubo/.version")" = "$latest" ] || restore_pin
 echo "uBO $current -> $latest (sha256 $sha)"

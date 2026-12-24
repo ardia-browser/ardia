@@ -658,7 +658,7 @@ async function makeTemplate(name) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const baseHome = opt.base.find((b) => b.startsWith(`${name}=`))?.slice(name.length + 1);
-  if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+  if (baseHome) execFileSync("/bin/cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
   else mkdirSync(join(dir, "home"), { recursive: true });
   if (isArdia(name)) {
     mkdirSync(join(dir, "home/data"), { recursive: true });
@@ -706,7 +706,7 @@ function runDir(item) {
   const dir = join(out, "runs", item.replaceAll("/", "-"));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", templateDir(item.split("/")[2]), dir]);
+  execFileSync("/bin/cp", ["-Rc", templateDir(item.split("/")[2]), dir]);
   return dir;
 }
 
@@ -1063,7 +1063,7 @@ async function check(names) {
       rmSync(dir, { recursive: true, force: true });
       const baseHome = opt.base.find((b) => b.startsWith(`${name}=`))?.slice(name.length + 1);
       mkdirSync(baseHome ? dir : join(dir, "home"), { recursive: true });
-      if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+      if (baseHome) execFileSync("/bin/cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
       if (isArdia(name)) mkdirSync(join(dir, "home/data"), { recursive: true }), writeFileSync(join(dir, "home/data/onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
       const app = new Instance(name, dir);
       const report = { name, version: app.info.version, window: opt.window };
@@ -1264,7 +1264,7 @@ function prepareBackgroundOnly(names) {
     const dst = join(opt.apps, `${name}-bg`, basename(src));
     rmSync(dirname(dst), { recursive: true, force: true });
     mkdirSync(dirname(dst), { recursive: true });
-    execFileSync("cp", ["-Rc", src, dst]);
+    execFileSync("/bin/cp", ["-Rc", src, dst]);
     const plist = join(dst, "Contents/Info.plist");
     spawnSync("/usr/libexec/PlistBuddy", ["-c", "Delete :LSBackgroundOnly", plist]);
     execFileSync("/usr/libexec/PlistBuddy", ["-c", "Add :LSBackgroundOnly bool true", plist]);

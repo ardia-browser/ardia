@@ -49,14 +49,6 @@ exec flock -w "$4" "${@:5}"
 LOCKF
   chmod +x "$root/bin/lockf"
 fi
-if ! stat -f %z /dev/null >/dev/null 2>&1; then
-  cat > "$root/bin/stat" <<'STAT'
-#!/bin/bash
-[[ "$1 $2" == "-f %z" ]] || exit 64
-wc -c < "$3"
-STAT
-  chmod +x "$root/bin/stat"
-fi
 chmod +x "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
 "$build" --force
 failed=0

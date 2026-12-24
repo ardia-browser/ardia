@@ -100,10 +100,10 @@ if [[ "$(uname -s)" == Linux ]]; then
 else
   locker=lockf
   digest() { shasum; }
-  edit_in_place() { sed -i '' "$@"; }
-  clock_of() { date -r "$1" '+%H:%M:%S'; }
-  modified_at() { stat -f %Sm "$1"; }
-  modified_epoch() { stat -f %m "$1"; }
+  edit_in_place() { /usr/bin/sed -i '' "$@"; }
+  clock_of() { /bin/date -r "$1" '+%H:%M:%S'; }
+  modified_at() { /usr/bin/stat -f %Sm "$1"; }
+  modified_epoch() { /usr/bin/stat -f %m "$1"; }
   hold_kernel() { local secs=$1 path=$2; shift 2; lockf -s -k -t "$secs" "$path" "$@"; }
   cpu_count() { sysctl -n hw.ncpu; }
 fi

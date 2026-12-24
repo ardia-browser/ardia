@@ -564,7 +564,7 @@ async function makeTemplate(name) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const baseHome = perName(opt.base, name)[0];
-  if (baseHome) execFileSync("cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
+  if (baseHome) execFileSync("/bin/cp", ["-Rc", resolve(baseHome), join(dir, "home")]);
   else mkdirSync(join(dir, "home"), { recursive: true });
   if (isArdia(name)) {
     mkdirSync(join(dir, "home/data"), { recursive: true });
@@ -598,7 +598,7 @@ function runDir(key, name) {
   const dir = join(out, "runs", key.replaceAll("/", "-"));
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", templateDir(name), dir]);
+  execFileSync("/bin/cp", ["-Rc", templateDir(name), dir]);
   const settings = perName(opt.setting, name);
   const file = join(dir, "home/data/session.json");
   if (settings.length && existsSync(file)) {

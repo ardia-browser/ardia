@@ -1646,6 +1646,10 @@ if (ARGS.includes("--expired")) {
     assert.ok(files.some((path) => path.endsWith("/SyncCoordinator.swift")) && files.some((path) => path.endsWith("/AndroidSync.kt")));
     assert.deepEqual(files.filter((path) => listens(readFileSync(REPO + path, "utf8"))), ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/CoreMapping.swift"], "set sync health in runCycle, from what cycle() returned");
   });
+  test("AGENTS.md stays small, because every agent session loads all of it", () => {
+    const bytes = readFileSync(REPO + "AGENTS.md").length;
+    assert.ok(bytes <= 12_500, `AGENTS.md is ${bytes} bytes and may have 12500. Keep only rules that apply to every change, and move detail to the guide for its area (.agents/guides/)`);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);

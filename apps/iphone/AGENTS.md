@@ -136,6 +136,8 @@ Storage
   it is, and the next launch adds the old device ids unless sync was connected again before that.
 - While `stopping.json` (stopped devices still to retire) is there but can't be read, new entries go to `stopping-2.json`. The
   unread file is never written, moved or deleted, and the next save joins both once they can be read.
+- Lists of old sync devices are newest first and `SyncStopping.unique` keeps the first 16, so the oldest are forgotten.
+  Only `retire.json` is oldest first on disk, as released builds write it.
 - Password filling follows the same rule (`EnclavePresenceKeys.problem`): only a key or sealed phrase that can never work
   again is `keyLost`, which tells people to connect again. An unknown error is `failed`, so the next fill tries again.
 - A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and
@@ -203,6 +205,13 @@ Sync
 UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
+- After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
+  `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
+  dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
+  Otherwise it saves the dropped load, and the tab reopens on it with that page one Back away (#15725).
+- After Stop ends a Back or Forward to another site, WebKit's history stays on the page never reached. `WebTab` asks for
+  that page again and refuses it, which puts history back without a reload; until then it shows the page's own address
+  and holds the next Back, Forward, Reload or typed address (#15800).
 - On every screen, `PageSideInsets` keeps the web view's scroll view on `.always` so UIKit folds both side safe
   areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
   `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar

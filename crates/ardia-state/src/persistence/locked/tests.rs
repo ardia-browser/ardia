@@ -10,6 +10,8 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 
+mod unlisted;
+
 const NOW: i64 = 1_795_656_501_578;
 const BACKUP: &str = "session-backup-1.json";
 const RECOVERY: &str = "session-recovery.json";
@@ -262,7 +264,8 @@ fn a_session_file_that_fails_to_read_for_a_moment_still_opens() {
                 assert_eq!(loaded.report.source, source);
                 assert_eq!(locked.pauses.lock().len(), released_at);
                 loaded.files.save(&session("next"), NOW).unwrap();
-                let aside = locked.data.list("session-unreadable-");
+                let mut aside = locked.data.list("session-");
+                aside.retain(|file| file.contains("-unreadable-"));
                 assert_eq!(aside.len(), usize::from(name == RECOVERY));
             }
         }

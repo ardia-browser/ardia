@@ -267,7 +267,7 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 137 shared lines (103 for every platform, 30 `linux,win`, 4
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 138 shared lines (104 for every platform, 30 `linux,win`, 4
 `mac,win`) and the 22 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 159, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
@@ -521,6 +521,7 @@ a Windows build needs.
 | `chromium-console-flood-limit.patch` | applies | OS-neutral | Shared; Blink's console messages take the same path on Windows, so the same limit protects the main process there (#14103) |
 | `chromium-split-view-needs-new-active-tab.patch` | applies | OS-neutral | Shared; the Windows host keeps such a new tab in the background until the app shows it |
 | `chromium-page-storage-open-retry.patch` | applies | OS-neutral | Shared; the same database holds localStorage on Windows, where a scanner can hold one of its files for a moment (#14633) |
+| `chromium-blank-page-embedded-document.patch` | applies | OS-neutral | Shared; the same check is in the Windows build |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

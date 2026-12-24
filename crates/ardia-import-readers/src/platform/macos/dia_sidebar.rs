@@ -593,8 +593,7 @@ pub(crate) mod database {
             .ok_or_else(|| format!("{name} didn't open with Dia's key"))?;
         let mut out = Vec::with_capacity(count * PAGE_SIZE);
         out.extend_from_slice(&header);
-        for n in 2..=count {
-            crate::pulse::beat();
+        for n in (2..=count).inspect(|_| crate::pulse::beat()) {
             let plain = decrypt_page(pages[&n], n, key, &hmac)
                 .ok_or_else(|| format!("{name} has a page that doesn't verify"))?;
             out.extend_from_slice(&plain);

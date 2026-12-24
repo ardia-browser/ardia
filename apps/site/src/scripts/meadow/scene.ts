@@ -194,6 +194,8 @@ const SHARE_ROW_SLACK = 8;
 const TAP_PX = 10;
 const DRAG_THRESHOLD_PX = 5;
 const AMBIENT_FRAME_MS = 1000 / 30;
+const FRAME_LEAD_MS = 6;
+const LATE_FRAME_MS = 5;
 const BUSY_FRAME_MS = 1000 / 60;
 const MIST_UNIT = 6;
 const BLADE_ROOT_UNIT = 7;
@@ -333,6 +335,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let windowFocused = !options.restWhenUnfocused || document.hasFocus();
   let firstFrameSent = false;
   let lastNow = 0;
+  let frameLead = FRAME_LEAD_MS;
+  let leastLead = 0;
   let sceneTime = 0;
   const skipReveal = reducedMotion || "__poster" in window;
   let paintRevealStart = -1;
@@ -898,8 +902,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const verifyTables = () => {
     verifyCellTable();
     const mistReady = verifyTable(mistTable);
-    const bladesReady = verifyTable(bladeTable) && verifyTable(groundTable);
-    if (mistReady && bladesReady) return;
+    const fieldReady = [bladeTable, groundTable].every((table) => verifyTable(table));
+    if (mistReady && fieldReady) return;
     releaseTable(mistTable);
     releaseTable(bladeTable);
     releaseTable(groundTable);
@@ -912,7 +916,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
   const verifyCellTable = () => {
     if (!cellTable || cellTable.verified) return;
-    if ([cellTable.framebuffer, cellTable.strokeFramebuffer].every(framebufferComplete)) {
+    const { framebuffer, strokeFramebuffer } = cellTable;
+    if ([framebuffer, strokeFramebuffer].every((target) => framebufferComplete(target))) {
       cellTable.verified = true;
       needsRender = true;
       return;
@@ -2015,6 +2020,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         if (day.mode !== "drag") readProbe();
         const busy = isBusy(now);
         const interval = busy ? BUSY_FRAME_MS : AMBIENT_FRAME_MS;
+        if (!busy && !pacer.due(now, interval)) frameLead = Math.max(leastLead, frameLead - 1);
+        else if (!busy && frameLead < FRAME_LEAD_MS && now - lastNow > interval + LATE_FRAME_MS) frameLead = leastLead = Math.min(FRAME_LEAD_MS, frameLead + 2);
         if (pacer.due(now, interval) && !gpuBehind()) renderLive(now, interval, busy);
       }
     } catch (error) {
@@ -2075,13 +2082,13 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       if (!isBusy(now)) {
         if (!windowFocused && document.hasFocus()) windowFocused = true;
         if (restsWhenIdle({ reducedMotion, windowFocused, scrollPending: scrollStale })) return pause();
-        const wait = pacer.slot + AMBIENT_FRAME_MS - now - 6;
-        if (wait > 1) {
+        const wait = Math.max(pacer.slot, lastNow) + AMBIENT_FRAME_MS - now - frameLead;
+        if (wait > 0) {
           previousFrameBusy = false;
           ambientTimer = window.setTimeout(() => {
             ambientTimer = 0;
             schedule();
-          }, wait);
+          }, Math.round(wait));
           return;
         }
       }

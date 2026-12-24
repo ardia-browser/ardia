@@ -53,19 +53,6 @@ pub fn scratch_download_folder(
     (unset || in_users).then_some(target)
 }
 
-fn joins_a_batch(state: &BrowserState, incoming: &Download, window: &WindowId) -> bool {
-    let Some(started) = incoming.start_time else {
-        return false;
-    };
-    state.downloads.items().iter().any(|other| {
-        other.id != incoming.id
-            && other
-                .start_time
-                .is_some_and(|at| (started - at).abs() <= SAME_BATCH_MS)
-            && ardia_state::downloads::download_visible_in(state, other, window)
-    })
-}
-
 pub fn downloads_panel_opens_for(
     state: &BrowserState,
     before: Option<&Download>,
@@ -85,7 +72,6 @@ pub fn downloads_panel_opens_for(
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
-        || (!held && joins_a_batch(state, incoming, window))
     {
         return None;
     }
@@ -241,17 +227,43 @@ impl AppCoordinator {
             return;
         }
         let state = self.store().snapshot();
+        let joined = before.is_none() && self.joins_shown_batch(&state, incoming);
         let Some((window, held)) = downloads_panel_opens_for(&state, before, incoming) else {
             return;
         };
+        if joined && !held {
+            return;
+        }
         let consent = crate::counted::token();
         let opened = self.dispatch_quietly(Action::SetPopover {
-            window,
+            window: window.clone(),
             popover: Some(Popover::Downloads),
         });
+        if opened.is_some()
+            && before.is_none()
+            && let Some(started) = incoming.start_time
+        {
+            self.bridge.lock().downloads_panel_batch = Some((window, started));
+        }
         if opened.is_some() && held {
             ardia_telemetry::counts::add_for(consent.as_ref(), "downloads_panel_held_opens", 1);
         }
+    }
+
+    fn joins_shown_batch(&self, state: &BrowserState, incoming: &Download) -> bool {
+        let Some(started) = incoming.start_time else {
+            return false;
+        };
+        let mut bridge = self.bridge.lock();
+        let Some((window, latest)) = &mut bridge.downloads_panel_batch else {
+            return false;
+        };
+        let joins = (started - *latest).abs() <= SAME_BATCH_MS
+            && ardia_state::downloads::download_visible_in(state, incoming, window);
+        if joins {
+            *latest = latest.max(started);
+        }
+        joins
     }
 
     pub(crate) fn watch_engine_downloads(&self) {
@@ -618,6 +630,33 @@ mod tests {
             popover(&app, &window),
             Some(Popover::Downloads),
             "a download after the batch opens the panel again"
+        );
+    }
+
+    #[test]
+    fn a_download_that_never_opened_the_panel_starts_no_batch() {
+        let (app, window, profile) = panel_app();
+        let at = |ms: f64| json!({ "startTime": 1_800_000_000_000.0 + ms });
+        let waiting = row("waiting", &profile, at(0.0));
+        app.dispatch_action(Action::UpsertDownload {
+            download: Box::new(waiting.clone()),
+        })
+        .expect("listed");
+        set_popover(&app, &window, Some(Popover::Zoom));
+        see(&app, row("behind", &profile, at(4_000.0)));
+        set_popover(&app, &window, None);
+        see(&app, row("next", &profile, at(5_000.0)));
+        assert_eq!(
+            popover(&app, &window),
+            Some(Popover::Downloads),
+            "neither the waiting download nor the one behind Zoom showed the panel"
+        );
+        set_popover(&app, &window, None);
+        app.open_downloads_panel_for(None, &waiting);
+        assert_eq!(
+            popover(&app, &window),
+            None,
+            "the panel already opened for this batch"
         );
     }
 

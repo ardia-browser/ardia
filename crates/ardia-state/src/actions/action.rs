@@ -28,6 +28,9 @@ pub struct PageUpdate {
 mod group_patch;
 pub use group_patch::GroupPatch;
 
+mod group_place;
+pub use group_place::GroupPlace;
+
 mod profile_patch;
 pub use profile_patch::ProfilePatch;
 
@@ -54,13 +57,6 @@ pub enum ProfileLane {
     List(Option<GroupId>),
     Row,
     Tile,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupPlace {
-    pub before: Option<TabId>,
-    pub pinned: bool,
-    pub parent: Option<GroupId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -382,6 +378,10 @@ pub enum Action {
         side: SplitSide,
         url: Option<String>,
     },
+    SplitBeside {
+        tab: TabId,
+        side: SplitSide,
+    },
     RemoveFromSplit {
         tab: TabId,
     },
@@ -607,6 +607,10 @@ pub enum Action {
         url: String,
     },
     RemoveHistoryPages {
+        profile: ProfileId,
+        urls: Vec<String>,
+    },
+    DropHistoryPages {
         profile: ProfileId,
         urls: Vec<String>,
     },

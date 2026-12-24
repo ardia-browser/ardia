@@ -24,7 +24,7 @@ impl BrowserState {
                 deselected: Arc::default(),
                 ..self.clone()
             };
-            return Ok(self.finish_settling(&prev, now, out, true));
+            return Ok(self.finish_settling(&prev, now, out, None));
         }
         let (next, out) = self.reduce(action, now, ids)?;
         *self = next;

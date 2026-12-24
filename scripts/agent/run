@@ -314,7 +314,7 @@ why_a_mac() {
   while ((i < ${#queue[@]} && i < 400)); do
     word=${queue[$i]#./}
     i=$((i + 1))
-    case "$word" in *gpui-checks.sh | scripts/ci/* | scripts/lint-* | scripts/parity-* | *.test.*) continue ;; esac
+    case "$word" in *gpui-checks.sh | scripts/ci/*.py | scripts/ci/*.mjs | scripts/ci/*.cjs | scripts/ci/core-smoke.sh | scripts/ci/free-disk.sh | scripts/lint-* | scripts/parity-* | *.test.*) continue ;; esac
     [[ "$seen" != *" $word "* && -f "$word" && $(wc -c <"$word") -lt 262144 ]] && LC_ALL=C grep -Iq . "$word" || continue
     seen="$seen$word "
     part=$(<"$word")

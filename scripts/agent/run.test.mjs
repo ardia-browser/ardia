@@ -998,6 +998,7 @@ function runnerPicker(t) {
     "lab/outer.sh": ". ./probe.sh\nbash lab/outer.sh\n",
     "lab/disk.sh": "curl -fsSLO https://example.invalid/Ardia-1.dmg\n",
     "lab/bundle-wrap.sh": "scripts/gpui-checks.sh --crates ardia-state\n",
+    "scripts/ci/xcode-cache-build.sh": "xcodebuild -version\n",
     "lab/portable.sh": 'case "$(uname -s)" in Darwin) echo mac ;; esac\ncargo test -p ardia-state\n',
     "scripts/lint-patterns.sh": "echo brew install ast-grep\n",
     "scripts/ci/signing.test.mjs": "const tool = 'codesign';\n",
@@ -1069,6 +1070,7 @@ test("--ci without --runner keeps a Mac for commands that need one and names the
     [/an encoded script this can't read/, "bash", "-c", "echo aGk= | base64 -d | bash"],
     [/lab\/app\.sh uses \.app\/Contents/, "bash", "-c", "./lab/app.sh; true"],
     [/lab\/bundle-wrap\.sh runs gpui-checks\.sh bundle/, "bash", "lab/bundle-wrap.sh"],
+    [/scripts\/ci\/xcode-cache-build\.sh uses xcodebuild/, "scripts/ci/xcode-cache-build.sh"],
   ]) {
     const { stderr, runner } = pick(["--ci", "--", ...command]);
     assert.equal(runner, "macos", `${command.join(" ")}: ${stderr}`);

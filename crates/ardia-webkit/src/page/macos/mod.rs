@@ -54,7 +54,7 @@ pub(super) mod presentation {
     pub use super::{
         DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,
         hold_worker_window, load_worker_window, owner_of, page_frame, page_under_press,
-        set_host_zoom, show_unpainted, shown_address, still_loading, store_for, web_of,
+        set_host_zoom, show_unpainted, shown_address, store_for, tab_loading, web_of,
     };
     #[cfg(any(test, feature = "test-hooks"))]
     pub use super::{
@@ -131,6 +131,7 @@ pub struct Ivars {
     own_requests: RefCell<OwnNavigations<String>>,
     list_repair: RefCell<Option<(Retained<WKNavigation>, usize)>>,
     kept_address: RefCell<Option<Retained<NSURL>>>,
+    kept_load: RefCell<Option<KeptLoad>>,
     early_stop: RefCell<EarlyStop<Retained<WKNavigation>>>,
 }
 
@@ -193,6 +194,7 @@ impl Ivars {
             own_requests: RefCell::new(OwnNavigations::default()),
             list_repair: RefCell::new(None),
             kept_address: RefCell::new(None),
+            kept_load: RefCell::new(None),
             early_stop: RefCell::new(EarlyStop::default()),
         }
     }

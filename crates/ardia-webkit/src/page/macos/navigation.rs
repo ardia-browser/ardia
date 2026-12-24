@@ -176,7 +176,10 @@ pub(super) fn decide_navigation(
         if still_loading(web) {
             stop_load(delegate, web);
         } else if unsafe { action.navigationType() } != WKNavigationType::BackForward {
-            repair_list(delegate, web);
+            repair_list(delegate, web, shown_address(web));
+        }
+        if kept_address(web).is_none() {
+            send_kept_load(delegate);
         }
         return;
     }
@@ -185,11 +188,13 @@ pub(super) fn decide_navigation(
         && unsafe { action.navigationType() } == WKNavigationType::BackForward
     {
         handler.call((WKNavigationActionPolicy::Cancel, NonNull::from(preferences)));
+        send_kept_load(delegate);
         return;
     }
+    let mut interrupted = None;
     if repair.is_some() {
         delegate.ivars().list_repair.take();
-        delegate.ivars().kept_address.take();
+        interrupted = delegate.ivars().kept_address.take();
     }
     let bound = delegate.ivars().tab.borrow().is_some();
     if let Some(url) = main_frame_url(action)
@@ -206,12 +211,19 @@ pub(super) fn decide_navigation(
             });
         return;
     }
-    let policy = delegate.policy_for(web, action, preferences);
+    let policy = if load_kept(delegate) && main_frame_url(action).is_some() {
+        WKNavigationActionPolicy::Cancel
+    } else {
+        delegate.policy_for(web, action, preferences)
+    };
     let Some(url) = main_frame_url(action).filter(|_| policy == WKNavigationActionPolicy::Allow)
     else {
         handler.call((policy, NonNull::from(preferences)));
-        if repair.is_some() {
-            repair_list(delegate, web);
+        if repair.is_some() && (interrupted.is_some() || !still_loading(web)) {
+            repair_list(delegate, web, interrupted.or_else(|| shown_address(web)));
+        }
+        if repair.is_some() && kept_address(web).is_none() {
+            send_kept_load(delegate);
         }
         return;
     };
@@ -416,7 +428,7 @@ pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {
     }
 }
 
-fn page_delegate(web: &WKWebView) -> Option<Retained<PageDelegate>> {
+pub(super) fn page_delegate(web: &WKWebView) -> Option<Retained<PageDelegate>> {
     unsafe { web.navigationDelegate() }.and_then(|delegate| delegate.downcast().ok())
 }
 
@@ -432,6 +444,10 @@ pub fn still_loading(web: &WKWebView) -> bool {
     kept_address(web).is_none() && !load_dropped(web) && unsafe { web.isLoading() }
 }
 
+pub fn tab_loading(web: &WKWebView) -> bool {
+    page_delegate(web).is_some_and(|delegate| load_kept(&delegate)) || still_loading(web)
+}
+
 fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
     unsafe { web.backForwardList().currentItem().map(|item| item.URL()) }
 }
@@ -443,10 +459,27 @@ fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
     if !load_dropped(web) {
         return listed_address(web);
     }
+    document_address(web)
+}
+
+fn document_address(web: &WKWebView) -> Option<Retained<NSURL>> {
     if !responds(web, sel!(_committedURL)) {
         return None;
     }
     unsafe { msg_send![web, _committedURL] }
+}
+
+pub(super) fn list_left_page(web: &WKWebView) -> bool {
+    document_address(web)
+        .zip(listed_address(web))
+        .is_some_and(|(shown, listed)| shown.absoluteString() != listed.absoluteString())
+}
+
+fn next_url(web: &WKWebView) -> Option<String> {
+    let delegate = page_delegate(web).filter(|delegate| load_kept(delegate))?;
+    let kept = delegate.ivars().kept_load.borrow();
+    let next = kept.as_ref()?.next.as_ref()?.absoluteString()?;
+    Some(next.to_string())
 }
 
 pub fn shown_address(web: &WKWebView) -> Option<Retained<NSURL>> {
@@ -488,12 +521,12 @@ pub(super) fn committed_url(web: &WKWebView) -> String {
 pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
     unsafe {
         WebKitNavigation {
-            url: current_url(web),
+            url: next_url(web).unwrap_or_else(|| current_url(web)),
             committed_url: committed_url(web),
             title: web.title().map(|t| t.to_string()).unwrap_or_default(),
             can_go_back: can_step(web, -1),
             can_go_forward: can_step(web, 1),
-            loading: still_loading(web),
+            loading: tab_loading(web),
             theme_color: theme_hex(web),
         }
     }

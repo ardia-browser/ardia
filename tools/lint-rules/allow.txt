@@ -151,3 +151,4 @@ folder-read-error-dropped crates/app/src/linux_updates.rs::release_folder clears
 folder-read-error-dropped crates/hotpatch/src/cgu_graph.rs::scan reads the build output of the developer hot patch tool, which never ships
 no-raw-libc-dup crates/shell-migration/src/fsafe/unix.rs::list The migration CLI rewinds the stream and owns the duplicate through closedir.
 readdir-without-errno-check crates/shell-migration/src/fsafe/unix.rs::list The migration CLI clears *errno() before readdir and saves it before closedir.
+pasteboard-with-unique-name crates/app/src/text_services/mac.rs::search_web app code hands its board straight to the system search service, and only tests need a board no other process can share

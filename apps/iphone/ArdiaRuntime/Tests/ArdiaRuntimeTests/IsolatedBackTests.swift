@@ -12,6 +12,7 @@ private final class IsolatingServer {
   var connections: [NWConnection] = []
   var isolates = false
   var holds: Set<String> = []
+  var silent: String?
   var asked: [String] = []
   var held: [(NWConnection, Data)] = []
 
@@ -30,9 +31,9 @@ private final class IsolatingServer {
     }
   }
 
-  func address(_ path: String) throws -> URL {
+  func address(_ path: String, host: String = "127.0.0.1") throws -> URL {
     let port = try #require(listener.port).rawValue
-    return try #require(URL(string: "http://127.0.0.1:\(port)\(path)"))
+    return try #require(URL(string: "http://\(host):\(port)\(path)"))
   }
 
   func answer(_ connection: NWConnection) {
@@ -60,6 +61,7 @@ private final class IsolatingServer {
 
   func reply(_ path: String, on connection: NWConnection) {
     asked.append(path)
+    if path == silent { return }
     if isolates, path.hasPrefix("/moves") {
       let landing = path.replacing("/moves", with: "/isolated")
       return finish(connection, Data("HTTP/1.1 302 Found\r\nLocation: \(landing)\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
@@ -149,7 +151,7 @@ struct IsolatedBackTests {
 
     let first = WebTab(id: id, isPrivate: false, url: nil, title: "", session: session)
     first.makeLive()
-    for page in try earlier.map({ try site.address($0) }) + [item, home] {
+    for page in try earlier.map({ try site.address($0, host: $0 == "/elsewhere" ? "localhost" : "127.0.0.1") }) + [item, home] {
       first.load(page)
       try await until("\(page) to open") { first.lastCommittedURL == page && !first.state.isLoading }
     }
@@ -208,6 +210,26 @@ struct IsolatedBackTests {
       try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
       try await Self.remains("the load has ended") { visit.shows(visit.landing, loading: false) }
       #expect(visit.tab.state.failure == nil)
+    }
+  }
+
+  @Test("Stop during the next Back, to another site, keeps its address and its place in history")
+  func stopsTheNextBack() async throws {
+    try await Self.back(to: "/moves", after: ["/elsewhere"]) { visit in
+      try await Self.until("the load to end") { visit.shows(visit.landing, loading: false) }
+      visit.site.silent = "/elsewhere"
+      visit.tab.goBack()
+      try await Self.until("the other site to be asked") { visit.site.asked.contains("/elsewhere") }
+      visit.tab.stopLoading()
+      try await Self.until("history to return to the page") {
+        visit.view.backForwardList.backList.count == 1 && !visit.view.isLoading && visit.shows(visit.landing, loading: false)
+      }
+      try await Self.remains("the page keeps its address") { visit.shows(visit.landing, loading: false) }
+      #expect(visit.site.asked == ["/moves", "/isolated", "/elsewhere"])
+      #expect(await visit.stored() == [visit.landing.absoluteString])
+      let home = try visit.site.address("/home")
+      visit.tab.goForward()
+      try await Self.until("Forward to the next page") { visit.shows(home, loading: false) }
     }
   }
 

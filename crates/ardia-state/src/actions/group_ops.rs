@@ -413,7 +413,7 @@ impl Tx<'_> {
             .parent_id
             .as_ref()
             .and_then(|p| self.s.groups.get(p))
-            .filter(|p| p.tab_ids.len() == g.tab_ids.len() && walked.insert(p.id.clone()))
+            .filter(|p| self.can_collapse_parent_group(p, &g, &mut walked))
         {
             g = Arc::clone(parent);
         }

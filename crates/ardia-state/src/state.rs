@@ -87,6 +87,7 @@ pub struct BrowserState {
     pub persisted: Arc<Persisted>,
     pub deselected: Arc<crate::auto_clean_up::Deselected>,
     pub last_tab_keeps_window: bool,
+    pub shared_folders: Arc<HashSet<(ProfileId, String)>>,
     pub(crate) lookups: FastLookups,
 }
 
@@ -99,10 +100,7 @@ pub struct LinkDecision {
 }
 
 mod session;
-
-fn to_json<T: serde::Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
-}
+use session::to_json;
 
 pub fn changed_tab_ids(now: &TabMap, was: &TabMap) -> Vec<TabId> {
     now.changed_ids(was)
@@ -270,6 +268,7 @@ impl BrowserState {
             lookups: _,
             frozen_count: _,
             last_tab_keeps_window,
+            shared_folders: _,
         } = self;
         Arc::ptr_eq(profiles, &other.profiles)
             && Arc::ptr_eq(profile_order, &other.profile_order)

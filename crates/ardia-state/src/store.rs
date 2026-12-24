@@ -78,32 +78,6 @@ struct Dirty {
     typed_redirects: bool,
 }
 
-impl Dirty {
-    fn of(changes: &ChangeSet) -> Dirty {
-        Dirty {
-            session: changes.persists_session(),
-            downloads: changes.persists_downloads(),
-            bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
-            air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
-            typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
-        }
-    }
-
-    fn any(self) -> bool {
-        self.session || self.downloads || self.bookmarks || self.air_traffic || self.typed_redirects
-    }
-
-    fn union(self, other: Dirty) -> Dirty {
-        Dirty {
-            session: self.session || other.session,
-            downloads: self.downloads || other.downloads,
-            bookmarks: self.bookmarks || other.bookmarks,
-            air_traffic: self.air_traffic || other.air_traffic,
-            typed_redirects: self.typed_redirects || other.typed_redirects,
-        }
-    }
-}
-
 #[derive(Default)]
 struct SaveQueue {
     dirty: Dirty,
@@ -136,6 +110,7 @@ type CommitHook = Arc<dyn Fn(&BrowserState) + Send + Sync>;
 struct Shared {
     published: Publication,
     committing: ardia_profile::strict::Mutex<()>,
+    shared_folders: Mutex<Option<shared_folders::SharedFolderKeys>>,
     ids: IdGen,
     listeners: RwLock<Listeners>,
     pending: Mutex<VecDeque<Update>>,
@@ -242,6 +217,7 @@ pub fn load_state(
     state.air_traffic = Arc::new(air_traffic);
     state.typed_redirects = Arc::new(typed_redirects);
     state.bookmarks = Arc::new(bookmarks);
+    state.shared_folders = shared_folders::load_shared_folder_keys(dir);
     let mut files = loaded.files;
     files.downloads_aside = refused;
     (state, loaded.report, files)
@@ -257,6 +233,7 @@ impl BrowserStore {
         Arc::new(Shared {
             published: Publication::new(state),
             committing: ardia_profile::strict::Mutex::new(()),
+            shared_folders: Mutex::new(None),
             ids,
             listeners: RwLock::new(Listeners::default()),
             commit_hooks: RwLock::new(Vec::new()),
@@ -621,6 +598,7 @@ impl BrowserStore {
     }
 
     fn install(&self, current: &BrowserState, mut state: BrowserState, stamp: UpdateStamp) {
+        self.apply_shared_folders(&mut state);
         let cast_windows: std::collections::HashSet<_> = current
             .windows
             .iter()
@@ -905,6 +883,7 @@ mod published;
 mod retries;
 mod save;
 mod session_saves;
+mod shared_folders;
 use published::{Publication, Published};
 use retries::Retries;
 use save::{SessionSaved, save_dirty};

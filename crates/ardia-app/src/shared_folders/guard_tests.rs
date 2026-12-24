@@ -244,3 +244,53 @@ fn a_confirmed_removal_waiting_on_a_page_keeps_the_folder_until_the_group_goes()
     );
     mac.app.begin_shutdown();
 }
+
+#[test]
+fn emptying_a_shared_folder_never_prompts_and_keeps_it_bound() {
+    script(false);
+    let (mac, _) = mac("guard-empty", false);
+    let webloc_count = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .ends_with(sf::LINK_EXTENSION)
+            })
+            .count()
+    };
+    mac.pump_until(|mac| {
+        mac.bound()
+            && mac.app.store.snapshot().groups[&mac.group].tab_ids == mac.members
+            && webloc_count(mac._shared.path()) == mac.members.len()
+    });
+    let folders = crate::sync_engine::ui_bridge::shared_folders(&mac.app).unwrap();
+    let profile = ProfileId::new("default");
+    for member in &mac.members {
+        mac.app
+            .dispatch_action(Action::RemoveFromGroups {
+                tabs: vec![member.clone()],
+            })
+            .unwrap();
+    }
+    mac.pump();
+    assert_eq!(asked(), 0, "emptying a shared folder must not prompt");
+    assert!(
+        mac.has_group(),
+        "the emptied shared folder stays in the sidebar"
+    );
+    let s = mac.app.store.snapshot();
+    let g = &s.groups[&mac.group];
+    assert_eq!(g.tab_ids.len(), 1);
+    assert_eq!(s.tabs[&g.tab_ids[0]].title, sf::EMPTY_FOLDER_TITLE);
+    folders.schedule(&profile, &mac.key, Duration::ZERO);
+    mac.pump_until(|mac| webloc_count(mac._shared.path()) == 0);
+    assert_eq!(asked(), 0);
+    assert!(mac.has_group());
+    assert!(
+        mac.bound(),
+        "the emptied shared folder stays bound after sync"
+    );
+    mac.app.begin_shutdown();
+}

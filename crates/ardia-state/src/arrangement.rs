@@ -2,7 +2,14 @@ use crate::actions::Action;
 use crate::groups::TabGroup;
 use crate::model::TabPin;
 use crate::state::BrowserState;
+use crate::tabs::Tab;
 use crate::{ProfileId, TabId, WindowId};
+
+pub fn is_empty_folder_placeholder(tab: &Tab) -> bool {
+    !tab.page.has_page()
+        && (tab.url.is_empty() || tab.url == crate::shared_folders::EMPTY_FOLDER_URL)
+        && tab.custom_title.as_deref() == Some(crate::shared_folders::EMPTY_FOLDER_TITLE)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedTab {
@@ -46,12 +53,17 @@ impl PartialEq for Arrangement {
 
 impl Arrangement {
     pub fn of(state: &BrowserState, window: &WindowId, profile: &ProfileId) -> Option<Arrangement> {
+        let is_placeholder = |id: &TabId| {
+            state
+                .tab(id.as_str())
+                .is_some_and(|tab| is_empty_folder_placeholder(tab))
+        };
         let tabs = state
             .window(window.as_str())?
             .tab_ids
             .iter()
             .filter_map(|id| state.tab(id.as_str()))
-            .filter(|tab| tab.profile_id == *profile)
+            .filter(|tab| tab.profile_id == *profile && !is_empty_folder_placeholder(tab))
             .map(|tab| PlacedTab {
                 id: tab.id.clone(),
                 pin: tab.pin.clone(),
@@ -62,7 +74,11 @@ impl Arrangement {
             .groups
             .values()
             .filter(|g| g.window_id == *window && g.profile_id == *profile)
-            .map(|g| (**g).clone())
+            .map(|g| {
+                let mut group = (**g).clone();
+                group.tab_ids.retain(|id| !is_placeholder(id));
+                group
+            })
             .collect();
         groups.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         Some(Arrangement {

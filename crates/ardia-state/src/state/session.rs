@@ -1,5 +1,10 @@
 use super::{BrowserState, HashSet, WRITTEN_SESSION_VERSION};
 use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde_json::Value;
+
+pub(super) fn to_json<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
 
 struct Session<'a>(&'a BrowserState);
 

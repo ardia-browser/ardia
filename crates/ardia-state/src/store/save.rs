@@ -6,6 +6,32 @@ pub(super) enum SessionSaved {
     Unchanged,
 }
 
+impl Dirty {
+    pub(super) fn of(changes: &ChangeSet) -> Dirty {
+        Dirty {
+            session: changes.persists_session(),
+            downloads: changes.persists_downloads(),
+            bookmarks: changes.topics.intersects(Topics::BOOKMARKS),
+            air_traffic: changes.topics.intersects(Topics::AIR_TRAFFIC),
+            typed_redirects: changes.topics.intersects(Topics::TYPED_REDIRECTS),
+        }
+    }
+
+    pub(super) fn any(self) -> bool {
+        self.session || self.downloads || self.bookmarks || self.air_traffic || self.typed_redirects
+    }
+
+    pub(super) fn union(self, other: Dirty) -> Dirty {
+        Dirty {
+            session: self.session || other.session,
+            downloads: self.downloads || other.downloads,
+            bookmarks: self.bookmarks || other.bookmarks,
+            air_traffic: self.air_traffic || other.air_traffic,
+            typed_redirects: self.typed_redirects || other.typed_redirects,
+        }
+    }
+}
+
 pub(super) fn save_dirty(
     dir: &DataDir,
     files: &mut SessionFiles,

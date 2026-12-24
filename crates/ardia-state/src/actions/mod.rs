@@ -47,6 +47,7 @@ mod rearrange;
 mod reduce;
 mod reopen;
 mod settings_ops;
+mod shared_folders;
 mod shared_ungroup;
 mod shown_counts;
 mod split_ops;
@@ -70,6 +71,7 @@ pub use pin_homes::{
     away_from_home, keeps_last_page, left_home, left_pinned_page, reopens_at_pinned_url,
     same_address,
 };
+use shared_folders::SettleOptions;
 use shown_counts::shown_change_counts;
 use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
@@ -129,6 +131,7 @@ pub struct Tx<'a> {
     pub(crate) out: Outcome,
     sidebar_moves: HashSet<TabId>,
     window_restore: Option<WindowRestore>,
+    shared_removal: shared_folders::SharedRemoval,
     batch_tail: Option<(TabId, usize)>,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
@@ -206,6 +209,7 @@ impl<'a> Tx<'a> {
             out: Outcome::default(),
             sidebar_moves: HashSet::new(),
             window_restore: None,
+            shared_removal: Default::default(),
             batch_tail: None,
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
@@ -1078,18 +1082,13 @@ impl BrowserState {
         let mut tx = Tx::new(&mut next, now, ids);
         let (window, blank) = tx.open_torn_off_window(&tabs, frame)?;
         let out = std::mem::take(&mut tx.out);
-        let (opened, out) = next.settled_with(self, now, ids, Some(out), &HashSet::new(), None);
+        let (opened, out) = next.settled_with(self, now, ids, Some(out), SettleOptions::default());
         let mut next = opened.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         tx.out = out;
         tx.move_torn_off(&tabs, &window, &blank)?;
         let out = std::mem::take(&mut tx.out);
-        Ok(next.settled_with(&opened, now, ids, Some(out), &HashSet::new(), None))
-    }
-
-    pub fn settled_after(self, prev: &BrowserState, now: Millis, ids: &IdGen) -> BrowserState {
-        self.settled_with(prev, now, ids, None, &HashSet::new(), None)
-            .0
+        Ok(next.settled_with(&opened, now, ids, Some(out), SettleOptions::default()))
     }
 
     fn settled_with(
@@ -1098,16 +1097,16 @@ impl BrowserState {
         now: Millis,
         ids: &IdGen,
         before: Option<Outcome>,
-        moved: &HashSet<TabId>,
-        restore: Option<WindowRestore>,
+        options: SettleOptions,
     ) -> (BrowserState, Outcome) {
         let mut tx = Tx::new(&mut self, now, ids);
         let tracked = before.is_some();
         tx.out = before.unwrap_or_default();
         tx.settle_groups();
+        tx.keep_emptied_shared_folders(prev, &options);
         tx.settle_windows();
-        tx.window_restore = restore;
-        tx.settle_pins(prev, moved);
+        tx.window_restore = options.restore;
+        tx.settle_pins(prev, &options.moved);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);
         tx.unshare_tabs(prev);

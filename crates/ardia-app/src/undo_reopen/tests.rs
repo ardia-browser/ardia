@@ -337,3 +337,83 @@ fn sidebar_moves_go_back_and_forth_around_a_closed_tab() {
         Some(Action::CloseTabs { tabs, .. }) if tabs == [returned]
     ));
 }
+
+#[test]
+fn removing_the_last_tab_from_a_shared_folder_records_undo_and_redo() {
+    let (mut state, ids) = browser();
+    let window = state.window_order[0].clone();
+    let profile = state.windows[&window].profile_id.clone();
+    let link = state
+        .apply(
+            Action::NewTab {
+                window: window.clone(),
+                tab: NewTab {
+                    url: Some("https://docs.example/".into()),
+                    ..NewTab::default()
+                },
+            },
+            2,
+            &ids,
+        )
+        .expect("link")
+        .tab
+        .expect("tab id");
+    act(
+        &mut state,
+        &ids,
+        Action::SetPin {
+            tab: link.clone(),
+            pin: Some(ardia_state::model::TabPin::Row),
+        },
+    );
+    let group = state
+        .apply(
+            Action::CreateGroup {
+                tabs: vec![link.clone()],
+                name: "Team".into(),
+            },
+            2,
+            &ids,
+        )
+        .expect("group")
+        .group
+        .expect("group id");
+    assert!(state.groups[&group].pinned);
+    let key = state.groups[&group].pin_key().to_owned();
+    state.shared_folders = std::sync::Arc::new([(profile, key)].into_iter().collect());
+
+    let remove = Action::RemoveFromGroups {
+        tabs: vec![link.clone()],
+    };
+    let before = Arrangement::touched_by(&state, &remove).expect("before arrangement");
+    act(&mut state, &ids, remove);
+    assert!(state.group_of(link.as_str()).is_none());
+    assert!(state.groups.contains_key(&group));
+    assert_eq!(state.groups[&group].tab_ids.len(), 1);
+    let placeholder = state.groups[&group].tab_ids[0].clone();
+    assert!(ardia_state::arrangement::is_empty_folder_placeholder(
+        &state.tabs[&placeholder]
+    ));
+
+    let mut history = KeyHistory::default();
+    let t0 = Instant::now();
+    history.record(before, &state, t0);
+    let undo = history
+        .next_move_back(&state)
+        .expect("undo must record removing the last tab from a shared folder");
+    act(&mut state, &ids, undo);
+    history.moved_back();
+    assert_eq!(state.groups[&group].tab_ids, vec![link.clone()]);
+    assert!(!state.tabs.contains_key(&placeholder));
+    assert!(!state.windows[&window].tab_ids.contains(&placeholder));
+
+    let redo = history.next_redo(&state).expect("redo after undo");
+    act(&mut state, &ids, redo);
+    history.moved_again(&state);
+    assert!(state.group_of(link.as_str()).is_none());
+    assert_eq!(state.groups[&group].tab_ids.len(), 1);
+    let redone_placeholder = &state.groups[&group].tab_ids[0];
+    assert!(ardia_state::arrangement::is_empty_folder_placeholder(
+        &state.tabs[redone_placeholder]
+    ));
+}

@@ -7,6 +7,7 @@ impl Tx<'_> {
         {
             return Ok(());
         }
+        self.note_shared_removal(&action);
         let clear_origins = self.affected_origin_tabs(&action);
         if matches!(
             action,
@@ -78,9 +79,12 @@ impl BrowserState {
             let out = next.finish_settling(self, now, out, true);
             return Ok((next, out));
         }
-        let moved = std::mem::take(&mut tx.sidebar_moves);
-        let restore = tx.window_restore;
-        Ok(next.settled_with(self, now, ids, Some(out), &moved, restore))
+        let options = SettleOptions {
+            moved: std::mem::take(&mut tx.sidebar_moves),
+            restore: tx.window_restore,
+            shared: std::mem::take(&mut tx.shared_removal),
+        };
+        Ok(next.settled_with(self, now, ids, Some(out), options))
     }
 
     pub(crate) fn reduce_batch(
@@ -96,13 +100,24 @@ impl BrowserState {
             out,
             sidebar_moves,
             window_restore,
+            shared_removal,
             ..
         } = tx;
         if out.changes.is_empty() {
             return Ok((next, out));
         }
         validate_batch_sidebars(&next, self)?;
-        Ok(next.settled_with(self, now, ids, Some(out), &sidebar_moves, window_restore))
+        Ok(next.settled_with(
+            self,
+            now,
+            ids,
+            Some(out),
+            SettleOptions {
+                moved: sidebar_moves,
+                restore: window_restore,
+                shared: shared_removal,
+            },
+        ))
     }
 }
 

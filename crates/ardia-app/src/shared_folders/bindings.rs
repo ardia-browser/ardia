@@ -53,6 +53,7 @@ pub struct SharedFolders {
     mutations: Mutex<Mutations>,
     mutations_settled: Condvar,
     saving: Mutex<()>,
+    store_sync: Mutex<()>,
     #[cfg(test)]
     pub(crate) after_save_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
@@ -72,6 +73,13 @@ pub enum Removal {
     Detached,
     Waiting,
     Failed,
+}
+
+fn folder_keys(folders: &HashMap<Ref, Folder>) -> HashSet<(ProfileId, String)> {
+    folders
+        .keys()
+        .map(|(profile, key)| (ProfileId::new(profile.as_str()), key.clone()))
+        .collect()
 }
 
 impl SharedFolders {
@@ -94,13 +102,15 @@ impl SharedFolders {
             }
         });
         let icloud_available = !real || crate::sync_engine::vault::is_dir(&icloud_drive());
+        let loaded = load_folders(data_dir);
+        store.set_shared_folders(folder_keys(&loaded));
         Arc::new_cyclic(|me: &Weak<SharedFolders>| SharedFolders {
             data_dir: data_dir.to_path_buf(),
             location,
             icloud_available,
             store,
             main,
-            folders: Mutex::new(load_folders(data_dir)),
+            folders: Mutex::new(loaded),
             sync: Mutex::new(HashMap::new()),
             signatures: Mutex::new(HashMap::new()),
             watcher: watcher_for(me.clone()),
@@ -109,6 +119,7 @@ impl SharedFolders {
             mutations: Mutex::new(Mutations::default()),
             mutations_settled: Condvar::new(),
             saving: Mutex::new(()),
+            store_sync: Mutex::new(()),
             #[cfg(test)]
             after_save_snapshot: Mutex::new(None),
             wake: Condvar::new(),
@@ -343,6 +354,12 @@ impl SharedFolders {
         }
     }
 
+    fn sync_store_shared_folders(&self) {
+        let _sync = self.store_sync.lock();
+        let keys = folder_keys(&self.folders.lock());
+        self.store.set_shared_folders(keys);
+    }
+
     pub fn bind(
         &self,
         profile: &ProfileId,
@@ -362,6 +379,7 @@ impl SharedFolders {
                 identity,
             },
         );
+        self.sync_store_shared_folders();
         let saved = self.save();
         drop(self.plan.lock());
         self.wake.notify_all();
@@ -388,6 +406,7 @@ impl SharedFolders {
         if self.folders.lock().remove(&r).is_none() {
             return true;
         }
+        self.sync_store_shared_folders();
         self.sync.lock().remove(&r);
         let saved = self.save();
         self.notify();

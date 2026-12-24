@@ -1696,6 +1696,9 @@ fn done_body(
                         "You can retry the import later from the app menu.",
                     )),
             )
+            .when_some(progress.extensions.as_ref(), |this, listing| {
+                this.child(steps::listing_body(view, listing))
+            })
             .into_any_element();
     }
     div()

@@ -24,6 +24,7 @@ mod lifecycle_invariants;
 mod menu_find;
 mod menu_marks;
 mod menu_targets;
+mod navigate_shared_copy;
 mod new_tab_extensions;
 mod pages_and_prompts;
 mod pin_handoff;
@@ -34,6 +35,7 @@ mod reader;
 mod recently_closed;
 mod route_shortcut_parity;
 mod selection_search;
+mod shared_tab_hand_over;
 mod shutdown_exit;
 mod state_invariants;
 mod strip_follow;
@@ -41,6 +43,7 @@ mod translate;
 mod typed_redirects;
 mod usage_counts;
 mod window_stack_props;
+mod windows_after_quit;
 
 #[cfg_attr(target_os = "macos", path = "macos_integration/mod.rs")]
 mod platform;

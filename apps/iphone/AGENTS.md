@@ -221,6 +221,8 @@ UI
   search while it folds, or tapping the folding field, turns that stage around (`AppModel.resumeSearch`).
   `AppModel.openSearch` compares the mode you are in now, not the one the open search started in: the same mode keeps
   the stage and its text if the anchor matches too, the other mode gets a fresh stage through `searchEpoch`.
+  On the phone the field rests just above the keyboard and results list upward from it, best match nearest the field.
+  The Duo command bar keeps the field on top (#11094).
 - SwiftUI builds a sheet or cover twice when it opens as search closes, so its `onDisappear` must not end shared work
   while its route is still showing (#15233).
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.

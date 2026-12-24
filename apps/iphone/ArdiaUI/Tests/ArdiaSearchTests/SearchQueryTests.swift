@@ -517,7 +517,7 @@ struct SearchQueryTests {
     #expect(InlineCompletion.spoken(typed: "git", completion: "") == "git")
   }
 
-  @Test func `the rows hang below the field, so Down walks into them and Up walks back out`() async {
+  @Test(arguments: [false, true]) func `arrow keys walk away from the field and back into it`(rowsBelowField: Bool) async {
     let query = makeQuery(omnibox: FakeOmnibox(remote: true))
     query.update("swift")
     await settle { sleeper.pending == 1 }
@@ -525,19 +525,28 @@ struct SearchQueryTests {
     await settle { sleeper.pending == 1 }
     sleeper.advance()
     await settle { query.rows.count == 3 }
-    query.moveHighlight(up: true)
+    let away = !rowsBelowField
+    query.moveHighlight(up: !away, rowsBelowField: rowsBelowField)
     #expect(query.highlighted == nil)
-    query.moveHighlight(up: false)
+    query.moveHighlight(up: away, rowsBelowField: rowsBelowField)
     #expect(query.highlighted == 0)
-    query.moveHighlight(up: false)
-    query.moveHighlight(up: false)
-    query.moveHighlight(up: false)
+    query.moveHighlight(up: away, rowsBelowField: rowsBelowField)
+    query.moveHighlight(up: away, rowsBelowField: rowsBelowField)
+    query.moveHighlight(up: away, rowsBelowField: rowsBelowField)
     #expect(query.highlighted == 2)
-    query.moveHighlight(up: true)
+    query.moveHighlight(up: !away, rowsBelowField: rowsBelowField)
     #expect(query.highlighted == 1)
-    query.moveHighlight(up: true)
-    query.moveHighlight(up: true)
+    query.moveHighlight(up: !away, rowsBelowField: rowsBelowField)
+    query.moveHighlight(up: !away, rowsBelowField: rowsBelowField)
     #expect(query.highlighted == nil)
+  }
+
+  @Test func `the phone's field rests just above the keyboard whatever is listed`() {
+    let height = SearchGeometry.fieldHeight(fontScale: 1)
+    for container in [CGSize(width: 402, height: 520), CGSize(width: 874, height: 181)] {
+      let field = SearchGeometry.fieldFrame(container: container, height: height)
+      #expect(container.height - field.maxY == SearchGeometry.belowField)
+    }
   }
 
   @Test func `a calculator row copies its value`() {
@@ -711,7 +720,8 @@ struct SearchGeometryTests {
     #expect(!SearchGeometry.pinsFitAboveField(container: landscape, height: height, safeTop: 0))
     let rows = SearchGeometry.phoneRows(container: landscape, height: height, safeTop: 0, pinsReserve: 0)
     #expect(rows == SearchGeometry.phoneRowsFloor)
-    #expect(SearchGeometry.fieldFrame(container: landscape, height: height, rows: rows).minY >= SearchGeometry.aboveField)
+    let field = SearchGeometry.fieldFrame(container: landscape, height: height)
+    #expect(field.minY - SearchGeometry.aboveField - rows - SearchGeometry.rowsTop >= 0)
     let small = CGSize(width: 375, height: 407)
     #expect(SearchGeometry.pinsFitAboveField(container: small, height: height, safeTop: 20))
     let reserve = SearchGeometry.pinsReserve(hasPins: true)

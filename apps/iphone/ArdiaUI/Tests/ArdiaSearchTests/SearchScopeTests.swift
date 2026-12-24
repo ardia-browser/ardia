@@ -118,7 +118,7 @@ struct SearchScopeTests {
     query.update("yt")
     query.update("yt ")
     query.update("cats")
-    query.moveHighlight(up: false)
+    query.moveHighlight(up: true)
     guard case .open(let url, _) = query.commitTyped() else {
       Issue.record("Expected the scoped row to open")
       return

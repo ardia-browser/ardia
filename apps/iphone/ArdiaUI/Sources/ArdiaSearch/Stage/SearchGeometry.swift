@@ -16,8 +16,9 @@ nonisolated enum SearchGeometry {
   static let accessoryCenterDistance: CGFloat = accessorySlot - accessoryLead / 2
   static let panelInset: CGFloat = Spacing.small
   static let pinsTop: CGFloat = Spacing.small
-  static let aboveField: CGFloat = Spacing.small
-  static let belowField: CGFloat = Spacing.hairline
+  static let rowsTop: CGFloat = Spacing.tight
+  static let aboveField: CGFloat = Spacing.tight
+  static let belowField: CGFloat = Spacing.small
   static let phoneTopMargin: CGFloat = 88
   static let phoneRowsHeight: CGFloat = 5.5 * RowMetrics.minHeight
   static let phoneRowsFloor: CGFloat = 2 * RowMetrics.minHeight
@@ -54,13 +55,13 @@ nonisolated enum SearchGeometry {
   }
 
   private static func roomForRows(container: CGSize, height: CGFloat, safeTop: CGFloat) -> CGFloat {
-    container.height - safeTop - phoneTopMargin - height - aboveField - belowField
+    container.height - safeTop - phoneTopMargin - height - rowsTop - aboveField - belowField
   }
 
-  static func fieldFrame(container: CGSize, height: CGFloat, rows: CGFloat) -> CGRect {
+  static func fieldFrame(container: CGSize, height: CGFloat) -> CGRect {
     CGRect(
       x: panelInset,
-      y: max(container.height - rows - belowField - height, 0),
+      y: max(container.height - belowField - height, 0),
       width: max(container.width - 2 * panelInset, 0),
       height: height
     )

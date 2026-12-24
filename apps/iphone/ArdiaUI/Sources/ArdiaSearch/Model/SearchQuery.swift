@@ -214,9 +214,9 @@ public final class SearchQuery {
     reoffer()
   }
 
-  public func moveHighlight(up: Bool) {
+  public func moveHighlight(up: Bool, rowsBelowField: Bool = false) {
     guard !rows.isEmpty else { return }
-    let away = !up
+    let away = rowsBelowField ? !up : up
     switch (highlighted, away) {
     case (nil, true): highlighted = 0
     case (nil, false): break

@@ -72,7 +72,7 @@ struct SearchStage: View {
       let tracks = machine.tracksLayout
       let layout = PhoneSearchLayout.shown(live: live, landed: landedLayout, tracks: tracks)
       let field = bar.map { CGRect(x: $0.left, y: $0.top, width: $0.width, height: fieldHeight) }
-        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, rows: layout.rows)
+        ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight)
       let stageLeft = proxy.frame(in: .global).minX
       let lead = SearchGeometry.leadFrame(anchor: anchorFrame?.offsetBy(dx: -stageLeft, dy: 0), field: field)
       ZStack(alignment: .bottom) {
@@ -170,7 +170,7 @@ struct SearchStage: View {
     return clarity.glass.tint(GlassTokens.searchPanelCloud.resolved(for: fieldScheme).color)
   }
 
-  private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat, listsPins: Bool) -> some View {
+  private func companion(width: CGFloat, placement: RowPlacement, inset: CGFloat, listTop: CGFloat, listsPins: Bool, upwardLimit: CGFloat? = nil) -> some View {
     SearchCompanion(
       query: query,
       width: width,
@@ -180,6 +180,7 @@ struct SearchStage: View {
       placement: placement,
       inset: inset,
       listTop: listTop,
+      upwardLimit: upwardLimit,
       rowActions: rowActions,
       pinActions: pinActions,
       close: { close(fromDrag: false) },
@@ -206,9 +207,8 @@ struct SearchStage: View {
         .padding(.top, SearchGeometry.pinsTop)
         .transition(.opacity)
       }
+      companion(width: container.width, placement: .phone, inset: gap, listTop: SearchGeometry.rowsTop, listsPins: !pinsAbove, upwardLimit: rows)
       Color.clear.frame(height: SearchGeometry.aboveField + field.height + SearchGeometry.belowField)
-      companion(width: container.width, placement: .phone, inset: gap, listTop: 0, listsPins: !pinsAbove)
-        .frame(height: rows)
     }
     .frame(width: container.width)
     .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: showsPins)
@@ -377,7 +377,7 @@ struct SearchStage: View {
         change: { text, edit in query.update(text, isDeletion: edit == .deleted, isPaste: edit == .pasted) },
         submit: { apply(query.commitTyped()) },
         escape: { close(fromDrag: false) },
-        arrow: { up in query.moveHighlight(up: up) },
+        arrow: { up in query.moveHighlight(up: up, rowsBelowField: commandBar) },
         accept: { query.acceptCompletion() },
         dismissCompletion: { query.dismissCompletion() },
         acceptScope: {

@@ -250,8 +250,8 @@ describe("the native iPhone app's Night Shade script", () => {
       page.domContentLoaded();
       return page;
     };
-    assert.deepEqual(open("rgb(255, 241, 229)").reports().at(-1).surface, [57, 47, 39]);
-    assert.deepEqual(open("rgb(255, 255, 0)").reports().at(-1).surface, [66, 66, 10], "each filter step clamps");
+    assert.deepEqual(open("rgb(255, 241, 229)").reports().at(-1).surface, [61, 49, 41]);
+    assert.deepEqual(open("rgb(255, 255, 0)").reports().at(-1).surface, [72, 72, 41], "each filter step clamps");
     assert.deepEqual(open("rgba(255, 241, 229, 0.5)").reports().at(-1).surface, open("rgb(255, 248, 242)").reports().at(-1).surface);
     const page = open("rgb(255, 241, 229)");
     page.resize(900);
@@ -263,7 +263,7 @@ describe("the native iPhone app's Night Shade script", () => {
     const before = page.reports().length;
     page.returnFromPageCache();
     assert.equal(page.reports().length, before + 1);
-    assert.deepEqual(page.reports().at(-1), { type: "nightShadeState", active: true, dark: false, surface: [57, 47, 39] });
+    assert.deepEqual(page.reports().at(-1), { type: "nightShadeState", active: true, dark: false, surface: [61, 49, 41] });
   });
 
   test("lifts the shade from a page that turns out to have its own dark look", async () => {
@@ -391,6 +391,29 @@ for (const [phone, css] of Object.entries(PHONE_CSS)) {
     });
   });
 }
+
+function shadedPixel(css, rgb) {
+  const steps = [...css.split("!important")[0].matchAll(/([a-z-]+)\(([\d.]+)/g)];
+  const luma = [0.213, 0.715, 0.072];
+  const halfTurn = (color) => color.map((_, row) => color.reduce((sum, value, column) => sum + value * (2 * luma[column] - (row === column ? 1 : 0)), 0));
+  const shown = steps.reduce((color, [, name, amount]) => {
+    const next = name === "hue-rotate" ? halfTurn(color) : color.map(STEPS[name](Number(amount)));
+    return next.map((value) => Math.min(1, Math.max(0, value)));
+  }, rgb.map((value) => value / 255));
+  return shown.map((value) => Math.round(value * 255));
+}
+
+test("the color iPhone puts around a page is the one its filter gives the page", () => {
+  for (const rgb of [[255, 255, 255], [255, 241, 229], [255, 255, 0], [230, 240, 255], [200, 220, 200]]) {
+    const page = nativePage({ start: { host: "light.example", mode: "always", knownDark: false }, inlineBackground: `rgb(${rgb.join(", ")})` });
+    page.startHead();
+    page.startBody();
+    page.domContentLoaded();
+    const reported = page.reports().at(-1).surface;
+    const drawn = shadedPixel(PHONE_CSS.iPhone, rgb);
+    assert.ok(drawn.every((value, index) => Math.abs(value - reported[index]) <= 1), `rgb(${rgb}) is drawn as ${drawn} and reported as ${reported}`);
+  }
+});
 
 test("both phones shade pages with the same CSS", () => {
   assert.equal(PHONE_CSS.iPhone, PHONE_CSS.Android);

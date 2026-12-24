@@ -98,10 +98,10 @@ nonisolated enum NightShadeScript {
           context.fillStyle = getComputedStyle(document.body).backgroundColor;
           context.fillRect(0, 0, 1, 1);
         }
-        const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, (v) => 0.87 - (0.74 * v) / 255);
+        const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, (v) => 1 - v / 255);
         return [[-0.574, 1.43, 0.144], [0.426, 0.43, 0.144], [0.426, 1.43, -0.856]].map(([x, y, z]) => {
           const rotated = Math.min(1, Math.max(0, x * r + y * g + z * b));
-          return Math.round(255 * (0.92 * rotated + 0.04));
+          return Math.round(255 * Math.min(1, 1.16 * (0.7241 * (rotated - 0.5) + 0.5)));
         });
       } catch (e) {
         return null;

@@ -264,24 +264,19 @@ impl AppCoordinator {
         let Some(started) = incoming.start_time else {
             return false;
         };
-        let Some(window) = panel_window(state)
-            .filter(|window| ardia_state::downloads::download_visible_in(state, incoming, window))
-        else {
-            return false;
-        };
-        let Some(shown) = state.window(window.as_str()) else {
-            return false;
-        };
-        let key = (window.clone(), shown.profile_id.clone());
-        let mut bridge = self.bridge.lock();
-        let Some(latest) = bridge.downloads_panel_batches.get_mut(&key) else {
-            return false;
-        };
-        let joins = (started - *latest).abs() <= SAME_BATCH_MS;
-        if joins {
-            *latest = latest.max(started);
+        let front = panel_window(state);
+        let mut joins_front = false;
+        for ((window, profile), latest) in &mut self.bridge.lock().downloads_panel_batches {
+            let lists_it = state
+                .window(window.as_str())
+                .is_some_and(|shown| shown.profile_id == *profile)
+                && ardia_state::downloads::download_visible_in(state, incoming, window);
+            if lists_it && (started - *latest).abs() <= SAME_BATCH_MS {
+                *latest = latest.max(started);
+                joins_front |= front == Some(window);
+            }
         }
-        joins
+        joins_front
     }
 
     pub(crate) fn watch_engine_downloads(&self) {
@@ -714,12 +709,13 @@ mod tests {
             Some(Popover::Downloads),
             "a window that never showed the batch opens its panel"
         );
+        see(&app, row("away", &profile, at(22_000.0)));
         focus(&first);
-        see(&app, row("three", &profile, at(24_000.0)));
+        see(&app, row("three", &profile, at(36_000.0)));
         assert_eq!(
             popover(&app, &first),
             None,
-            "the first window's batch still runs from its latest file"
+            "files that start while another window is in front keep the batch going"
         );
     }
 

@@ -22,6 +22,10 @@ impl TrafficLightFade {
         self.using_layers
     }
 
+    pub(super) fn adopt(&mut self) {
+        self.using_layers = true;
+    }
+
     pub(super) fn take_for_restore(
         &mut self,
         saved: &mut Option<super::TrafficLightFrames>,
@@ -315,6 +319,14 @@ mod tests {
         assert!(!fade.is_active());
         assert!(buttons.iter().all(|view| view.alphaValue() == 1.));
         assert!(layers.iter().all(|layer| layer.opacity() == 1.));
+        fade.apply(buttons, 0.5, true);
+        saved = Some(restoring);
+        fade.take_for_restore(&mut saved).unwrap();
+        let mut replacement = TrafficLightFade::default();
+        replacement.adopt();
+        replacement.apply(buttons, 1., false);
+        assert!(layers.iter().all(|layer| layer.opacity() == 1.));
+        assert!(!replacement.is_active());
     }
 
     #[test]

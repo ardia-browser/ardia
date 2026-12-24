@@ -2206,6 +2206,7 @@ impl MacWindow {
                 lock.host = Some(host);
                 if let Some(frames) = take_host_restore(native_window as usize, None) {
                     lock.traffic_light_frames = Some(frames);
+                    lock.traffic_light_fade.adopt();
                 }
                 drop(lock);
                 let () = msg_send![

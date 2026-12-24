@@ -72,7 +72,7 @@ impl QuietDriver {
         if let Some(latest) = updater::newer_than(&staged.build, latest, asked) {
             updater::move_click(asked, ClickStep::Replacing);
             updater::staging::drop_staged(&staged, Some(latest));
-            updater::platform::clear_staged_for_skip(staged.build);
+            updater::platform::clear_staged_for_skip(String::new());
             return reply.skip_keeping_skips();
         }
         updater::move_click(asked, ClickStep::Settled);

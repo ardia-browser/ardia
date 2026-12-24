@@ -357,7 +357,7 @@ enum Outcome {
     Replaced,
 }
 
-fn on_updater<T>(run: impl FnOnce(&mut Updater) -> T) -> T {
+pub(super) fn on_updater<T>(run: impl FnOnce(&mut Updater) -> T) -> T {
     UPDATER.with(|cell| run(cell.borrow_mut().as_mut().expect("an updater")))
 }
 
@@ -443,12 +443,10 @@ fn a_click_on_a_staged_update_has_exactly_one_outcome_on_every_path() {
                 }
             }
             let action = STAGED_ACTION.with(|action| action.borrow().clone());
-            let expected = outcome.map(|outcome| match outcome {
-                Outcome::Installed => ("142".to_owned(), Act::Install),
-                Outcome::Replaced => ("142".to_owned(), Act::Drop),
-            });
+            let replaced = outcome == Some(Outcome::Replaced);
+            let expected = replaced.then(|| ("142".to_owned(), Act::Drop));
             assert_eq!(action, expected, "{path} at {step:?}");
-            assert_eq!(replacing(), outcome == Some(Outcome::Replaced), "{path}");
+            assert_eq!(replacing(), replaced, "{path}");
             let waiting = asked.filter(|_| outcome.is_none());
             assert_eq!(click_at(ClickStep::Reading), waiting, "{path} at {step:?}");
             assert_eq!(pending_update(), Some(ready(N1)), "{path} at {step:?}");
@@ -509,6 +507,8 @@ fn a_click_ends_with_a_failed_drop_a_skip_or_a_channel_switch_and_never_holds_a_
     mark_skip_sent("141".into());
     note_installing_build("143".into());
     assert!(!rejected_update_outstanding(), "an old drop held the quit");
+    assert!(!on_updater(|up| up.feed_first(Asked::Check)));
+    assert_eq!(click(), None, "a check during an install opened a click");
     UPDATER.with(|slot| *slot.borrow_mut() = None);
     NOTED.with(|noted| noted.borrow_mut().clear());
 }

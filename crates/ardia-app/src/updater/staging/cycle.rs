@@ -153,7 +153,10 @@ impl Updater {
         }
         let sparkle = self.sparkle.as_ref();
         let ready = sparkle.and_then(platform::Sparkle::ready_build);
-        let held = ready.or_else(staged).filter(|held| !dropping(&held.build));
+        let idle = INSTALLING.with(|build| build.borrow().is_none());
+        let held = ready
+            .or_else(staged)
+            .filter(|held| idle && !dropping(&held.build));
         let Some(held) = held else {
             return false;
         };
@@ -206,7 +209,7 @@ impl Updater {
     }
 
     fn install_pending(&mut self, pending: PendingUpdate) {
-        if self.sparkle.is_none() && staged().is_none() {
+        if self.sparkle.is_none() {
             return log::info!(
                 "[updater] install of {} asked, with no updater here",
                 pending.version

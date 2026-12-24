@@ -1,7 +1,7 @@
 use crate::updater::SwitchEvent as E;
 use crate::updater::platform::driver;
-use crate::updater::staging::INSTALLING;
-use crate::updater::tests::{CleanState, NIGHTLY, STABLE, phase, reset, stage};
+use crate::updater::staging::{INSTALLING, STAGED_ACTION};
+use crate::updater::tests::{CleanState, NIGHTLY, STABLE, on_updater, phase, reset, stage};
 use crate::updater::*;
 use ardia_ui::host::SwitchPhase as P;
 
@@ -493,7 +493,7 @@ fn incompatible_channel_switch_clears_termination_retry_and_blocks_focus_republi
 }
 
 mod held_found {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::rc::Rc;
 
     use objc2::rc::Retained;
@@ -538,6 +538,11 @@ mod held_found {
             #[unsafe(method(userInitiated))]
             fn user_initiated(&self) -> Bool {
                 Bool::new(*self.ivars())
+            }
+
+            #[unsafe(method(sessionInProgress))]
+            fn session_in_progress(&self) -> Bool {
+                Bool::YES
             }
         }
     );
@@ -647,22 +652,118 @@ mod held_found {
         NOTED.with(|noted| noted.borrow_mut().clear());
     }
 
+    fn attach_sparkle(held: &Resumed) {
+        let fake = Downloaded::alloc().set_ivars(true);
+        let fake: Retained<Downloaded> = unsafe { msg_send![super(fake), init] };
+        let fake: Retained<AnyObject> = unsafe { Retained::cast_unchecked(fake) };
+        let mut updater = Updater::new(true, true);
+        updater.sparkle = Some(platform::Sparkle {
+            updater: fake.clone(),
+            _standard: fake,
+            driver: held.driver.clone(),
+            _delegate: unsafe { msg_send![platform::UpdaterDelegate::alloc(), init] },
+        });
+        UPDATER.with(|slot| *slot.borrow_mut() = Some(updater));
+    }
+
+    fn hold_ready(held: &Resumed, build: Option<&str>) -> Rc<RefCell<Vec<isize>>> {
+        *held.driver.ivars().shown_build.borrow_mut() = build.map(str::to_owned);
+        *held.driver.ivars().shown_channel.borrow_mut() = None;
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let sent = replies.clone();
+        let reply = block2::RcBlock::new(move |choice: isize| sent.borrow_mut().push(choice));
+        let _: () = unsafe { msg_send![&*held.driver, showReadyToInstallAndRelaunch: &*reply] };
+        assert!(replies.borrow().is_empty());
+        replies
+    }
+
+    fn click_update(build: &str, latest: &str) {
+        let read = begin_read(build, NIGHTLY).expect("a read");
+        on_updater(Updater::install_now);
+        assert_eq!(click_at(ClickStep::Reading), Some(Asked::Install));
+        staged_checked(build.into(), NIGHTLY, read, Ok(Some(latest.into())));
+    }
+
+    fn staged_action() -> Option<(String, StagedAction)> {
+        STAGED_ACTION.with(|action| action.borrow().clone())
+    }
+
+    fn forget_updater() {
+        UPDATER.with(|slot| *slot.borrow_mut() = None);
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
     #[test]
-    fn a_stale_ready_reply_is_dismissed_before_its_installer_is_dropped() {
+    fn a_skipped_download_with_no_installer_never_holds_a_quit() {
+        let _clean = CleanState;
+        let unreadable = tempfile::NamedTempFile::new().unwrap();
+        staged_copies::under_for_test(unreadable.path().to_path_buf());
+        for user in [false, true] {
+            let held = resume(user);
+            held.answer("143");
+            assert_eq!(*held.replies.borrow(), [platform::CHOICE_SKIP]);
+            wait_for_skip_probe_for_test();
+            assert!(!rejected_update_outstanding(), "the skip held the quit");
+        }
+        crate::updater::skip::mark_skip_sent("142".into());
+        wait_for_skip_probe_for_test();
+        assert!(rejected_update_outstanding(), "this probe confirms nothing");
+        NOTED.with(|noted| noted.borrow_mut().clear());
+    }
+
+    #[test]
+    fn a_click_on_a_stale_ready_reply_dismisses_it_once_and_drops_its_installer() {
         let _clean = CleanState;
         let held = resume(true);
         held.answer("142");
-        let answered = Rc::new(Cell::new(0));
-        let count = answered.clone();
-        let reply = block2::RcBlock::new(move |choice: isize| {
-            assert_eq!(choice, platform::CHOICE_DISMISS);
-            count.set(count.get() + 1);
-        });
-        let _: () = unsafe { msg_send![&*held.driver, showReadyToInstallAndRelaunch: &*reply] };
-        assert_eq!(answered.get(), 0);
-        held.driver.dismiss_for_channel_switch(NIGHTLY);
+        let replies = hold_ready(&held, Some("142"));
+        attach_sparkle(&held);
+        click_update("142", "143");
         held.dismiss();
-        assert_eq!(answered.get(), 1);
-        NOTED.with(|noted| noted.borrow_mut().clear());
+        assert_eq!(*replies.borrow(), [platform::CHOICE_DISMISS]);
+        assert_eq!(staged_action(), Some(("142".into(), StagedAction::Drop)));
+        assert!(replacing() && pending_update().is_some());
+        forget_updater();
+    }
+
+    #[test]
+    fn a_click_on_a_fresh_staged_build_asks_its_installer_to_install() {
+        let _clean = CleanState;
+        let held = resume(true);
+        held.answer("142");
+        attach_sparkle(&held);
+        stage("142", "0.2.50 Nightly 1", Some("nightly"));
+        set_pending(Some(PendingUpdate::ready("0.2.50 Nightly 1")));
+        click_update("142", "142");
+        assert_eq!(staged_action(), Some(("142".into(), StagedAction::Install)));
+        assert_eq!(click(), None);
+        forget_updater();
+    }
+
+    #[test]
+    fn a_check_after_a_cancelled_quit_answers_ready_without_opening_a_click() {
+        let _clean = CleanState;
+        let held = resume(true);
+        held.answer("142");
+        let replies = hold_ready(&held, None);
+        attach_sparkle(&held);
+        click_update("", "142");
+        assert_eq!(*replies.borrow(), [platform::CHOICE_INSTALL]);
+        let retry = block2::RcBlock::new(|| {});
+        let _: () = unsafe {
+            msg_send![
+                &*held.driver,
+                showInstallingUpdateWithApplicationTerminated: Bool::NO,
+                retryTerminatingApplication: &*retry
+            ]
+        };
+        stage("142", "0.2.50 Nightly 1", Some("nightly"));
+        on_updater(|up| {
+            assert!(!up.feed_first(Asked::Check));
+            up.check_sparkle();
+            assert_eq!(phase(&up.switch), Some(P::Ready));
+        });
+        assert_eq!(click(), None);
+        forget_updater();
     }
 }

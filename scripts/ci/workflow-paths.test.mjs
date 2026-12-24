@@ -1837,7 +1837,15 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
   }
 });
 
+function workflowEnvWithoutSleeps(t) {
+  const bin = mkdtempSync(join(tmpdir(), "workflow-bin-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, "sleep"), '#!/bin/sh\necho "sleep $*"\n', { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+}
+
 test("Native release checks start on each completed format and keep the release gates", (t) => {
+  const env = workflowEnvWithoutSleeps(t);
   const { jobs } = YAML.parse(workflow("linux.yml"));
   const run = jobs["release-packages-x64"].steps.find((step) => step.id === "release-build").run.replace("${{ steps.ubo.outputs.ext_dir }}", "ubo");
   const fixture = `
@@ -1889,7 +1897,7 @@ test("Native release checks start on each completed format and keep the release 
     writeFileSync(join(dir, "libwayland-client.so.0"), "");
     const result = spawnSync("bash", ["-c", fixture + run], {
       cwd: dir, encoding: "utf8", timeout: 10000,
-      env: { ...process.env, LANE: lane, CPU: cpu, VERSION: "1.0.0", GITHUB_SHA: "sha", ENGINE_DIR: dir, RUNNER_TEMP: dir,
+      env: { ...env, LANE: lane, CPU: cpu, VERSION: "1.0.0", GITHUB_SHA: "sha", ENGINE_DIR: dir, RUNNER_TEMP: dir,
         GITHUB_RUN_ID: "42", GITHUB_STEP_SUMMARY: join(dir, "summary"), GITHUB_OUTPUT: join(dir, "output"), FLATHUB_LINT: "lint",
         FAIL: fail, ORDER: order, EXPECTED: expected },
     });
@@ -2501,6 +2509,7 @@ test("portable Linux shards drop Mesa and Xvfb while sharing one full_hash offli
 });
 
 test("Windows shards overlap source checkout with artifact download and join before mapping paths", (t) => {
+  const env = workflowEnvWithoutSleeps(t);
   const { windows: { steps }, "windows-build": build } = YAML.parse(workflow("gpui.yml")).jobs;
   const fast = (steps) => steps.find((step) => step.name === "Fast Git checkout").run;
   assert.equal(fast(steps), fast(build.steps));
@@ -2519,11 +2528,13 @@ test("Windows shards overlap source checkout with artifact download and join bef
   const dir = mkdtempSync(join(tmpdir(), "shard checkout "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const run = (script) => spawnSync("bash", ["-c", script], {
-    cwd: dir, encoding: "utf8", timeout: 10000, env: { ...process.env, RUNNER_TEMP: dir, ...steps[start].env },
+    cwd: dir, encoding: "utf8", timeout: 10000, env: { ...env, RUNNER_TEMP: dir, ...steps[start].env },
   });
+  const retryDelays = () => readFileSync(join(dir, "sources.log"), "utf8").match(/^sleep .*$/gm);
   const failure = run(steps[start].run + "\n" + steps[finish].run);
   assert.equal(failure.status, 1, failure.stderr);
   assert.match(failure.stdout, /::error::Windows source checkout failed/);
+  assert.deepEqual(retryDelays(), ["sleep 1", "sleep 2"]);
   assert.equal(failure.stdout.match(/Sparse checkout attempt/g)?.length, 3);
   const setup = run(`
     set -e
@@ -2547,6 +2558,7 @@ exec "$REAL_GIT" "$@"
   const success = run('export REAL_GIT="$(command -v git)" PATH="$PWD:$PATH"\n' + steps[start].run + "\n" + steps[finish].run);
   assert.equal(success.status, 0, success.stdout + success.stderr);
   assert.match(success.stdout, /Sparse checkout attempt 1 failed \(142\)/);
+  assert.deepEqual(retryDelays(), ["sleep 1"]);
   for (const path of ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "crates/ardia-app/src/main.rs"]) {
     assert.ok(existsSync(join(dir, path)), path);
   }
@@ -3027,6 +3039,7 @@ test("every sparse checkout that loads a Cargo workspace keeps each explicit Car
 });
 
 test("desktop builds expand sources during setup and join before reusing timestamps", (t) => {
+  const env = workflowEnvWithoutSleeps(t);
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const desktop = YAML.parse(workflow("gpui.yml")).jobs;
   const { macos, "macos-lint": lint, "windows-build": gpui } = desktop;
@@ -3067,7 +3080,7 @@ test("desktop builds expand sources during setup and join before reusing timesta
     const run = (cmd, args, options = {}) => {
       const result = spawnSync(cmd, args, {
         encoding: "utf8", cwd: dir, timeout: 10000,
-        env: { ...process.env, ...steps[start].env, RUNNER_TEMP: dir, CARGO_TARGET_DIR: job.env?.CARGO_TARGET_DIR, STICKY_ROOT: dir, GITHUB_SHA: "example", GITHUB_JOB: job === gpui ? "windows-build" : "" }, ...options,
+        env: { ...env, ...steps[start].env, RUNNER_TEMP: dir, CARGO_TARGET_DIR: job.env?.CARGO_TARGET_DIR, STICKY_ROOT: dir, GITHUB_SHA: "example", GITHUB_JOB: job === gpui ? "windows-build" : "" }, ...options,
       });
       assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
     };

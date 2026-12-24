@@ -141,6 +141,7 @@ Storage
   it is, and the next launch adds the old device ids. Connecting sync again before that passes them to the new pairing, and
   deletes `retire.json` only if it could be read. The ids in a `retire.json` that was kept wait for the next connect,
   because the Rust core takes old device ids only when a new pairing first starts.
+  Connecting while no pairing is loaded retires every device id that still has a sync key in the Keychain.
 - A launch deletes Expo's sync keys only once `sync.json` is gone or was dealt with. Until then the phrase isn't moved
   behind Face ID. Connecting deletes matching Expo keys after the new pairing is saved and sealed. Turning sync off
   records the cleanup with the pending stop. If Expo holds the only key, Ardia saves and checks native sync material

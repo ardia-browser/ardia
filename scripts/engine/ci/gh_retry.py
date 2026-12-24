@@ -6,8 +6,8 @@
   gh_retry.py write -- <command...>
   gh_retry.py curl-read --output <file> -- <curl args...>
 
-Reads retry HTTP 403/429 rate-limit refusals (honoring Retry-After and X-RateLimit-Reset up to a bounded
-budget) and transient 5xx/network errors. Writes retry ONLY explicit GitHub rate-limit refusals so a
+Reads retry HTTP 403/429 rate-limit refusals (honoring Retry-After and X-RateLimit-Reset up to a shared
+per-job budget) and transient 5xx/network errors. Writes retry ONLY explicit GitHub rate-limit refusals so a
 publish, release upload, issue create, or pull request create never runs twice on an ambiguous error.
 Real permission 403 and 404 responses fail immediately with GitHub's message logged.
 """
@@ -24,8 +24,8 @@ import sys
 import tempfile
 import time
 
-RATE_LIMIT_CAP = 1200.0
-RATE_LIMIT_BUDGET = 1200.0
+RATE_LIMIT_CAP = 600.0
+RATE_LIMIT_BUDGET = 600.0
 RATE_LIMIT_RESET_MARGIN = 1.0
 RATE_LIMIT_ATTEMPTS = 7
 RATE_LIMIT_FALLBACK_DELAYS = (15.0, 30.0, 60.0, 120.0, 240.0, 300.0, 300.0)
@@ -67,13 +67,41 @@ class EnvClock:
 
 
 class Budget:
-    def __init__(self, get_now, wait, err_stream):
+    def __init__(self, get_now, wait, err_stream, budget_file=None, max_budget=None):
         self.get_now = get_now
         self.wait = wait
         self.err_stream = err_stream
-        self.rate_budget = RATE_LIMIT_BUDGET
+        env_file = os.environ.get("GH_RETRY_BUDGET_FILE")
+        self.budget_file = pathlib.Path(budget_file or env_file) if (budget_file or env_file) else None
+        if max_budget is not None:
+            initial = float(max_budget)
+        else:
+            raw_sec = os.environ.get("GH_RETRY_BUDGET_SECONDS")
+            initial = float(raw_sec) if raw_sec else RATE_LIMIT_BUDGET
+        self.remaining = initial
         self.rate_attempts = 0
         self.transient_attempts = 0
+
+    def read_remaining(self):
+        if self.budget_file and self.budget_file.exists():
+            try:
+                return max(0.0, float(self.budget_file.read_text().strip()))
+            except (OSError, ValueError):
+                return 0.0
+        return self.remaining
+
+    def consume(self, delay):
+        current = self.read_remaining()
+        cap = min(current, RATE_LIMIT_CAP)
+        if delay > cap:
+            return False, f" wait={delay:.0f}s exceeds remaining job budget={cap:.0f}s"
+        left = max(0.0, current - delay)
+        self.remaining = left
+        if self.budget_file:
+            tmp = self.budget_file.with_name(f"{self.budget_file.name}.{os.getpid()}.tmp")
+            tmp.write_text(f"{left:.3f}\n")
+            os.replace(tmp, self.budget_file)
+        return True, ""
 
     def try_rate_limit(self, label, headers):
         delay = retry_after_seconds(headers, self.get_now())
@@ -87,11 +115,12 @@ class Budget:
         if delay is None:
             delay = RATE_LIMIT_FALLBACK_DELAYS[min(self.rate_attempts, len(RATE_LIMIT_FALLBACK_DELAYS) - 1)]
             source = "backoff"
-        cap = min(self.rate_budget, RATE_LIMIT_CAP)
-        if self.rate_attempts >= RATE_LIMIT_ATTEMPTS - 1 or delay > cap:
-            return False, (f" wait={delay:.0f}s exceeds budget={cap:.0f}s" if delay > cap else "")
+        if self.rate_attempts >= RATE_LIMIT_ATTEMPTS - 1:
+            return False, ""
+        ok, detail = self.consume(delay)
+        if not ok:
+            return False, detail
         self.rate_attempts += 1
-        self.rate_budget -= delay
         log_stderr(self.err_stream, f"{label} ({source}); sleeping {delay:.0f}s (retry {self.rate_attempts}/{RATE_LIMIT_ATTEMPTS - 1})")
         self.wait(delay)
         return True, ""
@@ -100,6 +129,9 @@ class Budget:
         if self.transient_attempts >= TRANSIENT_ATTEMPTS - 1:
             return False
         delay = TRANSIENT_DELAYS[self.transient_attempts]
+        ok, _ = self.consume(delay)
+        if not ok:
+            return False
         self.transient_attempts += 1
         log_stderr(self.err_stream, f"{label}; sleeping {delay:.0f}s (retry {self.transient_attempts}/{TRANSIENT_ATTEMPTS - 1})")
         self.wait(delay)
@@ -181,6 +213,27 @@ def is_rate_limit(status, headers, text):
     return False
 
 
+def probe_rate_limit_headers(cmd, headers, run_cmd):
+    if headers.get("retry-after") or (headers.get("x-ratelimit-remaining") == "0" and headers.get("x-ratelimit-reset")):
+        return headers
+    if not cmd or pathlib.Path(cmd[0]).name != "gh":
+        return headers
+    try:
+        probe = run_cmd([cmd[0], "api", "rate_limit"])
+    except OSError:
+        return headers
+    if probe.returncode != 0:
+        return headers
+    try:
+        payload = json.loads((probe.stdout or b"").decode("utf-8", errors="replace"))
+        core = payload.get("resources", {}).get("core", {})
+        if core.get("remaining") == 0 and isinstance(core.get("reset"), (int, float)):
+            return {**headers, "x-ratelimit-remaining": "0", "x-ratelimit-reset": str(core["reset"])}
+    except (ValueError, AttributeError):
+        pass
+    return headers
+
+
 def extract_message(body_bytes, stderr_bytes):
     text = body_bytes.decode("utf-8", errors="replace").strip()
     if text:
@@ -199,10 +252,10 @@ def format_headers(headers):
 
 
 def is_transient_read_error(status, text, curl_rc=None):
+    if curl_rc is not None and curl_rc in RETRYABLE_CURL_CODES:
+        return status is None or status in RETRYABLE_HTTP_CODES or 200 <= status < 300
     if status is not None:
         return status in RETRYABLE_HTTP_CODES
-    if curl_rc is not None:
-        return curl_rc in RETRYABLE_CURL_CODES
     return bool(TRANSIENT_RE.search(text))
 
 
@@ -214,9 +267,10 @@ def resolve_io(runner, sleep, now, stdout, stderr):
             sys.stderr.buffer if stderr is None else stderr)
 
 
-def run_release_json(gh_repo, tag, runner=None, sleep=None, now=None, stdout=None, stderr=None):
+def run_release_json(gh_repo, tag, runner=None, sleep=None, now=None, stdout=None, stderr=None, budget_file=None, max_budget=None):
     run_cmd, wait, get_now, out_stream, err_stream = resolve_io(runner, sleep, now, stdout, stderr)
-    budget, path = Budget(get_now, wait, err_stream), f"repos/{gh_repo}/releases/tags/{tag}"
+    budget = Budget(get_now, wait, err_stream, budget_file=budget_file, max_budget=max_budget)
+    path = f"repos/{gh_repo}/releases/tags/{tag}"
     for _ in range(MAX_ITERATIONS):
         result = run_cmd(["gh", "api", "-i", path])
         status, headers, body = parse_http_output(result.stdout or b"")
@@ -241,9 +295,9 @@ def run_release_json(gh_repo, tag, runner=None, sleep=None, now=None, stdout=Non
     return 2
 
 
-def run_command(cmd, mode="read", runner=None, sleep=None, now=None, stdout=None, stderr=None):
+def run_command(cmd, mode="read", runner=None, sleep=None, now=None, stdout=None, stderr=None, budget_file=None, max_budget=None):
     run_cmd, wait, get_now, out_stream, err_stream = resolve_io(runner, sleep, now, stdout, stderr)
-    budget = Budget(get_now, wait, err_stream)
+    budget = Budget(get_now, wait, err_stream, budget_file=budget_file, max_budget=max_budget)
     for _ in range(MAX_ITERATIONS):
         result = run_cmd(cmd)
         raw_out, raw_err = result.stdout or b"", result.stderr or b""
@@ -254,10 +308,12 @@ def run_command(cmd, mode="read", runner=None, sleep=None, now=None, stdout=None
         status, headers, _ = parse_http_output(raw_out)
         combined = raw_out.decode("utf-8", errors="replace") + "\n" + raw_err.decode("utf-8", errors="replace")
         if is_rate_limit(status, headers, combined):
+            headers = probe_rate_limit_headers(cmd, headers, run_cmd)
             ok, detail = budget.try_rate_limit(f"gh_retry: rate limited on {cmd[0]} {mode}", headers)
             if ok:
                 continue
-            log_stderr(err_stream, f"gh_retry: rate limit exhausted for {cmd[0]} {mode}{detail} {format_headers(headers)}")
+            message = extract_message(raw_out, raw_err)
+            log_stderr(err_stream, f"gh_retry: rate limit exhausted for {cmd[0]} {mode}{detail} {format_headers(headers)} message={json.dumps(message)}")
         elif mode == "read" and is_transient_read_error(status, combined) and budget.try_transient(f"gh_retry: transient read error on {cmd[0]}"):
             continue
         write_bytes(out_stream, raw_out)
@@ -266,9 +322,10 @@ def run_command(cmd, mode="read", runner=None, sleep=None, now=None, stdout=None
     return 1
 
 
-def run_curl_read(output_path, curl_args, runner=None, sleep=None, now=None, stderr=None):
+def run_curl_read(output_path, curl_args, runner=None, sleep=None, now=None, stderr=None, budget_file=None, max_budget=None):
     run_cmd, wait, get_now, _, err_stream = resolve_io(runner, sleep, now, None, stderr)
-    budget, out_file = Budget(get_now, wait, err_stream), pathlib.Path(output_path)
+    budget = Budget(get_now, wait, err_stream, budget_file=budget_file, max_budget=max_budget)
+    out_file = pathlib.Path(output_path)
     filtered_args = [arg for arg in curl_args if arg not in ("-f", "--fail")]
     for _ in range(MAX_ITERATIONS):
         fd, hdr_name = tempfile.mkstemp(prefix="gh-retry-hdr-")

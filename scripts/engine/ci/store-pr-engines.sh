@@ -42,7 +42,13 @@ engines_gh_read() { GH_TOKEN=$ENGINES_TOKEN gh_retry_read gh "$@"; }
 engines_gh_write() { GH_TOKEN=$ENGINES_TOKEN gh_retry_write gh "$@"; }
 command -v age >/dev/null || sudo apt-get install -y -qq age >/dev/null
 identity=$(mktemp)
-trap 'rm -f "$identity"' EXIT
+budget_file=""
+if [ -z "${GH_RETRY_BUDGET_FILE:-}" ]; then
+  budget_file=$(mktemp)
+  printf '%s\n' "${GH_RETRY_BUDGET_SECONDS:-600}" >"$budget_file"
+  export GH_RETRY_BUDGET_FILE=$budget_file
+fi
+trap 'rm -f "$identity" ${budget_file:+"$budget_file"}' EXIT
 printf '%s\n' "$AGE_IDENTITY" >"$identity"
 rm -rf "$work" && mkdir -p "$work"
 echo '[]' >"$work/stored.json"

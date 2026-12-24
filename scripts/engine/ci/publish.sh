@@ -49,6 +49,14 @@ if [ "$check" = 0 ]; then
   mkdir -p "$dest" "$AC_LOCK_ROOT"
 fi
 gh_repo=${GITHUB_REPOSITORY:-ardia-browser/ardia}
+if [ -z "${GH_RETRY_BUDGET_FILE:-}" ]; then
+  GH_RETRY_BUDGET_FILE=$(mktemp)
+  trap 'rm -f "$GH_RETRY_BUDGET_FILE"' EXIT
+  default_budget=600
+  [ "$check" = 0 ] || default_budget=60
+  printf '%s\n' "${GH_RETRY_BUDGET_SECONDS:-$default_budget}" >"$GH_RETRY_BUDGET_FILE"
+  export GH_RETRY_BUDGET_FILE
+fi
 
 release_json() {
   python3 -I "${ci_dir:-$repo/scripts/engine/ci}/gh_retry.py" release-json "$gh_repo" "$1"

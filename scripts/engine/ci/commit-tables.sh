@@ -30,6 +30,12 @@ done
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 ci_dir=$(cd "$(dirname "$0")" && pwd)
 gh_repo=${GITHUB_REPOSITORY:-ardia-browser/ardia}
+if [ -z "${GH_RETRY_BUDGET_FILE:-}" ]; then
+  GH_RETRY_BUDGET_FILE=$(mktemp)
+  trap 'rm -f "$GH_RETRY_BUDGET_FILE"' EXIT
+  printf '%s\n' "${GH_RETRY_BUDGET_SECONDS:-300}" >"$GH_RETRY_BUDGET_FILE"
+  export GH_RETRY_BUDGET_FILE
+fi
 gh_retry_read() { python3 -I "$ci_dir/gh_retry.py" read -- "$@"; }
 gh_retry_write() { python3 -I "$ci_dir/gh_retry.py" write -- "$@"; }
 fetch_branches() {

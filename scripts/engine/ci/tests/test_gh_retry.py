@@ -68,7 +68,7 @@ class GhRetryUnitTest(unittest.TestCase):
     def test_release_json_waits_for_rate_limit_reset_and_succeeds(self):
         limited = (
             1,
-            b"HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1600\r\n\r\n"
+            b"HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1500\r\n\r\n"
             b'{"message":"API rate limit exceeded for installation"}',
             b"gh: API rate limit exceeded (HTTP 403)\n",
         )
@@ -87,7 +87,7 @@ class GhRetryUnitTest(unittest.TestCase):
                                        stdout=out, stderr=err)
         self.assertEqual(rc, 0)
         self.assertEqual(bytes(out), b'{"prerelease":true}')
-        self.assertEqual(sleeps, [601.0])
+        self.assertEqual(sleeps, [501.0])
         self.assertEqual(len(calls), 2)
 
     def test_release_json_respects_http_date_retry_after_and_429(self):
@@ -130,7 +130,7 @@ class GhRetryUnitTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertEqual(sleeps, [])
         self.assertEqual(len(calls), 1)
-        self.assertIn("exceeds budget", err.decode())
+        self.assertIn("exceeds remaining job budget", err.decode())
         self.assertIn("API rate limit exceeded", err.decode())
 
     def test_release_json_fails_immediately_on_permission_403_with_message_and_redacts_token(self):
@@ -160,6 +160,7 @@ class GhRetryUnitTest(unittest.TestCase):
         runner, calls = self.fake_run([
             (1, b"", b"gh: 502 Bad Gateway (HTTP 502)\n"),
             (1, b"", b"gh: API rate limit exceeded for installation (HTTP 403)\n"),
+            (1, b"", b"probe unavailable\n"),
             (0, b"ok\n", b""),
         ])
         sleeps = []
@@ -169,7 +170,7 @@ class GhRetryUnitTest(unittest.TestCase):
                                   sleep=sleeps.append, now=lambda: 1000.0, stdout=out, stderr=err)
         self.assertEqual(rc, 0)
         self.assertEqual(bytes(out), b"ok\n")
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         self.assertEqual(len(sleeps), 2)
 
         for label, stderr_msg in (
@@ -189,7 +190,9 @@ class GhRetryUnitTest(unittest.TestCase):
     def test_write_retries_only_rate_limit_refusals_and_never_5xx_or_network_errors(self):
         runner, calls = self.fake_run([
             (1, b"", b"gh: API rate limit exceeded for installation (HTTP 403)\n"),
+            (1, b"", b"probe unavailable\n"),
             (1, b"", b"gh: HTTP 429: Too Many Requests\n"),
+            (1, b"", b"probe unavailable\n"),
             (0, b"https://github.com/o/r/issues/1\n", b""),
         ])
         sleeps = []
@@ -198,7 +201,7 @@ class GhRetryUnitTest(unittest.TestCase):
         rc = self.mod.run_command(["gh", "issue", "create"], mode="write", runner=runner,
                                   sleep=sleeps.append, now=lambda: 1000.0, stdout=out, stderr=err)
         self.assertEqual(rc, 0)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 5)
         self.assertEqual(len(sleeps), 2)
 
         for label, stderr_msg in (
@@ -282,6 +285,70 @@ class GhRetryUnitTest(unittest.TestCase):
         self.assertEqual(rc, 63)
         self.assertEqual(len(calls), 1)
         self.assertEqual(sleeps, [])
+
+        runner, calls = self.fake_run([
+            write_curl(b"HTTP/1.1 200 OK\r\n\r\n", b"PARTIAL", rc=18),
+            write_curl(b"HTTP/1.1 200 OK\r\n\r\n", b"COMPLETE", rc=0),
+        ])
+        sleeps = []
+        err = bytearray()
+        rc = self.mod.run_curl_read(str(dest), ["https://api.github.com/x"],
+                                    runner=runner, sleep=sleeps.append, now=lambda: 1000.0, stderr=err)
+        self.assertEqual(rc, 0)
+        self.assertEqual(dest.read_bytes(), b"COMPLETE")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [10.0])
+
+    def test_shared_job_budget_caps_several_refused_commands_in_a_row_and_probes_rate_limit(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="gh-retry-budget-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        budget_file = tmp / "budget"
+        budget_file.write_text("300\n")
+        clock = [1000.0]
+        sleeps = []
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        def probe_json(reset):
+            return json.dumps({"resources": {"core": {"remaining": 0, "reset": reset}}}).encode()
+
+        runner1, _ = self.fake_run([
+            (1, b"", b"gh: API rate limit exceeded for installation (HTTP 403)\n"),
+            (0, probe_json(1120), b""),
+            (0, b"first\n", b""),
+        ])
+        out1, err1 = bytearray(), bytearray()
+        rc1 = self.mod.run_command(["gh", "api", "repos/o/r/releases/tags/t"], mode="read", runner=runner1,
+                                   sleep=fake_sleep, now=lambda: clock[0], stdout=out1, stderr=err1, budget_file=budget_file)
+        self.assertEqual(rc1, 0)
+        self.assertEqual(sleeps, [121.0])
+
+        runner2, _ = self.fake_run([
+            (1, b"", b"gh: API rate limit exceeded for installation (HTTP 403)\n"),
+            (0, probe_json(1271), b""),
+            (0, b"second\n", b""),
+        ])
+        out2, err2 = bytearray(), bytearray()
+        rc2 = self.mod.run_command(["gh", "api", "repos/o/r/commits/refs/tags/t"], mode="read", runner=runner2,
+                                   sleep=fake_sleep, now=lambda: clock[0], stdout=out2, stderr=err2, budget_file=budget_file)
+        self.assertEqual(rc2, 0)
+        self.assertEqual(sleeps, [121.0, 151.0])
+
+        runner3, calls3 = self.fake_run([
+            (1, b"", b"gh: API rate limit exceeded for installation (HTTP 403)\n"),
+            (0, probe_json(1332), b""),
+        ])
+        out3, err3 = bytearray(), bytearray()
+        rc3 = self.mod.run_command(["gh", "issue", "create"], mode="write", runner=runner3,
+                                   sleep=fake_sleep, now=lambda: clock[0], stdout=out3, stderr=err3, budget_file=budget_file)
+        self.assertEqual(rc3, 1)
+        self.assertEqual(len(calls3), 2)
+        self.assertEqual(sleeps, [121.0, 151.0])
+        self.assertLessEqual(sum(sleeps), 300.0)
+        self.assertIn("exceeds remaining job budget=28s", err3.decode())
+        self.assertIn("API rate limit exceeded for installation", err3.decode())
 
 
 class EngineShellRetryIntegrationTest(unittest.TestCase):

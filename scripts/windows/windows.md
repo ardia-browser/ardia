@@ -379,13 +379,12 @@ The bullets below that name the React Native app describe what it did, for an up
   app text field is focused while the keyboard is in a page of the field's own window (the command bar, the find bar,
   an empty pane's search field), `ArdiaFocus.takeKeyboardFromPage` activates that window. A page that hides or
   closes leaves full screen, as the Mac's does.
-- Win+Up, Win+Down, Win+Left, Win+Right and Win+Z work while a page has the keyboard (#2148, #15924). The shell acts on
-  the window in front when the Windows key goes down, and a page's own window can't be snapped. So `page_keys.rs` gives
-  the app window the keyboard on every Windows key press over a page, on purpose: the page sees one blur and focus. No
-  key is sent with `SendInput`, which the shell ignores while the Windows key is held. The page gets the keyboard back
-  at the key-up of any other key pressed with the Windows key (V, the period, H), about 150 ms after the Windows key is
-  let go, or, when Start or another program came to the front, once the app window is in front again. The key's state is
-  read with `GetAsyncKeyState`, since the shell eats its key-up when a tap opens Start.
+- Win+Up, Win+Down, Win+Left, Win+Right and Win+Z work while a page has the keyboard (#2148, #15924). A page's own
+  window can't be snapped, so `page_keys.rs` gives the app window the keyboard at the arrow or Z, on purpose, and the
+  page gets it back 150 ms after the Windows key is up. The thread hook never sees those key-downs, so a low-level
+  keyboard hook is in place while the Windows key is down over a page, for 5 s at most. It passes every key on and keeps
+  none. No other key moves the keyboard: giving it back at the key-up of V or the period closed the clipboard and emoji
+  panels.
 - Find in page is the app's bar, as on the Mac. Ctrl+F in a page reaches the app's `findInPage` through `MenuKeyboard`'s
   thread keyboard hook, which sees keys meant for the page windows (the hosted windows have no Chromium shortcuts), so
   Chromium's own find bar never shows. React Native for Windows fires both `onKeyDown` and `onSubmitEditing` for one

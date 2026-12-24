@@ -6,6 +6,7 @@ use ardia_state::TabId;
 use ardia_ui::UiHost as _;
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, Task};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetFocus, GetKeyState, GetKeyboardLayout, GetKeyboardState, HKL,
@@ -14,19 +15,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GA_ROOT, GW_OWNER, GetAncestor, GetClassNameW, GetWindow, HC_ACTION, HHOOK,
-    IsWindow, IsWindowVisible, MSG, PM_REMOVE, PostMessageW, RegisterWindowMessageW, SendMessageW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN,
-    WM_KEYUP, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    IsWindow, IsWindowVisible, KBDLLHOOKSTRUCT, MSG, PM_REMOVE, PostMessageW,
+    RegisterWindowMessageW, SendMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_GETMESSAGE,
+    WH_KEYBOARD_LL, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSDEADCHAR,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
-
-use crate::AppCoordinator;
 
 const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
 const PAGE_WINDOW_CLASS_PREFIX: &str = "Chrome_WidgetWin_";
 const MODIFIERS: [u16; 5] = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
 const SNAP_KEYS: [u16; 5] = [VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_Z];
-const WINDOWS_KEY_SETTLES: Duration = Duration::from_millis(150);
-const WINDOWS_KEY_LIMIT: Duration = Duration::from_secs(5);
+const WINDOWS_KEYS: [u16; 2] = [VK_LWIN, VK_RWIN];
+const SNAP_SETTLES: Duration = Duration::from_millis(150);
+const SNAP_LIMIT: Duration = Duration::from_secs(5);
 static DEVTOOLS_FOCUS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| unsafe {
     RegisterWindowMessageW(windows_sys::w!("Ardia.DockedDevToolsFocused"))
 });
@@ -58,20 +59,13 @@ enum Route {
     CopyTo(isize),
 }
 
-struct WindowsKeyHold {
-    taken: Taken,
-    page: isize,
-    down: bool,
-    over: bool,
-    before: [u8; 256],
-    _timer: Task<()>,
-}
-
 struct PageKeys {
     watched: Vec<Watched>,
     claims: Vec<Claim>,
     modifiers: Vec<HeldModifier>,
-    holds: Vec<WindowsKeyHold>,
+    owed: Option<(Taken, isize)>,
+    _snap_timer: Option<Task<()>>,
+    snap_hook: HHOOK,
     hook: HHOOK,
 }
 
@@ -82,7 +76,21 @@ impl PageKeys {
         let owners: Vec<isize> = self.watched.iter().map(|watched| watched.owner).collect();
         self.claims.retain(|claim| owners.contains(&claim.owner));
         self.modifiers.retain(|held| owners.contains(&held.owner));
-        self.holds.retain(|hold| owners.contains(&hold.taken.owner));
+        self.owed
+            .take_if(|(taken, _)| !owners.contains(&taken.owner));
+        self.unhook_snap_keys();
+    }
+
+    fn unhook_snap_keys(&mut self) {
+        unsafe { UnhookWindowsHookEx(self.snap_hook) };
+        self.snap_hook = std::ptr::null_mut();
+    }
+
+    fn windows_key_came_up(&mut self) {
+        self.unhook_snap_keys();
+        if let Some((taken, _)) = &self.owed {
+            self._snap_timer = Some(end_snap_after(&taken.cx, SNAP_SETTLES));
+        }
     }
 
     fn watching(&self, owner: isize) -> Option<(AnyWindowHandle, AsyncApp)> {
@@ -132,10 +140,6 @@ impl PageKeys {
             key,
             scan,
         });
-        self.hold_modifiers(owner, held);
-    }
-
-    fn hold_modifiers(&mut self, owner: isize, held: impl Fn(u16) -> bool) {
         for modifier in MODIFIERS.into_iter().filter(|modifier| held(*modifier)) {
             let held = HeldModifier {
                 owner,
@@ -195,7 +199,9 @@ thread_local! {
             watched: Vec::new(),
             claims: Vec::new(),
             modifiers: Vec::new(),
-            holds: Vec::new(),
+            owed: None,
+            _snap_timer: None,
+            snap_hook: std::ptr::null_mut(),
             hook: std::ptr::null_mut(),
         })
     };
@@ -206,7 +212,7 @@ thread_local! {
 struct Keyboard {
     give: fn(HWND),
     holder: fn() -> HWND,
-    windows_key_down: fn() -> bool,
+    down: fn(u16) -> bool,
 }
 
 impl Keyboard {
@@ -215,9 +221,7 @@ impl Keyboard {
             SetFocus(window);
         },
         holder: || unsafe { GetFocus() },
-        windows_key_down: || unsafe {
-            GetAsyncKeyState(i32::from(VK_LWIN)) < 0 || GetAsyncKeyState(i32::from(VK_RWIN)) < 0
-        },
+        down: |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 },
     };
 
     fn moves_to(self, window: HWND) -> bool {
@@ -231,7 +235,7 @@ struct Taken {
     window: AnyWindowHandle,
     cx: AsyncApp,
     focused: Option<gpui::FocusHandle>,
-    asked: Vec<(Weak<AppCoordinator>, TabId)>,
+    asked: Option<(Weak<crate::AppCoordinator>, TabId)>,
 }
 
 fn give_back_if_untouched(taken: Taken, page: isize) {
@@ -240,7 +244,7 @@ fn give_back_if_untouched(taken: Taken, page: isize) {
         window,
         cx,
         focused,
-        mut asked,
+        asked,
     } = taken;
     cx.spawn(async move |cx| {
         let keyboard = KEYBOARD.get();
@@ -255,91 +259,88 @@ fn give_back_if_untouched(taken: Taken, page: isize) {
         let page_shown =
             unsafe { IsWindow(page as HWND) != 0 && IsWindowVisible(page as HWND) != 0 };
         let untouched = unchanged && (keyboard.holder)() == owner as HWND;
-        let switched = asked.iter().any(|(_, tab)| *tab != asked[0].1);
-        if untouched && page_shown && !switched {
+        if untouched && page_shown {
             (keyboard.give)(page as HWND);
-        } else if untouched && let Some((app, tab)) = asked.pop() {
+        } else if untouched && let Some((app, tab)) = asked {
             app.upgrade().and_then(|app| app.focus_page(tab));
         }
     })
     .detach();
 }
 
-fn hold_for_windows_key(page: HWND, pressed: usize) -> Option<()> {
-    let keyboard = KEYBOARD.get();
-    let owner = hosted_page_owner(page)?;
-    let (window, mut cx) = PAGE_KEYS.with_borrow(|keys| keys.watching(owner))?;
-    let focused = cx.update_window(window, |_, window, cx| window.focused(cx));
-    let focused = focused.ok()?;
-    keyboard.moves_to(owner as HWND).then_some(())?;
-    let mut before = [0u8; 256];
-    unsafe { GetKeyboardState(before.as_mut_ptr()) };
-    let held = move |key: u16| usize::from(key) == pressed || before[usize::from(key)] & 0x80 != 0;
-    let timer = end_hold_after(&cx, owner, WINDOWS_KEY_LIMIT);
+fn watch_for_snap_key(target: HWND) -> Option<()> {
+    let page_owner = hosted_page_owner(target);
     PAGE_KEYS.with_borrow_mut(|keys| {
-        keys.hold_modifiers(owner, held);
-        keys.holds.retain(|hold| hold.taken.owner != owner);
-        keys.holds.push(WindowsKeyHold {
-            taken: Taken {
-                owner,
-                window,
-                cx,
-                focused,
-                asked: Vec::new(),
-            },
-            page: page as isize,
-            down: true,
-            over: false,
-            before,
-            _timer: timer,
-        });
-    });
-    Some(())
-}
-
-fn end_hold_after(cx: &AsyncApp, owner: isize, time: Duration) -> Task<()> {
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(time).await;
-        end_windows_key(|hold| hold.taken.owner == owner);
+        let owed = keys.owed.as_ref().map(|(taken, _)| taken.owner);
+        let owner = page_owner.or(owed.filter(|owner| *owner == target as isize))?;
+        let (_, cx) = keys.watching(owner)?;
+        keys.unhook_snap_keys();
+        keys._snap_timer = Some(end_snap_after(&cx, SNAP_LIMIT));
+        keys.snap_hook = unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(snap_hook), module, 0)
+        };
+        Some(())
     })
 }
 
-fn follow_windows_key(hold: &mut WindowsKeyHold) -> bool {
-    let down = (KEYBOARD.get().windows_key_down)();
-    if hold.down != down {
-        let time = [WINDOWS_KEY_SETTLES, WINDOWS_KEY_LIMIT][usize::from(down)];
-        hold.down = down;
-        hold._timer = end_hold_after(&hold.taken.cx, hold.taken.owner, time);
-    }
-    false
-}
-
-fn end_windows_key(ends: impl Fn(&mut WindowsKeyHold) -> bool) {
-    let has_keyboard = |owner: isize| {
-        let holder = (KEYBOARD.get().holder)();
-        hosted_page_owner(holder).unwrap_or(holder as isize) == owner
+fn take_for_snap_key() -> Option<()> {
+    let keyboard = KEYBOARD.get();
+    let page = (keyboard.holder)();
+    let owner = hosted_page_owner(page)?;
+    let (window, mut cx) = PAGE_KEYS.with_borrow(|keys| keys.watching(owner))?;
+    let focused = cx.update_window(window, |_, window, cx| window.focused(cx));
+    let taken = Taken {
+        owner,
+        window,
+        cx,
+        focused: focused.ok()?,
+        asked: None,
     };
-    let ended = PAGE_KEYS.with_borrow_mut(|keys| {
-        for hold in &mut keys.holds {
-            hold.over |= ends(hold);
-        }
-        let mut holds = keys.holds.iter();
-        let at = holds.position(|hold| hold.over && has_keyboard(hold.taken.owner))?;
-        Some(keys.holds.swap_remove(at))
-    });
-    if let Some(hold) = ended {
-        give_back_if_untouched(hold.taken, hold.page);
-    }
+    keyboard.moves_to(owner as HWND).then_some(())?;
+    PAGE_KEYS.with_borrow_mut(|keys| keys.owed = Some((taken, page as isize)));
+    Some(())
 }
 
-pub(crate) fn page_may_focus(app: &AppCoordinator, tab: &TabId) -> Option<()> {
+fn end_snap_after(cx: &AsyncApp, time: Duration) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(time).await;
+        let owed = PAGE_KEYS.with_borrow_mut(|keys| {
+            keys.unhook_snap_keys();
+            keys.owed.take()
+        });
+        if let Some((taken, page)) = owed {
+            give_back_if_untouched(taken, page);
+        }
+    })
+}
+
+unsafe extern "system" fn snap_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut held = true;
+    if code == HC_ACTION as i32 {
+        let key = unsafe { (*(lparam as *const KBDLLHOOKSTRUCT)).vkCode } as u16;
+        let down = [WM_KEYDOWN, WM_SYSKEYDOWN].contains(&(wparam as u32));
+        held = (down || !WINDOWS_KEYS.contains(&key))
+            && WINDOWS_KEYS.map(KEYBOARD.get().down) != [false; 2];
+        if held && down && SNAP_KEYS.contains(&key) {
+            take_for_snap_key();
+        }
+    }
+    let passed = unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
+    if !held {
+        PAGE_KEYS.with_borrow_mut(PageKeys::windows_key_came_up);
+    }
+    passed
+}
+
+pub(crate) fn page_may_focus(app: &crate::AppCoordinator, tab: &TabId) -> Option<()> {
     let state = app.store().snapshot();
     let shown = state.tab(tab.as_str());
     let window = shown.and_then(|tab| app.gpui_window(&tab.window_id));
     PAGE_KEYS.with_borrow_mut(|keys| {
-        let mut holds = keys.holds.iter_mut();
-        let hold = holds.find(|hold| !hold.over && Some(hold.taken.window) == window);
-        let asked = hold.map(|hold| hold.taken.asked.push((app.weak(), tab.clone())));
+        let owed = keys.owed.as_mut();
+        let owed = owed.filter(|(taken, _)| Some(taken.window) == window);
+        let asked = owed.map(|(taken, _)| taken.asked = Some((app.weak(), tab.clone())));
         asked.is_none().then_some(())
     })
 }
@@ -496,7 +497,7 @@ fn taken_for(
             window,
             cx,
             focused,
-            asked: Vec::new(),
+            asked: None,
         }),
         Err(_) => {
             if unsafe { IsWindow(owner as HWND) } == 0 {
@@ -538,9 +539,8 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let repeat = lparam & (1 << 30) != 0;
-            let key = wparam & 0xFFFF;
-            if !repeat && [VK_LWIN, VK_RWIN].map(usize::from).contains(&key) {
-                hold_for_windows_key(target, key);
+            if !repeat && WINDOWS_KEYS.contains(&(wparam as u16)) {
+                watch_for_snap_key(target);
                 return Route::Leave;
             }
             let again = PAGE_KEYS.with_borrow_mut(|keys| {
@@ -583,12 +583,10 @@ fn route(message: u32, target: HWND, wparam: WPARAM, lparam: LPARAM) -> Route {
             Route::Redirect(owner)
         }
         WM_KEYUP | WM_SYSKEYUP => {
-            let key = wparam & 0xFFFF;
-            let mut keeps_hold = MODIFIERS.into_iter().chain(SNAP_KEYS).map(usize::from);
-            if !keeps_hold.any(|kept| kept == key) {
-                end_windows_key(|hold| std::mem::take(&mut hold.before[key & 0xFF]) & 0x80 == 0);
+            if WINDOWS_KEYS.contains(&(wparam as u16)) {
+                PAGE_KEYS.with_borrow_mut(PageKeys::windows_key_came_up);
             }
-            PAGE_KEYS.with_borrow_mut(|keys| keys.release(target as isize, key))
+            PAGE_KEYS.with_borrow_mut(|keys| keys.release(target as isize, wparam & 0xFFFF))
         }
         WM_CHAR | WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => PAGE_KEYS
             .with_borrow(|keys| keys.typed_by_claimed_key(target as isize, scan_of(lparam))),
@@ -600,7 +598,6 @@ unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM
     if code == HC_ACTION as i32 && wparam == PM_REMOVE as WPARAM && lparam != 0 {
         let queued = lparam as *mut MSG;
         let seen = unsafe { std::ptr::read_unaligned(queued) };
-        end_windows_key(follow_windows_key);
         match route(seen.message, seen.hwnd, seen.wParam, seen.lParam) {
             Route::Leave => {}
             Route::Redirect(owner) => unsafe {
@@ -822,7 +819,7 @@ mod tests {
                 }
             },
             holder: || FAKE_FOCUS.get() as HWND,
-            windows_key_down: || WINDOWS_KEY_DOWN.get(),
+            down: |_| WINDOWS_KEY_DOWN.get(),
         });
     }
 
@@ -1214,7 +1211,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_windows_key_over_a_page_puts_its_window_in_front_until_the_key_is_done(
+    fn a_snap_key_over_a_page_puts_its_window_in_front_until_the_windows_key_is_up(
         cx: &mut gpui::TestAppContext,
     ) {
         use ardia_ui::UiHost;
@@ -1238,7 +1235,7 @@ mod tests {
                     .map(|tab| tab.id.clone())
             })
             .expect("the window's tab");
-        let app = AppCoordinator::new(
+        let app = crate::AppCoordinator::new(
             store,
             std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
             crate::coordinator::CoordinatorConfig {
@@ -1256,75 +1253,79 @@ mod tests {
         }
         keyboard_moves(true);
         let (page, owner) = (ardia.page as isize, ardia.owner as isize);
-        let press = |over: &Hosted| {
-            FAKE_FOCUS.set(over.page as isize);
-            WINDOWS_KEY_DOWN.set(true);
-            assert_eq!(sent(over.page, WM_KEYDOWN, VK_LWIN, true), over.page);
-            assert_eq!(FAKE_FOCUS.get(), over.owner as isize);
+        let pressed = |over: &Hosted, key: u16, message: u32| {
+            if WINDOWS_KEYS.contains(&key) {
+                WINDOWS_KEY_DOWN.set(message == WM_KEYDOWN);
+            }
+            if PAGE_KEYS.with_borrow(|keys| !keys.snap_hook.is_null()) {
+                let mut event: KBDLLHOOKSTRUCT = unsafe { std::mem::zeroed() };
+                event.vkCode = u32::from(key);
+                let event = &raw const event as LPARAM;
+                unsafe { snap_hook(HC_ACTION as i32, message as WPARAM, event) };
+            }
+            if WINDOWS_KEYS.contains(&key) {
+                sent(over.page, message, key, true);
+            }
         };
+        let hooked = || PAGE_KEYS.with_borrow(|keys| !keys.snap_hook.is_null());
         let wait = |time: Duration, cx: &mut gpui::TestAppContext| {
             cx.executor().advance_clock(time);
             cx.run_until_parked();
         };
-        let let_go = |over: &Hosted, cx: &mut gpui::TestAppContext| {
-            WINDOWS_KEY_DOWN.set(false);
-            sent(over.owner, WM_KEYUP, VK_LWIN, true);
-            wait(WINDOWS_KEY_SETTLES, cx);
-        };
 
+        FAKE_FOCUS.set(page);
+        pressed(&ardia, VK_LWIN, WM_KEYDOWN);
+        pressed(&ardia, 0x56, WM_KEYDOWN);
+        pressed(&ardia, 0x56, WM_KEYUP);
+        assert_eq!(FAKE_FOCUS.get(), page, "Win+V moves nothing");
+        assert!(hooked());
         assert!(page_may_focus(&app, &tab).is_some());
-        {
-            let _typing = Held::keys(&[T]);
-            press(&ardia);
-        }
+        pressed(&ardia, VK_SHIFT, WM_KEYDOWN);
+        pressed(&ardia, VK_LEFT, WM_KEYDOWN);
+        assert_eq!(FAKE_FOCUS.get(), owner);
         assert!(
             page_may_focus(&app, &tab).is_none(),
             "Ardia doesn't focus the page while the Windows key is down"
         );
-        sent(ardia.owner, WM_KEYUP, T, true);
-        sent(ardia.owner, WM_KEYUP, VK_UP, true);
-        wait(WINDOWS_KEY_SETTLES, cx);
-        assert_eq!(
-            FAKE_FOCUS.get(),
-            owner,
-            "arrows and a key that was already down keep the hold"
-        );
-        let_go(&ardia, cx);
-        assert_eq!(FAKE_FOCUS.get(), page, "letting go gives the page back");
+        pressed(&ardia, VK_LWIN, WM_KEYUP);
+        assert!(!hooked());
+        assert_eq!(FAKE_FOCUS.get(), owner, "the snap settles first");
+        wait(SNAP_SETTLES, cx);
+        assert_eq!(FAKE_FOCUS.get(), page, "then the page gets it back");
         assert!(page_may_focus(&app, &tab).is_some());
 
-        press(&ardia);
-        wait(WINDOWS_KEY_LIMIT - WINDOWS_KEY_SETTLES, cx);
-        sent(ardia.owner, WM_KEYUP, 0x56, true);
-        cx.run_until_parked();
-        assert_eq!(FAKE_FOCUS.get(), page, "Win+V pastes into the page");
-        press(&ardia);
-        wait(WINDOWS_KEY_SETTLES, cx);
-        assert_eq!(
-            FAKE_FOCUS.get(),
-            owner,
-            "an earlier press doesn't end this one"
-        );
+        pressed(&ardia, VK_LWIN, WM_KEYDOWN);
+        WINDOWS_KEY_DOWN.set(false);
+        assert!(hooked(), "the lock screen hides the Windows key's release");
+        pressed(&ardia, VK_LEFT, WM_KEYDOWN);
+        assert_eq!(FAKE_FOCUS.get(), page, "so a later arrow is the page's");
+        assert!(!hooked());
 
-        FAKE_FOCUS.set(0);
-        let_go(&ardia, cx);
-        assert_eq!(FAKE_FOCUS.get(), 0, "Start keeps the keyboard");
-        press(&other);
-        let_go(&other, cx);
+        pressed(&ardia, VK_LWIN, WM_KEYDOWN);
+        wait(SNAP_LIMIT, cx);
+        assert!(!hooked(), "a press never keeps the hook past its limit");
+
+        pressed(&ardia, VK_LWIN, WM_KEYDOWN);
+        pressed(&ardia, VK_UP, WM_KEYDOWN);
+        assert_eq!(FAKE_FOCUS.get(), owner);
+        FAKE_FOCUS.set(other.page as isize);
+        pressed(&other, VK_UP, WM_KEYDOWN);
+        assert_eq!(FAKE_FOCUS.get(), other.owner as isize);
+        assert!(
+            page_may_focus(&app, &tab).is_some(),
+            "the window left behind can focus its page again"
+        );
+        pressed(&other, VK_LWIN, WM_KEYUP);
+        wait(SNAP_SETTLES, cx);
         assert_eq!(FAKE_FOCUS.get(), other.page as isize);
-        FAKE_FOCUS.set(owner);
-        sent(ardia.owner, WM_KEYDOWN, T, true);
-        cx.run_until_parked();
-        assert_eq!(
-            FAKE_FOCUS.get(),
-            page,
-            "leaving Start gives the page back, whatever another window did meanwhile"
-        );
 
-        press(&ardia);
+        FAKE_FOCUS.set(page);
+        pressed(&ardia, VK_LWIN, WM_KEYDOWN);
+        pressed(&ardia, VK_UP, WM_KEYDOWN);
         forget(handle);
-        let_go(&ardia, cx);
-        assert_eq!(FAKE_FOCUS.get(), owner, "a closed window's hold is dropped");
+        assert!(!hooked());
+        wait(SNAP_LIMIT, cx);
+        assert_eq!(FAKE_FOCUS.get(), owner, "a closed window is owed nothing");
         forget(other_handle);
     }
 

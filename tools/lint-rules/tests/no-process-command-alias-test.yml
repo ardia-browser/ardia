@@ -12,6 +12,8 @@ valid:
   - "use std::process::{Child, CommandArgs}; use crate::cli::Command; type Cmd = Command;"
   - "use std::process::{Child as Command}; type Cmd = Command;"
   - "use std::process::{Child /* Command */}; use crate::cli::Command; type Cmd = Command;"
+  - "use crate::cli::{Args, Command}; type Cmd = Command;"
+  - "use crate::subprocess::{Command}; type Cmd = Command;"
 invalid:
   - "use std::process::Command as Cmd;"
   - "use tokio::process::Command as TokioCommand;"
@@ -22,4 +24,5 @@ invalid:
   - "use std::process::Command; type Cmd = Command;"
   - "use std::process::{Child, Command}; type Cmd = Command;"
   - "use std::process::{Child, /* spawn */ Command}; type Cmd = Command;"
+  - "use tokio::process::{unix::{pipe}, Command}; type Cmd = Command;"
   - "use std::{io, process::{\n    Child,\n    Command,\n}}; type Cmd = Command;"

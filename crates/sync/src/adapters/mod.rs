@@ -6,6 +6,7 @@ pub mod history;
 pub mod passwords;
 pub mod pinned;
 pub mod settings;
+pub mod spaces;
 pub mod tabs;
 #[cfg(test)]
 pub(crate) mod tests_support;
@@ -158,6 +159,7 @@ pub struct CycleContext {
 pub struct DeviceDetails {
     pub version: Option<String>,
     pub os: Option<String>,
+    pub machine: Option<String>,
 }
 
 impl CycleContext {

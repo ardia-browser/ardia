@@ -338,6 +338,12 @@ impl AppCoordinator {
             if let Some((kind, message)) = worst.message(&note.name) {
                 me.notify(kind, message);
             }
+            if whole
+                && worst <= DataLeft::UntilRestart
+                && let Err(problem) = me.store().tell_sync_deleted(&note.profile)
+            {
+                log::warn!("sync isn't told of a deleted profile: {problem}");
+            }
             let asks_again = left.iter().any(|left| match left {
                 DataLeft::StillOnDisk | DataLeft::Unanswered => true,
                 DataLeft::Refused => !whole,

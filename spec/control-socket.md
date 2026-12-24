@@ -174,7 +174,10 @@ UI update still happens.
   `refused` (Ardia won't do that, with the reason), `failed` (it tried and it didn't happen), `password_manager_plugin`
   (the profile's passwords are kept by a password-manager plugin, see Secrets). A new code needs a new protocol number
   unless only methods new in the same release answer it: `password_manager_plugin` comes only from `passwords.list` and
-  `passwords.remove`, which are new here, so the protocol stays 4. A request `id` is a safe integer or a well-formed string (no lone surrogate) of at most 256 UTF-8
+  `passwords.remove`, which are new here, so the protocol stays 4. The one exception is `plugins_loading` (plugins are
+  still starting, try again shortly) and `plugins_off` (some couldn't start and stay off until the next launch): `run`
+  answers them only where it answered `unknown_command` before, and released `ardia` commands print the message of a code
+  they don't know and exit 1, as they do for `unknown_command`, so the protocol stays 4 (#16176). A request `id` is a safe integer or a well-formed string (no lone surrogate) of at most 256 UTF-8
   bytes; anything else is refused up front with `bad_request` and `"id": null` (`automationMethods.ts`). The native
   fallback in `ControlOutput.swift` echoes exactly the ids JS accepts and `null` for the rest (`true`, `1.5`, `2^53`,
   a lone surrogate), so no reply can overflow a line because of its id.

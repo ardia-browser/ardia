@@ -35,7 +35,7 @@ impl StartGap {
             Self::Off => ControlError::new(
                 "plugins_off",
                 format!(
-                    "There's no command {command}: plugins couldn't start, so they are off until the next launch."
+                    "There's no command {command}: some plugins couldn't start and stay off until the next launch."
                 ),
             ),
         }

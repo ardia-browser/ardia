@@ -119,6 +119,9 @@ class BookmarksSavedAtSessionEndTests(unittest.TestCase):
         self.assertIn('kBookmarksTimeout = base::Seconds(1)', session_end)
         self.assertIn('bookmarks_counter->TimedWait(kBookmarksTimeout)', session_end)
 
+    def test_the_file_is_written_at_the_priority_of_the_preferences(self):
+        self.assertIn('base::TaskPriority::USER_VISIBLE', added('components/bookmarks/browser/bookmark_storage.cc'))
+
     @unittest.skipUnless(COMPILER, 'needs a C++ compiler')
     def test_it_reports_once_after_both_files_of_every_store(self):
         code = added('components/bookmarks/browser/bookmark_storage.cc') + '\n'

@@ -11,6 +11,9 @@ The main thread is blocked during the wait, so BookmarkStorage reports back on i
 nothing was held back, because a write may already be under way, and one task later, because the second (encrypted or
 plain) file is written by a task the first write posts. A model that doesn't exist or isn't loaded is left alone.
 
+The file is now written at the priority the preferences have. At BEST_EFFORT, on a busy computer or right after the start,
+the write often didn't begin before the second was over.
+
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
 @@ -50,6 +50,7 @@
@@ -74,6 +77,15 @@ plain) file is written by a task the first write posts. A model that doesn't exi
  #include "base/compiler_specific.h"
  #include "base/files/file_util.h"
  #include "base/functional/bind.h"
+@@ -180,7 +182,7 @@
+     const base::FilePath& encrypted_file_path)
+     : model_(model),
+       backend_task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
+-          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
++          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+            base::TaskShutdownBehavior::BLOCK_SHUTDOWN})),
+       permanent_node_selection_(permanent_node_selection),
+       encryptor_(std::move(encryptor)),
 @@ -310,6 +312,21 @@
        GetSecondaryFilePath());
  }

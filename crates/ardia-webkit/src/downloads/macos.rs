@@ -24,10 +24,12 @@ mod tests;
 #[path = "macos/transfer.rs"]
 mod transfer;
 
+#[cfg(test)]
+use destination::{
+    CLAIMS_LOST_AT_MOST, Moved, claim_name_and_move, place, place_with, still_claimed,
+};
 pub use destination::{FileIdentity, identity, mark_downloaded, place_checked};
 use destination::{ask_where, background, decide_destination, drop_staging, settle_staged};
-#[cfg(test)]
-use destination::{claim_name_and_move, place};
 pub use transfer::command;
 use transfer::{did_fail, did_finish};
 

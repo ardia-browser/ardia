@@ -322,10 +322,10 @@ fn a_name_is_claimed_only_while_free(folder: &Path) {
     let file = folder.join("staged");
     let target = folder.join("a.txt");
     let staged = || std::fs::write(&file, "download").unwrap();
-    let refused = |theirs: &str, before_move: &dyn Fn()| {
+    let refused = |because: Moved, theirs: &str, before_move: &dyn Fn()| {
         staged();
-        let refused = claim_name_and_move(&file, &target, before_move).unwrap_err();
-        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        let moved = claim_name_and_move(&file, &target, before_move, still_claimed);
+        assert_eq!(moved.unwrap(), because);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "download");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), theirs);
         std::fs::remove_file(&target).unwrap();
@@ -335,19 +335,21 @@ fn a_name_is_claimed_only_while_free(folder: &Path) {
         std::fs::write(&target, theirs).unwrap();
     };
     std::fs::write(&target, "another file").unwrap();
-    refused("another file", &|| {});
-    refused("another file", &|| {
+    refused(Moved::NameTaken, "another file", &|| {});
+    refused(Moved::ClaimLost, "another file", &|| {
         std::fs::write(&target, "another file").unwrap()
     });
-    refused("another file", &|| swapped_for("another file"));
-    refused("", &|| swapped_for(""));
-    refused("another file", &|| {
+    refused(Moved::ClaimLost, "another file", &|| {
+        swapped_for("another file")
+    });
+    refused(Moved::ClaimLost, "", &|| swapped_for(""));
+    refused(Moved::ClaimLost, "another file", &|| {
         std::fs::write(folder.join("b.txt"), "another file").unwrap();
         std::fs::rename(folder.join("b.txt"), &target).unwrap();
     });
 
     std::fs::remove_file(&file).unwrap();
-    let missing = claim_name_and_move(&file, &target, || {}).unwrap_err();
+    let missing = claim_name_and_move(&file, &target, || {}, still_claimed).unwrap_err();
     assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
     assert!(
         without_disk_notes(folder).is_empty(),
@@ -355,14 +357,86 @@ fn a_name_is_claimed_only_while_free(folder: &Path) {
     );
 
     staged();
-    claim_name_and_move(&file, &target, || {}).unwrap();
+    let moved = claim_name_and_move(&file, &target, || {}, still_claimed);
+    assert_eq!(moved.unwrap(), Moved::Landed);
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "download");
     assert_eq!(without_disk_notes(folder), ["a.txt"]);
+    std::fs::remove_file(&target).unwrap();
+}
+
+fn one_swapped_name_leads_to_the_next(folder: &Path) {
+    let file = folder.join("staged");
+    let target = folder.join("a.txt");
+    std::fs::write(&file, "download").unwrap();
+    let mut swaps = 0;
+    let placed = place_with(&file, &target, |file, name| {
+        let swap = || {
+            swaps += 1;
+            if swaps == 1 {
+                std::fs::remove_file(name).unwrap();
+                std::fs::write(name, "another file").unwrap();
+            }
+        };
+        claim_name_and_move(file, name, swap, still_claimed)
+    });
+    assert_eq!(placed.unwrap(), folder.join("a (1).txt"));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "another file");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("a (1).txt")).unwrap(),
+        "download"
+    );
+}
+
+#[test]
+fn a_disk_that_never_knows_its_own_file_is_left_with_one_empty_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("staged");
+    std::fs::write(&file, "download").unwrap();
+    let placed = place_with(&file, &dir.path().join("a.txt"), |file, name| {
+        claim_name_and_move(file, name, || {}, |_, _| false)
+    });
+    assert_eq!(placed.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(listing(dir.path()), ["a.txt", "staged"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "download");
+}
+
+#[test]
+fn a_disk_that_forgets_its_own_files_gets_three_tries_and_taken_names_do_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("staged");
+    let target = dir.path().join("a.txt");
+    std::fs::write(&file, "download").unwrap();
+    let taken = 5;
+    for name in crate::downloads::placed_candidates(&target).take(taken) {
+        std::fs::write(name, "another file").unwrap();
+    }
+    let forgets = |file: &Path, name: &Path| {
+        let looks = std::cell::Cell::new(0);
+        claim_name_and_move(
+            file,
+            name,
+            || {},
+            |claimed, name| {
+                looks.set(looks.get() + 1);
+                looks.get() == 1 && still_claimed(claimed, name)
+            },
+        )
+    };
+    let placed = place_with(&file, &target, forgets);
+    assert_eq!(placed.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(listing(dir.path()).len(), 1 + taken + CLAIMS_LOST_AT_MOST);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "download");
+    let placed = place_with(&file, &target, |file, name| {
+        claim_name_and_move(file, name, || {}, still_claimed)
+    });
+    assert_eq!(placed.unwrap(), dir.path().join("a (8).txt"));
 }
 
 #[test]
 fn a_name_claimed_for_a_download_never_costs_another_file() {
-    a_name_is_claimed_only_while_free(tempfile::tempdir().unwrap().path());
+    let dir = tempfile::tempdir().unwrap();
+    a_name_is_claimed_only_while_free(dir.path());
+    one_swapped_name_leads_to_the_next(dir.path());
 }
 
 fn hdiutil(what: &str, args: &[&str]) {
@@ -456,4 +530,5 @@ fn a_download_to_an_exfat_disk_lands_and_never_costs_another_file() {
     let empty = disk.folder().join("Claims");
     std::fs::create_dir(&empty).unwrap();
     a_name_is_claimed_only_while_free(&empty);
+    one_swapped_name_leads_to_the_next(&empty);
 }

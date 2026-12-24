@@ -1,4 +1,4 @@
-use super::{SettingsWindowView, call};
+use super::{SettingsWindowView, call, profile_of};
 use crate::login_check::{LoginCheck, passwords_locked_detail};
 use crate::platform_copy::PLATFORM;
 use crate::settings::data::SettingsCall;
@@ -13,7 +13,9 @@ pub(super) fn ask(
     view.sub.unlock_refused = None;
     let asked = SettingsCall::UnlockPasswords(profile.clone());
     call(view, asked, cx, move |view, result, _| {
-        if let Ok(reply) = result {
+        if let Ok(reply) = result
+            && profile_of(view).as_ref() == Some(&profile)
+        {
             view.sub.unlock_refused = (reply["unlocked"] == false).then_some(profile);
         }
     });

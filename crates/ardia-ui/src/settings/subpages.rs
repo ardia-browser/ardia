@@ -3289,10 +3289,9 @@ fn reveal_card(
     let window_handle = window.window_handle();
     let note = LoginCheck::ShowCard.flatpak_note().map(crate::i18n::t);
     cx.spawn(async move |this, cx| {
+        let reply = reply.await.ok().and_then(Result::ok);
+        let note = note.filter(|_| reply.is_some());
         let number = reply
-            .await
-            .ok()
-            .and_then(Result::ok)
             .and_then(|v| v.get("number").and_then(Value::as_str).map(str::to_owned))
             .filter(|n| !n.is_empty());
         let _ = cx.update_window(window_handle, |_, window, cx| {

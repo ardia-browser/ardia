@@ -11,6 +11,16 @@ namespace ardia::desktop_memory {
 inline constexpr std::string_view kDisabledFeatures =
     "PartitionAllocLargeEmptySlotSpanRing,PartitionAllocLargeThreadCacheSize,"
     "PartitionAllocAdjustSizeWhenInForeground";
+inline constexpr std::string_view kHeapCheckFeatures =
+    "PartitionAllocWithAdvancedChecks:enabled-processes/all-processes,"
+    "PartitionAllocSchedulerLoopQuarantine:PartitionAllocSchedulerLoopQuarantineConfig/"
+    "%7B%22browser%22%3A%7B%22main%22%3A%7B%22branch-capacity-in-bytes%22%3A5"
+    "24288%2C%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22%3Afal"
+    "se%7D%7D%2C%22%2A%22%3A%7B%22main%22%3A%7B%22branch-capacity-in-bytes%22"
+    "%3A524288%2C%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22"
+    "%3Afalse%7D%2C%22amsc%22%3A%7B%22branch-capacity-in-bytes%22%3A524288%2C"
+    "%22enable-quarantine%22%3Atrue%2C%22leak-on-destruction%22%3Afalse%7D%7D"
+    "%7D";
 inline constexpr std::string_view kReducerFlags =
     "--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 "
     "--memory-reducer-delay-ms=4000";

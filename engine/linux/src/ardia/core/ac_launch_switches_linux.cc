@@ -696,6 +696,9 @@ void InitializeLinuxLaunchConfig() {
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kOriginProcessesFeature,
                                  kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 ardia::desktop_memory::kHeapCheckFeatures,
+                                 kDisableFeaturesSwitch);
   if (ProbeNvidiaVaapi(*command, *environment)) {
     EnableNvidiaVaapiProbe(command);
   }

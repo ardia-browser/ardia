@@ -18,6 +18,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private var plannedAction: SwipeNavigationAction?
   private var activeAction: SwipeNavigationAction?
   private var touchSerial = 0
+  private var touchDown = CGPoint.zero
   private var pageClaimsTouch = true
 
   init(tab: WebTab, view: WKWebView, mode: SwipeNavigationMode = .screenEdges) {
@@ -135,15 +136,15 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         dy: Double(travel.y),
         velocityX: Double(velocity.x),
         velocityY: Double(velocity.y),
-        startX: Double(startPoint.x),
+        startX: Double(touchDown.x),
         width: width,
         isRTL: isRTL,
         canGoBack: view.canGoBack,
         canGoForward: view.canGoForward,
         canClosePastHistory: canClosePastHistory
       ) else { return false }
-      guard !pageClaimsTouch || PastHistorySwipeRules.startsAtSide(x: Double(startPoint.x), width: width) else { return false }
-      guard !Self.scrollerUnder(startPoint, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
+      guard !pageClaimsTouch else { return false }
+      guard !Self.scrollerUnder(touchDown, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
       plannedAction = action
       return true
     }
@@ -158,7 +159,9 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private func askPage(about touch: UITouch) {
     guard let view else { return }
     touchSerial += 1
-    pageClaimsTouch = true
+    touchDown = touch.location(in: view)
+    pageClaimsTouch = !PastHistorySwipeRules.startsAtSide(x: Double(touchDown.x), width: Double(view.bounds.width))
+    guard pageClaimsTouch else { return }
     let serial = touchSerial
     let point = touch.location(in: view.scrollView)
     let scale = max(view.scrollView.zoomScale, 0.01)

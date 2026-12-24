@@ -37,7 +37,9 @@ public final class AppModel {
   public var isIncognito = false
   public private(set) var isSearchClosing = false
   public private(set) var isClosingPrivateCover = false
+  var incognitoViews: Set<UUID> = []
   public private(set) var searchEpoch = 0
+  public private(set) var searchResumeRequests = 0
   public var onboardingStep: Int?
   public private(set) var outboxWaiting: UInt32 = 0
   public private(set) var presentationOrigin: PresentationOrigin?
@@ -56,10 +58,12 @@ public final class AppModel {
   @ObservationIgnored private var launchSearchWaiting = false
   @ObservationIgnored private(set) var personMoves = 0
   @ObservationIgnored private var restoredSurface: Surface?
-  @ObservationIgnored private var modeBeforeDetour: Bool?
+  @ObservationIgnored private(set) var modeBeforeDetour: Bool?
+  @ObservationIgnored private var detourHidesCover = false
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
   @ObservationIgnored public var refreshSpaceScope: () -> Void = {}
+  @ObservationIgnored public var deckShowsIncognito: () -> Bool = { false }
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var makeSettingsSearch: () -> (any SettingsSearching)? = { nil }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
@@ -139,12 +143,29 @@ public final class AppModel {
     return searchEpoch
   }
 
+  public func resumeSearch(_ epoch: Int) -> Bool {
+    guard isSearchClosing, epoch == searchEpoch else { return false }
+    isSearchClosing = false
+    return true
+  }
+
+  private func resumesFold(_ requested: SearchSession) -> Bool {
+    guard var folding = shell.search else { return false }
+    if requested == folding { return true }
+    folding.incognito = isIncognito
+    return requested == folding
+  }
+
   public func finishSearchClose(_ epoch: Int) {
     guard isSearchClosing, epoch == searchEpoch else { return }
     send(.closeSearch, by: .app)
   }
 
   public func openSearch(_ session: SearchSession, by mover: Mover = .person) {
+    if shell.search != nil, isIncognito != session.incognito {
+      isSearchClosing = false
+      searchEpoch += 1
+    }
     enterDetour(incognito: session.incognito)
     send(.openSearch(session), by: mover)
   }
@@ -155,6 +176,7 @@ public final class AppModel {
   }
 
   private func enterDetour(incognito: Bool) {
+    detourHidesCover = shell.cover != nil && isShowingPrivate
     modeBeforeDetour = modeBeforeDetour ?? isIncognito
     isIncognito = incognito
   }
@@ -198,10 +220,17 @@ public final class AppModel {
   public func send(_ event: ShellEvent, by mover: Mover = .person) {
     if mover == .person { personActed() }
     if event == .dismissAll || event.opensSearch { launchHasDestination = true }
+    if isSearchClosing, case .openSearch(let requested) = event, resumesFold(requested) {
+      isSearchClosing = false
+      if requested != shell.search { shell.handle(event) }
+      searchResumeRequests += 1
+      return
+    }
     let wasOnboarding = shell.isOnboarding
     let surface = shell.surface
     let hadCover = shell.cover != nil
-    let wasPrivate = isShowingPrivate
+    let wasPrivate = isShowingPrivate || detourHidesCover
+    detourHidesCover = false
     var next = shell
     next.handle(event)
     if next != shell { shell = next }
@@ -319,14 +348,14 @@ public final class AppModel {
     switch received.link {
     case .search(let query):
       if let query, received.origin.actsForThePerson, searchNow(query) { return }
-      send(.openSearch(SearchSession(anchor: nil, query: query ?? "", incognito: isIncognito)))
+      openRegularSearch(query: query ?? "")
     case .voiceSearch:
       if canSearchByVoice() {
         send(.closeSearch)
         enterDetour(incognito: false)
         send(.presentCover(.voiceSearch))
       } else {
-        openSearch(SearchSession(anchor: nil, incognito: false))
+        openRegularSearch()
       }
     case .incognito:
       openSearch(SearchSession(anchor: nil, incognito: true))
@@ -356,6 +385,10 @@ public final class AppModel {
         self.send(.openDeck)
       }
     }
+  }
+
+  private func openRegularSearch(query: String = "") {
+    openSearch(SearchSession(anchor: nil, query: query, incognito: false))
   }
 
   @discardableResult

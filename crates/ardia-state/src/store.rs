@@ -244,6 +244,7 @@ pub fn load_state(
     state.bookmarks = Arc::new(bookmarks);
     let mut files = loaded.files;
     files.downloads_aside = refused;
+    files.note_profiles_at_launch(&state.profiles);
     (state, loaded.report, files)
 }
 
@@ -896,6 +897,8 @@ struct SaveOutcome {
     session_saved: Option<SessionSaved>,
 }
 
+#[cfg(test)]
+mod crash_tests;
 mod download_progress;
 mod flush;
 mod noted_deletion;

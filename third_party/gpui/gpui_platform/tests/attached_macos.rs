@@ -229,6 +229,7 @@ mod macos {
             attached_application_runs_embedded();
             windows_keep_key_appearance_while_the_app_is_inactive();
             hosted_window_composites_glass_in_paint_order();
+            a_glass_view_reused_outside_its_group_leaves_no_shape_there();
             hosted_window_stacks_a_fading_material_between_the_page_and_glass();
             native_hits::run();
             hosted_window_routes_input_through_its_host();
@@ -1018,6 +1019,90 @@ mod macos {
         assert!(restored.as_bool(), "the host window keeps its own color");
         assert_eq!(close_button_frame(&host_window), close_button);
         drop(kept_view);
+    }
+
+    fn layer_sizes(layer: *mut AnyObject) -> Vec<[f64; 2]> {
+        let bounds: Rect = unsafe { msg_send![layer, bounds] };
+        let sublayers: *mut AnyObject = unsafe { msg_send![layer, sublayers] };
+        let mut sizes = vec![[bounds.width, bounds.height]];
+        if sublayers.is_null() {
+            return sizes;
+        }
+        let count: usize = unsafe { msg_send![sublayers, count] };
+        for index in 0..count {
+            sizes.extend(layer_sizes(unsafe {
+                msg_send![sublayers, objectAtIndex: index]
+            }));
+        }
+        sizes
+    }
+
+    fn a_glass_view_reused_outside_its_group_leaves_no_shape_there() {
+        let platform = MacPlatform::new_attached();
+        let host_window = host_window(class!(NSWindow));
+        let content_view: *mut AnyObject = unsafe { msg_send![&*host_window, contentView] };
+        let (window, _) = open_hosted(&platform, 121, &host_window, None);
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        let grouped = AnyClass::get(c"NSGlassEffectContainerView")
+            .is_some_and(|class| class.instance_method(sel!(setContentView:)).is_some());
+        if !window.liquid_glass_available() || !grouped {
+            drop(window);
+            drain_window_teardown(platform.as_ref());
+            return;
+        }
+        let scale = window.scale_factor();
+        let points = |x: f32, y: f32, width: f32, height: f32| {
+            scaled(x * scale, y * scale, width * scale, height * scale)
+        };
+        let present = |regions: &[LiquidGlassRegion]| {
+            let mut scene = Scene::default();
+            for region in regions {
+                scene.insert_liquid_glass(*region);
+            }
+            scene.finish();
+            if window.draw(&scene) {
+                finish_single_present(&*window);
+            }
+            unsafe {
+                let _: () = msg_send![&*host_window, displayIfNeeded];
+            }
+            run_main_queue(0.05);
+        };
+        let shown_glass = |class: &str| {
+            subviews(content_view)
+                .into_iter()
+                .find(|view| {
+                    let hidden: Bool = unsafe { msg_send![*view, isHidden] };
+                    !hidden.as_bool() && class_name(*view) == class
+                })
+                .unwrap_or_else(|| panic!("a shown {class}"))
+        };
+        let staying = region(1, points(20., 60., 60., 40.), Some(5));
+        let leaving = region(2, points(100., 60., 70., 44.), Some(5));
+        let button = region(3, points(200., 20., 90., 28.), None);
+
+        present(&[staying, leaving]);
+        let group = shown_glass("GPUILiquidGlassGroupView");
+        let group_sizes = || layer_sizes(unsafe { msg_send![group, layer] });
+        let slot: *mut AnyObject = unsafe { msg_send![subviews(group)[0], contentView] };
+        let tiles = subviews(slot);
+        assert_eq!(tiles.len(), 2);
+        assert!(group_sizes().contains(&[70., 44.]));
+
+        present(&[staying, button]);
+        let button_view = shown_glass("GPUILiquidGlassView");
+        assert!(
+            tiles.contains(&button_view),
+            "the button takes the view of the tile that left"
+        );
+        assert!(group_sizes().contains(&[60., 40.]));
+        assert!(
+            !group_sizes().contains(&[90., 28.]),
+            "the tiles' group also draws the button"
+        );
+
+        drop(window);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn material_region(bounds: Bounds<ScaledPixels>, alpha: f32) -> VisualEffectRegion {

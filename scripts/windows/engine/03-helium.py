@@ -36,6 +36,7 @@ WINDOWS_REPO_SKIP = {
     'helium/windows/updater/winsparkle-api-extensions.patch': 'WinSparkle; the app has its own updater',
     'helium/windows/updater/winsparkle-headless-ui.patch': 'WinSparkle; the app has its own updater',
     'helium/windows/updater/winsparkle-no-autolink.patch': 'WinSparkle; the app has its own updater',
+    'upstream-fixes/backport-clang-fpm-helper-linkage.patch': "Chromium 160's own clang has the fix",
 }
 
 WINDOWS_GUARD_MARKERS = [('os_crypt', False), ('DPAPI', False), ('app_bound', True), ('elevation_service', False)]

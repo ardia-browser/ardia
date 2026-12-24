@@ -92,6 +92,8 @@ SKIP = {
         'turns off the Payment Request API, payment apps and Secure Payment Confirmation, which Ardia keeps',
     'helium/core/disable-page-preloading.patch':
         'forces page preloading off regardless of prefs; Ardia exposes its own Preload pages setting',
+    'helium/core/enterprise-context-info.patch':
+        'answers with no device details; Google\'s Endpoint Verification needs them for context-aware access',
     'helium/linux/change-chromium-branding.patch': 'Ardia supplies its own desktop identity and isolated user-data directory',
     'helium/linux/rename-chrome-binary.patch': 'Ardia packages the chrome executable and Chromium crashpad handler under its own launcher',
     'ungoogled-chromium/windows/windows-disable-encryption.patch':

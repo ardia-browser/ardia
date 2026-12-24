@@ -21,4 +21,5 @@ invalid:
   - "pub(crate) type Spawner = tokio::process::Command;"
   - "use std::process::Command; type Cmd = Command;"
   - "use std::process::{Child, Command}; type Cmd = Command;"
+  - "use std::process::{Child, /* spawn */ Command}; type Cmd = Command;"
   - "use std::{io, process::{\n    Child,\n    Command,\n}}; type Cmd = Command;"

@@ -22,9 +22,20 @@ rule:
         kind: source_file
         stopBy: end
         has:
-          kind: use_declaration
           stopBy: end
-          regex: '\bprocess::(Command\b|\{([^{}]*,)?\s*Command\s*[,}])'
+          any:
+            - kind: use_declaration
+              regex: '\bprocess::Command\b'
+            - kind: scoped_use_list
+              all:
+                - has:
+                    field: path
+                    regex: '(^|::)process$'
+                - has:
+                    field: list
+                    has:
+                      kind: identifier
+                      regex: '^Command$'
     - kind: use_as_clause
       any:
         - has:

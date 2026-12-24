@@ -37,6 +37,10 @@ extern "C" bool ardia_bridge_background_guard_installed(void) { return true; }
 
 static int gFailures;
 
+static NSWindow *gKeyWindow;
+
+extern "C" bool ardia_pip_document_takes_keys(void);
+
 static void Expect(bool held, const char *what) {
   printf("%s %s\n", held ? "ok" : "FAILED", what);
   if (!held) gFailures++;
@@ -554,6 +558,17 @@ int main() {
     Expect(EmittedDocumentEntry(), "the document window is found and reported");
     Expect(ardia_pip::PreventsActivation(window), "a press or drag on the document window leaves the app in the back");
     Expect(ardia_pip::JoinsFullScreenSpaces(window), "the document window still joins full-screen Spaces");
+
+    ardia_runtime::ReplaceMethod(NSApplication.class, @selector(keyWindow), ^id(IMP) {
+      return ^NSWindow *(NSApplication *) { return gKeyWindow; };
+    });
+    Expect(!ardia_pip_document_takes_keys(), "without a key window the document window takes no keys");
+    gKeyWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    gKeyWindow.releasedWhenClosed = NO;
+    Expect(!ardia_pip_document_takes_keys(), "a press in the browser window leaves the keys out of the document window");
+    gKeyWindow = window;
+    Expect(ardia_pip_document_takes_keys(), "a press in the document window gives it the keys");
+    gKeyWindow = nil;
 
     BOOL fromOtherApp = YES;
     Expect(!ardia_pip::TabRequestedActivationFor(tab, NO, &fromOtherApp) && !fromOtherApp,

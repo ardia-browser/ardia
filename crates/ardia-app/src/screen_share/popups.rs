@@ -1,5 +1,18 @@
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static MINI_PLAYER_TAKES_KEYS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+fn mini_player_takes_keys() -> bool {
+    #[cfg(test)]
+    if let Some(answer) = MINI_PLAYER_TAKES_KEYS.get() {
+        return answer;
+    }
+    crate::platform::coordinator_platform::document_pip_takes_keys()
+}
+
 impl ShareState {
     pub(crate) fn is_popup(&self, tab: EngineTabId) -> bool {
         self.popups.contains_key(&tab)
@@ -156,7 +169,8 @@ impl AppCoordinator {
         self.opened_a_share_popup(tab)
             || (asked["clicked"] == Value::Bool(true)
                 && self.bridge.lock().media.pip_kinds.get(tab)
-                    == Some(&ardia_engine::PipKind::Document))
+                    == Some(&ardia_engine::PipKind::Document)
+                && mini_player_takes_keys())
     }
 
     pub(super) fn popup_page_message(&self, popup: EngineTabId, message: &PageMessage) {

@@ -1317,7 +1317,9 @@ mod tests {
     fn call_behind_another_tab(
         kind: Option<ardia_engine::PipKind>,
         clicked: Option<bool>,
+        player_takes_keys: bool,
     ) -> (bool, bool, bool) {
+        popups::MINI_PLAYER_TAKES_KEYS.set(Some(player_takes_keys));
         let (_scope, app, _engine, call) = share_test_app();
         if let Some(kind) = kind {
             app.bridge.lock().media.pip_kinds.insert(call.clone(), kind);
@@ -1356,7 +1358,7 @@ mod tests {
     #[test]
     fn a_share_request_from_a_calls_mini_player_shows_its_tab_so_the_picker_can_be_seen() {
         assert_eq!(
-            call_behind_another_tab(Some(ardia_engine::PipKind::Document), Some(true)),
+            call_behind_another_tab(Some(ardia_engine::PipKind::Document), Some(true), true),
             (true, true, true)
         );
     }
@@ -1365,7 +1367,7 @@ mod tests {
     fn a_call_that_waits_out_the_click_never_pulls_its_tab_in_front_of_another() {
         for clicked in [Some(false), None] {
             assert_eq!(
-                call_behind_another_tab(Some(ardia_engine::PipKind::Document), clicked),
+                call_behind_another_tab(Some(ardia_engine::PipKind::Document), clicked, true),
                 (true, false, false),
                 "{clicked:?}"
             );
@@ -1373,10 +1375,18 @@ mod tests {
     }
 
     #[test]
+    fn a_play_press_outside_the_mini_player_never_brings_the_calls_tab_forward_to_share() {
+        assert_eq!(
+            call_behind_another_tab(Some(ardia_engine::PipKind::Document), Some(true), false),
+            (true, false, false)
+        );
+    }
+
+    #[test]
     fn a_hidden_tab_without_a_mini_player_of_its_own_never_comes_forward_to_share() {
         for kind in [None, Some(ardia_engine::PipKind::Video)] {
             assert_eq!(
-                call_behind_another_tab(kind, Some(true)),
+                call_behind_another_tab(kind, Some(true), true),
                 (true, false, false),
                 "{kind:?}"
             );

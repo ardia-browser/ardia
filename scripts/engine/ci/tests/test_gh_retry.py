@@ -299,6 +299,19 @@ class GhRetryUnitTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(sleeps, [10.0])
 
+        runner, calls = self.fake_run([
+            write_curl(b"HTTP/2 302 \r\nLocation: https://blob.example/a\r\n\r\n", None, rc=56),
+            write_curl(b"HTTP/2 302 \r\nLocation: https://blob.example/a\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", b"AFTER302", rc=0),
+        ])
+        sleeps = []
+        err = bytearray()
+        rc = self.mod.run_curl_read(str(dest), ["https://api.github.com/x"],
+                                    runner=runner, sleep=sleeps.append, now=lambda: 1000.0, stderr=err)
+        self.assertEqual(rc, 0)
+        self.assertEqual(dest.read_bytes(), b"AFTER302")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [10.0])
+
     def test_shared_job_budget_caps_several_refused_commands_in_a_row_and_probes_rate_limit(self):
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="gh-retry-budget-"))
         self.addCleanup(shutil.rmtree, tmp, True)

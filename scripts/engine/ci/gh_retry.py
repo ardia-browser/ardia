@@ -253,7 +253,7 @@ def format_headers(headers):
 
 def is_transient_read_error(status, text, curl_rc=None):
     if curl_rc is not None and curl_rc in RETRYABLE_CURL_CODES:
-        return status is None or status in RETRYABLE_HTTP_CODES or 200 <= status < 300
+        return status is None or status in RETRYABLE_HTTP_CODES or 200 <= status < 400
     if status is not None:
         return status in RETRYABLE_HTTP_CODES
     return bool(TRANSIENT_RE.search(text))

@@ -344,6 +344,7 @@ internal fun SettingsSegmentedRow(
     if (onClick == null) {
         SegmentedListItem(
             shapes = shapes, modifier = modifier, enabled = enabled, colors = colors, contentPadding = padding,
+            verticalAlignment = Alignment.CenterVertically,
             content = headline, supportingContent = detail, leadingContent = icon, trailingContent = trailing,
         )
     } else {
@@ -355,6 +356,7 @@ internal fun SettingsSegmentedRow(
             },
             shapes = shapes, enabled = enabled,
             colors = colors, contentPadding = padding,
+            verticalAlignment = Alignment.CenterVertically,
             content = headline, supportingContent = detail, leadingContent = icon, trailingContent = trailing,
         )
     }

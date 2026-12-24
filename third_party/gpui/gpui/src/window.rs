@@ -1403,6 +1403,8 @@ pub(crate) struct Frame {
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
+    pub(crate) focus_bounds: FxHashMap<FocusId, Bounds<Pixels>>,
+    pub(crate) focus_bounds_records: Vec<(FocusId, Bounds<Pixels>)>,
     pub(crate) viewport_size: Size<Pixels>,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
     pub(crate) direct_ascii_layouts: Vec<crate::DirectAsciiLayout>,
@@ -1944,10 +1946,42 @@ pub(crate) struct PaintIndex {
     pub(crate) cursor_styles_index: usize,
     pub(crate) accessed_element_states_index: usize,
     pub(crate) tab_handle_index: usize,
+    pub(crate) focus_bounds_index: usize,
     pub(crate) line_layout_index: LineLayoutIndex,
 }
 
 impl Frame {
+    pub(crate) fn record_focus_bounds(&mut self, id: FocusId, bounds: Bounds<Pixels>) {
+        self.focus_bounds.insert(id, bounds);
+        self.focus_bounds_records.push((id, bounds));
+    }
+
+    fn truncate_focus_bounds(&mut self, index: usize) {
+        if self.focus_bounds_records.len() <= index {
+            return;
+        }
+        let dropped = self
+            .focus_bounds_records
+            .drain(index..)
+            .map(|(id, _)| id)
+            .collect::<FxHashSet<_>>();
+        for id in dropped {
+            let earlier = self
+                .focus_bounds_records
+                .iter()
+                .rev()
+                .find(|(recorded, _)| *recorded == id)
+                .map(|(_, bounds)| *bounds);
+            match earlier {
+                Some(bounds) => {
+                    self.focus_bounds.insert(id, bounds);
+                }
+                None => {
+                    self.focus_bounds.remove(&id);
+                }
+            }
+        }
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
         self.debug_bounds.insert(selector.clone(), bounds);
@@ -2013,6 +2047,8 @@ impl Frame {
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
+            focus_bounds: FxHashMap::default(),
+            focus_bounds_records: Vec::new(),
             viewport_size: Size::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
             direct_ascii_layouts: Vec::new(),
@@ -2048,6 +2084,8 @@ impl Frame {
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
+        self.focus_bounds.clear();
+        self.focus_bounds_records.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
         self.direct_ascii_layouts.clear();
         self.caught_prepaints.clear();
@@ -4558,6 +4596,12 @@ impl Window {
         crate::fast::dependencies::read_focus(self);
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+    }
+
+    #[allow(missing_docs)]
+    pub fn focused_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.focus
+            .and_then(|id| self.rendered_frame.focus_bounds.get(&id).copied())
     }
 
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
@@ -7613,6 +7657,7 @@ impl Window {
             .window_control_hitboxes
             .truncate(paint.fast.window_control_hitboxes);
         frame.tab_stops.truncate(paint.tab_handle_index);
+        frame.truncate_focus_bounds(paint.focus_bounds_index);
         #[cfg(any(test, feature = "test-support"))]
         frame.truncate_debug_bounds(paint.debug_bounds_index);
         frame.dispatch_tree.rollback(&dispatch);
@@ -7748,6 +7793,7 @@ impl Window {
             cursor_styles_index: self.next_frame.cursor_styles.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
+            focus_bounds_index: self.next_frame.focus_bounds_records.len(),
             line_layout_index: self.text_system.layout_index(),
         }
     }
@@ -7802,6 +7848,11 @@ impl Window {
             &self.rendered_frame.tab_stops.insertion_history
                 [range.start.tab_handle_index..range.end.tab_handle_index],
         );
+        for (id, bounds) in &self.rendered_frame.focus_bounds_records
+            [range.start.focus_bounds_index..range.end.focus_bounds_index]
+        {
+            self.next_frame.record_focus_bounds(*id, *bounds);
+        }
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
@@ -8352,6 +8403,7 @@ impl Window {
             mouse_listeners_len: usize,
             input_handlers_len: usize,
             cursor_styles_len: usize,
+            focus_bounds_len: usize,
         }
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
@@ -8367,6 +8419,9 @@ impl Window {
                     .next_frame
                     .cursor_styles
                     .truncate(self.cursor_styles_len);
+                self.window
+                    .next_frame
+                    .truncate_focus_bounds(self.focus_bounds_len);
                 std::mem::swap(
                     &mut self.window.next_frame.tab_stops,
                     &mut self.saved_tab_stops,
@@ -8379,6 +8434,7 @@ impl Window {
         let mouse_listeners_len = self.next_frame.mouse_listeners.len();
         let input_handlers_len = self.next_frame.input_handlers.len();
         let cursor_styles_len = self.next_frame.cursor_styles.len();
+        let focus_bounds_len = self.next_frame.focus_bounds_records.len();
         let mut saved_scene = Scene::default();
         let mut saved_tab_stops = TabStopMap::default();
         self.view_cache_disabled += 1;
@@ -8392,6 +8448,7 @@ impl Window {
             mouse_listeners_len,
             input_handlers_len,
             cursor_styles_len,
+            focus_bounds_len,
         };
         f(guard.window);
         let captured = std::mem::take(&mut guard.window.next_frame.scene);

@@ -5,6 +5,16 @@ use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadList, DownloadState, FileIdentity, TrashRequest};
 use gpui::App;
 
+pub(crate) fn format_duration(seconds: f64) -> String {
+    if seconds < 60.0 {
+        format!("{} sec left", seconds.round().max(1.0))
+    } else if seconds < 3600.0 {
+        format!("{} min left", (seconds / 60.0).round())
+    } else {
+        format!("{} hr left", (seconds / 3600.0).round())
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct FileCheck {
     found: Option<bool>,

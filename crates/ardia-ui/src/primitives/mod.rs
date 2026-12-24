@@ -43,5 +43,6 @@ pub mod tokens;
 pub mod tracked_text;
 pub mod unread;
 pub mod virtual_list;
+pub(crate) mod virtual_list_focus;
 mod virtual_list_types;
 pub mod web_image;

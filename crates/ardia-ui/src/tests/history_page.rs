@@ -778,3 +778,53 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     let focused = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(focused, Some(list), "focus lands on the History list");
 }
+
+#[gpui::test]
+fn tab_focus_scrolls_below_the_fold_history_rows_into_view(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for ix in 0..45 {
+        visit(
+            &browser,
+            cx,
+            &format!("https://page-{ix}.example/"),
+            &format!("Page {ix}"),
+        );
+    }
+    open_history(&browser, cx);
+    hover(&browser, cx, "history-link-0");
+    browser.click(cx, "history-check-0");
+    let list = browser.drawn(cx, "history-list");
+    let list_focus = crate::pages::history::last_list_focus().expect("the History list");
+    let scroll = crate::primitives::virtual_list::scroll_handle(format!(
+        "history-page:{}",
+        browser.active()
+    ));
+    let mut scrolled = false;
+    let mut visited = 0usize;
+    for _ in 0..200 {
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
+        browser.redraw(cx);
+        let inside = browser.update(cx, |_, window, cx| {
+            let focused = window.focused(cx)?;
+            if focused != list_focus && list_focus.contains(&focused, window) {
+                window.focused_bounds()
+            } else {
+                None
+            }
+        });
+        if let Some(bounds) = inside {
+            visited += 1;
+            assert!(bounds.top() >= list.top());
+            assert!(bounds.bottom() <= list.bottom());
+            if scroll.offset().y < gpui::px(0.0) {
+                scrolled = true;
+                break;
+            }
+        }
+    }
+    assert!(visited > 0);
+    assert!(
+        scrolled,
+        "Tab focus scrolled below-the-fold History controls into view"
+    );
+}

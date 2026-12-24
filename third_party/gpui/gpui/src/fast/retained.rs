@@ -453,6 +453,7 @@ impl PartialEq for PaintIndex {
             cursor_styles_index,
             accessed_element_states_index,
             tab_handle_index,
+            focus_bounds_index,
             line_layout_index,
         } = self;
         *fast == other.fast
@@ -462,6 +463,7 @@ impl PartialEq for PaintIndex {
             && *cursor_styles_index == other.cursor_styles_index
             && *accessed_element_states_index == other.accessed_element_states_index
             && *tab_handle_index == other.tab_handle_index
+            && *focus_bounds_index == other.focus_bounds_index
             && *line_layout_index == other.line_layout_index
             && {
                 #[cfg(any(test, feature = "test-support"))]
@@ -498,6 +500,8 @@ impl PaintIndex {
                 - from.accessed_element_states_index
                 + to.accessed_element_states_index,
             tab_handle_index: self.tab_handle_index - from.tab_handle_index + to.tab_handle_index,
+            focus_bounds_index: self.focus_bounds_index - from.focus_bounds_index
+                + to.focus_bounds_index,
             line_layout_index: self
                 .line_layout_index
                 .shifted(&from.line_layout_index, &to.line_layout_index),

@@ -1,6 +1,7 @@
 pub mod edits;
 pub mod model;
 pub mod open;
+mod row_actions;
 
 use crate::primitives::tokens::typography::TextRole;
 use std::cell::OnceCell;
@@ -11,13 +12,13 @@ use std::time::Duration;
 
 use crate::scale::px;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
-use ardia_state::omnibox::url::resolve_input;
 use ardia_state::{BookmarkId, ProfileId, TabId, WindowId};
 use ardia_theme::tokens::{radius, space};
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, MouseButton, Pixels, Point, SharedString,
     Window, div, prelude::*,
 };
+pub use open::resolved_url;
 
 use self::edits::RemovedBookmarks;
 use self::model::{Drop, SearchIndex, Selection, Target};
@@ -761,6 +762,8 @@ impl RenderOnce for BookmarksPage {
             &query,
             &folder_title,
             folder,
+            window,
+            cx,
         );
         div()
             .id("bookmarks-page")
@@ -1144,6 +1147,8 @@ fn list_card(
     query: &str,
     folder_title: &str,
     folder: Option<BookmarkId>,
+    window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let p = ctx.p;
     let searching = view.searching;
@@ -1193,7 +1198,7 @@ fn list_card(
             .size_full()
             .into_any_element()
         }
-        Some(tree) => rows_view(ctx, tree, &view),
+        Some(tree) => rows_view(ctx, tree, &view, window, cx),
     };
     crate::primitives::list::group_box(&p)
         .flex_1()
@@ -1226,7 +1231,13 @@ fn list_card(
         .into_any_element()
 }
 
-fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement {
+fn rows_view(
+    ctx: &PageCtx,
+    tree: &BookmarkTree,
+    view: &ListView,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let listing = view.listing;
     let state = view.state;
     let listed = &listing.ids;
@@ -1236,6 +1247,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
     let key_list = Rc::clone(listed);
     let key = format!("bookmarks-rows:{}", ctx.tab);
     let scroll = virtual_list::owned_scroll_handle(key.clone(), ctx.window.as_str());
+    virtual_list::follow_focus(&key, &scroll, &state.focus, space::M, window, cx);
     div()
         .id("bookmarks-list")
         .debug_selector(|| "bookmarks-list".into())
@@ -1421,23 +1433,18 @@ fn bookmark_row(
                 .child(row.detail.clone()),
         )
         .with_state(move |state| {
-            div()
-                .flex_none()
-                .size(px(more_size.box_size))
-                .when(state.selected || state.hovered, |slot| {
-                    slot.child(
-                        IconButton::new(("bookmark-more", index), Icon::Ellipsis, &p)
-                            .selector(format!("bookmark-more-{index}"))
-                            .size(more_size)
-                            .glyph(crate::primitives::controls::ROW_GLYPH)
-                            .tooltip("More actions", &p)
-                            .on_click(move |_, window, cx| {
-                                let at = window.mouse_position();
-                                more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
-                            }),
-                    )
-                })
-                .into_any_element()
+            let more = more.clone();
+            let more_id = more_id.clone();
+            let more_list = more_list.clone();
+            row_actions::more_button(
+                index,
+                SharedString::from(more_id.as_str().to_owned()),
+                state.selected || state.hovered,
+                p,
+                move |at, window, cx| {
+                    more.open_row_menu(&more_id, selected, &more_list, at, window, cx);
+                },
+            )
         })
         .when(row.line_above, |this| this.child(line(true)))
         .when(row.line_below, |this| this.child(line(false)))
@@ -1565,15 +1572,4 @@ fn measure_width(ui: &Entity<BookmarksUi>) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
-}
-
-pub fn resolved_url(text: &str, template: &str) -> String {
-    let typed = text.trim();
-    if typed
-        .get(..11)
-        .is_some_and(|head| head.eq_ignore_ascii_case("javascript:"))
-    {
-        return typed.to_owned();
-    }
-    resolve_input(typed, template)
 }

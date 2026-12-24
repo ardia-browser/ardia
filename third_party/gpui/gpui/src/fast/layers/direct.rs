@@ -587,6 +587,14 @@ pub(crate) fn present(window: &mut Window, cx: &App) -> bool {
         layer.input.stale = delta;
         layer.input.handle_offset.set(delta);
     }
+    for (id, bounds) in &mut frame.focus_bounds_records
+        [record.paint_range.start.focus_bounds_index..record.paint_range.end.focus_bounds_index]
+    {
+        bounds.origin += moved;
+        if let Some(current) = frame.focus_bounds.get_mut(id) {
+            *current = *bounds;
+        }
+    }
     #[cfg(any(test, feature = "test-support"))]
     for (name, bounds) in &mut frame.debug_bounds_records
         [record.paint_range.start.debug_bounds_index..record.paint_range.end.debug_bounds_index]

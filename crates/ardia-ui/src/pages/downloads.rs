@@ -12,9 +12,9 @@ use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::icon_button;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, IntoElement, MouseButton, ObjectFit,
-    ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored, deferred,
-    div, img, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, IntoElement, MouseButton,
+    ObjectFit, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored,
+    deferred, div, img, prelude::*,
 };
 
 use super::history_model::{host_label, matches_query};
@@ -52,15 +52,7 @@ pub use crate::popovers::downloads::{
     awaits_keep, human_bytes as format_bytes, status_line as download_status,
 };
 
-pub(crate) fn format_duration(seconds: f64) -> String {
-    if seconds < 60.0 {
-        format!("{} sec left", seconds.round().max(1.0))
-    } else if seconds < 3600.0 {
-        format!("{} min left", (seconds / 60.0).round())
-    } else {
-        format!("{} hr left", (seconds / 3600.0).round())
-    }
-}
+pub(crate) use super::download_files::format_duration;
 
 pub fn danger_warning(download: &Download) -> &'static str {
     crate::popovers::downloads::danger_warning(download, false)
@@ -268,6 +260,7 @@ pub fn download_menu(
 
 pub struct DownloadsUi {
     pub search: Entity<TextInput>,
+    pub list_focus: FocusHandle,
     pub menu: Option<(String, Point<Pixels>)>,
     filtered: Option<Filtered>,
 }
@@ -433,6 +426,7 @@ impl RenderOnce for DownloadsPage {
                 .detach();
                 DownloadsUi {
                     search,
+                    list_focus: cx.focus_handle(),
                     menu: None,
                     filtered: None,
                 }
@@ -487,7 +481,9 @@ impl RenderOnce for DownloadsPage {
             .size_full()
             .into_any_element()
         } else {
+            let list_focus = ui.read(cx).list_focus.clone();
             let handle = virtual_list::scroll_handle(key.clone());
+            virtual_list::follow_focus(&key, &handle, &list_focus, LIST_GAP, window, cx);
             let all = Rc::clone(&self.downloads.items);
             let rows = virtual_list(key, &handle)
                 .items_with(revision, items.len(), |ix| items[ix].clone())
@@ -496,6 +492,7 @@ impl RenderOnce for DownloadsPage {
             div()
                 .id("downloads-list")
                 .debug_selector(|| "downloads-list".into())
+                .track_focus(&list_focus)
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&handle)

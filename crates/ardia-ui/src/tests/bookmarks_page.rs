@@ -267,3 +267,43 @@ fn the_open_folder_is_marked_like_a_selected_row_not_with_the_accent(cx: &mut Te
     assert_eq!(shown, selected);
     assert_ne!(shown, accent);
 }
+
+#[gpui::test]
+fn tab_focus_scrolls_below_the_fold_bookmarks_rows_into_view(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = profile(&browser);
+    let store = browser.host.store();
+    for ix in 0..45 {
+        edits::add_url_to_bar(
+            store,
+            &profile,
+            &format!("Item {ix}"),
+            &format!("https://item-{ix}.example/"),
+        )
+        .unwrap();
+    }
+    browser.new_tab(cx, "ardia://bookmarks");
+    let list = browser.drawn(cx, "bookmarks-list");
+    let scroll = crate::primitives::virtual_list::scroll_handle(format!(
+        "bookmarks-rows:{}",
+        browser.active()
+    ));
+    let mut scrolled = false;
+    for _ in 0..200 {
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
+        browser.redraw(cx);
+        if scroll.offset().y < gpui::px(0.0) {
+            let bounds = browser
+                .update(cx, |_, window, _| window.focused_bounds())
+                .expect("focused bookmark control bounds");
+            assert!(bounds.top() >= list.top());
+            assert!(bounds.bottom() <= list.bottom());
+            scrolled = true;
+            break;
+        }
+    }
+    assert!(
+        scrolled,
+        "Tab focus scrolled below-the-fold Bookmarks controls into view"
+    );
+}

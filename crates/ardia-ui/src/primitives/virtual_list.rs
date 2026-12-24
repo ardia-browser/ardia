@@ -255,6 +255,7 @@ pub fn forget(key: &str) {
     LISTS.with(|l| l.borrow_mut().remove(&key));
     HANDLES.with(|h| h.borrow_mut().remove(&key));
     OWNERS.with(|o| o.borrow_mut().remove(&key));
+    super::virtual_list_focus::forget(&key);
 }
 
 fn list_of(key: &str, window: &str) -> bool {
@@ -313,6 +314,7 @@ pub(crate) fn forget_window(window: &str) {
             .retain(|key, _| !owned.contains(key) && !list_of(key, window))
     });
     OWNERS.with(|owners| owners.borrow_mut().retain(|key, _| !owned.contains(key)));
+    super::virtual_list_focus::retain(|key| LISTS.with(|lists| lists.borrow().contains_key(key)));
 }
 
 #[cfg(test)]
@@ -533,6 +535,8 @@ pub fn scroll_to(key: &str, item: &str, align: Align) -> bool {
         true
     })
 }
+
+pub(crate) use super::virtual_list_focus::follow_focus;
 
 type Empty<'a> = Box<dyn FnOnce() -> AnyElement + 'a>;
 

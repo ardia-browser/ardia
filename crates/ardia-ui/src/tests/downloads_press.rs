@@ -789,3 +789,58 @@ fn the_downloads_arrow_stays_on_its_button_in_a_narrow_window_beside_the_corner_
         "a 520 px window at 150% with the compact toolbar",
     );
 }
+
+#[gpui::test]
+fn tab_focus_scrolls_below_the_fold_downloads_cards_into_view(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    for ix in 0..25 {
+        browser.upsert_download(
+            cx,
+            ardia_state::downloads::Download {
+                id: ardia_state::DownloadId::new(format!("item-{ix}")),
+                url: format!("https://files.example/{ix}.zip"),
+                filename: format!("archive-{ix}.zip"),
+                path: format!("/tmp/nonexistent-archive-{ix}.zip"),
+                state: ardia_state::downloads::DownloadState::Downloading,
+                failure_reason: None,
+                paused: false,
+                dangerous: None,
+                received: 40.0,
+                total: 100.0,
+                speed: 0.0,
+                mime_type: "application/zip".into(),
+                profile: None,
+                off_the_record: None,
+                staging: None,
+                start_time: Some(1_000.0 + ix as f64),
+                file: None,
+                extra: Default::default(),
+            },
+        );
+    }
+    browser.new_tab(cx, "ardia://downloads");
+    let list = browser.drawn(cx, "downloads-list");
+    let scroll = crate::primitives::virtual_list::scroll_handle(format!(
+        "downloads-page:{}:{}",
+        browser.window,
+        browser.active()
+    ));
+    let mut scrolled = false;
+    for _ in 0..200 {
+        browser.update(cx, |_, window, cx| window.focus_next(cx));
+        browser.redraw(cx);
+        if scroll.offset().y < gpui::px(0.0) {
+            let bounds = browser
+                .update(cx, |_, window, _| window.focused_bounds())
+                .expect("focused download control bounds");
+            assert!(bounds.top() >= list.top());
+            assert!(bounds.bottom() <= list.bottom());
+            scrolled = true;
+            break;
+        }
+    }
+    assert!(
+        scrolled,
+        "Tab focus scrolled below-the-fold Downloads controls into view"
+    );
+}

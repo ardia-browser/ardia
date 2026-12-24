@@ -626,7 +626,7 @@ impl RenderOnce for HistoryPage {
             .size_full()
             .into_any_element()
         } else {
-            history_list(&ctx, state)
+            history_list(&ctx, state, window, cx)
         };
         let menu = state.menu.clone().map(|menu| row_menu(&ctx, menu));
         let dialog = state.clear.clone().map(|dialog| {
@@ -667,7 +667,15 @@ fn virtual_item(item: &HistoryItem) -> VirtualItem {
     }
 }
 
-fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
+fn history_list(ctx: &Ctx, state: &HistoryUi, window: &Window, cx: &App) -> AnyElement {
+    virtual_list::follow_focus(
+        &state.list_key,
+        &state.scroll,
+        &state.list_focus,
+        space::M,
+        window,
+        cx,
+    );
     let layout = Rc::clone(&state.layout);
     let item_layout = Rc::clone(&state.layout);
     let selection = RowView {

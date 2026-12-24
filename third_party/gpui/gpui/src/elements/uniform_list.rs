@@ -2042,6 +2042,7 @@ impl Element for UniformList {
                                         && p1.input_handlers_index == p0.input_handlers_index
                                         && p1.cursor_styles_index == p0.cursor_styles_index
                                         && p1.tab_handle_index == p0.tab_handle_index
+                                        && p1.focus_bounds_index == p0.focus_bounds_index
                                         && p1.fast.window_control_hitboxes
                                             == p0.fast.window_control_hitboxes
                                         && a1 == a0

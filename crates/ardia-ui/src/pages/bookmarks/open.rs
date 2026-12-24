@@ -1,6 +1,18 @@
 use crate::omnibox::is_bookmarklet;
+use ardia_state::omnibox::url::resolve_input;
 use std::collections::HashSet;
 use std::sync::Arc;
+
+pub fn resolved_url(text: &str, template: &str) -> String {
+    let typed = text.trim();
+    if typed
+        .get(..11)
+        .is_some_and(|head| head.eq_ignore_ascii_case("javascript:"))
+    {
+        return typed.to_owned();
+    }
+    resolve_input(typed, template)
+}
 
 use ardia_state::splits::SplitSide;
 use ardia_state::windows::WindowKind;

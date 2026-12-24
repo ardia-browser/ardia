@@ -78,6 +78,7 @@ jobs:
           --drop-prefix cargo-xwin-v1-
           --drop-prefix gpui-windows-v3-
           --drop-prefix gpui-windows-v4-
+          --drop-prefix gpui-windows-v5-
           --drop-prefix gpui-lint-windows-v1-
           --drop-prefix gpui-win-app-v3-x64-
           --drop-prefix gpui-win-app-v3-arm64-

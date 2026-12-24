@@ -88,8 +88,6 @@ def runner_label(job):
 
 
 def normalize_job_name(name):
-    if name.startswith("GPUI Windows (x64) shard "):
-        return "GPUI Windows (x64) shard (sum)"
     return name
 
 

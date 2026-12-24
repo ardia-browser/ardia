@@ -8,7 +8,7 @@ Blacksmith bills per started minute (`ceil(seconds / 60)`), with a 3,000 base-un
 | --- | --- | ---: | ---: | --- |
 | `ubuntu-24.04` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | Short jobs only: gates, scopes, bots, verdicts & every vouch gate (shared org concurrency cap) |
 | `ubuntu-24.04-arm` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | Lightweight native ARM64 checks |
-| `windows-latest` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | GPUI Windows test shards, `core-rs`, `agent-check` `windows-latest` runs, Defender active |
+| `windows-latest` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | `windows.yml` packaging, smoke and installer checks, `core-rs`, `agent-check` `windows-latest` runs, Defender active |
 | `windows-11-arm` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | Native Windows ARM64 installer verification, three jobs per release |
 | `macos-26` | GitHub free (M1, 3 vCPU, 7 GB) | `$0.000` | 0 | `release.yml` signing/appcast/smoke/invariants and `macos-tests (signed)`, `ios-release.yml` upload, pinned `agent-check` runs (5 concurrent org macOS limit) |
 | `blacksmith-2vcpu-ubuntu-2404` | Paid Linux x64 (2 vCPU) | `$0.004` | 1 | `engine-ci.yml` `keepalive` sticky-disk mount |
@@ -20,7 +20,7 @@ Blacksmith bills per started minute (`ceil(seconds / 60)`), with a 3,000 base-un
 | `blacksmith-16vcpu-ubuntu-2404-arm` | Paid Linux arm64 (16 vCPU) | `$0.020` | 5 | `Linux GPUI (arm64)` |
 | `blacksmith-32vcpu-ubuntu-2404-arm` | Paid Linux arm64 (32 vCPU) | `$0.040` | 10 | Available if ARM64 compile becomes CPU-bound |
 | `blacksmith-8vcpu-windows-2025` | Paid Windows x64 (8 vCPU) | `$0.032` | 8 | `agent-check` `windows` runs |
-| `blacksmith-16vcpu-windows-2025` | Paid Windows x64 (16 vCPU) | `$0.064` | 16 | `GPUI Windows (x64) build`, `Windows GPUI (x64 build)` & `(arm64 build)`; elsewhere only when Rust compile dominates >70% of job wall time |
+| `blacksmith-16vcpu-windows-2025` | Paid Windows x64 (16 vCPU) | `$0.064` | 16 | `GPUI Windows (x64)` (build and tests), `Windows GPUI (x64 build)` & `(arm64 build)`; elsewhere only when Rust compile dominates >70% of job wall time |
 | `blacksmith-6vcpu-macos-27` | Paid macOS 27 (6 vCPU) | `$0.080` | 20 | `agent-check` macOS runs, `GPUI lint (macOS)`, `core-rs` macOS, `GPUI macOS (native)` & `bundle`, iOS release, mobile XCFramework, `release.yml` `intel-launch` & `macos-tests` |
 | `blacksmith-12vcpu-macos-27` | Paid macOS 27 (12 vCPU) | `$0.160` | 40 | Release builds, Engine CI macOS (`engine-ci.yml` `pr-mac` & `main-mac`, `engine-pgo.yml`, `engine-seed-mac.yml`, `engine-series-base.yml`) |
 

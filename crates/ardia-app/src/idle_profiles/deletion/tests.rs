@@ -488,7 +488,7 @@ fn a_leftover_deletion_waits_until_the_profiles_used_since_can_be_read() {
     let start = || {
         let life = Life::of(FOREVER);
         let run = computer.launch(&life);
-        run.live(&computer, &life);
+        run.live(&life);
         run.die();
         assert!(computer.is_whole());
         computer.saved()

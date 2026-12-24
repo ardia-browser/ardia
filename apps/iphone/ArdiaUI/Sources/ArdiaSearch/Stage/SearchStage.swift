@@ -205,13 +205,13 @@ struct SearchStage: View {
         )
         .padding(.horizontal, gap)
         .padding(.top, SearchGeometry.pinsTop)
-        .transition(.opacity)
+        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+        .zIndex(1)
       }
       companion(width: container.width, placement: .phone, inset: gap, listTop: SearchGeometry.rowsTop, listsPins: !pinsAbove, upwardLimit: rows)
       Color.clear.frame(height: SearchGeometry.aboveField + field.height + SearchGeometry.belowField)
     }
     .frame(width: container.width)
-    .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: showsPins)
     .modifier(MorphContentOpacity(progress: reduceMotion ? 1 : morph, folding: machine.isFolding))
     .padding(.bottom, tuck)
     .clipShape(panel)
@@ -221,6 +221,7 @@ struct SearchStage: View {
     .opacity((reduceMotion ? crossfade : 1) * companionOpacity(height: container.height))
     .allowsHitTesting(machine.isLive)
     .frame(width: container.width, height: container.height, alignment: .bottom)
+    .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: showsPins)
   }
 
   private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {

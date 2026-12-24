@@ -71,13 +71,21 @@ struct SearchCompanion: View {
   }
 
   var body: some View {
-    ZStack {
-      if !opensUpward, query.showsIncognitoCaption {
-        incognitoCaption.frame(maxHeight: .infinity)
+    Group {
+      if let upwardLimit {
+        Color.clear
+          .frame(height: upwardHeight)
+          .overlay(alignment: .bottom) { scrollingSuggestions.frame(height: upwardLimit) }
+          .clipped()
+      } else {
+        ZStack {
+          if query.showsIncognitoCaption {
+            incognitoCaption.frame(maxHeight: .infinity)
+          }
+          scrollingSuggestions
+        }
       }
-      scrollingSuggestions
     }
-    .frame(height: upwardHeight)
     .padding(.top, listTop)
     .onChange(of: highlightedID) { _, id in
       if let id {
@@ -120,12 +128,14 @@ struct SearchCompanion: View {
       }
       rows
     }
+    .frame(maxWidth: .infinity)
     .padding(.horizontal, inset)
   }
 
   private var scrollingSuggestions: some View {
     ScrollView {
       suggestions
+        .transaction(value: query.text) { if opensUpward { $0.animation = nil } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { settle($0) }
     }
     .defaultScrollAnchor(opensUpward ? .bottom : .top)

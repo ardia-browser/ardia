@@ -74,7 +74,7 @@ internal class PageMediaDocument<R : Any>(
             lifecycle(reply, isMain, data)
             return true
         }
-        if (!data.startsWith(PageMediaScript.PREFIX) && !data.startsWith(PageSound.PREFIX)) return false
+        if (!data.startsWith(PageMediaScript.PREFIX) && !data.startsWith(PageSound.PREFIX) && !data.startsWith(PageTypedText.PREFIX)) return false
         if (data.length > MAX_REPORT_LENGTH) return true
         if (main === reply) {
             receive(reply, true, data)

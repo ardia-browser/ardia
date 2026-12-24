@@ -5,7 +5,7 @@ handler that shows nothing, gets no bubble instead of a null dereference; the sa
 Includes CEF's chrome_autofill_bubble_3796, folded in when CEF left the tree.
 --- a/chrome/browser/ui/autofill/address_bubbles_controller.cc
 +++ b/chrome/browser/ui/autofill/address_bubbles_controller.cc
-@@ -43,25 +43,39 @@
+@@ -42,25 +42,39 @@
  #include "components/signin/public/identity_manager/account_info.h"
  #include "components/strings/grit/components_strings.h"
  #include "components/sync/base/user_selectable_type.h"
@@ -49,7 +49,7 @@ Includes CEF's chrome_autofill_bubble_3796, folded in when CEF left the tree.
  }
  
  AutofillBubbleBase* ShowUpdateBubble(
-@@ -70,22 +84,24 @@
+@@ -69,12 +83,14 @@
      content::WebContents* web_contents,
      bool shown_by_user_gesture,
      base::WeakPtr<AddressBubbleControllerDelegate> delegate) {
@@ -68,37 +68,42 @@ Includes CEF's chrome_autofill_bubble_3796, folded in when CEF left the tree.
  }
  
  #if BUILDFLAG(ENABLE_DICE_SUPPORT)
- AutofillBubbleBase* ShowSignInPromo(content::WebContents* web_contents,
-                                     const AutofillProfile& autofill_profile) {
+@@ -83,14 +99,14 @@
+     content::WebContents* web_contents,
+     bool /*shown_by_user_gesture*/,
+     base::WeakPtr<AddressBubbleControllerDelegate> delegate) {
 -  // TODO(crbug.com/381390420): Expose the `AutofillBubbleHandler` in
 -  // `BrowserWindowInterface` and use that instead.
 -  return BrowserWindow::FindBrowserWindowWithWebContents(web_contents)
 -      ->GetAutofillBubbleHandler()
--      ->ShowAddressSignInPromo(web_contents, autofill_profile);
+-      ->ShowAddressSignInPromo(
+-          web_contents, autofill_profile,
+-          base::BindOnce(&AddressBubbleControllerDelegate::OnBubbleClosed,
+-                         std::move(delegate)));
 +  AutofillBubbleHandler* handler = GetAutofillBubbleHandler(web_contents);
 +  if (!handler) {
 +    return nullptr;
 +  }
-+  return handler->ShowAddressSignInPromo(web_contents, autofill_profile);
++  return handler->ShowAddressSignInPromo(
++      web_contents, autofill_profile,
++      base::BindOnce(&AddressBubbleControllerDelegate::OnBubbleClosed,
++                     std::move(delegate)));
  }
  #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
  
-@@ -243,8 +259,12 @@
+@@ -247,10 +263,8 @@
    CHECK(!bubble_view());
    CHECK(show_bubble_view_callback_);
  
--  SetBubbleView(*show_bubble_view_callback_.Run(
--      web_contents(), shown_by_user_gesture_, GetWeakPtr()));
-+  AutofillBubbleBase* bubble = show_bubble_view_callback_.Run(
-+      web_contents(), shown_by_user_gesture_, GetWeakPtr());
-+  if (!bubble) {
-+    return;
-+  }
-+  SetBubbleView(*bubble);
- 
-   CHECK(bubble_view());
+-  AutofillBubbleBase* const bubble = show_bubble_view_callback_.Run(
++  return show_bubble_view_callback_.Run(
+       web_contents(), shown_by_user_gesture_, GetWeakPtr());
+-  CHECK(bubble);
+-  return bubble;
  }
-@@ -313,10 +333,12 @@
+ 
+ bool AddressBubblesController::CanBeReshown() const {
+@@ -322,10 +336,12 @@
  }
  
  void AddressBubblesController::MaybeShowIOSDektopAddressPromo() {
@@ -115,30 +120,16 @@ Includes CEF's chrome_autofill_bubble_3796, folded in when CEF left the tree.
  
    // Verify if user is eligible for iOS promo, and attempt showing if they are.
    ios_promos_utils::VerifyIOSPromoEligibility(
-@@ -341,7 +363,12 @@
-   HideBubble(/*initiated_by_bubble_manager=*/false);
- 
-   // Open the bubble with the sign in promo.
--  SetBubbleView(*ShowSignInPromo(web_contents(), autofill_profile.value()));
-+  AutofillBubbleBase* bubble =
-+      ShowSignInPromo(web_contents(), autofill_profile.value());
-+  if (!bubble) {
-+    return;
-+  }
-+  SetBubbleView(*bubble);
-   CHECK(bubble_view());
-   is_showing_sign_in_promo_ = true;
-   UpdatePageActionIcon();
 --- a/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc
 +++ b/chrome/browser/ui/autofill/payments/save_card_bubble_controller_impl.cc
-@@ -862,7 +862,9 @@
+@@ -870,7 +870,9 @@
    }
  
    AutofillBubbleHandler* autofill_bubble_handler = GetAutofillBubbleHandler();
 -  CHECK(autofill_bubble_handler);
 +  if (!autofill_bubble_handler) {
-+    return;
++    return nullptr;
 +  }
+   AutofillBubbleBase* bubble = nullptr;
    if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
-     SetBubbleView(*autofill_bubble_handler->ShowSaveCardConfirmationBubble(
-         web_contents(), this));
+     bubble = autofill_bubble_handler->ShowSaveCardConfirmationBubble(

@@ -15,40 +15,30 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
  
 --- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
 +++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-@@ -227,7 +227,9 @@
+@@ -236,6 +236,10 @@ class OverlayWindowFrameView : public views::FrameView {
+     return bounds();
    }
    int NonClientHitTest(const gfx::Point& point) override {
-     // Outside of the window bounds, do nothing.
--    if (!bounds().Contains(point)) {
-+    VideoOverlayWindowViews* window =
-+        static_cast<VideoOverlayWindowViews*>(widget_);
-+    if (!bounds().Contains(point) || !window->CanHandleInput()) {
-       return HTNOWHERE;
-     }
-
-@@ -237,8 +239,6 @@
-         kResizeAreaCornerSize, GetWidget()->widget_delegate()->CanResize());
-
-     // The overlay controls should take and handle user interaction.
--    VideoOverlayWindowViews* window =
--        static_cast<VideoOverlayWindowViews*>(widget_);
-     if (window->ControlsHitTestContainsPoint(point)) {
-       return window_component;
-     }
-@@ -317,6 +317,12 @@
-     return std::make_unique<OverlayWindowFrameView>(widget);
++    if (!static_cast<VideoOverlayWindowViews*>(widget_)->CanHandleInput()) {
++      return HTNOWHERE;
++    }
++
+     constexpr int kResizeAreaCornerSize = 16;
+     int window_component = GetHTComponentForFrame(
+         point, gfx::Insets(kOverlayBorderThickness), kResizeAreaCornerSize,
+@@ -343,14 +347,25 @@ class OverlayWindowWidgetDelegate : public views::WidgetDelegate {
    }
  };
-+
+ 
 +// Ardia: Dia's window, defined in //chrome/browser/ardia (pip/). Not a
 +// GN dependency: it resolves at link time in the binary we build (ArdiaCore's
 +// chrome_dll links that target).
 +std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(
 +    content::VideoPictureInPictureWindowController* controller);
- 
++
  // static
  std::unique_ptr<VideoOverlayWindowViews> VideoOverlayWindowViews::Create(
-@@ -324,8 +330,13 @@
+     content::VideoPictureInPictureWindowController* controller) {
    // Can't use make_unique(), which doesn't have access to the private
    // constructor. It's important that the constructor be private, because it
    // doesn't initialize the object fully.
@@ -62,7 +52,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
  
    overlay_window->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
  
-@@ -1116,6 +1127,9 @@
+@@ -1144,6 +1159,9 @@ void VideoOverlayWindowViews::SetUpViews() {
    auto minimize_button = std::make_unique<
        OverlayWindowMinimizeButton>(base::BindRepeating(
        [](VideoOverlayWindowViews* overlay) {
@@ -72,7 +62,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
          PictureInPictureWindowManager::GetInstance()
              ->ExitPictureInPictureViaWindowUi(
                  PictureInPictureWindowManager::UiBehavior::kCloseWindowOnly);
-@@ -1160,6 +1174,9 @@
+@@ -1188,6 +1206,9 @@ void VideoOverlayWindowViews::SetUpViews() {
        std::make_unique<SimpleOverlayWindowImageButton>(
            base::BindRepeating(
                [](VideoOverlayWindowViews* overlay) {
@@ -82,7 +72,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
                  if (overlay->show_previous_track_button_) {
                    overlay->controller_->PreviousTrack();
                  } else if (overlay->show_previous_slide_button_) {
-@@ -1178,6 +1195,9 @@
+@@ -1206,6 +1227,9 @@ void VideoOverlayWindowViews::SetUpViews() {
        std::make_unique<SimpleOverlayWindowImageButton>(
            base::BindRepeating(
                [](VideoOverlayWindowViews* overlay) {
@@ -92,7 +82,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
                  if (overlay->show_next_track_button_) {
                    overlay->controller_->NextTrack();
                  } else if (overlay->show_next_slide_button_) {
-@@ -1249,6 +1269,9 @@
+@@ -1277,31 +1301,44 @@ void VideoOverlayWindowViews::SetUpViews() {
    auto toggle_microphone_button =
        std::make_unique<ToggleMicrophoneButton>(base::BindRepeating(
            [](VideoOverlayWindowViews* overlay) {
@@ -102,7 +92,9 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
              overlay->controller_->ToggleMicrophone();
            },
            base::Unretained(this)));
-@@ -1258,6 +1281,9 @@
+   toggle_microphone_button->SetVisible(false);
+   toggle_microphone_button->SetSize(kActionButtonSize);
+ 
    auto toggle_camera_button =
        std::make_unique<ToggleCameraButton>(base::BindRepeating(
            [](VideoOverlayWindowViews* overlay) {
@@ -112,9 +104,9 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
              overlay->controller_->ToggleCamera();
            },
            base::Unretained(this)));
-@@ -1265,7 +1291,11 @@
+   toggle_camera_button->SetVisible(false);
    toggle_camera_button->SetSize(kActionButtonSize);
-
+ 
    auto hang_up_button = std::make_unique<HangUpButton>(base::BindRepeating(
 -      [](VideoOverlayWindowViews* overlay) { overlay->controller_->HangUp(); },
 +      [](VideoOverlayWindowViews* overlay) {
@@ -125,7 +117,8 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
        base::Unretained(this)));
    hang_up_button->SetSize({kCenterButtonSize, kCenterButtonSize});
    hang_up_button->SetVisible(false);
-@@ -1274,6 +1304,9 @@
+ 
+   std::unique_ptr<ToggleMuteButton> toggle_mute_button;
    if (base::FeatureList::IsEnabled(media::kPictureInPictureMuteControl)) {
      toggle_mute_button = std::make_unique<ToggleMuteButton>(base::BindRepeating(
          [](VideoOverlayWindowViews* overlay) {
@@ -135,9 +128,9 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
            bool new_mute = !overlay->controller_->GetMuteStatus();
            overlay->controller_->RequestMute(new_mute);
          },
-@@ -2184,19 +2217,28 @@
+@@ -2242,19 +2279,28 @@ int VideoOverlayWindowViews::GetResizeHTComponent() const {
  #endif
-
+ 
  void VideoOverlayWindowViews::TogglePlayPause() {
 +  if (!CanHandleInput()) {
 +    return;
@@ -148,7 +141,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    bool is_active = controller_->TogglePlayPause();
    play_pause_controls_view_->SetPlaybackState(is_active ? kPlaying : kPaused);
  }
-
+ 
  void VideoOverlayWindowViews::Replay10Seconds() {
 +  if (!CanHandleInput()) {
 +    return;
@@ -156,7 +149,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    controller_->SeekTo(
        std::max(base::Seconds(0), position_.GetPosition() - kSeekTime));
  }
-
+ 
  void VideoOverlayWindowViews::Forward10Seconds() {
 +  if (!CanHandleInput()) {
 +    return;
@@ -164,7 +157,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    controller_->SeekTo(
        std::min(position_.GetPosition() + kSeekTime, position_.duration()));
  }
-@@ -2377,6 +2419,9 @@
+@@ -2435,6 +2481,9 @@ void VideoOverlayWindowViews::OnProgressDragStateChanged(
  void VideoOverlayWindowViews::ChangePlaybackStateForProgressDrag(
      global_media_controls::PlaybackStateChangeForDragging
          playback_state_change) {
@@ -174,8 +167,8 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    if (playback_state_change ==
        global_media_controls::PlaybackStateChangeForDragging::
            kPauseForDraggingStarted) {
-@@ -2388,6 +2433,9 @@
-
+@@ -2446,6 +2495,9 @@ void VideoOverlayWindowViews::ChangePlaybackStateForProgressDrag(
+ 
  void VideoOverlayWindowViews::SeekForProgressBarInteraction(
      double seek_progress) {
 +  if (!CanHandleInput()) {
@@ -183,20 +176,20 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
 +  }
    controller_->SeekTo(seek_progress * position_.duration());
  }
-
-@@ -2412,6 +2460,9 @@
+ 
+@@ -2470,6 +2522,9 @@ void VideoOverlayWindowViews::UpdateTimestampLabel(base::TimeDelta current_time,
  }
-
+ 
  void VideoOverlayWindowViews::OnLiveCaptionButtonPressed() {
 +  if (!CanHandleInput()) {
 +    return;
 +  }
    SetLiveCaptionDialogVisibility(!live_caption_dialog_->GetVisible());
  }
-
+ 
 --- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
 +++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
-@@ -160,7 +160,8 @@
+@@ -167,7 +167,8 @@
  #endif
  
    // Called when the bounds of the controls should be updated.
@@ -206,7 +199,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
  
    content::PictureInPictureWindowController* GetController() const;
    views::View* GetWindowBackgroundView() const;
-@@ -187,7 +188,8 @@
+@@ -194,7 +195,8 @@
    // multiple updates are requested, only the last update will be applied.
    // When `should_animate` is true, there will be fade animation to the new
    // state.
@@ -216,7 +209,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
  
    // Gets the bounds of the controls.
    gfx::Rect GetBackToTabControlsBounds();
-@@ -202,7 +204,7 @@
+@@ -209,7 +211,7 @@
    gfx::Rect GetToggleMicrophoneButtonBounds();
    gfx::Rect GetToggleCameraButtonBounds();
    gfx::Rect GetHangUpButtonBounds();
@@ -225,7 +218,7 @@ own, and makes the methods that window overrides virtual. Windows doesn't build 
    gfx::Rect GetLiveCaptionButtonBounds();
    gfx::Rect GetLiveCaptionDialogBounds();
    gfx::Rect GetToggleMuteButtonBounds();
-@@ -283,17 +285,20 @@
+@@ -295,17 +297,20 @@
  
   private:
    friend class VideoPictureInPictureWindowControllerBrowserTest;

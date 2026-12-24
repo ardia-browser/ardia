@@ -767,8 +767,8 @@ int main() {{
         patch_path = SOURCE.parents[1] / 'patches/chromium-selector-token-collector-fast-path.patch'
         patch = patch_path.read_text()
         for snippet in (
-            '+  DEFINE_STATIC_LOCAL(WeakPersistent<const Document>, doc, ());',
-            '+  DEFINE_STATIC_LOCAL(WeakPersistent<HeliumSelectorTokenCollector>, collector, ());',
+            '+  static base::NoDestructor<WeakPersistent<const Document>> doc;',
+            '+  static base::NoDestructor<WeakPersistent<HeliumSelectorTokenCollector>>\n+      collector;',
             '+  if (LastCachedCollector().Get() == this) {',
             '+    LastCachedDocument().Clear();',
             '+  if (impl == recent_class_values_[0] || impl == recent_class_values_[1] ||',

@@ -128,6 +128,17 @@ pub fn fit_on_displays(
     Some((target, placed(frame, keep, displays[target].visible)))
 }
 
+pub fn shifted_from(source: Rect, shift: [f64; 2], visible: Rect) -> Rect {
+    let along = |by: f64, end: f64, last: f64| by.min(last - end).max(0.0);
+    let right = along(shift[0], source.x + source.w, visible.x + visible.w);
+    let down = along(shift[1], source.y + source.h, visible.y + visible.h);
+    Rect {
+        x: source.x + right,
+        y: source.y + down,
+        ..source
+    }
+}
+
 fn stops(at: f64, start: f64, last: f64) -> Vec<f64> {
     let steps = |from: f64| (0..MOST_STEPS).map(move |n| from + f64::from(n) * STEP);
     let onward = steps(at).take_while(|stop| *stop <= last);
@@ -307,6 +318,26 @@ mod tests {
             );
             assert_eq!(beside(wanted, &[live], SCREEN), moved(wanted, STEP, STEP));
         }
+    }
+
+    #[test]
+    fn a_new_window_keeps_the_size_and_shifts_only_as_far_as_there_is_room() {
+        let monitor = rect(1920.0, 31.0, 1920.0, 1049.0);
+        let shift = [29.0, 29.0];
+        let from = |source: Rect| shifted_from(source, shift, monitor);
+        let small = rect(1980.0, 71.0, 560.0, 460.0);
+        assert_eq!(from(small), moved(small, 29.0, 29.0));
+        assert_eq!(from(monitor), monitor);
+        let nearly = rect(1920.0, 31.0, 1920.0, 1040.0);
+        assert_eq!(from(nearly), moved(nearly, 0.0, 9.0));
+        let tall = rect(2020.0, 31.0, 640.0, 1049.0);
+        assert_eq!(from(tall), moved(tall, 29.0, 0.0));
+        let behind_the_dock = rect(1920.0, 31.0, 1920.0, 1052.0);
+        assert_eq!(from(behind_the_dock), behind_the_dock);
+        let hanging_over = rect(3600.0, 900.0, 900.0, 700.0);
+        assert_eq!(from(hanging_over), hanging_over);
+        let wrapped = shifted_from(small, [-1000.0, 29.0], monitor);
+        assert_eq!(wrapped, moved(small, 0.0, 29.0));
     }
 
     #[test]

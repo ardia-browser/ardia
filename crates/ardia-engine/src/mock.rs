@@ -9,6 +9,7 @@ mod extension_tabs;
 pub mod navigation;
 mod page_chrome;
 mod services;
+mod sleep;
 
 use crate::BrowserEngine;
 use crate::commands::*;
@@ -153,6 +154,7 @@ struct MockState {
     icon_fetches: Vec<(EngineProfileId, String)>,
     cli_holds: Vec<CliHold>,
     soft_keeps: BTreeMap<EngineTabId, Vec<i32>>,
+    hidden_seconds: BTreeMap<EngineTabId, f64>,
     lacks_sleep_if_unused: bool,
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
@@ -482,8 +484,12 @@ impl MockBrowserEngine {
     }
 
     pub fn reporting(self, backend: EngineBackend) -> Self {
-        *self.reported_backend.write() = backend;
+        self.report_backend(backend);
         self
+    }
+
+    pub fn report_backend(&self, backend: EngineBackend) {
+        *self.reported_backend.write() = backend;
     }
 
     fn install_builtin_services(&self) {
@@ -551,14 +557,6 @@ impl MockBrowserEngine {
 
     pub fn calls(&self) -> Vec<MockCall> {
         self.state.lock().calls.clone()
-    }
-
-    pub fn set_soft_keeps(&self, tab: EngineTabId, codes: Vec<i32>) {
-        self.state.lock().soft_keeps.insert(tab, codes);
-    }
-
-    pub fn set_sleeps_unused_natively(&self, natively: bool) {
-        self.state.lock().lacks_sleep_if_unused = !natively;
     }
 
     pub fn profile_loaded_at(&self, path: &str) -> bool {
@@ -1576,14 +1574,7 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        let mut state = self.state.lock();
-        if let Err(error) = state.profile(profile) {
-            return Reply::err(error);
-        }
-        state
-            .calls
-            .push(MockCall::ContainerDelete(profile, container.to_owned()));
-        Reply::ok(())
+        Reply::ready(self.answer_container_delete(profile, container))
     }
 
     fn app_window_closed(&self, native: u64) {
@@ -2356,7 +2347,7 @@ impl BrowserEngine for MockBrowserEngine {
         let shown = entry.shown;
         let capture = entry.capture;
         let discarded = entry.info.discarded;
-        let soft = state.soft_keeps.get(&tab).cloned().unwrap_or_default();
+        let soft = state.soft_keeps_when_asked(tab, seconds);
         Ok(if discarded {
             Vec::new()
         } else if shown {

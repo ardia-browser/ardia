@@ -3149,6 +3149,60 @@ fn popups_window_focus_and_extension_install_prompts() {
 }
 
 #[test]
+fn a_link_sent_to_an_open_incognito_window_brings_that_window_forward() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let main = h.window();
+    h.open(&main, "https://regular.example/");
+    let private = h.open_window(WindowKind::Incognito, Some("https://private.example/"));
+    let private_page = h.live(&h.active(&private));
+    let focused_after = |window: &WindowId, opener: Option<EngineTabId>, disposition: &str| {
+        let engine_window = h.app.engine_window(window).unwrap();
+        h.engine
+            .simulate_link_tab(engine_window, opener, disposition)
+            .unwrap();
+        h.pump();
+        let _ = h.effects();
+
+        [(); 2].map(|()| {
+            h.engine.emit(EngineEvent::ShowRequested {
+                window: engine_window,
+                active: true,
+            });
+            h.pump();
+            h.effects()
+                .into_iter()
+                .filter(|effect| {
+                    matches!(effect, ShellEffect::FocusWindow { window: focused }
+                        if focused == window)
+                })
+                .count()
+        })
+    };
+
+    assert_eq!(
+        focused_after(&private, None, "foreground_tab"),
+        [1, 0],
+        "a link from a regular window, once"
+    );
+    assert_eq!(
+        focused_after(&private, Some(private_page), "foreground_tab"),
+        [0, 0],
+        "a page already in the Incognito window"
+    );
+    assert_eq!(
+        focused_after(&private, None, "background_tab"),
+        [0, 0],
+        "a background tab"
+    );
+    assert_eq!(
+        focused_after(&main, None, "foreground_tab"),
+        [0, 0],
+        "a regular window"
+    );
+}
+
+#[test]
 fn resync_emits_extensions_signal_only_when_dropping_held_install_prompt() {
     let h = Harness::new();
     let window = h.window();

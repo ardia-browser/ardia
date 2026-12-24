@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use ardia_engine::{EngineEvent, EngineTabId, EngineWindowId};
+use ardia_state::windows::WindowKind;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::screen_share::ENGINE_OPENED_POPUP;
@@ -26,7 +27,10 @@ impl AppCoordinator {
                 };
                 if !known
                     && disposition == "foreground_tab"
-                    && opener.is_some_and(|opener| self.is_installed_app_page(opener))
+                    && opener.map_or_else(
+                        || self.is_incognito_window(*window),
+                        |opener| self.is_installed_app_page(opener),
+                    )
                     && !self.blocker_keeps_behind(*tab, disposition)
                 {
                     let link = (*tab, self.clock_now());
@@ -87,5 +91,14 @@ impl AppCoordinator {
                 .engine()
                 .and_then(|engine| engine.tab_info(tab).ok())
                 .is_some_and(|info| ardia_state::omnibox::typed_redirects::is_http_url(&info.url))
+    }
+
+    fn is_incognito_window(&self, window: EngineWindowId) -> bool {
+        self.state_window(window).is_some_and(|window| {
+            self.store
+                .snapshot()
+                .window(window.as_str())
+                .is_some_and(|listed| listed.kind == WindowKind::Incognito)
+        })
     }
 }

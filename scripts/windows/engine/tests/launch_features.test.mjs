@@ -194,8 +194,8 @@ test("HeliumSelectorTokenCollector fast-path patch registers for all desktop pla
   const accepted = read("../accepted-patches.txt");
   assert.match(accepted, /^chromium-selector-token-collector-fast-path\.patch$/m);
   const patch = read("../../../../engine/patches/chromium-selector-token-collector-fast-path.patch");
-  assert.match(patch, /\+  DEFINE_STATIC_LOCAL\(WeakPersistent<const Document>, doc, \(\)\);/);
-  assert.match(patch, /\+  DEFINE_STATIC_LOCAL\(WeakPersistent<HeliumSelectorTokenCollector>, collector, \(\)\);/);
+  assert.match(patch, /\+  static base::NoDestructor<WeakPersistent<const Document>> doc;/);
+  assert.match(patch, /\+  static base::NoDestructor<WeakPersistent<HeliumSelectorTokenCollector>>\n\+      collector;/);
   assert.match(patch, /\+  if \(LastCachedCollector\(\)\.Get\(\) == this\) \{/);
   assert.match(patch, /\+  const StringImpl\* recent_class_values_\[4\] = \{\};/);
   assert.match(patch, /\+  const StringImpl\* recent_ids_\[2\] = \{\};/);

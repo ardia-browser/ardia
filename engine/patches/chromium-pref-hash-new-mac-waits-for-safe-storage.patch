@@ -42,11 +42,10 @@ there.
 
 --- a/services/preferences/tracked/pref_hash_filter.h
 +++ b/services/preferences/tracked/pref_hash_filter.h
-@@ -194,7 +194,29 @@
-   // complete.
+@@ -211,6 +211,28 @@
    void UpdateTrackedPreferencesResetListInPrefStore(
-       const base::DictValue& pref_store_contents_at_load);
-+
+       std::optional<base::ListValue> reset_list);
+ 
 +  void SetAsideForSafeStorage(const base::DictValue& contents_before_checks,
 +                              base::DictValue& pref_store_contents,
 +                              const std::set<std::string>& reset_paths);
@@ -63,7 +62,7 @@ there.
 +      const std::string* key,
 +      const base::Value& value,
 +      const std::string& encrypted_hash) const;
- 
++
 +  bool VerifiedBySafeStorage(const std::string& path,
 +                             const std::string* key,
 +                             const base::Value& value,
@@ -72,7 +71,7 @@ there.
    // Callback to be invoked only once (and subsequently reset) on the next
    // FilterOnLoad event. It will be allowed to modify the |prefs| handed to
    // FilterOnLoad before handing them back to this PrefHashFilter.
-@@ -241,6 +263,8 @@
+@@ -260,6 +282,8 @@
    raw_ptr<PrefService> pref_service_ = nullptr;
  
    const bool encrypted_hashing_enabled_;
@@ -241,7 +240,7 @@ there.
    // For base::UmaHistogramExactLinear, number of tracked histograms must 100 or
    // below.
    CHECK_LE(reporting_ids_count_, 100u);
-@@ -276,6 +390,13 @@
+@@ -282,6 +396,13 @@
    PrefFilter::OnWriteCallbackPair callback_pair =
        GetOnWriteSynchronousCallbacks(pref_store_contents);
  
@@ -255,7 +254,7 @@ there.
    if (!changed_paths_.empty()) {
      DictionaryHashStoreContents dictionary_contents(pref_store_contents);
      std::unique_ptr<PrefHashStoreTransaction> hash_store_transaction(
-@@ -340,6 +461,17 @@
+@@ -346,6 +467,17 @@
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
    std::set<std::string> reset_paths;
    bool did_reset = false;
@@ -273,7 +272,7 @@ there.
  
    // Perform the initial synchronous validation pass (without the encryptor).
    // This validates the super MAC and all individual preference MACs.
-@@ -368,11 +500,26 @@
+@@ -374,11 +506,26 @@
          prefs_altered = true;
        }
      }
@@ -300,20 +299,20 @@ there.
    if (did_reset) {
      pref_store_contents.SetByDottedPath(
          user_prefs::kPreferenceResetTime,
-@@ -388,6 +535,12 @@
-     }
+@@ -395,6 +542,12 @@
    }
    reset_on_load_observer_.reset();
-+
+ 
 +  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +      FROM_HERE,
 +      base::BindOnce(
 +          &PrefHashFilter::UpdateTrackedPreferencesResetListInPrefStore,
-+          weak_ptr_factory_.GetWeakPtr(), pref_store_contents.Clone()));
- 
++          weak_ptr_factory_.GetWeakPtr(), CloneResetList(pref_store_contents)));
++
    // If encrypted hashing is on, post a deferred task to re-validate with the
-   // encryptor once it's available. Pass a clone of the pref store contents
-@@ -411,15 +564,6 @@
+   // encryptor once it's available. Pass a copy of the relevant parts of the
+   // pref store contents so the task operates on the exact state at load time.
+@@ -418,15 +571,6 @@
      }
    }
  
@@ -324,13 +323,13 @@ there.
 -      FROM_HERE,
 -      base::BindOnce(
 -          &PrefHashFilter::UpdateTrackedPreferencesResetListInPrefStore,
--          weak_ptr_factory_.GetWeakPtr(), pref_store_contents.Clone()));
+-          weak_ptr_factory_.GetWeakPtr(), CloneResetList(pref_store_contents)));
 -
    // Immediately call the callback with the original pref_store_contents to
    // allow startup to proceed without waiting for the encryptor.
    std::move(post_filter_on_load_callback)
-@@ -497,6 +641,8 @@
-     UpdateTrackedPreferencesResetListInPrefStore(pref_store_contents_at_load);
+@@ -518,6 +662,8 @@
+         CloneResetList(pref_store_contents_at_load));
    }
  
 +  VerifyAwaitingSafeStorage();
@@ -338,7 +337,7 @@ there.
    // This is the final validation pass. Log metrics if we haven't already.
    MaybeRecordTrackedPreferenceResetCount(pref_store_contents_at_load);
  
-@@ -532,6 +678,327 @@
+@@ -580,6 +726,327 @@
    }
  }
  

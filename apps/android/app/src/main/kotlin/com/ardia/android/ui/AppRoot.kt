@@ -157,7 +157,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val snapshot by browser.snapshot.collectAsState()
     val selected = snapshot.selected()
     val restoredId = remember(browser) { selected?.id.takeIf { surface == Surface.Browsing } }
-    var restoring by remember(browser) { mutableStateOf(restoredId != null) }
+    val alreadyShown = remember(browser) { (browser.shownPage.value?.state?.value?.visibleCommits ?: 0L) > 0L }
+    var restoring by remember(browser) { mutableStateOf(restoredId != null && !alreadyShown) }
     var previousSurface by remember(browser) { mutableStateOf(surface) }
     val deckTransition = rememberDeckTransitionController()
     var rootSize by remember { mutableStateOf(IntSize.Zero) }

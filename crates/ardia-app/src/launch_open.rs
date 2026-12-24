@@ -267,7 +267,7 @@ impl LaunchProgress {
                 }),
             };
             let profile = ask.profile.clone();
-            app.decide_opening_with_budget(ask, can_wait, move |_, verdict| {
+            app.decide_outside_opening_with_budget(ask, can_wait, move |_, verdict| {
                 let _ = send.send(verdict);
             });
             profile

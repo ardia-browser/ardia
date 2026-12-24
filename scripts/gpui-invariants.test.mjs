@@ -414,6 +414,18 @@ test("Copy Link shows its toast before asking the page anything and never waits 
   assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
 });
 
+test("a link from another app never reads its rules on the main thread (#13392)", () => {
+  for (const path of ["coordinator/links.rs", "launch_open.rs", "launch_open/handoff.rs", "control_decide/outside_links.rs"]) {
+    const source = production(read(`${app}/${path}`));
+    assert.doesNotMatch(source, /\bdecide_opening_then\(|\bactive_decide_hooks\b/, `${path} must use decide_outside_opening_then or with_link_rules`);
+  }
+  const boot = production(read(`${app}/boot.rs`));
+  const configs = boot.match(/\bCoordinatorConfig \{/g) ?? [];
+  assert.equal((boot.match(/link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,/g) ?? []).length, configs.length, "every launch bounds the wait for a link's rules");
+  const kept = production(read(`${app}/automation_rules/link_rules.rs`));
+  assert.match(kept, /LINK_RULES_WAIT: Duration = Duration::from_millis\([1-8]\);/, "the wait stays under a frame");
+});
+
 test("search suggestions are asked for only where typing is waited out and the search engine's rest is kept (#13284)", () => {
   const callers = (call) => crateRustPaths
     .filter((path) => !/(?:^|[/_])tests?(?:\.rs|\/)/.test(path) && call.test(production(read(path))));
@@ -423,6 +435,21 @@ test("search suggestions are asked for only where typing is waited out and the s
     "send suggestion requests through fetch_search_suggestions, which spaces them out and backs off after a 429");
   assert.equal(production(read(`${ui}/omnibox/provider_queries.rs`)).match(/from_millis\(REMOTE_DEBOUNCE_MS\)/g)?.length, 2,
     "both senders wait for a pause in typing");
+});
+
+test("automatic clean-up waits for the coordinator to apply pending engine reports (#14147)", () => {
+  const cleanup = production(read(`${app}/auto_clean_up.rs`));
+  const start = block(cleanup, /pub fn start\([^{]+\{([\s\S]*?)\n\}/, "start");
+  assert.match(start, /start_on\(app,/);
+  const startOn = block(cleanup, /fn start_on\([^{]+\{([\s\S]*?)\n\}/, "start_on");
+  assert.match(startOn, /coordinator\.post\(move \|app\| shared\.sweep\(&\|tabs\| app\.without_typed_text\(tabs\)\)\)/);
+  const run = block(cleanup, /fn run\([^{]+\{([\s\S]*?)\n    \}/, "timer loop");
+  assert.doesNotMatch(run, /\.sweep\(/, "the timer thread only dispatches the sweep");
+  const pump = block(production(read(`${app}/coordinator/pump.rs`)), /pub fn pump\(&self\) -> PumpReport \{([\s\S]*?)\n    \}/, "pump");
+  const jobsDrain = pump.indexOf("self.jobs.lock().drain(..)");
+  const feedTake = pump.indexOf("self.feed.take_counted()");
+  assert.ok(jobsDrain !== -1 && feedTake !== -1 && jobsDrain < feedTake,
+    "pump must snapshot posted jobs before taking engine events so reports queued before a job are applied first");
 });
 
 test("every close Ardia dispatches says who picked the tab, and an automatic one asks the shared answer first (#13211)", () => {
@@ -466,6 +493,22 @@ test("every close Ardia dispatches says who picked the tab, and an automatic one
   }
   assert.deepEqual(found, picked,
     "a close nobody picked goes through BrowserStore::close_unless_in_use or close_group_unless_in_use; add a site here only when a person, page, extension or other device asked for that tab to close");
+});
+
+test("every clean-up asks the engine which pages hold typed text before it closes a tab (#15863)", () => {
+  const cleanUps = {};
+  for (const path of [...rust(app), ...rust(ui), ...rust(sync)]) {
+    const built = production(read(path)).match(/\bAction::CleanUpTabs\s*\{(?!\s*\.\.)/g);
+    if (built) cleanUps[path] = built.length;
+  }
+  assert.deepEqual(cleanUps, { [`${app}/auto_clean_up.rs`]: 1, [`${ui}/sidebar/clean_up_upsell.rs`]: 1 },
+    "clean up through clean_up_upsell::clean_up_now, which leaves Chromium tabs with typed text open on the Mac and Linux; Windows still closes them until #16038, leave warnings are #16032 and WebKit tabs #15957");
+  const switched = [...rust(app), ...rust(ui)].filter((path) => production(read(path)).includes(".sleep_answer_names_typed_text()"));
+  assert.deepEqual(switched, [`${app}/tab_lifecycle/typed_text.rs`], "EngineBackend::sleep_answer_names_typed_text is the one switch that turns this on for Windows (#16038)");
+  const body = (path, name) => rustFns(production(read(path))).find((fn) => fn.name === name)?.body ?? "";
+  assert.match(body(`${ui}/sidebar/clean_up_upsell.rs`, "clean_up_now"), /host\.tabs_safe_to_clean_up\([\s\S]*Action::CleanUpTabs/);
+  assert.match(body(`${app}/coordinator/ui_host.rs`, "tabs_safe_to_clean_up"), /self\.without_typed_text\(tabs\)/);
+  assert.match(body(`${app}/auto_clean_up.rs`, "sweep"), /safe_to_close\([\s\S]*self\.clean_up_window\(/);
 });
 
 test("every sidebar and bookmarks bar overlay that takes the keyboard gives it back when it closes (#12607)", () => {
@@ -1557,16 +1600,30 @@ test("hosted input waits for events without fixed sleeps", () => {
     "wait for the modifier callback after GPUI takes focus");
 });
 
+const layoutNamedKeys = (source) =>
+  matches(source, /\bkeystroke\s*\.\s*key\s*(?:\.\s*as_str\s*\(\s*\)\s*)?[!=]=\s*("(?:\\.|[^"\\])")/g);
+
 test("hosted input never presses a key whose name depends on the Mac's keyboard layout", () => {
   const source = withoutComments(read("crates/ardia-app/tests/macos_harnesses/hosted_input.rs"));
-  const letters = matches(source, /\bkeystroke\s*\.\s*key\s*(?:\.\s*as_str\s*\(\s*\)\s*)?[!=]=\s*("(?:\\.|[^"\\])")/g);
-  assert.deepEqual(letters, [], "GPUI names letters from the host layout; compare with a named key such as space or enter");
+  assert.deepEqual(layoutNamedKeys(source), [], "GPUI names letters from the host layout; compare with a named key such as space or enter");
   const code = maskLiterals(source).replace(/\bfn\s+CGEventCreateKeyboardEvent\b/g, "");
   const presses = [...code.matchAll(/\bCGEventCreateKeyboardEvent\b(?:\s*\(\s*[^,]*,\s*([^,]*?)\s*,)?/g)].map((match) => match[1]);
   assert.deepEqual(presses, ["key as u16"],
     "the host layout translates a CGEvent's key code; press through key_event_with_modifiers with explicit characters");
   assert.deepEqual(matches(code, /\benum\s+FixedKey\s*\{([^}]*)\}/g).map((keys) => keys.replace(/\s+/g, "")), ["Tab=48,Control=59,"],
     "a FixedKey is one every layout has in the same place");
+});
+
+test("attached macOS tests never expect a key name that depends on the Mac's keyboard layout", () => {
+  const source = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));
+  const letters = rustFns(source).flatMap(({ name, body }) => {
+    const recorded = matches(body, /\bassert_eq!\s*\(([\s\S]*?)\);/g)
+      .filter((args) => /\b(?:offered|keys)\s*\.\s*borrow\s*\(/.test(args))
+      .flatMap((args) => matches(args, /("(?:\\.|[^"\\])*")/g).filter((literal) => /^"(?:\\.|[^"\\])"$/.test(literal)));
+    const pressed = matches(body, /\bkey_event\s*\(\s*[^,]*,\s*c("(?:[^"\\ ]|\\["'\\])")/gu);
+    return [...layoutNamedKeys(body), ...recorded, ...pressed].map((letter) => `${name}: ${letter}`);
+  });
+  assert.deepEqual(letters, [], "GPUI names letters from the host layout; press and expect a named key such as space or enter, or count the keys");
 });
 
 test("macOS harness pages never pace the steps a test waits on with a repeating page timer", () => {
@@ -1587,6 +1644,36 @@ test("a pending WebKit navigation waits for the request before sampling the docu
   const upload = functionBody(source, "uploads_reach_the_page");
   assert.match(upload, /\bwait\([^;]*\bserver\s*\.\s*pending\b[^;]*;[^]*?\bpage::committed_document\(tab\)[^]*?\bpage::stop\(tab\)/,
     "wait for the held request because isLoading can be true before it reaches the server");
+});
+
+test("every Stop on a WebKit page is kept until the load starts or goes through stop_load", () => {
+  const folder = `${webkit}/page/macos`;
+  const sources = Object.fromEntries(readdirSync(join(root, folder))
+    .filter((name) => name.endsWith(".rs") && name !== "tests.rs")
+    .map((name) => [name, maskLiterals(withoutComments(read(`${folder}/${name}`)))]));
+  const stops = Object.entries(sources).flatMap(([name, source]) => {
+    const fns = braceSpans(source, /\bfn\s+(\w+)\b/g);
+    return [...source.matchAll(/\bstopLoading\b/g)].map((call) => `${name}:${innermost(fns, call.index)?.name ?? "?"}`);
+  });
+  assert.deepEqual(stops.sort(), ["gate.rs:stop_load", "lifecycle.rs:retire"],
+    "WebKit forgets a Stop sent before a load starts or while a redirect changes process: go through commands::stop or gate::stop_load");
+  assert.match(functionBody(sources["commands.rs"], "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,
+    "ask hold_stop_until_start before stop_load");
+  const passOn = functionBody(sources["gate.rs"], "pass_on_held_stop");
+  assert.match(passOn, /if stopped \{\s*stop_load\(/, "a kept Stop goes out through stop_load when its load starts");
+  assert.doesNotMatch(passOn, /\bfirst_load\b/,
+    "a held Stop must not drop a newer address still waiting for the content rules");
+  assert.match(functionBody(sources["gate.rs"], "note_sent"), /\bearly_stop\b[^;]*\.sent\([^]*\bStoppedLoad::replaced\b/,
+    "every load Ardia sends replaces the one a held Stop was meant for, and keeps an older load WebKit still has in mind");
+  assert.match(functionBody(sources["gate.rs"], "note_restoring"), /\bown_navigations\b[^;]*\.restoring\(\);[^]*\bearly_stop\b[^;]*\.restoring\(\)/,
+    "WebKit names no navigation for a restored load: mark it, so a Stop can wait for its start");
+  assert.match(functionBody(sources["delegate.rs"], "terminated"), /\bearly_stop\b[^;]*\.process_gone\(\)/,
+    "a crashed page takes its unstarted load with it: forget a Stop kept for that load");
+  assert.match(functionBody(sources["gate.rs"], "refuse_stopped_load"), /\bmain_frame_navigation\(action\)[^]*\bearly_stop\b[^;]*\.refuse\(/,
+    "match the question to the stopped load by WebKit's own navigation: it is nil for frames and new windows");
+  assert.match(functionBody(sources["navigation.rs"], "decide_navigation"),
+    /^\{\s*if refuse_stopped_load\(delegate, action\) \{\s*if let Some\(url\) = main_frame_url\(action\) \{\s*sent_by_browser\(delegate, &url\);\s*\}\s*handler\.call\(\(\s*WKNavigationActionPolicy::Cancel\b[^;]*;\s*if still_loading\(web\) \{\s*stop_load\(/,
+    "refuse a stopped load first of all, forget its address, so the page can't use it to skip the content rules, and stop an older load that is still running");
 });
 
 test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
@@ -1693,6 +1780,44 @@ test("every WebKit request, even one inside define_class!, is sent only from the
   ]) {
     assert.ok([...sample.matchAll(webkitRequestCall)].length > 0, `the request scan must see ${sample}`);
   }
+});
+
+test("only still_loading and shown_address ask WebKit for a page's loading state and address, so a stopped redirect WebKit forgot never lingers", () => {
+  const menuTarget = `${webkit}/context_menu/mac/hit_test.rs`;
+  const readers = (call) => [...[webkit, `${app}/webkit`].flatMap(rust), menuTarget].flatMap((path) => {
+    const code = maskLiterals(production(read(path)));
+    const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
+    return [...code.matchAll(call)].map((found) => `${path}:${innermost(fns, found.index)?.name ?? "?"}`);
+  });
+  assert.deepEqual(readers(/\bisLoading\b/g), [`${webkit}/page/macos/navigation.rs:still_loading`],
+    "WebKit reports a load as running for good when Stop lands while a redirect changes process; read page::still_loading");
+  assert.deepEqual(readers(/\b(?!(?:item|request|response)\b)\w+\s*\.\s*URL\s*\(|\b(?!(?:item|request|response)\b)\w+\s*,\s*URL\s*\]/g).sort(), [
+    `${webkit}/context_menu/mac/mod.rs:save_frame`,
+    `${webkit}/downloads/macos.rs:adopt`,
+    `${webkit}/downloads/macos/destination.rs:ask_where`,
+    `${webkit}/page/macos/navigation.rs:shown_address`,
+    `${webkit}/page_file/macos/mod.rs:save`,
+    `${webkit}/site_data/native.rs:finished`,
+    `${webkit}/site_data/native.rs:run_next`,
+  ],
+    "after such a Stop WebKit's URL still names the stopped address; read page::shown_address");
+});
+
+test("a Stop on a WebKit tab whose restored load hasn't started waits for that start", () => {
+  const folder = `${webkit}/page/macos`;
+  const callers = (call) => rust(folder).flatMap((path) => {
+    const code = maskLiterals(production(read(path)));
+    const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
+    return [...code.matchAll(call)].map((found) => innermost(fns, found.index)?.name);
+  }).sort();
+  assert.deepEqual(callers(/\bstopLoading\b/g), ["retire", "stop_load"], "stop a load through stop_load");
+  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "stop"],
+    "WebKit ignores stopLoading before a load starts: stop a tab through commands::stop");
+  const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
+  assert.match(body("commands.rs", "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,
+    "ask hold_stop_until_start before stop_load");
+  assert.match(body("delegate.rs", "started"), /\bpass_on_held_stop\([^;]*\);\s*\}$/,
+    "pass a held Stop on last, once the start is recorded");
 });
 
 const pageDecisionBypass = /\bsite_settings::apply\s*\(|\bsite_gate::hold\s*\(|\.\s*give\s*\(\s*WKNavigationActionPolicy::Allow\b|\bhandler\s*\.\s*call\s*\(\s*\(\s*WKNavigationActionPolicy::Allow\b/;
@@ -5693,6 +5818,7 @@ test("GPUI tests look up PushButton bounds only through registered debug selecto
     const source = production(read(path));
     for (const id of matches(source, /\bPushButton::new\s*\(\s*"([^"]+)"/g)) buttons.add(id);
     for (const id of matches(source, /\.debug_selector\s*\(\s*(?:move\s*)?\|\|\s*"([^"]+)"/g)) selectors.add(id);
+    for (const id of matches(source, /\.selector\s*\(\s*"([^"]+)"/g)) selectors.add(id);
   }
   const missing = files(`${ui}/tests`, (path) => path.endsWith(".rs")).flatMap((path) =>
     matches(withoutComments(read(path)), /\.(?:bounds|drawn|click|click_with)\s*\(\s*cx\s*,\s*"([^"]+)"/g)
@@ -6063,9 +6189,25 @@ test("a summoned Little Ardia asks which app is in front, never whether Ardia is
   assert.doesNotMatch(summon, /app_active\(\)/);
 });
 
+test("a video in Picture in Picture never pulls the browser past a Little Ardia or a link on its way", () => {
+  const pip = production(read(`${app}/pip_activation/macos.rs`));
+  const links = production(read(`${app}/link_activation/mac/mod.rs`));
+  assert.match(functionBody(pip, "became_active"), /came_forward\(\)[^]*?settle_focus\(generation, came\)/);
+  assert.match(functionBody(pip, "came_forward"), /little_ardia_expected\(\)[^]*?activation_may_bring_a_link\(\)/);
+  assert.match(functionBody(pip, "settle_focus"), /came\.next\([^]*?browser_candidates\(/);
+  assert.match(functionBody(links, "little_ardia_expected"), /shortcut_at[^]*?little_link_expected/);
+  assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
+});
+
 test("a summoned Little Ardia is brought to the Space being looked at before Ardia takes the front", () => {
   const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
   assert.match(summon, /bring_little_window_here\([^]*?activateIgnoringOtherApps/);
+});
+
+test("a summoned Little Ardia takes the keyboard when macOS gives it to a window on another display", () => {
+  const links = production(read(`${app}/link_activation/mac/mod.rs`));
+  assert.match(functionBody(links, "did_become_active"), /if summoned \{\s*show_hidden\(\);\s*give_opened_the_key\(\);\s*\}/);
+  assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
 });
 
 test("the hosted keyboard check rejects each way a window can drop typing or lose the key window", () => {
@@ -6867,6 +7009,12 @@ test("the app, its launcher and its installer agree on which Windows errors are 
   assert.deepEqual(codes("scripts/windows/installer/Ardia.iss", /function IsAppControlBlock\([\s\S]*?\nend;/), app);
 });
 
+test("a Windows setup opened by hand asks for Ardia to be quit before anything else, and never closes a program by force", () => {
+  const setup = read("scripts/windows/installer/Ardia.iss");
+  assert.match(setup, /function PrepareToInstall\([\s\S]*?begin\s+Result := '';\s+if ArdiaLeftOpen then/);
+  assert.match(setup, /^CloseApplications=yes\s*$/m);
+});
+
 test("a message in a sheet is announced to screen readers, never only drawn", () => {
   const drawn = files("crates/ardia-ui/src", (path) => path.endsWith(".rs") && !path.endsWith("primitives/sheets.rs"))
     .filter((path) => /\bsheet_note\(\s*(?!p\.text_secondary\))/.test(read(path)));
@@ -6880,6 +7028,18 @@ test("the app renames the very file in which Windows' launch guard counts starts
   assert.ok(counted, "launch_guard.cc names no file for its count");
   assert.equal(app.match(/UNFINISHED_STARTS: &str = "([^"]+)"/)?.[1], counted);
   assert.match(guard, /int ReadUnfinishedStarts\([^)]*\) \{\s*FILE\* file = nullptr;\s*if \(_wfopen_s\(&file, path\.c_str\(\), L"rb"\) != 0 \|\| !file\) \{\s*return 0;/);
+});
+
+test("every Settings call goes through the one gate that opens a profile the engine closed", () => {
+  const gate = read("crates/ardia-app/src/reconcile/service_profile.rs").match(/fn run_settings_call\([\s\S]*?\n    }\n/)?.[0] ?? "";
+  assert.match(gate, /call\.profile\(\)/);
+  assert.match(gate, /self\.with_service_profile\(&profile,/);
+  const calls = (text) => text.match(/\.settings_call_in\(/g)?.length ?? 0;
+  const app = rust("crates/ardia-app/src").reduce((sum, path) => sum + calls(read(path)), 0);
+  assert.equal(app, calls(gate), "call run_settings_call instead of settings_call_in");
+  const profiles = read("crates/ardia-ui/src/settings/data.rs").match(/impl SettingsCall \{\s*pub fn profile\([\s\S]*?\n    }\n/)?.[0] ?? "";
+  assert.match(profiles, /SettingsCall::SaveCard/);
+  assert.doesNotMatch(profiles, /\b_ =>/, "name the profile of a new Settings call");
 });
 
 test("every promisor stdin blob fetch disables negotiation and blob filtering", () => {

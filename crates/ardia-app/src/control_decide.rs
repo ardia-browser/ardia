@@ -13,6 +13,7 @@ use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
 
+use crate::automation_rules::DecideRules;
 use crate::clock::Clock;
 use crate::control_methods::{eligible_kind, eligible_tab};
 use crate::control_scope::{ControlScope, PerScope};
@@ -21,8 +22,8 @@ use crate::ipc::ControlError;
 use crate::links::LinkPlan;
 
 mod home_window;
-mod link_opening;
 mod new_tab;
+mod outside_links;
 mod pending_opening;
 
 pub const MAX_PENDING_DECISIONS: usize = 64;
@@ -1070,11 +1071,12 @@ impl AppCoordinator {
         ask: OpeningAsk,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
     ) {
-        self.decide_opening_with_budget(ask, true, then);
+        self.decide_opening_by(Self::active_decide_hooks, ask, true, then);
     }
 
-    pub(crate) fn decide_opening_with_budget(
+    fn decide_opening_by(
         &self,
+        rules: impl FnOnce(&Self) -> DecideRules,
         ask: OpeningAsk,
         can_wait: bool,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
@@ -1090,7 +1092,7 @@ impl AppCoordinator {
         if !opening_eligible(&state, ask.window.as_ref(), ask.profile.as_ref()) {
             return then(self, None);
         }
-        let (hooks, approvals) = self.active_decide_hooks();
+        let (hooks, approvals) = rules(self);
         let active = |hook: &HookSpec| hook_active(&approvals, hook);
         let url = ask.url.clone();
         let found = deciding(

@@ -1574,7 +1574,7 @@ fn load_failed(delegate: &PageDelegate, web: &WKWebView, error: &NSError, commit
     let (domain, code, failing) = error_parts(error);
     let failing = failing.unwrap_or_else(|| current_url(web));
     if text::is_cancelled(&domain, code) || committed || failing.is_empty() {
-        if !unsafe { web.isLoading() } {
+        if !still_loading(web) {
             reveal_initial_page(web);
         }
         delegate.queue_navigation();
@@ -2955,10 +2955,10 @@ fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> 
     }
     let folder = history_folder(&spec.profile)?;
     let generation = history_generation(&folder);
-    let (url, state) = copied.or_else(|| saved_history(&folder, &spec.tab))?;
-    if !text::same_page(&url, &spec.url) {
-        return None;
-    }
+    let of_this_page = |(url, _): &(String, Vec<u8>)| text::same_page(url, &spec.url);
+    let (_, state) = copied
+        .filter(of_this_page)
+        .or_else(|| saved_history(&folder, &spec.tab).filter(of_this_page))?;
     let responds: bool = unsafe { msg_send![web, respondsToSelector: sel!(setInteractionState:)] };
     responds.then_some(SavedHistory { state, generation })
 }

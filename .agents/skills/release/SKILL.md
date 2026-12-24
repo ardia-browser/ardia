@@ -196,6 +196,10 @@ pinned `UBO_VERSION` followed by ubo.sh's patch level as a fourth part (`1.75.0.
 scriptlets when that version changes, so our patches reach existing profiles), and the smoke test's "uBlock blocks an ad script" check passes. An error means
 the release is odd (no digest, a version mismatch): keep the old pin and say so in the report.
 
+Profiles updating from `1.77.4b45` or later keep their compiled filter lists while `compiledMagic` is unchanged. When the
+pin moves, always raise `compiledMagic` in both `ubo.sh` copies, then run
+`node --test packages/ardiacore/tests/ubo-compiled-lists.test.mjs` and record the values it reports in that file.
+
 For a stable bump (`nightly.mjs` does it for a nightly), append a row to `plugins.<name>` in `apps/browser/official-plugins-history.json`
 for each plugin with a published `macos-arm64` artifact in `apps/browser/official-plugins.json`, even when the pin
 hasn't changed. Set `release` to `v<version>`, copy the plugin's `version`, and use `artifacts.macos-arm64.sha256`

@@ -55,6 +55,8 @@
 # only when the cache can't answer does it ask GitHub, once, and then goes back to the cache after a pause that grows
 # from 60 s (AC_RUN_FIRST_POLL) to 5 minutes:
 # every agent shares one GitHub API budget of 5,000 calls an hour.
+# A CI run ends with its last 120 lines, after a failed run's earlier failure lines (scripts/agent/ci-log-digest.mjs);
+# the whole output stays in $TMPDIR/ardia-agent-run-logs for a week.
 # `--touched` is resolved here into the crate list, so CI tests the crates this branch changed. Exits with the
 # command's status; 75 when neither a slot, another Mac nor CI could take it, 65 when private work kept it from CI.
 set -uo pipefail
@@ -780,8 +782,15 @@ while :; do
 done
 delete_branch
 
-gh run view "$run_id" --log 2>/dev/null |
-  awk -F '\t' '$1 == "Command" && $2 == "Run" { sub(/^[0-9T:.Z-]+ /, "", $3); print $3 }' | tail -n 120
+logs="${TMPDIR:-/tmp}/ardia-agent-run-logs"
+[[ ! -d "$logs" ]] || find "$logs" -name '*.log' -mtime +7 -delete 2>/dev/null
+digest_flags=()
+[[ "$conclusion" == success ]] || digest_flags=(--failed)
+if gh run view "$run_id" --log 2>/dev/null | "$here/ci-log-digest.mjs" --save "$logs/$run_id.log" ${digest_flags[@]+"${digest_flags[@]}"}; then
+  say "whole output in $logs/$run_id.log"
+else
+  say "GitHub gave no output for this run; try later: gh run view $run_id --log"
+fi
 
 if [[ -n "$artifact" ]]; then
   fetched=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-artifact.XXXXXX") || exit 1

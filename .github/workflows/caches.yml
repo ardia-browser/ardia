@@ -194,20 +194,19 @@ jobs:
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-rpm-
           --drop-prefix apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-flatpak-
-          --prefer-main apt-v3-ubuntu-24.04-
-          --newest-only apt-v3-ubuntu-24.04-x86_64-linux-verify-
-          --newest-only apt-v3-ubuntu-24.04-aarch64-linux-verify-
-          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-deb-
+          --drop-prefix apt-v3-ubuntu-24.04-x86_64-linux-verify-
+          --drop-prefix apt-v3-ubuntu-24.04-aarch64-linux-verify-
+          --drop-prefix apt-v1-ubuntu-24.04-x86_64-linux-install-deb-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-
-          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-
+          --drop-prefix apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-
           --main-only linux-distro-v1-
           --prefer-main linux-distro-v1-
-          --newest-only linux-distro-v1-deb-
+          --drop-prefix linux-distro-v1-deb-
           --newest-only linux-distro-v1-rpm-fedora-
           --newest-only linux-distro-v1-rpm-alma-
           --newest-only linux-distro-v1-rpm-opensuse-
-          --newest-only linux-distro-v1-flatpak-ubuntu-
-          --newest-only linux-distro-v1-flatpak-fedora-
+          --drop-prefix linux-distro-v1-flatpak-ubuntu-
+          --drop-prefix linux-distro-v1-flatpak-fedora-
           --drop-prefix swiftpm-xcode-
           --drop-prefix swiftpm-macos26-ardiakit-
           --drop-prefix swiftpm-macos26-phone-

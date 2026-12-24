@@ -5295,9 +5295,26 @@ mod tests {
         sink: Mutex<Option<Sink>>,
         questions: Mutex<Option<ardia_engine::desktop::Questions>>,
         loses_profiles: AtomicBool,
+        private_names: Mutex<Option<u64>>,
     }
 
     struct SharedTransport(Arc<SlotTransport>);
+
+    impl SlotTransport {
+        fn private_answer(&self, args: &Value) -> Option<Value> {
+            let mut issued = self.private_names.lock();
+            let issued = issued.as_mut()?;
+            let profile = args["profile"].as_str()?;
+            match args["op"].as_str()? {
+                "offTheRecord" => {
+                    *issued += 1;
+                    Some(json!({ "profile": format!("private-{issued}@{profile}") }))
+                }
+                "info" if profile.contains('@') => Some(json!({ "offTheRecord": true })),
+                _ => None,
+            }
+        }
+    }
 
     impl DesktopTransport for SharedTransport {
         fn backend(&self) -> EngineBackend {
@@ -5323,6 +5340,11 @@ mod tests {
                 return done(Err(ardia_engine::EngineError::Failed(
                     "profile not loaded".into(),
                 )));
+            }
+            if verb == "profile.op"
+                && let Some(answer) = self.0.private_answer(args)
+            {
+                return done(Ok(answer));
             }
             let offered_id = args["adopt"]
                 .as_str()
@@ -5392,6 +5414,7 @@ mod tests {
                 sink: Mutex::new(None),
                 questions: Mutex::new(None),
                 loses_profiles: AtomicBool::new(false),
+                private_names: Mutex::new(None),
             });
             #[allow(clippy::arc_with_non_send_sync)]
             let engine: Arc<dyn BrowserEngine> =
@@ -8104,6 +8127,118 @@ mod tests {
             None,
             "a regular New Tab never lands in the attached Incognito window"
         );
+    }
+
+    fn add_profile(h: &SlotApp, name: &str) -> ProfileId {
+        h.app
+            .dispatch_action(Action::CreateProfile {
+                name: name.into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("a profile")
+    }
+
+    fn private_profile_of_a_closed_window(h: &SlotApp, original: &ProfileId) -> EngineProfileId {
+        let private = |handle: usize| {
+            let window = open_window(h, WindowKind::Incognito, Some(original.clone()));
+            attach_window(h, &window, handle);
+            let state = h.app.store().snapshot();
+            let profile = state.window(window.as_str()).unwrap().profile_id.clone();
+            h.wait_until(|h| h.app.engine_profile(&profile).is_some());
+            let known = h.app.engine_profile(&profile).expect("a private profile");
+            (window, profile, known)
+        };
+        let (closed_window, closed_profile, closed) = private(0x40);
+        let (_, _, open) = private(0x80);
+        assert_ne!(closed, open);
+        h.app
+            .dispatch_action(Action::CloseWindow {
+                window: closed_window,
+            })
+            .unwrap();
+        h.wait_until(|h| h.app.engine_profile(&closed_profile).is_none());
+        assert_eq!(h.app.engine_profile(&closed_profile), None);
+        closed
+    }
+
+    #[test]
+    fn a_private_name_leads_to_its_own_profile_after_a_rename() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for own_profile_was_last in [true, false] {
+                let _scope = crate::control_scope::ControlScope::isolated();
+                let h = SlotApp::build(backend, false);
+                h.transport.speaks_v2.store(true, Ordering::Relaxed);
+                *h.transport.private_names.lock() = Some(0);
+                h.slots(Vec::new());
+                let work = add_profile(&h, "Work");
+                let work_window = open_window(&h, WindowKind::Main, Some(work.clone()));
+                attach_window(&h, &work_window, 0x20);
+                let closed = private_profile_of_a_closed_window(&h, &work);
+                h.app
+                    .dispatch_action(Action::UpdateProfile {
+                        profile: work.clone(),
+                        patch: ardia_state::actions::ProfilePatch {
+                            name: Some("me@home".into()),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+                let front = if own_profile_was_last {
+                    &work_window
+                } else {
+                    &h.window
+                };
+                bring_to_front(&h, front);
+                let last = h.app.store().snapshot().last_active_profile();
+                assert_eq!(last == work, own_profile_was_last);
+
+                let owner = h.app.profile_owner(closed).expect("a private profile");
+                assert!(
+                    owner.certain,
+                    "{backend:?}, own profile last: {own_profile_was_last}"
+                );
+                assert_eq!(owner.owner, crate::maps::ProfileOwner::Private(work));
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_name_is_never_certain_while_profiles_share_their_data() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.transport.speaks_v2.store(true, Ordering::Relaxed);
+            *h.transport.private_names.lock() = Some(0);
+            h.slots(Vec::new());
+            let work = add_profile(&h, "Work");
+            let home = add_profile(&h, "Home");
+            h.app
+                .dispatch_action(Action::ShareProfileData {
+                    profile: home.clone(),
+                    with: work.clone(),
+                })
+                .unwrap();
+            let state = h.app.store().snapshot();
+            assert_eq!(state.engine_profile(&home), state.engine_profile(&work));
+            let place = |wanted: &ProfileId| state.profile_order.iter().position(|p| p == wanted);
+            assert!(place(&work) < place(&home));
+            let home_window = open_window(&h, WindowKind::Main, Some(home.clone()));
+            attach_window(&h, &home_window, 0x20);
+            let closed = private_profile_of_a_closed_window(&h, &home);
+
+            for (front, expected) in [(&home_window, &home), (&h.window, &work)] {
+                bring_to_front(&h, front);
+                let owner = h.app.profile_owner(closed).expect("a private profile");
+                assert!(owner.matched && !owner.certain, "{backend:?}");
+                assert_eq!(
+                    owner.owner,
+                    crate::maps::ProfileOwner::Private(expected.clone())
+                );
+            }
+        }
     }
 
     #[test]

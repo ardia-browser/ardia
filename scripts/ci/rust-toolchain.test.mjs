@@ -567,8 +567,6 @@ test("GitHub-hosted main keys rotate at UTC window boundaries and default to dai
     const action = YAML.parse(ACTION);
     assert.equal(action.inputs.cache_window_hours.default, "");
     assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
-    const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
-    const lint = jobs["macos-lint"].steps.find((step) => step.id === "env").with;
     writeFileSync(join(dir, "date"), `#!/bin/bash
 [ "$*" = "-u +%Y%m%d%H" ] || exit 2
 echo "$STAMP"
@@ -579,7 +577,7 @@ echo "$STAMP"
     for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
       const daily = "main-deadbeef-" + stamp.slice(0, 8);
       assert.equal(scope(stamp), daily);
-      assert.equal(scope(stamp, lint.cache_window_hours, "github-hosted", lint.components), daily + "-" + bucket);
+      assert.equal(scope(stamp, "2", "github-hosted", "clippy"), daily + "-" + bucket);
       assert.equal(scope(stamp, "2", "self-hosted"), daily + "-" + bucket);
     }
     for (const environment of ["github-hosted", "self-hosted"]) {

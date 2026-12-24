@@ -46,7 +46,7 @@ GPUI_INPUTS = (
     "scripts/lib/releases.sh", "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
     "sgconfig.yml", "tools/lint-rules/*", "scripts/agent/deadline",
     "scripts/ci/metal-inputs.py", "scripts/ci/metal-inputs.test.py", "scripts/ci/metal-fallback/xcrun",
-    "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh", "scripts/ci/free-disk.sh",
+    "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-rustdoc.rs",
     "scripts/ci/gpui-tests.py", "scripts/ci/gpui-tests.test.py", "scripts/ci/xcode-cache-build.sh",
     "engine/chromium/src/chrome/browser/ardia/*", "engine/ardiacore/src/ardia/core/*",
@@ -131,7 +131,8 @@ PACKAGE_IGNORED = MOBILE_ONLY_PATHS + (
 ALL_OS = frozenset(BACKENDS)
 ALL_BUILDS = frozenset((os_name, test) for os_name in ALL_OS for test in (False, True))
 MACOS_CLIPPY_CRATES = frozenset({"ardia-webkit", "ardia-engine", "ardia-app", "ardia-hotpatch"})
-LINUX_SHARDS = 8
+LINUX_SHARDS = 12
+APP_ONLY_SHARDS = 6
 WINDOWS_SHARDS = 5
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 CFG = re.compile(r'#(!?)\[cfg\(([^\]]+)\)\]|\bcfg(?:_attr)?!?\(|CARGO_CFG_TARGET_(?:OS|FAMILY)\b[^\n]*')
@@ -924,8 +925,10 @@ def impacts_platform(path, only, changes, platform):
 
 
 def shard_list(names, max_shards, *, full=False):
-    if full or "ardia-app" in names or "ardia-ui" in names:
+    if full or "ardia-ui" in names:
         count = max_shards
+    elif "ardia-app" in names:
+        count = min(max_shards, APP_ONLY_SHARDS)
     elif len(names) > 2:
         count = min(max_shards, len(names))
     else:

@@ -358,7 +358,7 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   for (const [id, job] of Object.entries(jobs)) {
     for (const step of job.steps ?? []) {
       if (step.uses === "./.github/actions/rust-env") {
-        assert.equal(step.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
+        assert.equal(step.with.cache_window_hours, undefined, id);
       }
     }
   }
@@ -394,7 +394,7 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.equal(steps[save].with.crates, "${{ env.GPUI_CRATES }}");
 });
 
-test("macOS Clippy enables incremental queries for app and UI without changing lint targets", (t) => {
+test("macOS Clippy enables incremental queries for its slowest crates without changing lint targets", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "clippy-args-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "cargo"), '#!/bin/bash\necho "$*"\n', { mode: 0o755 });
@@ -404,7 +404,7 @@ test("macOS Clippy enables incremental queries for app and UI without changing l
       env: { CI: "1", GIT_DIR: join(dir, "git"), PATH: dir + ":" + process.env.PATH, GPUI_MACOS_CLIPPY_INCREMENTAL: enabled },
     });
     assert.equal(result.status, 0, result.stderr);
-    const flags = enabled === "1" ? " --config profile.dev.package.ardia-app.incremental=true --config profile.dev.package.ardia-ui.incremental=true" : "";
+    const flags = enabled === "1" ? ["app", "ui", "engine", "state", "webkit"].map((crate) => ` --config profile.dev.package.ardia-${crate}.incremental=true`).join("") : "";
     assert.ok(result.stdout.includes("clippy --locked --no-deps -p ardia-app -p ardia-test-features --all-targets" + flags + " -- -D warnings"), result.stdout);
   }
 });
@@ -669,12 +669,12 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   }
 });
 
-test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold and a sticky disk, runs 4-vCPU shards and gates GPUI crates", () => {
+test("gpui.yml builds GPUI Linux once on a 16-vCPU Blacksmith runner with mold and a sticky disk, runs 4-vCPU shards and gates GPUI crates", () => {
   const text = workflow("gpui.yml");
   const linux = text.match(/^  linux:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(linux, "gpui.yml has a linux job");
   assert.match(linux, /^    name: GPUI Linux \(x64\) build$/m);
-  assert.match(linux, /^    runs-on: blacksmith-8vcpu-ubuntu-2404$/m);
+  assert.match(linux, /^    runs-on: blacksmith-16vcpu-ubuntu-2404$/m);
   assert.doesNotMatch(linux, /matrix/, "one job builds the test binaries once instead of every shard building them");
   assert.match(linux, /^          use_mold: "true"$/m);
   assert.match(linux, /run_linux_os == 'true' && '--harnesses'/);
@@ -1171,8 +1171,9 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
   assert.match(jobs["gpui-x64"].if, /inputs\.cpu != 'arm64'/);
   assert.ok(jobs["gpui-arm64"].if.includes("(inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true'))"));
-  assert.equal(jobs["gpui-verify"]["runs-on"], "ubuntu-24.04");
-  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "ubuntu-24.04-arm");
+  assert.equal(jobs["gpui-verify"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-install"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404-arm");
   for (const [id, build, prerequisites] of [
     ["gpui-verify", "gpui-x64", ["gate", "identity"]],
     ["gpui-install", "gpui-x64", ["gate", "identity"]],
@@ -2397,8 +2398,11 @@ test("Linux fixture shards keep all triggered inputs and join the Rust installer
 test("GPUI Linux shards keep runtime source scans, harness manifests and fixtures without build inputs", (t) => {
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["linux-test"];
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-  const selected = sparseSelection(t, () => checkout);
+  const start = steps.findIndex((step) => step.env?.SHARD_SOURCES);
+  const selected = sparseSelection(t, (id) => id === "bootstrap" ? checkout : { ...checkout, "sparse-checkout": steps[start].env.SHARD_SOURCES });
   const files = tracked();
+  const bootstrap = [".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "scripts/linux/apt-install.sh"];
+  assert.deepEqual(selected("bootstrap", files).sort(), [...bootstrap].sort());
   const runtime = [
     ...files.filter((path) => /^(crates|third_party\/gpui)\/[^/]+\/Cargo\.toml$/.test(path)),
     ...files.filter((path) => /^crates\/[^/]+\/src\/.*\.rs$|^crates\/ardia-app\/tests\/.*\.rs$/.test(path)),
@@ -2418,6 +2422,34 @@ test("GPUI Linux shards keep runtime source scans, harness manifests and fixture
   const build = ["Cargo.lock", "apps/browser/official-plugins.json", "scripts/agent/run", "crates/ardia-app/resources/app-icons/daylight.png",
     "third_party/gpui/gpui_wgpu/src/shaders.wgsl", ".github/workflows/gpui.yml", "packages/core-rs/Cargo.toml"];
   assert.deepEqual(selected("linux-test", [...runtime, ...build]), runtime);
+  const at = (match) => steps.findIndex(match);
+  const finish = at((step) => step.name === "Finish Linux shard checkout");
+  assert.ok(steps.findIndex((step) => step.with === checkout) < start);
+  assert.ok(start < at((step) => step.uses?.startsWith("actions/download-artifact@")));
+  assert.ok(at((step) => step.uses?.startsWith("actions/download-artifact@")) < finish);
+  assert.ok(finish < at((step) => step.name?.startsWith("Map the build workspace")));
+  const dir = mkdtempSync(join(tmpdir(), "linux-shard-checkout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (script) => spawnSync("bash", ["-c", script], {
+    cwd: dir, encoding: "utf8", timeout: 10000, env: { ...process.env, RUNNER_TEMP: dir, ...steps[start].env },
+  });
+  const setup = run(`set -e
+    git init -q
+    mkdir -p scripts/ci crates/ardia-app/src
+    touch scripts/ci/gpui-tests.py crates/ardia-app/src/main.rs Cargo.lock
+    git add .
+    git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -qm fixture
+    git sparse-checkout set --no-cone --stdin <<< "${checkout["sparse-checkout"]}"`);
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.ok(!existsSync(join(dir, "crates/ardia-app/src/main.rs")));
+  const expanded = run(steps[start].run + "\n" + steps[finish].run);
+  assert.equal(expanded.status, 0, expanded.stdout + expanded.stderr);
+  for (const path of ["scripts/ci/gpui-tests.py", "crates/ardia-app/src/main.rs"]) assert.ok(existsSync(join(dir, path)), path);
+  assert.ok(!existsSync(join(dir, "Cargo.lock")));
+  writeFileSync(join(dir, "sources.status"), "42\n");
+  assert.match(run(steps[finish].run).stdout, /::error::Linux source checkout failed/);
+  rmSync(join(dir, "sources.status"));
+  assert.match(run("SECONDS=300\n" + steps[finish].run).stdout, /::error::Linux source checkout timed out/);
 });
 
 test("portable Linux shards drop Mesa and Xvfb while sharing one full_hash offline dpkg cache", (t) => {
@@ -2691,12 +2723,12 @@ test("Windows configures Git through the environment and selects the newest work
   const tools = jobs["gpui-x64"].steps.find((step) => step.run?.includes("nohup bash node24.sh"));
   const select = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
   assert.ok(tools);
-  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-arm64", "gpui-x64-build", "gpui-arm64-build"]) {
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64", "gpui-arm64-update", "gpui-x64-build", "gpui-arm64-build"]) {
     const { steps } = jobs[id];
     const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=6"));
     assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
     assert.doesNotMatch(setup.run, /git config --(global|system)/);
-    if (id === "gpui-x64" || id === "gpui-x64-smoke") {
+    if (["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"].includes(id)) {
       assert.equal(setup.run, tools.run);
       const finish = steps.findIndex((step) => step.id === "tools");
       assert.equal(steps[finish].run, select.run);
@@ -2839,7 +2871,7 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   assert.equal(build[upload].with.path, "${{ runner.temp }}/win-bins/*.zst");
   assert.equal(build[upload].with["compression-level"], 0);
   checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
-  for (const id of ["gpui-x64", "gpui-x64-smoke"]) {
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"]) {
     const { steps } = jobs[id];
     const download = artifact(steps);
     assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
@@ -2894,7 +2926,7 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   }));
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
   assert.deepEqual(expansion("gpui-arm64-build"), expansion("gpui-x64-build"));
-  for (const id of ["gpui-arm64", "gpui-x64-smoke"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
+  for (const id of ["gpui-arm64", "gpui-arm64-update", "gpui-x64-smoke", "gpui-x64-update"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
     ...tracked().filter((path) => /^(crates|third_party\/gpui|packages\/core-rs\/crates)\/[^/]+\/(Cargo\.toml|build\.rs|src\/(lib|main|gpui_\w+)\.rs)$/.test(path)),
@@ -3080,6 +3112,7 @@ test("desktop builds expand sources during setup and join before reusing timesta
       assert.ok(start < mount && mount < restore);
       if (job === pack) {
         bootstrap.push("packages/core-rs/rust-toolchain.toml");
+        bootstrap.push("scripts/ci/free-disk.sh");
         assert.ok(steps[finish].run.includes('"$STICKY_ROOT/target-zigbuild"'));
         assert.ok(steps[finish].run.includes('"$app_target/gpui-source-times-release.json"'));
         assert.ok(steps[finish].run.includes('python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$times_file"'));
@@ -3088,7 +3121,7 @@ test("desktop builds expand sources during setup and join before reusing timesta
         assert.ok(steps[finish].run.includes('python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"'));
         bootstrap.push("scripts/ci/gpui-linux-dev-packages.sh");
       }
-      bootstrap.push("scripts/linux/apt-install.sh", "scripts/ci/free-disk.sh", "scripts/ci/gpui-linux-sticky.sh", "scripts/ci/gpui-tests.py");
+      bootstrap.push("scripts/linux/apt-install.sh", "scripts/ci/gpui-linux-sticky.sh", "scripts/ci/gpui-tests.py");
     }
     if (steps[start].env.GPUI_SOURCES) {
       if (job !== pack) bootstrap.push(".github/actions/rust-env/action.yml", ".github/actions/rust-env/toolchain.sh");
@@ -3528,7 +3561,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
   for (const tool of defender.run.match(/"[\w.-]+\.exe"/g)) assert.ok(steps[start].run.includes(tool), tool);
   assert.equal(steps[start].shell, "bash");
   assert.equal(steps[start].if, "runner.environment == 'github-hosted'");
-  assert.equal(jobs["windows-build"]["runs-on"], "blacksmith-8vcpu-windows-2025");
+  assert.equal(jobs["windows-build"]["runs-on"], "blacksmith-16vcpu-windows-2025");
   assert.equal(steps[wait].if, steps[start].if);
   assert.equal(jobs.windows["runs-on"], "windows-latest");
   assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running".*\s+"Windows Defender is not running"\s+return/);
@@ -3553,7 +3586,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
 
 test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
-  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke"]) {
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64-update"]) {
     const { steps } = jobs[id];
     const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
     const join = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");
@@ -3572,7 +3605,7 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
     for (const action of ["checkout", "download-artifact", "cache/restore"]) {
       assert.ok(setup.some((step) => step.uses?.startsWith(`actions/${action}@`)), `${id} overlaps ${action}`);
     }
-    if (id !== "gpui-arm64") {
+    if (id.startsWith("gpui-x64")) {
       const node = setup.find((step) => step.uses?.startsWith("actions/setup-node@"));
       assert.match(setup.find((step) => step.run?.includes("node24.sh")).run, /process.versions.node.*=== '24'/);
       assert.match(node.if, /steps.tools.outputs.node24 != 'true'/);
@@ -3906,7 +3939,7 @@ test("Windows skips installer compression only for unversioned runs", () => {
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
     ["linux.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-ubuntu-2404"], ["gpui-arm64", "package_build", "blacksmith-16vcpu-ubuntu-2404-arm"]]],
-    ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
+    ["windows.yml", [["gpui-x64-build", "package_build", "blacksmith-16vcpu-windows-2025"], ["gpui-x64", "package_build", "windows-latest"], ["gpui-arm64-build", "arm64_build", "blacksmith-16vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
     assert.match(text, /^      package_build: \$\{\{ steps\.depth\.outputs\.package_build \}\}$/m);
@@ -5829,7 +5862,7 @@ test("a run that started as a draft never stands in for the ready one, whatever 
   const land = (runs, suites = runs.map((entry) => suite(entry))) => gate.evaluate({
     labels: ["vouch:trusted", gate.LAND], issue: { state: "linked", numbers: [1] }, visual: { state: "unneeded" }, uiSurface: { state: "unneeded" },
     codex: { head: "a", complete: true, review: { commit_sha: "a", status: "completed", has_any_findings: false } },
-    contexts: [check(anchor, "conventions"), check({ id: 2, workflow: gate.MERGE_CHECK.workflow, conclusion: "SUCCESS" }, gate.MERGE_CHECK.job), ...runs.map((entry) => check(entry))], suites,
+    contexts: [check(anchor, "conventions"), ...runs.map((entry) => check(entry))], suites,
   });
   const enter = (entries) => entries.forEach((entry, at) => {
     if (entries.slice(at + 1).some((later) => later.group === entry.group)) entry.conclusion = "CANCELLED";
@@ -6262,4 +6295,76 @@ test("every release workflow gates every entry job to its allowlist file", () =>
       }
     }
   }
+});
+
+test("BoringSSL installs pinned bindgen-cli via install-action and stages it for caching without cargo install", (t) => {
+  const { steps, env } = YAML.parse(workflow("rust.yml")).jobs["core-linux-boringssl"];
+  const install = steps.find((step) => step.id === "install-bindgen");
+  assert.ok(install, "core-linux-boringssl installs bindgen-cli via taiki-e/install-action");
+  assert.match(install.uses, /^taiki-e\/install-action@[0-9a-f]{40}$/);
+  assert.equal(install.if, "steps.bindgen.outputs.cache-hit != 'true'");
+  assert.equal(install.with.tool, "bindgen-cli@${{ env.BINDGEN_CLI_VERSION }}");
+  const stage = steps.find((step) => step.name === "Pinned bindgen CLI");
+  assert.ok(stage, "core-linux-boringssl stages pinned bindgen");
+  assert.doesNotMatch(stage.run, /cargo install/);
+  const dir = mkdtempSync(join(tmpdir(), "bindgen-stage-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "installed-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "bindgen"), `#!/bin/bash\necho "bindgen ${env.BINDGEN_CLI_VERSION}"\n`, { mode: 0o755 });
+  const ghPath = join(dir, "github-path");
+  writeFileSync(ghPath, "");
+  const res = spawnSync("bash", ["--norc", "-ec", stage.run], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, HOME: dir, PATH: `${bin}:/usr/bin:/bin`, GITHUB_PATH: ghPath, BINDGEN_CLI_VERSION: env.BINDGEN_CLI_VERSION },
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const staged = join(dir, `.cache/ardia-bindgen-cli-${env.BINDGEN_CLI_VERSION}/bin/bindgen`);
+  assert.ok(existsSync(staged));
+  assert.ok(statSync(staged).mode & 0o111);
+  assert.equal(readFileSync(ghPath, "utf8").trim(), join(dir, `.cache/ardia-bindgen-cli-${env.BINDGEN_CLI_VERSION}/bin`));
+});
+
+test("linux-update-verify restores core-rs rustup cache read-only and skips rustup.sh when warm", (t) => {
+  const doc = YAML.parse(repoFile(".github/actions/linux-update-verify/action.yml"));
+  const { steps } = doc.runs;
+  const rustupRestore = steps.find((step) => step.id === "rustup-cache");
+  assert.ok(rustupRestore, "linux-update-verify restores rustup cache");
+  assert.match(rustupRestore.uses, /^actions\/cache\/restore@/);
+  assert.match(rustupRestore.with.key, /^core-rs-rustup-v1-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-rustfmt-clippy-llvm-tools-x86_64-unknown-linux-musl-/);
+  const installStep = steps.find((step) => step.name === "Rust for ardia-update-verify");
+  assert.ok(installStep);
+  const dir = mkdtempSync(join(tmpdir(), "update-verify-rustup-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "packages/core-rs"), { recursive: true });
+  mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  const callsFile = join(dir, "calls");
+  writeFileSync(join(dir, "scripts/ci/rustup.sh"), `#!/bin/bash\necho "$*" >> "${callsFile}"\n`, { mode: 0o755 });
+  const runInstall = (rustupScript) => {
+    writeFileSync(callsFile, "");
+    const ghPath = join(dir, "gh-path");
+    writeFileSync(ghPath, "");
+    writeFileSync(join(dir, "bin/rustup"), `#!/bin/bash\n${rustupScript}\n`, { mode: 0o755 });
+    const res = spawnSync("bash", ["--norc", "-ec", installStep.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { HOME: dir, PATH: `${join(dir, "bin")}:/usr/bin:/bin`, GITHUB_PATH: ghPath, CHANNEL: "1.99.0" },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean);
+  };
+  assert.deepEqual(
+    runInstall('case "$1" in run) exit 0 ;; target) echo x86_64-unknown-linux-musl ;; *) exit 1 ;; esac'),
+    [],
+  );
+  assert.deepEqual(
+    runInstall('case "$1" in run) exit 0 ;; target) echo x86_64-unknown-linux-gnu ;; *) exit 1 ;; esac'),
+    ["target add x86_64-unknown-linux-musl"],
+  );
+  assert.deepEqual(
+    runInstall('exit 1'),
+    ["toolchain install", "target add x86_64-unknown-linux-musl"],
+  );
 });

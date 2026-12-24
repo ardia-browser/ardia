@@ -38,11 +38,6 @@ function appUrlParts(url: string): { host: string; path: string; query: string; 
   return { host: parts.host, path: m[1] ?? "", query: m[2] ?? "", hash: m[3] ?? "" };
 }
 
-export function appUrlOrigin(url: string): string | null {
-  const parts = appUrlParts(toAppUrl(url));
-  return parts ? `${APP_SCHEME}://${parts.host}` : null;
-}
-
 type AppUrlRoute =
   | { kind: "page"; page: AppPageHost }
   | { kind: "settings"; section: string | null }

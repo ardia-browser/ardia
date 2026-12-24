@@ -190,6 +190,34 @@ WINDOWS_SINGLETON_WEIGHTS = {
     "plugins::programs::tests::concurrent_readers_always_find_the_launcher_and_both_version_pointers": 720,
     "platform::backend::notifications::toast::tests::runs_that_never_finish_are_stopped_at_the_deadline_with_their_output": 120,
 }
+CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for name, weight in (
+    ("a_start_that_fails_or_hangs_", 680),
+    ("an_engine_that_cannot_say_has_", 680),
+    ("a_blocker_lost_after_", 340),
+    ("a_blocker_started_again_with_no_page_", 340),
+    ("a_blocker_that_is_still_there_", 340),
+    ("a_closed_profile_is_loaded_again_before_", 340),
+    ("a_failed_second_load_", 340),
+    ("a_further_profile_started_again_", 340),
+    ("a_late_word_about_the_blocker_", 340),
+    ("a_new_window_after_the_last_one_closed_", 340),
+    ("a_private_window_brings_the_blocker_back_", 340),
+    ("a_profile_that_still_has_a_page_", 340),
+    ("a_question_", 340),
+    ("a_running_blocker_started_again_", 340),
+    ("a_tab_keeps_its_history_when_its_profile_", 340),
+    ("an_engine_that_cannot_say_starts_", 340),
+    ("an_engine_that_keeps_its_profiles_", 340),
+))
+LIBTEST_WAITING_LANES = 2
+LIBTEST_WAITING_TESTS = (
+    *(name for name, _ in CONTENT_BLOCKER_WAITS),
+    "shutdown_exit::a_",
+    "shutdown_exit::stalled_sync_",
+    "drain_store_stuck::",
+    "hosted_desktop::tests::a_stuck_write_",
+    "platform::backend::notifications::freedesktop::tests::an_unanswered_",
+)
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 2000),
     (CONTROL_WRITE_ORDERINGS, 1420),
@@ -257,6 +285,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("model_check::panes::panes", 170),
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
+    *CONTENT_BLOCKER_WAITS,
     ("race_lab::control_writes::", 120),
     ("model_check::profiles::profiles", 100),
     ("model_check::profiles::lifecycle", 70),
@@ -324,6 +353,10 @@ LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 LINUX_ZSTD_WINDOW = "--long=27"
 STICKY_PRUNE_CUTOFF_SECONDS = 43200
+CLIPPY_INCREMENTAL_UNITS = (
+    ("ardia_app-", 2), ("ardia_ui-", 1), ("integration-", 2), ("macos_harnesses-", 1),
+    ("ardia_engine-", 2), ("ardia_state-", 1), ("ardia_webkit-", 2),
+)
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
@@ -902,7 +935,7 @@ def stage_clippy_incremental():
     entries = list(sticky_children(root / "debug" / "incremental"))
     saved = root / "clippy-incremental"
     shutil.rmtree(saved, ignore_errors=True)
-    for prefix, count in (("ardia_app-", 2), ("ardia_ui-", 1)):
+    for prefix, count in CLIPPY_INCREMENTAL_UNITS:
         candidates = [path for path in entries if path.name.startswith(prefix) and path.is_dir()]
         for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
             saved.mkdir(exist_ok=True)
@@ -2465,6 +2498,7 @@ class LibtestJob:
         self.manifest_dir = manifest_dir
         self.names = names
         self.race = race
+        self.waits = not race and len(names) == 1 and names[0].startswith(LIBTEST_WAITING_TESTS)
         self.weight = sum(libtest_test_weight(name, package) for name in names) if weight is None else weight
 
     def identity(self, name):
@@ -2503,6 +2537,13 @@ def shard_libtest_jobs(jobs, index, count, *, initial_loads=None):
         buckets[target].append(job)
         loads[target] += job.weight
     return buckets[index - 1]
+
+
+def shard_linux_libtest_jobs(jobs, index, count, harnesses):
+    working = shard_libtest_jobs(
+        [job for job in jobs if not job.waits], index, count, initial_loads=linux_shard_initial_loads(harnesses, count),
+    )
+    return working + shard_libtest_jobs([job for job in jobs if job.waits], index, count)
 
 
 def libtest_env(manifest_dir):
@@ -2708,12 +2749,13 @@ def run_libtest_job(job, *, cancelled=None):
 
 
 class LibtestQueue:
-    def __init__(self, race_limit, race_first=True, cancelled=None):
+    def __init__(self, race_limit, race_first=True, cancelled=None, waiting_lanes=0):
         self.ready = threading.Condition()
         self.pending = []
         self.race_limit = race_limit
         self.race_first = race_first
         self.cancelled = cancelled
+        self.waiting_lanes = waiting_lanes
         self.running_races = self.total = self.done = 0
         self.passed = set()
         self.failures = []
@@ -2725,23 +2767,30 @@ class LibtestQueue:
             self.pending.sort(key=lambda job: (self.race_first and not job.race, -job.weight, -len(job.names)))
             self.ready.notify_all()
 
-    def take(self):
+    def take(self, waiting=False):
         with self.ready:
             while self.pending and not (self.cancelled and self.cancelled.is_set()):
-                for index, job in enumerate(self.pending):
+                candidates = list(enumerate(self.pending))
+                if waiting:
+                    candidates = [entry for entry in candidates if entry[1].waits]
+                    if not candidates:
+                        return None
+                elif self.waiting_lanes:
+                    candidates.sort(key=lambda entry: entry[1].waits)
+                for index, job in candidates:
                     if not job.race or self.running_races < self.race_limit:
                         self.running_races += job.race
                         return self.pending.pop(index)
                 self.ready.wait()
             return None
 
-    def work(self, lane=None, run_job=None):
+    def work(self, lane=None, run_job=None, waiting=False):
         if lane is not None:
             try:
                 lane.exception()
             except CancelledError:
                 return
-        while job := self.take():
+        while job := self.take(waiting):
             started = time.monotonic()
             outcome = "ok"
             try:
@@ -2777,16 +2826,16 @@ class LibtestQueue:
                 )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None):
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None, waiting_lanes=0):
     if isinstance(jobs, LibtestQueue):
         queue = jobs
     else:
-        queue = LibtestQueue(race_limit, race_first, cancelled)
+        queue = LibtestQueue(race_limit, race_first, cancelled, waiting_lanes)
         queue.add(jobs)
 
-    def work(lane=None):
+    def work(lane=None, waiting=False):
         try:
-            queue.work(lane, run_job)
+            queue.work(lane, run_job, waiting)
         except BaseException as error:
             with queue.ready:
                 queue.failures.append(str(error))
@@ -2797,6 +2846,7 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             stop_active_processes()
 
     threads = [threading.Thread(target=work, args=(lane,)) for lane in [None] * workers + list(reserved_lanes)]
+    threads += [threading.Thread(target=work, kwargs={"waiting": True}) for _ in range(queue.waiting_lanes)]
     for thread in threads:
         thread.start()
     try:
@@ -3013,8 +3063,7 @@ def run_linux(
     if archive is not None:
         executables, standard, counted = load_linux_tests(archive, packages, harnesses)
         every_job, every_test, ignored = linux_libtest_jobs(standard, packages)
-        initial_loads = linux_shard_initial_loads(harnesses, count)
-        jobs = shard_libtest_jobs(every_job, index, count, initial_loads=initial_loads)
+        jobs = shard_linux_libtest_jobs(every_job, index, count, harnesses)
         expected = {job.identity(name) for job in jobs for name in job.names}
         listed = every_test
         workers = os.cpu_count() or 4
@@ -3023,7 +3072,9 @@ def run_linux(
             f"in {len(jobs)} of {len(every_job)} libtest chunks on {workers} workers",
             flush=True,
         )
-        passed = run_libtest_jobs(jobs, workers=workers, race_limit=1, race_first=False) if jobs else set()
+        passed = run_libtest_jobs(
+            jobs, workers=workers, race_limit=1, race_first=False, waiting_lanes=LIBTEST_WAITING_LANES,
+        ) if jobs else set()
         if passed != expected:
             raise ValueError(f"linux: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
         run_here = harnesses if last else []

@@ -11,8 +11,3 @@ export const INGEST_KEYS: Readonly<Record<IngestSource, string>> = {
   cli: CLI_INGEST_KEY,
   site: SITE_INGEST_KEY,
 };
-
-export function ingestSourceOf(key: string | null | undefined): IngestSource | null {
-  for (const [source, value] of Object.entries(INGEST_KEYS)) if (key === value) return source as IngestSource;
-  return null;
-}

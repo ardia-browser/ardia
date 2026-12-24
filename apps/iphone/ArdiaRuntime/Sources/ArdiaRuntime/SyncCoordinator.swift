@@ -323,12 +323,13 @@ public final class SyncCoordinator {
     return updated
   }
 
-  private func movePairing(of deviceId: String, to url: URL, bookmark: Data) -> SyncPairing? {
-    updatePairing(of: deviceId) {
+  private func movePairing(from previous: SyncPairing, to url: URL, bookmark: Data) -> SyncPairing? {
+    updatePairing(of: previous.deviceId) {
       $0.folderBookmark = bookmark
       $0.folderName = url.lastPathComponent
       $0.folderIdentity = SyncPairing.identity(of: url)
       $0.folderSubfolder = nil
+      $0.chainSeen = previous.chainSeen
     }
   }
 
@@ -884,7 +885,7 @@ public final class SyncCoordinator {
       folderProblem = String(localized: "This folder doesn’t have your computer’s sync data.")
       return false
     }
-    guard let updated = movePairing(of: pairing.deviceId, to: url, bookmark: bookmark) else { return false }
+    guard let updated = movePairing(from: pairing, to: url, bookmark: bookmark) else { return false }
     folderProblem = nil
     health = .connecting
     await begin(pairing: updated, secret: secret, folderURL: url)
@@ -914,7 +915,7 @@ public final class SyncCoordinator {
       return false
     }
     guard !Task.isCancelled else { return false }
-    guard movePairing(of: pairing.deviceId, to: url, bookmark: bookmark) != nil else { return false }
+    guard movePairing(from: pairing, to: url, bookmark: bookmark) != nil else { return false }
     use(folder)
     folderProblem = nil
     await cycleNow()

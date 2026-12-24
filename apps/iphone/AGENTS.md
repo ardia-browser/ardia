@@ -198,6 +198,8 @@ Sync
 - A session keeps the folder it opened. When a cycle can't list it, `SyncCoordinator.reopenFolder` resolves the saved
   bookmark again and starts a new session only if that folder has the sync data. It never uses `change_folder`, which
   is for a different folder and resets what the phone knows about it (#15347).
+- `movePairing` puts back the `chainSeen` from before the folder check on purpose: a sync that ends during the check
+  saw the old folder, not the new one (#15734).
 - Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark
   outbox item and never edits, moves or deletes.
 - Not in this pass: Google Drive transport and compaction on the phone.

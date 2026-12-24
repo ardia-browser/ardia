@@ -93,6 +93,10 @@ test("the Agent check run restores the cache key the GPUI job saves on main for 
   assert.equal(agentSticky[2], gpuiStickyKey[2], "agent-check.yml mounts the sticky disk at the same path so Cargo paths stay identical");
   assert.match(gpuiLinux, /use_mold: "true"/, "gpui.yml's linux job links with mold");
   assert.match(agentCheck, /if command -v mold >\/dev\/null;\s*then\s*\n\s*linker=mold/, "agent-check.yml links with mold on Linux so sticky-disk Cargo fingerprints match");
+  assert.match(gpuiLinux, /CARGO_INCREMENTAL: "1"/, "gpui.yml's linux job builds incrementally on the sticky disk");
+  assert.match(agentCheck, /CARGO_INCREMENTAL: \$\{\{ inputs\.runner == 'ubuntu' && '1' \|\| '0' \}\}/, "agent-check.yml matches gpui.yml's CARGO_INCREMENTAL on ubuntu");
+  assert.match(agentCheck, /echo "CARGO_PROFILE_DEV_DEBUG=0"/, "agent-check.yml matches gpui.yml's dev debug setting on ubuntu");
+  assert.match(agentCheck, /echo "CARGO_PROFILE_DEV_OPT_LEVEL=0"/, "agent-check.yml matches gpui.yml's dev opt-level on ubuntu");
 });
 
 test("the Agent check run restores the same paths the GPUI macOS job saves", () => {

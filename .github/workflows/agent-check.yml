@@ -46,7 +46,7 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: "0"
+      CARGO_INCREMENTAL: ${{ inputs.runner == 'ubuntu' && '1' || '0' }}
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
@@ -124,6 +124,8 @@ jobs:
             echo "CARGO_HOME=$sticky/cargo"
             echo "RUSTUP_HOME=$sticky/rustup"
             echo "AGENT_APT_CACHE=$sticky/gpui-apt"
+            echo "CARGO_PROFILE_DEV_DEBUG=0"
+            echo "CARGO_PROFILE_DEV_OPT_LEVEL=0"
           } >> "$GITHUB_ENV"
           echo "$sticky/cargo/bin" >> "$GITHUB_PATH"
       - id: xcode

@@ -14,19 +14,52 @@ const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
 
 test("Checks scopes a local merge and push without a PR files API or a second checkout", (t) => {
-  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
-  const [checkout, filter, plan] = steps;
+  const changes = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
+  const { steps } = changes;
+  const [checkout, green, filter, plan] = steps;
+  assert.equal(changes.permissions.actions, "read");
   assert.deepEqual(steps.filter((step) => step.uses), [checkout]);
   assert.match(checkout.uses, /^actions\/checkout@/);
   assert.equal(checkout.if, undefined);
   assert.equal(checkout.with["fetch-depth"], 2);
   assert.equal(checkout.with.filter, "blob:none");
   assert.equal(checkout.with["persist-credentials"], false);
+  assert.equal(green.id, "green");
+  assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(filter.env.BASE_SHA, "${{ steps.green.outputs.sha }}");
   assert.equal(filter.run, "node scripts/ci/select-root-tests.mjs --scope");
   assert.equal(plan.id, "shard-plan");
   assert.match(plan.if, /github.event_name == 'pull_request'.*steps.filter.outputs.repo == 'true'.*!contains.*'full-ci'/);
   const cwd = mkdtempSync(join(tmpdir(), "checks-scope-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const greenSha = "b".repeat(40);
+  for (const [answer, status, local, fetchOk, expected] of [
+    [greenSha, 0, true, false, greenSha],
+    [greenSha, 0, false, true, greenSha],
+    [greenSha, 0, false, false, ""],
+    ["", 0, true, true, ""],
+    ["", 1, true, true, ""],
+  ]) {
+    const out = join(cwd, "green");
+    writeFileSync(out, "");
+    const script = [
+      'gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }',
+      'git() { [[ $1 == cat-file ]] && "$LOCAL"; }',
+      'timeout() { "$FETCH"; }',
+      green.run,
+    ].join("\n");
+    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH, ANSWER: answer, STATUS: String(status), LOCAL: String(local), FETCH: String(fetchOk),
+        GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40), GITHUB_OUTPUT: out,
+      },
+    });
+    assert.equal(looked.status, 0, looked.stderr);
+    assert.match(looked.stderr, /checks\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
+    assert.equal(readFileSync(out, "utf8"), `sha=${expected}\n`);
+  }
   const git = (...args) => execFileSync("git", [
     "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
   ], { cwd, encoding: "utf8" }).trim();
@@ -39,10 +72,12 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
     return git("rev-parse", "HEAD");
   }
   const all = ["code", "repo", "docs", "pin", "vault", "translate"];
-  function check(name, event, expected) {
+  function check(name, event, expected, baseSha) {
+    const { BASE_SHA: _, ...restFilterEnv } = filter.env;
     const env = {
-      PATH: process.env.PATH, ...filter.env, GITHUB_EVENT_NAME: name,
+      PATH: process.env.PATH, ...restFilterEnv, GITHUB_EVENT_NAME: name,
       GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_OUTPUT: join(cwd, "output"),
+      ...(baseSha !== undefined ? { BASE_SHA: baseSha } : {}),
     };
     writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(event));
     writeFileSync(env.GITHUB_OUTPUT, "");
@@ -73,6 +108,9 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
   check("push", { before: manifest }, ["repo", "vault"]);
   commit("infra/vault/nested/日本語 file");
   check("push", { before: vault }, ["vault"]);
+  check("push", { before: vault }, ["repo", "vault", "translate"], merge);
+  check("push", { before: vault }, all, "");
+  check("push", { before: vault, forced: true }, all, merge);
 });
 
 test("full runs and unavailable file lists plan four shards", () => {
@@ -125,28 +163,29 @@ test("every root test lands exactly once with balanced work including shard one'
     assert.equal(buckets.length, 4);
     for (const size of fullShards) {
       const shards = partitionFiles(files, size, penalty);
-      assert.ok(shards[0].files.includes("scripts/lib/release-note.test.mjs"));
       assert.deepEqual(shards.flatMap((bucket) => bucket.files).sort(), files);
     }
     assert.deepEqual(buckets.flatMap((bucket) => bucket.files).sort(), files);
     assert.deepEqual(partitionFiles(files.toReversed(), 4, penalty), buckets);
     const weights = buckets.map((bucket, index) => bucket.files.reduce((sum, file) => sum + fileWeight(file), index === 0 ? penalty : 0));
     assert.ok(Math.max(...weights) - Math.min(...weights) <= 1, weights.join(", "));
-    assert.ok(!buckets[0].files.includes("scripts/release/signed-carryover.test.mjs"));
+    assert.ok(!buckets[0].files.includes("scripts/linux/crash-report-test.test.mjs"));
     if (expected === 12) {
       const slowest = files.toSorted((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b)).slice(0, 4);
       for (const bucket of buckets) assert.ok(slowest.includes(bucket.files[0]));
-      for (const file of ["scripts/release/signed-carryover.test.mjs", "scripts/agent/run.test.mjs", "scripts/linux/crash-report-test.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs"]) {
+      for (const file of ["scripts/linux/crash-report-test.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs", "scripts/ci/workflow-paths.test.mjs", "scripts/release/signed-carryover.test.mjs"]) {
         assert.ok(slowest.includes(file), file);
       }
-      assert.ok(fileWeight("scripts/agent/film-flow-windows.test.mjs") >= 30);
-      assert.notEqual(
-        buckets.findIndex((bucket) => bucket.files.includes("scripts/release/signed-carryover.test.mjs")),
-        buckets.findIndex((bucket) => bucket.files.includes("scripts/agent/run.test.mjs")),
-      );
+      assert.ok(fileWeight("scripts/agent/run.test.mjs") <= 55);
+      assert.ok(fileWeight("scripts/release/signed-carryover.test.mjs") <= 60);
+      assert.ok(fileWeight("scripts/agent/kill-while-deleting.test.mjs") >= 30);
       assert.notEqual(
         buckets.findIndex((bucket) => bucket.files.includes("scripts/linux/crash-report-test.test.mjs")),
         buckets.findIndex((bucket) => bucket.files.includes("scripts/linux/smoke-gpui-wayland.test.mjs")),
+      );
+      assert.notEqual(
+        buckets.findIndex((bucket) => bucket.files.includes("scripts/ci/workflow-paths.test.mjs")),
+        buckets.findIndex((bucket) => bucket.files.includes("scripts/release/signed-carryover.test.mjs")),
       );
     }
   }
@@ -299,6 +338,17 @@ test("a pull request that changes any script the entry guard scan reads runs it"
       const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
       assert.ok(full || globs.includes(testFile), file);
     }
+  }
+});
+
+test("a pull request that changes any script the hello scan reads runs it", () => {
+  const testFile = "scripts/lib/control-start.test.mjs";
+  const scan = new RegExp(readFileSync(testFile, "utf8").match(/filter\(\(path\) => \/(.*?)\/\.test\(path\)/)[1]);
+  const scanned = trackedFiles().filter((file) => file.startsWith("scripts/") && scan.test(file));
+  assert.ok(scanned.length > 100 && scanned.some((file) => file.endsWith(".ps1")) && scanned.some((file) => file.startsWith("scripts/agent/")));
+  for (const file of scanned) {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    assert.ok(full || globs.includes(testFile), file);
   }
 });
 

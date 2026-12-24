@@ -736,6 +736,15 @@ int main() {
             ['->Update(', '->Update(', '->UpdateFromModel()'],
             'each model updates once a pass: the icon reads the model the pass already updated',
         )
+        self.assertIn(
+            '      if (!ContentSettingImageModel::IsLeftHandSideIndicatorEnabled(\n'
+            '              model->image_type())) {\n'
+            '        model->Update(contents);\n'
+            '        any_visible |= model->is_visible();\n',
+            unbuilt,
+            'a model outside the permission dashboard updates with the page being shown',
+        )
+        self.assertIn('    if (any_visible) {\n      BuildContentSettingViews();\n', unbuilt, 'only a visible model builds the icons')
         self.assertNotIn('v->Update()', unbuilt)
         self.assertIn(
             '  content_setting_image_model_->Update(force_hide ? nullptr : web_contents);\n'

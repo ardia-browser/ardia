@@ -267,8 +267,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 109 shared lines (81 for every platform, 24 `linux,win`, 4
-`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 129, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 141 shared lines (105 for every platform, 32 `linux,win`, 4
+`mac,win`) and the 23 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 164, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -523,6 +523,8 @@ a Windows build needs.
 | `chromium-selection-direction-fast-return.patch` | applies | OS-neutral | Shared; Windows renderers send the same selection bounds IPC through `WebFrameWidgetImpl::GetSelectionBoundsInWindow`, so a cleared selection skips the same forced layout as on macOS and Linux |
 | `chromium-html-fastpath-sectioning-tags.patch` | applies | OS-neutral | Shared; keeps `innerHTML` and `template.innerHTML` with sectioning, heading, `hr` and phrasing tags on Blink's fast fragment parser on Windows as on macOS and Linux |
 | `chromium-split-view-needs-new-active-tab.patch` | applies | OS-neutral | Shared; the Windows host keeps such a new tab in the background until the app shows it |
+| `chromium-page-storage-open-retry.patch` | applies | OS-neutral | Shared; the same database holds localStorage on Windows, where a scanner can hold one of its files for a moment (#14633) |
+| `chromium-blank-page-embedded-document.patch` | applies | OS-neutral | Shared; the same check is in the Windows build |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

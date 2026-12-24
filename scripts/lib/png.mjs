@@ -58,8 +58,6 @@ export function toRgba({ width, height, channels, data }) {
   return { width, height, rgba };
 }
 
-export const readPngRgba = (path) => toRgba(readPng(path));
-
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;

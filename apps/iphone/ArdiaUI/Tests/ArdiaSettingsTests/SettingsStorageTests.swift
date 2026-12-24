@@ -7,10 +7,11 @@ import Testing
 @Suite struct SettingsStorageTests {
   @Test func unsetKeysReadTheirDefaults() {
     let storage = InMemorySettingsStorage()
-    #expect(storage.choice(.autoArchiveInterval, as: TabArchiveInterval.self) == .day)
+    #expect(storage.choice(.autoArchiveInterval, as: TabArchiveInterval.self) == .never)
     #expect(storage.choice(.nightShade, as: NightShadeMode.self) == .disabled)
     #expect(storage.choice(.schemeChoice, as: SchemeChoice.self) == .system)
     #expect(storage.bool(.searchSuggestions))
+    #expect(storage.bool(.switchToOpenTab))
     #expect(!storage.bool(.deckGrid))
     #expect(storage.number(.mediaSkipSeconds) == 15)
   }
@@ -25,9 +26,12 @@ import Testing
     let storage = InMemorySettingsStorage()
     storage.setChoice(.interfaceStyle, InterfaceStyle.classic)
     storage.setBool(.clearDataOnExit, true)
+    storage.setBool(.switchToOpenTab, false)
     #expect(storage.values[.interfaceStyle] == .text("classic"))
     #expect(storage.values[.clearDataOnExit] == .bool(true))
+    #expect(!storage.bool(.switchToOpenTab))
     #expect(SettingsKey.interfaceStyle.rawValue == "settings.interfaceStyle")
+    #expect(SettingsKey.switchToOpenTab.rawValue == "browsing.switchToOpenTab")
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
   }
 

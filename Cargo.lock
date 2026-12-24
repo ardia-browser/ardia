@@ -864,6 +864,7 @@ dependencies = [
  "ardia-app",
  "ardia-fs",
  "ardia-import-readers",
+ "ardia-mobile-store",
  "ardia-platform",
  "ardia-state",
  "ardia-sync",
@@ -909,6 +910,7 @@ name = "ardia-ui"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "ardia-browsing-core",
  "ardia-dev-dylib",
  "ardia-engine",
  "ardia-profile",

@@ -2,24 +2,31 @@ package com.ardia.android
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import com.ardia.android.browse.AirTrafficStore
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.SitePermissions
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.telemetry.PreferencesTelemetryStore
 import com.ardia.android.testing.MainThreadWatch
 import com.ardia.android.testing.WatchedContext
 import com.ardia.browser.SitePermission
+import com.ardia.mobile.SettingKey
 import com.ardia.phone.SitePermissionStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +123,49 @@ class LaunchMainThreadTest {
         assertEquals(null, browser.blocking.lists.state.value.lastUpdated)
         assertTrue(browser.airTraffic.rules.value.isEmpty())
         assertTrue(browser.blocking.lists.state.value.lists.isNotEmpty())
+    }
+
+    @Test
+    fun launchSearchLeavesWhateverIsAlreadyOpenAlone() {
+        app.onCreate()
+        val browser = launched()
+        browser.store.setFlag(SettingKey.FINISHED_ONBOARDING, true)
+        browser.store.setFlag(SettingKey.AUTO_OPEN_KEYBOARD, true)
+        fun opensSearch(): Boolean {
+            app.launchSearchDecided = false
+            return runBlocking { app.opensSearchOnLaunch(browser, MutableStateFlow(true)) }
+        }
+        assertTrue("nothing open", opensSearch())
+        val openers = mapOf<String, () -> Unit>(
+            "Settings" to browser::openSettings,
+            "Library" to { browser.openLibrary(LibrarySection.entries.first()) },
+            "Archive" to browser::openArchive,
+            "the page menu" to browser::openPageMenu,
+            "Find" to browser::startFind,
+            "search" to browser::newTab,
+        )
+        for ((name, open) in openers) {
+            open()
+            assertFalse(name, opensSearch())
+            assertTrue(name, browser.back())
+            assertTrue("after closing $name", opensSearch())
+        }
+        browser.startShowsOwnScreen = true
+        assertFalse("a Start page screen", opensSearch())
+        browser.startShowsOwnScreen = false
+        fun opensSearchAfter(change: (drawn: MutableStateFlow<Boolean>) -> Unit): Boolean {
+            app.launchSearchDecided = false
+            val drawn = MutableStateFlow(false)
+            val opens = CoroutineScope(Dispatchers.Unconfined).async { app.opensSearchOnLaunch(browser, drawn) }
+            assertFalse("decided before drawing", opens.isCompleted || app.launchSearchDecided)
+            change(drawn)
+            assertTrue("still waiting", opens.isCompleted)
+            return runBlocking { opens.await() }
+        }
+        assertTrue("drawn with nothing open", opensSearchAfter { it.value = true })
+        assertFalse("a Start page screen restored before drawing", opensSearchAfter { browser.startShowsOwnScreen = true; it.value = true })
+        browser.startShowsOwnScreen = false
+        assertFalse("a link before drawing", opensSearchAfter { app.pendingIntent.value = Intent(Intent.ACTION_VIEW) })
     }
 
     @Test

@@ -65,7 +65,7 @@ For each fix:
    - The bump PR closes the release issue when it merges. The command reopens it for the site downloads PR to close.
    - Speed gate (`nightly-gate.sh`, about 15 min, once the DMG exists): keep mini logged in at its screen and quiet, with
      no builds and nothing copied to it. The command checks it from the first step. It times CI's signed candidate
-     against the previous published nightly, two interleaved rounds of five rows (`scripts/benchmarks/perf/README.md` ›
+     against the previous published nightly, two interleaved rounds of seven rows (`scripts/benchmarks/perf/README.md` ›
      The quick nightly gate). On a FAIL don't publish: report the failing rows with both medians and the per-round
      deltas, and find the cause like any regression. Publish over a FAIL only when the owner says so in the thread
      ("publish over the gate"), by hand ("Promoting a dry run" in step 5), and say in the report which rows failed.
@@ -163,7 +163,11 @@ the videos, docs and version bumps. Each bold lead says what the user can do or 
 broken; no file names, flags or commit hashes. Items that came from an outside contributor's PR, or a
 commit co-authored by one, end with `Thanks, [@handle](<PR url>).` (README step 5); check
 `git log --format='%h %an %(trailers:key=Co-authored-by)' v<previous>..HEAD` and the merged PRs
-(`gh pr list --state merged --search "merged:>=<previous release date>"`) so nobody is missed.
+(`gh pr list --state merged --search "merged:>=<previous release date>"`) so nobody is missed. Then run
+`scripts/release/note-credits.mjs <notes file>`: it reads each thanked PR on GitHub and fails when that PR
+continues someone else's or holds their commits and the notes don't thank them. Run it for stable and phone
+notes too; `nightly.mjs` runs it for a nightly by itself. If it is wrong about a PR you have read, pass
+`nightly.mjs --credit-checked <PR>`, which skips only that one and names it in the output.
 
 Check it renders: `pnpm -C apps/site build` and grep the headline in
 `apps/site/dist/release-notes/index.html` (or preview it on port 4321, the "site" launch config).
@@ -191,6 +195,10 @@ dist/<version>/export/Ardia.app/Contents/Resources/Extensions/ublock/manifest.js
 pinned `UBO_VERSION` followed by ubo.sh's patch level as a fourth part (`1.75.0.8`: uBO refreshes its cached
 scriptlets when that version changes, so our patches reach existing profiles), and the smoke test's "uBlock blocks an ad script" check passes. An error means
 the release is odd (no digest, a version mismatch): keep the old pin and say so in the report.
+
+Profiles updating from `1.77.4b45` or later keep their compiled filter lists while `compiledMagic` is unchanged. When the
+pin moves, always raise `compiledMagic` in both `ubo.sh` copies, then run
+`node --test packages/ardiacore/tests/ubo-compiled-lists.test.mjs` and record the values it reports in that file.
 
 For a stable bump (`nightly.mjs` does it for a nightly), append a row to `plugins.<name>` in `apps/browser/official-plugins-history.json`
 for each plugin with a published `macos-arm64` artifact in `apps/browser/official-plugins.json`, even when the pin
@@ -302,12 +310,16 @@ the candidate exists (`run_in_background`; about 40 minutes), and start 4c on th
 scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/export/Ardia.app   # or CI's Ardia-<version>.dmg or .zip
 ```
 
+To prepare earlier than you time, run it twice with the same candidate, control and `--out`: `--only-prepare`, then
+`--prepared` within 10 hours. The second makes no template and exits 12 when the preparation is missing, old or for
+another build. A copy whose startup components from Google never install is made again, four times at most.
+
 It takes the perflab lock for the whole run, so no other agent's timing shares the Mac; while another job holds it, it
 waits up to `GATE_LOCK_WAIT` seconds (default 3600), then gives up with exit 75 without starting anything. The control
 is the newest published stable below the candidate (its DMG from GitHub; `--previous <version>` names one, `--control`
 takes any app). It refuses a nightly on either side (a nightly takes `quick-gate.sh`) and a candidate that isn't the
 GPUI app. Both copies are signed ad hoc and prepared once (`native-bench --only prepare`), then each round, in a new
-folder, runs `native-bench --prepared --only launch,session,windows --launch-runs 6 --runs 2` on both, interleaved,
+folder, runs `native-bench --prepared --only launch,session,windows,energy --launch-runs 6 --runs 2` on both, interleaved,
 and `gate-verdict.mjs` reads the rounds pooled: a row fails when the pooled ranges separate, or when it's worse in
 every round by more than the previous release's own round-to-round spread. Exit 0 pass, 1 a row fails, 2 a round is
 invalid (a phase, run or sample missing, or the rounds measuring different builds: rerun it), 10 no candidate or
@@ -583,7 +595,7 @@ It reads the published DMG's size from GitHub, writes `apps/site/src/data/releas
 in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, `windows` when both
 GPUI installers are uploaded, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes.
-For a stable release with a Linux x64 tarball, it also writes `nix/stable.json` using GitHub's SHA-256 for that asset.
+For a stable release with a Linux x64 tarball, it also writes `nix/stable.json` using GitHub's SHA-256 for that asset and for the ARM64 tarball.
 Commit the updated Nix pin with the site metadata and README. If GitHub hasn't published the digest yet, rerun
 the command once it has.
 

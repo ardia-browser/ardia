@@ -81,6 +81,9 @@ pub enum ShellEffect {
         window: WindowId,
         generation: u64,
     },
+    InterruptHoverCards {
+        window: WindowId,
+    },
     RunPageShortcut {
         window: WindowId,
         command: String,

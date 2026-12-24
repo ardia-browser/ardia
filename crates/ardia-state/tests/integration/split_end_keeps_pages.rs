@@ -241,6 +241,28 @@ fn a_page_that_is_open_or_at_home_or_blank_gets_no_entry() {
 }
 
 #[test]
+fn a_page_at_home_is_listed_once_if_the_page_that_stays_is_blank() {
+    for kind in [Kind::Row, Kind::TopApp] {
+        for (stays, listed) in [("", &[HOME][..]), ("about:blank", &[HOME]), (B, &[])] {
+            let why = format!("{kind:?}: {stays:?} stays");
+            let mut p = App::started(kind);
+            p.go(&p.one.clone(), HOME);
+            let half = p.split_in_window_two(stays);
+            assert!(p.is_open(HOME) && p.is_open(stays), "{why}");
+            p.end(&half, End::Exit);
+            assert!(!p.is_open(HOME) && p.is_open(stays), "{why}");
+            assert_eq!(p.listed(), listed, "{why}");
+            if !listed.is_empty() {
+                p.w.act(Action::ReopenClosed { window: None });
+                let mut tabs = p.w.state.tabs.values();
+                assert!(tabs.any(|t| t.url == HOME && t.pin.is_none()), "{why}");
+                assert!(p.listed().is_empty(), "{why}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_page_replaced_again_is_listed_once_though_the_copies_traded_places() {
     const C: &str = "https://c.example/page";
     for kind in [Kind::Row, Kind::TopApp] {

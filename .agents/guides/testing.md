@@ -102,7 +102,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
   suites and checks), not on the rest of the Mac, iPhone, Android or Windows native code; `windows-engine-inputs.yml`
   starts on the engine inputs `check_inputs.py` reads; `deploy.yml` starts on `main` only for paths one of its services
-  deploys from.
+  deploys from. Its `docs` and `dashboard` jobs and the site's `build` run on `blacksmith-8vcpu-ubuntu-2404`.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
 - The heavy workflows (`mobile-core.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
@@ -440,7 +440,7 @@ separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Bo
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64) build` runs on
 `blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache, and its shards unpack the build archive on
-free `windows-latest`. `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
+free `windows-latest` (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
 Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

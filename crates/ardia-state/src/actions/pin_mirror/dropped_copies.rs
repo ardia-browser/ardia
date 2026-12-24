@@ -46,12 +46,13 @@ fn replaced_by_pictures(
         let now = settled.tabs.get(id);
         now.is_some_and(|t| crate::pin_share::holder_of_page(Some(t)).is_some())
     };
+    let is_blank_now = |id: &TabId| settled.tabs.get(id).is_some_and(|t| !holds_address(t));
     let changed = crate::state::changed_tab_ids(&settled.tabs, &authored.tabs);
     changed
         .iter()
         .filter(|id| was_open(id) && is_picture(id))
         .filter_map(|id| authored.tabs.get(id))
-        .filter(|t| holds_address(t) && !is_at_home(t))
+        .filter(|t| holds_address(t) && (!is_at_home(t) || is_blank_now(&t.id)))
         .filter(|t| !authored.closed.tabs.iter().any(|c| is_entry_of_pin(c, t)))
         .cloned()
         .collect()

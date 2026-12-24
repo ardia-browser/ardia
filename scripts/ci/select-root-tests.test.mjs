@@ -14,19 +14,52 @@ const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
 
 test("Checks scopes a local merge and push without a PR files API or a second checkout", (t) => {
-  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
-  const [checkout, filter, plan] = steps;
+  const changes = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
+  const { steps } = changes;
+  const [checkout, green, filter, plan] = steps;
+  assert.equal(changes.permissions.actions, "read");
   assert.deepEqual(steps.filter((step) => step.uses), [checkout]);
   assert.match(checkout.uses, /^actions\/checkout@/);
   assert.equal(checkout.if, undefined);
   assert.equal(checkout.with["fetch-depth"], 2);
   assert.equal(checkout.with.filter, "blob:none");
   assert.equal(checkout.with["persist-credentials"], false);
+  assert.equal(green.id, "green");
+  assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(filter.env.BASE_SHA, "${{ steps.green.outputs.sha }}");
   assert.equal(filter.run, "node scripts/ci/select-root-tests.mjs --scope");
   assert.equal(plan.id, "shard-plan");
   assert.match(plan.if, /github.event_name == 'pull_request'.*steps.filter.outputs.repo == 'true'.*!contains.*'full-ci'/);
   const cwd = mkdtempSync(join(tmpdir(), "checks-scope-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const greenSha = "b".repeat(40);
+  for (const [answer, status, local, fetchOk, expected] of [
+    [greenSha, 0, true, false, greenSha],
+    [greenSha, 0, false, true, greenSha],
+    [greenSha, 0, false, false, ""],
+    ["", 0, true, true, ""],
+    ["", 1, true, true, ""],
+  ]) {
+    const out = join(cwd, "green");
+    writeFileSync(out, "");
+    const script = [
+      'gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }',
+      'git() { [[ $1 == cat-file ]] && "$LOCAL"; }',
+      'timeout() { "$FETCH"; }',
+      green.run,
+    ].join("\n");
+    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH, ANSWER: answer, STATUS: String(status), LOCAL: String(local), FETCH: String(fetchOk),
+        GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "c".repeat(40), GITHUB_OUTPUT: out,
+      },
+    });
+    assert.equal(looked.status, 0, looked.stderr);
+    assert.match(looked.stderr, /checks\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
+    assert.equal(readFileSync(out, "utf8"), `sha=${expected}\n`);
+  }
   const git = (...args) => execFileSync("git", [
     "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
   ], { cwd, encoding: "utf8" }).trim();
@@ -39,10 +72,12 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
     return git("rev-parse", "HEAD");
   }
   const all = ["code", "repo", "docs", "pin", "vault", "translate"];
-  function check(name, event, expected) {
+  function check(name, event, expected, baseSha) {
+    const { BASE_SHA: _, ...restFilterEnv } = filter.env;
     const env = {
-      PATH: process.env.PATH, ...filter.env, GITHUB_EVENT_NAME: name,
+      PATH: process.env.PATH, ...restFilterEnv, GITHUB_EVENT_NAME: name,
       GITHUB_EVENT_PATH: join(cwd, "event"), GITHUB_OUTPUT: join(cwd, "output"),
+      ...(baseSha !== undefined ? { BASE_SHA: baseSha } : {}),
     };
     writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify(event));
     writeFileSync(env.GITHUB_OUTPUT, "");
@@ -73,6 +108,9 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
   check("push", { before: manifest }, ["repo", "vault"]);
   commit("infra/vault/nested/日本語 file");
   check("push", { before: vault }, ["vault"]);
+  check("push", { before: vault }, ["repo", "vault", "translate"], merge);
+  check("push", { before: vault }, all, "");
+  check("push", { before: vault, forced: true }, all, merge);
 });
 
 test("full runs and unavailable file lists plan four shards", () => {

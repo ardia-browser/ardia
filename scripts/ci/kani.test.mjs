@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { requirePackage } from "../lib/packages.cjs";
 import { cfgHolds, declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesses.mjs";
-import { REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, suiteHarnesses, trackedFiles } from "./kani.mjs";
+import { REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles } from "./kani.mjs";
 
 const YAML = requirePackage("yaml");
 
@@ -170,6 +170,14 @@ test("a run fails for a failed, a missing and an unexpected proof", () => {
   const problems = judge(["a::one", "a::two", "a::three"], [...parseResults(terse), { name: "a::four", ok: true, seconds: 1 }]);
   assert.deepEqual(problems.map((problem) => problem.split(" ").slice(0, 3).join(" ")), ["a::one failed", "a::three is declared", "a::four ran but"]);
   assert.deepEqual(judge(["a::two"], [{ name: "a::two", ok: true, seconds: 1 }]), []);
+});
+
+test("a proof slow enough to hold up its suite alone is named", () => {
+  const took = (name, seconds) => ({ name, ok: true, seconds });
+  assert.deepEqual(slowProofs([took("a::quick", 98.2), took("a::limit", 180), took("a::unfinished", null)]), []);
+  const [slow, ...others] = slowProofs([took("a::quick", 98.2), took("a::slow", 301.8)]);
+  assert.match(slow, /^a::slow took 302 s, over 180 s/);
+  assert.deepEqual(others, []);
 });
 
 test("a change runs the suites that compile it and no others", () => {

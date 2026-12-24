@@ -846,6 +846,64 @@ fn pinned_tabs_one_dia_profile_refused_are_reported_once() {
 }
 
 #[test]
+fn pinned_tabs_fail_only_for_tabs_problems_that_cover_them() {
+    let failed = |problem: &str| StageState::Failed(problem.into());
+    let work = |tabs, refused| ReadProfile {
+        name: "Work".into(),
+        tabs,
+        refused,
+        ..ReadProfile::default()
+    };
+    let pin = ImportedTab {
+        url: "https://one.example/".into(),
+        pinned: true,
+        ..ImportedTab::default()
+    };
+    let open = ImportedTab {
+        url: "https://two.example/".into(),
+        ..ImportedTab::default()
+    };
+    let one_window = ReadProfile {
+        tab_groups: vec![ImportedTabGroup::default()],
+        ..work(Some(Ok(vec![pin.clone(), open.clone()])), Vec::new())
+    };
+    let pin_in_second_window = ImportedTab {
+        window_index: 1,
+        ..pin.clone()
+    };
+    let two_windows = work(Some(Ok(vec![open, pin_in_second_window])), Vec::new());
+    let studio = dia_group("Studio", &["https://studio.example/"]);
+    let states = [
+        (work(None, vec!["tabs"]), 0),
+        (work(Some(Err("Dia didn't answer".into())), Vec::new()), 0),
+        (dia_profile_read("Work", "Default", vec![studio]), 1),
+        (work(Some(Ok(vec![pin])), Vec::new()), 1),
+        (one_window, 1),
+        (two_windows, 1),
+    ]
+    .map(|(read, batches_refused)| {
+        let app = coordinator(|_| {});
+        app.bridge.lock().import_batches_refused = batches_refused;
+        apply(&app, dia_tabs_into(None), vec![read]);
+        let progress = app.import_progress().unwrap();
+        ["tabs", "pinnedTabs"].map(|kind| progress.stage(kind).unwrap().state.clone())
+    });
+    let lost = failed("1 tab couldn't be added.");
+    let both_lost = failed("2 tabs couldn't be added.");
+    assert_eq!(
+        states,
+        [
+            [failed("Work: refused"), StageState::Done],
+            [failed("Dia didn't answer"), failed("Dia didn't answer")],
+            [lost.clone(), StageState::Done],
+            [lost.clone(), lost.clone()],
+            [both_lost.clone(), both_lost],
+            [lost, StageState::Done],
+        ]
+    );
+}
+
+#[test]
 fn switching_profiles_while_asked_keeps_the_profile_the_import_fills_first() {
     let _serial = crate::telemetry::test_client::serial();
     let app = coordinator(|_| {});

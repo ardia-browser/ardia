@@ -336,23 +336,34 @@ fn a_shrunk_image_off_the_pixel_grid_takes_nothing_from_its_atlas_neighbors() {
 }
 
 #[test]
-fn an_image_shrunk_past_the_tap_limit_still_averages_neighboring_texels() {
+fn an_image_shrunk_past_sixteen_times_still_averages_all_its_texels() {
     let Some(mut renderer) = headless_renderer() else {
         return;
     };
-    for (image, side) in [(9_200, 384), (9_201, 512), (9_202, 1024)] {
-        for offset in [0., 1. / 64., 0.25] {
-            let texels = (0..side * side)
-                .map(|i| {
-                    let level = if i % side % 2 == 0 { 0 } else { 255 };
-                    [level, level, level, 255]
-                })
-                .collect();
-            let row = drawn_rows(&mut renderer, image, (side, side), texels, offset).swap_remove(8);
-            assert!(
-                row[1..15].iter().all(|level| (125..=130).contains(level)),
-                "{side}px image at {offset}: {row:?}"
-            );
+    for (image, side) in [(9_200, 384), (9_210, 512), (9_220, 1024), (9_230, 2048)] {
+        for period in [2, 4] {
+            let average = 255 / period;
+            for offset in [0., 1. / 64., 0.25] {
+                let texels = (0..side * side)
+                    .map(|i| {
+                        let level = if i % side % period == period - 1 {
+                            255
+                        } else {
+                            0
+                        };
+                        [level, level, level, 255]
+                    })
+                    .collect();
+                let image = image + period as usize;
+                let row =
+                    drawn_rows(&mut renderer, image, (side, side), texels, offset).swap_remove(8);
+                assert!(
+                    row[1..15]
+                        .iter()
+                        .all(|level| (i32::from(*level) - average).abs() <= 3),
+                    "{side}px image, one white column in {period}, at {offset}: {row:?}"
+                );
+            }
         }
     }
 }

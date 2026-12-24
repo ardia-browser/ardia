@@ -463,7 +463,8 @@ float blurred_rounded_rect(float2 center_to_point, PreparedBlurredRoundedRect pr
   return scale * (erf7(s_inv * (min_edge + d)) - erf7(s_inv * d));
 }
 
-constant float MAX_MINIFICATION_TAPS = 16.;
+constant float MAX_SINGLE_TEXEL_TAPS = 16.;
+constant float MAX_TEXEL_PAIR_TAPS = 64.;
 
 vertex UberInput uber_vertex(
     uint vertex_id [[vertex_id]], uint instance [[instance_id]],
@@ -498,9 +499,10 @@ vertex UberInput uber_vertex(
       float2 drawn_size = float2(quad.bounds.size.width, quad.bounds.size.height);
       float2 texels_per_pixel = tile_size / max(drawn_size, 1.);
       bool shrinks_past_half = any(texels_per_pixel > 2.02);
-      float2 taps = shrinks_past_half
-          ? clamp(ceil(texels_per_pixel - 0.01), 1., MAX_MINIFICATION_TAPS)
-          : float2(1.);
+      float2 single_texel_taps = max(ceil(texels_per_pixel - 0.01), 1.);
+      float2 texel_pair_taps = min(ceil(texels_per_pixel * 0.5 - 0.01), MAX_TEXEL_PAIR_TAPS);
+      float2 minified_taps = select(single_texel_taps, texel_pair_taps, single_texel_taps > MAX_SINGLE_TEXEL_TAPS);
+      float2 taps = shrinks_past_half ? minified_taps : float2(1.);
       output.extra0 = float4(texels_per_pixel * pass->inv_tex_sizes[tex_index], taps);
       output.extra1 = float4(tile_origin + 0.5, tile_origin + tile_size - 0.5);
     }

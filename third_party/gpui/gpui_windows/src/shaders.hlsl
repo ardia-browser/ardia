@@ -1357,14 +1357,18 @@ struct PolychromeSpriteFragmentInput {
 
 StructuredBuffer<PolychromeSprite> poly_sprites: register(t1);
 
-static const float MAX_MINIFICATION_TAPS = 16.0;
+static const float MAX_SINGLE_TEXEL_TAPS = 16.0;
+static const float MAX_TEXEL_PAIR_TAPS = 64.0;
 
 float4 minification_footprint(float2 drawn_size, AtlasTile tile) {
     float2 atlas_size;
     t_sprite.GetDimensions(atlas_size.x, atlas_size.y);
     float2 texels_per_pixel = float2(tile.bounds.size) / max(drawn_size, 1.0);
     bool shrinks_past_half = any(texels_per_pixel > 2.02);
-    float2 taps = shrinks_past_half ? clamp(ceil(texels_per_pixel - 0.01), 1.0, MAX_MINIFICATION_TAPS) : float2(1.0, 1.0);
+    float2 single_texel_taps = max(ceil(texels_per_pixel - 0.01), 1.0);
+    float2 texel_pair_taps = min(ceil(texels_per_pixel * 0.5 - 0.01), MAX_TEXEL_PAIR_TAPS);
+    float2 minified_taps = single_texel_taps > MAX_SINGLE_TEXEL_TAPS ? texel_pair_taps : single_texel_taps;
+    float2 taps = shrinks_past_half ? minified_taps : float2(1.0, 1.0);
     return float4(texels_per_pixel / atlas_size, taps);
 }
 

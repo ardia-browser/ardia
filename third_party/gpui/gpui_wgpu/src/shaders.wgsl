@@ -1447,13 +1447,17 @@ struct PolySpriteVarying {
     @location(4) @interpolate(flat) tap_limits: vec4<f32>,
 }
 
-const MAX_MINIFICATION_TAPS: f32 = 16.0;
+const MAX_SINGLE_TEXEL_TAPS: f32 = 16.0;
+const MAX_TEXEL_PAIR_TAPS: f32 = 64.0;
 
 fn minification_footprint(drawn_size: vec2<f32>, tile: AtlasTile) -> vec4<f32> {
     let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
     let texels_per_pixel = vec2<f32>(tile.bounds.size) / max(drawn_size, vec2<f32>(1.0));
     let shrinks_past_half = any(texels_per_pixel > vec2<f32>(2.02));
-    let taps = select(vec2<f32>(1.0), clamp(ceil(texels_per_pixel - 0.01), vec2<f32>(1.0), vec2<f32>(MAX_MINIFICATION_TAPS)), shrinks_past_half);
+    let single_texel_taps = max(ceil(texels_per_pixel - 0.01), vec2<f32>(1.0));
+    let texel_pair_taps = min(ceil(texels_per_pixel * 0.5 - 0.01), vec2<f32>(MAX_TEXEL_PAIR_TAPS));
+    let minified_taps = select(single_texel_taps, texel_pair_taps, single_texel_taps > vec2<f32>(MAX_SINGLE_TEXEL_TAPS));
+    let taps = select(vec2<f32>(1.0), minified_taps, shrinks_past_half);
     return vec4<f32>(texels_per_pixel / atlas_size, taps);
 }
 

@@ -5,7 +5,7 @@ export AC_REPO="${AC_REPO:-$_ac_repo}"
 unset _ac_repo
 export DEPOT_TOOLS_UPDATE=0
 export PATH="$CB/depot_tools:$PATH"
-export CHROMIUM_VERSION=159.0.8154.112
+export CHROMIUM_VERSION=160.0.8195.45
 export HELIUM_TAG=0.23.4
 export HELIUM_MACOS_TAG=0.23.4.1
 export HELIUM_DIR="$CB/helium"

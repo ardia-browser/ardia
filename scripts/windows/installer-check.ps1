@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)][string]$Setup,
-  [ValidateSet("all", "1", "2")][string]$Shard = "all"
+  [ValidateSet("all", "1", "2", "3", "4")][string[]]$Shard = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +19,7 @@ $loginItems = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $loginApprovals = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 $unrelatedLoginItem = "Ardia installer-check unrelated"
 
-function Test-InShard([string]$part) { return $Shard -eq "all" -or $Shard -eq $part }
+function Test-InShard([string]$part) { return $Shard -contains "all" -or $Shard -contains $part }
 
 function Default-Value([string]$key) {
   $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
@@ -127,10 +127,12 @@ if ($load::LoadLibraryExW($env:ARDIA_CHECK_LAUNCHER, [IntPtr]::Zero, 1) -eq [Int
   $cases = @(
     @{ Shard = "2"; Who = "a program keeps Ardia.exe from being replaced"; Installs = $false; Code = 7; Opened = "again"; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read")' }
     @{ Shard = "2"; Who = "a scanner reads Ardia.exe"; Installs = $true; Code = 0; Opened = "as installed"; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read, Delete")' }
-    @{ Shard = "1"; Who = "another program has Ardia.exe loaded"; Installs = $false; Code = 7; Opened = "again"; Hold = $load }
-    @{ Shard = "2"; Who = "Ardia itself still runs"; Installs = $false; Code = 7; Opened = "it still runs"; ArdiaRuns = $true; Hold = "" }
+    @{ Shard = "3"; Who = "another program has Ardia.exe loaded"; Installs = $false; Code = 7; Opened = "again"; Hold = $load }
+    @{ Shard = "4"; Who = "Ardia itself still runs"; Installs = $false; Code = 7; Opened = "it still runs"; ArdiaRuns = $true; Hold = "" }
   )
-  foreach ($case in $cases | Where-Object { Test-InShard $_.Shard }) {
+  $cases = @($cases | Where-Object { Test-InShard $_.Shard })
+  if (-not $cases.Count) { return }
+  foreach ($case in $cases) {
     $ready = Join-Path ([System.IO.Path]::GetTempPath()) "ardia-installer-check-$([guid]::NewGuid().ToString('N')).ready"
     [System.IO.File]::SetLastWriteTimeUtc($launcher, $stamp)
     $env:ARDIA_CHECK_LAUNCHER = $launcher

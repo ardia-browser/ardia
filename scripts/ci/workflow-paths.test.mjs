@@ -1281,11 +1281,11 @@ test("a release candidate that lost a Linux package ends red, a real release may
 test("Mac release shards run sync once and every release and Darwin root test exactly once", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   const job = jobs["macos-tests"];
-  assert.equal(job["runs-on"], "macos-26");
+  assert.equal(job["runs-on"], "${{ matrix.runner }}");
   assert.equal(job.strategy["fail-fast"], false);
   assert.equal(job.if, "${{ needs.preflight.outputs.promoted != 'true' && needs.preflight.outputs.run_checks_macos != 'false' }}");
-  const suites = job.strategy.matrix.suite;
-  assert.deepEqual(suites, ["sync", "smoke", "release", "tools", "desktop"]);
+  const suites = job.strategy.matrix.include.map(({ suite }) => suite);
+  assert.deepEqual(suites, ["sync", "smoke", "release", "tools", "desktop", "signed"]);
   const sync = job.steps.find((step) => step.run === "pnpm --filter @ardia/sync test");
   assert.equal(sync.if, "matrix.suite == 'sync'");
   const coverage = jobs.preflight.steps.find((step) => step.id === "macos-coverage").run;
@@ -2784,16 +2784,16 @@ test("Windows configures Git through the environment and selects the newest work
   const tools = jobs["gpui-x64"].steps.find((step) => step.run?.includes("nohup bash node24.sh"));
   const select = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
   assert.ok(tools);
-  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64", "gpui-arm64-update", "gpui-x64-build", "gpui-arm64-build"]) {
+  for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update", "gpui-x64-installer", "gpui-arm64", "gpui-arm64-update", "gpui-arm64-installer", "gpui-x64-build", "gpui-arm64-build"]) {
     const { steps } = jobs[id];
     const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=6"));
     assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
     assert.doesNotMatch(setup.run, /git config --(global|system)/);
-    if (["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"].includes(id)) {
+    if (["gpui-x64", "gpui-x64-smoke", "gpui-x64-update", "gpui-x64-installer"].includes(id)) {
       assert.equal(setup.run, tools.run);
       const finish = steps.findIndex((step) => step.id === "tools");
       assert.equal(steps[finish].run, select.run);
-      const restore = steps.findIndex((step) => step.id === "engine-cache");
+      const restore = steps.findIndex((step) => step.id === (id === "gpui-x64-installer" ? "inno-cache" : "engine-cache"));
       assert.ok(restore > steps.indexOf(setup) && finish > restore);
       assert.ok(steps[finish + 1].uses.startsWith("actions/setup-node@"));
     } else assert.ok(tools.run.endsWith(setup.run));
@@ -2987,7 +2987,7 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   }));
   assert.deepEqual(checkout("gpui-arm64-build"), checkout("gpui-x64-build"));
   assert.deepEqual(expansion("gpui-arm64-build"), expansion("gpui-x64-build"));
-  for (const id of ["gpui-arm64", "gpui-arm64-update", "gpui-x64-smoke", "gpui-x64-update"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
+  for (const id of ["gpui-arm64", "gpui-arm64-update", "gpui-arm64-installer", "gpui-x64-smoke", "gpui-x64-update", "gpui-x64-installer"]) assert.deepEqual(checkout(id), checkout("gpui-x64"));
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
     ...tracked().filter((path) => /^(crates|third_party\/gpui|packages\/core-rs\/crates)\/[^/]+\/(Cargo\.toml|build\.rs|src\/(lib|main|gpui_\w+)\.rs)$/.test(path)),
@@ -3647,7 +3647,7 @@ test("GPUI Windows overlaps bounded Defender setup with checkout and the shard d
 
 test("Windows packaging overlaps Defender with setup and bounds the wait before engine prep", () => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
-  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64-update"]) {
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-x64-smoke", "gpui-x64-update", "gpui-arm64-update", "gpui-x64-installer", "gpui-arm64-installer"]) {
     const { steps } = jobs[id];
     const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
     const join = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");

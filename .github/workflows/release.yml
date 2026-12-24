@@ -508,9 +508,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sync, smoke, release, tools, desktop]
+        include:
+          - { suite: sync, runner: blacksmith-6vcpu-macos-27 }
+          - { suite: smoke, runner: blacksmith-6vcpu-macos-27 }
+          - { suite: release, runner: blacksmith-6vcpu-macos-27 }
+          - { suite: tools, runner: blacksmith-6vcpu-macos-27 }
+          - { suite: desktop, runner: blacksmith-6vcpu-macos-27 }
+          - { suite: signed, runner: macos-26 }
     name: macos-tests (${{ matrix.suite }})
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - name: Parallel checkout
@@ -551,7 +557,8 @@ jobs:
           shopt -s extglob
           case "$SUITE" in
             smoke) set -- scripts/release/{appcast,gpui-smoke,preflight,publish}.test.mjs ;;
-            release) set -- scripts/release/!(appcast|gpui-smoke|preflight|publish).test.mjs ;;
+            release) set -- scripts/release/!(appcast|gpui-smoke|preflight|publish|signed-carryover).test.mjs ;;
+            signed) set -- scripts/release/signed-carryover.test.mjs ;;
             tools)
               set -- scripts/{agent/{build-folders,locked,reclaim-folders,run,warm-main},lib/{app-copy,cargo-path,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
                 scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs ;;
@@ -2835,7 +2842,12 @@ jobs:
           set -euo pipefail
           git cat-file -e "$TAG_SHA^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none --depth 1 origin "$TAG_SHA"
           git tag "v$VERSION" "$TAG_SHA"
-          git push origin "refs/tags/v$VERSION"
+          for attempt in 1 2 3 4; do
+            if git push origin "refs/tags/v$VERSION"; then break; fi
+            [ "$attempt" -lt 4 ] || exit 1
+            echo "::notice::pushing v$VERSION failed (attempt $attempt of 4), trying again"
+            sleep $((attempt * 3))
+          done
       - id: publish-arm64
         name: Publish
         env:

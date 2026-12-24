@@ -89,6 +89,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - CI runs short jobs on GitHub's runners and heavy ones on Blacksmith; the [runner guide](ci-runners.md) lists which.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
+  The release's `macos-tests` run on `blacksmith-6vcpu-macos-27`, except `signed`: `signed-carryover.test.mjs` skips itself
+  anywhere but on GitHub's machines, so keep it in that suite.
   `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `pr-mac` and `main-mac` run on
   `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
@@ -446,8 +448,9 @@ Both jobs and the Windows test build skip draft pull requests unless labelled `f
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` with `-Shard 1` and `-Shard 2`; without `-Shard` it runs
-everything. Give a new slow check a shard, and keep the two about equally long ([CI runners](ci-runners.md)).
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `4`; without `-Shard` it runs everything.
+Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
+the installer it ships.
 
 `crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
 on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.

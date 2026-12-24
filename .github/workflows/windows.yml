@@ -1060,12 +1060,12 @@ jobs:
           }
           if ($installerErr) { throw $installerErr }
           if ($depProc.ExitCode -ne 0) { exit $depProc.ExitCode }
-      - name: Install and uninstall the GPUI build
+      - name: Name the release files and check an unversioned installer
         id: installer-check
         if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
         env:
-          CHECK_SHARD: ${{ inputs.version != '' && 'all' || '1' }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
           $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
@@ -1077,7 +1077,7 @@ jobs:
           $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
-            scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard $env:CHECK_SHARD
+            if (-not $env:RELEASE_VERSION) { scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1, 3 }
           } catch {
             $checkErr = $_
           } finally {
@@ -1493,7 +1493,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+          FETCH_ENGINE: ${{ env.FETCH_ENGINE != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
           $engineDir = Join-Path $env:RUNNER_TEMP "engine"
           $innoDir = Join-Path $env:USERPROFILE ".cache\ardia-inno-6.7.4"
@@ -1584,12 +1584,12 @@ jobs:
           }
           if ($installerErr) { throw $installerErr }
           if ($depProc.ExitCode -ne 0) { exit $depProc.ExitCode }
-      - name: Install and uninstall the GPUI build
+      - name: Name the release files and check an unversioned installer
         id: installer-check
         if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
         env:
-          CHECK_SHARD: ${{ inputs.version != '' && 'all' || '1' }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
           $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
@@ -1601,7 +1601,7 @@ jobs:
           $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
           $checkErr = $null
           try {
-            scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard $env:CHECK_SHARD
+            if (-not $env:RELEASE_VERSION) { scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 1, 3 }
           } catch {
             $checkErr = $_
           } finally {
@@ -1679,7 +1679,7 @@ jobs:
         name: Update the GPUI build while its files are open
         if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 2
+        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe" -Shard 2, 4
 
   gpui-arm64-update:
     name: Windows GPUI update (arm64)
@@ -1711,3 +1711,83 @@ jobs:
       - *assemble-arm64
       - *make-update-installer
       - *check-updates
+
+  gpui-x64-installer:
+    name: Windows GPUI installer (x64, part ${{ matrix.shard }})
+    needs: [identity, gpui-x64]
+    if: ${{ !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1", "2", "3,4"]
+    env:
+      SLUG: x64
+      FULL: "true"
+      PACKAGE_BUILD: "true"
+      FETCH_ENGINE: "false"
+      VERSION: ${{ needs.identity.outputs.version }}
+    steps:
+      - *start-defender
+      - *x64-tools
+      - *x64-checkout
+      - *tune-windows
+      - &shipped-installer
+        name: Download the installer this release ships
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-release-${{ env.SLUG }}
+          path: ${{ runner.temp }}/release
+      - *windows-inno-cache
+      - *x64-node
+      - *x64-setup-node
+      - *join-defender
+      - *prepare-installer
+      - &check-shipped-installer
+        name: Install, update and uninstall the shipped installer
+        shell: pwsh
+        env:
+          CHECK_SHARD: ${{ matrix.shard }}
+        run: |
+          $name = "Ardia-$env:VERSION-windows-$env:SLUG-setup.exe"
+          $shipped = Join-Path $env:RUNNER_TEMP "release/$name"
+          $setup = Join-Path $env:RUNNER_TEMP "release/Ardia-Setup-$env:SLUG.exe"
+          $recorded = ([System.IO.File]::ReadAllText("$shipped.sha256")).TrimEnd("`n")
+          $hash = (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($recorded -cne "$hash  $name") { throw "$name has SHA-256 $hash, but its .sha256 says '$recorded'" }
+          Move-Item -LiteralPath $shipped -Destination $setup
+          Write-Host "Checking $name, SHA-256 $hash"
+          scripts/windows/installer-check.ps1 -Setup $setup -Shard ($env:CHECK_SHARD -split ",")
+
+  gpui-arm64-installer:
+    name: Windows GPUI installer (arm64, part ${{ matrix.shard }})
+    needs: [identity, gpui-arm64]
+    if: ${{ !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.gpui-arm64.result == 'success' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1", "2", "3,4"]
+    env:
+      SLUG: arm64
+      FULL: "true"
+      PACKAGE_BUILD: "true"
+      FETCH_ENGINE: "false"
+      VERSION: ${{ needs.identity.outputs.version }}
+    steps:
+      - *start-defender
+      - *windows-git
+      - *arm64-checkout
+      - *tune-windows
+      - *shipped-installer
+      - *windows-inno-cache
+      - *arm64-setup-node
+      - *join-defender
+      - *prepare-installer
+      - *check-shipped-installer

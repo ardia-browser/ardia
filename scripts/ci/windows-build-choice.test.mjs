@@ -39,8 +39,8 @@ const runs = ({ event, build, version = "", fork = false, scope = {}, of = jobs 
   return ran.sort();
 };
 
-const RELEASE = ["gpui-arm64", "gpui-arm64-build", "gpui-x64", "gpui-x64-build", "gpui-x64-smoke", "identity", "source"];
-const BUILDS = [...RELEASE.filter((id) => id !== "source"), "gpui-arm64-update", "gpui-x64-update"].sort();
+const RELEASE = ["gpui-arm64", "gpui-arm64-build", "gpui-arm64-installer", "gpui-x64", "gpui-x64-build", "gpui-x64-installer", "gpui-x64-smoke", "identity", "source"];
+const BUILDS = [...RELEASE.filter((id) => id !== "source" && !id.endsWith("-installer")), "gpui-arm64-update", "gpui-x64-update"].sort();
 
 test("a pull request, a push to main and a release call run every Windows job, with or without the build choice", () => {
   assert.deepEqual(runs({ event: "pull_request" }), BUILDS);

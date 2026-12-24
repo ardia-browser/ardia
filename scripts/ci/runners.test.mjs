@@ -71,6 +71,7 @@ const BLACKSMITH_ALLOWED = {
     build: "blacksmith-12vcpu-macos-27",
     "intel-build": "blacksmith-12vcpu-macos-27",
     "intel-launch": "blacksmith-6vcpu-macos-27",
+    "macos-tests": "blacksmith-6vcpu-macos-27",
   },
 };
 
@@ -198,7 +199,7 @@ test("only versioned Linux x64 packages use 16 vCPUs", () => {
 test("only release, signing and pinned jobs use GitHub's Macs, because the org gets five at a time", () => {
   const found = {};
   for (const { name, doc } of workflows()) {
-    const jobs = jobsOf(doc).filter(([, job]) => JSON.stringify(job["runs-on"] ?? "").includes("macos-") && !runnerLabels(job).every((label) => label.startsWith("blacksmith-"))).map(([id]) => id);
+    const jobs = jobsOf(doc).filter(([, job]) => runnerLabels(job).some((label) => label.includes("macos-") && !label.startsWith("blacksmith-"))).map(([id]) => id);
     if (jobs.length) found[name] = jobs;
   }
   assert.deepEqual(found, GITHUB_MAC_JOBS);
@@ -211,6 +212,25 @@ test("Mac release signing and packaging stay on free GitHub macOS runners", () =
     assert.equal(jobs[id].env.ARDIA_DEFER_SIGNING, "1");
   }
   for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas"]) assert.deepEqual(runnerLabels(jobs[id]), ["macos-26"]);
+});
+
+test("a release job that reads a secret runs only on GitHub's runners", () => {
+  const readers = [];
+  for (const name of ["release.yml", "linux.yml", "windows.yml"]) {
+    for (const [id, job] of jobsOf(YAML.parse(readFileSync(join(WORKFLOWS, name), "utf8")))) {
+      if (job.uses || !/\bsecrets\b(?!\.GITHUB_TOKEN\b)/.test((JSON.stringify(job).match(/\$\{\{.*?\}\}/g) ?? []).join(" "))) continue;
+      readers.push(id);
+      for (const label of runnerLabels(job)) assert.ok(GITHUB_FREE.has(label), `${name} job ${id} reads a secret, so it can't run on ${label}`);
+    }
+  }
+  for (const id of ["sign-package", "intel-sign-package", "appcast-deltas", "intel-appcast-deltas", "gpui-smoke", "gpui-update-smoke", "linux-sign", "linux-rpm-sign", "linux-arm64-sign", "windows-sign", "publish", "aur"]) {
+    assert.ok(readers.includes(id), `${id} reads a secret`);
+  }
+});
+
+test("only the release's signed carry-over tests take a GitHub Mac, because they refuse any other machine", () => {
+  const { include } = YAML.parse(readFileSync(join(WORKFLOWS, "release.yml"), "utf8")).jobs["macos-tests"].strategy.matrix;
+  assert.deepEqual(include.filter(({ runner }) => runner !== "blacksmith-6vcpu-macos-27"), [{ suite: "signed", runner: "macos-26" }]);
 });
 
 test("iOS release builds on 6-vCPU Blacksmith and offloads App Store Connect upload to free macos-26", () => {

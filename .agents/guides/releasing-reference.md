@@ -392,7 +392,8 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
 - **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
   typecheck and all four repository shards successfully. Missing coverage or an API error runs the full suite.
   **checks-macos** runs on Ubuntu and requires the **macos-tests** matrix to pass unless preflight reuses main
-  coverage. The matrix runs native sync and four root test shards on separate Macs. Preflight recognizes a
+  coverage. The matrix runs native sync and four root test suites on Blacksmith Macs, and the signed carry-over tests on
+  a GitHub Mac, the only machine they accept. Preflight recognizes a
   successful native sync step in either the matrix or the previous combined job. A reuse verdict alone never
   proves native sync ran.
 - **build** and **intel-build** compile in parallel on Blacksmith without signing credentials. Each hashes the
@@ -423,7 +424,7 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   **gpui-update-smoke** runs once **appcast-deltas** finishes `appcast.xml` and deltas. **intel-launch** checks the
   Intel build under Rosetta or verifies its slice when unavailable.
 - **publish** requires the Apple Silicon packages, **appcast-deltas**, all three smoke and invariant jobs and both checks, or a verified
-  promotion. It publishes Intel assets after Apple Silicon when **intel-sign-package**, **intel-appcast-deltas** and **intel-launch** passed
+  promotion. It uploads the Intel app beside the Apple Silicon one and publishes the Intel feed after it when **intel-sign-package**, **intel-appcast-deltas** and **intel-launch** passed
   or the promoted run includes Intel. An invalid Intel artifact fails dry-run validation. A failed Intel upload leaves the
   Apple Silicon release live. Before creating anything, `publish.sh` refuses a build that isn't
   above every other build in the merged feed, and a stable whose version isn't above the

@@ -7,16 +7,19 @@ import WebKit
 @testable import ArdiaRuntime
 @testable import ArdiaWeb
 
-final class LocalPageServer {
+final class SiteServer {
   static let pages = [
     "/untitled": "<p>Untitled",
     "/titled": "<title>Article</title><p>Titled",
     "/unfinished": "<title>Unfinished</title><img src='/unanswered'>",
+    "/shown": "<title>Shown</title><a href='/titled'>Next</a>",
   ]
   let listener: NWListener
-  var pages = LocalPageServer.pages
+  var pages = SiteServer.pages
   var redirects: [String: URL] = [:]
   var connections: [NWConnection] = []
+  var silentPath: String? { didSet { isAsked = false } }
+  private(set) var isAsked = false
 
   init() async throws {
     listener = try NWListener(using: .tcp, on: .any)
@@ -45,7 +48,8 @@ final class LocalPageServer {
       let target = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first ?? ""
       MainActor.assumeIsolated {
         let path = String(target.prefix { $0 != "?" })
-        guard let page = self.redirects[path] == nil ? self.pages[path] : "" else { return }
+        if path == self.silentPath { self.isAsked = true }
+        guard path != self.silentPath, let page = self.redirects[path] == nil ? self.pages[path] : "" else { return }
         let status = self.redirects[path].map { "302 Found\r\nLocation: \($0)" } ?? "200 OK"
         let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         connection.send(content: Data((head + page).utf8), completion: .contentProcessed { _ in connection.cancel() })
@@ -79,16 +83,16 @@ struct PageTitleCommitTests {
     (try? await view.evaluateJavaScript(question)) as? Bool == true
   }
 
-  static func browse(title: String, _ steps: (CoreRuntime, WebTab, WKWebView, () -> [String]) async throws -> Void) async throws {
+  static func browse(title: String, isPrivate: Bool = false, _ steps: (CoreRuntime, WebTab, WKWebView, () -> [String]) async throws -> Void) async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let model = AppModel(core: runtime)
     let session = ClearOnLeavingTests.session(in: nil)
     session.attach(model)
-    let opened = try runtime.apply(.open(url: "https://start.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let opened = try runtime.apply(.open(url: "https://start.example/", isPrivate: isPrivate, fromAnotherApp: false), nowMs: 1)
     let id = try #require(opened.selectedId)
-    let tab = WebTab(id: id, isPrivate: false, url: nil, title: title, session: session)
+    let tab = WebTab(id: id, isPrivate: isPrivate, url: nil, title: title, session: session)
     tab.makeLive()
     defer { withExtendedLifetime((model, session)) { tab.discard() } }
     let view = try #require(tab.webView)
@@ -145,7 +149,7 @@ struct PageTitleCommitTests {
 
   @Test("Back and Forward within a page that is still loading are in History after another page opens")
   func movesDuringALoadAreVisits() async throws {
-    let server = try await LocalPageServer()
+    let server = try await SiteServer()
     defer { server.stop() }
     try await Self.browse(title: "") { runtime, tab, view, stored in
       let first = try server.address("/unfinished"), moved = try server.address("/moved"), next = try server.address("/titled")
@@ -169,7 +173,7 @@ struct PageTitleCommitTests {
 
   @Test("Reload right after Back to an untitled page on another site never gives it the last page's name")
   func reloadAfterBackKeepsTitlesApart() async throws {
-    let server = try await LocalPageServer()
+    let server = try await SiteServer()
     defer { server.stop() }
     try await Self.browse(title: "") { _, tab, view, stored in
       let titled = try server.address("/titled")

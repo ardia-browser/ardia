@@ -209,6 +209,9 @@ UI
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
   Otherwise it saves the dropped load, and the tab reopens on it with that page one Back away (#15725).
+- After Stop ends a Back or Forward to another site, WebKit's history stays on the page never reached. `WebTab` asks for
+  that page again and refuses it, which puts history back without a reload; until then it shows the page's own address
+  and holds the next Back, Forward, Reload or typed address (#15800).
 - On every screen, `PageSideInsets` keeps the web view's scroll view on `.always` so UIKit folds both side safe
   areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
   `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar

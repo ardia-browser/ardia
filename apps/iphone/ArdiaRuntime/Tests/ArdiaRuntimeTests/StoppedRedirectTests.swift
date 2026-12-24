@@ -18,7 +18,7 @@ struct StoppedRedirectTests {
     throw CancellationError()
   }
 
-  static func stopRedirect(from home: URL, to other: URL, in tab: WebTab, on server: LocalPageServer, after delay: Int = 100) async throws {
+  static func stopRedirect(from home: URL, to other: URL, in tab: WebTab, on server: SiteServer, after delay: Int = 100) async throws {
     server.redirects["/redirect"] = other
     tab.load(try server.address("/redirect"))
     try await waitUntil("the redirect") { tab.webView?.url == other }
@@ -29,7 +29,7 @@ struct StoppedRedirectTests {
 
   @Test("The old page and address stay, and the stopped address opens when asked again", arguments: [0, 5, 100, 300])
   func stopDuringARedirect(delay: Int) async throws {
-    let server = try await LocalPageServer()
+    let server = try await SiteServer()
     let session = ClearOnLeavingTests.session(in: nil)
     let tab = WebTab(id: "stopped", isPrivate: false, url: nil, title: "", session: session)
     tab.makeLive()
@@ -57,7 +57,7 @@ struct StoppedRedirectTests {
 
   @Test("Unloading the tab then keeps the page on screen and its Back history", arguments: [(false, false), (true, false), (true, true)])
   func unloadAfterStop(movesInPlace: Bool, isPrivate: Bool) async throws {
-    let server = try await LocalPageServer()
+    let server = try await SiteServer()
     let scratch = try Scratch()
     let session = ClearOnLeavingTests.session(in: scratch.root)
     let tab = WebTab(id: "unloaded", isPrivate: isPrivate, url: nil, title: "", session: session)
@@ -88,7 +88,7 @@ struct StoppedRedirectTests {
 
   @Test("The page menu's zoom and Desktop Site still reach the page on screen")
   func pageMenuAfterStop() async throws {
-    let server = try await LocalPageServer()
+    let server = try await SiteServer()
     defer { server.stop() }
     let scratch = try Scratch()
     defer { scratch.remove() }

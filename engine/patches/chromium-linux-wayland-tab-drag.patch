@@ -47,11 +47,10 @@
  #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_offer.h"
  #include "ui/ozone/platform/wayland/host/wayland_data_source.h"
-@@ -23,6 +26,70 @@
- #include "ui/ozone/platform/wayland/host/wayland_window.h"
+@@ -24,6 +27,70 @@
  
  namespace ui {
-+
+ 
 +struct WaylandDataDevice::TabDrag final : WaylandDataSource::Delegate {
 +  static constexpr char kMime[] = "application/x-ardia-tab";
 +
@@ -115,9 +114,10 @@
 +    connection()->Flush();
 +  }
 +}
- 
++
  WaylandDataDevice::WaylandDataDevice(WaylandConnection* connection,
                                       wl_data_device* data_device)
+     : WaylandDataDeviceBase(connection), data_device_(data_device) {
 @@ -79,7 +146,7 @@
    // Starting wayland drag sessions require clients to provide a drag delegate.
    // The delegate is explicitly reset by the client when the wayland drag
@@ -234,15 +234,15 @@
      return nullptr;
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.h
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.h
-@@ -48,6 +48,7 @@
+@@ -49,6 +49,7 @@
  
    uint32_t id() const { return obj_.id(); }
    wl_pointer* wl_object() const { return obj_.get(); }
 +  wl_surface* entered_surface() const { return entered_surface_; }
  
-  private:
-   // wl_pointer_listener callbacks:
-@@ -103,6 +104,7 @@
+   // WaylandCursor::Device:
+   std::optional<uint32_t> GetCursorSerial() const override;
+@@ -111,6 +112,7 @@
                                        uint32_t direction);
  
    wl::Object<wl_pointer> obj_;
@@ -252,7 +252,7 @@
  
 --- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
-@@ -78,6 +78,7 @@
+@@ -95,6 +95,7 @@
    // enter event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);
@@ -260,7 +260,7 @@
  
    self->connection_->serial_tracker().UpdateSerial(wl::SerialType::kMouseEnter,
                                                     serial);
-@@ -102,6 +103,7 @@
+@@ -125,6 +126,7 @@
    // leave event doesn't have timestamp. Use EventTimeForNow().
    const auto timestamp = EventTimeForNow();
    auto* self = static_cast<WaylandPointer*>(data);

@@ -21,7 +21,7 @@ autopush driver, whatever the feature says. The driver's code stays and compiles
  bool ShouldAccessConnectivityCheck(const PrefService& prefs) {
 --- a/components/helium_services/helium_services_helpers.h
 +++ b/components/helium_services/helium_services_helpers.h
-@@ -18,8 +18,8 @@ const char kHeliumDefaultOrigin[] =
+@@ -18,7 +18,7 @@ const char kHeliumDefaultOrigin[] =
  const char kHeliumDummyOrigin[] =
      "https://services-disabled.qjz9zk";
  
@@ -30,12 +30,11 @@ autopush driver, whatever the feature says. The driver's code stays and compiles
  
  const char kHeliumConnectivityCheckURL[] =
      "https://services-disabled.qjz9zk/connectivitycheck";
- 
 --- a/chrome/browser/gcm/gcm_profile_service_factory.cc
 +++ b/chrome/browser/gcm/gcm_profile_service_factory.cc
-@@ -170,11 +170,6 @@ GCMProfileServiceFactory::BuildServiceInstanceForBrowserContext(
+@@ -166,11 +166,6 @@ GCMProfileServiceFactory::BuildServiceInstanceForBrowserContext(
    service = std::make_unique<GCMProfileService>(profile->GetPath(),
-                                                 blocking_task_runner);
+                                                 blocking_task_runner, enabled);
  #else
 -  if (base::FeatureList::IsEnabled(features::kHeliumWebPush)) {
 -    return std::make_unique<GCMProfileService>(

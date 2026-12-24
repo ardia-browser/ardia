@@ -10,7 +10,7 @@ ones do nothing.
 
 --- a/content/app_shim_remote_cocoa/sharing_service_picker.mm
 +++ b/content/app_shim_remote_cocoa/sharing_service_picker.mm
-@@ -1,75 +1,82 @@
+@@ -1,76 +1,83 @@
  // Copyright 2021 The Chromium Authors
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
@@ -64,6 +64,7 @@ ones do nothing.
  
  - (void)show {
    NSPoint location = [view_.window mouseLocationOutsideOfEventStream];
+   location = [view_ convertPoint:location fromView:nil];
    NSRect rect = NSMakeRect(location.x, location.y, 1.0, 1.0);
    [picker_ showRelativeToRect:rect ofView:view_ preferredEdge:NSMinYEdge];
  }

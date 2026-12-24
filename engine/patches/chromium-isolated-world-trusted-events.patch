@@ -1,17 +1,17 @@
 diff --git a/third_party/blink/public/platform/web_isolated_world_info.h b/third_party/blink/public/platform/web_isolated_world_info.h
-index 1860d76..7ca0126 100644
+index 92784bb..765a6a3 100644
 --- a/third_party/blink/public/platform/web_isolated_world_info.h
 +++ b/third_party/blink/public/platform/web_isolated_world_info.h
-@@ -43,6 +43,7 @@ struct WebIsolatedWorldInfo {
-   // restricted, it stays restricted: setting the world's info again with this
-   // false doesn't lift the restriction.
+@@ -74,6 +74,7 @@ struct WebIsolatedWorldInfo {
+   // `BroadcastChannel`, `navigator.serviceWorker`, or experimental
+   // `navigator.crossOriginStorage` (behind `CrossOriginStorage`).
    bool is_restricted = false;
 +  bool ignore_untrusted_ui_events = false;
  
    // Associates an isolated world with human-readable name which is useful for
    // extension debugging.
 diff --git a/third_party/blink/renderer/bindings/core/v8/js_based_event_listener.cc b/third_party/blink/renderer/bindings/core/v8/js_based_event_listener.cc
-index fb937b6..86733d8 100644
+index 4deb61b..bb0c47b 100644
 --- a/third_party/blink/renderer/bindings/core/v8/js_based_event_listener.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/js_based_event_listener.cc
 @@ -4,6 +4,8 @@
@@ -31,7 +31,7 @@ index fb937b6..86733d8 100644
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/loader/resource_initiator_helper.h"
  #include "third_party/blink/renderer/core/probe/core_probes.h"
-@@ -82,7 +85,37 @@ void JSBasedEventListener::Invoke(
+@@ -86,7 +89,37 @@ void JSBasedEventListener::Invoke(
    if (isolate->IsExecutionTerminating())
      return;
  
@@ -71,10 +71,10 @@ index fb937b6..86733d8 100644
  
    // Standard JSEventListeners (registered via addEventListener) always hold an
 diff --git a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
-index e3f1a2d..d9506af 100644
+index 70565a4..f0d1611 100644
 --- a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
 +++ b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
-@@ -66,6 +66,7 @@
+@@ -70,6 +70,7 @@
  #include "third_party/blink/renderer/core/keywords.h"
  #include "third_party/blink/renderer/core/layout/layout_shift_tracker.h"
  #include "third_party/blink/renderer/core/timing/event_timing.h"
@@ -82,7 +82,7 @@ index e3f1a2d..d9506af 100644
  #include "third_party/blink/renderer/core/timing/soft_navigation_heuristics.h"
  #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
  #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
-@@ -402,6 +403,9 @@ inline void EventDispatcher::DispatchEventPostProcess(
+@@ -412,6 +413,9 @@ inline void EventDispatcher::DispatchEventPostProcess(
  
    // 7. Set event's eventPhase attribute to NONE.
    event_->SetEventPhase(Event::PhaseType::kNone);
@@ -93,10 +93,10 @@ index e3f1a2d..d9506af 100644
    // 8. Set event's currentTarget attribute to null.
    event_->SetCurrentTarget(nullptr);
 diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_party/blink/renderer/core/dom/events/event_target.cc
-index 373a055..c2d88e7 100644
+index db606d1..819909e 100644
 --- a/third_party/blink/renderer/core/dom/events/event_target.cc
 +++ b/third_party/blink/renderer/core/dom/events/event_target.cc
-@@ -69,6 +69,7 @@
+@@ -71,6 +71,7 @@
  #include "third_party/blink/renderer/core/scheduler/task_attribution_util.h"
  #include "third_party/blink/renderer/core/timing/event_timing.h"
  #include "third_party/blink/renderer/core/workers/worker_or_worklet_global_scope.h"
@@ -104,7 +104,7 @@ index 373a055..c2d88e7 100644
  #include "third_party/blink/renderer/platform/bindings/exception_state.h"
  #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
  #include "third_party/blink/renderer/platform/bindings/source_location.h"
-@@ -930,6 +931,9 @@ DispatchEventResult EventTarget::DispatchEventInternal(Event& event) {
+@@ -970,6 +971,9 @@ DispatchEventResult EventTarget::DispatchEventInternal(Event& event) {
      event.SetCurrentTarget(nullptr);
    }
    event.SetEventPhase(Event::PhaseType::kNone);
@@ -129,7 +129,7 @@ index 1a364b1..2c1d5a1 100644
        world_id, info.content_security_policy, security_origin);
  }
 diff --git a/third_party/blink/renderer/platform/bindings/dom_wrapper_world.cc b/third_party/blink/renderer/platform/bindings/dom_wrapper_world.cc
-index 514da18..4c4a945 100644
+index 8093d71..f5951aa 100644
 --- a/third_party/blink/renderer/platform/bindings/dom_wrapper_world.cc
 +++ b/third_party/blink/renderer/platform/bindings/dom_wrapper_world.cc
 @@ -36,6 +36,7 @@
@@ -140,7 +140,7 @@ index 514da18..4c4a945 100644
  #include "third_party/blink/public/platform/web_isolated_world_info.h"
  #include "third_party/blink/renderer/platform/bindings/dom_data_store.h"
  #include "third_party/blink/renderer/platform/bindings/v8_per_isolate_data.h"
-@@ -76,9 +77,19 @@ static WorldMap& GetWorldMap() {
+@@ -74,9 +75,19 @@ static WorldMap& GetWorldMap() {
    return persistent_map->Value();
  }
  
@@ -160,7 +160,7 @@ index 514da18..4c4a945 100644
  
  DOMWrapperWorld* DOMWrapperWorld::Create(v8::Isolate* isolate,
                                           WorldType world_type,
-@@ -124,6 +135,11 @@ DOMWrapperWorld* DOMWrapperWorld::EnsureInspectorIsolatedWorldWithName(
+@@ -122,6 +133,11 @@ DOMWrapperWorld* DOMWrapperWorld::EnsureInspectorIsolatedWorldWithName(
    if (world && !name.empty()) {
      DOMWrapperWorld::SetNonMainWorldHumanReadableName(world->GetWorldId(),
                                                        name);
@@ -172,7 +172,7 @@ index 514da18..4c4a945 100644
    }
    return world;
  }
-@@ -135,6 +151,9 @@ DOMWrapperWorld::DOMWrapperWorld(PassKey,
+@@ -133,6 +149,9 @@ DOMWrapperWorld::DOMWrapperWorld(PassKey,
                                   bool is_default_world_of_isolate)
      : world_type_(world_type),
        world_id_(world_id),
@@ -182,7 +182,7 @@ index 514da18..4c4a945 100644
        dom_data_store_(
            MakeGarbageCollected<DOMDataStore>(isolate,
                                               is_default_world_of_isolate)),
-@@ -265,6 +284,21 @@ bool DOMWrapperWorld::IsInRestrictedIsolatedWorld(v8::Isolate* isolate) {
+@@ -263,6 +282,21 @@ bool DOMWrapperWorld::IsInRestrictedIsolatedWorld(v8::Isolate* isolate) {
    return Current(isolate).IsRestrictedIsolatedWorld();
  }
  

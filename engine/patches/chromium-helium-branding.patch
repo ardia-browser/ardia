@@ -25,7 +25,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
 - chrome/app/theme/chromium/BRANDING is Chromium's again (Ardia builds with chrome/app/theme/ardia/BRANDING).
 --- a/chrome/app/chrome_crash_reporter_client.cc
 +++ b/chrome/app/chrome_crash_reporter_client.cc
-@@ -141,7 +141,7 @@
+@@ -145,7 +145,7 @@
  void ChromeCrashReporterClient::GetProductInfo(ProductInfo* product_info) {
    CHECK(product_info);
  
@@ -58,7 +58,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
 +MAC_TEAM_ID=
 --- a/chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.cc
 +++ b/chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.cc
-@@ -65,7 +65,6 @@
+@@ -78,7 +78,6 @@
    }
    if (base::IsStringASCII(scheme) &&
        (ProfileIOData::IsHandledProtocol(scheme) ||
@@ -96,7 +96,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
       "Starts the browser maximized, regardless of any previous settings. Chromium feature, ungoogled-chromium flag.",
 --- a/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
 +++ b/chrome/browser/resources/settings/privacy_page/privacy_page.html.ts
-@@ -51,12 +51,6 @@
+@@ -55,12 +55,6 @@
        @click="${this.onSiteSettingsLinkRowClick_}"
        role-description="$i18n{subpageArrowRoleDescription}">
    </cr-link-row>
@@ -122,7 +122,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
          on-keydown="onOriginOverrideKeydown_"
 --- a/chrome/browser/resources/tab_search/tab_search_item.ts
 +++ b/chrome/browser/resources/tab_search/tab_search_item.ts
-@@ -216,8 +216,8 @@
+@@ -213,8 +213,8 @@
  
      // Show chrome:// if it's a chrome internal url
      const protocol = new URL(normalizeURL(data.tab.url)).protocol;
@@ -135,20 +135,20 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
  
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -831,13 +831,6 @@
-     }
+@@ -840,13 +840,6 @@
    }
  #endif  // BUILDFLAG(IS_CHROMEOS)
--
+ 
 -  if (!params->initiator_origin &&
 -      params->url.scheme() == content::kHeliumUIScheme) {
 -    GURL::Replacements replacements;
 -    replacements.SetSchemeStr(content::kChromeUIScheme);
 -    params->url = params->url.ReplaceComponents(replacements);
 -  }
- 
+-
    // Open System Apps in their standalone window if necessary.
    // TODO(crbug.com/40136163): Remove this code after we integrate with intent
+   // handling.
 --- a/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc
 +++ b/chrome/browser/ui/views/sharing_hub/screenshot/screenshot_captured_bubble.cc
 @@ -169,11 +169,11 @@
@@ -167,7 +167,8 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
  void ScreenshotCapturedBubble::DownloadButtonPressed() {
 --- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-@@ -434,6 +434,5 @@
+@@ -424,7 +424,6 @@
+ 
  #if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
    map.AddWebUIConfig(std::make_unique<ManagedUserProfileNoticeUIConfig>());
 -  map.AddWebUIConfig(std::make_unique<HeliumOnboardingPageConfig>());
@@ -268,7 +269,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
  bool ShouldAccessExtensionService(const PrefService& prefs) {
 --- a/components/helium_services/helium_services_helpers.h
 +++ b/components/helium_services/helium_services_helpers.h
-@@ -13,14 +13,14 @@
+@@ -13,15 +13,15 @@
  namespace helium {
  
  const char kHeliumDefaultOrigin[] =
@@ -286,9 +287,10 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
 +    "https://services-disabled.qjz9zk/connectivitycheck";
  
  bool ShouldAccessServices(const PrefService& prefs);
+ 
 --- a/components/helium_services/schema.cc
 +++ b/components/helium_services/schema.cc
-@@ -30,14 +30,14 @@
+@@ -30,15 +30,15 @@
            {
              1,
              "Automatic component updates are now available. They're managed by the same toggle that enables automatic browser updates.\n"
@@ -306,6 +308,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
 +            "Push notifications are now available. When a website you've allowed to send notifications subscribes to them, Ardia keeps a connection to the Ardia push server to receive them."
            }
        });
+ 
 --- a/components/omnibox/browser/builtin_provider.cc
 +++ b/components/omnibox/browser/builtin_provider.cc
 @@ -49,7 +49,9 @@
@@ -342,19 +345,19 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
    matches_.push_back(match);
 --- a/components/omnibox/browser/omnibox_text_util.cc
 +++ b/components/omnibox/browser/omnibox_text_util.cc
-@@ -152,12 +152,6 @@
-     const GURL& navigation_entry_url,
+@@ -153,12 +153,6 @@
      const GURL& contextual_tasks_inner_frame_url) {
    GURL url = navigation_entry_url;
--
+ 
 -  if (url.scheme() == content::kChromeUIScheme) {
 -    GURL::Replacements replacements;
 -    replacements.SetSchemeStr(content::kHeliumUIScheme);
 -    url = url.ReplaceComponents(replacements);
 -  }
- 
+-
    // Don't let users copy Reader Mode page URLs.
    // We display the original article's URL in the omnibox, so users will
+   // expect that to be what is copied to the clipboard.
 --- a/components/url_formatter/url_fixer.cc
 +++ b/components/url_formatter/url_fixer.cc
 @@ -40,7 +40,6 @@
@@ -385,7 +388,8 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
      return scheme;
    }
  
-@@ -624,12 +621,8 @@
+@@ -623,15 +620,11 @@
+ 
    // For some schemes whose layouts we understand, we rebuild the URL.
    bool chrome_url =
 -      (scheme == url::kAboutScheme)
@@ -401,8 +405,10 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
 +    // Replace the about: scheme with the chrome: scheme.
 +    std::string url(scheme == url::kAboutScheme ? kChromeUIScheme : scheme);
      url.append(url::kStandardSchemeSeparator);
-@@ -754,11 +749,7 @@
-                         const std::string& scheme2) {
+ 
+     // We need to check whether the |username| is valid because it is our
+@@ -756,11 +749,7 @@
+                         std::string_view scheme2) {
    return scheme1 == scheme2 ||
           (scheme1 == url::kAboutScheme && scheme2 == kChromeUIScheme) ||
 -         (scheme1 == kChromeUIScheme && scheme2 == url::kAboutScheme) ||
@@ -416,21 +422,21 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
  }  // namespace url_formatter
 --- a/components/url_formatter/url_formatter.cc
 +++ b/components/url_formatter/url_formatter.cc
-@@ -622,14 +622,6 @@
-       !HasTwoViewSourceSchemes(url.possibly_invalid_spec())) {
-     return FormatViewSourceUrl(url, format_types, unescape_rules, new_parsed,
+@@ -624,14 +624,6 @@
                                 prefix_end, adjustments);
--  }
--
+   }
+ 
 -  if ((format_types & kFormatReplaceChromeProtocol) && url.SchemeIs("chrome")) {
 -    std::u16string result = FormatUrlWithAdjustments(
 -        url, format_types & ~kFormatReplaceChromeProtocol, unescape_rules,
 -        new_parsed, prefix_end, adjustments);
 -    base::ReplaceFirstSubstringAfterOffset(&result, 0, u"chrome", u"helium");
 -    return result;
-   }
- 
+-  }
+-
    // We handle both valid and invalid URLs (this will give us the spec
+   // regardless of validity).
+   const std::string& spec = url.possibly_invalid_spec();
 --- a/components/webui/flags/resources/app.css
 +++ b/components/webui/flags/resources/app.css
 @@ -18,19 +18,14 @@
@@ -478,7 +484,7 @@ icons already replaced from ardia_resources.txt); it covers what those can't rea
      --separator-color: rgba(255, 255, 255, .1);
 --- a/tools/licenses/licenses.py
 +++ b/tools/licenses/licenses.py
-@@ -1157,8 +1157,8 @@
+@@ -1292,8 +1292,8 @@
    reciprocal_contents = EvaluateTemplate(
      reciprocal_template,
      {

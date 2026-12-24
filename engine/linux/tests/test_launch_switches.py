@@ -434,7 +434,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
-           "OriginKeyedProcessesByDefault");
+           "OriginKeyedProcessesByDefault,"
+           "LocalNetworkAccessChecksWebRTC");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
@@ -443,7 +444,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
-           "OriginKeyedProcessesByDefault");
+           "OriginKeyedProcessesByDefault,"
+           "LocalNetworkAccessChecksWebRTC");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -459,6 +461,7 @@ int main(int argc, char** argv) {
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
            "OriginKeyedProcessesByDefault,"
+           "LocalNetworkAccessChecksWebRTC,"
            "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
@@ -777,6 +780,7 @@ fn main() {
                     enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), 1)
                     self.assertEqual(enabled.count(ORIGIN_PROCESSES), 1)
+                    self.assertEqual(enabled.count('LocalNetworkAccessChecksWebRTC'), 1)
                     self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
                                      [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
@@ -939,7 +943,7 @@ fn main() {
                     'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
                     'MemoryMeasurementInFreezingPolicy'
                 ),
-                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
+                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},LocalNetworkAccessChecksWebRTC',
             },
         )
         self.run_case(
@@ -947,7 +951,7 @@ fn main() {
             'enable-features=Example',
             environment={
                 'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},LocalNetworkAccessChecksWebRTC',
             },
         )
 
@@ -963,7 +967,7 @@ fn main() {
                     f'disable-features={off}',
                     environment={
                         'FIXTURE_DISABLED_FEATURES': f'{off},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES]),
+                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES, 'LocalNetworkAccessChecksWebRTC']),
                     },
                 )
 
@@ -976,7 +980,24 @@ fn main() {
                 'FIXTURE_ENABLED_FEATURES': (
                     'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
                     'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},LocalNetworkAccessChecksWebRTC'
+                ),
+            },
+        )
+
+    def test_webrtc_local_network_checks_is_on_unless_explicitly_disabled(self):
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=LocalNetworkAccessChecksWebRTC',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'LocalNetworkAccessChecksWebRTC,DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': (
+                    'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+                    'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
                 ),
             },
         )
@@ -988,7 +1009,7 @@ fn main() {
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
             'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
+            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES},LocalNetworkAccessChecksWebRTC'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',

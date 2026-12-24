@@ -273,6 +273,9 @@ async fn switch_to_open_tab_setting_controls_default_tab_row() {
         .suggest("quarterly".to_owned(), typed(8), None)
         .await
         .unwrap();
-    assert!(matches!(closed.items.first(), Some(Suggestion::Search { .. })));
+    assert!(matches!(
+        closed.items.first(),
+        Some(Suggestion::Search { .. })
+    ));
     core.close().await.unwrap();
 }

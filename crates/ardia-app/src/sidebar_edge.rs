@@ -160,11 +160,19 @@ pub fn in_band(x: f64, frame: Frame, hold: f64, trailing: bool) -> bool {
     }
 }
 
-pub fn beyond_edge(x: f64, frame: Frame, screen: Frame, trailing: bool) -> bool {
+pub fn beyond_edge(x: f64, frame: Frame, screen: Frame, reach: f64, trailing: bool) -> bool {
     if trailing {
-        x >= frame.max_x && x < screen.max_x.min(frame.max_x + REACH)
+        x >= frame.max_x && x < screen.max_x.min(frame.max_x + reach)
     } else {
-        x < frame.min_x && x >= screen.min_x.max(frame.min_x - REACH)
+        x < frame.min_x && x >= screen.min_x.max(frame.min_x - reach)
+    }
+}
+
+pub fn far_outside(x: f64, frame: Frame, trailing: bool) -> bool {
+    if trailing {
+        x >= frame.max_x + REACH
+    } else {
+        x < frame.min_x - REACH
     }
 }
 
@@ -232,6 +240,7 @@ pub struct Placement {
     pub hold: f64,
     pub strip: f64,
     pub trailing: bool,
+    pub out: bool,
 }
 
 pub fn is_over(x: f64, y: f64, at: Placement, holding: bool, probe: Option<&dyn Probe>) -> bool {
@@ -251,6 +260,7 @@ pub fn edge_hit(
         hold,
         strip,
         trailing,
+        out,
     } = at;
     let slack = if holding { REACH } else { 0.0 };
     if y < frame.min_y - slack || y >= frame.max_y + slack {
@@ -275,7 +285,8 @@ pub fn edge_hit(
         }
         return EdgeHit::of(through);
     }
-    if !beyond_edge(x, frame, screen, trailing) {
+    let reach = if holding && out { f64::INFINITY } else { REACH };
+    if !beyond_edge(x, frame, screen, reach, trailing) {
         return EdgeHit::Miss;
     }
     let Some(probe) = probe else {
@@ -323,6 +334,14 @@ mod tests {
             hold,
             strip: 3.0,
             trailing: false,
+            out: false,
+        }
+    }
+
+    fn peeking(min_x: f64) -> Placement {
+        Placement {
+            out: true,
+            ..placed(min_x, 239.0)
         }
     }
 
@@ -359,6 +378,66 @@ mod tests {
         assert!(!is_over(175.9, 300.0, at, false, None));
         let at_screen = placed(0.0, 3.0);
         assert!(!is_over(-1.0, 300.0, at_screen, false, None));
+    }
+
+    #[test]
+    fn an_open_peek_is_held_from_the_window_to_the_screen_edge_on_either_side() {
+        let left = peeking(400.0);
+        let right = Placement {
+            trailing: true,
+            ..peeking(100.0)
+        };
+        for step in 0..=399 {
+            let out = f64::from(step);
+            assert!(is_over(399.0 - out, 300.0, left, true, None), "{out}");
+            assert!(is_over(1100.0 + out, 300.0, right, true, None), "{out}");
+        }
+        assert!(!is_over(-0.1, 300.0, left, true, None));
+        assert!(!is_over(1512.0, 300.0, right, true, None));
+        assert!(!is_over(200.0, 75.9, left, true, None));
+        assert!(!is_over(200.0, 824.0, left, true, None));
+    }
+
+    #[test]
+    fn only_a_held_open_peek_reaches_past_twenty_four_points() {
+        let far = 375.9;
+        assert!(is_over(376.0, 300.0, peeking(400.0), false, None));
+        assert!(!is_over(far, 300.0, peeking(400.0), false, None));
+        assert!(!is_over(far, 300.0, placed(400.0, 3.0), true, None));
+        assert!(!is_over(far, 300.0, placed(400.0, 3.0), false, None));
+    }
+
+    #[test]
+    fn far_outside_starts_where_the_reveal_area_ends() {
+        let frame = placed(400.0, 3.0).frame;
+        assert!(!far_outside(376.0, frame, false));
+        assert!(far_outside(375.9, frame, false));
+        assert!(!far_outside(1423.9, frame, true));
+        assert!(far_outside(1424.0, frame, true));
+    }
+
+    #[test]
+    fn the_far_hold_ends_over_another_ardia_window_or_once_another_app_is_active() {
+        let desktop = Fake {
+            ours: true,
+            other: false,
+            active: true,
+            overlay: false,
+        };
+        let held = |probe: Fake| is_over(50.0, 300.0, peeking(400.0), true, Some(&probe));
+        assert!(held(desktop));
+        assert!(!held(Fake {
+            other: true,
+            ..desktop
+        }));
+        assert!(!held(Fake {
+            active: false,
+            ..desktop
+        }));
+        assert!(!held(Fake {
+            ours: false,
+            ..desktop
+        }));
     }
 
     #[test]

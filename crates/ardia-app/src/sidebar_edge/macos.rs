@@ -7,12 +7,15 @@ use ardia_ui::sidebar::edge_peek::{
     MenuOwner, ScreenEdge, SidebarEdgeEvent, SidebarEdgeSink, SidebarEdgeWatch,
 };
 use block2::RcBlock;
-use objc2::rc::{Retained, Weak};
+use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::{NSPoint, NSRect};
 
 use crate::sidebar_edge::*;
+
+mod watched;
+use watched::Watched;
 
 const FULL_SCREEN_MASK: u64 = crate::host_window::backend::FULL_SCREEN_MASK as u64;
 const DOCK_WINDOW_LEVEL_KEY: i32 = 10;
@@ -25,22 +28,6 @@ unsafe extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, window: u32) -> *const AnyObject;
     fn CGWindowLevelForKey(key: i32) -> i32;
     fn CFRelease(object: *const std::ffi::c_void);
-}
-
-struct Watched {
-    window: Weak<AnyObject>,
-    watch: SidebarEdgeWatch,
-    sink: SidebarEdgeSink,
-}
-
-impl Watched {
-    fn new(window: &AnyObject, watch: SidebarEdgeWatch, sink: SidebarEdgeSink) -> Self {
-        Self {
-            window: Weak::new(window),
-            watch,
-            sink,
-        }
-    }
 }
 
 #[derive(Default)]
@@ -576,6 +563,7 @@ impl Watcher {
                 hold: watch_hold(&watch),
                 strip: f64::from(ardia_theme::layout::PEEK_EDGE_STRIP * ardia_ui::scale::current()),
                 trailing: watch.trailing,
+                out: watch.out,
             };
             let probe = LiveProbe { window: &window };
             let probe: Option<&dyn Probe> = if live { Some(&probe) } else { None };
@@ -611,6 +599,15 @@ impl Watcher {
                         || self.returned_to.as_ref() == Some(&id)));
             if through_hit.get() {
                 self.overlaid.insert(id.clone());
+            }
+            if now
+                && holding
+                && !pressed
+                && menu.is_none()
+                && let Some(entry) = self.watched.get_mut(&id)
+                && entry.first_held_far_outside(x, frame)
+            {
+                ardia_telemetry::counts::count("sidebar_peeks_held_far_outside");
             }
             let through_overlay = now
                 && (self.overlaid.contains(&id)
@@ -830,9 +827,9 @@ pub fn watch(
         watcher.background = background;
         match (watch, native) {
             (Some((watch, sink)), Some(native)) => {
-                watcher
-                    .watched
-                    .insert(window_id.clone(), Watched::new(&native, watch, sink));
+                let entry =
+                    Watched::new(&native, watch, sink).in_place_of(watcher.watched.get(&window_id));
+                watcher.watched.insert(window_id.clone(), entry);
                 watcher.unreported.insert(window_id);
             }
             _ => {
@@ -920,6 +917,7 @@ mod tests {
                 hold: 3.,
                 trailing: false,
                 while_pressed: false,
+                out: false,
             };
             watcher
                 .watched

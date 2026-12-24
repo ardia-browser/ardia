@@ -272,7 +272,8 @@ patch("js/vapi-background.js",
 patch("js/start.js",
       "    redirectEngine.invalidateResourcesSelfie(io);\n};\n",
       "    redirectEngine.invalidateResourcesSelfie(io);\n"
-      "    µb.compiledFormatChanged = true;\n"
+      "    µb.ardiaRecompileUserFilters = true;\n"
+      "    if ( lastVersionInt < vAPI.app.intFromVersion('1.77.4b45') ) { µb.compiledFormatChanged = true; }\n"
       "    µb.selfieManager.destroy();\n"
       "};\n")
 patch("js/vapi-background.js",
@@ -1286,7 +1287,12 @@ patch("js/storage.js",
       "        µb.compiledFormatChanged = false;\n",
       "        µb.ardiaBuiltFrom = { chosen: chosenListKeys, missing: missingListKeys };\n"
       "        µb.selfieManager.destroy();\n"
-      "        µb.compiledFormatChanged = false;\n")
+      "        µb.compiledFormatChanged = false;\n"
+      "        µb.ardiaRecompileUserFilters = false;\n")
+patch("js/storage.js",
+      "        this.compiledFormatChanged === false &&\n",
+      "        this.compiledFormatChanged === false &&\n"
+      "        (assetKey !== this.userFiltersPath || this.ardiaRecompileUserFilters !== true) &&\n")
 patch("js/storage.js",
       "        µb.availableFilterLists = lists;\n"
       "\n"

@@ -37,4 +37,15 @@ class SettingsAccessibilityTest {
         assertTrue(toggle.contains("actionRole = Role.Switch"))
         assertTrue(toggle.contains("toggleableState = ToggleableState(on)"))
     }
+
+    @Test
+    fun controlsKeepTheirFullTouchSize() {
+        val shrinks = Regex("""\.(scale|size|requiredSize|height|requiredHeight|heightIn)\(""")
+        for (name in listOf("SettingsBarBackButton", "SettingsSwitch", "SettingsSegmentedRow")) {
+            val control = function("SettingsKit", name)
+            assertTrue(name, control.isNotEmpty())
+            assertFalse("$name sets its own size", shrinks.containsMatchIn(control))
+        }
+        assertFalse("The search field sets its own size", shrinks.containsMatchIn(function("SettingsHome", "SettingsSearch")))
+    }
 }

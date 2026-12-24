@@ -353,6 +353,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kRustParsers);
+  AddDefaultEnabledFeatures(
+      command_line, ardia_win::launch_features::kClearCrossSiteWindowName);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
@@ -911,6 +913,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kRustParsers);
+  AddDefaultEnabledFeatures(
+      command_line, ardia_win::launch_features::kClearCrossSiteWindowName);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);

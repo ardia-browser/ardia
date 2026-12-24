@@ -3,6 +3,7 @@ pub mod choices;
 #[cfg(any(windows, test))]
 mod cloud_folders;
 pub mod commits;
+mod cycle_crash;
 mod drive;
 mod folder_news;
 pub mod host;
@@ -29,6 +30,8 @@ mod vault_parallel;
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
+mod cycle_crash_tests;
+#[cfg(test)]
 mod growth_invariants;
 #[cfg(test)]
 mod join_claims_tests;
@@ -47,6 +50,7 @@ mod skipped_profile_tests;
 #[cfg(test)]
 mod tests;
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -109,8 +113,11 @@ pub struct Inner {
     pub writer: Writer,
     pub clock: Option<Clock>,
     pub status: EngineStatus,
+    #[cfg(test)]
+    scope_out: Option<ScopeHook>,
 }
 
+use cycle_crash::Claimed;
 use setting_edits::SettingEdits;
 use vault_parallel::{NextWake, Schedule};
 
@@ -149,6 +156,9 @@ pub struct SyncEngine {
 
 #[cfg(test)]
 type TestHook = Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+type ScopeHook = Box<dyn Fn(&str) + Send>;
 
 #[cfg(test)]
 type DocHook = Arc<dyn Fn(&SyncDoc) + Send + Sync>;
@@ -424,6 +434,8 @@ impl SyncEngine {
                 writer,
                 clock: None,
                 status,
+                #[cfg(test)]
+                scope_out: None,
             }),
             doc,
             keys,
@@ -600,7 +612,12 @@ impl SyncEngine {
     }
 
     fn vault(&self, folder: &str) -> Option<Vault> {
-        Some(self.vault_with_keys(folder, self.keys.keys()?))
+        let vault = self.vault_with_keys(folder, self.keys.keys()?);
+        #[cfg(test)]
+        let hook = self.hooks.lock().vault_taken.take();
+        #[cfg(test)]
+        hook.into_iter().for_each(|hook| hook());
+        Some(vault)
     }
 
     pub fn choose_google_drive(
@@ -611,10 +628,10 @@ impl SyncEngine {
         if !drive::configured() {
             return Err("Google Drive sign-in isn’t configured in this build.".into());
         }
-        if self.drive_sign_in.swap(true, Ordering::AcqRel) {
+        let Some(_claimed) = Claimed::of(&self.drive_sign_in) else {
             return Err("Google Drive sign-in is already open.".into());
-        }
-        let result = (|| {
+        };
+        (|| {
             let (enabled, location) = {
                 let doc = self.doc.lock();
                 (doc.enabled, doc.folder.clone())
@@ -678,9 +695,7 @@ impl SyncEngine {
             }
             ardia_telemetry::counts::count("sync_drive_connected");
             Ok(chosen)
-        })();
-        self.drive_sign_in.store(false, Ordering::Release);
-        result
+        })()
     }
 
     pub fn start_loop(self: &Arc<Self>) {
@@ -929,20 +944,26 @@ impl SyncEngine {
 
     fn reload_from_head(&self) {
         let mut inner = self.inner.lock();
+        if SyncEngine::go_back_to_head(&mut inner) {
+            inner.writer.count("sync_reloads_after_stale_commits");
+        }
+    }
+
+    fn go_back_to_head(inner: &mut Inner) -> bool {
         let mine = inner.doc.lock().clone();
         let was_deferred = inner.writer.deferred();
         let before = inner.writer.based_on().clone();
-        if !SyncEngine::adopt_head(&mut inner) {
-            return;
+        if !SyncEngine::adopt_head(inner) {
+            return false;
         }
-        inner.writer.count("sync_reloads_after_stale_commits");
         let now = inner.writer.based_on().clone();
         if !was_deferred && now.setup == before.setup {
             let replayed = commits::replay_edits(&before.doc, &mine, &now.doc);
             merge_back(&mut inner.doc.lock(), replayed);
         }
-        let Inner { doc, scopes, .. } = &mut *inner;
+        let Inner { doc, scopes, .. } = inner;
         session_marks::resume_rebases(&doc.lock(), scopes);
+        true
     }
 
     fn load_saved_state(&self) {
@@ -978,7 +999,7 @@ impl SyncEngine {
         let inner_ref = self.inner.lock();
         let cx = self.context(&inner_ref, &device, None);
         drop(inner_ref);
-        let mut app = self.inner.lock().scopes.shift_remove(APP_SCOPE);
+        let mut app = self.inner.lock().scopes.get(APP_SCOPE).cloned();
         adapters::settings::settle_from_saved_sync(&cx, app.as_mut(), settings_synced);
         if let Some(app) = app {
             self.inner.lock().scopes.insert(APP_SCOPE.to_owned(), app);
@@ -1075,12 +1096,13 @@ impl SyncEngine {
             }
             schedule.running = true;
         }
-        let result = work();
+        let result = catch_unwind(AssertUnwindSafe(work));
         let enabled = self.enabled();
         let mut schedule = self.schedule.lock();
         schedule.finish_run(enabled, Instant::now(), false);
         self.wake.notify_all();
-        Some(result)
+        drop(schedule);
+        Some(result.unwrap_or_else(|crash| resume_unwind(crash)))
     }
 
     pub fn publish(&self, patch: Option<EngineStatus>) {
@@ -1204,7 +1226,7 @@ impl SyncEngine {
         });
     }
 
-    fn cycle(&self, retiring: bool, force_passwords: bool) {
+    fn cycle_once(&self, retiring: bool, force_passwords: bool) {
         if !retiring && self.stopping.load(Ordering::Acquire) {
             return;
         }
@@ -1243,10 +1265,6 @@ impl SyncEngine {
         let Some(vault) = self.vault(&folder) else {
             return;
         };
-        #[cfg(test)]
-        let hook = self.hooks.lock().vault_taken.take();
-        #[cfg(test)]
-        hook.into_iter().for_each(|hook| hook());
         let was_offline = self.inner.lock().status.state == SyncState::Offline;
         let chain = vault.status();
         if chain != ChainStatus::Ok {
@@ -1418,7 +1436,9 @@ impl SyncEngine {
                 let mut inner = self.inner.lock();
                 SyncEngine::same_setup(&mut inner, setup)?;
                 if inner.scopes.get(&scope).is_some_and(has_scope_data) {
-                    reseed_one(&mut inner, &scope, vault, device)?;
+                    SyncEngine::undone_if_it_crashes(&mut inner, |inner| {
+                        reseed_one(inner, &scope, vault, device)
+                    })?;
                 }
                 let mut doc = inner.doc.lock();
                 let left: Vec<String> = reseed_scopes(&doc)
@@ -1449,9 +1469,9 @@ impl SyncEngine {
         if shown == SyncState::Locked {
             return FolderRecreateResult::Locked;
         }
-        if self.folder_op.swap(true, Ordering::AcqRel) {
+        let Some(claimed) = Claimed::of(&self.folder_op) else {
             return FolderRecreateResult::Busy;
-        }
+        };
         let result = self.exclusively(true, || {
             let (folder, device) = {
                 let doc = self.doc.lock();
@@ -1468,7 +1488,7 @@ impl SyncEngine {
                 _ => FolderRecreateResult::Busy,
             }
         });
-        self.folder_op.store(false, Ordering::Release);
+        drop(claimed);
         let Some(result) = result else {
             return FolderRecreateResult::Busy;
         };
@@ -1754,6 +1774,8 @@ impl SyncEngine {
                 options,
             })
         };
+        #[cfg(test)]
+        inner.scope_out.iter().for_each(|out| out(scope));
         if let Ok(cycle) = &result {
             note_cycle_work(cycle.snapshot_bytes, cycle.reapplied);
         }
@@ -1788,6 +1810,19 @@ impl SyncEngine {
     ) -> Result<u64, TransportError> {
         let mut inner = self.inner.lock();
         SyncEngine::same_setup(&mut inner, setup)?;
+        SyncEngine::undone_if_it_crashes(&mut inner, |inner| {
+            self.cycle_scopes_of(inner, vault, device, retiring, force_passwords)
+        })
+    }
+
+    fn cycle_scopes_of(
+        &self,
+        inner: &mut Inner,
+        vault: &Vault,
+        device: &str,
+        retiring: bool,
+        force_passwords: bool,
+    ) -> Result<u64, TransportError> {
         let view = CycleView::captured(&self.host);
         {
             let Inner {
@@ -1795,7 +1830,7 @@ impl SyncEngine {
                 scopes,
                 writer,
                 ..
-            } = &mut *inner;
+            } = inner;
             let mut meta = doc.lock();
             let state = view.state();
             let retired = session_marks::settle_retired(&mut meta, &state);
@@ -1813,16 +1848,9 @@ impl SyncEngine {
         let hook = self.hooks.lock().snapshot_taken.clone();
         #[cfg(test)]
         hook.into_iter().for_each(|hook| hook());
-        let cx = self.context(&inner, device, Some(&view));
+        let cx = self.context(inner, device, Some(&view));
         let mut app_list = adapters::app_adapters(&cx, retiring);
-        self.sync_one(
-            &mut inner,
-            APP_SCOPE,
-            vault,
-            device,
-            &mut app_list,
-            Some(&view),
-        )?;
+        self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
         {
             let Inner {
@@ -1830,7 +1858,7 @@ impl SyncEngine {
                 scopes,
                 writer,
                 ..
-            } = &mut *inner;
+            } = inner;
             let mut meta = doc.lock().clone();
             if let Some(app) = scopes.get(APP_SCOPE) {
                 links::settle_removals(&mut meta, app, &self.host.state());
@@ -1868,7 +1896,7 @@ impl SyncEngine {
                 .scopes
                 .entry(scope.clone())
                 .or_insert_with(|| links::scope_for_link(&link));
-            let cx = self.context(&inner, device, Some(&view));
+            let cx = self.context(inner, device, Some(&view));
             let mut prepared = None;
             if !retire && let Some(state) = inner.scopes.get_mut(&scope) {
                 state.track_touched();
@@ -1880,7 +1908,7 @@ impl SyncEngine {
                 inner.writer.owe(&scope, touched);
             }
             let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
-            self.sync_one(&mut inner, &scope, vault, device, &mut list, Some(&view))?;
+            self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
@@ -1988,6 +2016,8 @@ impl SyncEngine {
                 writer,
                 clock,
                 status,
+                #[cfg(test)]
+                    scope_out: _,
             } = &mut *inner;
             let types = doc.lock().types.clone();
             let mut fresh = SyncDoc {
@@ -2210,6 +2240,8 @@ impl SyncEngine {
                 writer,
                 clock,
                 status,
+                #[cfg(test)]
+                    scope_out: _,
             } = &mut *inner;
             let (folder, types) = {
                 let doc = doc.lock();
@@ -2830,6 +2862,8 @@ fn reseed_one(
             true,
         )
     };
+    #[cfg(test)]
+    inner.scope_out.iter().for_each(|out| out(scope));
     let step = Step {
         touched: Some(state.take_touched()),
         deltas: vec![scope.to_owned()],

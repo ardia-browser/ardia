@@ -6,6 +6,7 @@ mod apply_perf;
 mod arriving_tab_in_folder;
 mod binary_plist;
 mod blank_shared_copy;
+mod bulk_scale;
 mod cancel_fresh_tab;
 mod cli_model_parity;
 mod close_counts;

@@ -81,7 +81,6 @@ impl AppCoordinator {
             }
             HostCommand::RecoverCrashedPage(tab) => self.reload(tab, false),
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
-            HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
             HostCommand::SetZoom(tab, factor) => {
                 self.dispatch(Action::SetZoom { tab, zoom: factor })
             }

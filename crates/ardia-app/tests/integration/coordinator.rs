@@ -1613,7 +1613,10 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     h.pump();
     assert_eq!(h.state().downloads.get("d1").unwrap().progress(), Some(0.1));
     assert!(h.state().tab(media.as_str()).unwrap().live.audible);
-    h.app.send(HostCommand::SetMuted(media.clone(), true));
+    h.app.dispatch(Action::SetMuted {
+        tab: media.clone(),
+        muted: true,
+    });
     h.pump();
     assert!(h.calls().contains(&MockCall::Tab(
         media_et,
@@ -2314,7 +2317,7 @@ fn hosted_windows_and_download_confirmation_questions() {
             })
     );
     assert_eq!(app.held_prompts().len(), 1);
-    app.answer_close_with_downloads(41, false);
+    app.answer_downloads_question(41, false, true);
     assert_eq!(answered(), Some(false));
     assert!(app.held_prompts().is_empty());
 
@@ -2346,12 +2349,12 @@ fn hosted_windows_and_download_confirmation_questions() {
     app.pump();
     assert_eq!(asked(9), 0);
     engine.refuse_download_answers(true);
-    app.answer_close_with_downloads(9, true);
+    app.answer_downloads_question(9, true, true);
     app.pump();
     assert_eq!((asked(9), app.held_prompts().len()), (1, 1));
     engine.refuse_download_answers(false);
     confirm(9, 3);
-    app.answer_close_with_downloads(9, true);
+    app.answer_downloads_question(9, true, true);
     app.pump();
     assert_eq!((asked(9), app.held_prompts().len()), (0, 0));
     confirm(10, 1);
@@ -2365,16 +2368,7 @@ fn hosted_windows_and_download_confirmation_questions() {
     let (engine, app) = hosted(true);
     let window = app.focused_window().unwrap();
     let ew = app.engine_window(&window).unwrap();
-    assert_eq!(
-        app.present_window(&window),
-        ardia_app::Presentation::ShowInactive
-    );
-    assert!(
-        engine
-            .calls()
-            .contains(&MockCall::Window(ew, WindowCommand::ShowInactive))
-    );
-    assert!(engine.window_info(ew).unwrap().visible);
+    assert!(!app.should_focus_browser_window(&window));
     engine.emit(EngineEvent::ConfirmCloseWithDownloads {
         window: ew,
         count: 1,
@@ -2393,30 +2387,15 @@ fn hosted_windows_and_download_confirmation_questions() {
             .any(|e| matches!(e, ShellEffect::ConfirmCloseWithDownloads { .. }))
     );
 
-    let (engine, app) = hosted(false);
+    let (_engine, app) = hosted(false);
     let first = app.focused_window().unwrap();
-    assert_eq!(
-        app.present_window(&first),
-        ardia_app::Presentation::Activate
-    );
+    assert!(app.should_focus_browser_window(&first));
     app.run_command("newWindow", None).unwrap();
     app.pump();
     let second = app.focused_window().unwrap();
     assert_ne!(second, first);
-    assert_eq!(
-        app.present_window(&second),
-        ardia_app::Presentation::Activate
-    );
-    assert_eq!(
-        app.present_window(&first),
-        ardia_app::Presentation::ShowInactive
-    );
-    assert!(
-        engine
-            .window_info(app.engine_window(&first).unwrap())
-            .unwrap()
-            .visible
-    );
+    assert!(app.should_focus_browser_window(&second));
+    assert!(!app.should_focus_browser_window(&first));
 
     let h = Harness::new();
     downloading(&h);

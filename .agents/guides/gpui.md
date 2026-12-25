@@ -82,6 +82,7 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 
 When a GPUI test flakes only in parallel runs or a race lab passes vacuously, check these first:
 
+- **A `#[gpui::test]` that starts the whole app calls `AppThreads::may_wake_windows(cx)` first (#13763, #16678).** The app starts real threads, and the first one to wake a window fails the test at random ("Detected activity on thread"). Starting it through a fixture such as `tab_lifecycle::tests::World` counts too. `scripts/gpui-app-thread-tests.json` lists these tests, and `scripts/gpui-invariants.test.mjs` finds missing ones, also through helpers in other files of the same crate.
 - **`CARGO_TARGET_DIR`**: never share a target dir across checkouts or trees (cargo maps trees to the same artifact slots and silently builds stale code). Keep per-agent targets under the git-ignored `target/<name>` inside your checkout so `scripts/agent/run` CI snapshots never upload them.
 - **`rustfmt` recursion**: `rustfmt --edition 2024 <file>` reformats every out-of-line `mod x;` child file it declares. Use `--check` on files with `mod` declarations and edit only your own lines.
 - **Race lab (`race_lab::explore`)**: ends immediately once nothing is pending; model late engine events via `lab.add_worker(...)`, not ad-hoc injections. Never gate product code on a FIFO path that product code can unlink (use a symlink to a hidden FIFO).

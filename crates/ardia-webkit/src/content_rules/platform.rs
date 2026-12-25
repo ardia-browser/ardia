@@ -14,10 +14,6 @@ pub fn is_filtering() -> bool {
     false
 }
 
-pub fn blocking_enabled() -> bool {
-    true
-}
-
 pub fn host_trusted(host: &str) -> bool {
     let _ = host;
     false

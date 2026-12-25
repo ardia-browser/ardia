@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { groupAlive, isAlive, processTableHidden, signalable, signalableFrom, signalState, trySignal } from "./pid.mjs";
+import { groupAlive, isAlive, processTableHidden, signalState } from "./pid.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const failing = (code) => () => {
@@ -310,28 +310,8 @@ const refusesOurSignals = (pid) => {
 };
 const otherUsersPid = refusesOurSignals(1) ? 1 : null;
 
-test("signalable and signalableFrom trust only a pid this process may signal, so a recycled pid isn't taken for ours", { skip: otherUsersPid === null && "needs a non-root user" }, (t) => {
-  assert.equal(signalable(process.pid), true);
-  assert.equal(signalable(otherUsersPid), false);
+test("isAlive counts another user's process, which refuses our signals, as alive", { skip: otherUsersPid === null && "needs a non-root user" }, () => {
   assert.equal(isAlive(otherUsersPid), true);
-  assert.equal(signalable(2 ** 30), false);
-  for (const pid of [0, -1, NaN, null]) assert.equal(signalable(pid), false, String(pid));
-  const dir = mkdtempSync(join(tmpdir(), "pid-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = (name, text) => (writeFileSync(join(dir, name), text), join(dir, name));
-  assert.equal(signalableFrom(file("own", `${process.pid}\n`)), true);
-  assert.equal(signalableFrom(file("other", `${otherUsersPid}\n`)), false);
-  assert.equal(signalableFrom(file("junk", "not a pid")), false);
-  assert.equal(signalableFrom(file("zero", "0")), false);
-  assert.equal(signalableFrom(join(dir, "missing")), false);
-});
-
-test("trySignal reports a refused signal instead of throwing", { skip: otherUsersPid === null && "needs a non-root user" }, () => {
-  const said = [];
-  assert.equal(trySignal(otherUsersPid, "SIGTERM", (text) => said.push(text)), false);
-  assert.match(said[0], /couldn't send SIGTERM to pid 1: EPERM/);
-  assert.equal(trySignal(process.pid, 0, (text) => said.push(text)), true);
-  assert.equal(said.length, 1);
 });
 
 test("await refuses a --pid that isn't a positive process id", () => {
@@ -384,7 +364,7 @@ test("Mac scripts find the app's topmost process, not a child that forked withou
   const executable = join(app, "Contents/MacOS/Ardia");
   const pids = () => (readFileSync(started, "utf8").match(/\d+/g) ?? []).map(Number);
   t.after(() => {
-    for (const pid of existsSync(started) ? pids().reverse() : []) trySignal(pid, "SIGKILL", () => {});
+    for (const pid of existsSync(started) ? pids().reverse() : []) try { process.kill(pid, "SIGKILL"); } catch {}
     rmSync(dir, { recursive: true, force: true });
   });
   mkdirSync(dirname(executable), { recursive: true });

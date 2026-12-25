@@ -191,6 +191,21 @@ impl Store {
         Ok(removed)
     }
 
+    pub fn delete_history_site(&self, url: String) -> StoreResult<u64> {
+        let (removed, urls) = self.delete_history(move |tx| {
+            let urls = history::urls_of_site(tx, &url)?;
+            let (removed, gone) = history::delete_urls(tx, &urls, None)?;
+            Ok(((removed, urls), gone))
+        })?;
+        let change = if urls.len() <= MOST_LISTED_CHANGES {
+            history::HistoryChange::RemovedUrls { urls }
+        } else {
+            history::HistoryChange::Reset
+        };
+        self.emit(StoreEvent::HistoryChanged { change });
+        Ok(removed)
+    }
+
     pub fn apply_legacy_removal(
         &self,
         urls: Vec<String>,

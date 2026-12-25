@@ -407,7 +407,7 @@ def cfg_platforms(condition):
     return {os_name for os_name, (_, can_false) in evaluated.items() if not can_false}
 
 
-def changed_platforms(text, ranges, brace_end):
+def changed_platforms(text, ranges):
     lines = [0, *(match.end() for match in re.finditer("\n", text)), len(text)]
     edits = [(lines[start - 1], lines[start - 1 + count]) for start, count in ranges if count]
     platforms = set()
@@ -657,7 +657,7 @@ def crate_sources(crate_dir, tree_files):
     return [path for path in tree_files if path == manifest or (path.startswith(prefix) and path.endswith(".rs"))]
 
 
-def module_reached_builds(revision, crate_dir, tree_files, brace_end, *, contents=None):
+def module_reached_builds(revision, crate_dir, tree_files, *, contents=None):
     prefix = f"{crate_dir}/" if crate_dir else ""
     if contents is None:
         contents = git_read_files(revision, crate_sources(crate_dir, tree_files))
@@ -736,8 +736,8 @@ def module_reached_builds(revision, crate_dir, tree_files, brace_end, *, content
     return reached
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
-    reached = module_reached_builds(revision, crate_dir, tree_files, brace_end, contents=contents)
+def module_allowed_os(revision, crate_dir, tree_files, *, prefer_production=False, contents=None):
+    reached = module_reached_builds(revision, crate_dir, tree_files, contents=contents)
     return {path: build_platforms(builds, prefer_production=prefer_production) for path, builds in reached.items()}
 
 
@@ -847,9 +847,7 @@ def code_analysis(base, paths):
         if key not in reached_cache:
             contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
             complete_cache[key] = len(contents) == len(sources[key])
-            reached_cache[key] = module_reached_builds(
-                revision, crate_dir, tree_files, brace_end, contents=contents,
-            )
+            reached_cache[key] = module_reached_builds(revision, crate_dir, tree_files, contents=contents)
         if not prefer_production and not complete_cache[key]:
             return set()
         builds = reached_cache[key].get(path)
@@ -870,7 +868,7 @@ def code_analysis(base, paths):
                 text = blob_cache.get(trees[revision].get(path))
                 if text is None:
                     text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
-                platforms |= changed_platforms(text, ranges, brace_end)
+                platforms |= changed_platforms(text, ranges)
                 platforms |= file_gate(revision, path, prefer_production=True)
                 if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
                     named = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", text)}

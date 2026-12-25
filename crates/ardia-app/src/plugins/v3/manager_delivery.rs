@@ -66,6 +66,7 @@ impl Manager {
         self.official_installs.lock().contains_key(name)
     }
 
+    #[cfg(test)]
     pub fn install_official_archive(
         self: &Arc<Self>,
         name: &str,
@@ -137,6 +138,7 @@ impl Manager {
         installed
     }
 
+    #[cfg(test)]
     pub fn install_official(
         self: &Arc<Self>,
         name: &str,
@@ -168,6 +170,7 @@ impl Manager {
         self.install_archive_cancellable(name, &downloaded.archive, cancel, replacing)
     }
 
+    #[cfg(test)]
     pub fn update_official(
         self: &Arc<Self>,
         name: &str,
@@ -349,6 +352,7 @@ impl Manager {
         }
     }
 
+    #[cfg(test)]
     pub fn uninstall_official(self: &Arc<Self>, name: &str) -> Result<(), String> {
         let _serial = self.lifecycle.lock();
         self.uninstall_official_locked(name).map(|_| ())

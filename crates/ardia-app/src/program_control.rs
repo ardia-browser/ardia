@@ -382,13 +382,6 @@ impl ProgramControlBook {
         self.writes.lock().latest_request
     }
 
-    pub fn begin_request(&mut self) -> u64 {
-        let mut writes = self.writes.lock();
-        writes.latest_request += 1;
-        self.in_flight += 1;
-        writes.latest_request
-    }
-
     pub fn want(&mut self, on: bool, consent: Option<Consent>) -> bool {
         self.writes.lock().committed(on, consent)
     }
@@ -977,8 +970,12 @@ mod tests {
     fn only_the_latest_request_decides_and_a_confirmed_failure_turns_control_off() {
         let policy = "Remote debugging is turned off by your administrator.";
         let mut book = ProgramControlBook::default();
-        let first = book.begin_request();
-        let second = book.begin_request();
+        let mut asks = |on: bool| {
+            assert!(book.want(on, None));
+            book.next_send().expect("a queued send").request
+        };
+        let first = asks(false);
+        let second = asks(true);
         let stale = book.settle(
             first,
             &json!({ "state": "off", "reason": policy, "generation": 1 }),
@@ -1007,7 +1004,8 @@ mod tests {
     #[test]
     fn a_request_the_engine_never_answered_keeps_its_reason() {
         let mut book = ProgramControlBook::default();
-        let request = book.begin_request();
+        assert!(book.want(true, None));
+        let request = book.next_send().expect("a queued send").request;
         let settled = book.settle(
             request,
             &json!({ "state": NO_ANSWER_STATE, "connections": 0, "reason": "the browser engine hasn't started yet" }),

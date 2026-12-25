@@ -202,11 +202,6 @@ pub trait BrowserEngine {
         window: EngineWindowId,
         profile: EngineProfileId,
     ) -> EngineResult<Vec<EngineTabId>>;
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32>;
     fn execute_chrome_command(
         &self,
         window: EngineWindowId,

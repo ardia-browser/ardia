@@ -62,7 +62,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 
 - Every PR closes an issue (`Closes #N`) and adds at most 300 lines of code (tests, docs and generated files don't count), or says why it can't be split.
 - Work in a git worktree (`scripts/agent/worktree-setup <dir>`) with `CARGO_TARGET_DIR` inside `target/<name>`, which starts from the warm `origin/main` build. Stage only your own hunks.
-- Codex is the one required AI review unless a maintainer chooses another independent one (`.agents/guides/landing.md#opt-in-holds-and-waivers`). A review round fixes regressions in the intended change; other hardening becomes an issue. If round 2 still finds real bugs, or the diff passes 3× its first reviewed size, simplify or split it. After round 5, hand it to the owner.
+- CodeRabbit is the required AI review (a completed clean Codex review on the head is also accepted) unless a maintainer chooses another independent one (`.agents/guides/landing.md#opt-in-holds-and-waivers`). A review round fixes regressions in the intended change; other hardening becomes an issue. If round 2 still finds real bugs, or the diff passes 3× its first reviewed size, simplify or split it. After round 5, hand it to the owner.
 - Label `land` only when completely ready, and merge by hand once the Land gate is green: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
 ## Checks and Runtime

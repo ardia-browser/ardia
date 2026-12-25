@@ -725,7 +725,6 @@ function uncoveredGithubCacheSaves(workflows, actions, coveredPrefixes, workflow
     }
   }
   const actionRunners = {
-    "core-rs-xcframework": { os: "macOS", arch: "ARM64", extra: { "steps.xcode.outputs.cache_prefix": "core-rs-xcframework-v1" } },
     "linux-update-verify": { os: "Linux", arch: "X64" },
     "phonon-android": { os: "Linux", arch: "X64" },
     "rust-env": { os: "Linux", arch: "X64", extra: { "steps.rustup-key.outputs.key": "rust-toolchain-v2-Linux-X64-host" } },
@@ -858,9 +857,6 @@ function collectWorkflowCacheKeys(workflows, actions, workflowMatrixValues = {})
             if (String(withInputs.nextest || "") === "true") {
               recordTemplates(label, ["nextest-v1-${{ runner.os }}-${{ runner.arch }}-X"], ctx);
             }
-            if (ctx.os === "Linux" && String(withInputs.linux_packages || "") === "true") {
-              recordTemplates(label, ["gpui-ubuntu-2404-dev-packages-${{ runner.arch }}-X"], ctx);
-            }
           }
           continue;
         }
@@ -887,10 +883,6 @@ function collectWorkflowCacheKeys(workflows, actions, workflowMatrixValues = {})
             const ctx = runnerContextOf(label);
             record(label, ctx.os === "Windows" ? "gpui-ubo-win-v2-X" : "gpui-ubo-v2-X");
           }
-          continue;
-        }
-        if (uses === "./.github/actions/core-rs-xcframework") {
-          for (const label of labels) record(label, "core-rs-xcframework-v1-X");
           continue;
         }
         if (!/^actions\/cache(?:\/(?:restore|save))?@/i.test(uses)) continue;

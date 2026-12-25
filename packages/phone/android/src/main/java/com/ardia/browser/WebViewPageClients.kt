@@ -274,16 +274,22 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
             callback.onCustomViewHidden()
             return
         }
+        page.saveFullscreenScroll()
         page.mutableFullscreen.value = heldFullscreenVideo(page.webViewOrNull, view, PageMediaFullscreenPlayback(page.media) { page.state.value.title }) {
             if (page.mutableFullscreen.value?.view === view) {
                 page.mutableFullscreen.value = null
-                callback.onCustomViewHidden()
+                try {
+                    callback.onCustomViewHidden()
+                } finally {
+                    page.restoreFullscreenScroll()
+                }
             }
         }
     }
 
     override fun onHideCustomView() {
         page.mutableFullscreen.value = null
+        page.restoreFullscreenScroll()
     }
 
     override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)

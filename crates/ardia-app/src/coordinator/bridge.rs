@@ -432,7 +432,6 @@ pub struct Bridge {
     pub imported_folders: Option<crate::bookmark_merge::ImportedFolders>,
     pub window_failures: HashMap<WindowId, u32>,
     pub unattached: HashMap<WindowId, (u64, ardia_engine::Rect)>,
-    pub menu_signature: Option<u64>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
     pub(crate) pin_links: HashMap<u64, (crate::links::LinkTab, Vec<crate::links::Batch>)>,
     pub(crate) pin_splits: HashMap<u64, ardia_state::splits::SplitSide>,

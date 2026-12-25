@@ -33,10 +33,6 @@ function commentBy(login, body, id, { bot = false, databaseId } = {}) {
   return { fullDatabaseId: String(id), createdAt: "2026-11-23T10:00:00Z", body, author };
 }
 
-function connection(nodes, size = 100) {
-  return { all: nodes, size };
-}
-
 function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = false, truncated = false, runs = [], conflictOnce = false } = {}) {
   const calls = [];
   const file = { signedContributors: signed };

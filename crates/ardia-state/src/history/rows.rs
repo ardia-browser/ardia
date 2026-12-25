@@ -118,7 +118,8 @@ impl Rows {
                     (None, Some(was)) => delta.removed.push(&was.url),
                     (Some(row), Some(was))
                         if row.url == was.url
-                            || with_root_slash(&row.url) == with_root_slash(&was.url) =>
+                            || (same_entry(&row.url, &was.url)
+                                && with_root_slash(&row.url) == with_root_slash(&was.url)) =>
                     {
                         if row != was {
                             delta.changed.push(row);

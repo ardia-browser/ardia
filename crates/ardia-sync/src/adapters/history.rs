@@ -949,6 +949,14 @@ mod tests {
 
     fn assert_same(quick: &Device, full: &Device, at: &str) {
         assert!(quick.scope == full.scope, "{at}");
+        let saved = |device: &Device| {
+            let mut saved = device.scope.to_value();
+            for applying in saved["applying"].as_array_mut().into_iter().flatten() {
+                applying.as_object_mut().unwrap().remove("done");
+            }
+            saved
+        };
+        assert_eq!(saved(quick), saved(full), "{at}");
         assert_eq!(quick.folder.all_ops(), full.folder.all_ops(), "{at}");
         let history = |device: &Device| {
             let state = device.cx.host.state();
@@ -1052,6 +1060,32 @@ mod tests {
         }
         assert!(quick_passes * 4 > passes, "{quick_passes} of {passes}");
         assert!(quick_passes < passes);
+    }
+
+    #[test]
+    fn a_page_replaced_by_one_with_a_root_slash_leaves_the_other_devices() {
+        CLOCK.set(1_795_656_501_578);
+        let mut devices = [Device::new(vec![]), Device::new(vec![])];
+        for device in &mut devices {
+            device.edit(|h| h.record_visit("https://a.test?x", "", None, CLOCK.get()));
+        }
+        for step in 0..3 {
+            let [quick, full] = &mut devices;
+            assert!(quick.pass(false, false) && full.full_pass(false, false));
+            assert_same(quick, full, &format!("step {step}"));
+            CLOCK.set(CLOCK.get() + 1_000);
+            if step == 1 {
+                for device in &devices {
+                    device.edit(|h| {
+                        h.clear();
+                        h.record_visit("https://a.test/?x", "", None, CLOCK.get());
+                    });
+                }
+            }
+        }
+        let base = &devices[0].scope.base;
+        assert!(!base.contains_key(&format!("{HISTORY}https://a.test?x")));
+        assert!(base.contains_key(&format!("{HISTORY}https://a.test/?x")));
     }
 
     #[test]

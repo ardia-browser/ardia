@@ -607,6 +607,32 @@ test("the collapsed toolbar rides the hidden strip's peek like the card it repla
   }
 });
 
+test("a peeking hidden top strip paints and occludes above the native page (#16894)", () => {
+  const view = production(read(`${ui}/window/browser_window.rs`));
+  assert.match(
+    view,
+    /let \(strip_under, strip_over\) = if stock_shown && strip_cover > card\.y \{\s*\(None, strip_view\)\s*\} else \{\s*\(strip_view, None\)\s*\};/,
+    "when the hidden top strip peeks over the card, it must move above page_layer instead of painting behind it"
+  );
+  assert.match(view, /\.children\(strip_under\)/);
+  assert.match(
+    view,
+    /self\.cover_page\(\s*\(card_view, strip_over\),/,
+    "cover_page receives the peeking top strip so it rides above page_layer"
+  );
+  assert.match(
+    view,
+    /floating_incognito_overlay\(\s*&chrome,\s*tab_strip::peeked_card\(card, strip_cover\),\s*\)/,
+    "floating_incognito_overlay rides down below a peeked hidden strip"
+  );
+  const peek = production(read(`${ui}/sidebar/tab_strip/peek.rs`));
+  const cover = block(peek, /(pub fn cover_page\([\s\S]*?\n\})/, "tab_strip::cover_page");
+  assert.match(cover, /let covers_strip = cover > page\.y;/);
+  assert.match(cover, /let backdrop_top = if covers_strip \{ page\.y \} else \{ cover \};/);
+  assert.match(cover, /\.place_at\(band\)\.occlude\(\)\.child\(backdrop\)/);
+  assert.match(cover, /\.children\(strip_view\)\s*\.child\(card_view\)/);
+});
+
 test("Linux hands a window move to the window manager only after a held drag past the slop (#12709)", () => {
   const linux = "third_party/gpui/gpui_linux/src";
   const x11 = production(read(`${linux}/linux/x11/window.rs`));

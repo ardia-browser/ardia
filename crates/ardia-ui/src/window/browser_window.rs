@@ -93,6 +93,7 @@ use store_draw::{StoreDiff, StoreDraw};
 pub enum Destination {
     Active,
     NewTab,
+    NewTabCommand,
     Group(GroupId),
     Into(TabId),
 }
@@ -102,7 +103,7 @@ impl Destination {
         match target {
             Some(NewTabTarget::Into(tab)) => Destination::Into(tab),
             Some(NewTabTarget::Group(group)) => Destination::Group(group),
-            Some(NewTabTarget::List) => Destination::NewTab,
+            Some(NewTabTarget::List) => Destination::NewTabCommand,
             None if alternate => Destination::NewTab,
             None => Destination::Active,
         }
@@ -2489,7 +2490,7 @@ impl BrowserWindowView {
         let target = match &destination {
             Destination::Active => self.active_tab().map(|t| t.id.clone()),
             Destination::Into(tab) => self.state.tab(tab.as_str()).map(|t| t.id.clone()),
-            Destination::NewTab | Destination::Group(_) => None,
+            Destination::NewTab | Destination::NewTabCommand | Destination::Group(_) => None,
         };
         if let Some(tab) = target {
             self.host
@@ -2502,7 +2503,7 @@ impl BrowserWindowView {
             window: self.window_id.clone(),
             tab: NewTab {
                 url: Some(url),
-                ..NewTab::default()
+                ..destination.new_tab()
             },
         });
         if let Destination::Group(group) = destination {

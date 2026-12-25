@@ -12,9 +12,9 @@ type Pointer = { x: number; y: number; pressed?: boolean };
 const SAVED_ROW = 44;
 const SAVED_SHOWN = 3;
 
-function ToastSpot(props: { id: string; open: boolean; children?: unknown }) {
+function ToastSpot(props: { id: string; open: boolean; doc: DocumentStore; children?: unknown }) {
   return (
-    <div key={`${props.id}-spot`} class="absolute bottom-12 left-4 right-4 h-10">
+    <div key={`${props.id}-spot`} class={`absolute ${props.doc.toolbarEdge === "top" ? "bottom-12" : "bottom-[108px]"} left-4 right-4 h-10`}>
       <Presence id={props.id} open={props.open} at={{ y: 0 }} away={{ y: 8 }} class="absolute left-0 right-0 flex flex-row justify-center">
         {props.children}
       </Presence>
@@ -26,7 +26,7 @@ export function ProblemPill(props: { doc: DocumentStore; covered: boolean }) {
   const { doc } = props;
   const problem = props.covered || doc.status === "error" ? null : doc.problem;
   return (
-    <ToastSpot id="problem" open={!!problem}>
+    <ToastSpot doc={doc} id="problem" open={!!problem}>
       {problem ? (
         <div class="max-w-[560px]" onMouseDown={() => doc.blockCanvasPointer()}>
           <Toast icon="exclamationmark.triangle" ink="danger" title={problem.title} detail={problem.message}>
@@ -39,8 +39,8 @@ export function ProblemPill(props: { doc: DocumentStore; covered: boolean }) {
   );
 }
 
-export function TrailPill(props: { doc: DocumentStore; covered: boolean; left: number }) {
-  const { doc, covered, left } = props;
+export function TrailPill(props: { doc: DocumentStore; covered: boolean; left: number; lift: number }) {
+  const { doc, covered, left, lift } = props;
   const open = !covered && !doc.trail.empty && doc.mode === "page";
   const go = (id: string, direction: -1 | 1) => () => {
     doc.blockCanvasPointer();
@@ -49,7 +49,7 @@ export function TrailPill(props: { doc: DocumentStore; covered: boolean; left: n
   };
   const width = 2 * 28 + 2 + 8;
   return (
-    <div key="trail-spot" class={`absolute bottom-3 left-[${px(left)}] w-[${px(width)}] h-9`}>
+    <div key="trail-spot" class={`absolute bottom-[${px(lift)}] left-[${px(left)}] w-[${px(width)}] h-9`}>
       <Presence id="trail" open={open} at={{ y: 0 }} away={{ y: 8 }}>
         {open ? (
           <div onMouseDown={() => doc.blockCanvasPointer()}>
@@ -69,7 +69,7 @@ export function StatusPill(props: { doc: DocumentStore; covered: boolean }) {
   const quiet = props.covered || !!doc.problem;
   const text = quiet ? null : doc.busy ?? doc.notice?.text ?? null;
   return (
-    <ToastSpot id="status" open={!!text}>
+    <ToastSpot doc={doc} id="status" open={!!text}>
       {text ? <Toast icon={doc.busy ? "hourglass" : "checkmark.circle.fill"} ink={doc.busy ? "muted" : "success"} title={text} /> : null}
     </ToastSpot>
   );

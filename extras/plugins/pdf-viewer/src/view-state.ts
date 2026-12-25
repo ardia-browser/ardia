@@ -15,6 +15,7 @@ export type SignatureMode = "draw" | "type";
 
 export type Ui = {
   menu: boolean;
+  grabs: number;
   toolsHub: boolean;
   hubTool: string | null;
   sheet: ToolSheet | null;
@@ -54,6 +55,7 @@ export const SIGNATURE_PAD = { width: 360, height: 140 };
 export function initialUi(): Ui {
   return {
     menu: false,
+    grabs: 0,
     toolsHub: false,
     hubTool: null,
     sheet: null,

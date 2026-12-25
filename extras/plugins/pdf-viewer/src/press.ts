@@ -5,6 +5,7 @@ export const NEAR_GAP = 80;
 
 let claimedAt = Number.NEGATIVE_INFINITY;
 let heldUntil = Number.NEGATIVE_INFINITY;
+let draggedAt = Number.NEGATIVE_INFINITY;
 let nearUntil = Number.NEGATIVE_INFINITY;
 const waiting = new Set<() => void>();
 const frames = new WeakMap<object, number>();
@@ -21,6 +22,18 @@ export function pressIsClaimed(now: number = Date.now()): boolean {
 
 export function layerPress(take: () => boolean): void {
   if (pressIsClaimed() || take()) claimPress();
+}
+
+export function dragPress(now: number = Date.now()): void {
+  draggedAt = now;
+}
+
+export function freshPress(): void {
+  draggedAt = Number.NEGATIVE_INFINITY;
+}
+
+export function wasDragged(now: number = Date.now()): boolean {
+  return now >= draggedAt && now - draggedAt < CLAIM_MS;
 }
 
 export function holdDraws(now: number = Date.now()): void {

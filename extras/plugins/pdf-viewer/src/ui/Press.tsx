@@ -1,6 +1,6 @@
 import { LiquidGlass } from "ardia/widgets";
 import type { ViewContext } from "ardia/ui";
-import { claimPress, frameOf, freeDraws, holdDraws, pressIsClaimed } from "../press.ts";
+import { claimPress, frameOf, freeDraws, freshPress, holdDraws, pressIsClaimed, wasDragged } from "../press.ts";
 import { WASH } from "./tokens.ts";
 
 export type Hover = { hovered: boolean };
@@ -22,7 +22,7 @@ const keepsPresses = (LiquidGlass as { acceptsChildren?: boolean }).acceptsChild
 export function Press(props: PressProps, cx?: ViewContext<unknown>) {
   const drawn = frameOf(cx);
   const press = () => {
-    if (props.yields && pressIsClaimed()) return;
+    if (wasDragged() || (props.yields && pressIsClaimed())) return;
     if (props.claims) claimPress();
     if (props.disabled || (!props.instant && drawn !== frameOf(cx))) return;
     props.onPress();
@@ -32,6 +32,7 @@ export function Press(props: PressProps, cx?: ViewContext<unknown>) {
       key={props.id}
       class={`${props.class ?? ""} ${WASH[props.disabled ? "off" : props.wash ?? "rest"]}`}
       onMouseDown={() => {
+        freshPress();
         if (!props.instant || !keepsPresses) holdDraws();
       }}
       onClick={() => {

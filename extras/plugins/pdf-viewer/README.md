@@ -34,6 +34,8 @@ offline engine and drawn with Ardia's GPUI widgets.
 - `ardia://plugin/pdf-viewer/open` is an empty workspace with **Open PDF…** and **New Blank PDF**.
 - **New Blank PDF** (command palette, More menu, Tools) opens one empty page in a new tab: Letter in the Americas, A4
   elsewhere. It lives in the plugin's storage until the first Save, which asks where to keep it and moves the tab there.
+- Drag the toolbar, or throw it, to the bottom or back to the top. **Toolbar** in the More menu and **Move PDF Toolbar to
+  the Other Edge** in the command palette do the same. Its menus then open upward, and the place is remembered.
 - Rest the pointer between two pages, above the first or below the last, on the page or in the sidebar, and a small
   **+** adds a blank page of the neighboring size. **Insert Blank Page** in the More menu adds one after the current page.
 

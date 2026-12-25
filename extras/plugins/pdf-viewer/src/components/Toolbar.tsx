@@ -1,7 +1,8 @@
+import { Canvas } from "ardia/widgets";
 import { parsePageInput } from "../keys.ts";
 import { TOOL_FACE, percent, px } from "../look.ts";
 import { pickTool } from "../pick.ts";
-import { claimPress } from "../press.ts";
+import { claimPress, dragPress, freeDraws } from "../press.ts";
 import { labelFor } from "../shortcuts.ts";
 import { HIGHLIGHT_COLORS, READ_SIZES } from "../store.ts";
 import type { DocumentStore } from "../store.ts";
@@ -12,6 +13,7 @@ import type { ToolTarget } from "../tools.ts";
 import type { Tool } from "../types.ts";
 import { ActivePill, BAR, Divider, Field, GlassBar, Glide, MOTION, Nearness, Presence, SegmentedControl, Surface, TEXT, ToolbarButton, Tooltip, Tray } from "../ui/index.ts";
 import type { Hint, SetUi, Ui } from "../view-state.ts";
+import { Drop } from "./Drop.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { DrawPanel, DrawTools, MarkTools, PANEL_WIDTH, roomForPanel } from "./Draw.tsx";
 import type { SubProps } from "./Draw.tsx";
@@ -19,6 +21,7 @@ import { MoreMenu, PAPERS, PAPER_NAME, PaperDot } from "./MoreMenu.tsx";
 import { ToolsHub } from "./ToolsHub.tsx";
 
 type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi; mac: boolean; covered: boolean; onOriginal: () => void; onOpen: () => void; onNew: () => void; onShortcuts: () => void; onToolTarget: (target: ToolTarget) => void };
+type Grab = { y: number; pressed: boolean; button: string };
 type Bar = Props & { density: Density; layout: BarLayout; hint: (id: string, text: string) => (hovered: boolean) => void; act: (run: () => void) => () => void; choose: (tool: Tool) => void };
 
 const HINT_COLD_MS = 450;
@@ -252,60 +255,89 @@ export function Toolbar(props: Props) {
   const bar: Bar = { ...props, density, layout: main, hint, act, choose };
   const anchor = (sub?.centers["draw-style"] ?? 0) + (width - (sub?.width ?? width)) / 2 - PANEL_WIDTH / 2;
   const left = Math.max(8 - (doc.viewport.width - width) / 2, Math.min((doc.viewport.width + width) / 2 - PANEL_WIDTH - 8, anchor));
-  const drop = { at: { y: BAR.drop }, away: { y: BAR.drop - 8 } };
+  const edge = doc.toolbarEdge;
+  const { height } = doc.viewport;
+  const place = doc.dock.place(edge, height, Date.now(), doc.still);
+  const flown = edge === "top" ? -12 : 12;
+  const slot = doc.dock.slot(place.flying);
+  const grab = (pointer: number, pressed: boolean) => {
+    const said = pressed ? doc.dock.move(slot.y + pointer, Date.now()) : null;
+    if (said) dragPress();
+    if (said === "started") {
+      scheduleHint(setUi, null);
+      setUi(NO_POPOVERS);
+      freeDraws();
+    }
+    if (said) setUi((current) => ({ grabs: current.grabs + 1 }));
+  };
+  const letGo = () => {
+    const landed = doc.dock.release(Date.now());
+    if (!landed) return;
+    dragPress();
+    doc.registry.placeToolbar(landed);
+    setUi((current) => ({ grabs: current.grabs + 1 }));
+    setTimeout(() => setUi((current) => ({ grabs: current.grabs + 1 })), 760);
+  };
   const spare = (doc.viewport.width - hubWidth(doc.viewport.width)) / 2;
   const aside = Math.max(0, Math.min(spare - 8, doc.viewport.width - doc.beside - spare));
-  const centered = "absolute left-0 right-0 flex flex-row justify-center";
+  const centered = "left-0 right-0 flex flex-row justify-center";
   return (
-    <Presence id="toolbar" open={!props.covered} kind="morph" at={{ y: BAR.top }} away={{ y: BAR.top - 12 }} class="absolute left-0 right-0 flex flex-row justify-center">
-      <div class="relative flex flex-col items-center" onMouseDown={press}>
-        <Tray id="drop-sub" open={!single && sub !== null} width={Math.max(TRAY_ROOM, doc.viewport.width)}>
-          {guarded(<GlassBar width={(sub ?? STILL).width}>{single ? null : palette}</GlassBar>)}
-        </Tray>
-        <Glide id="bar" to={{ width }} motion={MOTION.morph} class={`relative shrink-0 h-[${px(BAR.height)}]`}>
-          <Surface role="bar" class="size-full">
-            <div class="absolute inset-0 overflow-hidden">
-              <Nearness />
-              {inside("main", main.width - 2 * BAR.pad, -28, <MainBar {...bar} />)}
-              {inside("draw", (sub?.width ?? 0) - 2 * BAR.pad, 28, palette)}
-              {inside("marks", (sub?.width ?? 0) - 2 * BAR.pad, 28, palette)}
+    <div class={`absolute left-0 right-0 top-[${px(place.shift)}]`}>
+      <Presence id={height > 0 ? "toolbar" : "toolbar-early"} open={!props.covered} kind="morph" at={{ y: place.y }} away={{ y: place.y + flown }} motion={props.covered ? undefined : place.motion} class="absolute left-0 right-0 flex flex-row justify-center">
+        <div class="relative flex flex-col items-center" onMouseDown={press}>
+          <Tray id="drop-sub" up={edge === "bottom"} open={!single && sub !== null} width={Math.max(TRAY_ROOM, doc.viewport.width)}>
+            {guarded(<GlassBar width={(sub ?? STILL).width}>{single ? null : palette}</GlassBar>)}
+          </Tray>
+          <Glide id="bar" to={{ width }} motion={MOTION.morph} class={`relative shrink-0 h-[${px(BAR.height)}]`}>
+            <Surface role="bar" class="size-full">
+              <div class="absolute inset-0 overflow-hidden">
+                <Nearness />
+                {inside("main", main.width - 2 * BAR.pad, -28, <MainBar {...bar} />)}
+                {inside("draw", (sub?.width ?? 0) - 2 * BAR.pad, 28, palette)}
+                {inside("marks", (sub?.width ?? 0) - 2 * BAR.pad, 28, palette)}
+              </div>
+            </Surface>
+          </Glide>
+          <Drop id="drop-tools" open={ui.toolsHub} edge={edge} class={centered}>
+            {guarded(
+              <div class={`relative left-[${px(aside)}]`}>
+                <ToolsHub
+                  room={doc.viewport}
+                  ui={ui}
+                  setUi={setUi}
+                  onSelect={(target) => {
+                    setUi(NO_POPOVERS);
+                    props.onToolTarget(target);
+                  }}
+                />
+              </div>,
+            )}
+          </Drop>
+          <Drop id="drop-menu" open={ui.menu} edge={edge} class="right-0">
+            {guarded(
+              <MoreMenu doc={doc} density={density} mac={mac} onTools={() => setUi({ ...NO_POPOVERS, toolsHub: true })} onOpen={props.onOpen} onNew={props.onNew} onOriginal={props.onOriginal} onShortcuts={props.onShortcuts} onTool={choose} onClose={() => setUi(NO_POPOVERS)} room={doc.viewport.height > 0 ? Math.max(160, doc.viewport.height - BAR.top - below - BAR.drop - BAR.top) : Infinity} />,
+            )}
+          </Drop>
+          <Drop id="drop-style" open={styling} edge={edge} lift={below} class={`left-[${px(left)}]`}>
+            {guarded(<DrawPanel doc={doc} asked />)}
+          </Drop>
+          <Drop id="drop-color" open={picking} edge={edge} lift={below} class={centered}>
+            {guarded(
+              <ColorPicker value={doc.color} swatches={HIGHLIGHT_COLORS} hexText={doc.picker?.hex ?? null} onText={(text) => doc.typeHex(text)} onMove={(color) => doc.pickColor("mark", color, false)} onDone={(color) => doc.pickColor("mark", color, true)} />,
+            )}
+          </Drop>
+          <Drop id="hint" open={showHint} edge={edge} lift={below} slide={3} class={`left-[${px((ui.hint?.x ?? 0) - HINT_WIDTH / 2)}]`}>
+            <div class={`w-[${px(HINT_WIDTH)}] flex flex-row justify-center`}>
+              <Tooltip text={ui.hint?.text ?? ""} />
             </div>
-          </Surface>
-        </Glide>
-        <Presence id="drop-tools" open={ui.toolsHub} {...drop} class={centered}>
-          {guarded(
-            <div class={`relative left-[${px(aside)}]`}>
-              <ToolsHub
-                room={doc.viewport}
-                ui={ui}
-                setUi={setUi}
-                onSelect={(target) => {
-                  setUi(NO_POPOVERS);
-                  props.onToolTarget(target);
-                }}
-              />
-            </div>,
-          )}
-        </Presence>
-        <Presence id="drop-menu" open={ui.menu} {...drop} class="absolute right-0">
-          {guarded(
-            <MoreMenu doc={doc} density={density} mac={mac} onTools={() => setUi({ ...NO_POPOVERS, toolsHub: true })} onOpen={props.onOpen} onNew={props.onNew} onOriginal={props.onOriginal} onShortcuts={props.onShortcuts} onTool={choose} onClose={() => setUi(NO_POPOVERS)} room={doc.viewport.height > 0 ? Math.max(160, doc.viewport.height - BAR.top - below - BAR.drop - BAR.top) : Infinity} />,
-          )}
-        </Presence>
-        <Presence id="drop-style" open={styling} at={{ y: below + BAR.drop }} away={{ y: below + BAR.drop - 8 }} class="absolute left-0">
-          <div class={`absolute left-[${px(left)}]`}>{guarded(<DrawPanel doc={doc} asked />)}</div>
-        </Presence>
-        <Presence id="drop-color" open={picking} at={{ y: below + BAR.drop }} away={{ y: below + BAR.drop - 8 }} class={centered}>
-          {guarded(
-            <ColorPicker value={doc.color} swatches={HIGHLIGHT_COLORS} hexText={doc.picker?.hex ?? null} onText={(text) => doc.typeHex(text)} onMove={(color) => doc.pickColor("mark", color, false)} onDone={(color) => doc.pickColor("mark", color, true)} />,
-          )}
-        </Presence>
-        <Presence id="hint" open={showHint} at={{ y: below + BAR.drop }} away={{ y: below + BAR.drop - 3 }} class="absolute left-0">
-          <div class={`absolute left-[${px((ui.hint?.x ?? 0) - HINT_WIDTH / 2)}] w-[${px(HINT_WIDTH)}] flex flex-row justify-center`}>
-            <Tooltip text={ui.hint?.text ?? ""} />
-          </div>
-        </Presence>
-      </div>
-    </Presence>
+          </Drop>
+        </div>
+      </Presence>
+      {props.covered || ui.jump ? null : (
+        <div class={`absolute left-0 right-0 top-[${px(slot.y - place.shift)}] flex flex-row justify-center`}>
+          <Canvas key="toolbar-grip" class={`h-[${px(slot.h)}] w-[${px(width)}]`} onPointerDown={(event: Grab) => (event.button === "left" ? doc.dock.press(slot.y + event.y, Date.now()) : undefined)} onPointerMove={(event: Grab) => grab(event.y, event.pressed)} onPointerUp={letGo} />
+        </div>
+      )}
+    </div>
   );
 }

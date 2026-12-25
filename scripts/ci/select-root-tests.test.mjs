@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, fileWeight, globToRegExp, namedPaths, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
+import { chooseShards, fileWeight, globToRegExp, namedPaths, knownIssueNotices, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import "../lib/scratch-git.mjs";
 
@@ -455,6 +455,13 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
   assert.equal(skipExpected("needs a browser. Download failed (the Linux workflow installs them)", "linux"), false);
   assert.equal(skipExpected("needs codesign", "linux"), true);
   assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
+});
+
+test("a root test failure with an open issue names that issue", () => {
+  const [notice, ...rest] = knownIssueNotices("Error: ci-status watchers still run in /tmp/x:\n1 python3");
+  assert.match(notice, /^::notice::KNOWN ISSUE #15849: .*\/issues\/15849$/);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(knownIssueNotices("Error: something new"), []);
 });
 
 test("a change to the Linux ELF checks official-plugins.py imports runs the official plugins tests", () => {

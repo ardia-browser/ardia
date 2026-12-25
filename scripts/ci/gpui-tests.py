@@ -314,6 +314,7 @@ LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
 LIBTEST_STARTED = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. ", re.MULTILINE)
 LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|ignored)\b", re.MULTILINE)
+LIBTEST_FAILURE = re.compile(r"^---- (\S+) stdout ----$", re.MULTILINE)
 LIBTEST_LATE_OUTCOME = re.compile(r"^(?:ok|FAILED|ignored)\b")
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
@@ -334,6 +335,9 @@ MACOS_ATTACHED_COMPATIBLE_MODULES = (
     "ardia-app/ardia_app/platform::adversarial_tests::macos::",
     "ardia-app/ardia_app/platform::folder_watch::tests::",
     "ardia-app/ardia_app/platform::update_prewarm::tests::",
+)
+FILESYSTEM_CALL = re.compile(
+    r"\b(?:symlink(?:_dir|_file)?|link_dir|links::link|hard_link|canonicalize|same_folder(?:_in)?|dir_identity_match)\("
 )
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch", "ardia-platform"})
 WINDOWS_ONLY_TEST_CRATES = frozenset({"gpui_windows", "ardia-platform"})
@@ -1611,6 +1615,33 @@ def unfinished_tests(output):
     return list(dict.fromkeys(pending))
 
 
+def load_known_issues(path=Path(__file__).with_name("known-issues.json")):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        print(f"Could not read the known issues: {error}", flush=True)
+        return {}
+
+
+def known_issue_notices(output="", *, hung=()):
+    failed = {name for name, outcome in LIBTEST_OUTCOME.findall(output) if outcome == "FAILED"}
+    failed.update(LIBTEST_FAILURE.findall(output), hung)
+    leaves = {name.rsplit("::", 1)[-1] for name in failed}
+    prefix = "::notice::" if os.environ.get("CI") else ""
+    return [
+        f"{prefix}KNOWN ISSUE #{issue}: {failure} has failed before, see {ISSUES_URL}/{issue}"
+        for issue, known in load_known_issues().items()
+        for failure in [
+            *(name for name in known.get("tests", ()) if name in leaves),
+            *(text for text in known.get("output", ()) if text in output),
+        ]
+    ]
+
+
+def failure_message(error):
+    return "\n".join([f"GPUI tests: {error}", *known_issue_notices(str(error))])
+
+
 def heartbeat_lines(running, now, interval):
     return [
         f"... still running after {now - started:.0f}s: {label}"
@@ -1693,6 +1724,9 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
                 hung = unfinished_tests(output)
                 if hung and isinstance(error, subprocess.TimeoutExpired):
                     print(f"TIMEOUT: {label} hung in {', '.join(hung)}", flush=True)
+                if isinstance(error, subprocess.TimeoutExpired):
+                    for notice in known_issue_notices(output, hung=hung):
+                        print(notice, flush=True)
                 print(f"Output from {label} ({process.pid}):\n{output}", flush=True)
             raise
         if log is None:
@@ -1702,6 +1736,7 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
 
 DID_NOTHING = re.compile(r"^(?:[\w-]+: )?(?:skipped\b|skipping\b|[\w-]+ rendered nothing\b).*$", re.MULTILINE)
 IDLE_HARNESSES = {"framework_load": "#13277"}
+ISSUES_URL = "https://github.com/ardia-browser/ardia/issues"
 GOLDEN_IMAGES = ("ardia-ui", "shots")
 
 
@@ -2060,13 +2095,15 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     return False
 
 
-def uses_platform_test_inputs(text, platform):
+def uses_platform_test_inputs(text, platform, filesystem=False):
+    if filesystem and FILESYSTEM_CALL.search(text):
+        return True
     if platform == "macos":
         return "primary_keys::" in text
     return platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', text) is not None
 
 
-def scan_source_tree(root, platform):
+def scan_source_tree(root, platform, *, filesystem=False):
     planner = planner_cfg_helpers()
     cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
     mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
@@ -2079,7 +2116,7 @@ def scan_source_tree(root, platform):
     mod_prefixes = {root.resolve(): {""}} if root.is_file() else resolve_mod_prefixes(root, files, platform)
     for filepath in files:
         text = filepath.read_text(encoding="utf-8")
-        if "cfg" not in text and not uses_platform_test_inputs(text, platform):
+        if "cfg" not in text and not uses_platform_test_inputs(text, platform, filesystem):
             continue
         bases = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)
@@ -2145,7 +2182,7 @@ def scan_source_tree(root, platform):
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform):
+            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
@@ -2155,13 +2192,12 @@ def scan_source_tree(root, platform):
 
 def discover_selectors(package, root=REPO, *, platform="macos"):
     crate_dir = package_dir(package, root)
-    src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform)
+    filesystem = platform == "macos" and package in planner_cfg_helpers().MACOS_FILESYSTEM_CRATES
+    src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform, filesystem=filesystem)
     if platform == "macos" and package == "ardia-fs":
         src_prefixes.update({"atomic::", "beneath::", "file_coordination::", "opened_file::", "posix::"})
     if platform == "windows" and package == "ardia-fs":
         src_prefixes.update({"atomic::", "beneath::", "opened_file::"})
-    if platform == "macos" and package == "ardia-sync":
-        src_tests.add(("tests", "vault_creation_write_and_read_safety_guards"))
     if platform in ("macos", "windows") and package == "ardia-app":
         src_tests.update({
             ("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"),
@@ -2179,9 +2215,9 @@ def discover_selectors(package, root=REPO, *, platform="macos"):
     if tests_dir.exists():
         for entry in sorted(tests_dir.iterdir()):
             if entry.is_dir() and (entry / "main.rs").exists():
-                targets[entry.name] = scan_source_tree(entry, platform)
+                targets[entry.name] = scan_source_tree(entry, platform, filesystem=filesystem)
             elif entry.is_file() and entry.suffix == ".rs":
-                targets[entry.stem] = scan_source_tree(entry, platform)
+                targets[entry.stem] = scan_source_tree(entry, platform, filesystem=filesystem)
     return targets
 
 
@@ -4336,4 +4372,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        sys.exit(f"GPUI tests: {error}")
+        sys.exit(failure_message(error))

@@ -60,6 +60,7 @@ on:
       - "scripts/ci/gpui-rustdoc.rs"
       - "scripts/ci/gpui-tests.py"
       - "scripts/ci/gpui-tests.test.py"
+      - "scripts/ci/known-issues.json"
       - "scripts/ci/xcode-cache-build.sh"
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
@@ -237,7 +238,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             changed=$(git diff --name-only HEAD^1 HEAD)
-            if ! grep -Eq '^(crates/|scripts/ci/(gpui-|metal-)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
+            if ! grep -Eq '^(crates/|scripts/ci/(gpui-|metal-|known-issues)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
               run_planner_tests=false
             fi
           fi
@@ -688,6 +689,7 @@ jobs:
             /scripts/ci/tune-runner.sh
             /scripts/ci/gpui-plan.py
             /scripts/ci/gpui-tests.py
+            /scripts/ci/known-issues.json
             /scripts/linux/apt-install.sh
       - name: Check out Linux shard sources during test download
         env:
@@ -696,6 +698,7 @@ jobs:
             /scripts/ci/tune-runner.sh
             /scripts/ci/gpui-plan.py
             /scripts/ci/gpui-tests.py
+            /scripts/ci/known-issues.json
             /scripts/linux/apt-install.sh
             /scripts/linux/install.sh
             /scripts/linux/package.py
@@ -1638,6 +1641,7 @@ jobs:
             /scripts/ci/gpui-plan.py
             /scripts/ci/gpui-rustdoc.rs
             /scripts/ci/gpui-tests.py
+            /scripts/ci/known-issues.json
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
       - name: Start minimal Rust before source checkout and cache action downloads

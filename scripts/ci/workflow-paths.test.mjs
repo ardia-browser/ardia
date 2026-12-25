@@ -2449,12 +2449,12 @@ test("GPUI Linux shards keep runtime source scans, harness manifests and fixture
   const start = steps.findIndex((step) => step.env?.SHARD_SOURCES);
   const selected = sparseSelection(t, (id) => id === "bootstrap" ? checkout : { ...checkout, "sparse-checkout": steps[start].env.SHARD_SOURCES });
   const files = tracked();
-  const bootstrap = [".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "scripts/linux/apt-install.sh"];
+  const bootstrap = [".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "scripts/ci/known-issues.json", "scripts/linux/apt-install.sh"];
   assert.deepEqual(selected("bootstrap", files).sort(), [...bootstrap].sort());
   const runtime = [
     ...files.filter((path) => /^(crates|third_party\/gpui)\/[^/]+\/Cargo\.toml$/.test(path)),
     ...files.filter((path) => /^crates\/[^/]+\/src\/.*\.rs$|^crates\/ardia-app\/tests\/.*\.rs$/.test(path)),
-    ".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py",
+    ".github/actions/tune-runner/action.yml", "scripts/ci/tune-runner.sh", "scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "scripts/ci/known-issues.json",
     "scripts/linux/apt-install.sh", "scripts/linux/install.sh", "scripts/linux/package.py", "scripts/linux/linux_formats.py",
     "scripts/security/hostile-inputs.mjs", "crates/ardia-engine/tests/page_script.test.mjs", "crates/ardia-engine/src/page_script.js",
     "crates/ardia-app/tests/capture_target/target.test.mjs", "crates/ardia-app/src/control_ops/fixtures/challenge_dom.mjs",

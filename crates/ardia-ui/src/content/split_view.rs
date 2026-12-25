@@ -527,7 +527,7 @@ pub const EDGE_BAND_MIN: f32 = 48.0;
 pub const EDGE_BAND_MAX: f32 = 180.0;
 pub const HELD_SLACK: f32 = 16.0;
 pub const DROP_PREVIEW_INSET: f32 = ardia_theme::tokens::space::S;
-pub(super) const DROP_PREVIEW_PRIORITY: usize = 3;
+pub(super) const DROP_PREVIEW_PRIORITY: usize = crate::window::overlay_layers::MODAL_PRIORITY;
 pub const DROP_PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 
 fn edge_band(length: f32) -> f32 {

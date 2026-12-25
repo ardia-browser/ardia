@@ -1140,7 +1140,9 @@ impl RenderOnce for ProfileTray {
                 )
             });
             if is_lifted {
-                deferred(pill).with_priority(1).into_any_element()
+                deferred(pill)
+                    .with_priority(crate::window::overlay_layers::OVERLAY_CATCHER_PRIORITY)
+                    .into_any_element()
             } else {
                 pill.into_any_element()
             }

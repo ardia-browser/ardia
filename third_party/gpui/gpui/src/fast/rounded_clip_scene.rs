@@ -151,6 +151,12 @@ pub(crate) fn compile(scene: &mut Scene) {
                     .get_or_insert_with(|| LayerContent::from(Scene::default()));
                 child.layers.frames.push(geometry(shape, metadata.clone()));
                 child.finish();
+                let hoisted_surfaces: Vec<crate::PaintGroup> = child
+                    .groups
+                    .extract_if(.., |group| {
+                        group.surface.is_some() || group.upper_key.is_some()
+                    })
+                    .collect();
                 let key = LayerKey(0x0100_0000 + parent.layers.frames.len() as u32);
                 parent.layers.frames.push(LayerFrame {
                     key,
@@ -180,6 +186,20 @@ pub(crate) fn compile(scene: &mut Scene) {
                         bounds: Default::default(),
                     },
                 });
+                for mut surface_group in hoisted_surfaces {
+                    surface_group.content_mask.bounds =
+                        surface_group.content_mask.bounds.intersect(&shape.bounds);
+                    if let Some(surface) = surface_group.surface.as_mut() {
+                        surface.content_mask = surface.content_mask.intersect(&shape.bounds);
+                    }
+                    if !surface_group
+                        .bounds
+                        .intersect(&surface_group.content_mask.bounds)
+                        .is_empty()
+                    {
+                        parent.insert_primitive(crate::Primitive::Group(surface_group));
+                    }
+                }
                 if parent.layer_stack.is_empty() {
                     parent.liquid_glass_paints += glass_paints;
                     let order = parent
@@ -735,5 +755,65 @@ mod tests {
                 .iter()
                 .any(|region| region.id == 92)
         );
+    }
+
+    #[test]
+    fn forced_rounded_clip_hoists_glass_surface_and_occludes_under_higher_overlay() {
+        let bounds = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(120.), ScaledPixels(120.)),
+        };
+        let radius = size(ScaledPixels(10.), ScaledPixels(10.));
+        let shape = Shape {
+            bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        let surface_bounds = Bounds {
+            origin: point(ScaledPixels(20.), ScaledPixels(20.)),
+            size: size(ScaledPixels(60.), ScaledPixels(30.)),
+        };
+        let mut scene = Scene::default();
+        record(&mut scene, ClipOperation::Begin(shape));
+        scene.push_glass_surface(
+            crate::NativeGlassSurface {
+                id: 501,
+                bounds: surface_bounds,
+                content_mask: surface_bounds,
+                corner_radius: ScaledPixels(12.),
+                style: crate::LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.insert_primitive(Quad {
+            bounds: surface_bounds,
+            content_mask: ContentMask {
+                bounds: surface_bounds,
+            },
+            ..Default::default()
+        });
+        scene.pop_group();
+        record(&mut scene, ClipOperation::End);
+        scene.insert_liquid_glass(crate::LiquidGlassRegion {
+            id: 502,
+            order: 0,
+            bounds,
+            content_mask: bounds,
+            corner_radius: ScaledPixels(12.),
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            alpha: 1.,
+            group_id: None,
+            triangle: None,
+        });
+        scene.finish();
+        assert!(scene.fast_rounded_clip.compiled);
+        assert!(scene.composited_groups().is_empty());
     }
 }

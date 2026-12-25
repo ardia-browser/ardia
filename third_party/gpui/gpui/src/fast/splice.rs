@@ -1364,11 +1364,9 @@ impl Window {
                 text_style_stack: deferred_draw.text_style_stack.clone(),
                 content_mask: deferred_draw.content_mask,
                 rem_size: deferred_draw.rem_size,
-                priority: self
-                    .active_deferred_priority
-                    .map_or(deferred_draw.priority, |min| {
-                        deferred_draw.priority.max(min)
-                    }),
+                priority: self.clamp_deferred_priority(deferred_draw.priority),
+                priority_cap: self.effective_deferred_cap(deferred_draw.priority_cap),
+                depth: self.active_deferred_depth.min(usize::from(u8::MAX)) as u8,
                 element: None,
                 absolute_offset: deferred_draw.absolute_offset,
                 paint_transform: deferred_draw.paint_transform,

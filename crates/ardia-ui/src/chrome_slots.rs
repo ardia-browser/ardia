@@ -1126,8 +1126,10 @@ fn compose_inner(
         Some(cover) => cover(element),
         None => element,
     };
+    let cap = crate::window::overlay_layers::slot_priority_cap(slot);
     let rendered = |entry: &Entry, fills: bool, render: &dyn Fn() -> AnyElement| {
-        let element = guarded(&entry.contribution.owner, render);
+        let guarded = guarded(&entry.contribution.owner, render);
+        let element = crate::primitives::plugin_surface::plugin_layer_cap(cap, guarded);
         if lit == Some(entry.id) {
             outlined(entry.id, fills, element)
         } else {
@@ -1436,7 +1438,7 @@ impl Element for NativeSlot {
         cx: &mut App,
     ) -> Self::PrepaintState {
         if let Some(child) = self.child.as_mut() {
-            child.prepaint(window, cx);
+            window.without_deferred_priority_cap(|window| child.prepaint(window, cx));
         }
     }
 

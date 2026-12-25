@@ -1352,6 +1352,8 @@ pub(crate) type DeferredPaintHook = Rc<dyn Fn(&Window, usize)>;
 pub(crate) struct DeferredDraw {
     pub(crate) current_view: EntityId,
     pub(crate) priority: usize,
+    pub(crate) priority_cap: Option<usize>,
+    pub(crate) depth: u8,
     pub(crate) parent_node: DispatchNodeId,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
@@ -1854,6 +1856,7 @@ struct DrawCheckpoint {
     guards: usize,
     deferred_paint_hooks: usize,
     active_deferred_priority: Option<usize>,
+    deferred_priority_cap: Option<usize>,
     active_deferred_depth: usize,
     focus: Option<FocusId>,
     rem_sizes: usize,
@@ -2666,7 +2669,8 @@ pub struct Window {
     pub(crate) guard_stack: Vec<Rc<std::cell::Cell<bool>>>,
     pub(crate) deferred_paint_stack: Vec<DeferredPaintHook>,
     pub(crate) active_deferred_priority: Option<usize>,
-    active_deferred_depth: usize,
+    pub(crate) deferred_priority_cap: Option<usize>,
+    pub(crate) active_deferred_depth: usize,
     pub(crate) scene_replay_drift: Vec<(usize, isize)>,
     pub(crate) view_cache_hits: FxHashSet<EntityId>,
     pub(crate) view_cache_hit_log: Vec<(EntityId, bool)>,
@@ -4079,6 +4083,7 @@ impl Window {
             guard_stack: Vec::new(),
             deferred_paint_stack: Vec::new(),
             active_deferred_priority: None,
+            deferred_priority_cap: None,
             active_deferred_depth: 0,
             scene_replay_drift: Vec::new(),
             view_cache_hits: FxHashSet::default(),
@@ -7006,39 +7011,38 @@ impl Window {
         // slices on the next frame. Moving the draws out and re-appending them
         // shifts the indices of nested draws, causing reused subtrees to graft
         // the wrong deferred draws and panic in the dispatch tree.
-        let mut round_start = 0;
-        let mut depth = 0;
+        let mut prepainted = SmallVec::<[bool; 16]>::new();
         loop {
-            let round_end = self.next_frame.deferred_draws.len();
-            if round_start == round_end {
-                break;
+            if prepainted.len() < self.next_frame.deferred_draws.len() {
+                prepainted.resize(self.next_frame.deferred_draws.len(), false);
             }
+            let next = (0..self.next_frame.deferred_draws.len())
+                .filter(|&ix| !prepainted[ix])
+                .min_by_key(|&ix| self.next_frame.deferred_draws[ix].priority);
+            let Some(deferred_draw_ix) = next else {
+                break;
+            };
+            prepainted[deferred_draw_ix] = true;
+            let depth = usize::from(self.next_frame.deferred_draws[deferred_draw_ix].depth);
             if depth >= 10 {
-                let all_guarded = (round_start..round_end)
-                    .all(|ix| self.next_frame.deferred_draws[ix].guard.is_some());
-                if all_guarded {
-                    for ix in round_start..round_end {
-                        let deferred_draw = &mut self.next_frame.deferred_draws[ix];
-                        if let Some(flag) = deferred_draw.guard.as_ref() {
-                            flag.set(true);
-                        }
-                        deferred_draw.element = None;
-                        deferred_draw.a11y_ids.clear();
-                        deferred_draw.caught_token = None;
-                        deferred_draw.paint_hook = None;
-                    }
-                    break;
+                let guarded = self.next_frame.deferred_draws[deferred_draw_ix]
+                    .guard
+                    .as_ref();
+                if let Some(flag) = guarded {
+                    flag.set(true);
+                    let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                    deferred_draw.element = None;
+                    deferred_draw.a11y_ids.clear();
+                    deferred_draw.caught_token = None;
+                    deferred_draw.paint_hook = None;
+                    deferred_draw.retained_records = Default::default();
+                    continue;
                 }
                 assert!(depth < 10, "Exceeded maximum (10) deferred depth");
             }
-            depth += 1;
-            self.active_deferred_depth = depth;
+            self.active_deferred_depth = depth + 1;
 
-            // Sort this round by priority.
-            let mut traversal_order = (round_start..round_end).collect::<SmallVec<[usize; 8]>>();
-            traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
-
-            for deferred_draw_ix in traversal_order {
+            {
                 let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
@@ -7067,6 +7071,7 @@ impl Window {
                 let paint_hook = self.next_frame.deferred_draws[deferred_draw_ix]
                     .paint_hook
                     .clone();
+                let draw_cap = self.next_frame.deferred_draws[deferred_draw_ix].priority_cap;
                 let records = crate::fast::retained::DeferredRecording::start(self);
                 if guard.as_ref().is_some_and(|flag| flag.get()) {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
@@ -7083,6 +7088,8 @@ impl Window {
                     let recording =
                         crate::fast::retained::begin_deferred_prepaint(self, deferred_draw_ix, cx);
                     let previous_hooks = self.deferred_paint_stack.len();
+                    let previous_cap = self.deferred_priority_cap;
+                    self.deferred_priority_cap = draw_cap;
                     if let Some(hook) = paint_hook {
                         self.deferred_paint_stack.push(hook);
                     }
@@ -7129,6 +7136,7 @@ impl Window {
                         }
                         None => Some((run_prepaint(self, cx), None)),
                     };
+                    self.deferred_priority_cap = previous_cap;
                     self.deferred_paint_stack.truncate(previous_hooks);
                     if let Some(((accessed_entities, rem_dependent), token)) = outcome {
                         crate::fast::retained::note_deferred_rems(
@@ -7163,8 +7171,10 @@ impl Window {
                         self.next_frame.deferred_draws[deferred_draw_ix].rem_dependent,
                     );
                     let previous_priority = self.active_deferred_priority;
+                    let previous_cap = self.deferred_priority_cap;
                     let previous_guards = self.guard_stack.len();
                     let previous_hooks = self.deferred_paint_stack.len();
+                    self.deferred_priority_cap = draw_cap;
                     if let Some(flag) = guard {
                         let draw_priority =
                             self.next_frame.deferred_draws[deferred_draw_ix].priority;
@@ -7177,6 +7187,7 @@ impl Window {
                         self.deferred_paint_stack.push(hook);
                     }
                     self.reuse_prepaint(prepaint_range);
+                    self.deferred_priority_cap = previous_cap;
                     self.active_deferred_priority = previous_priority;
                     self.guard_stack.truncate(previous_guards);
                     self.deferred_paint_stack.truncate(previous_hooks);
@@ -7190,7 +7201,6 @@ impl Window {
 
             self.element_id_stack.clear();
             self.text_style_stack.clear();
-            round_start = round_end;
         }
         self.active_deferred_depth = 0;
     }
@@ -7388,45 +7398,56 @@ impl Window {
             self.next_frame.focus = self.focus;
         }
 
+        let min_priority = self.active_deferred_priority;
+        let max_priority = self.deferred_priority_cap;
+        let depth = self.active_deferred_depth.min(usize::from(u8::MAX)) as u8;
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
                 .iter()
-                .map(|deferred_draw| DeferredDraw {
-                    current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-                    element_id_stack: deferred_draw.element_id_stack.clone(),
-                    text_style_stack: deferred_draw.text_style_stack.clone(),
-                    content_mask: deferred_draw.content_mask,
-                    rem_size: deferred_draw.rem_size,
-                    priority: self
-                        .active_deferred_priority
-                        .map_or(deferred_draw.priority, |min| {
-                            deferred_draw.priority.max(min)
-                        }),
-                    element: None,
-                    absolute_offset: deferred_draw.absolute_offset,
-                    paint_transform: deferred_draw.paint_transform,
-                    hitbox_parent: reparent(deferred_draw.hitbox_parent),
-                    prepaint_range: deferred_draw.prepaint_range.clone(),
-                    paint_range: deferred_draw.paint_range.clone(),
-                    accessed_entities: deferred_draw.accessed_entities.clone(),
-                    rem_dependent: deferred_draw.rem_dependent,
-                    enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
-                    retained_records: deferred_draw.retained_records.clone(),
-                    fast_beyond_window: deferred_draw.fast_beyond_window,
-                    a11y_ids: Vec::new(),
-                    guard: self
-                        .guard_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.guard.clone()),
-                    caught_token: None,
-                    paint_hook: self
-                        .deferred_paint_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.paint_hook.clone()),
+                .map(|deferred_draw| {
+                    let priority =
+                        min_priority.map_or(deferred_draw.priority, |min| deferred_draw.priority.max(min));
+                    let priority = max_priority.map_or(priority, |max| priority.min(max));
+                    let priority_cap = match (max_priority, deferred_draw.priority_cap) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (Some(a), None) | (None, Some(a)) => Some(a),
+                        (None, None) => None,
+                    };
+                    DeferredDraw {
+                        current_view: deferred_draw.current_view,
+                        parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                        element_id_stack: deferred_draw.element_id_stack.clone(),
+                        text_style_stack: deferred_draw.text_style_stack.clone(),
+                        content_mask: deferred_draw.content_mask,
+                        rem_size: deferred_draw.rem_size,
+                        priority,
+                        priority_cap,
+                        depth,
+                        element: None,
+                        absolute_offset: deferred_draw.absolute_offset,
+                        paint_transform: deferred_draw.paint_transform,
+                        hitbox_parent: reparent(deferred_draw.hitbox_parent),
+                        prepaint_range: deferred_draw.prepaint_range.clone(),
+                        paint_range: deferred_draw.paint_range.clone(),
+                        accessed_entities: deferred_draw.accessed_entities.clone(),
+                        rem_dependent: deferred_draw.rem_dependent,
+                        enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
+                        retained_records: deferred_draw.retained_records.clone(),
+                        fast_beyond_window: deferred_draw.fast_beyond_window,
+                        a11y_ids: Vec::new(),
+                        guard: self
+                            .guard_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.guard.clone()),
+                        caught_token: None,
+                        paint_hook: self
+                            .deferred_paint_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.paint_hook.clone()),
+                    }
                 }),
         );
     }
@@ -7513,6 +7534,7 @@ impl Window {
             guards: self.guard_stack.len(),
             deferred_paint_hooks: self.deferred_paint_stack.len(),
             active_deferred_priority: self.active_deferred_priority,
+            deferred_priority_cap: self.deferred_priority_cap,
             active_deferred_depth: self.active_deferred_depth,
             focus: self.next_frame.focus,
             rem_sizes: self.rem_size_override_stack.len(),
@@ -7581,6 +7603,7 @@ impl Window {
             guards,
             deferred_paint_hooks,
             active_deferred_priority,
+            deferred_priority_cap,
             active_deferred_depth,
             focus,
             rem_sizes,
@@ -7608,6 +7631,7 @@ impl Window {
         self.guard_stack.truncate(guards);
         self.deferred_paint_stack.truncate(deferred_paint_hooks);
         self.active_deferred_priority = active_deferred_priority;
+        self.deferred_priority_cap = deferred_priority_cap;
         self.active_deferred_depth = active_deferred_depth;
         self.refreshing = refreshing;
         self.view_cache_disabled = view_cache_disabled;
@@ -8879,6 +8903,50 @@ impl Window {
     /// both prepaint and paint. When `None`, no additional clipping is applied.
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
+    pub(crate) fn clamp_deferred_priority(&self, priority: usize) -> usize {
+        let priority = match self.active_deferred_priority {
+            Some(min_priority) => priority.max(min_priority),
+            None => priority,
+        };
+        match self.deferred_priority_cap {
+            Some(max_priority) => priority.min(max_priority),
+            None => priority,
+        }
+    }
+
+    pub(crate) fn effective_deferred_cap(&self, inherited: Option<usize>) -> Option<usize> {
+        match (self.deferred_priority_cap, inherited) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_deferred_priority_cap<R>(
+        &mut self,
+        max_priority: usize,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.deferred_priority_cap;
+        self.deferred_priority_cap = Some(match previous {
+            Some(current) => current.min(max_priority),
+            None => max_priority,
+        });
+        let result = f(self);
+        self.deferred_priority_cap = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn without_deferred_priority_cap<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.deferred_priority_cap.take();
+        let result = f(self);
+        self.deferred_priority_cap = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
     pub fn defer_draw(
         &mut self,
         element: AnyElement,
@@ -8890,10 +8958,7 @@ impl Window {
         if self.active_deferred_depth >= 10 && !self.guard_stack.is_empty() {
             panic!("Exceeded maximum (10) deferred depth");
         }
-        let priority = match self.active_deferred_priority {
-            Some(min_priority) => priority.max(min_priority),
-            None => priority,
-        };
+        let priority = self.clamp_deferred_priority(priority);
         let parent_node = self.next_frame.dispatch_tree.active_node_id().unwrap();
         self.next_frame.deferred_draws.push(DeferredDraw {
             current_view: self.current_view(),
@@ -8903,6 +8968,8 @@ impl Window {
             content_mask,
             rem_size: self.current_rem_size(),
             priority,
+            priority_cap: self.deferred_priority_cap,
+            depth: self.active_deferred_depth.min(usize::from(u8::MAX)) as u8,
             element: Some(element),
             absolute_offset,
             paint_transform: self.next_frame.scene.paint_transform(),

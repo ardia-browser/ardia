@@ -905,7 +905,7 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
                             .children(rows),
                     ),
             )
-            .with_priority(2),
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
         )
         .into_any_element()
 }

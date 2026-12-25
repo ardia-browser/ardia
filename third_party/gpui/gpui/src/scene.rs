@@ -16,13 +16,15 @@ use std::{
 
 #[path = "fast/layer_primitives.rs"]
 mod fast_layer_primitives;
+pub(crate) mod glass_holes;
 mod group;
 mod paint_effects;
 mod underlay;
 mod visual_effect;
 
 pub use group::{
-    CompositedGroup, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch, ScrollBlur,
+    CompositedGroup, GlassHole, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch,
+    ScrollBlur,
 };
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};

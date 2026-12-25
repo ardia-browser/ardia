@@ -2,10 +2,37 @@ use ardia_state::WindowId;
 
 use crate::host::{ExtensionCommand, UiHost};
 
-pub const HERO_PANEL_PRIORITY: usize = 0;
-pub const OVERLAY_CATCHER_PRIORITY: usize = 1;
-pub const POPOVER_PRIORITY: usize = 2;
-pub const MODAL_PRIORITY: usize = 3;
+pub const PLUGIN_OVERLAY_PRIORITY: usize = 0;
+pub const HERO_PANEL_PRIORITY: usize = 1;
+pub const OVERLAY_CATCHER_PRIORITY: usize = 2;
+pub const POPOVER_PRIORITY: usize = 3;
+pub const MODAL_PRIORITY: usize = 4;
+pub const MENU_PRIORITY_BASE: usize = 5;
+pub const POPUP_PRIORITY: usize = 7;
+pub const DIALOG_PRIORITY: usize = 9;
+pub const DIALOG_POPOVER_PRIORITY: usize = 10;
+
+pub const fn slot_priority_cap(slot: crate::chrome_slots::SlotId) -> usize {
+    use crate::chrome_slots::SlotId;
+    match slot {
+        SlotId::OmniboxPopup
+        | SlotId::OmniboxResultRow
+        | SlotId::OmniboxInput
+        | SlotId::DownloadsPopover
+        | SlotId::TabHoverCard
+        | SlotId::ProfileSwitcher
+        | SlotId::TabSwitcherRoot
+        | SlotId::ToastRoot
+        | SlotId::FindBar
+        | SlotId::PeekRoot
+        | SlotId::MenusTab
+        | SlotId::MenusGroup
+        | SlotId::MenusPage
+        | SlotId::MenusToolbar
+        | SlotId::MenusApp => POPOVER_PRIORITY,
+        _ => PLUGIN_OVERLAY_PRIORITY,
+    }
+}
 
 pub const fn command_panel_priority(
     is_hero: bool,
@@ -32,11 +59,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layer_priorities_keep_inline_search_below_catchers_and_popovers() {
+    fn layer_priorities_keep_plugins_and_inline_search_below_chrome_overlays() {
         const {
+            assert!(PLUGIN_OVERLAY_PRIORITY < HERO_PANEL_PRIORITY);
             assert!(HERO_PANEL_PRIORITY < OVERLAY_CATCHER_PRIORITY);
             assert!(OVERLAY_CATCHER_PRIORITY < POPOVER_PRIORITY);
             assert!(POPOVER_PRIORITY < MODAL_PRIORITY);
+            assert!(MODAL_PRIORITY < MENU_PRIORITY_BASE);
+            assert!(MENU_PRIORITY_BASE < POPUP_PRIORITY);
+            assert!(POPUP_PRIORITY < DIALOG_PRIORITY);
+            assert!(DIALOG_PRIORITY < DIALOG_POPOVER_PRIORITY);
         }
     }
 

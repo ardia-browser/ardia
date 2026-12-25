@@ -1,6 +1,20 @@
 --- a/ui/ozone/platform/wayland/host/wayland_event_source.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_event_source.cc
-@@ -1186,6 +1186,11 @@
+@@ -338,6 +338,13 @@
+     base::TimeTicks timestamp,
+     wl::EventDispatchPolicy dispatch_policy) {
+   bool focused = !!window;
++  if (pointer_scroll_data_) {
++    if (focused) {
++      pointer_scroll_data_.reset();
++    } else {
++      OnPointerFrameEvent();
++    }
++  }
+   // Only wl_pointer.enter/leave reach here, so this tracks where the mouse
+   // really is even while a tablet tool has borrowed pointer focus.
+   wl_pointer_focused_window_ = focused ? window->AsWeakPtr() : nullptr;
+@@ -1186,6 +1193,11 @@
  // arrive.
  void WaylandEventSource::ProcessPointerScrollData() {
    CHECK(pointer_scroll_data_, base::NotFatalUntil::M163);

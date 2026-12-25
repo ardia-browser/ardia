@@ -1,3 +1,50 @@
+void WaylandEventSource::OnPointerFocusChanged(
+    WaylandWindow* window,
+    const gfx::PointF& location,
+    base::TimeTicks timestamp,
+    wl::EventDispatchPolicy dispatch_policy) {
+  bool focused = !!window;
+  // Only wl_pointer.enter/leave reach here, so this tracks where the mouse
+  // really is even while a tablet tool has borrowed pointer focus.
+  wl_pointer_focused_window_ = focused ? window->AsWeakPtr() : nullptr;
+  if (focused) {
+    // Save new pointer location.
+    pointer_location_ = location;
+    window_manager_->SetPointerFocusedWindow(window);
+    pending_focus_loss_release_ = false;
+  } else {
+    if (!connection_->IsDragInProgress() && pointer_flags_) {
+      pending_focus_loss_release_ = true;
+    }
+  }
+
+  auto closure = focused ? base::NullCallback()
+                         : base::BindOnce(
+                               [](WaylandWindowManager* wwm) {
+                                 wwm->SetPointerFocusedWindow(nullptr);
+                               },
+                               window_manager_);
+
+  auto* target = window_manager_->GetCurrentPointerFocusedWindow();
+  if (target) {
+    EventType type =
+        focused ? EventType::kMouseEntered : EventType::kMouseExited;
+    MouseEvent event(type, pointer_location_, pointer_location_, timestamp,
+                     pointer_flags_, 0);
+    if (dispatch_policy == wl::EventDispatchPolicy::kImmediate) {
+      SetTargetAndDispatchEvent(&event, target);
+    } else {
+      pointer_frames_.push_back(
+          std::make_unique<FrameData>(event, std::move(closure)));
+      return;
+    }
+  }
+
+  if (!closure.is_null()) {
+    std::move(closure).Run();
+  }
+}
+
 void WaylandEventSource::OnPointerAxisEvent(
     const gfx::Vector2dF& offset,
     std::optional<base::TimeTicks> timestamp,

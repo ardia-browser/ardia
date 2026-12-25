@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
@@ -32,9 +33,16 @@ struct Closure {
   void Run() && { run(); }
 };
 inline Closure NullCallback() { return {}; }
+template <typename F, typename... Args>
+Closure BindOnce(F run, Args... args) {
+  return {[=] { run(args...); }};
+}
 template <typename T>
 struct WeakPtr {
   std::weak_ptr<T*> flag;
+  WeakPtr() = default;
+  WeakPtr(std::nullptr_t) {}
+  WeakPtr(const std::shared_ptr<T*>& held) : flag(held) {}
   explicit operator bool() const { return !flag.expired(); }
   T* get() const {
     auto held = flag.lock();
@@ -69,6 +77,10 @@ enum : uint32_t {
   WL_POINTER_AXIS_SOURCE_WHEEL_TILT = 3,
 };
 
+namespace wl {
+enum class EventDispatchPolicy { kImmediate, kOnFrame };
+}
+
 namespace ui {
 
 constexpr int kPointerScrollDataSetMaxSize = 3;
@@ -77,7 +89,7 @@ constexpr int kGestureScrollFingerCount = 2;
 bool IsWaylandUnscaledTouchpadScrollingEnabled() { return false; }
 double GetWaylandUnscaledTouchpadScrollingNewFactor() { return 1; }
 
-enum class EventType { kMouseWheel, kScroll, kScrollFlingStart, kScrollFlingCancel };
+enum class EventType { kMouseEntered, kMouseExited, kMouseWheel, kScroll, kScrollFlingStart, kScrollFlingCancel };
 
 struct Event {
   EventType type;
@@ -85,6 +97,9 @@ struct Event {
   float y;
   Event(EventType kind, float across, float down) : type(kind), x(across), y(down) {}
   virtual ~Event() = default;
+};
+struct MouseEvent : Event {
+  MouseEvent(EventType kind, gfx::PointF, gfx::PointF, base::TimeTicks, int, int) : Event(kind, 0, 0) {}
 };
 struct MouseWheelEvent : Event {
   static constexpr int kWheelDelta = 120;
@@ -99,13 +114,18 @@ struct ScrollEvent : Event {
 struct WaylandWindow {
   std::shared_ptr<WaylandWindow*> alive = std::make_shared<WaylandWindow*>(this);
   std::vector<Event> heard;
-  base::WeakPtr<WaylandWindow> AsWeakPtr() { return {alive}; }
+  base::WeakPtr<WaylandWindow> AsWeakPtr() { return base::WeakPtr<WaylandWindow>(alive); }
 };
 
 struct WaylandWindowManager {
   WaylandWindow* focused = nullptr;
   WaylandWindow* GetCurrentPointerFocusedWindow() { return focused; }
+  void SetPointerFocusedWindow(WaylandWindow* window) { focused = window; }
   WaylandWindow* located_events_grabber() { return nullptr; }
+};
+
+struct WaylandConnection {
+  bool IsDragInProgress() { return false; }
 };
 
 struct WaylandEventSource {
@@ -125,6 +145,8 @@ struct WaylandEventSource {
     base::Closure completion_cb;
   };
 
+  void OnPointerFocusChanged(WaylandWindow* window, const gfx::PointF& location, base::TimeTicks timestamp,
+                             wl::EventDispatchPolicy dispatch_policy);
   void OnPointerAxisEvent(const gfx::Vector2dF& offset, std::optional<base::TimeTicks> timestamp, bool is_high_resolution);
   void OnPointerFrameEvent();
   void OnPointerAxisSourceEvent(uint32_t axis_source);
@@ -133,12 +155,17 @@ struct WaylandEventSource {
   void EnsurePointerScrollData(const std::optional<base::TimeTicks>& timestamp);
   void ProcessPointerScrollData();
   void ReleasePressedPointerButtons(WaylandWindow*, base::TimeTicks) {}
-  void SetTargetAndDispatchEvent(Event* event, WaylandWindow* window) { window->heard.push_back(*event); }
+  void SetTargetAndDispatchEvent(Event* event, WaylandWindow* window) {
+    if (event->type != EventType::kMouseEntered && event->type != EventType::kMouseExited) window->heard.push_back(*event);
+  }
   base::TimeTicks EventTimeForNow() { return now; }
 
   base::TimeTicks now{1};
   WaylandWindowManager manager;
   WaylandWindowManager* window_manager_ = &manager;
+  WaylandConnection connection;
+  WaylandConnection* connection_ = &connection;
+  base::WeakPtr<WaylandWindow> wl_pointer_focused_window_;
   bool pending_focus_loss_release_ = false;
   bool is_fling_active_ = false;
   int pointer_flags_ = 0;
@@ -159,14 +186,19 @@ using ui::EventType;
 struct Pointer {
   ui::WaylandEventSource source;
 
-  void Over(ui::WaylandWindow* window) { source.manager.focused = window; }
+  void Over(ui::WaylandWindow* window) {
+    source.OnPointerFocusChanged(window, {}, source.now, wl::EventDispatchPolicy::kImmediate);
+  }
   void Frame() {
     source.now.seconds += 0.01;
     source.OnPointerFrameEvent();
   }
-  void Wheel(float steps) {
+  void WheelBeforeFrame(float steps) {
     source.OnPointerAxisSourceEvent(WL_POINTER_AXIS_SOURCE_WHEEL);
     source.OnPointerAxisEvent({0, steps * 120}, source.now, false);
+  }
+  void Wheel(float steps) {
+    WheelBeforeFrame(steps);
     Frame();
   }
   void Fingers(float distance) {
@@ -174,9 +206,12 @@ struct Pointer {
     source.OnPointerAxisEvent({0, distance}, source.now, false);
     Frame();
   }
-  void Lift() {
+  void LiftBeforeFrame() {
     source.OnPointerAxisSourceEvent(WL_POINTER_AXIS_SOURCE_FINGER);
     source.OnPointerAxisStopEvent(WL_POINTER_AXIS_VERTICAL_SCROLL, source.now);
+  }
+  void Lift() {
+    LiftBeforeFrame();
     Frame();
   }
 };
@@ -244,6 +279,37 @@ int main() {
     pointer.Over(&page);
     pointer.Lift();
     Expect(Total(page, EventType::kScrollFlingStart) == 0, "a scroll that ended over another window flung the page later");
+  }
+  {
+    Pointer pointer;
+    ui::WaylandWindow page;
+    pointer.Over(&page);
+    pointer.WheelBeforeFrame(-1);
+    pointer.Over(nullptr);
+    Expect(Total(page, EventType::kMouseWheel) == -120, "a step made on the page just before the pointer left it was lost");
+    pointer.Frame();
+    pointer.Over(&page);
+    pointer.Frame();
+    Expect(page.heard.size() == 1, "the page's last step arrived twice");
+  }
+  {
+    Pointer pointer;
+    ui::WaylandWindow page;
+    pointer.Over(&page);
+    for (int step = 0; step < 3; ++step) pointer.Fingers(-20);
+    pointer.source.now.seconds += 0.01;
+    pointer.LiftBeforeFrame();
+    pointer.Over(nullptr);
+    pointer.Frame();
+    Expect(Total(page, EventType::kScrollFlingStart) < 0, "a fling started just before the pointer left the page was lost");
+  }
+  {
+    Pointer pointer;
+    ui::WaylandWindow page;
+    pointer.WheelBeforeFrame(-1);
+    pointer.Over(&page);
+    pointer.Frame();
+    Expect(page.heard.empty(), "a step made just before the pointer entered the page reached it");
   }
   std::cout << "ok\n";
 }

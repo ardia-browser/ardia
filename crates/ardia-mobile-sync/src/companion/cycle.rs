@@ -252,11 +252,16 @@ impl Companion {
         };
         c.ghosts.retain(|g| float(now) - g.since.0 < GHOST_MS);
         let scopes_before = c.scopes.len();
+        let seen_before: usize = c.scopes.values().map(|s| s.seen.len()).sum();
         let work = take_work(c);
         let outcome = scopes_run(c, &work, input, &mut run);
         put_work(c, &work);
-        outcome?;
-        let scopes_changed = c.scopes.len() != scopes_before;
+        if let Err(err) = outcome {
+            self.clear_view();
+            return Err(err);
+        }
+        let scopes_changed = c.scopes.len() != scopes_before
+            || c.scopes.values().map(|s| s.seen.len()).sum::<usize>() != seen_before;
         c.clock = Some(run.clock.last());
         forget_old_sends(c, float(now));
         let received = if input.retiring {

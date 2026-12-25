@@ -226,10 +226,11 @@ impl BrowserState {
 
     pub fn tabs_differ_only_in_page_details(&self, other: &BrowserState) -> bool {
         self.tabs.len() == other.tabs.len()
-            && other.tabs.iter().all(|(id, next)| {
-                self.tabs.get(id).is_some_and(|before| {
-                    Arc::ptr_eq(before, next) || before.differs_only_in_page_details(next)
-                })
+            && other.tabs.changed_ids(&self.tabs).iter().all(|id| {
+                self.tabs
+                    .get(id)
+                    .zip(other.tabs.get(id))
+                    .is_some_and(|(before, next)| before.differs_only_in_page_details(next))
             })
     }
 

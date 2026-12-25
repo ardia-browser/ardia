@@ -279,10 +279,7 @@ fn every_crash_opens_a_whole_session(refused: Refused) {
         let next = Arc::new(with_window(&unpinned, "https://new.example/", "new").0);
         let mut files = old.files.clone();
         let mut guard = PinGuard::new(Arc::clone(&old.state));
-        let dirty = Dirty {
-            session: true,
-            ..Dirty::default()
-        };
+        let dirty = Dirty::SESSION;
         let data = files.dir().clone();
         let (saved, trace) = record(dir.path(), refused, || {
             save_dirty(&data, &mut files, &mut guard, None, &next, dirty, NOW)

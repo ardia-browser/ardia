@@ -11,7 +11,7 @@ impl Shared {
 
     pub(super) fn promote_download_progress(&self, queue: &mut SaveQueue) {
         if !queue.abandoned && self.download_progress() > queue.download_progress_saved {
-            queue.dirty.downloads = true;
+            queue.dirty.set(Dirty::DOWNLOADS);
         }
     }
 

@@ -1455,7 +1455,7 @@ classify_actions! {
         SetPopover SetCommandBar PushToast DismissToast RemoveDownload NoteEngineDownloadsListed
         ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages
         DropHistoryPages ClearHistory RecordTypedRedirect ReplaceHistory AddBookmark RemoveBookmark MoveBookmark
-        SetAirTraffic RenameBookmark UpdateBookmark AddBookmarkFolder AddBookmarkAt
+        SetAirTraffic UpsertBoost RemoveBoost RenameBookmark UpdateBookmark AddBookmarkFolder AddBookmarkAt
         MoveBookmarks RemoveBookmarks RestoreBookmarks
     }
 }

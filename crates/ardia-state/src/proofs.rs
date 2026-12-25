@@ -229,3 +229,24 @@ fn window_equality_ignores_only_the_command_bar() {
     put_back.chrome.command_bar = old.chrome.command_bar.clone();
     assert_eq!(new.eq_ignoring_command_bar(&old), put_back == old);
 }
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn boost_size_and_selector_bounds() {
+    use crate::boosts::{MAX_SIZE_PCT, MIN_SIZE_PCT, clamp_size_pct, sanitize_selector};
+    let raw: u16 = kani::any();
+    let clamped = clamp_size_pct(raw);
+    assert!(clamped >= MIN_SIZE_PCT && clamped <= MAX_SIZE_PCT);
+    if (MIN_SIZE_PCT..=MAX_SIZE_PCT).contains(&raw) {
+        assert_eq!(clamped, raw);
+    }
+    let bytes: [u8; 4] = kani::any();
+    kani::assume(bytes.iter().all(|b| b.is_ascii()));
+    let text = std::str::from_utf8(&bytes).unwrap();
+    if let Some(clean) = sanitize_selector(text) {
+        assert!(!clean.is_empty());
+        assert!(!clean.contains('{') && !clean.contains('}') && !clean.contains(';'));
+        assert!(!clean.contains('<') && !clean.contains('>'));
+        assert!(!clean.contains("/*") && !clean.contains("*/"));
+    }
+}

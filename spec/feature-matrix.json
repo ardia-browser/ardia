@@ -58,6 +58,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "boosts": {
+      "title": "Per-site Boosts (theme, typography, CSS/JS, Bright CRA Zap)",
+      "core": "ardia-state",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16867",
+      "android": "tracked:#16867"
+    },
     "cloud-sync": {
       "title": "Encrypted E2E sync (Spaces, Tabs, History, Bookmarks, Logins)",
       "core": "ardia-sync-merge, ardia-sync-protocol",

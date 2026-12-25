@@ -629,6 +629,15 @@ pub enum Action {
     SetAirTraffic {
         config: AirTrafficConfig,
     },
+    UpsertBoost {
+        profile: ProfileId,
+        origin: String,
+        boost: crate::boosts::SiteBoost,
+    },
+    RemoveBoost {
+        profile: ProfileId,
+        origin: String,
+    },
     RenameBookmark {
         profile: ProfileId,
         id: BookmarkId,

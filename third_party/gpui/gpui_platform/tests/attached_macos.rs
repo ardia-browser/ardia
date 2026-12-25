@@ -99,6 +99,9 @@ mod macos {
     const OWN_THREAD_CHECKS: &[Check] = checks![
         the_frame_tap_films_hidden_windows_only_when_switched_on,
         layout_observation_hooks_appkits_crash_handler,
+        attached_launch_leaves_the_host_application_alone,
+        cv_display_link_fallback_in_its_own_process,
+        refused_link_in_its_own_process,
         parked_window_every_order = parked_window::run_every_order_shards,
     ];
 
@@ -306,31 +309,12 @@ mod macos {
         std::thread::scope(|scope| {
             scope.spawn(the_frame_tap_films_hidden_windows_only_when_switched_on);
             layout_observation_hooks_appkits_crash_handler();
-            attached_launch_leaves_the_host_application_alone(app, &host_delegate);
+            attached_launch_leaves_the_host_application_alone();
             FIRST_CHECKS.iter().for_each(|(_, check)| check());
         });
         std::thread::scope(|scope| {
-            let fallback = scope.spawn(|| {
-                let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .arg("--cv-display-link")
-                    .env("ARDIA_GPUI_METAL_DISPLAY_LINK", "0")
-                    .env_remove("ARDIA_FRAME_TAP")
-                    .status()
-                    .expect("the CVDisplayLink check runs");
-                assert!(status.success(), "the CVDisplayLink check failed");
-            });
-            let refused = scope.spawn(|| {
-                let shown =
-                    std::env::temp_dir().join(format!("gpui-refused-link-{}", std::process::id()));
-                let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .arg("--refused-link")
-                    .env("ARDIA_FRAME_TAP", &shown)
-                    .env("ARDIA_BACKGROUND", "1")
-                    .status()
-                    .expect("the refused-link check runs");
-                let _ = std::fs::remove_dir_all(&shown);
-                assert!(status.success(), "the refused-link check failed");
-            });
+            let fallback = scope.spawn(cv_display_link_fallback_in_its_own_process);
+            let refused = scope.spawn(refused_link_in_its_own_process);
             let parked = scope.spawn(parked_window::run_every_order_shards);
             LATER_CHECKS.iter().for_each(|(_, check)| check());
             fallback.join().expect("the CVDisplayLink worker finished");
@@ -338,6 +322,28 @@ mod macos {
             parked.join().expect("the parked-window worker finished");
         });
         println!("attached_macos: all checks passed");
+    }
+
+    fn cv_display_link_fallback_in_its_own_process() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--cv-display-link")
+            .env("ARDIA_GPUI_METAL_DISPLAY_LINK", "0")
+            .env_remove("ARDIA_FRAME_TAP")
+            .status()
+            .expect("the CVDisplayLink check runs");
+        assert!(status.success(), "the CVDisplayLink check failed");
+    }
+
+    fn refused_link_in_its_own_process() {
+        let shown = std::env::temp_dir().join(format!("gpui-refused-link-{}", std::process::id()));
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--refused-link")
+            .env("ARDIA_FRAME_TAP", &shown)
+            .env("ARDIA_BACKGROUND", "1")
+            .status()
+            .expect("the refused-link check runs");
+        let _ = std::fs::remove_dir_all(&shown);
+        assert!(status.success(), "the refused-link check failed");
     }
 
     fn keyboard_checks() {
@@ -632,10 +638,10 @@ mod macos {
         (count, callback)
     }
 
-    fn attached_launch_leaves_the_host_application_alone(
-        app: *mut AnyObject,
-        host_delegate: &AnyObject,
-    ) {
+    fn attached_launch_leaves_the_host_application_alone() {
+        let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+        let host_delegate: *mut AnyObject = unsafe { msg_send![app, delegate] };
+        assert!(!host_delegate.is_null());
         let app_class = class_name(app);
         let platform = MacPlatform::new_attached();
         let launches = Rc::new(Cell::new(0));

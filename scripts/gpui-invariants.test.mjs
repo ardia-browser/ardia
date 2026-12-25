@@ -1699,14 +1699,22 @@ test("macOS harness pages never pace the steps a test waits on with a repeating 
 
 test("every macOS harness check that stands alone can be run by name", () => {
   const app = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
-  const alone = matches(app, /\bfn (\w+)\(\s*run: &mut Run,\s*base: &str,?(?:\s*server: &Server,?)?\s*\)/g);
   const groups = matches(app, /groups!\[([^\]]*)\]/g).join("");
+  const alone = matches(app, /\bfn (\w+)\(\s*\w+: &mut Run,\s*\w+: &str,?(?:\s*\w+: &Server,?)?\s*\)/g);
   assert.ok(alone.length >= 8, "the check functions are no longer found");
   assert.deepEqual(alone.filter((name) => !new RegExp(`\\b${name}\\(`).test(groups)), [], "webkit_native: add the check to a groups! list, so --only can repeat it");
+  const everything = functionBody(app.slice(app.search(/\bpub fn run\(\) -> i32\b/)), "run");
+  assert.match(everything, /\bin LAST_GROUPS\b/, "webkit_native runs its groups! lists");
+  assert.deepEqual(matches(everything, /\b(\w+)\(\s*&mut run(?:,\s*&(?:base|server))*,?\s*\)/g).filter((name) => name !== "group"), [],
+    "webkit_native: run the check from a groups! list, so --only can repeat it");
   const attached = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));
+  const lists = matches(attached, /checks!\[([^\]]*)\]/g).join("");
   const full = functionBody(attached, "run").split("run_only(&wanted)")[1];
   for (const list of ["FIRST_CHECKS", "LATER_CHECKS"]) assert.match(full, new RegExp(`${list}\\.iter\\(\\)\\.for_each\\(\\|\\(_, check\\)\\| check\\(\\)\\);`), `attached_macos runs ${list}`);
-  assert.deepEqual(matches(full, /^\s*(\w+(?:::\w+)*)\([^;]*\);$/gm).filter((name) => !name.startsWith("std::")), ["layout_observation_hooks_appkits_crash_handler", "attached_launch_leaves_the_host_application_alone"], "attached_macos: add the check to a checks! list, so --only can repeat it");
+  assert.doesNotMatch(full, /\.spawn\(\s*(?:move\s*)?\|/, "attached_macos: give a check that runs on its own thread a name, so --only can repeat it");
+  const direct = [...matches(full, /^\s*(\w+(?:::\w+)*)\([^;]*\);$/gm).filter((name) => !name.startsWith("std::")), ...matches(full, /\.spawn\(\s*(\w+(?:::\w+)*)\s*\)/g)];
+  assert.ok(direct.length >= 6, "the checks outside the lists are no longer found");
+  assert.deepEqual(direct.filter((name) => !new RegExp(`(?<![\\w:])${name}\\s*,`).test(lists)), [], "attached_macos: add the check to a checks! list, so --only can repeat it");
 });
 
 test("a pending WebKit navigation waits for the request before sampling the document", () => {

@@ -193,8 +193,12 @@ class DesktopHostParityTests(unittest.TestCase):
         opened = body(view, r'DesktopExtensionView::Open\(')
         self.assertLess(opened.index('!IsExtensionPopupWaiting('), opened.index('CreatePopupHost('))
         self.assertLess(opened.index('view->popup_request_ = options.popup_request;'), opened.index('CreateRendererSoon()'))
-        for ending in (r'void DesktopExtensionView::OnLoaded\(\)', r'DesktopExtensionView::~DesktopExtensionView\(\)'):
-            self.assertRegex(body(view, ending), r'AnswerExtensionPopup\(\s*popup_request_,')
+        failed = 'AnswerExtensionPopup(popup_request_, nullptr);'
+        for ending in (r'DesktopExtensionView::~DesktopExtensionView\(\)', r'void DesktopExtensionView::CloseSoon\(\)'):
+            self.assertIn(failed, body(view, ending))
+        self.assertRegex(body(view, r'void DesktopExtensionView::OnLoaded\(\)'),
+                         r'shown =\s*host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
+                         r'AnswerExtensionPopup\(popup_request_, shown \? host_\.get\(\) : nullptr\);')
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())

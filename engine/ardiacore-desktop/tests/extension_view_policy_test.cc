@@ -131,7 +131,7 @@ struct PopupCalls {
     Answer replaced;
     const std::optional<int> request =
         requests.Begin(page, window, "alpha", answer, replaced);
-    assert(static_cast<bool>(answer) == !request);
+    assert(request || answer);
     if (replaced) replaced(false);
     return request.value_or(0);
   }

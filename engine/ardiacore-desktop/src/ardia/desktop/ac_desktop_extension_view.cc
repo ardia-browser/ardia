@@ -287,9 +287,9 @@ bool DesktopExtensionView::HandleKeyboardEvent(
 }
 
 void DesktopExtensionView::OnLoaded() {
-  AnswerExtensionPopup(
-      popup_request_,
-      host_->document_element_available() ? host_.get() : nullptr);
+  const bool shown =
+      host_->IsRendererLive() && host_->document_element_available();
+  AnswerExtensionPopup(popup_request_, shown ? host_.get() : nullptr);
 }
 
 void DesktopExtensionView::RenderFrameHostChanged(
@@ -357,6 +357,7 @@ void DesktopExtensionView::CloseSoon() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&DesktopExtensionView::CloseNow,
                                 weak_factory_.GetWeakPtr()));
+  AnswerExtensionPopup(popup_request_, nullptr);
 }
 
 void DesktopExtensionView::CloseNow() {

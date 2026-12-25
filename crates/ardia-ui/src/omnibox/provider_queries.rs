@@ -13,7 +13,7 @@ use crate::omnibox::{
 };
 
 pub const REMOTE_DEBOUNCE_MS: u64 = 120;
-pub const FULL_TEXT_PROVIDER_ID: &str = "hook:history-full-text";
+pub const FULL_TEXT_PROVIDER_ID: &str = "builtin:history-full-text";
 const FULL_TEXT_DEBOUNCE_MS: u64 = 60;
 const FULL_TEXT_OMNIBOX_LIMIT: usize = 3;
 

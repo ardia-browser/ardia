@@ -67,25 +67,30 @@ crate::window::forget::window_state! {
 }
 
 thread_local! {
-    static SEARCH_FOCUS_REQUESTS: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
+    static SEARCH_FOCUS_REQUESTS: RefCell<Vec<(WindowId, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn request_search_focus(window: &WindowId) {
     ardia_telemetry::counts::count("history_search_focus_requests");
+    queue_search_focus(window, true);
+}
+
+fn queue_search_focus(window: &WindowId, select_all: bool) {
     SEARCH_FOCUS_REQUESTS.with(|requests| {
         let mut requests = requests.borrow_mut();
-        if !requests.contains(window) {
-            requests.push(window.clone());
+        if let Some(entry) = requests.iter_mut().find(|(w, _)| w == window) {
+            entry.1 = select_all;
+        } else {
+            requests.push((window.clone(), select_all));
         }
     });
 }
 
-fn take_search_focus_request(window: &WindowId) -> bool {
+fn take_search_focus_request(window: &WindowId) -> Option<bool> {
     SEARCH_FOCUS_REQUESTS.with(|requests| {
         let mut requests = requests.borrow_mut();
-        let before = requests.len();
-        requests.retain(|waiting| waiting != window);
-        requests.len() != before
+        let pos = requests.iter().position(|(w, _)| w == window)?;
+        Some(requests.remove(pos).1)
     })
 }
 
@@ -460,14 +465,20 @@ impl RenderOnce for HistoryPage {
             ui.update(cx, |ui, _| ui.url_query = Some(url_query.clone()));
         }
         let query = search.read(cx).text().to_owned();
-        let stale = {
+        let (history_changed, stale) = {
             let state = ui.read(cx);
-            !state.index.matches(self.history.as_ref())
-                || state.last_query.as_deref() != Some(query.as_str())
+            let history_changed = !state.index.matches(self.history.as_ref());
+            (
+                history_changed,
+                history_changed || state.last_query.as_deref() != Some(query.as_str()),
+            )
         };
         if stale {
             let now = ardia_state::store::now_ms();
             ui.update(cx, |ui, _| {
+                if history_changed {
+                    ui.full_text.clear();
+                }
                 ui.index.sync(self.history.as_ref());
                 let base = ui.index.layout(&query, now);
                 let layout = if self.full_text_enabled && ui.full_text.query == query {
@@ -505,9 +516,13 @@ impl RenderOnce for HistoryPage {
             let focus = ui.read(cx).dialog_focus.clone();
             ui.update(cx, |ui, _| ui.clear = Some(ClearDialog::default()));
             window.focus(&focus, cx);
-        } else if self.active && take_search_focus_request(&self.window) {
+        } else if self.active
+            && let Some(select_all) = take_search_focus_request(&self.window)
+        {
             ardia_telemetry::counts::count("history_search_focused");
-            search.update(cx, |input, cx| input.select_all_text(cx));
+            if select_all {
+                search.update(cx, |input, cx| input.select_all_text(cx));
+            }
             crate::primitives::text_input::focus_input(&search, window, cx);
         }
         let ctx = Ctx {
@@ -1102,7 +1117,7 @@ fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
             let scoped = format!("url:{first} ");
             let search = ctx.ui.read(cx).search.clone();
             search.update(cx, |input, cx| input.set_text(scoped, false, cx));
-            request_search_focus(&ctx.window);
+            queue_search_focus(&ctx.window, false);
         }
         RowMenuItem::Remove if urls.len() > 1 => ctx.remove_after_asking(urls, cx),
         RowMenuItem::Remove => ctx.remove(urls, cx),

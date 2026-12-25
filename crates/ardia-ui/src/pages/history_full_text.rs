@@ -111,11 +111,14 @@ pub fn merge_full_text_layout(
     hits: &[FullTextHit],
     now: i64,
 ) -> Rc<HistoryLayout> {
-    if hits.is_empty() {
-        return Rc::new(base.clone());
-    }
     let parsed = parse_full_text_query(query);
     let scoped = !matches!(parsed.scope, QueryScope::Global);
+    if hits.is_empty() {
+        if scoped {
+            return Rc::new(layout_history(&[], "", now));
+        }
+        return Rc::new(base.clone());
+    }
     let mut by_url: HashMap<String, HistoryEntry> = HashMap::new();
     if !scoped {
         for row in &base.rows {
@@ -153,8 +156,12 @@ pub fn merge_full_text_layout(
 pub fn scope_label(query: &str) -> Option<String> {
     match parse_full_text_query(query).scope {
         QueryScope::Global => None,
-        QueryScope::Site(site) => Some(format!("Searching text on {site}")),
-        QueryScope::Url(url) => Some(format!("Searching text in {url}")),
+        QueryScope::Site(site) => {
+            Some(crate::i18n::tf("Searching text on {site}", &[("site", &site)]).to_string())
+        }
+        QueryScope::Url(url) => {
+            Some(crate::i18n::tf("Searching text in {url}", &[("url", &url)]).to_string())
+        }
     }
 }
 
@@ -212,6 +219,7 @@ pub fn scope_banner(
 }
 
 pub fn snippet_line(parts: &[SnippetPart], p: &Palette) -> AnyElement {
+    let last_idx = parts.len().saturating_sub(1);
     div()
         .w_full()
         .min_w_0()
@@ -219,8 +227,12 @@ pub fn snippet_line(parts: &[SnippetPart], p: &Palette) -> AnyElement {
         .flex()
         .items_center()
         .text_size(px(type_size::small()))
-        .children(parts.iter().map(|part| {
-            let base = div().flex_none();
+        .children(parts.iter().enumerate().map(|(idx, part)| {
+            let base = if idx == last_idx && !part.matched {
+                div().min_w_0().flex_shrink(1.).truncate()
+            } else {
+                div().flex_none()
+            };
             if part.matched {
                 base.font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text)
@@ -421,8 +433,22 @@ pub fn sync_full_text_search(
     cx: &mut App,
 ) {
     if !enabled {
-        if !ui.read(cx).full_text.query.is_empty() {
-            ui.update(cx, |ui, _| ui.full_text.clear());
+        let had_state = {
+            let state = ui.read(cx);
+            !state.full_text.query.is_empty()
+                || !state.full_text.hits.is_empty()
+                || !state.full_text.snippets.is_empty()
+        };
+        if had_state {
+            let now = ardia_state::store::now_ms();
+            ui.update(cx, |ui, _| {
+                ui.full_text.clear();
+                let base = ui.index.layout(query, now);
+                ui.layout = Rc::new(base);
+                let next = shown_rows(&ui.layout.rows, &ui.selection);
+                ui.set_selection(next);
+                ui.items_revision = ui.items_revision.wrapping_add(1);
+            });
         }
         return;
     }
@@ -441,6 +467,8 @@ pub fn sync_full_text_search(
     ui.update(cx, |ui, cx| {
         ui.full_text.round = ui.full_text.round.wrapping_add(1);
         let round = ui.full_text.round;
+        ui.full_text.hits.clear();
+        ui.full_text.snippets.clear();
         ui.full_text.query = search_query.clone();
         ui.full_text.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -525,6 +553,9 @@ mod tests {
         let scoped = merge_full_text_layout(&base, "site:docs.rs world", &hits, now);
         assert_eq!(scoped.rows.len(), 1);
         assert_eq!(scoped.rows[0].url, "https://docs.rs/tokio");
+
+        let scoped_empty = merge_full_text_layout(&base, "site:docs.rs missing", &[], now);
+        assert!(scoped_empty.rows.is_empty());
     }
 
     #[test]

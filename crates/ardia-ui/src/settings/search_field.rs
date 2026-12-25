@@ -33,6 +33,7 @@ impl SettingsWindowView {
             && self.menu.is_none()
             && !self.scale_menu
             && self.clean_up_sheet.is_none()
+            && !self.history_index.is_open()
             && !self.site_sheet.is_open()
             && self.rename_sheet.is_none()
             && self.container_sheet.is_none()

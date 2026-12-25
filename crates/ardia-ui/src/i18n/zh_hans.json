@@ -2540,5 +2540,19 @@
  "Keep indexed page text for": "保留已索引的网页文本",
  "Never index these sites": "永不索引以下网站",
  "Older entries expire automatically.": "较早的条目会自动过期清除。",
- "Turn on Index page text for history search to use this": "启用“为历史记录搜索建立网页文本索引”后可使用此项"
+ "Turn on Index page text for history search to use this": "启用“为历史记录搜索建立网页文本索引”后可使用此项",
+ "{days} days": "{days} 天",
+ "days": "天",
+ "90 days": "90 天",
+ "Custom Retention": "自定义保留时长",
+ "Keep encrypted page text for how many days?": "将加密的网页文本保留多少天？",
+ "Exclude Site from Indexing": "从索引中排除网站",
+ "Existing indexed pages from this site will be removed immediately.": "该网站已建立索引的页面将被立即移除。",
+ "Enter a domain, like example.com.": "请输入域名，例如 example.com。",
+ "You can exclude up to 500 sites.": "最多可排除 500 个网站。",
+ "Exclude": "排除",
+ "Search Text in This Page": "搜索此页面中的文本",
+ "Clear filter": "清除筛选",
+ "Searching text on {site}": "正在搜索 {site} 中的文本",
+ "Searching text in {url}": "正在搜索 {url} 中的文本"
 }

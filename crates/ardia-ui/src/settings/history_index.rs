@@ -1,5 +1,6 @@
 use ardia_state::history_index::{
-    MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, normalize_excluded_site, valid_retention_days,
+    MAX_EXCLUDED_SITES, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, normalize_excluded_site,
+    valid_retention_days,
 };
 use ardia_state::settings::SettingsPatch;
 use gpui::{AnyElement, Context, SharedString, Styled, Window, div, prelude::*};
@@ -36,9 +37,9 @@ impl HistoryIndexSheet {
 
 pub fn retention_label(days: u32) -> String {
     if days == 1 {
-        "1 day".to_owned()
+        crate::i18n::t("1 day").to_string()
     } else {
-        format!("{days} days")
+        crate::i18n::tf("{days} days", &[("days", &days.to_string())]).to_string()
     }
 }
 
@@ -51,7 +52,7 @@ pub fn retention_control(view: &SettingsWindowView) -> AnyElement {
             value: Some(SharedString::from(days.to_string())),
             label: SharedString::from(retention_label(days)),
             checked: current == days,
-            verbatim: true,
+            verbatim: false,
             msgs: vec![Msg::Command(SharedString::from(format!(
                 "settings:historyIndexRetention:{days}"
             )))],
@@ -71,7 +72,7 @@ pub fn retention_control(view: &SettingsWindowView) -> AnyElement {
         "historyFullTextRetentionDays",
         retention_label(current),
         130.,
-        true,
+        false,
         items,
     )
 }
@@ -161,7 +162,7 @@ pub fn sheet(view: &SettingsWindowView) -> Option<AnyElement> {
                             div()
                                 .text_size(px(type_size::body()))
                                 .text_color(p.text_secondary)
-                                .child("days"),
+                                .child(crate::i18n::t("days")),
                         ),
                 )
                 .when(invalid, |this| {
@@ -280,6 +281,13 @@ pub fn add_excluded_site(
     };
     let mut sites = view.state.settings.history_full_text_excluded_sites.clone();
     if !sites.contains(&site) {
+        if sites.len() >= MAX_EXCLUDED_SITES {
+            view.history_index = HistoryIndexSheet::Exclude {
+                error: Some("You can exclude up to 500 sites."),
+            };
+            cx.notify();
+            return;
+        }
         sites.push(site);
         view.host.dispatch(update_settings(
             SettingsPatch::new().set("historyFullTextExcludedSites", sites),

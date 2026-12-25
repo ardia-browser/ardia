@@ -2185,8 +2185,12 @@ for (const platform of ["Mac", "Linux"]) {
     assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
     env.runIdle();
     env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "fifty stylesheets cost one reading at the four points");
     changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
     assert.deepEqual(env.pendingDelays(), []);
+    env.runIdle();
+    env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "and other changes cost nothing");
   });
 
   test(`${platform}: a head that is removed takes its stylesheets with it`, () => {

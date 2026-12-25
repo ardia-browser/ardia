@@ -177,7 +177,15 @@ impl AppCoordinator {
         }
         let reply = engine.capture_frame(engine_tab);
         let me = self.weak();
+        let (crashed, read_for) = (me.clone(), tab.clone());
         self.spawn(async move {
+            let _claim = crate::if_it_crashes::IfItCrashes(|| {
+                if let Some(me) = crashed.upgrade()
+                    && let Some(runtime) = me.bridge.lock().tab_runtime.get_mut(&read_for)
+                {
+                    runtime.engine.theme.picture_reading = false;
+                }
+            });
             let frame = reply.await.ok().flatten();
             if let Some(me) = me.upgrade() {
                 me.picture_theme_arrived(&tab, engine_tab, generation, frame);

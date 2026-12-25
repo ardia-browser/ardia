@@ -97,6 +97,16 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## Downloads from forms
+
+A GET that a form's POST redirects to carries the same cookies as any other download, even when the form came from
+another site. Any site can already start that download with a link, and the GET does not repeat the form. A POST
+never carries cookies across sites (`DownloadRules.isSameSite`, #15314).
+
+A form a script sends with `form.submit()` isn't sent again, because seeing it for certain means replacing a page function (#15456).
+The exception is a form with exactly the fields the person last sent to that address without getting a file: what is sent again
+is then the same either way.
+
 ## Download addresses
 
 Clearing history or Clear Data on Exit blanks the addresses of the downloads it covers, and a finished download keeps only

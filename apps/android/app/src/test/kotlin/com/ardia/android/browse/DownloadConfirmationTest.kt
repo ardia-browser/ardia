@@ -7,6 +7,7 @@ import com.ardia.browser.DownloadRefused
 import com.ardia.browser.DownloadResponse
 import com.ardia.browser.DownloadSource
 import com.ardia.browser.PageDownload
+import com.ardia.browser.PostedForm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,6 +72,24 @@ class DownloadConfirmationTest {
         assertTrue(queue.offer(download("https://a.example/one.pdf", isPrivate = true)))
         assertFalse(queue.offer(download("https://c.example/three.pdf")))
         assertEquals(2, queue.size)
+    }
+
+    @Test
+    fun twoDifferentFormsPostedToOneAddressBothWait() {
+        val queue = PendingDownloads()
+        fun posted(body: String) = download("https://a.example/export").copy(form = PostedForm(body.toByteArray(), "text/plain", "https://a.example", "https://a.example/"))
+        assertTrue(queue.offer(posted("month=1")))
+        assertTrue(queue.offer(posted("month=2")))
+        assertFalse(queue.offer(posted("month=1")))
+    }
+
+    @Test
+    fun onlyADownloadThatSendsAFormSaysSo() {
+        val plain = download("https://a.example/export")
+        val form = PostedForm("month=1".toByteArray(), "text/plain", "https://a.example", "https://a.example/")
+        assertNull(DownloadWords.summary(plain).note)
+        assertNull(DownloadWords.summary(plain.copy(wasPosted = true)).note)
+        assertEquals(DownloadWords.SENDS_FORM_AGAIN, DownloadWords.summary(plain.copy(form = form)).note)
     }
 
     @Test

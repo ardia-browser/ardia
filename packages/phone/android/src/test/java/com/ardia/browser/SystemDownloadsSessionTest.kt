@@ -1,10 +1,14 @@
 package com.ardia.browser
 
 import java.util.concurrent.CountDownLatch
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +30,28 @@ class SystemDownloadsSessionTest {
         override fun addPrivateSessionEndListener(listener: (String) -> Unit): AutoCloseable {
             this.listener = listener
             return AutoCloseable { this.listener = null }
+        }
+    }
+
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held += block
+        }
+
+        fun release() {
+            while (held.isNotEmpty()) held.removeFirst().run()
+        }
+    }
+
+    private class ScopeRecorder : DownloadTransport {
+        val ended = mutableListOf<String>()
+
+        override fun open(url: String, headers: Map<String, String>, call: DownloadCall): DownloadResponse = throw DownloadRefused(DownloadFailure.Server)
+
+        override fun endConnectionScope(scope: String) {
+            ended += scope
         }
     }
 
@@ -72,6 +98,26 @@ class SystemDownloadsSessionTest {
         val ended = runBlocking { withTimeout(10_000) { downloads.identifiedOutcomes.first() } }
         release.countDown()
         assertEquals(IdentifiedOutcome(waiting.id, DownloadOutcome.Failed("a.txt", DownloadFailure.PrivateSessionEnded, isPrivate = true)), ended)
+    }
+
+    @Test
+    fun aDownloadThatEndsBeforeItsJobStartsIsForgottenWithItsForm() {
+        val engine = EndingEngine()
+        val transport = ScopeRecorder()
+        val dispatcher = HeldDispatcher()
+        val downloads = SystemDownloads(RuntimeEnvironment.getApplication(), transport = transport, sessions = engine, dispatcher = dispatcher)
+        val form = PostedForm("month=1".toByteArray(), "text/plain", "https://a.example", "https://a.example/")
+        val cancelled = downloads.start(download(null).copy(form = form)) as DownloadStart.Started
+        val ended = downloads.start(download("s1").copy(form = form)) as DownloadStart.Started
+        assertTrue(downloads.isTracking(cancelled.id) && downloads.isTracking(ended.id))
+        downloads.cancel(cancelled.id)
+        engine.listener!!("s1")
+        dispatcher.release()
+        assertFalse(downloads.isTracking(cancelled.id))
+        assertFalse(downloads.isTracking(ended.id))
+        assertEquals(emptyList<DownloadProgress>(), downloads.active.value)
+        assertEquals(listOf("s1", "unbound-private-${cancelled.id}"), transport.ended)
+        assertEquals(CancelledDownload(cancelled.id, isPrivate = true), runBlocking { withTimeout(10_000) { downloads.cancellations.first() } })
     }
 
     @Test

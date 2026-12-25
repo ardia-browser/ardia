@@ -8,7 +8,10 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import com.ardia.browser.DownloadFailure
+import com.ardia.browser.DownloadRefused
 import com.ardia.browser.DownloadResponse
+import com.ardia.browser.DownloadRules
 import com.ardia.browser.DownloadSource
 import com.ardia.browser.PageDownload
 import com.ardia.browser.SystemDownloads
@@ -87,8 +90,26 @@ class IncognitoDownloadListTest {
     fun stop() = job.cancel()
 
     @Test
+    fun anIncognitoDownloadThatLacksItsFormSaysSoAndSavesNothing() = runBlocking<Unit> {
+        val started = CountDownLatch(1)
+        val source = DownloadSource {
+            started.await(20, TimeUnit.SECONDS)
+            throw DownloadRefused(DownloadFailure.FormNotSent)
+        }
+        val said = async(start = CoroutineStart.UNDISPATCHED) { downloads.refused.first() }
+        assertTrue(downloads.start(PageDownload("https://shop.example/export", "a.csv", "text/csv", 5, null, null, null, true, source = source)))
+        started.countDown()
+        assertEquals(DownloadRules.FORM_NOT_SENT, withTimeout(30_000) { said.await() })
+        assertOnlyTheNextDownloadIsSaved()
+    }
+
+    @Test
     fun anIncognitoDownloadNeverReachesTheList() {
         download("secret.txt", isPrivate = true)
+        assertOnlyTheNextDownloadIsSaved()
+    }
+
+    private fun assertOnlyTheNextDownloadIsSaved() {
         download("open.txt", isPrivate = false)
         val written = runBlocking { withTimeout(30_000) { saved.first { records -> records.any { it.state == DownloadState.FINISHED } } } }
         assertEquals(listOf("open.txt" to DownloadState.RUNNING, "open.txt" to DownloadState.FINISHED), written.map { it.fileName to it.state })

@@ -828,25 +828,6 @@ exit ${code}
   }
 });
 
-test("sticky disk overlays hard-link rustc's incremental state without copying it, and still mount on kernels that can't", (t) => {
-  for (const metacopy of [true, false]) {
-    const dir = mkdtempSync(join(tmpdir(), "gpui-metacopy-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const envFile = join(dir, "env");
-    writeFileSync(envFile, "");
-    const result = spawnSync("bash", ["--norc", "-c", `
-      sudo() { echo "$6"; [[ ${metacopy} == true || "$6" != *metacopy=on* ]]; }
-      source scripts/ci/gpui-linux-sticky.sh prepare "$RUNNER_TEMP/cache" success
-    `], { cwd: REPO, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_ENV: envFile } });
-    assert.equal(result.status, 0, result.stderr);
-    const mounts = result.stdout.split("\n").filter((line) => line.startsWith("lowerdir="));
-    assert.match(mounts[0], /,metacopy=on$/);
-    assert.deepEqual(mounts.slice(1), metacopy ? [] : [mounts[0].replace(",metacopy=on", "")]);
-    assert.match(result.stdout, /Redirecting sticky disk writes/);
-    assert.equal(readFileSync(envFile, "utf8"), "");
-  }
-});
-
 test("unavailable OverlayFS disables incremental writes and never unmounts the backing disk", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-overlay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -858,7 +839,7 @@ test("unavailable OverlayFS disables incremental writes and never unmounts the b
     source scripts/ci/gpui-linux-sticky.sh discard "$RUNNER_TEMP/cache"
   `], { cwd: REPO, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_ENV: envFile } });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^mount\nmount\n::warning::/);
+  assert.match(result.stdout, /^mount\n::warning::/);
   assert.doesNotMatch(result.stdout, /umount/);
   assert.equal(readFileSync(envFile, "utf8"), "CARGO_INCREMENTAL=0\nAPP_INCREMENTAL=0\n");
 });

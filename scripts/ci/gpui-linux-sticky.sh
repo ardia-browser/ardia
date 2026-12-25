@@ -7,8 +7,7 @@ case "$1" in
     if [ "$3" = success ]; then
       scratch=$(mktemp -d "$RUNNER_TEMP/gpui-overlay.XXXXXX")
       mkdir -p "$scratch/upper" "$scratch/work" "$root"
-      layers="lowerdir=$root,upperdir=$scratch/upper,workdir=$scratch/work"
-      if sudo mount -t overlay gpui-disposable -o "$layers,metacopy=on" "$root" || sudo mount -t overlay gpui-disposable -o "$layers" "$root"; then
+      if sudo mount -t overlay gpui-disposable -o "lowerdir=$root,upperdir=$scratch/upper,workdir=$scratch/work" "$root"; then
         echo "Redirecting sticky disk writes to $scratch"
       else
         echo "::warning::OverlayFS unavailable, using the disposable sticky disk directly"

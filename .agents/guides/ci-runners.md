@@ -171,9 +171,7 @@ execution environment.
   everything above it on most pull requests, which kept the job over 60 seconds. `macos-lint` sets
   `CARGO_INCREMENTAL=1`: Cargo ignored `profile.dev.package.<crate>.incremental` on the runner, so its caches held no
   incremental state and an `ardia-app` edit took 33 seconds of Clippy instead of 13. `prune-lint` now fails when that
-  state is missing. In `lint`, rustfmt and the pattern lints run under `nice` so that Clippy gets the 4 vCPUs first.
-  `gpui-linux-sticky.sh` mounts its overlay with `metacopy=on`, because rustc hard-links the last incremental session and a
-  plain overlay copies all of it first, 1.7 GB for one `ardia-ui` unit (#16433). The Windows GPUI
+  state is missing. In `lint`, rustfmt and the pattern lints run under `nice` so that Clippy gets the 4 vCPUs first (#16433). The Windows GPUI
   tests compile and run in `GPUI Windows (x64)` on `blacksmith-16vcpu-windows-2025`, which alone restores and saves that cache. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.

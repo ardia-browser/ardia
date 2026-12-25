@@ -37,6 +37,11 @@ import Testing
       return !entries.contains { $0.canReplace && $0.countsFrom.map { $0 > lastStop } == true }
     }
 
+    var stopIsNewest: Bool {
+      guard let lastStop else { return false }
+      return !entries.contains { $0.canReplace && $0.countsFrom.map { $0 > lastStop } == true }
+    }
+
     var nextAsk: Int? { entries.firstIndex { $0.askedAt == nil && $0.kind != .backWithinPage } }
 
     var startable: [Int] {
@@ -48,7 +53,8 @@ import Testing
     }
   }
 
-  private static func explore(_ world: World, actions: Int, visit: (World, Int, Bool) -> Void) {
+  private static func explore(_ world: World, actions: Int, reach: (World) -> Void = { _ in }, visit: (World, Int, Bool) -> Void) {
+    reach(world)
     func step(_ name: String, _ change: (inout World) -> Void) -> World {
       var next = world
       next.clock += 1
@@ -64,14 +70,14 @@ import Testing
           let index = world.entries.count - 1
           if kind != .page { world.start.requested(world.entries[index].load, traversalTarget: world.target(index)) }
         }
-        explore(next, actions: actions - 1, visit: visit)
+        explore(next, actions: actions - 1, reach: reach, visit: visit)
       }
       if world.start.isWaiting {
         let next = step("stop") { world in
           _ = world.start.holdStop(isLoading: true, progress: 0)
           world.lastStop = world.clock
         }
-        explore(next, actions: actions - 1, visit: visit)
+        explore(next, actions: actions - 1, reach: reach, visit: visit)
       }
     }
     if let index = world.nextAsk {
@@ -79,7 +85,7 @@ import Testing
         world.entries[index].askedAt = world.clock
         world.start.asked(traversalTarget: world.target(index))
       }
-      explore(next, actions: actions, visit: visit)
+      explore(next, actions: actions, reach: reach, visit: visit)
     }
     for index in world.startable {
       var stopped = false
@@ -88,7 +94,7 @@ import Testing
         world.entries[index].hasStarted = true
       }
       visit(world, index, stopped)
-      explore(next, actions: actions, visit: visit)
+      explore(next, actions: actions, reach: reach, visit: visit)
     }
   }
 
@@ -101,6 +107,17 @@ import Testing
       if stopped != world.shouldStop(index), wrong.count < 12 { wrong.append("\(world.trace)-> start\(index) stopped=\(stopped)") }
     }
     #expect(starts > 10_000)
+    #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
+  }
+
+  @Test("Progress never sends a held Stop once a load newer than it has replaced it, and no Stop is forgotten before its load starts")
+  func progressSparesNewerLoads() {
+    var wrong: [String] = []
+    Self.explore(World(), actions: 4, reach: { world in
+      if world.start.stopsNewestLoad, !world.stopIsNewest, wrong.count < 12 { wrong.append("spares: \(world.trace)") }
+      let owed = world.startable.contains { world.shouldStop($0) }
+      if owed, !world.start.holdsStop, wrong.count < 12 { wrong.append("forgets: \(world.trace)") }
+    }, visit: { _, _, _ in })
     #expect(wrong.isEmpty, "\(wrong.joined(separator: "\n"))")
   }
 }

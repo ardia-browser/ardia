@@ -74,8 +74,8 @@ pub struct Overview {
     pub too_much_at_once: Vec<Outline>,
 }
 
-impl From<Listing> for Overview {
-    fn from(listing: Listing) -> Overview {
+impl Overview {
+    pub fn whole(listing: Listing) -> Overview {
         Overview {
             listing,
             too_much_at_once: Vec::new(),

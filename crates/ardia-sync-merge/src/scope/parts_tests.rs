@@ -137,7 +137,7 @@ impl Transport for Shelf {
     fn overview(&self, scope: &str, known: &[String]) -> Result<Overview, TransportError> {
         let mut listing = self.read(scope, known)?;
         let Some(sizes) = &self.sizes else {
-            return Ok(listing.into());
+            return Ok(Overview::whole(listing));
         };
         let files = std::mem::take(&mut listing.files).into_iter();
         let outlined = files.map(|(id, payload)| Outline {

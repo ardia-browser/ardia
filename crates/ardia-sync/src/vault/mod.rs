@@ -273,7 +273,7 @@ impl Vault {
         if let Some(drive) = &self.drive {
             return self
                 .read_drive_with(drive, scope, &is_known)
-                .map(Overview::from);
+                .map(Overview::whole);
         }
         let mut overview = Overview::default();
         let listing = &mut overview.listing;

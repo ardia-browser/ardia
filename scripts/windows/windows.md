@@ -109,7 +109,7 @@ The bullets below that name the React Native app describe what it did, for an up
   `scripts/windows/engine` choosing what counts as cover. When something can't be read, the page keeps drawing. These
   never count as cover: Ardia's own Peek, menus and dialogs, and other apps' windows that may be see-through
   (`WS_EX_NOREDIRECTIONBITMAP`), are on another desktop, or are tool or borderless popup windows. A background launch
-  keeps covered pages drawing unless `ARDIA_INSTANCE` has `allowOcclusion=1`.
+  keeps covered pages drawing unless `ARDIA_INSTANCE` turns `allowOcclusion` on, bare or with a value, as on the Mac.
 - Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,
   appended to any `--disable-features` the launcher passed, which a launcher's `--enable-features` can't undo):
   `SettingsGlowupJourneys` (engine `windows-engine-20261117-9`, #2326). It feeds Chrome's own guided

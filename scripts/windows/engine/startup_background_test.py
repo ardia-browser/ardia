@@ -20,9 +20,9 @@ FIXTURE = r"""
 #include <string_view>
 
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/win/launch_features.h"
 #include "ardia/win/main.h"
 #include "ardia/win/start_failure.h"
-#include "ardia/win/webui/webui_update_policy.h"
 
 namespace base {
 class CommandLine {
@@ -71,6 +71,7 @@ std::string WideToUTF8(const std::wstring& value) {
 using DWORD = unsigned long;
 std::optional<std::wstring> environment;
 std::optional<std::wstring> instance;
+bool allows_occlusion = false;
 
 DWORD GetEnvironmentVariableW(const wchar_t* name, wchar_t* output, DWORD size) {
   const bool asks_instance = std::wstring_view(name) == L"ARDIA_INSTANCE";
@@ -139,7 +140,7 @@ int main() {
       assert(command_line->HasSwitch(ardiacore::kBackgroundSwitch) == background);
       assert(command_line->HasSwitch(
                  switches::kDisableBackgroundingOccludedWindowsForTesting) ==
-             (background && instance != L"allowOcclusion=1"));
+             (background && !allows_occlusion));
       dialogs = 0;
       shown.clear();
       ShowStartFailureAndQuit(L"failure", L"advice");
@@ -165,11 +166,18 @@ int main() {
   exercise({}, L"", false);
   exercise({}, L"\u96ea", true);
   exercise({"--background"}, L"0", true);
-  instance = L"allowOcclusion=0";
-  exercise({}, L"1", true);
-  instance = L"allowOcclusion=1";
-  exercise({}, L"1", true);
-  exercise({}, std::nullopt, false);
+  for (const auto& [list, allows] :
+       std::initializer_list<std::pair<const wchar_t*, bool>>{
+           {L"allowOcclusion=0", false},
+           {L"allowOcclusion=1", true},
+           {L"allowOcclusion", true},
+           {L"updateFeed=http://127.0.0.1:1/f, allowOcclusion ,allowAudio", true},
+           {L"allowOcclusion,allowOcclusion=off", false}}) {
+    instance = list;
+    allows_occlusion = allows;
+    exercise({}, L"1", true);
+    exercise({}, std::nullopt, false);
+  }
 }
 """
 

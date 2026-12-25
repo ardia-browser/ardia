@@ -212,7 +212,18 @@ test("both Windows launch paths let covered pages stop drawing, except in a back
   }
   assert.match(
     body(main, "void KeepCoveredPagesDrawing("),
-    /"allowOcclusion"\) != "1"\) \{\s*command_line->AppendSwitch\(\s*switches::kDisableBackgroundingOccludedWindowsForTesting\);/,
+    /!launch_features::InstanceFlag\([\s\S]*"allowOcclusion"\)\) \{\s*command_line->AppendSwitch\(\s*switches::kDisableBackgroundingOccludedWindowsForTesting\);/,
   );
   assert.match(read("../series-win"), /^chromium chromium-win-covered-windows\.patch$/m);
+});
+
+test("the window tracker hears show, hide and reorder, and measures real monitors", () => {
+  const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).join("\n");
+  assert.match(added, /RegisterGlobalEventHook\(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER\)/);
+  assert.match(added, /RegisterGlobalEventHook\(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER\)/);
+  assert.match(added, /event >= EVENT_OBJECT_SHOW && event <= EVENT_OBJECT_REORDER[\s\S]*RecheckAfter\(/);
+  assert.match(added, /EnumDisplayMonitors\(/);
+  assert.match(added, /unoccluded_desktop_region_ = ardia_screen_region_;/);
+  assert.match(added, /ardia_screen_region_\.intersects\(/);
+  assert.doesNotMatch(added, /VIRTUALSCREEN/);
 });

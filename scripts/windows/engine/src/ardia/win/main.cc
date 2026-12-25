@@ -34,7 +34,6 @@
 #include "ardia/win/test_gate.h"
 #include "ardia/win/webui/webui_mode.h"
 #include "ardia/win/webui/webui_shell.h"
-#include "ardia/win/webui/webui_update_policy.h"
 #include "ardia/win/webui/webui_window_policy.h"
 #include "base/base_paths.h"
 #include "base/base_paths_win.h"
@@ -339,9 +338,8 @@ void DecideTestGate(base::CommandLine* command_line) {
 }
 
 void KeepCoveredPagesDrawing(base::CommandLine* command_line) {
-  if (webui_update::InstanceValue(
-          base::WideToUTF8(Environment(L"ARDIA_INSTANCE")),
-          "allowOcclusion") != "1") {
+  if (!launch_features::InstanceFlag(
+          base::WideToUTF8(Environment(L"ARDIA_INSTANCE")), "allowOcclusion")) {
     command_line->AppendSwitch(
         switches::kDisableBackgroundingOccludedWindowsForTesting);
   }

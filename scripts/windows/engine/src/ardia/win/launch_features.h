@@ -57,6 +57,19 @@ inline std::vector<std::string_view> Entries(std::string_view list) {
   return entries;
 }
 
+inline bool InstanceFlag(std::string_view list, std::string_view key) {
+  std::string_view value;
+  for (const std::string_view entry : Entries(list)) {
+    const size_t equals = entry.find('=');
+    if (Trimmed(entry.substr(0, equals)) == key) {
+      value = equals == std::string_view::npos
+                  ? std::string_view("1")
+                  : Trimmed(entry.substr(equals + 1));
+    }
+  }
+  return !value.empty() && value != "0" && value != "off" && value != "false";
+}
+
 inline std::string_view TrimmedEnd(std::string_view entry) {
   constexpr std::string_view kSpace = " \t\r\n\v\f";
   const size_t last = entry.find_last_not_of(kSpace);

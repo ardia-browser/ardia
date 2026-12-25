@@ -26,6 +26,23 @@ inline bool IsCovered(bool bounds_known, bool on_screen, bool part_shows) {
   return bounds_known && on_screen && !part_shows;
 }
 
+struct WindowEvent {
+  bool reorder = false;
+  bool is_desktop = false;
+  bool is_window_object = false;
+  bool is_child = false;
+};
+
+enum class Recheck { kNever, kIfCoverChanged, kAlways };
+
+inline Recheck RecheckAfter(const WindowEvent& event) {
+  if (event.reorder) {
+    return event.is_desktop ? Recheck::kAlways : Recheck::kNever;
+  }
+  return event.is_window_object && !event.is_child ? Recheck::kIfCoverChanged
+                                                   : Recheck::kNever;
+}
+
 }
 
 #endif

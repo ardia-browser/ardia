@@ -7,6 +7,8 @@
 using ardia_win::occlusion_policy::CanCover;
 using ardia_win::occlusion_policy::Cover;
 using ardia_win::occlusion_policy::IsCovered;
+using ardia_win::occlusion_policy::Recheck;
+using ardia_win::occlusion_policy::RecheckAfter;
 
 namespace {
 
@@ -50,12 +52,29 @@ void TestAPageIsCoveredOnlyWhenEverythingIsKnown() {
   }
 }
 
+void TestShowHideAndReorderOfTopLevelWindowsAreRechecked() {
+  assert(RecheckAfter({.is_window_object = true}) == Recheck::kIfCoverChanged);
+  assert(RecheckAfter({.is_window_object = true, .is_child = true}) ==
+         Recheck::kNever);
+  assert(RecheckAfter({}) == Recheck::kNever);
+  for (bool is_window_object : {false, true}) {
+    assert(RecheckAfter({.reorder = true,
+                         .is_desktop = true,
+                         .is_window_object = is_window_object}) ==
+           Recheck::kAlways);
+    assert(RecheckAfter({.reorder = true,
+                         .is_window_object = is_window_object}) ==
+           Recheck::kNever);
+  }
+}
+
 }
 
 int main() {
   TestEveryKindOfWindowAboveAPage();
   TestAWindowNothingIsKnownAboutIsNoCover();
   TestAPageIsCoveredOnlyWhenEverythingIsKnown();
+  TestShowHideAndReorderOfTopLevelWindowsAreRechecked();
   std::cout << "occlusion_policy_test: all assertions passed\n";
   return 0;
 }

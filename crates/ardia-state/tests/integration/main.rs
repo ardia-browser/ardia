@@ -5,6 +5,7 @@ mod action_sequences;
 mod apply_perf;
 mod arriving_tab_in_folder;
 mod binary_plist;
+mod blank_pin_on_screen;
 mod blank_shared_copy;
 mod cancel_fresh_tab;
 mod cli_model_parity;

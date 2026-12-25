@@ -11,6 +11,7 @@ mod deleted_profile;
 mod forgotten;
 mod shared_list;
 mod whole_closes;
+pub(crate) use whole_closes::settle_closed_tabs;
 
 pub use cleared::ClearedTabs;
 pub use forgotten::{Removed, forget_removed_pages};
@@ -527,7 +528,6 @@ impl ClosedLists {
 
     pub fn push_tabs(&mut self, entries: impl IntoIterator<Item = ClosedTab>) {
         self.tabs.extend(entries);
-        whole_closes::trim(&mut self.tabs);
     }
 
     pub fn push_cleaned_batch(
@@ -935,6 +935,8 @@ mod tests {
             c
         };
         lists.push_tabs((0..60).map(|i| closed(&format!("c{i}"), i)));
+        let before = lists.clone();
+        lists.keep_newest(&before);
         assert_eq!(lists.tabs.len(), MAX_CLOSED_TABS);
         assert_eq!(lists.tabs[0].id.as_str(), "c10");
         assert_eq!(lists.newest(|_| true).unwrap().id().as_str(), "c59");

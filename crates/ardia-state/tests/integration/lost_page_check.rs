@@ -1113,16 +1113,27 @@ fn closing_a_pin_with_many_other_tabs_keeps_its_page_in_the_list() {
 
 #[test]
 fn separate_closes_still_push_the_oldest_page_off_the_list() {
-    let mut w = World::new();
-    let window = w.open();
-    let first = w.open_tab(&window, PAGE);
-    let others: Vec<TabId> = (0..50)
-        .map(|i| w.open_tab(&window, &format!("https://other{i}.example/")))
-        .collect();
-    for tab in std::iter::once(first).chain(others) {
-        w.act(close(vec![tab]));
+    for in_the_same_millisecond in [1, 2, 51] {
+        let mut w = World::new();
+        let window = w.open();
+        let first = w.open_tab(&window, PAGE);
+        let others: Vec<TabId> = (0..50)
+            .map(|i| w.open_tab(&window, &format!("https://other{i}.example/")))
+            .collect();
+        let moment = w.now;
+        for (at, tab) in std::iter::once(first).chain(others).enumerate() {
+            if at < in_the_same_millisecond {
+                w.now = moment;
+            }
+            w.act(close(vec![tab]));
+        }
+        let entries = &w.state.closed.tabs;
+        let same = entries
+            .iter()
+            .filter(|c| c.closed_at == entries[0].closed_at);
+        assert_eq!(same.count(), in_the_same_millisecond.max(2) - 1);
+        let kept = listed(&w.state);
+        assert_eq!(kept.len(), 50, "{in_the_same_millisecond}");
+        assert!(!kept.contains(&PAGE), "{in_the_same_millisecond}");
     }
-    let kept = listed(&w.state);
-    assert_eq!(kept.len(), 50);
-    assert!(!kept.contains(&PAGE));
 }

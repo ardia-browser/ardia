@@ -619,6 +619,7 @@ struct AdapterTests {
     let source = scratch.root.appending(path: "secret.pdf")
     try Data(count: 2048).write(to: source)
     let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let web = WebSession(snapshots: TabSnapshotStore(directory: nil), downloads: center, sessions: SessionStateStore(directory: nil))
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     center.observer = recorder
     let model = AppModel(core: runtime)
@@ -630,8 +631,8 @@ struct AdapterTests {
       downloadsDirectory: downloads,
       actions: LibraryActions(
         cancelDownload: { center.cancel(activityID: $0) },
-        retryDownload: { _ in false },
-        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, downloads: center) },
+        retryDownload: { _, _ in false },
+        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, web: web) },
         spaces: { SpacesState(sync: .off) },
         privateDownloads: { LiveLibrarySource.privateItems(from: center, showingPrivate: model.isShowingPrivate) },
         removePrivateDownloads: { LiveLibrarySource.removePrivateDownloads($0, showingPrivate: model.isShowingPrivate, from: center) }
@@ -728,10 +729,11 @@ struct AdapterTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let model = AppModel(core: runtime)
+    let web = ClearOnLeavingTests.session(in: nil)
     let library = LiveLibrarySource(
       runtime: runtime, downloadsDirectory: nil,
       actions: LibraryActions(
-        cancelDownload: { _ in }, retryDownload: { LiveLibrarySource.retryDownload($0, model: model) }, spaces: { SpacesState(sync: .off) }))
+        cancelDownload: { _ in }, retryDownload: { LiveLibrarySource.retryDownload($0, from: $1, model: model, web: web) }, spaces: { SpacesState(sync: .off) }))
     let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
     let remote = try #require(URL(string: "https://files.example/report.pdf?id=7"))
     func fail(_ source: URL?) -> String {

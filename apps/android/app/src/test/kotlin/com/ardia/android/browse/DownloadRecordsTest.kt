@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,10 +61,11 @@ class DownloadRecordsTest {
     private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val saved = CopyOnWriteArrayList<DownloadRecord>()
+    private val removed = CopyOnWriteArrayList<Pair<String, List<DownloadState>>>()
     private val app = RuntimeEnvironment.getApplication()
     private val system = SystemDownloads(app, maxRunning = 1, freeSpace = { Long.MAX_VALUE })
     private val center = runBlocking(main) {
-        DownloadCenter(scope, system) { record ->
+        DownloadCenter(scope, system, { id -> removed += id to saved.map { it.state } }) { record ->
             if (record.state == DownloadState.RUNNING) delay(100)
             saved += record
         }
@@ -110,6 +112,35 @@ class DownloadRecordsTest {
         assertNotNull(cancelled.finishedMs)
         assertEquals("Cancelled", failedDownloadDetail(cancelled))
         assertEquals("files.example", failedDownloadDetail(cancelled.copy(state = DownloadState.FAILED)))
+    }
+
+    @Test
+    fun aRetryRemovesTheFailedRowOnceItsOwnRowIsSaved() {
+        val transfer = Transfer("a.bin")
+        val retry = transfer.download(isPrivate = false).copy(retryOf = "failed")
+        runBlocking(main) {
+            assertTrue(center.ask(retry))
+            assertTrue(center.confirm(retry))
+        }
+        waitUntil { removed.isNotEmpty() }
+        assertEquals(listOf("failed" to listOf(DownloadState.RUNNING)), removed.toList())
+        transfer.release.countDown()
+        waitUntil { states("a.bin").size == 2 }
+        assertEquals(1, removed.size)
+    }
+
+    @Test
+    fun aRetryThatIsDeclinedOrCannotStartKeepsTheFailedRow() {
+        val declined = Transfer("a.bin").download(isPrivate = false).copy(retryOf = "failed")
+        val unsupported = PageDownload("ftp://files.example/b.bin", "b.bin", null, 0L, null, null, null, isPrivate = false, retryOf = "failed")
+        runBlocking(main) {
+            assertTrue(center.ask(declined))
+            assertTrue(center.decline(declined))
+            assertTrue(center.ask(unsupported))
+            assertFalse(center.confirm(unsupported))
+        }
+        finishAnotherAfter()
+        assertEquals(emptyList<Any>(), removed.toList())
     }
 
     @Test

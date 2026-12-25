@@ -26,12 +26,13 @@ import java.util.concurrent.ConcurrentHashMap
 class DownloadCenter internal constructor(
     scope: CoroutineScope,
     private val system: SystemDownloads,
-    save: suspend (DownloadRecord) -> Unit,
+    private val remove: suspend (String) -> Unit = {},
+    private val save: suspend (DownloadRecord) -> Unit,
 ) {
     constructor(context: Context, store: CoreStore, engine: () -> PageEngine?, scope: CoroutineScope) :
-        this(scope, SystemDownloads(context, engine), { store.downloads.put(it) })
+        this(scope, SystemDownloads(context, engine), { store.downloads.remove(listOf(it)) }, { store.downloads.put(it) })
 
-    private val writes = Channel<DownloadRecord>(Channel.UNLIMITED)
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val records = ConcurrentHashMap<Long, DownloadRecord>()
     private val countWindows = ConcurrentHashMap<Long, Long>()
     private val finishedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -50,7 +51,7 @@ class DownloadCenter internal constructor(
 
     init {
         scope.launch {
-            for (record in writes) runCatching { save(record) }
+            for (write in writes) runCatching { write() }
         }
         scope.launch {
             system.cancellations.collect { cancelled ->
@@ -101,6 +102,7 @@ class DownloadCenter internal constructor(
         records[started.id] = record
         if (!download.isPrivate) NativeTelemetry.window()?.let { countWindows[started.id] = it }
         if (!download.isPrivate) put(record)
+        download.retryOf?.let { failed -> writes.trySend { remove(failed) } }
         return true
     }
 
@@ -109,7 +111,7 @@ class DownloadCenter internal constructor(
     internal fun isTracking(id: Long): Boolean = records.containsKey(id)
 
     private fun put(record: DownloadRecord) {
-        writes.trySend(record)
+        writes.trySend { save(record) }
     }
 }
 

@@ -296,6 +296,22 @@ fn sidebar_move() -> impl Strategy<Value = Op> {
     ]
 }
 
+fn pinning_move() -> impl Strategy<Value = Op> {
+    let n = any::<u8>();
+    prop_oneof![
+        2 => Just(Op::OpenWindow(0, false)),
+        1 => n.prop_map(Op::FocusWindow),
+        2 => (n, any::<bool>()).prop_map(|(w, bg)| Op::NewTab(w, true, None, bg)),
+        4 => n.prop_map(Op::Activate),
+        5 => (n, 0u8..3).prop_map(|(t, p)| Op::Pin(t, p)),
+        4 => n.prop_map(Op::Navigate),
+        4 => (n, any::<bool>()).prop_map(|(t, audible)| Op::Commit(t, audible)),
+        2 => (n, any::<bool>()).prop_map(|(t, typed)| Op::PinnedUrl(t, typed)),
+        2 => n.prop_map(Op::Sleep),
+        1 => (n, any::<bool>()).prop_map(|(t, last)| Op::Close(vec![t], last)),
+    ]
+}
+
 fn op() -> impl Strategy<Value = Op> {
     let n = any::<u8>();
     let some = || proptest::collection::vec(any::<u8>(), 1..4);
@@ -1037,6 +1053,33 @@ proptest! {
     fn any_sequence_of_actions_keeps_the_state_consistent(ops in proptest::collection::vec(op(), 1..90)) {
         keeps_the_state_consistent(&ops)?;
     }
+
+    #[test]
+    fn sharing_tabs_on_and_off_never_loses_a_page(ops in proptest::collection::vec(pinning_move(), 1..40)) {
+        switching_sharing_keeps_every_page(&ops)?;
+    }
+}
+
+fn switching_sharing_keeps_every_page(ops: &[Op]) -> Result<(), TestCaseError> {
+    let mut w = World::new();
+    w.open();
+    for op in ops {
+        if let Some(action) = action(&w.state, op) {
+            let _ = w.try_act(action);
+        }
+    }
+    for shared in [true, false] {
+        let before = w.state.clone();
+        let switch = Action::UpdateSettings {
+            patch: SettingsPatch::new().set("shareTabsAcrossWindows", shared),
+            from_sync: false,
+        };
+        w.act(switch.clone());
+        check_invariants(&w.state);
+        let lost = lost_for_good(&before, &switch, &w.state, w.now);
+        prop_assert!(lost.is_empty(), "sharing: {} lost {:?}", shared, lost);
+    }
+    Ok(())
 }
 
 fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
@@ -1942,4 +1985,107 @@ fn deleting_a_profile_two_windows_show_through_one_mirrored_tile_moves_both_off_
     for window in [&first, &second] {
         assert_ne!(w.state.windows[window].profile_id, profile);
     }
+}
+
+#[test]
+fn known_sharing_losses_stay_fixed() {
+    let share = Op::Settings(4);
+    let window = || Op::OpenWindow(0, false);
+    let page = |w| Op::NewTab(w, true, None, false);
+    let sequences = [
+        vec![
+            Op::Navigate(0),
+            Op::Activate(0),
+            Op::Pin(0, 1),
+            Op::PinnedUrl(0, true),
+            window(),
+            Op::Pin(44, 0),
+            Op::NewTab(0, false, None, false),
+            Op::NewTab(0, false, None, false),
+            Op::Navigate(23),
+            Op::FocusWindow(0),
+            Op::FocusWindow(0),
+            Op::Settings(242),
+        ],
+        vec![
+            Op::Navigate(0),
+            Op::Pin(0, 1),
+            Op::Commit(0, false),
+            window(),
+            window(),
+            Op::Pin(24, 0),
+            window(),
+            share.clone(),
+        ],
+        vec![
+            page(0),
+            Op::Pin(125, 1),
+            Op::Commit(11, false),
+            Op::Close(vec![104], false),
+            window(),
+            Op::PinnedUrl(17, true),
+            share.clone(),
+            Op::Pin(80, 0),
+        ],
+        vec![
+            Op::Navigate(0),
+            share.clone(),
+            window(),
+            Op::Activate(20),
+            Op::Pin(108, 1),
+            Op::PinnedUrl(70, true),
+            Op::Commit(60, false),
+            page(1),
+            Op::Pin(116, 0),
+        ],
+        vec![
+            window(),
+            Op::Pin(85, 1),
+            window(),
+            page(0),
+            page(0),
+            Op::Navigate(37),
+            Op::PinnedUrl(1, true),
+            Op::Navigate(21),
+            Op::Activate(0),
+            Op::Activate(106),
+            window(),
+            share.clone(),
+            Op::Pin(206, 0),
+            Op::Commit(8, false),
+        ],
+        vec![
+            Op::Pin(0, 1),
+            window(),
+            Op::Pin(32, 0),
+            Op::Navigate(47),
+            Op::Commit(87, false),
+            share.clone(),
+            window(),
+            Op::Close(vec![0], false),
+        ],
+        vec![
+            Op::Navigate(0),
+            Op::Pin(0, 1),
+            window(),
+            page(44),
+            window(),
+            Op::Close(vec![23], false),
+            window(),
+            Op::Move(71, 144, 0),
+            Op::Pin(82, 0),
+            Op::Pin(114, 1),
+            Op::Navigate(190),
+            Op::PinnedUrl(116, true),
+            Op::Commit(206, false),
+            share,
+            Op::Pin(211, 1),
+        ],
+    ];
+    let losing: Vec<_> = sequences
+        .iter()
+        .enumerate()
+        .filter_map(|(n, ops)| Some((n, keeps_the_state_consistent(ops).err()?)))
+        .collect();
+    assert!(losing.is_empty(), "{losing:#?}");
 }

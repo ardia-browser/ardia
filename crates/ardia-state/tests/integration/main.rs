@@ -74,6 +74,7 @@ mod shared_tab_close;
 mod shared_tab_moves;
 mod shared_tabs;
 mod shared_ungroup;
+mod sharing_keeps_pages;
 mod shown_counts;
 mod split_end_keeps_pages;
 mod split_unsplit_origins;

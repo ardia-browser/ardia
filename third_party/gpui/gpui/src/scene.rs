@@ -23,8 +23,8 @@ mod underlay;
 mod visual_effect;
 
 pub use group::{
-    CompositedGroup, GlassHole, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch,
-    ScrollBlur,
+    CompositedGroup, GlassClip, GlassHole, LiftedGlassBacking, NativeGlassSurface, PaintGroup,
+    SceneBatch, ScrollBlur,
 };
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};

@@ -7415,5 +7415,9 @@ test("plugin slots cap deferred priority below chrome overlays and GPUI occludes
   assert.match(gpuiGroup, /!group\.surface_occluded/, "composited_group must omit fully occluded NativeGlassSurface");
 
   const macGroups = read("third_party/gpui/gpui_macos/src/window/composited_groups.rs");
-  assert.match(macGroups, /fn apply_container_holes\(/, "macOS CompositedLayer must apply even-odd masks for partial glass holes");
+  assert.match(macGroups, /fn apply_container_mask\(/, "macOS CompositedLayer must apply container masks for partial glass holes and rounded clips");
+  assert.match(macGroups, /new_copy_by_subtracting_path/, "macOS container masks must subtract holes via boolean CGPath ops so overlapping holes never cancel");
+
+  const retained = read("third_party/gpui/gpui/src/fast/retained.rs");
+  assert.match(retained, /pub\(crate\) deferred_priority_cap:/, "RetainedContext must record deferred_priority_cap across cached subtrees");
 });

@@ -7,8 +7,8 @@ use super::{
     },
 };
 use gpui::{
-    Bounds, CompositedGroup, DevicePixels, GlassHole, LiquidGlassRegion, LiquidGlassStyle, Rgba,
-    ScaledPixels, Size,
+    Bounds, CompositedGroup, DevicePixels, GlassClip, GlassHole, LiquidGlassRegion,
+    LiquidGlassStyle, Rgba, ScaledPixels, Size,
 };
 use gpui_apple::metal_renderer::DrawablesInUse;
 use objc2::{
@@ -17,6 +17,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Bool, ProtocolObject},
 };
 use objc2_app_kit::{NSView, NSWindowOrderingMode};
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGMutablePath, CGPath};
 use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 use objc2_metal::{MTLPixelFormat, MTLTexture};
@@ -204,9 +205,70 @@ fn surface_frame_in_container(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ContainerHole {
+pub(super) struct ContainerClip {
     pub(super) frame: [f64; 4],
     pub(super) radii: [f64; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ContainerHole {
+    pub(super) frame: [f64; 4],
+    pub(super) clip: [f64; 4],
+    pub(super) radii: [f64; 4],
+    pub(super) triangle: Option<[[f64; 2]; 3]>,
+}
+
+fn rect_in_container(
+    bounds: Bounds<ScaledPixels>,
+    pixels: PixelRect,
+    scale_factor: f64,
+) -> Option<[f64; 4]> {
+    let points = |value: f32| f64::from(value) / scale_factor;
+    let width = points(bounds.size.width.0);
+    let height = points(bounds.size.height.0);
+    if !(width > 0. && height > 0.) {
+        return None;
+    }
+    let top = points(bounds.origin.y.0) - f64::from(pixels.y) / scale_factor;
+    Some([
+        points(bounds.origin.x.0) - f64::from(pixels.x) / scale_factor,
+        f64::from(pixels.height) / scale_factor - top - height,
+        width,
+        height,
+    ])
+}
+
+fn clamped_radii(
+    c: gpui::Corners<ScaledPixels>,
+    width: f64,
+    height: f64,
+    scale_factor: f64,
+) -> [f64; 4] {
+    let max_r = (width.min(height) * 0.5).max(0.);
+    let clamp = |r: f32| {
+        let v = f64::from(r) / scale_factor;
+        if v.is_finite() && v > 0. {
+            v.min(max_r)
+        } else {
+            0.
+        }
+    };
+    [
+        clamp(c.top_left.0),
+        clamp(c.top_right.0),
+        clamp(c.bottom_right.0),
+        clamp(c.bottom_left.0),
+    ]
+}
+
+fn clip_in_container(
+    clip: &GlassClip,
+    pixels: PixelRect,
+    scale_factor: f64,
+) -> Option<ContainerClip> {
+    let frame = rect_in_container(clip.bounds, pixels, scale_factor)?;
+    let radii = clamped_radii(clip.corner_radii, frame[2], frame[3], scale_factor);
+    Some(ContainerClip { frame, radii })
 }
 
 fn hole_in_container(
@@ -214,37 +276,25 @@ fn hole_in_container(
     pixels: PixelRect,
     scale_factor: f64,
 ) -> Option<ContainerHole> {
-    let points = |value: f32| f64::from(value) / scale_factor;
-    let width = points(hole.bounds.size.width.0);
-    let height = points(hole.bounds.size.height.0);
-    if !(width > 0. && height > 0.) {
-        return None;
-    }
-    let top = points(hole.bounds.origin.y.0) - f64::from(pixels.y) / scale_factor;
-    let frame = [
-        points(hole.bounds.origin.x.0) - f64::from(pixels.x) / scale_factor,
-        f64::from(pixels.height) / scale_factor - top - height,
-        width,
-        height,
-    ];
-    let c = hole.corner_radii;
-    let max_r = (width.min(height) * 0.5).max(0.);
-    let clamp = |r: f32| {
-        let v = points(r);
-        if v.is_finite() && v > 0. {
-            v.min(max_r)
-        } else {
-            0.
-        }
-    };
+    let frame = rect_in_container(hole.bounds, pixels, scale_factor)?;
+    let clip = rect_in_container(hole.clip, pixels, scale_factor)?;
+    let radii = clamped_radii(hole.corner_radii, frame[2], frame[3], scale_factor);
+    let triangle = hole.triangle.map(|tri| {
+        let height_pt = f64::from(pixels.height) / scale_factor;
+        let ox = f64::from(pixels.x) / scale_factor;
+        let oy = f64::from(pixels.y) / scale_factor;
+        tri.map(|p| {
+            [
+                f64::from(p.x.0) / scale_factor - ox,
+                height_pt - (f64::from(p.y.0) / scale_factor - oy),
+            ]
+        })
+    });
     Some(ContainerHole {
         frame,
-        radii: [
-            clamp(c.top_left.0),
-            clamp(c.top_right.0),
-            clamp(c.bottom_right.0),
-            clamp(c.bottom_left.0),
-        ],
+        clip,
+        radii,
+        triangle,
     })
 }
 
@@ -253,6 +303,16 @@ fn add_rounded_rect(
     [left, bottom, width, height]: [f64; 4],
     [tl, tr, br, bl]: [f64; 4],
 ) {
+    if tl == 0. && tr == 0. && br == 0. && bl == 0. {
+        unsafe {
+            CGMutablePath::add_rect(
+                Some(path),
+                ptr::null(),
+                NSRect::new(NSPoint::new(left, bottom), NSSize::new(width, height)),
+            );
+        }
+        return;
+    }
     let (right, top) = (left + width, bottom + height);
     let no_transform = ptr::null();
     unsafe {
@@ -281,37 +341,97 @@ fn add_rounded_rect(
     CGMutablePath::close_subpath(Some(path));
 }
 
-fn apply_container_holes(container: &NSView, size: [f64; 2], holes: &[ContainerHole]) {
+fn rect_cg_path([left, bottom, width, height]: [f64; 4]) -> CFRetained<CGPath> {
+    let path = CGMutablePath::new();
+    unsafe {
+        CGMutablePath::add_rect(
+            Some(&path),
+            ptr::null(),
+            NSRect::new(NSPoint::new(left, bottom), NSSize::new(width, height)),
+        );
+    }
+    CGPath::new_copy(Some(&path)).expect("cg path copy")
+}
+
+fn rounded_rect_cg_path(frame: [f64; 4], radii: [f64; 4]) -> CFRetained<CGPath> {
+    let path = CGMutablePath::new();
+    add_rounded_rect(&path, frame, radii);
+    CGPath::new_copy(Some(&path)).expect("cg path copy")
+}
+
+fn triangle_cg_path(points: [[f64; 2]; 3]) -> CFRetained<CGPath> {
+    let path = CGMutablePath::new();
+    unsafe {
+        CGMutablePath::move_to_point(Some(&path), ptr::null(), points[0][0], points[0][1]);
+        CGMutablePath::add_line_to_point(Some(&path), ptr::null(), points[1][0], points[1][1]);
+        CGMutablePath::add_line_to_point(Some(&path), ptr::null(), points[2][0], points[2][1]);
+    }
+    CGMutablePath::close_subpath(Some(&path));
+    CGPath::new_copy(Some(&path)).expect("cg path copy")
+}
+
+fn build_container_mask_path(
+    size: [f64; 2],
+    rounded_clips: &[ContainerClip],
+    holes: &[ContainerHole],
+) -> CFRetained<CGPath> {
+    let mut visible = rect_cg_path([0., 0., size[0], size[1]]);
+    for clip in rounded_clips {
+        let clip_path = rounded_rect_cg_path(clip.frame, clip.radii);
+        if let Some(next) =
+            CGPath::new_copy_by_intersecting_path(Some(&visible), Some(&clip_path), false)
+        {
+            visible = next;
+        }
+    }
+    for hole in holes {
+        let mut hole_path = match hole.triangle {
+            Some(tri) => triangle_cg_path(tri),
+            None => rounded_rect_cg_path(hole.frame, hole.radii),
+        };
+        if hole.clip != hole.frame {
+            let clip_path = rect_cg_path(hole.clip);
+            if let Some(next) =
+                CGPath::new_copy_by_intersecting_path(Some(&hole_path), Some(&clip_path), false)
+            {
+                hole_path = next;
+            }
+        }
+        if let Some(next) =
+            CGPath::new_copy_by_subtracting_path(Some(&visible), Some(&hole_path), false)
+        {
+            visible = next;
+        }
+    }
+    visible
+}
+
+fn apply_container_mask(
+    container: &NSView,
+    size: [f64; 2],
+    rounded_clips: &[ContainerClip],
+    holes: &[ContainerHole],
+) {
     let backing: Option<Retained<AnyObject>> = unsafe { msg_send![container, layer] };
     let Some(backing) = backing else {
         return;
     };
-    if holes.is_empty() {
+    if rounded_clips.is_empty() && holes.is_empty() {
         unsafe {
             let _: () = msg_send![&*backing, setMask: ptr::null::<AnyObject>()];
         }
         return;
     }
     let mask = mask_layer(&backing, true);
-    let path = CGMutablePath::new();
+    let path = build_container_mask_path(size, rounded_clips, holes);
     let [width, height] = size;
-    unsafe {
-        CGMutablePath::add_rect(
-            Some(&path),
-            ptr::null(),
-            NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height)),
-        );
-    }
-    for hole in holes {
-        add_rounded_rect(&path, hole.frame, hole.radii);
-    }
-    let cg_path: *const CGPath = &**path;
+    let cg_path: *const CGPath = &*path;
     unsafe {
         let _: () = msg_send![
             &*mask,
             setFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
         ];
-        let _: () = msg_send![&*mask, setFillRule: ns_string!("even-odd")];
+        let _: () = msg_send![&*mask, setFillRule: ns_string!("non-zero")];
         let _: () = msg_send![&*mask, setPath: cg_path];
         let _: () = msg_send![&*backing, setMask: &*mask];
     }
@@ -328,6 +448,7 @@ pub(super) struct ContainerPlacement {
     pub(super) glass_frame: Option<[f64; 4]>,
     pub(super) clipped: bool,
     pub(super) children: Vec<ChildGlass>,
+    pub(super) rounded_clips: Vec<ContainerClip>,
     pub(super) holes: Vec<ContainerHole>,
 }
 
@@ -385,6 +506,14 @@ impl CompositedLayout {
                             .iter()
                             .map(|region| {
                                 ChildGlass::on(region, prepared.pixels, stage_origin, scale_factor)
+                            })
+                            .collect(),
+                        rounded_clips: prepared
+                            .group
+                            .rounded_clips
+                            .iter()
+                            .filter_map(|clip| {
+                                clip_in_container(clip, prepared.pixels, scale_factor)
                             })
                             .collect(),
                         holes: prepared
@@ -546,12 +675,19 @@ impl CompositedLayer {
                 }
             }
         }
-        let holes_changed = self.applied.as_ref().is_none_or(|applied| {
+        let mask_changed = self.applied.as_ref().is_none_or(|applied| {
             applied.holes != placement.holes
-                || (!placement.holes.is_empty() && applied.frame[2..4] != placement.frame[2..4])
+                || applied.rounded_clips != placement.rounded_clips
+                || ((!placement.holes.is_empty() || !placement.rounded_clips.is_empty())
+                    && applied.frame[2..4] != placement.frame[2..4])
         });
-        if holes_changed {
-            apply_container_holes(&self.container, [width, height], &placement.holes);
+        if mask_changed {
+            apply_container_mask(
+                &self.container,
+                [width, height],
+                &placement.rounded_clips,
+                &placement.holes,
+            );
         }
         if let Some(glass) = &self.glass {
             if glass.frame() != glass_rect {
@@ -1095,6 +1231,7 @@ mod tests {
                 tint: None,
             }),
             glass_children: Vec::new(),
+            rounded_clips: Vec::new(),
             holes: Vec::new(),
         }
     }
@@ -1206,6 +1343,7 @@ mod tests {
                     effects: vec![key],
                     glass: None,
                     glass_children: Vec::new(),
+                    rounded_clips: Vec::new(),
                     holes: Vec::new(),
                 },
                 pixels: PixelRect {
@@ -1254,6 +1392,7 @@ mod tests {
             effects: vec![7],
             glass: None,
             glass_children: Vec::new(),
+            rounded_clips: Vec::new(),
             holes: Vec::new(),
         };
         let mut composited = CompositedHost::default();
@@ -1332,6 +1471,7 @@ mod tests {
                 alpha: 0.4,
                 triangle: None,
             }],
+            rounded_clips: Vec::new(),
             holes: Vec::new(),
         };
         let mut composited = CompositedHost::default();
@@ -1596,6 +1736,7 @@ mod tests {
                 tint: None,
             }),
             glass_children: Vec::new(),
+            rounded_clips: Vec::new(),
             holes: Vec::new(),
         };
         let mut composited = CompositedHost::default();
@@ -1648,7 +1789,9 @@ mod tests {
         let mut group = test_glass_group();
         group.holes.push(GlassHole {
             bounds: scaled(20., 20., 100., 100.),
+            clip: scaled(20., 20., 100., 100.),
             corner_radii: gpui::Corners::all(ScaledPixels(16.)),
+            triangle: None,
         });
         let mut composited = CompositedHost::default();
         let groups = composited
@@ -1687,5 +1830,77 @@ mod tests {
         cleared_layout.containers[0].holes.clear();
         let containers = composited.place(&cleared_layout, &host, &gpui_view);
         assert!(!has_mask(containers[0].view));
+    }
+
+    #[test]
+    fn mask_subtracts_overlapping_duplicate_clipped_triangle_holes_and_keeps_rounded_clip() {
+        let contains = |path: &CGPath, x: f64, y: f64| unsafe {
+            CGPath::contains_point(Some(path), ptr::null(), NSPoint::new(x, y), false)
+        };
+        let overlap = build_container_mask_path(
+            [100., 100.],
+            &[],
+            &[
+                ContainerHole {
+                    frame: [0., 0., 60., 60.],
+                    clip: [0., 0., 60., 60.],
+                    radii: [0.; 4],
+                    triangle: None,
+                },
+                ContainerHole {
+                    frame: [30., 30., 60., 60.],
+                    clip: [30., 30., 60., 60.],
+                    radii: [0.; 4],
+                    triangle: None,
+                },
+                ContainerHole {
+                    frame: [30., 30., 60., 60.],
+                    clip: [30., 30., 60., 60.],
+                    radii: [0.; 4],
+                    triangle: None,
+                },
+            ],
+        );
+        assert!(!contains(&overlap, 31., 31.));
+        assert!(!contains(&overlap, 10., 10.));
+        assert!(!contains(&overlap, 80., 80.));
+        assert!(contains(&overlap, 10., 90.));
+
+        let clipped_round = build_container_mask_path(
+            [100., 100.],
+            &[ContainerClip {
+                frame: [0., 0., 100., 100.],
+                radii: [40., 40., 40., 40.],
+            }],
+            &[],
+        );
+        assert!(!contains(&clipped_round, 2., 2.));
+        assert!(contains(&clipped_round, 50., 50.));
+
+        let clipped_hole_only = build_container_mask_path(
+            [100., 100.],
+            &[],
+            &[ContainerHole {
+                frame: [0., 0., 100., 100.],
+                clip: [1., 0., 99., 100.],
+                radii: [40., 40., 40., 40.],
+                triangle: None,
+            }],
+        );
+        assert!(contains(&clipped_hole_only, 2., 2.));
+        assert!(!contains(&clipped_hole_only, 50., 50.));
+
+        let tri_mask = build_container_mask_path(
+            [100., 100.],
+            &[],
+            &[ContainerHole {
+                frame: [0., 0., 100., 100.],
+                clip: [0., 0., 100., 100.],
+                radii: [0.; 4],
+                triangle: Some([[0., 0.], [100., 0.], [50., 100.]]),
+            }],
+        );
+        assert!(!contains(&tri_mask, 50., 20.));
+        assert!(contains(&tri_mask, 5., 90.));
     }
 }

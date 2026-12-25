@@ -12,26 +12,8 @@ pub const POPUP_PRIORITY: usize = 7;
 pub const DIALOG_PRIORITY: usize = 9;
 pub const DIALOG_POPOVER_PRIORITY: usize = 10;
 
-pub const fn slot_priority_cap(slot: crate::chrome_slots::SlotId) -> usize {
-    use crate::chrome_slots::SlotId;
-    match slot {
-        SlotId::OmniboxPopup
-        | SlotId::OmniboxResultRow
-        | SlotId::OmniboxInput
-        | SlotId::DownloadsPopover
-        | SlotId::TabHoverCard
-        | SlotId::ProfileSwitcher
-        | SlotId::TabSwitcherRoot
-        | SlotId::ToastRoot
-        | SlotId::FindBar
-        | SlotId::PeekRoot
-        | SlotId::MenusTab
-        | SlotId::MenusGroup
-        | SlotId::MenusPage
-        | SlotId::MenusToolbar
-        | SlotId::MenusApp => POPOVER_PRIORITY,
-        _ => PLUGIN_OVERLAY_PRIORITY,
-    }
+pub const fn slot_priority_cap(_slot: crate::chrome_slots::SlotId) -> usize {
+    PLUGIN_OVERLAY_PRIORITY
 }
 
 pub const fn command_panel_priority(
@@ -69,6 +51,8 @@ mod tests {
             assert!(MENU_PRIORITY_BASE < POPUP_PRIORITY);
             assert!(POPUP_PRIORITY < DIALOG_PRIORITY);
             assert!(DIALOG_PRIORITY < DIALOG_POPOVER_PRIORITY);
+            assert!(slot_priority_cap(crate::chrome_slots::SlotId::ToastRoot) < POPOVER_PRIORITY);
+            assert!(slot_priority_cap(crate::chrome_slots::SlotId::ContentRoot) < POPOVER_PRIORITY);
         }
     }
 

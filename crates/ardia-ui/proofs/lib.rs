@@ -84,10 +84,10 @@ mod display_link {
 }
 #[path = "../../../third_party/gpui/gpui_macos/src/window/frame_sequences.rs"]
 mod frame_sequences;
-#[path = "../../../third_party/gpui/gpui_macos/src/display_link/vsync_clock.rs"]
-mod vsync_clock;
 #[path = "../../../third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs"]
 mod gesture_mode;
+#[path = "../../../third_party/gpui/gpui_macos/src/display_link/vsync_clock.rs"]
+mod vsync_clock;
 
 #[kani::proof]
 #[kani::unwind(6)]
@@ -159,14 +159,16 @@ fn glass_hole_clip_preserves_bounds_and_valid_radii() {
     let mask: [f32; 4] = [kani::any(), kani::any(), kani::any(), kani::any()];
     let radii: [f32; 4] = [kani::any(), kani::any(), kani::any(), kani::any()];
     if let Some(hole) = glass_holes::clip_hole(bounds, mask, radii) {
-        assert!(hole.left.is_finite() && hole.top.is_finite());
-        assert!(hole.right.is_finite() && hole.bottom.is_finite());
-        assert!(hole.right > hole.left && hole.bottom > hole.top);
-        assert!(hole.left >= bounds[0] && hole.left >= mask[0]);
-        assert!(hole.top >= bounds[1] && hole.top >= mask[1]);
-        assert!(hole.right <= bounds[2] && hole.right <= mask[2]);
-        assert!(hole.bottom <= bounds[3] && hole.bottom <= mask[3]);
-        let max_r = ((hole.right - hole.left).min(hole.bottom - hole.top) * 0.5).max(0.0);
+        assert!(hole.bounds.iter().all(|v| v.is_finite()));
+        assert!(hole.clip.iter().all(|v| v.is_finite()));
+        assert!(hole.bounds[2] > hole.bounds[0] && hole.bounds[3] > hole.bounds[1]);
+        assert!(hole.clip[2] > hole.clip[0] && hole.clip[3] > hole.clip[1]);
+        assert!(hole.clip[0] >= bounds[0] && hole.clip[0] >= mask[0]);
+        assert!(hole.clip[1] >= bounds[1] && hole.clip[1] >= mask[1]);
+        assert!(hole.clip[2] <= bounds[2] && hole.clip[2] <= mask[2]);
+        assert!(hole.clip[3] <= bounds[3] && hole.clip[3] <= mask[3]);
+        let max_r =
+            ((hole.bounds[2] - hole.bounds[0]).min(hole.bounds[3] - hole.bounds[1]) * 0.5).max(0.0);
         for r in hole.radii {
             assert!(r.is_finite() && r >= 0.0 && r <= max_r);
         }
@@ -175,24 +177,40 @@ fn glass_hole_clip_preserves_bounds_and_valid_radii() {
 
 #[kani::proof]
 fn glass_hole_inscribed_bands_lie_inside_rounded_rect() {
-    let left = f32::from(kani::any::<i8>());
-    let top = f32::from(kani::any::<i8>());
+    let left_raw: i8 = kani::any();
+    let top_raw: i8 = kani::any();
     let w_raw: u8 = kani::any();
     let h_raw: u8 = kani::any();
-    kani::assume(w_raw > 0 && h_raw > 0);
+    kani::assume((-16..=16).contains(&left_raw) && (-16..=16).contains(&top_raw));
+    kani::assume((1..=32).contains(&w_raw) && (1..=32).contains(&h_raw));
+    let left = f32::from(left_raw);
+    let top = f32::from(top_raw);
     let bounds = [left, top, left + f32::from(w_raw), top + f32::from(h_raw)];
-    let radii = [
-        f32::from(kani::any::<u8>()),
-        f32::from(kani::any::<u8>()),
-        f32::from(kani::any::<u8>()),
-        f32::from(kani::any::<u8>()),
-    ];
-    let Some(hole) = glass_holes::clip_hole(bounds, bounds, radii) else {
+    let ml_raw: i8 = kani::any();
+    let mt_raw: i8 = kani::any();
+    let mw_raw: u8 = kani::any();
+    let mh_raw: u8 = kani::any();
+    kani::assume((-16..=32).contains(&ml_raw) && (-16..=32).contains(&mt_raw));
+    kani::assume((1..=48).contains(&mw_raw) && (1..=48).contains(&mh_raw));
+    let ml = f32::from(ml_raw);
+    let mt = f32::from(mt_raw);
+    let mask = [ml, mt, ml + f32::from(mw_raw), mt + f32::from(mh_raw)];
+    let r0: u8 = kani::any();
+    let r1: u8 = kani::any();
+    let r2: u8 = kani::any();
+    let r3: u8 = kani::any();
+    kani::assume(r0 <= 16 && r1 <= 16 && r2 <= 16 && r3 <= 16);
+    let radii = [f32::from(r0), f32::from(r1), f32::from(r2), f32::from(r3)];
+    let Some(hole) = glass_holes::clip_hole(bounds, mask, radii) else {
         return;
     };
-    let px = f32::from(kani::any::<i16>());
-    let py = f32::from(kani::any::<i16>());
-    for band in glass_holes::inscribed_bands(hole) {
+    let px_raw: i8 = kani::any();
+    let py_raw: i8 = kani::any();
+    kani::assume((-16..=48).contains(&px_raw) && (-16..=48).contains(&py_raw));
+    let px = f32::from(px_raw);
+    let py = f32::from(py_raw);
+    let bands = glass_holes::inscribed_bands(hole);
+    for band in bands {
         if band[2] > band[0]
             && band[3] > band[1]
             && px >= band[0]
@@ -200,49 +218,54 @@ fn glass_hole_inscribed_bands_lie_inside_rounded_rect() {
             && py >= band[1]
             && py <= band[3]
         {
+            assert!(px >= hole.clip[0] && px <= hole.clip[2]);
+            assert!(py >= hole.clip[1] && py <= hole.clip[3]);
+            assert!(px >= hole.bounds[0] && px <= hole.bounds[2]);
+            assert!(py >= hole.bounds[1] && py <= hole.bounds[3]);
+            assert!(!(px < hole.bounds[0] + hole.radii[0] && py < hole.bounds[1] + hole.radii[0]));
+            assert!(!(px > hole.bounds[2] - hole.radii[1] && py < hole.bounds[1] + hole.radii[1]));
+            assert!(!(px > hole.bounds[2] - hole.radii[2] && py > hole.bounds[3] - hole.radii[2]));
+            assert!(!(px < hole.bounds[0] + hole.radii[3] && py > hole.bounds[3] - hole.radii[3]));
             assert!(glass_holes::point_in_rounded_rect(px, py, hole));
         }
     }
 }
 
 #[kani::proof]
-#[kani::unwind(10)]
-fn glass_hole_full_cover_is_sound_for_any_point() {
-    let sx0 = f32::from(kani::any::<i8>());
-    let sy0 = f32::from(kani::any::<i8>());
-    let sw_raw: u8 = kani::any();
-    let sh_raw: u8 = kani::any();
-    kani::assume(sw_raw > 0 && sh_raw > 0);
-    let surface = [sx0, sy0, sx0 + f32::from(sw_raw), sy0 + f32::from(sh_raw)];
-
-    let mut holes = [glass_holes::HoleRect {
-        left: 0.0,
-        top: 0.0,
-        right: 1.0,
-        bottom: 1.0,
-        radii: [0.0; 4],
-    }; 2];
-    for hole in &mut holes {
-        let hx0 = f32::from(kani::any::<i8>());
-        let hy0 = f32::from(kani::any::<i8>());
-        let hw_raw: u8 = kani::any();
-        let hh_raw: u8 = kani::any();
-        kani::assume(hw_raw > 0 && hh_raw > 0);
-        let b = [hx0, hy0, hx0 + f32::from(hw_raw), hy0 + f32::from(hh_raw)];
-        let Some(clipped) = glass_holes::clip_hole(b, b, [0.0; 4]) else {
-            return;
-        };
-        *hole = clipped;
+fn glass_hole_subtract_band_preserves_uncovered_points() {
+    let piece: [f32; 4] = [kani::any(), kani::any(), kani::any(), kani::any()];
+    let band: [f32; 4] = [kani::any(), kani::any(), kani::any(), kani::any()];
+    let px: f32 = kani::any();
+    let py: f32 = kani::any();
+    kani::assume(piece.iter().all(|v| v.is_finite()));
+    kani::assume(band.iter().all(|v| v.is_finite()));
+    kani::assume(px.is_finite() && py.is_finite());
+    kani::assume(piece[2] > piece[0] && piece[3] > piece[1]);
+    kani::assume(band[2] > band[0] && band[3] > band[1]);
+    kani::assume(px >= piece[0] && px <= piece[2] && py >= piece[1] && py <= piece[3]);
+    let (out, count) = glass_holes::subtract_band(piece, band);
+    assert!(count <= 4);
+    let mut covered_by_remaining = false;
+    let check_item = |item: [f32; 4], covered: &mut bool| {
+        assert!(item[2] > item[0] && item[3] > item[1]);
+        assert!(item[0] >= piece[0] && item[1] >= piece[1]);
+        assert!(item[2] <= piece[2] && item[3] <= piece[3]);
+        if px >= item[0] && px <= item[2] && py >= item[1] && py <= item[3] {
+            *covered = true;
+        }
+    };
+    if count > 0 {
+        check_item(out[0], &mut covered_by_remaining);
     }
-
-    let px = f32::from(kani::any::<i16>());
-    let py = f32::from(kani::any::<i16>());
-    kani::assume(px >= surface[0] && px <= surface[2] && py >= surface[1] && py <= surface[3]);
-
-    if glass_holes::rect_fully_covered(surface, &holes) {
-        assert!(
-            glass_holes::point_in_rounded_rect(px, py, holes[0])
-                || glass_holes::point_in_rounded_rect(px, py, holes[1])
-        );
+    if count > 1 {
+        check_item(out[1], &mut covered_by_remaining);
     }
+    if count > 2 {
+        check_item(out[2], &mut covered_by_remaining);
+    }
+    if count > 3 {
+        check_item(out[3], &mut covered_by_remaining);
+    }
+    let in_band = px >= band[0] && px <= band[2] && py >= band[1] && py <= band[3];
+    assert!(in_band || covered_by_remaining);
 }

@@ -3806,6 +3806,8 @@ struct EscapingPluginView {
     plugin_clicks: Arc<std::sync::atomic::AtomicUsize>,
     cover: ardia_ui::window::layout::Rect,
     local_glass: Option<ardia_ui::window::layout::Rect>,
+    direct_color: u32,
+    nested_color: u32,
     tag: &'static str,
 }
 
@@ -3814,6 +3816,8 @@ impl Render for EscapingPluginView {
         let direct_clicks = Arc::clone(&self.plugin_clicks);
         let nested_clicks = Arc::clone(&self.plugin_clicks);
         let rect = self.cover;
+        let direct_color = self.direct_color;
+        let nested_color = self.nested_color;
         let glass_id = gpui::SharedString::from(format!("plugin-glass-{}", self.tag));
         let glass_surface = if let Some(local) = self.local_glass {
             ardia_ui::primitives::glass::glass_surface_styled(
@@ -3853,7 +3857,7 @@ impl Render for EscapingPluginView {
                     div()
                         .w(px(rect.w))
                         .h(px(rect.h))
-                        .bg(gpui::rgb(0xaa2244))
+                        .bg(gpui::rgb(direct_color))
                         .occlude()
                         .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
                             direct_clicks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -3866,7 +3870,7 @@ impl Render for EscapingPluginView {
                                         div()
                                             .w(px(rect.w))
                                             .h(px(rect.h))
-                                            .bg(gpui::rgb(0xbb3355))
+                                            .bg(gpui::rgb(nested_color))
                                             .occlude()
                                             .on_mouse_down(
                                                 gpui::MouseButton::Left,
@@ -3953,6 +3957,8 @@ fn plugin_glass_and_high_priority_deferred_stay_below_omnibox_across_slots(
             plugin_clicks: Arc::clone(&clicks),
             cover: plugin_pill,
             local_glass: Some(local_pill),
+            direct_color: 0xaa2244,
+            nested_color: 0xbb3355,
             tag: "content",
         })
     });
@@ -3961,6 +3967,8 @@ fn plugin_glass_and_high_priority_deferred_stay_below_omnibox_across_slots(
             plugin_clicks: Arc::clone(&clicks),
             cover: plugin_pill,
             local_glass: None,
+            direct_color: 0xcc4466,
+            nested_color: 0xdd5577,
             tag: "dock",
         })
     });
@@ -3969,6 +3977,8 @@ fn plugin_glass_and_high_priority_deferred_stay_below_omnibox_across_slots(
             plugin_clicks: Arc::clone(&clicks),
             cover: plugin_pill,
             local_glass: None,
+            direct_color: 0xee6688,
+            nested_color: 0xff7799,
             tag: "toolbar",
         })
     });
@@ -4062,13 +4072,29 @@ fn plugin_glass_and_high_priority_deferred_stay_below_omnibox_across_slots(
             .map(|region| region.order)
             .max()
             .expect("omnibox renders a liquid glass region");
-        let plugin_direct = gpui::Background::from(gpui::rgb(0xaa2244));
-        let plugin_nested = gpui::Background::from(gpui::rgb(0xbb3355));
-        for quad in &scene.quads {
-            if quad.background == plugin_direct || quad.background == plugin_nested {
+        let markers = [
+            ("content-direct", 0xaa2244),
+            ("content-nested", 0xbb3355),
+            ("dock-direct", 0xcc4466),
+            ("dock-nested", 0xdd5577),
+            ("toolbar-direct", 0xee6688),
+            ("toolbar-nested", 0xff7799),
+        ];
+        for (name, hex) in markers {
+            let color = gpui::Background::from(gpui::rgb(hex));
+            let matching: Vec<_> = scene
+                .quads
+                .iter()
+                .filter(|quad| quad.background == color && quad.bounds.intersects(&probe))
+                .collect();
+            assert!(
+                !matching.is_empty(),
+                "{name} deferred quad must be painted at the overlap so order and click isolation are actually exercised"
+            );
+            for quad in matching {
                 assert!(
                     quad.order < omnibox_glass_order,
-                    "plugin high-priority deferred quads must paint below the omnibox"
+                    "{name} deferred quad must paint below the omnibox"
                 );
             }
         }

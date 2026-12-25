@@ -514,4 +514,144 @@ mod tests {
             assert!(nested < chrome);
         });
     }
+
+    struct CachedPluginChild {
+        tick: usize,
+    }
+
+    impl Render for CachedPluginChild {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let color = if self.tick % 2 == 0 {
+                0x112233
+            } else {
+                0x223344
+            };
+            div().size(px(80.)).child(
+                deferred(
+                    div()
+                        .absolute()
+                        .left(px(10.))
+                        .top(px(10.))
+                        .size(px(60.))
+                        .bg(crate::rgb(color)),
+                )
+                .with_priority(999),
+            )
+        }
+    }
+
+    struct CachedExemptChild;
+
+    impl Render for CachedExemptChild {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size(px(80.)).child(CapElement {
+                cap: None,
+                child: deferred(
+                    div()
+                        .absolute()
+                        .left(px(10.))
+                        .top(px(10.))
+                        .size(px(60.))
+                        .bg(crate::rgb(0x445566)),
+                )
+                .with_priority(3)
+                .into_any_element(),
+            })
+        }
+    }
+
+    struct CachedCappedHost {
+        plugin: Entity<CachedPluginChild>,
+        exempt: Entity<CachedExemptChild>,
+        tick: usize,
+    }
+
+    impl Render for CachedCappedHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let _ = self.tick;
+            div()
+                .size_full()
+                .child(CapElement {
+                    cap: Some(0),
+                    child: div()
+                        .size_full()
+                        .child(
+                            self.plugin
+                                .clone()
+                                .cached(StyleRefinement::default().size(px(80.))),
+                        )
+                        .child(
+                            self.exempt
+                                .clone()
+                                .cached(StyleRefinement::default().size(px(80.))),
+                        )
+                        .into_any_element(),
+                })
+                .child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .left(px(10.))
+                            .top(px(10.))
+                            .size(px(60.))
+                            .bg(crate::rgb(0x778899)),
+                    )
+                    .with_priority(2),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn retained_splice_and_cached_reuse_preserve_priority_cap_and_exemption(
+        cx: &mut TestAppContext,
+    ) {
+        let plugin = cx.new(|_| CachedPluginChild { tick: 0 });
+        let exempt = cx.new(|_| CachedExemptChild);
+        let (host, cx) = cx.add_window_view({
+            let plugin = plugin.clone();
+            let exempt = exempt.clone();
+            |_, _| CachedCappedHost {
+                plugin,
+                exempt,
+                tick: 0,
+            }
+        });
+        cx.run_until_parked();
+
+        let assert_order = |cx: &mut VisualTestContext, plugin_hex: u32| {
+            cx.update(|window, _| {
+                let scene = window.rendered_scene();
+                let order_of = |hex: u32| {
+                    let target = crate::Hsla::from(crate::rgb(hex));
+                    scene
+                        .quads
+                        .iter()
+                        .find(|q| q.background.solid == target)
+                        .map(|q| q.order)
+                        .expect("quad painted")
+                };
+                let plugin_order = order_of(plugin_hex);
+                let mid_chrome = order_of(0x778899);
+                let exempt_order = order_of(0x445566);
+                assert!(plugin_order < mid_chrome);
+                assert!(mid_chrome < exempt_order);
+            });
+        };
+
+        assert_order(cx, 0x112233);
+
+        plugin.update(cx, |child, cx| {
+            child.tick += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_order(cx, 0x223344);
+
+        host.update(cx, |host, cx| {
+            host.tick += 1;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_order(cx, 0x223344);
+    }
 }

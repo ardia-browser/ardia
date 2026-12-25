@@ -129,6 +129,11 @@ DesktopExtensionView::DesktopExtensionView(
   registry_observation_.Observe(extensions::ExtensionRegistry::Get(context));
   hosts_observation_.Observe(extensions::ExtensionHostRegistry::Get(context));
   profile_observation_.Observe(Profile::FromBrowserContext(context));
+  tabs::TabInterface* tab = browser_->GetActiveTabInterface();
+  if (kind_ == DesktopExtensionViewKind::kPopup && tab) {
+    tab_detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
+        &DesktopExtensionView::OnTabWillDetach, base::Unretained(this)));
+  }
 }
 
 DesktopExtensionView::~DesktopExtensionView() {
@@ -351,6 +356,14 @@ void DesktopExtensionView::EnableAutoResize(content::RenderFrameHost* frame) {
 
 void DesktopExtensionView::ClosedByChrome(extensions::ExtensionHost* host) {
   CloseSoon();
+}
+
+void DesktopExtensionView::OnTabWillDetach(
+    tabs::TabInterface* tab,
+    tabs::TabInterface::DetachReason reason) {
+  if (reason == tabs::TabInterface::DetachReason::kInsertIntoOtherWindow) {
+    CloseSoon();
+  }
 }
 
 void DesktopExtensionView::CloseSoon() {

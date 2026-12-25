@@ -5,6 +5,7 @@
 #include <string>
 
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -14,6 +15,7 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "extensions/browser/extension_host_registry.h"
 #include "extensions/browser/extension_registry.h"
@@ -129,6 +131,8 @@ class DesktopExtensionView : public extensions::ExtensionView,
   void SetMaximumSize(const gfx::Size& maximum);
   void EnableAutoResize(content::RenderFrameHost* frame);
   void ClosedByChrome(extensions::ExtensionHost* host);
+  void OnTabWillDetach(tabs::TabInterface* tab,
+                       tabs::TabInterface::DetachReason reason);
   void CloseSoon();
   void CloseNow();
 
@@ -139,6 +143,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   base::OnceClosure closed_;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
   int popup_request_ = 0;
+  base::CallbackListSubscription tab_detach_subscription_;
   PopupSizeReport report_;
   gfx::Size maximum_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;

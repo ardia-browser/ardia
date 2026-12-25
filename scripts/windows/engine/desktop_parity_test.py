@@ -211,6 +211,9 @@ class DesktopHostParityTests(unittest.TestCase):
         failed = 'AnswerExtensionPopup(popup_request_, nullptr);'
         for ending in (r'DesktopExtensionView::~DesktopExtensionView\(\)', r'void DesktopExtensionView::CloseSoon\(\)'):
             self.assertIn(failed, body(view, ending))
+        self.assertRegex(view, r'kPopup && tab\) \{\s*tab_detach_subscription_ = tab->RegisterWillDetach\(')
+        self.assertRegex(body(view, r'void DesktopExtensionView::OnTabWillDetach\('),
+                         r'kInsertIntoOtherWindow\) \{\s*CloseSoon\(\);')
         self.assertRegex(body(view, r'void DesktopExtensionView::OnLoaded\(\)'),
                          r'shown =\s*host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
                          r'AnswerExtensionPopup\(popup_request_, shown \? host_\.get\(\) : nullptr\);')

@@ -591,10 +591,6 @@ impl DownloadList {
         before != self.items.len()
     }
 
-    pub fn clear_inactive(&mut self) -> usize {
-        self.clear_inactive_where(|_| true)
-    }
-
     pub fn clear_inactive_where(&mut self, cleared: impl Fn(&Download) -> bool) -> usize {
         let before = self.items.len();
         let ended = &mut self.ended;
@@ -773,7 +769,7 @@ mod tests {
         list.upsert(live);
         assert_eq!(list.active_progress(), Some(0.25));
         assert_eq!(list.saved()[0].state, DownloadState::Failed);
-        assert_eq!(list.clear_inactive(), 2);
+        assert_eq!(list.clear_inactive_where(|_| true), 2);
         assert!(list.remove("live"));
         assert!(list.is_empty());
     }

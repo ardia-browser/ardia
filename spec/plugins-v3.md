@@ -334,6 +334,8 @@ sidebar drops. OS menus and system gestures remain under platform control.
   images are checked to at most 8192×8192 / 16 MP decoded and share a 256 MiB per-plugin decoded
   raster budget. The cache retains up to 512 entries and evicts least recently used images
   under byte pressure.
+- Every widget in `ardia/widgets` carries `acceptsChildren`. `<LiquidGlass>` around children floats above the page and turns into a solid plate when Liquid Glass is off or missing. Versions up to 0.2.53 ignore its children and leave the flag undefined, so check `LiquidGlass.acceptsChildren === true` and draw a plain `div` otherwise.
+- Every widget also carries `events`, the names it can report, so a plugin that supports older versions can check before it relies on one. It is missing up to 0.2.53.
 - Standard native widgets in `ardia/widgets`: `TextInput`, `LiquidGlass`, `VirtualList`, `Markdown`,
   `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
   `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, `TabGroup`, and `TabHoverCard`.

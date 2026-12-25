@@ -265,8 +265,12 @@ impl NativeWidget for LiquidGlassWidget {
 
     fn doc(&self) -> Option<&str> {
         Some(
-            "A translucent glass surface that fills its parent; put it first so content draws above it.",
+            "Liquid Glass. Around children it floats above everything painted before it, and is a solid plate where glass is off or unavailable. Without children it fills its parent behind the page's own paint.",
         )
+    }
+
+    fn accepts_children(&self) -> bool {
+        true
     }
 
     fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
@@ -287,6 +291,17 @@ impl NativeWidget for LiquidGlassWidget {
             channels.b,
             if use_glass { tint } else { 1. },
         );
+        if !cx.children.is_empty() {
+            let glass = crate::primitives::glass::widget_glass_surface(
+                cx.id.clone(),
+                fill,
+                radius,
+                use_glass && window.composites_liquid_glass(),
+            );
+            return styled(glass.debug_selector(|| "liquid-glass".to_owned()), cx.style)
+                .children(cx.children)
+                .into_any_element();
+        }
         let glass = crate::primitives::glass::widget_glass(cx.id, fill, &p, radius, use_glass);
         styled(glass.debug_selector(|| "liquid-glass".to_owned()), cx.style).into_any_element()
     }
@@ -1597,7 +1612,9 @@ impl NativeWidget for AnimatedWidget {
             el = el.h(px(h));
         }
         if let Some(opacity) = opacity {
-            el = el.opacity(opacity);
+            el = el
+                .when(opacity < 1.0, |el| el.opacity_group())
+                .opacity(opacity);
         }
         if let Some(radius) = radius {
             el = el.rounded(px(radius));

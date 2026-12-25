@@ -15,9 +15,8 @@ use crate::engine::{
 use crate::host_module::{BUILTIN_MODULES, HostRegistry};
 use crate::loader::{ModuleSource, normalize, probe, split_revision};
 use crate::transpile::{TranspileError, transpile};
-use crate::ui_runtime::{
-    jsx_runtime_source, runtime_source, ui_module_source, widgets_module_source,
-};
+use crate::ui_runtime::{jsx_runtime_source, runtime_source, ui_module_source};
+use crate::widget_module::widgets_module_source;
 
 pub struct QuickJsFactory;
 
@@ -236,7 +235,7 @@ impl Resolver for ShellResolver {
 struct ShellLoader {
     host: Arc<HostRegistry>,
     sources: Arc<dyn ModuleSource>,
-    widget_names: Arc<[String]>,
+    widget_exports: Arc<[crate::engine::WidgetExport]>,
     last_transpile_error: Arc<Mutex<Option<TranspileError>>>,
 }
 
@@ -250,7 +249,7 @@ impl Loader for ShellLoader {
         let source = match name {
             "ardia/ui" => ui_module_source(),
             "ardia/ui/jsx-runtime" => jsx_runtime_source().to_owned(),
-            "ardia/widgets" => widgets_module_source(&self.widget_names),
+            "ardia/widgets" => widgets_module_source(&self.widget_exports),
             _ => match self.host.get(name) {
                 Some(module) => module.js_source(),
                 None => {
@@ -381,7 +380,7 @@ impl QuickJsEngine {
             ShellLoader {
                 host: env.host.clone(),
                 sources: env.sources.clone(),
-                widget_names: env.widget_names.clone(),
+                widget_exports: env.widget_exports.clone(),
                 last_transpile_error: last_transpile_error.clone(),
             },
         );

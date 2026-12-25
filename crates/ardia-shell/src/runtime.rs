@@ -640,12 +640,7 @@ impl ShellRuntime {
             limits: config.limits,
             host: host.clone(),
             sources: config.sources,
-            widget_names: config
-                .widgets
-                .names()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-                .into(),
+            widget_exports: crate::widget_module::widget_exports(&config.widgets).into(),
             link: HostLink {
                 queue: queue.clone(),
             },

@@ -1,3 +1,4 @@
+mod blobs;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -6,6 +7,8 @@ mod windows;
 pub(crate) use unix::held;
 #[cfg(windows)]
 pub(crate) use windows::held;
+
+pub use blobs::BlobRead;
 
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
 use std::collections::HashSet;

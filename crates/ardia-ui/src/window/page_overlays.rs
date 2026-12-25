@@ -1712,10 +1712,8 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
         .h(px(height))
         .child(edge_layers(
             frame,
-            crate::content::load_color::legible_on_known(
-                crate::content::toolbar::field_load_color(c),
-                page_ground,
-            ),
+            crate::content::toolbar::field_load_colors(c)
+                .map(|color| crate::content::load_color::legible_on_known(color, page_ground)),
             width,
             height,
             &centred_fade(LOADING_GLOW_EDGE_SHARE),

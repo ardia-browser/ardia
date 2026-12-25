@@ -204,7 +204,7 @@ fn button(c: &Chrome, fit: Fit, update: PendingUpdate) -> gpui::Stateful<gpui::D
             progress: fill_progress(&update, button_width),
             width: button_width,
             height: HEIGHT,
-            color: crate::content::toolbar::field_load_color(c),
+            colors: crate::content::toolbar::field_load_colors(c),
             radius,
         });
     let tint = if glass {

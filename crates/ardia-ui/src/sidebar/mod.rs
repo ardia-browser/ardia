@@ -655,7 +655,7 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
             tab,
             width,
             ARC_FIELD_ROW,
-            crate::content::toolbar::field_load_color_on(c, c.p.card),
+            crate::content::toolbar::field_load_colors_on(c, c.p.card),
             row_look::chrome_radius(),
         ))
         .into_any_element()

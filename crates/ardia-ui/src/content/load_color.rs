@@ -1,8 +1,12 @@
 use crate::content::load_fill::GLOW;
+use crate::primitives::theme_bridge::hsla;
 use gpui::Hsla;
 
 pub const GLOW_CONTRAST_ON_DARK: f32 = 7.0;
 pub const LIFT_STEP: f32 = 0.01;
+pub const LOAD_HUE_STEP: f32 = 0.08;
+pub const SHEEN_LIFT: f32 = 0.3;
+pub const LEAST_BLEND: f32 = 0.01;
 
 fn theme_rgba(color: Hsla) -> ardia_theme::RgbaColor {
     let rgb = color.to_rgb();
@@ -19,6 +23,56 @@ pub fn glow_contrast(color: Hsla, backdrop: Hsla) -> f32 {
     theme_rgba(color.opacity(peak))
         .over(ground)
         .contrast_ratio(ground)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoadColors {
+    pub primary: Hsla,
+    pub secondary: Hsla,
+}
+
+impl LoadColors {
+    pub fn single(color: Hsla) -> Self {
+        LoadColors {
+            primary: color,
+            secondary: color,
+        }
+    }
+
+    pub fn preset(color: ardia_theme::ProfileColor) -> Self {
+        let spec = color.spec();
+        let second = spec.palette.map(|palette| palette.power_up()[2]);
+        LoadColors {
+            primary: hsla(spec.swatch),
+            secondary: hsla(second.unwrap_or(spec.swatch)),
+        }
+    }
+
+    pub fn custom(accent: Hsla) -> Self {
+        LoadColors {
+            primary: accent,
+            secondary: Hsla {
+                h: (accent.h + LOAD_HUE_STEP).fract(),
+                ..accent
+            },
+        }
+    }
+
+    pub fn map(self, f: impl Fn(Hsla) -> Hsla) -> Self {
+        LoadColors {
+            primary: f(self.primary),
+            secondary: f(self.secondary),
+        }
+    }
+
+    pub fn blends(&self) -> bool {
+        theme_rgba(self.primary).distance(theme_rgba(self.secondary)) > LEAST_BLEND
+    }
+
+    pub fn sheen(&self) -> Hsla {
+        let lifted = theme_rgba(self.secondary).mix(ardia_theme::RgbaColor::WHITE, SHEEN_LIFT);
+        hsla(lifted)
+    }
 }
 
 pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
@@ -65,6 +119,37 @@ mod tests {
                     glow_contrast(legible_on(swatch(color), dark), dark) >= GLOW_CONTRAST_ON_DARK,
                     "{color:?} on {hex:06X}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn preset_profiles_blend_into_their_palette_and_neutral_stays_one_colour() {
+        for color in ardia_theme::ProfileColor::ALL {
+            let colors = LoadColors::preset(color);
+            assert_eq!(colors.primary, swatch(color));
+            assert_eq!(colors.blends(), !color.spec().is_neutral(), "{color:?}");
+        }
+        assert!(!LoadColors::single(swatch(ardia_theme::ProfileColor::Plum)).blends());
+    }
+
+    #[test]
+    fn custom_themes_blend_into_the_next_hue_and_greys_stay_one_colour() {
+        for hex in [0x3355EE, 0xEE3355, 0xF2C230] {
+            let colors = LoadColors::custom(ground(hex));
+            assert_eq!(colors.primary, ground(hex));
+            assert!(colors.blends() && (0.0..1.0).contains(&colors.secondary.h));
+        }
+        assert!(!LoadColors::custom(ground(0x808080)).blends());
+    }
+
+    #[test]
+    fn both_colours_lift_on_dark_grounds() {
+        let dark = ground(0x121212);
+        for color in ardia_theme::ProfileColor::ALL {
+            let lifted = LoadColors::preset(color).map(|color| legible_on(color, dark));
+            for color in [lifted.primary, lifted.secondary] {
+                assert!(glow_contrast(color, dark) >= GLOW_CONTRAST_ON_DARK);
             }
         }
     }

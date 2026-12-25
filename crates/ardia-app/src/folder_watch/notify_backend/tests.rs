@@ -98,12 +98,12 @@ fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
     }
     let state = (started, pending, refuses, watcher.is_some(), watched);
     drop(watcher);
-    assert_eq!(start_again(&weak), Start::Settled, "{steps:?}");
     let until = Instant::now() + Duration::from_secs(60);
     while weak.strong_count() > 0 {
         assert!(Instant::now() < until, "the watcher never ends: {steps:?}");
         std::thread::yield_now();
     }
+    assert_eq!(start_again(&weak), Start::Settled, "{steps:?}");
     state
 }
 

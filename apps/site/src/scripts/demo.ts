@@ -18,6 +18,7 @@ const WARM_IDLE_MS = 1500;
 const QUIET_MS = 400;
 const NEAR_SIDEBAR = 0.45;
 const NUDGE_PX = 6;
+const STILL_LIMIT_MS = 20000;
 const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
 
@@ -139,6 +140,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     delete frameEl.dataset.src;
     frameEl.addEventListener("load", onLoad, { once: true });
     frameEl.src = deferredSrc;
+    setTimeout(() => delete rootEl.dataset.still, STILL_LIMIT_MS);
   };
 
   const warm = () => {
@@ -315,6 +317,7 @@ function start(rootEl: HTMLElement, box: HTMLElement, frameEl: HTMLIFrameElement
   addEventListener("message", (event: MessageEvent<Outbound>) => {
     if (event.source !== frameEl.contentWindow || event.origin !== location.origin || !event.data || typeof event.data !== "object") return;
     if (event.data.type === "ardia-demo:ready") goLive(event.data.sidebarAddress);
+    if (event.data.type === "ardia-demo:error") delete rootEl.dataset.still;
     if (event.data.type === "ardia-demo:engaged") {
       rootEl.setAttribute("data-engaged", "");
       rootEl.dataset.hint = "Try Split View.";

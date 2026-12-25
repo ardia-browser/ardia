@@ -580,11 +580,10 @@ function wake() {
   });
 }
 
-demo?.querySelector("[data-demo-poster]")?.addEventListener("click", async (event) => {
-  if (!demo.hasAttribute("data-still") || !told) return;
+async function press({ clientX, clientY }: MouseEvent) {
+  if (!demo?.hasAttribute("data-still") || !told) return;
   const { left, top, width } = demo.getBoundingClientRect();
   const scale = told.size[0] / width;
-  const { clientX, clientY } = event as MouseEvent;
   const waiting = early;
   early = [(clientX - left) * scale, (clientY - top) * scale];
   if (waiting) return;
@@ -593,6 +592,14 @@ demo?.querySelector("[data-demo-poster]")?.addEventListener("click", async (even
   early = undefined;
   frame?.focus({ preventScroll: true });
   await hands()?.click(at);
+}
+
+const poster = demo?.querySelector<HTMLElement>("[data-demo-poster]");
+poster?.addEventListener("pointerdown", (event) => {
+  if (event.pointerType !== "touch" && event.button === 0) press(event);
+});
+poster?.addEventListener("click", (event) => {
+  if ((event as PointerEvent).pointerType === "touch") press(event);
 });
 
 frame?.addEventListener("load", () => {
@@ -625,7 +632,7 @@ if (demo && stage) {
     } else show();
   });
   ready.observe(stage, { attributeFilter: ["data-interactive"] });
-  ready.observe(demo, { attributeFilter: ["data-live"] });
+  ready.observe(demo, { attributeFilter: ["data-live", "data-still"] });
   const follow = () => current && seat();
   new ResizeObserver(follow).observe(demo);
   const plate = demo.closest(".showcase-plate");

@@ -26,6 +26,14 @@ inline bool IsCovered(bool bounds_known, bool on_screen, bool part_shows) {
   return bounds_known && on_screen && !part_shows;
 }
 
+inline constexpr int kRecheckSeconds = 1;
+
+inline bool RecheckWhileCovered(bool covered,
+                                std::optional<bool> on_current_desktop,
+                                bool screen_shows) {
+  return covered && on_current_desktop != false && screen_shows;
+}
+
 struct WindowEvent {
   bool reorder = false;
   bool is_desktop = false;

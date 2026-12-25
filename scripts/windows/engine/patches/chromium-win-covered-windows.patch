@@ -42,7 +42,63 @@
  // The occluded region is calcuated in window pixel coordinates (aka screen
  // coordinates). This maps it to DIPs (which the rest of the code needs) and
  // converts to client coordinates (if necessary).
-@@ -459,12 +487,11 @@
+@@ -121,6 +149,9 @@
+   // Check that the root_window_hwnd doesn't get cleared before this is called.
+   CHECK(root_window_hwnd, base::NotFatalUntil::M163);
+   hwnd_root_window_map_.erase(root_window_hwnd);
++  if (hwnd_root_window_map_.empty()) {
++    ardia_recheck_timer_.Stop();
++  }
+   window->RemoveObserver(this);
+   update_occlusion_task_runner_->PostTask(
+       FROM_HERE,
+@@ -203,6 +234,7 @@
+   // calls to recompute occlusion in WindowOcclusionTracker.
+   WindowOcclusionTracker::ScopedPause pause_occlusion_tracking;
+   num_visible_root_windows_ = 0;
++  bool ardia_recheck = false;
+   for (const auto& root_window_pair : root_window_hwnds_occlusion_state) {
+     auto it = hwnd_root_window_map_.find(root_window_pair.first);
+     // The window was destroyed while processing occlusion.
+@@ -235,10 +267,29 @@
+               ->GetBoundsInAcceleratedWidgetPixelCoordinates());
+     }
+ 
++    ardia_recheck |= ardia_win::occlusion_policy::RecheckWhileCovered(
++        occl_state == Window::OcclusionState::OCCLUDED,
++        root_window_pair.second.on_current_workspace,
++        display_on_ && !screen_locked_);
+     it->second->GetHost()->SetNativeWindowOcclusionState(occl_state,
+                                                          occluded_region);
+     num_visible_root_windows_++;
+   }
++  if (!ardia_recheck) {
++    ardia_recheck_timer_.Stop();
++  } else if (!ardia_recheck_timer_.IsRunning()) {
++    ardia_recheck_timer_.Start(
++        FROM_HERE,
++        base::Seconds(ardia_win::occlusion_policy::kRecheckSeconds), this,
++        &NativeWindowOcclusionTrackerWin::ArdiaRecheck);
++  }
++}
++
++void NativeWindowOcclusionTrackerWin::ArdiaRecheck() {
++  update_occlusion_task_runner_->PostTask(
++      FROM_HERE, base::BindOnce(&WindowOcclusionCalculator::ForceRecalculation,
++                                base::Unretained(
++                                    WindowOcclusionCalculator::GetInstance())));
+ }
+ 
+ void NativeWindowOcclusionTrackerWin::OnSessionChange(
+@@ -299,6 +350,7 @@
+ }
+ 
+ void NativeWindowOcclusionTrackerWin::MarkNonIconicWindowsOccluded() {
++  ardia_recheck_timer_.Stop();
+   // Set all visible root windows as occluded. If not visible,
+   // set them as hidden.
+   for (const auto& root_window_hwnd_pair : hwnd_root_window_map_) {
+@@ -459,12 +511,11 @@
    bool should_unregister_event_hooks = true;
  
    // Compute the SkRegion for the screen.
@@ -60,7 +116,7 @@
    num_root_windows_with_unknown_occlusion_state_ = 0;
  
    for (auto& root_window_pair : root_window_hwnds_occlusion_state_) {
-@@ -497,7 +524,7 @@
+@@ -497,7 +548,7 @@
      UnregisterEventHooks();
    } else {
      base::flat_set<DWORD> current_pids_with_visible_windows;
@@ -69,7 +125,7 @@
      // Reset the map of occluding top-level HWNDs, which will be repopulated
      // by ProcessComputeNativeWindowOcclusionStatusCallback during enumeration.
      occluding_window_rects_.clear();
-@@ -637,11 +664,7 @@
+@@ -637,11 +688,7 @@
    // filtered against `occluding_window_rects_` in ProcessEventHookCallback to
    // avoid recalculating for unrelated window destruction (menus, tooltips,
    // etc.).
@@ -82,7 +138,7 @@
  
    // Detects object state changes, e.g., enable/disable state, native window
    // maximize and native window restore events.
-@@ -736,9 +759,11 @@
+@@ -736,9 +783,11 @@
  
    // On Win7, default theme makes root windows have complex regions by
    // default. But we can still check if their bounding rect is occluded.
@@ -94,7 +150,7 @@
        SkRegion window_region(
            SkIRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom));
  
-@@ -746,7 +771,10 @@
+@@ -746,7 +795,10 @@
        curr_unoccluded_destkop.op(window_region, SkRegion::kDifference_Op);
      }
    }
@@ -106,7 +162,7 @@
      it->second.occlusion_state = Window::OcclusionState::OCCLUDED;
      return true;
    }
-@@ -769,6 +797,34 @@
+@@ -769,6 +821,34 @@
    if (!hwnd)
      return;
  
@@ -141,7 +197,7 @@
    // We only care about events for window objects. In particular, we don't care
    // about OBJID_CARET, which is spammy.
    if (id_object != OBJID_WINDOW)
-@@ -784,7 +840,7 @@
+@@ -784,7 +864,7 @@
    // rather than querying the HWND, because Win32 calls like GetWindowLong and
    // GetWindowThreadProcessId can return zero for an already-destroyed HWND.
    if (event == EVENT_OBJECT_DESTROY) {
@@ -150,7 +206,7 @@
        return;
      }
      occluding_window_rects_.erase(hwnd);
-@@ -924,8 +980,19 @@
+@@ -924,8 +1004,19 @@
      WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
          HWND hwnd,
          gfx::Rect* window_rect) {
@@ -183,3 +239,21 @@
      // Keeps track of how many root windows we need to compute the occlusion
      // state of in a call to ComputeNativeWindowOcclusionStatus. Once we've
      // determined the state of all root windows, we can stop subtracting
+@@ -358,6 +360,8 @@
+   // Marks all root windows as either occluded, or if hwnd IsIconic, hidden.
+   void MarkNonIconicWindowsOccluded();
+ 
++  void ArdiaRecheck();
++
+   // Task runner to call ComputeNativeWindowOcclusionStatus, and to handle
+   // Windows event notifications, off of the UI thread.
+   const scoped_refptr<base::SequencedTaskRunner> update_occlusion_task_runner_;
+@@ -382,6 +386,8 @@
+   // If the display is off, windows are considered occluded.
+   bool display_on_ = true;
+ 
++  base::RepeatingTimer ardia_recheck_timer_;
++
+   base::WeakPtrFactory<NativeWindowOcclusionTrackerWin> weak_factory_{this};
+ };
+ 

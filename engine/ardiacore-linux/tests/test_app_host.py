@@ -242,6 +242,13 @@ class LinuxAppHostTests(unittest.TestCase):
         self.assertLess(offer.index('extension_windows_.DescribeOffer('), offer.index('OfferTab(std::move(opened), contents);'))
         self.assertEqual(host.count('Emit("tab.opened"'), 2)
 
+    def test_a_key_pressed_after_a_click_reaches_the_click_gate(self):
+        channel = (LINUX / 'ac_linux_page_channel.cc').read_text()
+        seen = method(channel, 'void LinuxPageChannel::OnInputEvent(')
+        key = 'Type::kKeyDown))\n    Gate().NoteKey(static_cast<const blink::WebKeyboardEvent&>(event).windows_key_code);'
+        self.assertIn(key, seen)
+        self.assertLess(seen.index(key), seen.index('return;'))
+
     def test_copied_engine_api_header_matches_canonical_crate_header(self):
         canonical = (REPO / 'crates/ardia-engine/include/ardia_engine_api.h').read_bytes()
         copied = (LINUX / 'public/ardia_engine_api.h').read_bytes()
@@ -1563,6 +1570,8 @@ static void TestAnOpenedTabSaysWhichClickOpenedIt() {
   assert(told(Opened(link, "page")) == link + " by keys");
   ClickRelease(other, 0); note();
   assert(told(Opened(link, "page")) == link + " by keys");
+  ClickRelease(page, 0); Gate().NoteKey(0x09); Gate().NoteKey(0x0D); note();
+  assert(told(Opened(link, "page")) == link + " by keys");
   ClickRelease(page, 0); g_now += 2.1; note();
   assert(told(Opened(link, "page")) == link + " by keys");
   ClickRelease(page, 0); note(); g_now += 2.1;
@@ -1586,6 +1595,7 @@ static void TestAnOpenedTabWaitsBrieflyForThePagesNote() {
   open();
   assert(Told(host) == "nothing" && host.runner.waiting.size() == 1);
   note();
+  Gate().NoteKey(0x0D);
   ClickRelease(page, kLinuxLinkShift);
   assert(host.runner.RunAll() == 1 && Told(host) == link + " by mouse");
   open();

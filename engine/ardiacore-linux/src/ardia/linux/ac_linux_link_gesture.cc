@@ -12,6 +12,14 @@ int LinuxLinkKeyFlags(std::string_view key) {
   return 0;
 }
 
+bool LinuxKeyOnlyModifies(int windows_key_code) {
+  constexpr int kShift = 0x10, kMenu = 0x12, kCapsLock = 0x14, kLeftSuper = 0x5B, kRightSuper = 0x5C, kLeftShift = 0xA0,
+                kRightMenu = 0xA5;
+  return (windows_key_code >= kShift && windows_key_code <= kMenu) || windows_key_code == kCapsLock ||
+         windows_key_code == kLeftSuper || windows_key_code == kRightSuper ||
+         (windows_key_code >= kLeftShift && windows_key_code <= kRightMenu);
+}
+
 bool LinuxInputActivity::Note(double now) {
   if (last_ >= 0 && now >= last_ && now - last_ < kInterval) return false;
   last_ = now;
@@ -62,8 +70,13 @@ void LinuxLinkGestureGate::NoteRelease(uintptr_t surface, int flags, double now,
   up_at_ = now;
   up_point_ = point;
   pressed_since_up_ = false;
+  key_since_up_ = false;
   press_open_ = false;
   ++up_sequence_;
+}
+
+void LinuxLinkGestureGate::NoteKey(int windows_key_code) {
+  if (!LinuxKeyOnlyModifies(windows_key_code)) key_since_up_ = true;
 }
 
 void LinuxLinkGestureGate::Forget(uintptr_t surface) {
@@ -83,8 +96,8 @@ void LinuxLinkGestureGate::Forget(uintptr_t surface) {
 }
 
 uint64_t LinuxLinkGestureGate::PlainClick(uintptr_t surface, double now) const {
-  const bool plain = surface && up_surface_ == surface && up_flags_ == 0 && !pressed_since_up_ && up_at_ >= 0 &&
-                     now >= up_at_ && now - up_at_ <= kPlainClickLifetime;
+  const bool plain = surface && up_surface_ == surface && up_flags_ == 0 && !pressed_since_up_ && !key_since_up_ &&
+                     up_at_ >= 0 && now >= up_at_ && now - up_at_ <= kPlainClickLifetime;
   return plain ? up_sequence_ : 0;
 }
 

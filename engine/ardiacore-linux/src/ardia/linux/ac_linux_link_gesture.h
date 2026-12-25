@@ -18,6 +18,7 @@ inline constexpr int kLinuxLinkControl = 4;
 inline constexpr int kLinuxLinkMeta = 8;
 
 int LinuxLinkKeyFlags(std::string_view key);
+bool LinuxKeyOnlyModifies(int windows_key_code);
 
 struct LinuxLinkPoint {
   double x = 0;
@@ -84,6 +85,7 @@ class LinuxLinkGestureGate {
   void NotePress(uintptr_t surface);
   void NoteRelease(uintptr_t surface, int flags, double now, std::optional<LinuxLinkPoint> point,
                    bool ends_drag = false);
+  void NoteKey(int windows_key_code);
   void Forget(uintptr_t surface);
   LinuxLinkDecision Decide(const LinuxLinkRequest& request, const LinuxPageOptions& options);
   uint64_t PlainClick(uintptr_t surface, double now) const;
@@ -102,6 +104,7 @@ class LinuxLinkGestureGate {
   uint64_t used_sequence_ = 0;
   std::set<uint64_t> plain_taken_;
   bool pressed_since_up_ = false;
+  bool key_since_up_ = false;
   std::optional<LinuxLinkPoint> up_point_;
   uintptr_t press_surface_ = 0;
   bool press_open_ = false;

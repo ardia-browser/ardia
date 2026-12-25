@@ -1,11 +1,12 @@
 use super::{
-    HashMap, MainThreadMarker, Rc, RefCell, Retained, SendBox, WKContentRuleList, on_main,
+    HashMap, MainThreadMarker, Rc, RefCell, Retained, SendBox, WKContentRuleList,
+    compiling::Failure, on_main,
 };
 
 pub(super) struct Gather {
     pub(super) found: HashMap<usize, Retained<WKContentRuleList>>,
     pub(super) left: usize,
-    pub(super) failure: Option<String>,
+    pub(super) failure: Option<Failure>,
 }
 
 impl Gather {
@@ -19,7 +20,7 @@ impl Gather {
 }
 
 pub(super) type Submission = Box<dyn FnOnce()>;
-type Submit = Rc<dyn Fn(usize, &str, Submission)>;
+type Submit = Rc<dyn Fn(usize, String, Submission)>;
 
 fn next_submission(job: Submission) {
     assert!(MainThreadMarker::new().is_some());
@@ -32,7 +33,7 @@ fn next_submission(job: Submission) {
 
 pub(super) fn submit_lists(
     encoded: Vec<String>,
-    submit: impl Fn(usize, &str, Submission) + 'static,
+    submit: impl Fn(usize, String, Submission) + 'static,
 ) {
     submit_next(
         encoded.into_iter().enumerate(),
@@ -52,7 +53,7 @@ fn submit_next(
     let again = submit.clone();
     let finished: Submission =
         Box::new(move || enqueue(Box::new(move || submit_next(lists, again, enqueue))));
-    submit(index, &json, finished);
+    submit(index, json, finished);
 }
 
 #[cfg(test)]
@@ -80,10 +81,10 @@ mod tests {
         let slot = compiling.clone();
         submit_next(
             encoded.clone().into_iter().enumerate(),
-            Rc::new(move |index, json: &str, finished| {
+            Rc::new(move |index, json: String, finished| {
                 assert_eq!(output.borrow().len(), index);
                 assert!(slot.replace(Some(finished)).is_none());
-                output.borrow_mut().push(json.to_owned());
+                output.borrow_mut().push(json);
             }),
             queue,
         );

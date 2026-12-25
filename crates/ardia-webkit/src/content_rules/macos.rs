@@ -3,8 +3,8 @@ mod mac;
 mod scripts;
 
 pub use mac::{
-    attach, configure, forget_strict_passes, host_trusted, is_filtering, loads_waiting,
-    pass_strict, settings_changed, start, state, strict_blocks, user_filters_text,
+    attach, configure, enter_if_requested, forget_strict_passes, host_trusted, is_filtering,
+    loads_waiting, pass_strict, settings_changed, start, state, strict_blocks, user_filters_text,
 };
 
 pub fn when_ready(seconds: f64, then: Box<dyn FnOnce()>) {

@@ -2,6 +2,8 @@ pub(crate) fn run() {
     std::process::exit(macos::run());
 }
 
+pub(crate) use macos::let_the_first_rules_helper_die;
+
 mod macos {
     use std::collections::HashSet;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -239,6 +241,26 @@ mod macos {
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         let _ = encoder.write_all(text.as_bytes());
         encoder.finish().unwrap_or_default()
+    }
+
+    const FIRST_HELPER_DIED: &str = "first-helper-died";
+
+    pub(crate) fn let_the_first_rules_helper_die() {
+        let mut args = std::env::args_os();
+        if args.next().as_deref() != Some("ardia-content-rules".as_ref()) {
+            return;
+        }
+        let first = args.next().is_some_and(|store| {
+            Path::new(&store)
+                .parent()
+                .is_some_and(|base| std::fs::File::create_new(base.join(FIRST_HELPER_DIED)).is_ok())
+        });
+        if first {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"R\x01").and_then(|()| out.flush());
+            let _ = std::io::stdin().read(&mut [0]);
+            std::process::exit(1);
+        }
     }
 
     fn rules(dir: &Path) -> PathBuf {
@@ -2455,6 +2477,23 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 "skip restored tabs waiting for the content rules (rules were ready at once)"
             );
         }
+        let compiled = wait(20, || content_rules::state()["lists"].as_u64() == Some(1));
+        let rules = content_rules::state();
+        run.check(
+            "the content rules compile in the helper process, not in the app",
+            compiled && rules["helperLists"].as_u64() == Some(1) && rules["error"].is_null(),
+        );
+        let rules_folder = scratch.join(content_rules::FOLDER);
+        run.check(
+            "after a helper that died, another one compiles, and nothing stays marked unfinished",
+            compiled
+                && rules_folder.join(FIRST_HELPER_DIED).exists()
+                && wait(5, || {
+                    !rules_folder
+                        .join(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
+        );
         run.check(
             "a restored tab loads its page once the content rules settle",
             wait(20, || requested(&server, "/restored-waits")),

@@ -2203,6 +2203,7 @@ jobs:
     needs: preflight
     if: ${{ inputs.linux && needs.preflight.outputs.promoted != 'true' }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/linux.yml
@@ -2213,6 +2214,7 @@ jobs:
     needs: preflight
     if: ${{ inputs.linux && needs.preflight.outputs.promoted != 'true' }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/linux.yml

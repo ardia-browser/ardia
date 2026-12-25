@@ -288,12 +288,12 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
     assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);
     const depth = YAML.parse(text).jobs.identity.steps.find((step) => step.id === "depth").with.script;
     assert.ok(depth.includes('["rev-parse", "--verify", "HEAD^2"]'));
+    const pr = depth.split('} else if (context.eventName === "push")')[0];
     if (name === "linux.yml") {
       assert.ok(depth.includes("head !== context.payload.pull_request.head.sha"));
       assert.ok(depth.includes('"--package", "linux", "--base", "HEAD^1"'));
-      assert.doesNotMatch(depth, /process\.env\.BASE/);
+      assert.doesNotMatch(pr, /process\.env\.BASE/);
     } else {
-      const pr = depth.split('} else if (context.eventName === "push")')[0];
       assert.ok(pr.includes('if (head === context.payload.pull_request.head.sha) base = "HEAD^1"'));
       assert.ok(pr.includes('let base = process.env.BASE'));
       assert.ok(pr.includes('"--package", "windows", "--base", base'));
@@ -4145,7 +4145,7 @@ test("main-thread waits are recorded on pushes to main and when the recorder cha
       () => ({ execFileSync }),
       { eventName, payload: { pull_request, forced: false } },
       { setOutput: (key, value) => { outputs[key] = value; }, info: () => {}, warning: () => {} },
-      { env: { BEFORE: "1".repeat(40) } },
+      { env: { BASE_SHA: "1".repeat(40) } },
       {},
     );
     return [outputs.main_thread_waits, outputs.package_build];
@@ -4163,6 +4163,88 @@ test("main-thread waits are recorded on pushes to main and when the recorder cha
   }
   for (const path of ["scripts/tripwire/README.md", "scripts/ci/tripwire.test.mjs", "scripts/linux/smoke-gpui.mjs"]) assert.deepEqual(await decide("pull_request", [path]), ["false", "false"], path);
   assert.deepEqual(await decide("pull_request", app, { broken: true }), ["true", "true"]);
+});
+
+test("linux.yml scopes a main push from main's last green run and builds everything without one", async (t) => {
+  const { identity } = YAML.parse(workflow("linux.yml")).jobs;
+  const green = identity.steps.find((step) => step.id === "green");
+  const depth = identity.steps.find((step) => step.id === "depth");
+  assert.ok(identity.steps.indexOf(green) < identity.steps.indexOf(depth));
+  assert.equal(identity.permissions.actions, "read");
+  assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(depth.env.BASE_SHA, "${{ steps.green.outputs.sha }}");
+  const dir = mkdtempSync(join(tmpdir(), "linux-green-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = "b".repeat(40);
+  for (const [answer, status, local, fetch, expected] of [
+    [sha, 0, true, false, sha],
+    [sha, 0, false, true, sha],
+    [sha, 0, false, false, ""],
+    [sha.slice(1), 0, true, true, ""],
+    ["", 0, true, true, ""],
+    ["", 1, true, true, ""],
+  ]) {
+    const output = join(dir, "green");
+    writeFileSync(output, "");
+    const script = [
+      'gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }',
+      'git() { [[ $1 == cat-file ]] && "$LOCAL"; }',
+      'timeout() { "$FETCH"; }',
+      green.run,
+    ].join("\n");
+    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8", env: { PATH: process.env.PATH, ANSWER: answer, STATUS: String(status), LOCAL: String(local), FETCH: String(fetch), GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
+    });
+    assert.equal(looked.status, 0, looked.stderr);
+    assert.match(looked.stderr, /linux\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
+    assert.equal(readFileSync(output, "utf8"), `sha=${expected}\n`);
+  }
+  const before = "a".repeat(40);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const decide = async (env, reachable = true) => {
+    const outputs = {};
+    const bases = [];
+    const execFileSync = (command, args) => {
+      if (!reachable) throw new Error("bad object");
+      if (command !== "python3") return "";
+      bases.push(args[args.indexOf("--base") + 1]);
+      return JSON.stringify({ full: false, build: false, arm64: false });
+    };
+    await new AsyncFunction("require", "context", "core", "process", "github", depth.with.script)(
+      () => ({ execFileSync }),
+      { eventName: "push", payload: { before } },
+      { setOutput: (key, value) => { outputs[key] = value; }, info: () => {}, warning: () => {} },
+      { env },
+      {},
+    );
+    return [bases, outputs.full, outputs.package_build, outputs.arm64_build];
+  };
+  assert.deepEqual(await decide({ BASE_SHA: sha }), [[sha], "false", "false", "false"]);
+  assert.deepEqual(await decide({}), [[before], "false", "false", "false"]);
+  assert.deepEqual(await decide({ BASE_SHA: "" }), [[], "true", "true", "true"]);
+  assert.deepEqual(await decide({ BASE_SHA: sha }, false), [[], "true", "true", "true"]);
+});
+
+test("every caller of a reusable workflow grants the permissions its jobs ask for", () => {
+  const levels = ["none", "read", "write"];
+  const level = (permissions, scope) => levels.indexOf(typeof permissions === "string" ? permissions.replace("-all", "") : permissions?.[scope] ?? "none");
+  let calls = 0;
+  for (const name of readdirSync(join(REPO, ".github/workflows")).filter((file) => file.endsWith(".yml"))) {
+    const caller = YAML.parse(workflow(name));
+    for (const [id, job] of Object.entries(caller.jobs)) {
+      if (!job.uses?.startsWith("./.github/workflows/")) continue;
+      calls++;
+      const called = YAML.parse(workflow(posix.basename(job.uses)));
+      for (const [inner, { permissions = called.permissions }] of Object.entries(called.jobs)) {
+        if (typeof permissions !== "object") continue;
+        for (const scope of Object.keys(permissions)) {
+          assert.ok(level(job.permissions ?? caller.permissions, scope) >= level(permissions, scope), `${name} ${id} must grant ${scope}: ${permissions[scope]} for ${job.uses} ${inner}`);
+        }
+      }
+    }
+  }
+  assert.ok(calls > 0);
 });
 
 test("gpui.yml cancels superseded pull requests, finishes in-flight main pushes, and isolates every release tag run", () => {

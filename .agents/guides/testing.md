@@ -112,6 +112,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own
   group and are never cancelled.
+- A push to main scopes `linux.yml` from everything that changed since main's last green `linux.yml` run, so a red or
+  cancelled run's changes are covered by the next one. Without a green run to compare with, it builds everything.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
   REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save.

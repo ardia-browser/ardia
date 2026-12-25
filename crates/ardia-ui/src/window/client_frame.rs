@@ -1,5 +1,6 @@
 use ardia_state::settings::WindowButtons;
 use ardia_state::shortcuts::Platform;
+use ardia_theme::tokens::system::WINDOW_INNER_LINE;
 use gpui::{
     AnyElement, CursorStyle, Decorations, IntoElement, MouseButton, ParentElement, ResizeEdge,
     Styled, Tiling, Window, WindowDecorations, div, prelude::*, px,
@@ -108,6 +109,7 @@ fn open_edges(window: &Window) -> Option<Tiling> {
 pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
     let Some(tiling) = open_edges(window) else {
         window.set_client_corner_radii(Default::default());
+        window.set_client_shadow(false);
         return root;
     };
     let side = |edge: ResizeEdge| match edge {
@@ -146,7 +148,41 @@ pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
         bottom_left: radius(ResizeEdge::BottomLeft),
         bottom_right: radius(ResizeEdge::BottomRight),
     });
-    root.child(div().absolute().inset_0().children(edges))
+    let shadowed = window.set_client_shadow(!desktop_shapes_windows());
+    let line = (shadowed && !tiling.is_tiled()).then(inner_line);
+    root.children(line)
+        .child(div().absolute().inset_0().children(edges))
+}
+
+fn inner_line() -> AnyElement {
+    let color = crate::primitives::theme_bridge::hsla(WINDOW_INNER_LINE);
+    let radius = px(super::layout::WINDOW_CORNER_RADIUS);
+    let cap = || {
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .h(radius * 2.)
+            .border_x_1()
+            .border_color(color)
+    };
+    let side = || {
+        div()
+            .absolute()
+            .top(radius * 2.)
+            .bottom(radius * 2.)
+            .w_px()
+            .bg(color)
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .debug_selector(|| "window-inner-line".into())
+        .child(cap().top_0().border_t_1().rounded_t(radius))
+        .child(cap().bottom_0().border_b_1().rounded_b(radius))
+        .child(side().left_0())
+        .child(side().right_0())
+        .into_any_element()
 }
 
 pub(super) fn slide_page(

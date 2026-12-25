@@ -500,6 +500,16 @@ impl TestAppContext {
             .simulate_visibility_change(visibility);
     }
 
+    #[allow(missing_docs)]
+    pub fn simulate_client_shadow_support(&self, window_handle: AnyWindowHandle) {
+        self.test_window(window_handle).draw_client_shadow();
+    }
+
+    #[allow(missing_docs)]
+    pub fn window_draws_shadow(&self, window_handle: AnyWindowHandle) -> bool {
+        self.test_window(window_handle).client_shadow()
+    }
+
     /// Simulates the platform changing how the window is decorated.
     pub fn simulate_window_decorations_change(
         &self,

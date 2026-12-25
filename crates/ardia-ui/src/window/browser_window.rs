@@ -5469,7 +5469,7 @@ impl BrowserWindowView {
         let mut dock_plans = if page_full {
             Vec::new()
         } else {
-            crate::window::dock_rails::plan(&browser.docks, private)
+            crate::window::dock_rails::plan(&browser.docks, self.window_id.as_str(), private)
         };
         if stock_shown && !dock_plans.is_empty() {
             crate::window::dock_rails::reserve(

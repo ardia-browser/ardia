@@ -276,6 +276,19 @@ contribution, muting the slot or entering Safe Mode restores the underlying view
 
 While a visible download awaits approval, Ardia renders the native Downloads page and popover so Keep and Discard remain accessible.
 
+A dock panel shows in every browser window. Pass `windowId` to `registerDock` to show it in one
+window only; the others draw no rail for it and keep their full page width. An ID that isn't an open
+window the plugin can see is refused. Registering the same panel ID again moves the panel, so use one ID per
+window for a panel in each. Unregister the panel when its window closes.
+
+```ts
+import { registerDock } from "ardia/chrome";
+import { active } from "ardia/tabs";
+
+const windowId = active()?.windowId;
+await registerDock({ id: `x.chat.${windowId}`, title: "Chat", edge: "right", view: "src/panel.tsx", windowId });
+```
+
 See [plugin pages](plugin-pages.md) for route ownership and eligible settings and onboarding
 panes. See [theme tokens](plugin-tokens.md) for type, spacing, layout, icons and motion.
 

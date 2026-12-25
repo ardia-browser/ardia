@@ -1487,6 +1487,7 @@ fn replacing_a_dock_panel_keeps_one_view_mounted(cx: &mut TestAppContext) {
                 id: "dock.panel".into(),
                 title: title.into(),
                 edge: ardia_state::docks::DockEdge::Right,
+                window: None,
             }),
             None,
         )
@@ -2377,6 +2378,71 @@ void run();
     let state = store.snapshot();
     assert_eq!(state.tabs[&placed[0]].window_id, world.window);
     assert!(!state.windows[&little].tab_ids.contains(&placed[0]));
+}
+
+#[gpui::test]
+fn a_plugin_docks_a_panel_in_the_window_it_names(cx: &mut TestAppContext) {
+    let world = World::new();
+    world.plugin(
+        "sider",
+        manifest("sider", json!({ "chrome": true, "tabs": true })),
+        &[
+            ("panel.tsx", "export default () => null;"),
+            (
+                "main.ts",
+                r#"
+import { registerDock } from "ardia/chrome";
+import { active } from "ardia/tabs";
+import { set } from "ardia/storage";
+const dock = (id: string, windowId?: any) =>
+  registerDock({ id, title: id, edge: "right", view: "panel.tsx", windowId });
+async function refusal(windowId: any) {
+  try {
+    await dock("sider.refused", windowId);
+    return "";
+  } catch (error: any) {
+    return String(error?.message ?? error);
+  }
+}
+async function run() {
+  const refused = [await refusal("no-such-window"), await refusal(null)];
+  void dock("sider.here", active()!.windowId);
+  void dock("sider.everywhere");
+  await set("result", { refused });
+}
+void run();
+"#,
+            ),
+        ],
+    );
+    world.approve("sider");
+    let result = world.wait_for_storage("sider", "result");
+    assert_eq!(
+        result["refused"],
+        json!([
+            "there's no window no-such-window",
+            "windowId must be a window ID"
+        ])
+    );
+    let state = std::rc::Rc::new(std::cell::RefCell::new(UiState::new(true)));
+    cx.update(|cx| {
+        for op in world.sink.take() {
+            state.borrow_mut().apply(op, cx);
+        }
+        let docks = ardia_state::docks::Docks::default();
+        let shown = |window: &str| -> Vec<String> {
+            ardia_ui::chrome_slots::shown_dock_panels(&docks)
+                .into_iter()
+                .filter(|(_, panel)| panel.shows_in(window))
+                .map(|(_, panel)| panel.id.to_string())
+                .collect()
+        };
+        assert_eq!(
+            shown(world.window.as_str()),
+            ["sider.here", "sider.everywhere"]
+        );
+        assert_eq!(shown("another-window"), ["sider.everywhere"]);
+    });
 }
 
 #[test]

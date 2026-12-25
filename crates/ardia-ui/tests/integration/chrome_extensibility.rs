@@ -427,11 +427,57 @@ fn panel(
                 title: name.into(),
                 owner: "dock-test".into(),
                 view: view.clone().into(),
+                window: None,
             },
             cx,
         );
         (view, handle)
     })
+}
+
+#[gpui::test]
+fn a_dock_for_another_window_takes_no_room_and_draws_nothing_here(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    opened.settle(cx);
+    let stock = opened.card(cx);
+    let here = opened.window.to_string();
+    let dock = |window: &str, cx: &mut TestAppContext| {
+        let window = window.to_owned();
+        cx.update(|cx| {
+            let view = cx.new(|_| Panel {
+                name: "side",
+                kept: 0,
+            });
+            chrome_slots::register_dock_panel(
+                DockEdge::Right,
+                DockPanel {
+                    id: "side".into(),
+                    title: "Side".into(),
+                    owner: "dock-test".into(),
+                    view: view.into(),
+                    window: Some(window.into()),
+                },
+                cx,
+            )
+        })
+    };
+    let elsewhere = dock("another-window", cx);
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "dock-rail-right").is_none());
+    assert!(opened.bounds(cx, "panel:side").is_none());
+    assert_eq!(opened.card(cx), stock);
+
+    let handle = dock(&here, cx);
+    opened.settle(cx);
+    assert!(opened.bounds(cx, "panel:side").is_some());
+    assert!(opened.card(cx).right() < stock.right());
+
+    cx.update(|cx| {
+        assert!(!elsewhere.dispose(cx));
+        assert!(handle.dispose(cx));
+    });
+    opened.settle(cx);
+    assert_eq!(opened.card(cx), stock);
 }
 
 #[gpui::test]
@@ -2667,6 +2713,7 @@ fn a_background_tab_in_a_dock_viewport_shows_its_site_prompt_under_stock_chrome(
                 title: "Viewer".into(),
                 owner: "dock-test".into(),
                 view: view.into(),
+                window: None,
             },
             cx,
         )

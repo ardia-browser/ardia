@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use ardia_shell::{HostModule, MountSpec, Signature};
+use ardia_state::WindowId;
 use ardia_state::docks::{DockEdge, valid_panel_id};
 use ardia_ui::chrome_slots::{Composition, SlotId, SlotPolicy, valid_panel_title};
 use serde_json::{Map, Value, json};
 
 use super::super::manifest::valid_entry;
 use super::super::ui::{DockMount, SlotMount, UiOp, ViewMount};
+use super::state::window_visible;
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
 
 pub const MODULE: &str = "ardia/chrome";
@@ -96,7 +98,20 @@ pub fn dock_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
         id: id.to_owned(),
         title: title.to_owned(),
         edge,
+        window: dock_window(ctx, options.get("windowId"))?,
     })
+}
+
+fn dock_window(ctx: &PluginCtx, value: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let id = value.as_str().ok_or("windowId must be a window ID")?;
+    let state = ctx.env.state().ok_or(STOPPED)?;
+    if !window_visible(&state, &WindowId::new(id), ctx.effective.private_windows) {
+        return Err(format!("there's no window {id}"));
+    }
+    Ok(Some(id.to_owned()))
 }
 
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
@@ -201,7 +216,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             Signature::new()
                 .param(
                     "options",
-                    "{ id: string; title: string; edge: \"left\" | \"right\" | \"top\" | \"bottom\"; view: string; export?: string; props?: unknown }",
+                    "{ id: string; title: string; edge: \"left\" | \"right\" | \"top\" | \"bottom\"; view: string; export?: string; props?: unknown; windowId?: string }",
                 )
                 .returns("number"),
             move |args, responder| {

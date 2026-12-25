@@ -403,6 +403,7 @@ impl Manager {
                     id: dock.id.clone(),
                     title: dock.title.clone(),
                     edge: dock.edge,
+                    window: None,
                 }),
                 None,
             ));

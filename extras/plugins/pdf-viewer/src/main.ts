@@ -1,6 +1,8 @@
 import { active, activeChanged, closed, list, opened, updated } from "ardia/tabs";
 import { command, notify } from "ardia/chrome";
-import { openPicked, registry, watcher } from "./host.ts";
+import { commandOf } from "./claims.ts";
+import { looksLikePdfUrl } from "./detect.ts";
+import { claimKeys, clearLeftovers, openPicked, registry, watcher } from "./host.ts";
 
 type TabEvent = { id: string; url?: string | null; loading?: boolean } | null;
 
@@ -35,19 +37,22 @@ function wire(): void {
   const holder = globalThis as unknown as { __darklinePdfWired?: boolean };
   if (holder.__darklinePdfWired) return;
   holder.__darklinePdfWired = true;
+  void clearLeftovers();
   docs.activeTabId = active()?.id ?? null;
   opened.on((tab: TabEvent) => track(tab));
   updated.on((tab: TabEvent) => track(tab));
   activeChanged.on((tab: TabEvent) => {
     docs.activeTabId = tab?.id ?? null;
+    claimKeys();
     track(tab);
   });
   closed.on((tab: { id: string }) => {
     if (docs.activeTabId === tab.id) docs.activeTabId = null;
+    claimKeys();
     void tabs.closed(tab.id);
   });
   command.on((event: { command: string }) => {
-    const name = event.command;
+    const name = commandOf(event.command);
     if (!name.startsWith("pdf-viewer.")) return;
     if (name === "pdf-viewer.openFile") {
       void openFiles();
@@ -62,7 +67,9 @@ function wire(): void {
       if (!handled) tell("Open a PDF to use this command.");
     });
   });
-  for (const tab of list()) track(tab);
+  const open = list() as Array<NonNullable<TabEvent>>;
+  const sure = (tab: NonNullable<TabEvent>) => looksLikePdfUrl(tab.url ?? "");
+  for (const tab of [...open.filter(sure), ...open.filter((tab) => !sure(tab))]) track(tab);
 }
 
 wire();

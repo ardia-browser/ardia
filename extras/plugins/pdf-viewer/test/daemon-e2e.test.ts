@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,9 +10,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { DarklineClient } from "../src/client.ts";
 import type { Exited, Output, ProcessPort } from "../src/client.ts";
-import { parseFindMatches } from "../src/parse.ts";
-import { Registry } from "../src/store.ts";
+import { parseAnnots, parseFindMatches, parseMarkStyle, parseSelection, parseTextPage } from "../src/parse.ts";
+import { Registry, buildSignature } from "../src/store.ts";
 import type { DocumentStore, Services } from "../src/store.ts";
+import type { Tool } from "../src/types.ts";
+import { DRAW_TOOLS, isShapeTool } from "../src/draw.ts";
+import type { Edges, StrokeStyle } from "../src/draw.ts";
+import { caretAt, rangeRects } from "../src/select.ts";
+import { METHODS, SHAPES, skillsOf } from "../src/skills.ts";
 
 const BINARY = fileURLToPath(new URL(`../bin/ardia-darkline${process.platform === "win32" ? ".exe" : ""}`, import.meta.url));
 const missing = existsSync(BINARY) ? false : `build ${BINARY} with extras/plugins/pdf-viewer/build.sh first`;
@@ -139,8 +145,7 @@ test("the real Darkline daemon answers every call the viewer makes", { skip: mis
   const savePaths: string[] = [];
   const services: Services = {
     engine,
-    saveDocument: async () => {},
-    fetchToFile: async () => {},
+    download: async () => {},
     stagingPath: async (name) => join(dir, name),
     remove: async (path) => {
       removed.push(path);
@@ -157,6 +162,7 @@ test("the real Darkline daemon answers every call the viewer makes", { skip: mis
       printedHeads.push(readFileSync(path).subarray(0, 5).toString());
     },
     openUrl: async () => {},
+    searchBeside: async () => {},
     defer: (run, ms) => setTimeout(run, ms),
     cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     now: () => Date.now(),
@@ -245,13 +251,14 @@ test("the real Darkline daemon answers every call the viewer makes", { skip: mis
 
     doc.setTool("note");
     doc.pointerDown({ page: 1, point: { x: 500, y: 60 }, clickCount: 1, shift: false, pressed: true });
+    doc.pointerUp({ page: 1, point: { x: 500, y: 60 }, clickCount: 1, shift: false, pressed: false });
     doc.updateDraft("Check this");
     await doc.commitDraft();
     assert.equal(doc.problem, null, doc.problem?.message);
     await doc.loadAnnots();
     const note = doc.annots.find((annot) => annot.kind === "note" && annot.contents === "Check this");
     assert.ok(note, "the note is listed");
-    doc.editAnnot(note);
+    doc.openNote(note.id, true);
     doc.updateDraft("Checked");
     await doc.commitDraft();
     assert.equal(doc.problem, null, doc.problem?.message);
@@ -349,6 +356,380 @@ test("the real Darkline daemon answers every call the viewer makes", { skip: mis
   } finally {
     await engine.stop();
     for (const child of children.values()) child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+test("every kind of edit undoes to the same pixels and redoes to the same change", { skip: missing, timeout: 240000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "darkline-undo-"));
+  const pdf = join(dir, "sample.pdf");
+  const picture = join(dir, "dot.png");
+  const other = join(dir, "other.pdf");
+  writeFileSync(pdf, samplePdf());
+  writeFileSync(other, samplePdf());
+  writeFileSync(picture, PNG);
+  const { port, children } = nodePort();
+  const engine = new DarklineClient({ port, launch: async () => ({ command: BINARY, args: ["--cache-dir", join(dir, "cache")] }), timeoutMs: 120000 });
+  const services: Services = {
+    engine,
+    download: async () => {},
+    stagingPath: async (name) => join(dir, name),
+    remove: async () => {},
+    readPref: async () => null,
+    writePref: async () => {},
+    copy: async () => {},
+    chooseSavePath: async () => null,
+    print: async () => {},
+    openUrl: async () => {},
+    searchBeside: async () => {},
+    defer: (run, ms) => setTimeout(run, ms),
+    cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    now: () => Date.now(),
+  };
+  try {
+    const doc = new Registry(services).open("tab-undo", pathToFileURL(pdf).href);
+    await until("the document to open", () => doc.status === "ready" || doc.status === "error");
+    assert.equal(doc.status, "ready", doc.problem?.message);
+    const docId = doc.docId;
+    const look = async () => {
+      await doc.loadAnnots();
+      const pages = await Promise.all(
+        doc.sizes.map(async (size, page) => {
+          const thumb = (await engine.request("renderThumbnail", { docId, page, maxPx: 400, theme: "paper" })) as { path: string | null; solid: string | null };
+          return `${size.w}x${size.h} ${thumb.path ? createHash("sha1").update(readFileSync(thumb.path)).digest("hex") : thumb.solid}`;
+        }),
+      );
+      return JSON.stringify({ pages, marks: doc.annots.map(({ id, kind, rects, color, contents }) => ({ id, kind, rects, color, contents })) });
+    };
+    const point = (page: number, x: number, y: number, pressed = true) => ({ page, point: { x, y }, clickCount: 1, shift: false, pressed });
+    const mark = async (kind: "highlight" | "underline" | "strikeout" | "squiggly" | "redact", y: number) => {
+      doc.selection = { page: 0, rects: [{ x: 72, y, w: 180, h: 16 }], text: "words", markdown: "words", anchor: { x: 0, y: 0 }, focus: { x: 0, y: 0 } };
+      await doc.markSelection(kind);
+    };
+    const signature = buildSignature("s", [[[0, 0], [60, 24], [120, 4]]], null);
+    assert.ok(signature);
+    const idle = async () => {
+      await new Promise((done) => setTimeout(done, 0));
+      await until("the engine to settle", () => engine.pendingCount() === 0);
+    };
+    const shape = async (tool: Tool) => {
+      doc.selectedAnnot = null;
+      doc.applyStyle({ stroke: "#e5484d", width: 4, edges: "sharp" });
+      doc.setTool(tool);
+      doc.pointerDown(point(1, 100, 500));
+      doc.pointerMove(point(1, 200, 560));
+      doc.pointerUp(point(1, 200, 560, false));
+      await idle();
+    };
+    const known = await engine.request("placed", { docId, page: 0 }).then(
+      () => true,
+      () => false,
+    );
+    const last = () => doc.annots.filter((annot) => annot.page === 0 && annot.kind !== "link").at(-1)!;
+    const edits: Array<[string, () => Promise<unknown>]> = [
+      ["highlight", () => mark("highlight", 145)],
+      ["recolor", () => { doc.selectMark(last().id); return doc.recolorSelected("#4cc2ff"); }],
+      ["note on a highlight", () => { doc.openNote(last().id, true); doc.updateDraft("line one\nline two"); return doc.commitDraft(); }],
+      ["underline", () => mark("underline", 173)],
+      ["strikeout", () => mark("strikeout", 201)],
+      ["squiggly", () => mark("squiggly", 229)],
+      ["sticky note", () => { doc.setTool("note"); doc.pointerDown(point(0, 500, 90)); doc.pointerUp(point(0, 500, 90, false)); doc.updateDraft("check"); return doc.commitDraft(); }],
+      ["text box", () => { doc.setTool("text"); doc.pointerDown(point(0, 300, 640)); doc.updateDraft("typed\nhere"); return doc.commitDraft(); }],
+      ["signature", () => { doc.signatureSheet = { page: 0, at: { x: 80, y: 600 } }; return doc.placeSignature(signature, false); }],
+      ["moving a mark", () => doc.edit("moveAnnot", { page: 0, index: last().index, rect: { x: 200, y: 560, w: 100, h: 40 } }, [0])],
+      ["deleting a mark", () => doc.deleteAnnot(last().id)],
+      ["rectangle", () => shape("rect")],
+      ["ellipse", () => shape("ellipse")],
+      ["line", () => shape("line")],
+      ["arrow", () => shape("arrow")],
+      ["redaction", () => mark("redact", 145)],
+      ["image", () => (known ? doc.placeImage(picture, 2, { x: 300, y: 600 }) : doc.applyToolEdit("insertImage", { page: 2, imagePath: picture, rect: [200, 560, 120, 80] }, "Adding image…", ""))],
+      ["page numbers", () => doc.addPageNumbers({ position: "bottom-center", format: "{n}", startNumber: 1, fontSize: 12, marginPt: 28, color: "#000000" })],
+      ["rotation", () => doc.rotatePages([1], 90)],
+      ["a blank page", () => doc.insertBlank(0)],
+      ["reordering", () => doc.movePage(0, 1)],
+      ["deleting a page", () => doc.deletePages([1])],
+      ["organizing", () => doc.organizePages([{ page: 2 }, ...(known ? [{ page: null }] : []), { page: 0, rotate: 90 }])],
+    ];
+    const draws = await engine.request("annotStyle", { docId, page: 0, index: 0 }).then(
+      () => true,
+      (error: Error) => !/method/i.test(error.message),
+    );
+    if (draws) {
+      const newest = async () => {
+        await doc.loadAnnots();
+        return doc.annots.filter((annot) => annot.page === 1 && annot.kind !== "link").at(-1)!.index;
+      };
+      const at = edits.findIndex(([name]) => name === "redaction");
+      edits.splice(
+        at,
+        0,
+        ["diamond", () => shape("diamond")],
+        ["restyling a diamond", async () => doc.edit("restyle", { page: 1, index: await newest(), color: "#1971c2", fillColor: "#a5d8ff", width: 2, dash: [6, 4], opacity: 0.6 }, [1])],
+        ["moving a diamond", async () => doc.edit("moveAnnot", { page: 1, index: await newest(), rect: { x: 240, y: 420, w: 140, h: 90 } }, [1])],
+        ["erasing two at once", async () => { const index = await newest(); return doc.edit("deleteAnnots", { page: 1, indexes: [index - 1, index] }, [1]); }],
+      );
+    } else t.diagnostic(`${BINARY} is an older build: diamonds, restyling and erasing several marks are checked by engine/daemon/tests/rpc.rs only`);
+    if (known) edits.push(["another PDF", () => doc.insertPdfs([other], 1)]);
+    else t.diagnostic(`${BINARY} is an older build: inserting a PDF, and undo after a blank page was organized in, are checked by engine/daemon/tests/rpc.rs only`);
+    const states = [await look()];
+    for (const [name, run] of edits) {
+      await run();
+      assert.equal(doc.problem, null, `${name}: ${doc.problem?.message}`);
+      assert.equal(doc.canUndo, true, name);
+      states.push(await look());
+      assert.notEqual(states.at(-1), states.at(-2), `${name} changes the document`);
+    }
+    for (let i = edits.length - 1; i >= 0; i--) {
+      assert.equal(doc.canUndo, true, edits[i][0]);
+      await doc.undo();
+      assert.equal(doc.problem, null, doc.problem?.message);
+      assert.equal(await look(), states[i], `undo ${edits[i][0]}`);
+    }
+    assert.equal(doc.canUndo, false);
+    assert.equal(doc.dirty, false, "undoing everything leaves nothing to save");
+    for (let i = 0; i < edits.length; i++) {
+      assert.equal(doc.canRedo, true, edits[i][0]);
+      await doc.redo();
+      assert.equal(doc.problem, null, doc.problem?.message);
+      assert.equal(await look(), states[i + 1], `redo ${edits[i][0]}`);
+    }
+    assert.equal(doc.canRedo, false);
+  } finally {
+    await engine.stop();
+    for (const child of children.values()) child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("nothing the toolbar draws, restyles, moves or erases is ever refused, whatever engine is installed", { skip: missing, timeout: 240000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "darkline-draw-"));
+  const pdf = join(dir, "sample.pdf");
+  const picture = join(dir, "dot.png");
+  writeFileSync(pdf, samplePdf());
+  writeFileSync(picture, PNG);
+  const { port, children } = nodePort();
+  const engine = new DarklineClient({ port, launch: async () => ({ command: BINARY, args: ["--cache-dir", join(dir, "cache")] }), timeoutMs: 120000 });
+  const services = { engine, stagingPath: async (name: string) => join(dir, name), remove: async (path: string) => rmSync(path, { force: true }), readPref: async () => null, writePref: async () => {}, openUrl: async () => {}, defer: (run: () => void, ms: number) => setTimeout(run, ms), cancel: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>), now: () => Date.now() } as unknown as Services;
+  try {
+    const doc = new Registry(services).open("tab-draw", pathToFileURL(pdf).href);
+    await until("the document to open", () => doc.status === "ready" || doc.status === "error");
+    const idle = async () => {
+      for (let round = 0; round < 3; round++) {
+        await new Promise((done) => setTimeout(done, 0));
+        await until("the engine to settle", () => engine.pendingCount() === 0);
+      }
+    };
+    const fine = (what: string) => assert.equal(doc.problem, null, `${what}: ${doc.problem?.message}`);
+    const at = (x: number, y: number, pressed = true) => ({ page: 1, point: { x, y }, clickCount: 1, shift: false, pressed });
+    const marks = () => doc.annots.filter((annot) => annot.page === 1).length;
+    for (const tool of DRAW_TOOLS.filter(isShapeTool)) {
+      for (const edges of ["sharp", "round"] as Edges[]) {
+        for (const line of ["solid", "dashed", "dotted"] as StrokeStyle[]) {
+          const name = `${tool} ${edges} ${line}`;
+          doc.selectedAnnot = null;
+          doc.applyStyle({ stroke: "#e5484d", fill: "#ffc9c9", width: 4, edges, line, opacity: 0.8 });
+          doc.setTool(tool);
+          const before = marks();
+          doc.pointerDown(at(100, 500));
+          doc.pointerMove(at(200, 560));
+          doc.pointerUp(at(200, 560, false));
+          await idle();
+          fine(name);
+          assert.equal(marks(), before + 1, `${name} is one mark`);
+          const made = doc.selectedAnnot;
+          assert.equal(made?.style?.shape, tool, `${name} is selected with its style`);
+          assert.equal(made?.style?.line, line);
+          doc.applyStyle({ stroke: "#1971c2", width: 2 });
+          await idle();
+          fine(`restyling a ${name}`);
+          assert.equal(marks(), before + 1);
+          assert.equal(doc.selectedAnnot?.style?.stroke, "#1971c2");
+          assert.ok(doc.annots.some((annot) => annot.id === doc.selectedAnnot?.id), "the selection follows the mark");
+          const { rect } = doc.annots.find((annot) => annot.id === doc.selectedAnnot?.id)!.rects.map((entry) => ({ rect: entry }))[0];
+          const [end] = doc.selectedAnnot!.ends.slice(-1);
+          const corner = end ? { x: end[0], y: end[1] } : { x: doc.selectedAnnot!.rect.x + doc.selectedAnnot!.rect.w, y: doc.selectedAnnot!.rect.y + doc.selectedAnnot!.rect.h };
+          doc.pointerDown(at(corner.x, corner.y));
+          doc.pointerMove(at(corner.x + 60, corner.y + 40));
+          doc.pointerUp(at(corner.x + 60, corner.y + 40, false));
+          await idle();
+          fine(`resizing a ${name}`);
+          const grown = doc.annots.find((annot) => annot.id === doc.selectedAnnot?.id);
+          assert.ok(grown && Math.abs(grown.rects[0].w - rect.w - 60) < 8 && Math.abs(grown.rects[0].h - rect.h - 40) < 8, `${name} grows by what was dragged: ${JSON.stringify([rect, grown?.rects])}`);
+          for (let step = 0; step < 3; step++) await doc.undo();
+          await doc.loadAnnots();
+          assert.equal(marks(), before, `${name} takes three undos, one for each change`);
+        }
+      }
+    }
+    const kept = marks();
+    doc.selectedAnnot = null;
+    doc.applyStyle({ stroke: "#e5484d", width: 2, line: "solid", opacity: 1 });
+    doc.setTool("polygon");
+    for (const [x, y] of [[300, 300], [400, 280], [440, 360]]) {
+      doc.pointerDown(at(x, y));
+      doc.pointerUp(at(x, y, false));
+    }
+    assert.equal(doc.corners?.points.length, 3);
+    assert.equal(doc.closePolygon(), true);
+    await idle();
+    fine("a polygon");
+    assert.equal(marks(), kept + 1);
+    assert.equal(doc.selectedAnnot?.style?.shape, "polygon", "it stays selected, ready to be restyled");
+    const boxOf = (id: string | undefined) => doc.annots.find((annot) => annot.id === id)?.rects[0];
+    const before = boxOf(doc.selectedAnnot?.id)!;
+    doc.pointerDown({ ...at(350, 290), alt: true });
+    doc.pointerMove(at(370, 390));
+    doc.pointerUp(at(370, 390, false));
+    await idle();
+    fine("a copy");
+    assert.equal(marks(), kept + 2, "Option-drag leaves the first where it was");
+    assert.ok(Math.abs(boxOf(doc.selectedAnnot?.id)!.y - before.y - 100) < 2);
+    doc.pointerDown(at(370, 390));
+    doc.pointerMove(at(370, 470));
+    await idle();
+    assert.equal(marks(), kept + 2, "a drag changes nothing in the PDF until it ends");
+    await until("the drag to lift off the page", () => doc.lifts.on(1).length === 1);
+    assert.equal(doc.movesNow()?.ready, true);
+    doc.pointerUp(at(370, 470, false));
+    await idle();
+    assert.equal(marks(), kept + 2);
+    await doc.undo();
+    await doc.loadAnnots();
+    assert.equal(marks(), kept + 2, "a move is one undo");
+    for (let step = 0; step < 2; step++) await doc.undo();
+    await doc.loadAnnots();
+    assert.equal(marks(), kept);
+    doc.setTool("text");
+    doc.pointerDown(at(100, 420));
+    doc.typeWords("Typed right here");
+    await doc.commitDraft();
+    await idle();
+    fine("text");
+    const words = doc.annots.find((annot) => annot.page === 1 && annot.contents === "Typed right here")!;
+    assert.ok(words && Math.abs(words.rects[0].x - 98) < 0.6, "the words are kept where they were typed");
+    doc.openText(words.id);
+    doc.typeWords(", twice");
+    await doc.commitDraft();
+    await idle();
+    fine("text again");
+    const changed = doc.annots.filter((annot) => annot.page === 1 && annot.contents.startsWith("Typed"));
+    assert.deepEqual(changed.map((annot) => [annot.contents, annot.rects[0].x, annot.rects[0].y]), [["Typed right here, twice", words.rects[0].x, words.rects[0].y]]);
+    await doc.undo();
+    await doc.loadAnnots();
+    assert.ok(doc.annots.some((annot) => annot.contents === "Typed right here"), "an edit is one undo");
+    const long = "Résumé notes — a “longer” line, typed to wrap\nthen another; and gypsy jumping";
+    doc.setTool("text");
+    doc.pointerDown(at(80, 500));
+    doc.typeWords(long);
+    await doc.commitDraft();
+    await until("the words to be selected", () => doc.selectedAnnot?.kind === "freetext" && doc.selectedAnnot.style !== null);
+    const kept4 = (rect: { x: number; y: number; w: number; h: number }) => [rect.x, rect.y, rect.w, rect.h];
+    const agrees = async (what: string) => {
+      await idle();
+      fine(what);
+      const selected = doc.selectedAnnot!;
+      const saved = parseAnnots(await engine.request("annots", { docId: doc.docId, page: 1 })).find((annot) => annot.id === selected.id)!;
+      kept4(saved.rects[0]).forEach((value, side) => assert.ok(Math.abs(value - kept4(selected.rect)[side]) < 0.06, `${what}: ${kept4(saved.rects[0])} is not ${kept4(selected.rect)}`));
+      const { fontSize } = parseMarkStyle(await engine.request("annotStyle", { docId: doc.docId, page: 1, index: selected.index }));
+      assert.ok(Math.abs(fontSize! - selected.style!.fontSize!) < 0.01, what);
+      const rows = Math.round((selected.rect.h - 4) / (selected.style!.fontSize! * 1.2));
+      assert.ok(Math.abs(selected.rect.h - 4 - rows * selected.style!.fontSize! * 1.2) < 0.06, `${what} holds whole lines`);
+    };
+    await agrees("typing");
+    for (const fontSize of [24, 10, 16, 12]) {
+      doc.applyStyle({ fontSize });
+      await agrees(`size ${fontSize}`);
+    }
+    for (const [handle, dx, dy] of [["e", -150, 0], ["e", 60, 0], ["w", -30, 0], ["se", 60, 5], ["nw", 40, 40], ["ne", 30, -60]] as const) {
+      const { rect } = doc.selectedAnnot!;
+      const x = handle.includes("w") ? rect.x : rect.x + rect.w;
+      const y = handle.length === 1 ? rect.y + rect.h / 2 : handle.includes("n") ? rect.y : rect.y + rect.h;
+      doc.pointerDown(at(x, y));
+      for (let step = 1; step <= 5; step++) doc.pointerMove(at(x + (dx * step) / 5, y + (dy * step) / 5));
+      doc.pointerUp(at(x + dx, y + dy, false));
+      await agrees(`dragging ${handle}`);
+    }
+    doc.writeOnSelected();
+    await until("the words to open", () => doc.draft?.kind === "text");
+    assert.equal(doc.draft?.text, long);
+    const held = doc.textBox()!.rect;
+    doc.typeWords(" too");
+    assert.deepEqual([doc.textBox()!.rect.x, doc.textBox()!.rect.y], [held.x, held.y], "typing never moves the first line");
+    await doc.commitDraft();
+    await until("the words to be selected again", () => doc.selectedAnnot?.style?.shape === "text");
+    await agrees("editing again");
+    doc.selectedAnnot = null;
+    doc.openText(doc.annots.find((annot) => annot.contents === "Typed right here")!.id);
+    doc.escape();
+    await idle();
+    assert.ok(doc.annots.some((annot) => annot.contents === "Typed right here"), "leaving without a change keeps the text");
+    doc.selectedAnnot = null;
+    doc.setTool("ink");
+    for (const y of [300, 320]) {
+      doc.pointerDown(at(100, y));
+      doc.pointerMove(at(160, y + 8));
+      doc.pointerUp(at(220, y, false));
+      await idle();
+    }
+    fine("the pen");
+    const drawn = marks();
+    doc.selectedAnnot = null;
+    doc.setTool("eraser");
+    doc.pointerDown(at(160, 306));
+    doc.pointerMove(at(160, 326));
+    doc.pointerUp(at(160, 326, false));
+    await idle();
+    fine("the eraser");
+    assert.equal(marks(), drawn - 2);
+    await doc.undo();
+    await doc.loadAnnots();
+    assert.equal(marks(), drawn, "one undo brings back all it erased");
+    assert.equal(await doc.placeImage(picture, 1, { x: 300, y: 300 }), true);
+    fine("an image where the page was clicked");
+    assert.equal(await doc.placeImageIn(picture, 1, { x: 300, y: 300, w: 120, h: 60 }), true);
+    fine("an image in a frame");
+    await doc.needEstimates();
+    fine("size estimates");
+  } finally {
+    await engine.stop();
+    for (const child of children.values()) child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an engine takes every method and shape it says it takes", { skip: missing, timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "darkline-skills-"));
+  const { port, children } = nodePort();
+  const engine = new DarklineClient({ port, launch: async () => ({ command: BINARY, args: ["--cache-dir", join(dir, "cache")] }), timeoutMs: 60000 });
+  try {
+    const skills = skillsOf(await engine.request("ping"));
+    for (const method of METHODS) {
+      const code = await engine.request(method, {}).then(() => 0, (error: { code?: number }) => error.code ?? 0);
+      assert.equal(code !== -32601, skills.methods.has(method), method);
+    }
+    const pdf = join(dir, "sample.pdf");
+    writeFileSync(pdf, samplePdf());
+    const { docId } = (await engine.request("open", { path: pdf })) as { docId: string };
+    const text = parseTextPage(await engine.request("textPage", { docId, page: 1 }));
+    for (const [from, to] of [[[80, 150], [260, 150]], [[300, 208], [90, 152]], [[10, 10], [600, 780]], [[150, 100], [151, 100]], [[500, 170], [70, 185]]]) {
+      const engines = parseSelection(await engine.request("selectText", { docId, startPage: 1, endPage: 1, startPt: from, endPt: to, granularity: "char" }), 1);
+      const [a, b] = [from, to].map(([x, y]) => caretAt(text, { x, y })).sort((one, two) => one - two);
+      const here = rangeRects(text, a, b);
+      assert.equal(here.length, engines.rects.length, `${from} to ${to}`);
+      here.forEach((rect, index) => {
+        for (const side of ["x", "y", "w", "h"] as const) assert.ok(Math.abs(rect[side] - engines.rects[index][side]) < 1.01, `${side} of line ${index}: ${rect[side]} and ${engines.rects[index][side]}`);
+      });
+    }
+    for (const kind of SHAPES) {
+      const said = await engine.request("edit", { docId, op: { type: "shape", kind, page: 0 } }).then(() => "", (error: Error) => error.message);
+      assert.equal(!said.startsWith("unknown shape"), skills.shapes.has(kind), kind);
+    }
+  } finally {
+    await engine.stop();
+    for (const child of children.values()) child.kill();
     rmSync(dir, { recursive: true, force: true });
   }
 });

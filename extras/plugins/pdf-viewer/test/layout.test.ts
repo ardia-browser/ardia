@@ -20,13 +20,13 @@ import {
   pageAtPoint,
   pageRect,
   partitionPoint,
+  REACH,
   planTiles,
   previewScale,
   quantize,
   range,
   revealScroll,
   rowOf,
-  rowRanges,
   rowSize,
   stepZoom,
   tileFrame,
@@ -36,17 +36,19 @@ import {
   windowBase,
   windowSpan,
 } from "../src/layout.ts";
-import type { Size } from "../src/layout.ts";
+import type { Layout, Size } from "../src/layout.ts";
 
 const LETTER: Size = { w: 612, h: 792 };
 const pages = (count: number, size: Size = LETTER): Size[] => Array.from({ length: count }, () => ({ ...size }));
 const close = (actual: number, expected: number, epsilon = 1e-6) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≉ ${expected}`);
 
+const each = (layout: Layout, of: (page: number) => number) => Array.from({ length: layout.count }, (_, page) => of(page));
+
 test("binary search finds the first value that fails the test", () => {
-  assert.equal(partitionPoint([1, 2, 3, 4], (value) => value < 3), 2);
-  assert.equal(partitionPoint([], () => true), 0);
-  assert.equal(partitionPoint([5, 6], (value) => value < 1), 0);
-  assert.equal(partitionPoint([5, 6], (value) => value < 9), 2);
+  assert.equal(partitionPoint(4, (index) => index + 1 < 3), 2);
+  assert.equal(partitionPoint(0, () => true), 0);
+  assert.equal(partitionPoint(2, () => false), 0);
+  assert.equal(partitionPoint(2, () => true), 2);
 });
 
 test("one page per row centers each page with a gap between them", () => {
@@ -54,9 +56,9 @@ test("one page per row centers each page with a gap between them", () => {
   assert.equal(layout.zoom, 1);
   assert.equal(layout.width, 800);
   assert.equal(layout.height, 2424);
-  assert.deepEqual(layout.tops, [12, 816, 1620]);
-  assert.deepEqual(layout.lefts, [94, 94, 94]);
-  assert.deepEqual(layout.rowBottoms, [804, 1608, 2412]);
+  assert.deepEqual(each(layout, layout.top), [12, 816, 1620]);
+  assert.deepEqual(each(layout, layout.left), [94, 94, 94]);
+  assert.deepEqual(each(layout, layout.rowBottom), [804, 1608, 2412]);
   assert.deepEqual(pageRect(layout, 1), { x: 94, y: 816, w: 612, h: 792 });
 });
 
@@ -64,49 +66,49 @@ test("pages that fit the view sit in its middle on both axes", () => {
   const layout = computeLayout(pages(1), 0.5, [1000, 1000], 2);
   assert.equal(layout.width, 1000);
   assert.equal(layout.height, 1000);
-  assert.equal(layout.tops[0], (1000 - 396) / 2);
-  assert.equal(layout.lefts[0], (1000 - 306) / 2);
+  assert.equal(layout.top(0), (1000 - 396) / 2);
+  assert.equal(layout.left(0), (1000 - 306) / 2);
 });
 
 test("an overflowing axis keeps a gap of margin and scrolls", () => {
   const layout = computeLayout(pages(1), 2, [800, 600], 2);
   assert.equal(layout.width, 1224 + 2 * GAP);
-  assert.equal(layout.lefts[0], GAP);
+  assert.equal(layout.left(0), GAP);
 });
 
 test("a two page spread meets at the spine", () => {
   const layout = computeLayout(pages(4), 0.5, [800, 600], 2, { perRow: 2, cover: false, r2l: false });
-  assert.deepEqual(layout.lefts, [88, 406, 88, 406]);
-  assert.equal(layout.tops[0], layout.tops[1]);
-  assert.equal(layout.tops[2], layout.tops[0] + 396 + GAP);
-  assert.equal(layout.lefts[1] - (layout.lefts[0] + 306), GAP);
+  assert.deepEqual(each(layout, layout.left), [88, 406, 88, 406]);
+  assert.equal(layout.top(0), layout.top(1));
+  assert.equal(layout.top(2), layout.top(0) + 396 + GAP);
+  assert.equal(layout.left(1) - (layout.left(0) + 306), GAP);
 });
 
 test("a cover sits alone beside the spine and later spreads pair up", () => {
   const arrange = { perRow: 2, cover: true, r2l: false };
   assert.equal(firstRow(arrange, 4), 1);
-  assert.deepEqual(rowRanges(arrange, 4), [[0, 1], [1, 3], [3, 4]]);
   const layout = computeLayout(pages(4), 0.5, [800, 600], 2, arrange);
-  assert.deepEqual(layout.lefts, [406, 88, 406, 88]);
-  assert.equal(layout.tops[1], layout.tops[2]);
-  assert.notEqual(layout.tops[0], layout.tops[1]);
+  assert.deepEqual(each(layout, layout.left), [406, 88, 406, 88]);
+  assert.equal(layout.top(1), layout.top(2));
+  assert.notEqual(layout.top(0), layout.top(1));
   assert.deepEqual(rowOf(layout, 2), [1, 3]);
-  assert.deepEqual(rowRanges({ perRow: 1, cover: true, r2l: false }, 3), [[0, 1], [1, 2], [2, 3]]);
+  const single = computeLayout(pages(3), 0.5, [800, 600], 2, { perRow: 1, cover: true, r2l: false });
+  assert.deepEqual([0, 1, 2].map((page) => rowOf(single, page)), [[0, 1], [1, 2], [2, 3]]);
 });
 
 test("right to left rows mirror the columns", () => {
   const layout = computeLayout(pages(2), 0.5, [800, 600], 2, { perRow: 2, cover: false, r2l: true });
-  assert.deepEqual(layout.lefts, [406, 88]);
+  assert.deepEqual(each(layout, layout.left), [406, 88]);
 });
 
 test("a grid fills the width with labeled cells at its own zoom", () => {
   const layout = computeLayout(pages(9), 1, [800, 600], 2, { perRow: 4, cover: false, r2l: false });
   close(layout.zoom, quantize(gridZoom(612, 800, 4) * 2) / 512);
-  assert.equal(layout.tops[0], layout.tops[3]);
-  assert.ok(layout.tops[4] > layout.tops[3]);
-  for (let i = 0; i < 3; i++) assert.ok(layout.lefts[i + 1] > layout.lefts[i]);
+  assert.equal(layout.top(0), layout.top(3));
+  assert.ok(layout.top(4) > layout.top(3));
+  for (let i = 0; i < 3; i++) assert.ok(layout.left(i + 1) > layout.left(i));
   const ph = 792 * layout.zoom;
-  close(layout.rowBottoms[0] - layout.tops[0] - ph, LABEL, 0.51);
+  close(layout.rowBottom(0) - layout.top(0) - ph, LABEL, 0.51);
   assert.ok(layout.width >= 800);
 });
 
@@ -133,11 +135,11 @@ test("points map between the view and a page both ways", () => {
   const layout = computeLayout(pages(4), 0.5, [800, 600], 2, { perRow: 2, cover: false, r2l: false });
   assert.equal(pageAtPoint(layout, { x: 500, y: 100 }), 1);
   assert.equal(pageAtPoint(layout, { x: 100, y: 100 }), 0);
-  const hit = toPage(layout, { x: 406 + 30, y: layout.tops[1] + 40 });
+  const hit = toPage(layout, { x: 406 + 30, y: layout.top(1) + 40 });
   assert.equal(hit.page, 1);
   close(hit.point.x, 60);
   close(hit.point.y, 80);
-  assert.deepEqual(toView(layout, hit.page, hit.point), { x: 436, y: layout.tops[1] + 40 });
+  assert.deepEqual(toView(layout, hit.page, hit.point), { x: 436, y: layout.top(1) + 40 });
 });
 
 test("fit width and fit page pick the zoom that fills the view", () => {
@@ -208,9 +210,23 @@ test("the planner asks for previews, then sharp tiles from the middle out, then 
   assert.equal(plan.jobs[preview].page, 1);
   assert.equal(preview, 10);
   const lookahead = plan.jobs.slice(preview + 1);
-  assert.ok(lookahead.length > 0 && lookahead.every((job) => !job.preview && !plan.show.has(job.key)));
-  assert.equal(plan.jobs.length, 17);
+  assert.ok(lookahead.length > 0 && lookahead.every((job) => !plan.show.has(job.key)));
+  assert.deepEqual(lookahead.filter((job) => job.preview).map((job) => job.page), [2]);
+  assert.equal(lookahead.at(-1)?.preview, true, "far previews wait for the sharp tiles close by");
+  assert.equal(plan.jobs.length, 18);
   assert.equal(new Set(plan.jobs.map((job) => job.key)).size, plan.jobs.length);
+});
+
+test("a fast scroll asks first for the pages it is heading to", () => {
+  const layout = computeLayout(pages(40), 1, [800, 600], 2);
+  const at = { x: 0, y: layout.top(20) };
+  const near = (lead: number) => planTiles(layout, at, [800, 600], () => 0, lead).jobs.filter((job) => job.preview).map((job) => job.page);
+  const [still, down, up] = [near(0), near(6000), near(-6000)];
+  assert.ok(down.includes(26) && up.includes(14));
+  assert.ok(down.indexOf(26) < down.indexOf(17) || !down.includes(17));
+  assert.ok(up.indexOf(14) < up.indexOf(23) || !up.includes(23));
+  assert.ok(still.includes(21 + REACH - 1), "a page rests with previews ready on both sides");
+  for (const jobs of [still, down, up]) assert.equal(new Set(jobs).size, jobs.length);
 });
 
 test("the grid plans only its small previews", () => {

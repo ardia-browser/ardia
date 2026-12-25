@@ -17,7 +17,7 @@ test("Mac shortcuts map to viewer actions", () => {
   assert.equal(keyAction(press("g", { platform: true, shift: true }), mac), "findPrevious");
   assert.equal(keyAction(press("=", { platform: true }), mac), "zoomIn");
   assert.equal(keyAction(press("-", { platform: true }), mac), "zoomOut");
-  assert.equal(keyAction(press("0", { platform: true }), mac), "fitWidth");
+  assert.equal(keyAction(press("0", { platform: true }), mac), "actualSize");
   assert.equal(keyAction(press("s", { platform: true }), mac), "save");
   assert.equal(keyAction(press("s", { platform: true, shift: true }), mac), "saveAs");
   assert.equal(keyAction(press("z", { platform: true }), mac), "undo");
@@ -54,9 +54,14 @@ test("page keys move through the document unless a field has the keyboard", () =
 });
 
 test("single letters pick tools", () => {
-  assert.deepEqual(keyAction(press("h"), mac), { tool: "highlight" });
-  assert.deepEqual(keyAction(press("V"), mac), { tool: "select" });
-  assert.deepEqual(keyAction(press("d"), mac), { tool: "ink" });
+  const picks: Record<string, string> = { "1": "select", v: "select", V: "select", h: "hand", "2": "rect", r: "rect", "3": "diamond", d: "diamond", "4": "ellipse", o: "ellipse", "5": "arrow", a: "arrow", "6": "line", l: "line", "7": "ink", p: "ink", "8": "text", t: "text", "9": "image", "0": "eraser", e: "eraser" };
+  for (const [key, tool] of Object.entries(picks)) {
+    assert.deepEqual(keyAction(press(key), mac), { tool }, key);
+    assert.equal(keyAction(press(key), { typing: true, mac: true }), null, `${key} stays with the field`);
+  }
+  assert.equal(keyAction(press("!", { shift: true }), mac), "fitPage");
+  assert.equal(keyAction(press("?", { shift: true }), mac), "shortcuts");
+  assert.equal(keyAction(press("?", { shift: true }), { typing: true, mac: true }), null);
   assert.equal(keyAction(press("h", { shift: true }), mac), null);
   assert.equal(keyAction(press("constructor"), mac), null);
   assert.equal(normalizeKey("Esc"), "escape");
@@ -70,6 +75,7 @@ test("the password field shows bullets but keeps what was typed", () => {
   assert.equal(secret, "secret");
   assert.equal(masked(secret), MASK.repeat(6));
   assert.equal(maskEdit(secret, MASK.repeat(5)), "secre");
+  assert.equal(maskEdit("ab", `${MASK}x${MASK}`), "axb", "typing between two letters keeps both");
   assert.equal(maskEdit(secret, ""), "");
 });
 
@@ -98,7 +104,7 @@ test("engine answers are read defensively", () => {
   const fields = parseFields({ fields: [{ id: "a", kind: "checkbox", value: true }, { id: "b", kind: "weird" }] });
   assert.deepEqual([fields[0].value, fields[1].kind], ["On", "text"]);
   assert.equal(parseLinks({ links: [{ rect: [0, 0, 1, 1], uri: "https://x" }] })[0].url, "https://x");
-  assert.deepEqual(parseEdit({}, [4]), { changed: [4], pages: null, dirty: true, canUndo: true, canRedo: false, annotId: null });
+  assert.deepEqual(parseEdit({}, [4]), { changed: [4], pages: null, dirty: true, canUndo: true, canRedo: false, annotId: null, imageId: null, rect: null });
   assert.deepEqual(parseSelection({ text: "a" }).markdown, "a");
 });
 
@@ -120,11 +126,11 @@ test("the daemon's own shapes read the same as the plugin's", () => {
   const selection = parseSelection({ text: "t", rectsByPage: { "3": [[1, 2, 3, 4]] } }, 3);
   assert.deepEqual(selection.rects, [{ x: 1, y: 2, w: 3, h: 4 }]);
   assert.deepEqual(parseFindMatches([{ page: 2, index: 0, snippet: "s", rects: [[5, 6, 7, 8]] }])[0].rects[0], { x: 5, y: 6, w: 7, h: 8 });
-  assert.deepEqual(parseEdit({ docId: "d", dirty: false, canUndo: false, canRedo: true, changed: [], pages: [{ width: 1, height: 2 }] }, [9]), { changed: [], pages: [{ w: 1, h: 2 }], dirty: false, canUndo: false, canRedo: true, annotId: null });
+  assert.deepEqual(parseEdit({ docId: "d", dirty: false, canUndo: false, canRedo: true, changed: [], pages: [{ width: 1, height: 2 }] }, [9]), { changed: [], pages: [{ w: 1, h: 2 }], dirty: false, canUndo: false, canRedo: true, annotId: null, imageId: null, rect: null });
   assert.equal(parseEdit({ status: { dirty: true, canUndo: true }, annotId: "0:3" }).annotId, "0:3");
   assert.deepEqual(parseThumb({ key: "k", path: null, w: 10, h: 20, solid: "#ffffff" }), { path: null, solid: "#ffffff", w: 10, h: 20 });
   assert.equal(parseThumb({}), null);
-  assert.deepEqual(parseFlow({ blocks: [{ kind: "title", text: "T", page: 0 }, { kind: "orderedList", text: "a", page: 0 }] }).map((block) => [block.kind, block.level]), [["heading", 1], ["list", 0]]);
+  assert.deepEqual(parseFlow({ blocks: [{ kind: "title", text: "T", page: 0 }, { kind: "orderedList", text: "a", page: 0 }] }).map((block) => [block.kind, block.level]), [["title", 0], ["list", 0]]);
   assert.deepEqual([engineTheme("light"), engineTheme("dark"), sameTheme("paper", "light"), sameTheme("dark", "light")], ["paper", "dark", true, false]);
 });
 

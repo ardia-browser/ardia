@@ -4,6 +4,7 @@ import type { TabLike } from "./detect.ts";
 export const VIEW = "src/viewer.tsx";
 export const SLOT = "content.root";
 export const PRIORITY = 100;
+export const MOST_QUESTIONS = 4;
 
 export type SlotSpec = { slot: string; key: string; mode: "replace"; priority: number; view: string; props: { tabId: string } };
 
@@ -31,6 +32,8 @@ export class Watcher {
   private readonly probes = new Map<string, Probe>();
   private readonly queues = new Map<string, Promise<void>>();
   private readonly latest = new Map<string, number>();
+  private readonly waiting: Array<() => void> = [];
+  private asking = 0;
   private ticket = 0;
 
   constructor(host: WatchHost, docs: WatchDocs, optOuts: OptOuts = new OptOuts()) {
@@ -128,11 +131,25 @@ export class Watcher {
       else await this.release(tab.id);
       return;
     }
-    const info = await this.host.contentType(tab.id).catch(() => null);
+    const info = await this.ask(tab.id);
     const mime = info?.mimeType ?? null;
     if (mime) this.probes.set(tab.id, { url: documentKey(url), pdf: isPdfMime(mime) });
     if (isPdfMime(mime)) await this.mount(tab.id, url);
     else if (mime || !tab.loading) await this.release(tab.id);
+  }
+
+  private async ask(tabId: string): Promise<{ mimeType: string | null } | null> {
+    if (this.asking >= MOST_QUESTIONS) await new Promise<void>((next) => this.waiting.push(next));
+    else this.asking++;
+    try {
+      return this.latest.has(tabId) ? await this.host.contentType(tabId) : null;
+    } catch {
+      return null;
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.asking--;
+    }
   }
 
   private async mount(tabId: string, url: string): Promise<void> {

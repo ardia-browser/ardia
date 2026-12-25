@@ -1,238 +1,228 @@
-import { Canvas, Icon, Modal, TextInput } from "ardia/widgets";
-import { maskEdit, masked } from "../keys.ts";
-import { PRIMARY } from "../look.ts";
+import { Canvas, Icon } from "ardia/widgets";
+import { px } from "../look.ts";
 import { buildSignature } from "../store.ts";
 import type { DocumentStore, Registry } from "../store.ts";
 import type { SavedSignature } from "../types.ts";
 import { SIGNATURE_PAD } from "../view-state.ts";
 import type { SetUi, Ui } from "../view-state.ts";
+import { Button, CheckMark, Field, GlassBar, IconButton, Presence, Press, SecretField, SectionLabel, SegmentedControl, Sheet, TEXT, Toast, paneLook } from "../ui/index.ts";
 
 type Pointer = { x: number; y: number; pressed?: boolean };
 
-function Pill(props: { children?: unknown }) {
+const SAVED_ROW = 44;
+const SAVED_SHOWN = 3;
+
+function ToastSpot(props: { id: string; open: boolean; children?: unknown }) {
   return (
-    <div class="absolute bottom-4 left-4 right-4 flex flex-row justify-center">
-      <div class="flex flex-row items-center gap-2 h-10 pl-3 pr-1 max-w-[560px] rounded-full bg-surface border border-border shadow-lg">{props.children}</div>
+    <div key={`${props.id}-spot`} class="absolute bottom-12 left-4 right-4 h-10">
+      <Presence id={props.id} open={props.open} at={{ y: 0 }} away={{ y: 8 }} class="absolute left-0 right-0 flex flex-row justify-center">
+        {props.children}
+      </Presence>
     </div>
   );
 }
 
-export function ProblemPill(props: { doc: DocumentStore }) {
+export function ProblemPill(props: { doc: DocumentStore; covered: boolean }) {
   const { doc } = props;
-  const problem = doc.problem;
-  if (!problem || doc.status === "error") return null;
+  const problem = props.covered || doc.status === "error" ? null : doc.problem;
   return (
-    <Pill>
-      <Icon name="exclamationmark.circle" size={15} color="danger" />
-      <div class="text-sm text-foreground font-medium whitespace-nowrap">{problem.title}</div>
-      <div class="flex-1 min-w-0 truncate text-sm text-muted">{problem.message}</div>
-      {problem.retry ? (
-        <div class="flex flex-row items-center h-8 px-3 rounded-full cursor-pointer hover:bg-surface-hover" onClick={() => void doc.retry()}>
-          <div class="text-sm text-accent font-medium">Try again</div>
+    <ToastSpot id="problem" open={!!problem}>
+      {problem ? (
+        <div class="max-w-[560px]" onMouseDown={() => doc.blockCanvasPointer()}>
+          <Toast icon="exclamationmark.triangle" ink="danger" title={problem.title} detail={problem.message}>
+            {problem.retry ? <Button id="problem-retry" label="Try Again" kind="link" small onClick={() => void doc.retry()} /> : null}
+            <IconButton id="problem-close" icon="xmark" glyph={11} onClick={() => doc.dismissProblem()} />
+          </Toast>
         </div>
       ) : null}
-      <div class="flex flex-row items-center h-8 px-3 rounded-full cursor-pointer hover:bg-surface-hover" onClick={() => doc.dismissProblem()}>
-        <div class="text-sm text-foreground">Close</div>
-      </div>
-    </Pill>
+    </ToastSpot>
   );
 }
 
-export function StatusPill(props: { doc: DocumentStore }) {
-  const { doc } = props;
-  if (doc.problem && doc.status !== "error") return null;
-  const text = doc.busy ?? doc.notice?.text ?? null;
-  if (!text) return null;
+export function TrailPill(props: { doc: DocumentStore; covered: boolean; left: number }) {
+  const { doc, covered, left } = props;
+  const open = !covered && !doc.trail.empty && doc.mode === "page";
+  const go = (id: string, direction: -1 | 1) => () => {
+    doc.blockCanvasPointer();
+    doc.tap(id);
+    doc.retrace(direction);
+  };
+  const width = 2 * 28 + 2 + 8;
   return (
-    <div class="absolute bottom-4 left-4 right-4 flex flex-row justify-center">
-      <div class="flex flex-row items-center gap-2 h-9 px-4 rounded-full bg-surface border border-border shadow-md">
-        {doc.busy ? <Icon name="hourglass" size={13} color="muted" /> : <Icon name="checkmark.circle" size={13} color="success" />}
-        <div class="text-sm text-foreground whitespace-nowrap">{text}</div>
-      </div>
+    <div key="trail-spot" class={`absolute bottom-3 left-[${px(left)}] w-[${px(width)}] h-9`}>
+      <Presence id="trail" open={open} at={{ y: 0 }} away={{ y: 8 }}>
+        {open ? (
+          <div onMouseDown={() => doc.blockCanvasPointer()}>
+            <GlassBar role="pill" width={width}>
+              <IconButton instant id="trail-back" icon="chevron.left" glyph={13 * doc.tapScale("trail-back")} disabled={!doc.trail.back} onClick={go("trail-back", -1)} />
+              <IconButton instant id="trail-forward" icon="chevron.right" glyph={13 * doc.tapScale("trail-forward")} disabled={!doc.trail.forward} onClick={go("trail-forward", 1)} />
+            </GlassBar>
+          </div>
+        ) : null}
+      </Presence>
     </div>
   );
 }
 
-export function PasswordSheet(props: { doc: DocumentStore; ui: Ui; setUi: SetUi }) {
+export function StatusPill(props: { doc: DocumentStore; covered: boolean }) {
+  const { doc } = props;
+  const quiet = props.covered || !!doc.problem;
+  const text = quiet ? null : doc.busy ?? doc.notice?.text ?? null;
+  return (
+    <ToastSpot id="status" open={!!text}>
+      {text ? <Toast icon={doc.busy ? "hourglass" : "checkmark.circle.fill"} ink={doc.busy ? "muted" : "success"} title={text} /> : null}
+    </ToastSpot>
+  );
+}
+
+export function PasswordSheet(props: { doc: DocumentStore; ui: Ui; setUi: SetUi; onClose: () => void }) {
   const { doc, ui, setUi } = props;
-  if (doc.status !== "password") return null;
   const submit = () => {
+    if (!ui.password) return;
     const secret = ui.password;
     setUi({ password: "" });
     void doc.submitPassword(secret);
   };
   return (
-    <Modal
-      open={true}
-      title="This PDF is locked"
-      message={`Enter the password for “${doc.name}” to open it.`}
-      confirmLabel="Open"
-      cancelLabel="Cancel"
-      onConfirm={() => submit()}
-      onCancel={() => {
-        setUi({ password: "" });
-        doc.cancelPassword();
-      }}
-      onDismiss={() => {
-        setUi({ password: "" });
-        doc.cancelPassword();
-      }}
+    <Sheet
+      id="password"
+      title="This PDF Is Locked"
+      width={380}
+      height={190}
+      room={doc.viewport}
+      feedback={doc.passwordWrong ? { tone: "error", title: "That password didn't work. Try again." } : null}
+      primary={{ label: "Open", disabled: !ui.password, onPress: submit }}
+      onClose={props.onClose}
+      fill
     >
-      <div class="flex flex-col gap-1.5 w-[300px]">
-        <div class={`flex flex-row items-center gap-2 h-9 px-3 rounded-lg bg-surface border ${doc.passwordWrong ? "border-danger" : "border-border"}`}>
-          <Icon name="lock" size={13} color={doc.passwordWrong ? "danger" : "muted"} />
-          <div class="flex-1 min-w-0">
-            <TextInput value={masked(ui.password)} placeholder="Password" onChange={(value: string) => setUi((current) => ({ password: maskEdit(current.password, value) }))} onSubmit={() => submit()} />
-          </div>
-        </div>
-        {doc.passwordWrong ? (
-          <div class="flex flex-row items-center gap-1.5">
-            <Icon name="exclamationmark.circle" size={12} color="danger" />
-            <div class="text-xs text-danger">That password didn't work. Check it and try again.</div>
-          </div>
-        ) : null}
-      </div>
-    </Modal>
+      <div class={`shrink-0 truncate ${TEXT.quiet}`}>{`Enter the password for ${doc.name}.`}</div>
+      <SecretField focus value={ui.password} placeholder="Password" invalid={doc.passwordWrong} onChange={(password) => setUi({ password })} onSubmit={submit} />
+    </Sheet>
   );
 }
 
 function SavedRow(props: { signature: SavedSignature; onPlace: () => void; onRemove: () => void }) {
   const { signature } = props;
-  const scale = Math.min(120 / Math.max(1, signature.width), 36 / Math.max(1, signature.height));
+  const scale = Math.min(140 / Math.max(1, signature.width), 28 / Math.max(1, signature.height));
   return (
-    <div key={`saved-${signature.id}`} class="flex flex-row items-center gap-2 h-12 px-2 rounded-lg border border-border cursor-pointer hover:bg-surface-hover" onClick={() => props.onPlace()}>
-      <div class="flex-1 min-w-0 h-10">
-        {signature.text ? (
-          <div class="text-lg italic text-foreground truncate">{signature.text}</div>
-        ) : (
-          <Canvas
-            class="size-full"
-            commands={signature.strokes.map((stroke) => ({ type: "polyline", points: stroke.map(([x, y]) => [x * scale + 4, y * scale + 2]), stroke: "foreground", width: 1.5 }))}
-          />
-        )}
-      </div>
-      <div class="flex items-center justify-center size-6 rounded-full cursor-pointer hover:bg-surface" onClick={() => props.onRemove()}>
-        <Icon name="trash" size={11} color="muted" />
-      </div>
-    </div>
+    <Press id={`saved-${signature.id}`} class="flex flex-row items-center gap-2 h-10 pl-2.5 pr-1.5 rounded-lg border border-border" yields onPress={props.onPlace}>
+      {signature.text ? (
+        <div class="flex-1 min-w-0 truncate text-[17px] text-foreground">{signature.text}</div>
+      ) : (
+        <Canvas class="flex-1 min-w-0 h-8" commands={signature.strokes.map((stroke) => ({ type: "polyline", points: stroke.map(([x, y]) => [x * scale + 2, y * scale + 2]), stroke: "foreground", width: 1.5 }))} />
+      )}
+      <IconButton
+        id={`saved-remove-${signature.id}`}
+        icon="trash"
+        size="s"
+        claims
+        onClick={props.onRemove}
+      />
+    </Press>
   );
 }
 
-export function SignatureDrawer(props: { doc: DocumentStore; registry: Registry; ui: Ui; setUi: SetUi; now: () => number }) {
+export function SignatureSheet(props: { doc: DocumentStore; registry: Registry; ui: Ui; setUi: SetUi; now: () => number; onClose: () => void }) {
   const { doc, registry, ui, setUi } = props;
-  if (!doc.signatureSheet) return null;
-  const reset = { signatureStrokes: [], signatureText: "", signatureDrawing: false };
+  const drawing = ui.signatureMode === "draw";
+  const saved = registry.signatures;
+  const shown = Math.min(SAVED_SHOWN, saved.length);
+  const ready = drawing ? ui.signatureStrokes.some((stroke) => stroke.length > 1) : ui.signatureText.trim().length > 0;
   const place = (signature: SavedSignature, remember: boolean) => {
-    setUi(reset);
+    setUi({ signatureStrokes: [], signatureText: "", signatureDrawing: false });
     void doc.placeSignature(signature, remember);
   };
   const confirm = () => {
-    const signature = buildSignature(`sig-${props.now().toString(36)}`, ui.signatureMode === "draw" ? ui.signatureStrokes : [], ui.signatureMode === "type" ? ui.signatureText : null);
-    if (!signature) return;
-    place(signature, ui.signatureRemember);
+    const signature = buildSignature(`sig-${props.now().toString(36)}`, drawing ? ui.signatureStrokes : [], drawing ? null : ui.signatureText);
+    if (signature) place(signature, ui.signatureRemember);
   };
-  const tab = (mode: "draw" | "type", label: string) => (
-    <div
-      key={`sig-${mode}`}
-      class={`flex flex-1 flex-row items-center justify-center h-full rounded-md cursor-pointer ${ui.signatureMode === mode ? "bg-surface-hover" : ""}`}
-      onClick={() => setUi({ signatureMode: mode })}
-    >
-      <div class={ui.signatureMode === mode ? "text-xs text-foreground font-medium" : "text-xs text-muted"}>{label}</div>
-    </div>
-  );
   return (
-    <Modal
-      open={true}
-      title="Sign this PDF"
-      message="Draw or type your signature. Saved signatures stay on this computer."
-      confirmLabel="Place signature"
-      cancelLabel="Cancel"
-      onConfirm={() => confirm()}
-      onCancel={() => {
-        setUi(reset);
-        doc.closeSignatureSheet();
-      }}
-      onDismiss={() => {
-        setUi(reset);
-        doc.closeSignatureSheet();
-      }}
+    <Sheet
+      id="signature"
+      title="Sign"
+      subtitle="Drag it anywhere once it's placed"
+      width={SIGNATURE_PAD.width + 42}
+      height={304 + (shown ? shown * SAVED_ROW + 26 : 0)}
+      room={doc.viewport}
+      tabs={
+        <SegmentedControl
+          id="signature-mode"
+          value={ui.signatureMode}
+          choices={[
+            { id: "draw", label: "Draw" },
+            { id: "type", label: "Type" },
+          ]}
+          width={SIGNATURE_PAD.width}
+          onSelect={(signatureMode) => setUi({ signatureMode })}
+        />
+      }
+      extra={
+        <Press id="signature-remember" class="flex flex-row items-center gap-2" wash="none" onPress={() => setUi({ signatureRemember: !ui.signatureRemember })}>
+          <CheckMark checked={ui.signatureRemember} />
+          <div class={TEXT.quiet}>Remember</div>
+        </Press>
+      }
+      primary={{ label: "Place", disabled: !ready, onPress: confirm }}
+      onClose={props.onClose}
     >
-      <div class={`flex flex-col gap-3 w-[${SIGNATURE_PAD.width}px]`}>
-        {registry.signatures.length ? (
-          <div class="flex flex-col gap-1.5">
-            <div class="text-xs text-muted font-medium">Saved</div>
-            {registry.signatures.map((signature) => (
-              <SavedRow signature={signature} onPlace={() => place(signature, false)} onRemove={() => void registry.removeSignature(signature.id)} />
-            ))}
-          </div>
-        ) : null}
-        <div class="flex flex-row items-center h-8 p-0.5 rounded-lg bg-background border border-border">
-          {tab("draw", "Draw")}
-          {tab("type", "Type")}
-        </div>
-        {ui.signatureMode === "draw" ? (
-          <div class={`relative w-[${SIGNATURE_PAD.width}px] h-[${SIGNATURE_PAD.height}px] rounded-lg bg-white border border-border`}>
-            <div class="absolute left-4 right-4 bottom-8 h-px bg-[#d9d9e0]" />
-            <Canvas
-              class="absolute inset-0 cursor-crosshair"
-              commands={ui.signatureStrokes.filter((stroke) => stroke.length > 1).map((stroke) => ({ type: "polyline", points: stroke, stroke: "#1c1c24", width: 2 }))}
-              onPointerDown={(event: Pointer) => setUi((current) => ({ signatureDrawing: true, signatureStrokes: [...current.signatureStrokes, [[event.x, event.y]]] }))}
-              onPointerMove={(event: Pointer) => {
-                if (event.pressed === false) return;
-                setUi((current) => {
-                  if (!current.signatureDrawing || !current.signatureStrokes.length) return {};
-                  const strokes = current.signatureStrokes.slice();
-                  strokes[strokes.length - 1] = [...strokes[strokes.length - 1], [event.x, event.y]];
-                  return { signatureStrokes: strokes };
-                });
-              }}
-              onPointerUp={() => setUi({ signatureDrawing: false })}
-            />
-            {ui.signatureStrokes.length ? (
-              <div class="absolute top-2 right-2 flex flex-row items-center h-6 px-2 rounded-full bg-surface border border-border cursor-pointer" onClick={() => setUi({ signatureStrokes: [] })}>
-                <div class="text-xs text-foreground">Clear</div>
-              </div>
-            ) : (
-              <div class="absolute left-0 right-0 top-[52px] flex flex-row justify-center">
-                <div class="text-sm text-[#9a9aa6]">Sign here</div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div class="flex flex-col gap-2">
-            <div class="flex flex-row items-center h-9 px-3 rounded-lg bg-surface border border-border">
-              <TextInput value={ui.signatureText} placeholder="Your name" onChange={(value: string) => setUi({ signatureText: value })} onSubmit={() => confirm()} />
+      {drawing ? (
+        <div class={`relative w-[${px(SIGNATURE_PAD.width)}] h-[${px(SIGNATURE_PAD.height)}] rounded-xl border border-border bg-white`}>
+          <div class="absolute left-5 right-5 bottom-9 h-px bg-[#d9d9e0]" />
+          <Canvas
+            class="absolute inset-0 cursor-crosshair"
+            commands={ui.signatureStrokes.filter((stroke) => stroke.length > 1).map((stroke) => ({ type: "polyline", points: stroke, stroke: "#1c1c24", width: 2 }))}
+            onPointerDown={(event: Pointer) => setUi((current) => ({ signatureDrawing: true, signatureStrokes: [...current.signatureStrokes, [[event.x, event.y]]] }))}
+            onPointerMove={(event: Pointer) => {
+              if (event.pressed === false) return;
+              setUi((current) => {
+                if (!current.signatureDrawing || !current.signatureStrokes.length) return {};
+                const strokes = current.signatureStrokes.slice();
+                strokes[strokes.length - 1] = [...strokes[strokes.length - 1], [event.x, event.y]];
+                return { signatureStrokes: strokes };
+              });
+            }}
+            onPointerUp={() => setUi({ signatureDrawing: false })}
+          />
+          {ui.signatureStrokes.length ? (
+            <div key="signature-clear-spot" class="absolute top-1.5 right-1.5">
+              <Button id="signature-clear" label="Clear" kind="link" small onClick={() => setUi({ signatureStrokes: [], signatureDrawing: false })} />
             </div>
-            <div class="flex flex-row items-center justify-center h-[72px] rounded-lg bg-white border border-border">
-              <div class="text-2xl italic text-[#1c1c24]">{ui.signatureText || " "}</div>
+          ) : (
+            <div class="absolute left-0 right-0 bottom-3 flex flex-row justify-center">
+              <div class="text-[11px] text-[#8a8a96]">Sign above the line</div>
             </div>
-          </div>
-        )}
-        <div class="flex flex-row items-center gap-2 cursor-pointer" onClick={() => setUi({ signatureRemember: !ui.signatureRemember })}>
-          <div class={`flex items-center justify-center size-4 rounded-[4px] ${ui.signatureRemember ? "bg-accent" : "border border-border"}`}>
-            {ui.signatureRemember ? <Icon name="checkmark" size={10} color="accent-foreground" /> : null}
-          </div>
-          <div class="text-sm text-foreground">Save this signature for next time</div>
+          )}
         </div>
-      </div>
-    </Modal>
+      ) : (
+        <div class="flex flex-col gap-3">
+          <Field focus value={ui.signatureText} placeholder="Your name" onChange={(signatureText) => setUi({ signatureText })} onSubmit={confirm} />
+          <div class="flex flex-row items-center justify-center h-24 px-4 rounded-xl border border-border bg-white">
+            <div class="truncate text-[26px] text-[#1c1c24]">{ui.signatureText || " "}</div>
+          </div>
+        </div>
+      )}
+      {saved.length ? (
+        <div class="flex flex-col gap-1">
+          <SectionLabel text="Saved" />
+          {saved.map((signature) => (
+            <SavedRow key={`saved-row-${signature.id}`} signature={signature} onPlace={() => place(signature, false)} onRemove={() => void registry.removeSignature(signature.id)} />
+          ))}
+        </div>
+      ) : null}
+    </Sheet>
   );
 }
 
-export function EmptyState(props: { onOpen: () => void }) {
+export function EmptyState(props: { pane: ReturnType<typeof paneLook>; onOpen: () => void }) {
   return (
-    <div class="flex flex-col items-center justify-center size-full gap-3 bg-background text-foreground px-6">
-      <div class="flex items-center justify-center size-14 rounded-2xl bg-surface border border-border">
-        <Icon name="doc.richtext" size={24} color="accent" />
+    <div class={`flex flex-col items-center justify-center size-full px-6 text-foreground ${props.pane.corners} ${props.pane.ground}`}>
+      <div class="flex flex-row items-center justify-center size-16 rounded-2xl border border-border bg-subtle">
+        <Icon name="doc.text" size={28} color="accent" />
       </div>
-      <div class="text-xl font-semibold">Open a PDF</div>
-      <div class="max-w-[380px] text-sm text-muted text-center">Read, search, mark up, fill and sign PDFs. Everything is rendered on this computer and nothing is uploaded.</div>
-      <div class="pt-2">
-        <div class={PRIMARY} onClick={() => props.onOpen()}>
-          Open PDF…
-        </div>
-      </div>
-      <div class="text-xs text-muted pt-1">PDF links you open in Ardia show up here too.</div>
+      <div class={`pt-5 ${TEXT.display}`}>Open a PDF</div>
+      <div class="max-w-[360px] pt-1.5 pb-5 text-center text-[13px] leading-normal text-muted">Read, search, mark up, convert and sign. Everything runs on this computer and nothing is uploaded.</div>
+      <Button id="empty-open" label="Open PDF…" kind="primary" onClick={() => props.onOpen()} />
+      <div class={`pt-4 ${TEXT.caption}`}>PDF links you open in Ardia show up here too.</div>
     </div>
   );
 }

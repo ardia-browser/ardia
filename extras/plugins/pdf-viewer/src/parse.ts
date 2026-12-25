@@ -1,4 +1,9 @@
-import type { Annot, Attachment, DocInfo, EditResult, FieldKind, FindMatch, FlowBlock, FormField, Layer, Link, OutlineItem, Paper, Point, Rect, Size, Thumb } from "./types.ts";
+import { scriptText, tidyMath } from "./scripts.ts";
+import type { Run } from "./scripts.ts";
+import type { TextPage } from "./anchor.ts";
+import { lineOf, namedShape } from "./draw.ts";
+import type { MarkStyle } from "./draw.ts";
+import type { Annot, Attachment, DocInfo, EditResult, FieldKind, FindMatch, FlowBlock, FormField, Layer, Link, OutlineItem, Paper, PlacedMarks, Rect, Size, Thumb } from "./types.ts";
 
 type Bag = Record<string, unknown>;
 
@@ -22,19 +27,14 @@ export function parseRect(value: unknown): Rect {
   return { x: num(raw.x), y: num(raw.y), w: Math.max(0, num(raw.w ?? raw.width)), h: Math.max(0, num(raw.h ?? raw.height)) };
 }
 
-export function parsePoint(value: unknown): Point | null {
-  if (Array.isArray(value)) return { x: num(value[0]), y: num(value[1]) };
-  const raw = bag(value);
-  if (typeof raw.x !== "number" || typeof raw.y !== "number") return null;
-  return { x: raw.x, y: raw.y };
-}
-
-export function engineTheme(paper: Paper): string {
+export function engineTheme(paper: Paper, dark = false): string {
+  if (paper === "theme") return dark ? "dark" : "paper";
   return paper === "light" ? "paper" : paper;
 }
 
-export function sameTheme(engine: unknown, paper: Paper): boolean {
-  return engine === paper || engine === engineTheme(paper);
+export function sameTheme(engine: unknown, paper: Paper, dark = false): boolean {
+  const expected = engineTheme(paper, dark);
+  return engine === expected || engine === paper || (expected === "paper" && engine === "light");
 }
 
 const channel = (value: unknown): number => {
@@ -84,6 +84,7 @@ export function parseOutline(value: unknown, path = "o"): OutlineItem[] {
       id,
       title: text(entry.title, "Untitled").trim() || "Untitled",
       page: maybeNum(entry.page),
+      top: maybeNum(entry.top),
       url: maybeText(entry.url),
       children: parseOutline(list(entry.children), id),
     };
@@ -95,14 +96,20 @@ const ANNOT_KINDS: Record<string, string> = { text: "note", strikeout: "strikeou
 export function parseAnnots(value: unknown): Annot[] {
   const raw = bag(value);
   const items = Array.isArray(value) ? value : list(raw.annots);
-  return items.map((item, position) => {
+  const replies = items.map(bag).filter((entry) => maybeNum(entry.replyTo) !== null);
+  const answers = (page: number, index: number): Bag[] => replies.filter((entry) => num(entry.page) === page && entry.replyTo === index).flatMap((entry) => [entry, ...(entry.index === index ? [] : answers(page, num(entry.index, -1)))]);
+  return items.flatMap((item, position) => {
     const entry = bag(item);
+    if (maybeNum(entry.replyTo) !== null) return [];
     const page = num(entry.page);
     const index = num(entry.index, position);
+    const replied = answers(page, index);
+    const verdict = replied.filter((reply) => maybeText(reply.state)).at(-1);
+    const thread = replied.slice(0, 200);
     const rects = list(entry.lines ?? entry.rects).map(parseRect);
     if (!rects.length && entry.rect) rects.push(parseRect(entry.rect));
     const kind = text(entry.kind ?? entry.subtype ?? entry.type, "note").toLowerCase();
-    return {
+    return [{
       id: String(entry.id ?? `${page}:${index}`),
       index,
       kind: ANNOT_KINDS[kind] ?? kind,
@@ -112,7 +119,10 @@ export function parseAnnots(value: unknown): Annot[] {
       contents: text(entry.contents ?? entry.text),
       author: maybeText(entry.author),
       modified: maybeText(entry.modified),
-    };
+      resolved: verdict?.state === "Completed",
+      replies: thread.map((reply) => num(reply.index)),
+      thread: thread.filter((reply) => !maybeText(reply.state) && text(reply.contents).trim()).map((reply) => ({ author: maybeText(reply.author), text: text(reply.contents).trim() })),
+    }];
   });
 }
 
@@ -168,8 +178,17 @@ export function parseLinks(value: unknown): Link[] {
   const items = Array.isArray(value) ? value : list(raw.links);
   return items.map((item) => {
     const entry = bag(item);
-    return { rect: parseRect(entry.rect), page: maybeNum(entry.page), url: maybeText(entry.url ?? entry.uri), point: parsePoint(entry.point ?? entry.dest) };
+    return { rect: parseRect(entry.rect), page: maybeNum(entry.page), top: maybeNum(entry.top), url: maybeText(entry.url ?? entry.uri) };
   });
+}
+
+export function isPicture(block: FlowBlock): boolean {
+  return !!block.rect && block.rect.w > 1 && block.rect.h > 1 && (block.kind === "figure" || block.kind === "table" || block.kind === "formula");
+}
+
+export function parseBodySize(value: unknown): number {
+  const size = num(bag(value).bodySize, 10);
+  return size >= 4 && size <= 40 ? size : 10;
 }
 
 export function parseFlow(value: unknown): FlowBlock[] {
@@ -179,10 +198,12 @@ export function parseFlow(value: unknown): FlowBlock[] {
     .map((item) => {
       const entry = bag(item);
       const kind = text(entry.kind ?? entry.type, "paragraph");
-      if (kind === "title") return { kind: "heading", text: text(entry.text), level: 1, page: num(entry.page) };
-      return { kind: kind === "orderedList" ? "list" : kind, text: text(entry.text), level: num(entry.level, 0), page: num(entry.page) };
+      const region = bag(entry.region);
+      const runs = list(entry.spans).filter((run): run is Run => Array.isArray(run) && typeof run[0] === "string" && typeof run[1] === "number");
+      const words = tidyMath(runs.length ? scriptText(runs) : text(entry.text));
+      return { kind: kind === "orderedList" ? "list" : kind, text: words, level: num(entry.level, 0), page: num(region.page ?? entry.page), number: maybeText(entry.number), rect: region.rect ? parseRect(region.rect) : null };
     })
-    .filter((block) => block.text.trim() || block.kind === "image");
+    .filter((block) => block.text.trim() || isPicture(block));
 }
 
 export function parseEdit(value: unknown, fallbackPages: number[] = []): EditResult {
@@ -201,6 +222,42 @@ export function parseEdit(value: unknown, fallbackPages: number[] = []): EditRes
     canUndo: field("canUndo") === undefined ? true : flag(field("canUndo")),
     canRedo: flag(field("canRedo")),
     annotId: annotId === undefined || annotId === null ? null : String(annotId),
+    imageId: maybeText(raw.imageId),
+    rect: raw.rect ? parseRect(raw.rect) : null,
+  };
+}
+
+export function parsePlaced(value: unknown, rev: number): PlacedMarks {
+  const raw = bag(value);
+  return {
+    rev,
+    images: list(raw.images).map((item) => ({ id: text(bag(item).id), rect: parseRect(bag(item).rect) })),
+    redactions: list(raw.redactions).map((item) => ({ step: num(bag(item).step), rects: list(bag(item).rects).map(parseRect) })),
+  };
+}
+
+export function parseTextPage(value: unknown): TextPage {
+  const raw = bag(value);
+  return {
+    chars: list(raw.chars).map((item) => ({ text: text(bag(item).ch), rect: parseRect(bag(item).rect) })),
+    lines: list(raw.lines).map((item) => ({ rect: parseRect(bag(item).rect), start: num(bag(item).start), end: num(bag(item).end), ...(bag(item).rtl === true ? { rtl: true } : {}) })),
+  };
+}
+
+export function parseMarkStyle(value: unknown): MarkStyle {
+  const raw = bag(value);
+  const width = num(raw.width, 1);
+  const named = namedShape(text(raw.kind), maybeText(raw.subject));
+  return {
+    shape: named.shape,
+    edges: named.edges,
+    stroke: parseColor(raw.color, "#1c1c24"),
+    fill: raw.fillColor ? parseColor(raw.fillColor, "") : "",
+    width,
+    line: lineOf(list(raw.dash).map((part) => num(part)), width),
+    opacity: num(raw.opacity, 1),
+    fontSize: maybeNum(raw.fontSize),
+    strokes: list(raw.strokes).map((stroke) => list(stroke).map((pair) => [num(list(pair)[0]), num(list(pair)[1])] as [number, number])),
   };
 }
 
@@ -231,7 +288,8 @@ export function flowToMarkdown(blocks: FlowBlock[]): string {
   const out: string[] = [];
   for (const block of blocks) {
     const body = block.text.trim();
-    if (block.kind === "heading") out.push(`${"#".repeat(Math.min(6, Math.max(1, block.level || 1)))} ${body}`);
+    if (block.kind === "title") out.push(`# ${body}`);
+    else if (block.kind === "heading") out.push(`${"#".repeat(Math.min(6, Math.max(1, block.level || 1)))} ${body}`);
     else if (block.kind === "list") out.push(body.split("\n").map((line) => `- ${line.replace(/^[-•*]\s*/, "")}`).join("\n"));
     else if (block.kind === "quote") out.push(body.split("\n").map((line) => `> ${line}`).join("\n"));
     else if (block.kind === "code") out.push(`\`\`\`\n${body}\n\`\`\``);

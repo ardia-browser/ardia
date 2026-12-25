@@ -569,27 +569,29 @@ demo?.addEventListener("ardia-demo:page", (event) => {
 });
 
 function wake() {
-  if (!demo || demo.hasAttribute("data-live")) return Promise.resolve();
-  return new Promise<void>((resolve) => {
+  if (!demo || demo.hasAttribute("data-live")) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
     const started = new MutationObserver(() => {
+      const live = demo.hasAttribute("data-live");
+      if (!live && demo.hasAttribute("data-still")) return;
       started.disconnect();
-      resolve();
+      resolve(live);
     });
-    started.observe(demo, { attributeFilter: ["data-live"] });
+    started.observe(demo, { attributeFilter: ["data-live", "data-still"] });
     demo.dispatchEvent(new CustomEvent("ardia-demo:wake"));
   });
 }
 
 async function press({ clientX, clientY }: MouseEvent) {
   if (!demo?.hasAttribute("data-still") || !told) return;
-  const { left, top, width } = demo.getBoundingClientRect();
-  const scale = told.size[0] / width;
+  const { left, top, width, height } = demo.getBoundingClientRect();
   const waiting = early;
-  early = [(clientX - left) * scale, (clientY - top) * scale];
+  early = [((clientX - left) * told.size[0]) / width, ((clientY - top) * told.size[1]) / height];
   if (waiting) return;
-  await wake();
+  const live = await wake();
   const at = early;
   early = undefined;
+  if (!live) return;
   frame?.focus({ preventScroll: true });
   await hands()?.click(at);
 }
@@ -641,7 +643,7 @@ if (demo && stage) {
 
 button?.addEventListener("click", async () => {
   if (performing || !current?.act) return;
-  await wake();
+  if (!(await wake())) return;
   const run = current?.act?.run;
   if (!run || performing) return;
   performing = true;

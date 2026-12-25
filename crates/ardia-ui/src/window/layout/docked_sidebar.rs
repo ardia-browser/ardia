@@ -100,9 +100,7 @@ impl ChromeLayout {
 
     pub fn chrome_beside_card(&self) -> Rect {
         let card = self.unreserved_card;
-        if self.strip.is_some()
-            && (!self.morph.active || self.morph.strip_opacity >= self.morph.sidebar_opacity)
-        {
+        if self.strip.is_some() && (!self.morph.active || self.morph.t >= 0.5) {
             Rect::new(0.0, 0.0, self.width, card.y.max(0.0))
         } else if self.trailing {
             let left = card.right().min(self.width);

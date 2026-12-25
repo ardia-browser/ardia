@@ -1714,6 +1714,32 @@ mod tests {
                         assert!(!overlaps(clip, frame.card), "{clip:?} {:?}", frame.card);
                     }
                     assert!(frame.lights.is_some());
+                    let controls = frame.controls.expect("controls during morph");
+                    let beside = frame.chrome_beside_card();
+                    assert!(
+                        controls[0] >= beside.x && controls[0] <= beside.right(),
+                        "controls {controls:?} outside {beside:?}"
+                    );
+                }
+                let expected_sidebar_spot = if sidebar_kind == EffectiveLayout::ArcSidebar {
+                    crate::window::caption_buttons::Spot::ArcSidebar
+                } else {
+                    crate::window::caption_buttons::Spot::DiaSidebar
+                };
+                assert_eq!(
+                    crate::window::caption_buttons::Spot::of(&steps[1]),
+                    expected_sidebar_spot
+                );
+                assert_eq!(
+                    crate::window::caption_buttons::Spot::of(&steps[2]),
+                    crate::window::caption_buttons::Spot::Strip
+                );
+                if trailing {
+                    let start_controls = steps[0].controls.expect("start controls");
+                    assert!(
+                        start_controls[0] >= base.width - base.sidebar_width,
+                        "right sidebar controls lost anchor: {start_controls:?}"
+                    );
                 }
                 assert!(steps.windows(2).all(|w| w[1].card.y >= w[0].card.y));
                 assert!(steps.windows(2).all(|w| w[1].card.w >= w[0].card.w));

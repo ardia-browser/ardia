@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use ardia_state::model::EffectiveLayout;
+use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::lights;
 use ardia_theme::motion::{Spring, ease};
 
@@ -25,6 +26,7 @@ pub struct LayoutMorphSlice {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutMorphPose {
     pub active: bool,
+    pub t: f32,
     pub sidebar_layout: EffectiveLayout,
     pub sidebar_opacity: f32,
     pub strip_opacity: f32,
@@ -36,6 +38,7 @@ impl Default for LayoutMorphPose {
     fn default() -> Self {
         Self {
             active: false,
+            t: 0.0,
             sidebar_layout: EffectiveLayout::Sidebar,
             sidebar_opacity: 1.0,
             strip_opacity: 1.0,
@@ -54,6 +57,7 @@ impl LayoutMorphPose {
             ease::out_quad(((t - STRIP_FADE_START) / (1.0 - STRIP_FADE_START)).clamp(0.0, 1.0));
         Self {
             active: true,
+            t,
             sidebar_layout,
             sidebar_opacity,
             strip_opacity,
@@ -126,6 +130,25 @@ impl LayoutMorph {
     }
 }
 
+pub(crate) fn morph_spot(layout: &ChromeLayout) -> Option<Spot> {
+    if !layout.morph.active {
+        return None;
+    }
+    Some(if layout.controls.is_none() {
+        if layout.morph.sidebar_layout == EffectiveLayout::ArcSidebar {
+            Spot::Bare
+        } else {
+            Spot::BareToolbar
+        }
+    } else if layout.morph.t >= 0.5 && layout.strip.is_some() {
+        Spot::Strip
+    } else if layout.morph.sidebar_layout == EffectiveLayout::ArcSidebar {
+        Spot::ArcSidebar
+    } else {
+        Spot::DiaSidebar
+    })
+}
+
 pub(crate) fn morph_docked_layout(
     mut out: ChromeLayout,
     input: LayoutInput,
@@ -166,26 +189,32 @@ pub(crate) fn morph_docked_layout(
         Rect::new(x, 0.0, shown, height)
     });
     let strip = (strip_share > 0.0).then(|| strip_rect(width));
-    let s_lights = if arc {
-        [
-            docked.x.max(0.0) + lights::ARC_CENTER[0],
-            lights::ARC_CENTER[1],
-        ]
+    let base_center = if arc {
+        lights::ARC_CENTER
     } else {
         lights::center(inset, input.compact)
     };
-    let t_lights = lights::TOP_STRIP_CENTER;
-    let spot = if t >= 0.5 && strip.is_some() {
-        Spot::Strip
-    } else if arc {
-        Spot::ArcSidebar
+    let s_controls = [docked.x.max(0.0) + base_center[0], base_center[1]];
+    let s_lights = if trailing && !arc && platform() == Platform::Mac {
+        base_center
     } else {
-        Spot::DiaSidebar
+        s_controls
     };
-    let light_pos = [
-        s_lights[0] + (t_lights[0] - s_lights[0]) * t,
-        s_lights[1] + (t_lights[1] - s_lights[1]) * t,
-    ];
+    let t_lights = lights::TOP_STRIP_CENTER;
+    let lerp = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let light_pos = lerp(s_lights, t_lights);
+    let control_pos = if trailing {
+        if t < 0.5 {
+            [
+                card.right().max(docked.x.max(0.0)) + base_center[0],
+                base_center[1],
+            ]
+        } else {
+            t_lights
+        }
+    } else {
+        lerp(s_controls, t_lights)
+    };
     if arc && input.address != crate::window::layout::AddressChrome::Bare {
         let tb = (row_height * t).round();
         out.toolbar = tb;
@@ -205,14 +234,19 @@ pub(crate) fn morph_docked_layout(
     out.held = HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0));
     out.strip = strip;
     out.lights = (!input.full_screen && dock > 0.0).then_some(light_pos);
-    out.controls = (dock > 0.0).then_some(light_pos);
-    let corner_from = if arc { s_lights[1] } else { inset + row_center };
+    out.controls = (dock > 0.0).then_some(control_pos);
+    out.sidebar_clip = sidebar_clip;
+    out.morph = LayoutMorphPose::at(t, slice.sidebar_layout, trailing);
+    let spot = Spot::of(&out);
+    let corner_from = if arc {
+        s_controls[1]
+    } else {
+        inset + row_center
+    };
     let corner_to = t_lights[1] + strip_rect(width).y;
     let corner_y = corner_from + (corner_to - corner_from) * strip_share;
     out.caption_corner = (!input.full_screen && wants_corner(platform(), spot, out.window_frame))
         .then_some([card.right(), corner_y]);
-    out.sidebar_clip = sidebar_clip;
-    out.morph = LayoutMorphPose::at(t, slice.sidebar_layout, trailing);
     out
 }
 

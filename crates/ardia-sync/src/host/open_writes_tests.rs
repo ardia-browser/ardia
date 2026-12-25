@@ -105,7 +105,7 @@ impl MainThread for SlowEngine {
     }
 }
 
-const KINDS: [&str; 3] = ["ac_history_", "ac_passwords_", "ac_extensions_"];
+const KINDS: [&str; 3] = ["history", "passwords", "extensions"];
 
 #[test]
 fn a_write_without_an_answer_stays_open_until_the_engine_answers_or_drops_it() {
@@ -250,6 +250,7 @@ fn history_waits_while_an_earlier_write_has_no_answer() {
 fn every_engine_call_of_an_adapter_is_known_as_a_read_or_a_write() {
     const READS: [&str; 2] = ["ac_extensions_sync_state", "ac_passwords_logins"];
     let mut called = std::collections::BTreeSet::new();
+    let mut waiting = 0;
     for source in [
         include_str!("../adapters/bookmarks.rs"),
         include_str!("../adapters/extensions.rs"),
@@ -259,10 +260,9 @@ fn every_engine_call_of_an_adapter_is_known_as_a_read_or_a_write() {
         let shipped = source.split("\nmod tests {").next().unwrap();
         let quoted = shipped.split('"').skip(1).step_by(2);
         called.extend(quoted.filter(|text| text.starts_with("ac_")));
-    }
-    for kind in KINDS {
-        assert!(called.remove(kind), "{kind} never waits");
+        waiting += shipped.matches("data_engine::writes_wait(").count();
     }
     let known = super::WRITES.into_iter().chain(READS).collect();
     assert_eq!(called, known);
+    assert_eq!(waiting, KINDS.len(), "every kind of write waits");
 }

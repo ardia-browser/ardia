@@ -449,7 +449,7 @@ impl Adapter for PasswordsAdapter {
     }
 
     fn apply_waits(&self) -> bool {
-        data_engine::writes_wait(&self.cx, &self.profile, "ac_passwords_")
+        data_engine::writes_wait(&self.cx, &self.profile, "passwords")
     }
 
     fn apply(

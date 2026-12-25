@@ -996,7 +996,7 @@ impl Adapter for ExtensionsAdapter {
     }
 
     fn apply_waits(&self) -> bool {
-        data_engine::writes_wait(&self.cx, &self.profile, "ac_extensions_")
+        data_engine::writes_wait(&self.cx, &self.profile, "extensions")
     }
 
     fn apply(

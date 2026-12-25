@@ -34,8 +34,9 @@ impl OpenWrites {
     pub fn any(&self, profile: &ProfileId, kind: &str) -> bool {
         let mut open = self.0.lock();
         open.retain(|write| (write.unanswered)());
+        let name_start = format!("ac_{kind}_");
         open.iter()
-            .any(|write| write.profile == *profile && write.name.starts_with(kind))
+            .any(|write| write.profile == *profile && write.name.starts_with(&name_start))
     }
 }
 

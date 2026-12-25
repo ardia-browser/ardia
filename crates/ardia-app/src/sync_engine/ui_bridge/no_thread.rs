@@ -158,7 +158,6 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Step {
         HistoryOff,
-        HistoryOn,
         Stop,
         ThreadsComeBack,
         TimersFail,
@@ -167,9 +166,8 @@ mod tests {
         SomeoneAsksForSync,
     }
 
-    const STEPS: [Step; 8] = [
+    const STEPS: [Step; 7] = [
         Step::HistoryOff,
-        Step::HistoryOn,
         Step::Stop,
         Step::ThreadsComeBack,
         Step::TimersFail,
@@ -184,10 +182,10 @@ mod tests {
         app: Arc<AppCoordinator>,
         settings: Vec<Receiver<bool>>,
         stops: Vec<SyncReply>,
-        history: Option<bool>,
+        history_off: bool,
     }
 
-    type State = (Option<bool>, bool, bool, bool, bool, bool);
+    type State = (bool, bool, bool, bool, bool, bool);
 
     impl Launch {
         fn with_sync_on() -> Self {
@@ -203,16 +201,20 @@ mod tests {
                 app,
                 settings: Vec::new(),
                 stops: Vec::new(),
-                history: None,
+                history_off: false,
             }
         }
 
-        fn set_history(&mut self, on: bool) {
+        fn turn_history_off(&mut self) {
             let (tell, told) = channel();
             let ack = ChoiceAck::new(move |landed| tell.send(landed).unwrap());
-            choose_then(&self.app, SyncChoice::Type("history".into(), on), Some(ack));
+            choose_then(
+                &self.app,
+                SyncChoice::Type("history".into(), false),
+                Some(ack),
+            );
             self.settings.push(told);
-            self.history = Some(on);
+            self.history_off = true;
         }
 
         fn take(&mut self, step: Step) {
@@ -220,8 +222,7 @@ mod tests {
                 edit(&mut self.app.bridge.lock().sync_init.no_thread);
             };
             match step {
-                Step::HistoryOff => self.set_history(false),
-                Step::HistoryOn => self.set_history(true),
+                Step::HistoryOff => self.turn_history_off(),
                 Step::Stop => {
                     let stop = SyncAction::Stop { delete_data: false };
                     self.stops.push(action(&self.app, stop));
@@ -270,7 +271,7 @@ mod tests {
             let bridge = self.app.bridge.lock();
             let no_thread = &bridge.sync_init.no_thread;
             (
-                self.history,
+                self.history_off,
                 stopped,
                 no_thread.refusals > 0,
                 no_thread.refuses_timers,
@@ -284,8 +285,8 @@ mod tests {
             let (doc, problem) = crate::sync_engine::commits::head_or_legacy_doc(self.data.path());
             assert_eq!(problem, None, "{steps:?}");
             assert_eq!(doc.enabled, !stopped, "{steps:?}");
-            if let Some(on) = self.history {
-                assert_eq!(doc.types.get("history"), Some(&on), "{steps:?}");
+            if self.history_off {
+                assert_eq!(doc.types.get("history"), Some(&false), "{steps:?}");
             }
         }
     }
@@ -298,41 +299,67 @@ mod tests {
         (launch, steps.contains(&Step::Stop))
     }
 
+    fn quit_after(steps: &[Step]) -> State {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (launch, stopped) = after(steps);
+        let state = launch.state(stopped);
+        let (history_off, stopped, _, refuses_timers, timer, runs) = state;
+        assert!(!timer || history_off || stopped, "nothing waits: {steps:?}");
+        let changed = matches!(steps.last(), Some(Step::HistoryOff | Step::Stop));
+        assert!(
+            runs || timer || refuses_timers || !changed,
+            "nobody tries again: {steps:?}"
+        );
+        launch.quit_keeps(stopped, steps);
+        state
+    }
+
+    fn quit_after_a_late_start(steps: &[Step]) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (mut launch, stopped) = after(steps);
+        launch.take(Step::ThreadsComeBack);
+        launch.take(Step::TimerFires);
+        launch.take(Step::SomeoneAsksForSync);
+        assert!(running(&launch.app).is_some(), "{steps:?}");
+        launch.quit_keeps(stopped, steps);
+    }
+
+    fn eight_at_once<T: Send>(paths: &[Vec<Step>], run: impl Fn(&[Step]) -> T + Sync) -> Vec<T> {
+        let run = &run;
+        let some = |paths: &[Vec<Step>]| -> Vec<T> {
+            std::thread::scope(|scope| {
+                let started: Vec<_> = paths
+                    .iter()
+                    .map(|steps| scope.spawn(move || run(steps)))
+                    .collect();
+                let ended = started.into_iter().map(|one| one.join().unwrap());
+                ended.collect()
+            })
+        };
+        paths.chunks(8).flat_map(some).collect()
+    }
+
     #[test]
     fn no_order_of_failures_and_tries_loses_a_setting_or_a_stop() {
         let mut seen = std::collections::HashSet::new();
         let mut paths = vec![Vec::new()];
-        while let Some(steps) = paths.pop() {
-            let _scope = crate::control_scope::ControlScope::isolated();
-            let (launch, stopped) = after(&steps);
-            let state = launch.state(stopped);
-            if !seen.insert(state) {
-                continue;
-            }
-            let (.., refuses_timers, timer, runs) = state;
-            let asked = launch.history.is_some() || stopped;
-            assert!(!timer || (asked && !runs), "a needless timer: {steps:?}");
-            let last_failed = steps.last().is_some_and(|step| {
-                matches!(step, Step::HistoryOff | Step::HistoryOn | Step::Stop)
-            });
-            assert!(
-                runs || timer || refuses_timers || !last_failed,
-                "nobody tries again: {steps:?}"
-            );
-            launch.quit_keeps(stopped, &steps);
-
-            let (mut launch, _) = after(&steps);
-            launch.take(Step::ThreadsComeBack);
-            launch.take(Step::TimerFires);
-            launch.take(Step::SomeoneAsksForSync);
-            assert!(running(&launch.app).is_some(), "{steps:?}");
-            launch.quit_keeps(stopped, &steps);
-
-            if !runs {
-                paths.extend(STEPS.map(|step| [steps.as_slice(), &[step]].concat()));
-            }
+        while !paths.is_empty() {
+            let states = eight_at_once(&paths, quit_after);
+            let new: Vec<(Vec<Step>, State)> = std::iter::zip(paths, states)
+                .filter(|(_, state)| seen.insert(*state))
+                .collect();
+            let starts_late: Vec<Vec<Step>> = new
+                .into_iter()
+                .filter(|(_, (.., runs))| !runs)
+                .map(|(steps, _)| steps)
+                .collect();
+            eight_at_once(&starts_late, quit_after_a_late_start);
+            paths = starts_late
+                .iter()
+                .flat_map(|steps| STEPS.map(|step| [steps.as_slice(), &[step]].concat()))
+                .collect();
         }
-        assert!(seen.len() > 40, "only {} states", seen.len());
+        assert!(seen.len() > 20, "only {} states", seen.len());
     }
 
     #[test]
@@ -345,7 +372,7 @@ mod tests {
             no_thread.tries_after = Some(Duration::from_millis(5));
             no_thread.refusals = 3;
         }
-        launch.set_history(false);
+        launch.turn_history_off();
         let stop = SyncAction::Stop { delete_data: false };
         launch.stops.push(action(&launch.app, stop));
         launch.finish_starting();

@@ -393,12 +393,105 @@ mod tests {
         let session = || Retained::into_super(NSObject::new());
         let old = session();
         assert!(sessions.may_tell(old.clone(), 1, start));
-        assert!(!sessions.may_tell(old.clone(), 1, start + LATEST_SECOND_END * 2));
+        assert!(!sessions.may_tell(old, 1, start + LATEST_SECOND_END * 2));
         let soon = start + LATEST_SECOND_END - Duration::from_nanos(1);
         assert!(sessions.may_tell(session(), 1, soon));
         assert_eq!(sessions.kept.len(), 2);
         assert!(sessions.may_tell(session(), 1, start + LATEST_SECOND_END));
         assert_eq!(sessions.kept.len(), 2, "only the oldest is gone");
+    }
+
+    #[derive(Clone, Copy)]
+    enum Step {
+        End { session: usize, class: usize },
+        Return,
+        Wait,
+    }
+
+    #[derive(Clone)]
+    struct Drags {
+        telling: Vec<(usize, usize)>,
+        told: Vec<(usize, Instant)>,
+        now: Instant,
+    }
+
+    fn play_every_order(
+        sessions: &EndedSessions,
+        drags: &Drags,
+        ids: &[Retained<AnyObject>; 2],
+        steps_left: usize,
+    ) -> usize {
+        let Some(steps_left) = steps_left.checked_sub(1) else {
+            return 1;
+        };
+        let ends =
+            [(0, 1), (0, 2), (1, 1), (1, 2)].map(|(session, class)| Step::End { session, class });
+        let mut played = 0;
+        for step in ends.into_iter().chain([Step::Return, Step::Wait]) {
+            let mut sessions = EndedSessions {
+                kept: sessions.kept.clone(),
+                telling: sessions.telling.clone(),
+            };
+            let mut drags = drags.clone();
+            match step {
+                Step::Wait => drags.now += LATEST_SECOND_END / 2,
+                Step::Return => {
+                    if drags.telling.pop().is_none() {
+                        continue;
+                    }
+                    sessions.telling.pop();
+                }
+                Step::End { session, class } => {
+                    let id = Retained::as_ptr(&ids[session]) as usize;
+                    let tells = sessions.may_tell(ids[session].clone(), class, drags.now);
+                    let inside = drags.telling.iter().any(|(telling, _)| *telling == session);
+                    let last = drags.told.iter().rposition(|(told, _)| *told == session);
+                    if inside {
+                        let heard = drags.telling.contains(&(session, class));
+                        assert_eq!(tells, !heard, "each class hears an end once");
+                    } else if let Some(last) = last {
+                        let recent = drags.now - drags.told[last].1 < LATEST_SECOND_END;
+                        if recent || last + 1 == drags.told.len() {
+                            assert!(!tells, "a source heard a drag end twice");
+                        }
+                    } else {
+                        assert!(tells, "the first end of a drag was lost");
+                    }
+                    if tells {
+                        if !inside {
+                            drags.told.push((session, drags.now));
+                        }
+                        drags.telling.push((session, class));
+                        sessions.telling.push((id, class));
+                    }
+                }
+            }
+            for (session, ended) in &drags.told {
+                let id = Retained::as_ptr(&ids[*session]);
+                assert!(
+                    drags.now - *ended >= LATEST_SECOND_END
+                        || sessions
+                            .kept
+                            .iter()
+                            .any(|(kept, _)| Retained::as_ptr(kept) == id),
+                    "the session outlives its end"
+                );
+            }
+            played += play_every_order(&sessions, &drags, ids, steps_left);
+        }
+        played
+    }
+
+    #[test]
+    fn every_order_of_drag_ends_follows_the_rule() {
+        let start = Drags {
+            telling: Vec::new(),
+            told: Vec::new(),
+            now: Instant::now(),
+        };
+        let ids = [NSObject::new(), NSObject::new()].map(Retained::into_super);
+        let played = play_every_order(&EndedSessions::default(), &start, &ids, 7);
+        assert!(played > 100_000, "only {played} orders");
     }
 
     #[test]

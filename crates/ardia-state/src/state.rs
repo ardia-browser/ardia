@@ -397,6 +397,10 @@ impl BrowserState {
             }
         }
         let mut groups = nested;
+        let settled_pinned = groups::pinned_group_members(&groups);
+        for w in windows.values_mut() {
+            sort_sections(&mut Arc::make_mut(w).tab_ids, &tabs, &settled_pinned);
+        }
         for w in windows.values() {
             groups::sync_group_order(&mut groups, &w.id, &w.tab_ids);
         }

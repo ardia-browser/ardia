@@ -1943,3 +1943,23 @@ fn deleting_a_profile_two_windows_show_through_one_mirrored_tile_moves_both_off_
         assert_ne!(w.state.windows[window].profile_id, profile);
     }
 }
+
+#[test]
+fn reload_keeps_pinned_row_order_with_nested_pinned_folders() {
+    use Op::*;
+    replay(&[
+        GroupTabs(vec![1], true),
+        SplitPane(184, 3),
+        NewNestedGroup(199),
+        SplitPane(71, 3),
+        NewTab(101, false, None, true),
+        Pin(180, 1),
+        Pin(34, 2),
+        NewNestedGroup(160),
+        SplitPane(15, 1),
+        Pin(234, 2),
+        DuplicateGroup(222),
+        DropIntoSplit(164, 240, 3),
+        Pin(185, 2),
+    ]);
+}

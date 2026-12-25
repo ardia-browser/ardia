@@ -88,6 +88,23 @@ fn every_open_webkit_page_of_the_site_is_told() {
             .webkit_tabs_on("Another", "https://permission.example")
             .is_empty()
     );
+    let _ = crate::race_lab::take_webkit_permissions("https://permission.example");
+    ardia_webkit::site_answers::note(
+        &profile,
+        "https://permission.example",
+        ardia_webkit::site_answers::NOTIFICATIONS,
+        Some(true),
+    );
+    world
+        .app
+        .webkit_answers_changed(&profile, "https://permission.example");
+    let mut heard = crate::race_lab::take_webkit_permissions("https://permission.example");
+    heard.sort();
+    let all: Vec<_> = there
+        .iter()
+        .map(|tab| (tab.clone(), "granted".to_owned()))
+        .collect();
+    assert_eq!(heard, all);
     for tab in &world.hidden {
         crate::race_lab::set_webkit_page_url(tab, None);
     }

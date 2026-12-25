@@ -917,6 +917,8 @@ impl AppCoordinator {
     }
 
     pub(super) fn webkit_notify_reply(&self, tab: &TabId, detail: Value) {
+        #[cfg(test)]
+        crate::race_lab::note_webkit_reply(tab, &detail);
         services::run(tab, None, &reply_script(&detail), None);
     }
 

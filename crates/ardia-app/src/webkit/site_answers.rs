@@ -161,7 +161,7 @@ impl AppCoordinator {
             log::debug!("{tab} hears notification permission {value} for {origin}");
             self.webkit_notify_reply(
                 &tab,
-                serde_json::json!({ "type": "permission", "value": value }),
+                serde_json::json!({ "type": "permission", "origin": origin, "value": value }),
             );
         }
     }
@@ -194,7 +194,12 @@ mod tests {
     fn webkit_pages_hear_a_site_permission_saved_in_settings() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let _offering = crate::race_lab::offer_webkit();
-        let world = crate::tab_lifecycle::tests::World::new(1);
+        let world = crate::tab_lifecycle::tests::World::new(3);
+        let there = world.hidden[..2].to_vec();
+        for tab in &there {
+            crate::race_lab::set_webkit_page_url(tab, Some(&format!("{SITE}/inbox")));
+        }
+        crate::race_lab::set_webkit_page_url(&world.hidden[2], Some("https://other.example/"));
         let state = world.app.store().snapshot();
         let profile = state.profile_order[0].clone();
         let engine_profile = state.engine_profile(&profile);
@@ -219,26 +224,48 @@ mod tests {
                 *saved.lock() = "ask".to_owned();
                 Ok(json!({ "ok": true }))
             });
-        let heard = || {
+        let hears = |step: &str, expected: Option<bool>, told: &str| {
             for _ in 0..4 {
                 world.pump();
                 world.app.poll_parked();
             }
-            answer(&engine_profile, SITE, NOTIFICATIONS)
+            assert_eq!(
+                answer(&engine_profile, SITE, NOTIFICATIONS),
+                expected,
+                "{step}"
+            );
+            let mut heard = crate::race_lab::take_webkit_permissions(SITE);
+            heard.sort();
+            heard.dedup();
+            let mut all: Vec<_> = there
+                .iter()
+                .map(|tab| (tab.clone(), told.to_owned()))
+                .collect();
+            all.sort();
+            assert_eq!(
+                heard, all,
+                "{step}: every open page of the site hears it, no other"
+            );
         };
-        for (value, expected) in [("allow", Some(true)), ("block", Some(false))] {
+        for (value, expected, told) in [
+            ("allow", Some(true), "granted"),
+            ("block", Some(false), "denied"),
+        ] {
             let _saving = world.app.run_settings_call(SettingsCall::SetSiteSetting {
                 profile: profile.clone(),
                 origin: SITE.into(),
                 kind: NOTIFICATIONS.into(),
                 value: value.into(),
             });
-            assert_eq!(heard(), expected, "{value} in Settings");
+            hears(value, expected, told);
         }
         let _resetting = world.app.run_settings_call(SettingsCall::ResetSite {
             profile,
             origin: SITE.into(),
         });
-        assert_eq!(heard(), None, "reset in Settings");
+        hears("reset", None, "default");
+        for tab in &world.hidden {
+            crate::race_lab::set_webkit_page_url(tab, None);
+        }
     }
 }

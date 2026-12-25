@@ -419,12 +419,7 @@ impl RenderOnce for DownloadsPage {
             move |_, cx| {
                 virtual_list::forget(&forget_key);
                 recheck_files();
-                let style = InputStyle::palette(&p);
-                let search = cx.new(|cx| {
-                    let mut input = TextInput::new("Search downloads", cx);
-                    input.set_style(style, cx);
-                    input
-                });
+                let search = cx.new(|cx| TextInput::new("Search downloads", cx));
                 cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Changed { .. }) {
                         cx.notify();
@@ -446,6 +441,7 @@ impl RenderOnce for DownloadsPage {
             p,
         };
         let search = ui.read(cx).search.clone();
+        search.update(cx, |input, cx| input.set_style(InputStyle::palette(&p), cx));
         let query = search.read(cx).text().to_owned();
         let (revision, indices, items, clearable) = ui.update(cx, |ui, _| {
             let filtered = ui.filtered(&self.downloads, &query);

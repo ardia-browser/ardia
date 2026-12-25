@@ -21,16 +21,16 @@ pub fn search_field(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TextInput> {
-    let style = InputStyle::palette(p);
     let initial = initial.to_owned();
-    window.use_keyed_state(ElementId::Name(key.into()), cx, move |_, cx| {
+    let field = window.use_keyed_state(ElementId::Name(key.into()), cx, move |_, cx| {
         let mut input = TextInput::new(placeholder, cx);
-        input.set_style(style, cx);
         if !initial.is_empty() {
             input.set_text(initial, false, cx);
         }
         input
-    })
+    });
+    field.update(cx, |input, cx| input.set_style(InputStyle::palette(p), cx));
+    field
 }
 
 pub const PAGE_WIDTH: f32 = 880.0;

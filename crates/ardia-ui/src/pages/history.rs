@@ -214,13 +214,8 @@ pub struct HistoryUi {
 }
 
 impl HistoryUi {
-    fn new(p: &Palette, tab: &TabId, window: &WindowId, cx: &mut Context<Self>) -> Self {
-        let style = InputStyle::palette(p);
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new("Search history", cx);
-            input.set_style(style, cx);
-            input
-        });
+    fn new(tab: &TabId, window: &WindowId, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new("Search history", cx));
         cx.subscribe(&search, |ui, _, event: &InputEvent, cx| match event {
             InputEvent::Changed { .. } => cx.notify(),
             InputEvent::Cancel if !ui.selection.selected.is_empty() => {
@@ -490,11 +485,12 @@ impl RenderOnce for HistoryPage {
             {
                 let tab = self.tab.clone();
                 let owner = self.window.clone();
-                move |_, cx| HistoryUi::new(&p, &tab, &owner, cx)
+                move |_, cx| HistoryUi::new(&tab, &owner, cx)
             },
         );
         let url_query = self.url_query.clone();
         let search = ui.read(cx).search.clone();
+        search.update(cx, |input, cx| input.set_style(InputStyle::palette(&p), cx));
         if ui.read(cx).url_query.as_ref() != Some(&url_query) {
             search.update(cx, |input, cx| input.set_text(url_query.clone(), false, cx));
             ui.update(cx, |ui, _| ui.url_query = Some(url_query.clone()));

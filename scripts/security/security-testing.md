@@ -111,7 +111,7 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 | `SecretValue` (`crates/ardia-engine/src/services.rs`) | The engine's answer to a secret call, such as a revealed password. Its text is wiped when it is dropped. `expose` and deref give the plain JSON value, which can be serialized, so keep that inside the call that needs it |
 | `Secret` (`crates/ardia-ui/src/settings/data.rs`) | A password or card number on its way from a Settings field |
 | `PhraseText` (`crates/ardia-ui/src/sync_api.rs`) | The recovery phrase in the sync sheets |
-| `SyncKeys` (`crates/ardia-mobile-sync/src/keys.rs`), `SyncSession` (`crates/ardia-state/src/sync.rs`) | Sync keys |
+| `SyncKeys` (`crates/ardia-mobile-sync/src/keys.rs`) | Sync keys |
 | `Zeroizing<String>` | Plaintext in transit, wiped when it is dropped. Its `Debug` **does** print the text, so a struct with such a field writes its own `Debug`, as `ImportedCard` and `Cookie` do in `crates/ardia-import-readers` |
 
 **Text that may hold a secret.** A provider can echo a credential in an error message, where no type protects it.

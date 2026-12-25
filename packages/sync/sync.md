@@ -34,7 +34,8 @@ Code:
   - `scope.ts`: replica, logs, snapshots, compaction.
   - `hlc.ts`: hybrid logical clocks.
   - `order.ts`: fractional positions.
-  - `companion/`: the iPhone's adapters and cycle, bundled for JavaScriptCore (`apps/phone/ARCHITECTURE.md` › Sync on iPhone).
+  - `companion/`: a phone's adapters and cycle. No app bundles it: `scripts/mobile/sync-vectors.mjs` runs it to make the
+    vectors `crates/ardia-mobile-sync` is tested against.
 - `apps/browser/src/state/sync`:
   - `adapters.ts`: store ↔ records.
   - `pinned.ts`: the pinned area (`pin:`, `pinn:`, `pinrow:`, `pord:g:`, `tilefold:`, `pgc:`, `pgh:`). `pinnedAreaAdapters` gives
@@ -605,8 +606,8 @@ A tab sent to another device (the tab menu's "Send to <device>" on a Mac; the iP
 
 ### Extensions
 
-What Chrome Sync does for extensions, through our folder (`packages/sync/src/extensions.ts`, the app's host in
-`apps/browser/src/state/sync/extensions.ts`, Chrome's side in `engine/chromium/…/ardia/ac_extensions_sync.cc`).
+What Chrome Sync does for extensions, through our folder (`crates/ardia-sync/src/adapters/extensions.rs`,
+Chrome's side in `engine/chromium/…/ardia/ac_extensions_sync.cc`).
 - **What syncs.** Extensions from the Chrome Web Store that Chrome itself would sync (`sync_util::ShouldSync`:
   installed by the user from the store, not by default, policy or a component, not blocklisted, no other update
   URL), and not themes or apps. Unpacked extensions, Ardia Scripts and uBlock Origin (bundled) stay on their Mac. Per

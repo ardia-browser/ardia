@@ -19,6 +19,7 @@ const QUIET_MS = 400;
 const NEAR_SIDEBAR = 0.45;
 const NUDGE_PX = 6;
 const STILL_LIMIT_MS = 20000;
+const LINGER_MS = 2500;
 const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
 
@@ -114,6 +115,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   let scrollIdleTimer = 0;
   let lastScrollAt = 0;
   let hand: { x: number; y: number } | undefined;
+  let lingerTimer = 0;
 
   const cleanup = () => {
     visibleObserver?.disconnect();
@@ -121,6 +123,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     clearTimeout(heroTimer);
     clearTimeout(scrollIdleTimer);
     clearTimeout(quietTimer);
+    clearTimeout(lingerTimer);
     for (const type of SIGNS_OF_LIFE) {
       removeEventListener(type, stir);
       removeEventListener(type, reach);
@@ -160,8 +163,10 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     }, QUIET_MS);
   };
 
+  const framed = () => rootEl.closest(".scene-stage")?.hasAttribute("data-interactive");
+
   const reach = (event: Event) => {
-    if (!canRest() || !rootEl.closest(".scene-stage")?.hasAttribute("data-interactive")) return;
+    if (!canRest() || !framed()) return;
     if (event.type === "keydown") {
       if (!MODIFIER_KEYS.includes((event as KeyboardEvent).key)) loadNow();
       return;
@@ -227,12 +232,19 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
       if (started || !inView || window.scrollY === 0) return;
       warm();
       lastScrollAt = performance.now();
+      clearTimeout(lingerTimer);
       clearTimeout(scrollIdleTimer);
       scrollIdleTimer = window.setTimeout(() => {
         scrollIdleTimer = 0;
         if (!inView || rootEl.getBoundingClientRect().bottom <= 0) return;
-        if (!canRest()) loadNow();
-        else if (!("still" in rootEl.dataset)) showStill(rootEl, frameEl);
+        if (!canRest()) {
+          loadNow();
+          return;
+        }
+        if (!("still" in rootEl.dataset)) showStill(rootEl, frameEl);
+        lingerTimer = window.setTimeout(() => {
+          if (framed() && rootEl.getBoundingClientRect().bottom > innerHeight / 2) loadNow();
+        }, LINGER_MS);
       }, SCROLL_IDLE_MS);
       return;
     }

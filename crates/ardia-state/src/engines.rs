@@ -533,15 +533,29 @@ mod tests {
         Settings::default()
     }
 
-    #[test]
-    fn a_page_counts_as_loaded_in_either_engine() {
-        use crate::model::{PageKind, TabPage};
-        let state = BrowserState::from_session(
+    fn with_page_in(kind: crate::windows::WindowKind) -> (BrowserState, Tab) {
+        let mut state = BrowserState::from_session(
             crate::persistence::session::SessionData::fresh(Default::default()),
             1,
         );
-        let mut tab = state.tabs.values().next().expect("a tab").as_ref().clone();
-        tab.url = "https://page.example/".into();
+        let ids = crate::ids::IdGen::with_launch("engine-pages");
+        let open = crate::Action::OpenWindow {
+            kind,
+            profile: None,
+            url: Some("https://page.example/".into()),
+            frame: None,
+        };
+        let window = state.apply(open, 2, &ids).expect("a window").window;
+        let window = window.expect("its id");
+        let tab = state.active_tab(window.as_str()).expect("its tab");
+        let tab = tab.as_ref().clone();
+        (state, tab)
+    }
+
+    #[test]
+    fn a_page_counts_as_loaded_in_either_engine() {
+        use crate::model::{PageKind, TabPage};
+        let (state, mut tab) = with_page_in(crate::windows::WindowKind::Main);
         for (engine, kind, engine_tab, loaded) in [
             (PageEngine::Webkit, PageKind::Loaded, None, true),
             (PageEngine::Webkit, PageKind::Adopted, None, true),
@@ -562,35 +576,20 @@ mod tests {
 
     #[test]
     fn a_private_webkit_page_would_lose_its_history_asleep() {
-        let mut state = BrowserState::from_session(
-            crate::persistence::session::SessionData::fresh(Default::default()),
-            1,
-        );
-        let ids = crate::ids::IdGen::with_launch("private-webkit");
-        let window = state
-            .apply(
-                crate::Action::OpenWindow {
-                    kind: crate::windows::WindowKind::Incognito,
-                    profile: None,
-                    url: Some("https://page.example/".into()),
-                    frame: None,
-                },
-                2,
-                &ids,
-            )
-            .expect("a window")
-            .window
-            .expect("its id");
-        let private = state.active_tab(window.as_str()).expect("a tab").clone();
-        let normal = state.tabs.values().find(|t| !t.is_incognito());
-        let mut normal = normal.expect("a normal tab").as_ref().clone();
-        let mut private = private.as_ref().clone();
-        for (engine, private_sleeps) in [(PageEngine::Webkit, false), (PageEngine::Chromium, true)]
-        {
-            private.engine = Some(engine);
-            normal.engine = Some(engine);
-            assert_eq!(sleeps_without_loss(&state, &private), private_sleeps);
-            assert!(sleeps_without_loss(&state, &normal));
+        use crate::windows::WindowKind;
+        for (kind, engine, keeps_history) in [
+            (WindowKind::Main, PageEngine::Webkit, true),
+            (WindowKind::Main, PageEngine::Chromium, true),
+            (WindowKind::Incognito, PageEngine::Webkit, false),
+            (WindowKind::Incognito, PageEngine::Chromium, true),
+        ] {
+            let (state, mut tab) = with_page_in(kind);
+            tab.engine = Some(engine);
+            assert_eq!(
+                sleeps_without_loss(&state, &tab),
+                keeps_history,
+                "{kind:?} {engine:?}"
+            );
         }
     }
 

@@ -56,6 +56,8 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_state::Action;
+
     use crate::tab_lifecycle::tests::World;
     use crate::webkit::services::PageMessage;
 
@@ -75,9 +77,13 @@ mod tests {
     }
 
     fn rests_after_menu_sleep(world: &World, tab: &TabId) -> bool {
-        use ardia_ui::{HostCommand, UiHost};
         let tabs = vec![tab.clone()];
-        world.app.send(HostCommand::SleepTabsFromMenu(tabs));
+        world.app.dispatch_quietly(Action::SleepTabs { tabs });
+        world.app.bridge.lock().lifecycle.menu_sleeps.note(
+            std::slice::from_ref(tab),
+            ardia_state::store::now_ms(),
+            None,
+        );
         let state = world.app.store().snapshot();
         let listed = state.tab(tab.as_str()).expect("the tab");
         assert!(listed.page.is_asleep(), "the menu asks for sleep");

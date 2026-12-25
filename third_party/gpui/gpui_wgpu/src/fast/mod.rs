@@ -25,6 +25,7 @@ pub(crate) mod globals;
 pub(crate) mod late_fonts;
 pub(crate) mod layers;
 pub(crate) mod limits;
+pub(crate) mod partial;
 pub(crate) mod pass_state;
 pub(crate) mod pipelines;
 pub(crate) mod rounded_clip;

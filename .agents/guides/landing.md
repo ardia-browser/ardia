@@ -37,14 +37,12 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      That never exempts a change under golden rules 3 to 5, which the gate doesn't check: see `ui-approved` under
      [Opt-in, holds and waivers](#opt-in-holds-and-waivers);
    - Vouch labelled the author `vouch:trusted`;
-   - Codex (`chatgpt-codex-connector`) reviewed the head: its review summary comment reads completed on the head
-     commit with no unresolved findings (or the PR has `codex-waived`). `gate.serve()` polls Codex on waiting `land` PRs
-     every minute, and the PR shepherd wakes `Land` if a quiet PR's verdict changes later.
-     That summary can stay on running after the review ended (#13398). Once Codex has said nothing for 15 minutes the gate
-     says so: comment `@codex review` again, unless a maintainer chose another review
-     ([waivers](#opt-in-holds-and-waivers)). Codex's own result comment never counts, because it names only the first
-     ten characters of the commit;
-     CodeRabbit and Greptile checks are advisory: pending, failed or rate-limited, they never block the gate;
+   - CodeRabbit (`coderabbitai`) reviewed the head cleanly (`SUCCESS`, `NEUTRAL`, or `SKIPPED` with `No files to review`)
+     with zero unresolved CodeRabbit review threads (an already-completed clean Codex review on the head, or `ai-review-waived`
+     / `codex-waived`, also satisfies the AI review). `gate.serve()` polls checks and threads on waiting `land` PRs every
+     minute, and the PR shepherd wakes `Land` if a quiet PR's verdict changes later. If CodeRabbit is paused, skipped by
+     config/labels, cancelled, failed, or left unresolved threads, comment `@coderabbitai review` or resolve its threads;
+     Greptile checks are advisory and never block the gate;
    - the PR carries `land`, has no `hold` label and isn't a draft;
    - its author isn't unvouched or denounced. An unvouched author's PR lands only by a maintainer's hand, even after
      `run-ci`.
@@ -91,14 +89,14 @@ or calls a script other than its reviewed entry point.
 - `land`: the author's opt-in. Without it the Land gate fails and the shepherd leaves the PR alone (no stall note,
   no JSON merge, no flake re-run). `scripts/agent/land <pr>` adds it.
 - `hold`: overrides `land`. The Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
-- `codex-waived`: land without a passing Codex review of the head. Use it in one of two cases:
-  - Codex skipped the head, failed to run or is down, and no maintainer chose another review;
-  - a maintainer asks for another review instead, for example because `@codex review` would use their own Codex plan.
+- `ai-review-waived` (or legacy `codex-waived`): land without a passing AI review of the head. Use it in one of two cases:
+  - CodeRabbit skipped the head, failed to run or is down, and no maintainer chose another review;
+  - a maintainer asks for another review instead.
     The label comes last, once all three hold: a reviewer who didn't write the change (another agent or a person) read
     this head, its real findings are fixed, and the PR's description or a comment on it says who reviewed which commit
     and what they found. Before merging, whoever merges checks that this note names the exact head they merge. The
     gate can't: the label stays on after any push, the shepherd's included, and a new head needs its own review and
-    note. While that review is pending, don't comment `@codex review`. For this case, an agent adds the label only
+    note. For this case, an agent adds the label only
     when a maintainer tells it to in chat.
 
   A leftover `greptile-waived` label does nothing.

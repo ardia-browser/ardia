@@ -12,13 +12,16 @@ const ISSUE_EXEMPT_BOTS = new Set(["dependabot"]);
 const TRUSTED = "vouch:trusted";
 const CODEX_APP = "chatgpt-codex-connector";
 const CODEX_WAIVED = "codex-waived";
-const CODEX_UNFINISHED = "Codex hasn't finished reviewing this head";
+const AI_REVIEW_WAIVED = "ai-review-waived";
 const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
-const CODEX_SILENCE_MS = 15 * 60 * 1000;
-const CODEX_RUNNING = new Set(["queued", "pending", "running", "in_progress", "started"]);
-const ADVISORY_REVIEW_APPS = new Set(["coderabbitai", "greptile-apps"]);
-const ADVISORY_REVIEW_STATUSES = new Set(["CodeRabbit"]);
+const CODERABBIT_APP = "coderabbitai";
+const CODERABBIT_CHECK = "CodeRabbit";
+const CODERABBIT_UNFINISHED = "CodeRabbit hasn't finished reviewing this head";
+const CODERABBIT_NO_FILES = /^no (?:files|reviewable changes) to review$/i;
+const CODERABBIT_BAD_NEUTRAL = /\b(?:paused|limit|disabled|excluded)\b/i;
+const ADVISORY_REVIEW_APPS = new Set(["greptile-apps"]);
 const COMMENT_PAGE = 50;
+const THREAD_PAGE = 100;
 const HOLD = "hold";
 const LAND = "land";
 const UI_APPROVED = "ui-approved";
@@ -27,7 +30,8 @@ const DENOUNCED = "vouch:denounced";
 const LABEL_SPECS = [
   { name: LAND, color: "0e8a16", description: "The author says this PR is done: the Land gate may pass and auto-merge may land it" },
   { name: HOLD, color: "d93f0b", description: "Don't merge yet: the Land gate fails while this label is on" },
-  { name: CODEX_WAIVED, color: "ededed", description: "Land without a passing Codex review of the head" },
+  { name: AI_REVIEW_WAIVED, color: "ededed", description: "Land without a passing AI review of the head" },
+  { name: CODEX_WAIVED, color: "ededed", description: "Land without a passing AI review of the head (legacy alias for ai-review-waived)" },
   { name: UI_APPROVED, color: "5319e7", description: "UI approved by a human contributor or maintainer. Agents need an explicit request in chat." },
 ];
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
@@ -111,7 +115,9 @@ const VISUAL_FIELDS = `bodyHTML files(first: ${FILE_PAGE}) { totalCount pageInfo
 
 const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body createdAt updatedAt } }`;
 
-const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS}`;
+const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } }`;
+
+const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
 
 const PULL_FIELDS = `
   number state isDraft headRefOid updatedAt ${FACT_FIELDS}
@@ -893,7 +899,7 @@ function codexReviewOf(comment) {
   }
 }
 
-function codexFacts(node, now = Date.now()) {
+function codexFacts(node) {
   const comments = node && node.comments;
   if (!comments || !Array.isArray(comments.nodes)) return null;
   const head = node.headRefOid;
@@ -901,30 +907,94 @@ function codexFacts(node, now = Date.now()) {
   const current = reviews.filter((review) => review.commit_sha === head);
   const review = current[current.length - 1] || reviews[reviews.length - 1] || null;
   const complete = comments.nodes.every(Boolean) && (comments.totalCount === undefined || comments.totalCount <= comments.nodes.length);
-  const spoke = comments.nodes.filter(isCodex).map((comment) => Date.parse(comment.updatedAt || comment.createdAt || ""));
-  return { head, review, complete, silent: complete && spoke.length > 0 && now - Math.max(...spoke) >= CODEX_SILENCE_MS };
+  return { head, review, complete };
 }
 
-function codexReason(codex) {
-  const ask = `comment \`@codex review\`, or add \`${CODEX_WAIVED}\` to land without it`;
+function isCodeRabbit(comment) {
+  return Boolean(comment && comment.author) && comment.author.__typename === "Bot" && comment.author.login === CODERABBIT_APP;
+}
+
+function coderabbitFacts(node) {
+  const threads = node && node.reviewThreads;
+  if (!threads || !Array.isArray(threads.nodes)) return null;
+  let unresolved = 0;
+  let complete = threads.totalCount === undefined || threads.totalCount <= threads.nodes.length;
+  for (const thread of threads.nodes) {
+    if (!thread) {
+      complete = false;
+      continue;
+    }
+    if (thread.isResolved) continue;
+    const comments = thread.comments;
+    if (comments === null || (comments !== undefined && !Array.isArray(comments.nodes))) {
+      complete = false;
+      continue;
+    }
+    if (!comments) continue;
+    if (!comments.nodes.every(Boolean)) complete = false;
+    if (comments.nodes.some(isCodeRabbit)) unresolved += 1;
+  }
+  return { unresolved, complete };
+}
+
+function isCodeRabbitContext(context) {
+  if (!context) return false;
+  return context.kind === "check" ? context.app === CODERABBIT_APP : context.kind === "status" && context.name === CODERABBIT_CHECK;
+}
+
+function coderabbitContext(contexts) {
+  const checks = (contexts || []).filter((context) => context && context.kind === "check" && context.app === CODERABBIT_APP);
+  if (checks.length) {
+    const named = checks.filter((context) => context.name === CODERABBIT_CHECK);
+    const pool = named.length ? named : checks;
+    return pool.reduce((best, context) => (context.id >= best.id ? context : best));
+  }
+  const statuses = (contexts || []).filter((context) => context && context.kind === "status" && context.name === CODERABBIT_CHECK);
+  return statuses.length ? statuses[statuses.length - 1] : null;
+}
+
+function codexPassedOnHead(codex) {
   const review = codex && codex.review;
-  if (!review || !review.commit_sha || !review.status) {
-    const unread = codex && !codex.complete ? `: its review summary wasn't in the first ${COMMENT_PAGE} comments` : !codex ? ": its comments couldn't be read" : "";
-    return { wait: `${CODEX_UNFINISHED}${unread} (${ask})` };
+  return Boolean(
+    review &&
+    review.commit_sha &&
+    review.commit_sha === codex.head &&
+    review.status === "completed" &&
+    review.has_unresolved_findings !== true &&
+    (review.has_unresolved_findings === false || review.has_any_findings === false),
+  );
+}
+
+function coderabbitReason(contexts, coderabbit) {
+  const ask = `comment \`@coderabbitai review\`, or add \`${AI_REVIEW_WAIVED}\` / \`${CODEX_WAIVED}\` to land without it`;
+  const check = coderabbitContext(contexts);
+  if (!check) return { wait: `${CODERABBIT_UNFINISHED} (${ask})` };
+  if (check.kind === "status") {
+    if (PENDING_STATES.has(check.state)) return { wait: `${CODERABBIT_UNFINISHED}: its status is ${safeCode(check.state.toLowerCase())}` };
+    if (check.state !== "SUCCESS") return { fail: `CodeRabbit's review of this head ended ${safeCode((check.state || "unknown").toLowerCase())}: ${ask}` };
+  } else {
+    if (check.status !== "COMPLETED") return { wait: `${CODERABBIT_UNFINISHED}: its review is ${safeCode((check.status || "pending").toLowerCase())}` };
+    const title = String(check.title || "").trim();
+    const detail = title ? ` (${safeCode(title)})` : "";
+    if (check.conclusion === "SKIPPED") {
+      if (!CODERABBIT_NO_FILES.test(title)) return { fail: `CodeRabbit skipped reviewing this head${detail}: ${ask}` };
+    } else if (check.conclusion === "NEUTRAL") {
+      if (CODERABBIT_BAD_NEUTRAL.test(title)) return { fail: `CodeRabbit did not review this head${detail}: ${ask}` };
+    } else if (check.conclusion !== "SUCCESS") {
+      return { fail: `CodeRabbit's review of this head ended ${safeCode((check.conclusion || "unknown").toLowerCase())}${detail}: ${ask}` };
+    }
   }
-  if (review.commit_sha !== codex.head) return { wait: `${CODEX_UNFINISHED}: its last review was of ${safeCode(String(review.commit_sha).slice(0, 9))} (${ask})` };
-  if (CODEX_RUNNING.has(review.status)) {
-    const stuck = codex.silent ? `, but Codex has said nothing for over ${CODEX_SILENCE_MS / 60_000} minutes, so it may be stuck (${ask})` : "";
-    return { wait: `${CODEX_UNFINISHED}: its review is ${safeCode(review.status)}${stuck}` };
+  if (!coderabbit) return { wait: `${CODERABBIT_UNFINISHED}: its review threads couldn't be read` };
+  if (coderabbit.unresolved > 0) {
+    const count = coderabbit.unresolved;
+    return { fail: `CodeRabbit left ${count} unresolved review thread${count === 1 ? "" : "s"}: fix and resolve ${count === 1 ? "it" : "them"}, or add \`${AI_REVIEW_WAIVED}\` / \`${CODEX_WAIVED}\` to land without it` };
   }
-  if (review.status !== "completed") return { fail: `Codex's review of this head ended ${safeCode(review.status)}: ${ask}` };
-  if (review.has_unresolved_findings === true) return { fail: `Codex left unresolved findings on this head: fix and resolve them, ${ask}` };
-  if (review.has_unresolved_findings === false || review.has_any_findings === false) return {};
-  return { wait: `${CODEX_UNFINISHED}: its review didn't say whether its findings are resolved (${ask})` };
+  if (!coderabbit.complete) return { wait: `${CODERABBIT_UNFINISHED}: its review threads couldn't all be read` };
+  return {};
 }
 
 function isAdvisoryReview(context) {
-  return context.kind === "check" ? ADVISORY_REVIEW_APPS.has(context.app) : ADVISORY_REVIEW_STATUSES.has(context.name);
+  return isCodeRabbitContext(context) || (context.kind === "check" && ADVISORY_REVIEW_APPS.has(context.app));
 }
 
 function visualReason(visual) {
@@ -939,7 +1009,7 @@ function visualReason(visual) {
   return { fail: `${NO_PROOF} (attach a before/after video or screenshots in the PR body)${changes}` };
 }
 
-function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null, codex = null }) {
+function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null, codex = null, coderabbit = null }) {
   const names = new Set(labels);
   const failures = [];
   const waits = [];
@@ -1000,8 +1070,8 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
-  if (!names.has(CODEX_WAIVED)) {
-    const reviewed = codexReason(codex);
+  if (!names.has(AI_REVIEW_WAIVED) && !names.has(CODEX_WAIVED) && !codexPassedOnHead(codex)) {
+    const reviewed = coderabbitReason(contexts, coderabbit);
     if (reviewed.fail) failures.push(reviewed.fail);
     if (reviewed.wait) waits.push(reviewed.wait);
   }
@@ -1039,7 +1109,7 @@ function gateTitle(verdict) {
 }
 
 function gateSummary(verdict) {
-  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, Codex reviewed this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
+  if (verdict.state === "success") return "Every check passed, it closes an issue, any UI change shows its proof, AI review passed on this head and nothing holds it. Auto-merge lands it once its conversations are resolved.";
   return verdict.reasons.map((reason) => `- ${reason}`).join("\n");
 }
 
@@ -1080,6 +1150,7 @@ function toPull(node, contexts, complete) {
     visual: visualFacts(node),
     uiSurface: uiSurfaceFacts(node),
     codex: codexFacts(node),
+    coderabbit: coderabbitFacts(node),
   };
 }
 
@@ -1423,9 +1494,12 @@ module.exports = {
   GATE_UNCONFIRMED,
   confirmedVerdict,
   CODEX_APP,
-  CODEX_UNFINISHED,
+  CODERABBIT_APP,
+  CODERABBIT_CHECK,
+  CODERABBIT_UNFINISHED,
   HOLD,
   LAND,
+  AI_REVIEW_WAIVED,
   CODEX_WAIVED,
   UI_APPROVED,
   UI_SURFACE_NEEDS_APPROVAL,
@@ -1438,7 +1512,9 @@ module.exports = {
   VISUAL_FIELDS,
   FACT_FIELDS,
   CODEX_FIELDS,
+  REVIEW_THREAD_FIELDS,
   COMMENT_PAGE,
+  THREAD_PAGE,
   isIpAllowListError,
   tolerateIpAllowList,
   pullRequestsOf,
@@ -1451,6 +1527,9 @@ module.exports = {
   resolveVisual,
   uiSurfaceFacts,
   codexFacts,
+  codexPassedOnHead,
+  coderabbitFacts,
+  coderabbitContext,
   resolveUiSurface,
   resolveFacts,
   normalizeContext,

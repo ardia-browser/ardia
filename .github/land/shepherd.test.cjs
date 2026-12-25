@@ -1280,3 +1280,24 @@ test("readPrs reads multi-page PR contexts with bounded concurrency while preser
     assert.ok(entry.contexts.some((item) => item.name === `check-${entry.number}`), `PR #${entry.number} contexts mismatch`);
   }
 });
+
+test("shepherd wakes Land when CodeRabbit passes cleanly without Codex, and flags unresolved CodeRabbit threads", async () => {
+  const coderabbitNode = { __typename: "CheckRun", databaseId: 5, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Finished", checkSuite: { databaseId: 25, app: { slug: "coderabbitai" }, workflowRun: null } };
+  const crPassed = node({ number: 61, updatedAt: ago(5), contexts: [conventionsNode, coderabbitNode, gateNode("COMPLETED", "FAILURE")] });
+  crPassed.comments = { totalCount: 0, nodes: [] };
+  const crGh = fakeGithub({ pages: [[crPassed]] });
+  await shepherd.run({ github: crGh, context, core, now: NOW, appToken: "" });
+  assert.deepEqual(
+    crGh.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
+    [{ owner: "o", repo: "r", workflow_id: "land.yml", ref: "main", inputs: { sha: crPassed.headRefOid, numbers: "61" } }],
+  );
+
+  const crThread = node({ number: 62, updatedAt: ago(45), contexts: [conventionsNode, coderabbitNode, gateNode("COMPLETED", "FAILURE")] });
+  crThread.comments = { totalCount: 0, nodes: [] };
+  crThread.reviewThreads = { totalCount: 1, nodes: [{ isResolved: false, comments: { nodes: [{ author: { __typename: "Bot", login: "coderabbitai" } }] } }] };
+  const blockedGh = fakeGithub({ pages: [[crThread]] });
+  const board = await shepherd.run({ github: blockedGh, context, core, now: NOW, appToken: "" });
+  const entry = board.prs.find((item) => item.number === 62);
+  assert.equal(entry.gate, "failure");
+  assert.ok(entry.gateReasons.some((reason) => /CodeRabbit left 1 unresolved review thread/.test(reason)));
+});

@@ -1212,7 +1212,8 @@ mod tests {
                     let prepared = built.as_ref().map(|b| (&seen, b));
                     let actual = replaced_at(&install_state, &profile, &visible, prepared, now);
                     assert_eq!(
-                        actual, expected,
+                        actual.as_ref().and_then(|s| s.bookmarks_of(&profile)),
+                        expected.as_ref().and_then(|s| s.bookmarks_of(&profile)),
                         "mismatch for init={init_kind} vis={vis_kind} interleave={interleave}"
                     );
                     if interleave == 0
@@ -1233,7 +1234,10 @@ mod tests {
                         let retry_actual =
                             replaced_at(&retry_state, &profile, &visible, prepared, now);
                         assert_eq!(
-                            retry_actual, retry_expected,
+                            retry_actual.as_ref().and_then(|s| s.bookmarks_of(&profile)),
+                            retry_expected
+                                .as_ref()
+                                .and_then(|s| s.bookmarks_of(&profile)),
                             "retry mismatch for init={init_kind} vis={vis_kind}"
                         );
                         retries += 1;

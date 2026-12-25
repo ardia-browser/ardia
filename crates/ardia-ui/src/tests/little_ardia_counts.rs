@@ -773,7 +773,7 @@ fn a_press_on_the_bar_leaves_keyboard_focus_on_the_page(cx: &mut TestAppContext)
 }
 
 impl SteppedClock {
-    fn settle(&self, visual: &mut gpui::VisualTestContext) {
+    pub(super) fn settle(&self, visual: &mut gpui::VisualTestContext) {
         let step = std::time::Duration::from_millis(200);
         visual.update(|window, _| window.refresh());
         visual.run_until_parked();
@@ -816,11 +816,17 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
         .expect("open");
     let wanted = (f32::from(field.size.width) + crate::omnibox::frame::DROPDOWN_PAST_FIELD)
         .max(crate::omnibox::frame::DROPDOWN_MIN_WIDTH);
-    let room = window_width - f32::from(field.origin.x) - crate::omnibox::frame::WINDOW_MARGIN;
+    let buttons = crate::window::utility_captions::corner_room(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::WindowFrame::OWN,
+    );
+    let room = window_width
+        - f32::from(field.origin.x)
+        - crate::omnibox::frame::WINDOW_MARGIN.max(buttons);
     let expected_width = wanted.min(room);
     assert!(
         (f32::from(panel.size.width) - expected_width).abs() < 0.5,
-        "width matches 0.2.49's min(max(350, field + 137), room): got {panel:?}, expected width {expected_width}"
+        "width matches 0.2.49's min(max(350, field + 137), room before the window's buttons): got {panel:?}, expected width {expected_width}"
     );
     let glass_bar = crate::look::glass_shown(
         &host.store().snapshot().settings,

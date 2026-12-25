@@ -6,24 +6,30 @@ use crate::primitives::glass::{GlassRole, glass_surface_styled};
 use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
 
-use crate::window::caption_buttons::{WindowFrame, captions, maximized_for_buttons, platform};
+use crate::window::caption_buttons::{WindowFrame, platform};
+use crate::window::utility_captions;
 
 const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT) / 2.0;
+
+fn frame(window: &Window) -> WindowFrame {
+    WindowFrame::of(window, window.is_fullscreen())
+}
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
     let in_toolbar_row = platform != ardia_state::shortcuts::Platform::Mac
-        && captions(
-            platform,
-            maximized_for_buttons(platform, window),
-            WindowFrame::of(window, window.is_fullscreen()),
-        )
-        .is_empty();
+        && utility_captions::sides(platform, false, frame(window))
+            .leading
+            .is_empty();
     if in_toolbar_row {
         SEARCH_IN_TOOLBAR_ROW
     } else {
         super::TITLEBAR
     }
+}
+
+pub(super) fn title_inset(window: &Window) -> f32 {
+    (super::TITLEBAR * 2.).max(utility_captions::corner_room(platform(), frame(window)))
 }
 
 impl SettingsWindowView {

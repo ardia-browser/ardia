@@ -1453,15 +1453,10 @@ impl LittleArdiaWindowView {
                 panel_open: self.panel.is_open(),
             },
         )
-        .children(crate::window::caption_buttons::caption_buttons(
+        .children(crate::window::utility_captions::caption_buttons(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
             &p,
-            crate::window::caption_buttons::platform(),
-            crate::window::caption_buttons::maximized_for_buttons(
-                crate::window::caption_buttons::platform(),
-                window,
-            ),
-            crate::window::caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
+            window,
             {
                 let host = Arc::clone(&self.host);
                 let window_id = self.window_id.clone();
@@ -1680,13 +1675,19 @@ pub fn fits_below_saved(fitted: [f32; 2], saved: [f64; 2]) -> bool {
 pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
     let platform = crate::window::caption_buttons::platform();
+    let windowed = frame.with_full_screen(false);
+    if crate::window::utility_captions::corner_room(platform, windowed) > 0.0
+        && crate::window::utility_captions::row_right(first, platform, windowed) == 0.0
+    {
+        return bar_trailing(crate::window::layout::WINDOW_CORNER_RADIUS);
+    }
     let after_lights =
         first[0] + 2.0 * TRAFFIC_LIGHT_PITCH + NAV_CENTER_PAST_ZOOM - SMALL_BAR_BUTTON / 2.0;
     let gap = SMALL_BAR_GAP * 3.0;
     let after_buttons = if platform == ardia_state::shortcuts::Platform::Mac && !frame.full_screen {
         crate::primitives::theme_bridge::mac_traffic_lights_end(first[0], gap)
     } else {
-        crate::window::caption_buttons::utility_row_right(first, platform, frame) + gap
+        crate::window::utility_captions::row_right(first, platform, frame) + gap
     };
     after_lights.max(after_buttons)
 }
@@ -1737,6 +1738,24 @@ fn nav_buttons(
 
 pub fn field_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     nav_left(frame) + nav_pitch() + SMALL_BAR_BUTTON + SMALL_FIELD_GAP
+}
+
+fn buttons_room(c: &Chrome) -> f32 {
+    crate::window::utility_captions::corner_room(
+        crate::window::caption_buttons::platform(),
+        c.layout.window_frame,
+    )
+}
+
+pub(crate) fn bar_right(c: &Chrome) -> f32 {
+    bar_trailing(c.layout.window_edge_radius).max(buttons_room(c))
+}
+
+pub fn dropdown_reach(c: &Chrome) -> f32 {
+    if c.window.kind != ardia_state::windows::WindowKind::LittleArdia {
+        return c.layout.width;
+    }
+    c.layout.width + (crate::omnibox::frame::WINDOW_MARGIN - buttons_room(c)).min(0.0)
 }
 
 const BAR_BUTTONS: usize = 2;
@@ -1826,7 +1845,7 @@ fn little_bar(
         .child(
             div()
                 .absolute()
-                .right(px(bar_trailing(c.layout.window_edge_radius)))
+                .right(px(bar_right(c)))
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))

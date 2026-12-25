@@ -1484,6 +1484,9 @@ longer reached from the GPUI app.
     `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
     `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and
     `linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail`.
+  - **Settings and Little Ardia.** `crates/ardia-ui/src/window/utility_captions.rs` draws the desktop's left group
+    where the traffic lights would sit and its right group at the window's right end; the title, the address field,
+    Little Ardia's open address bar and its buttons stop before the right group. Traffic lights stay at the left (#16900).
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop

@@ -141,7 +141,7 @@ pub struct Sides {
 }
 
 impl Sides {
-    fn all(self) -> Vec<Control> {
+    pub(super) fn all(self) -> Vec<Control> {
         let mut all = self.leading;
         all.extend(self.trailing);
         all
@@ -245,7 +245,7 @@ pub fn captions(platform: Platform, maximized: bool, frame: WindowFrame) -> Vec<
     sides(platform, maximized, frame).all()
 }
 
-fn lights(shown: &[Control]) -> bool {
+pub(super) fn lights(shown: &[Control]) -> bool {
     shown.first().is_some_and(|control| control.is_light())
 }
 
@@ -778,34 +778,6 @@ pub fn inked_caption_button(
     }
 }
 
-pub fn caption_buttons(
-    first_light: [f32; 2],
-    p: &Palette,
-    platform: Platform,
-    maximized: bool,
-    frame: WindowFrame,
-    close: CloseWith,
-) -> Vec<AnyElement> {
-    let shown = captions(platform, maximized, frame);
-    let m = utility_metrics(&shown, platform);
-    shown
-        .into_iter()
-        .enumerate()
-        .map(|(index, control)| {
-            let center = [
-                first_light[0] - m.lead + index as f32 * m.pitch,
-                first_light[1],
-            ];
-            let close = std::rc::Rc::clone(&close);
-            if control.is_light() {
-                traffic_light(control, center, p.dark, close)
-            } else {
-                inked_caption_button(control, center, CaptionInk::of_palette(p), m, close)
-            }
-        })
-        .collect()
-}
-
 fn closes_the_browser_window(c: &Chrome) -> CloseWith {
     let emit = c.emit.clone();
     std::rc::Rc::new(move |window, cx| {
@@ -975,23 +947,6 @@ pub fn leading_overhang(platform: Platform, spot: Spot, frame: WindowFrame) -> f
     let row_right = -m.lead + (count - 1) as f32 * m.pitch + m.button / 2.0;
     let lights_right = (CAPTION_COUNT - 1) as f32 * LIGHT_PITCH + LIGHT / 2.0;
     (row_right - lights_right).max(0.0)
-}
-
-fn utility_metrics(shown: &[Control], platform: Platform) -> Metrics {
-    if lights(shown) {
-        LIGHT_METRICS
-    } else {
-        caption_metrics_of(platform)
-    }
-}
-
-pub fn utility_row_right(first_light: [f32; 2], platform: Platform, frame: WindowFrame) -> f32 {
-    let shown = captions(platform, false, frame);
-    if shown.is_empty() {
-        return 0.0;
-    }
-    let m = utility_metrics(&shown, platform);
-    first_light[0] - m.lead + (shown.len() - 1) as f32 * m.pitch + m.button / 2.0
 }
 
 #[cfg(test)]
@@ -1441,6 +1396,7 @@ fn draw_controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::utility_captions;
     use ardia_theme::layout::lights;
 
     struct Pinned(WindowButtons);
@@ -1531,10 +1487,13 @@ mod tests {
             };
             assert_eq!(drawn, expected, "{spot:?}");
         }
-        let first_light = [20.0, 10.0];
         assert_eq!(
-            utility_row_right(first_light, Platform::Linux, WindowFrame::OWN),
-            first_light[0] - LINUX_METRICS.lead + LINUX_METRICS.button / 2.0
+            utility_captions::row_right([20.0, 10.0], Platform::Linux, WindowFrame::OWN),
+            0.0
+        );
+        assert_eq!(
+            utility_captions::corner_room(Platform::Linux, WindowFrame::OWN),
+            corner_room(1)
         );
     }
 
@@ -1568,7 +1527,7 @@ mod tests {
             }
         }
         assert_eq!(
-            utility_row_right([20.0, 10.0], Platform::Linux, WindowFrame::OWN),
+            utility_captions::row_right([20.0, 10.0], Platform::Linux, WindowFrame::OWN),
             0.0
         );
     }
@@ -1866,17 +1825,22 @@ mod tests {
                 "{left:?}:{right:?}"
             );
             let first_light = [20.0, 10.0];
-            let right_edge = utility_row_right(first_light, Platform::Linux, WindowFrame::OWN);
-            if expected.is_empty() {
+            let right_edge =
+                utility_captions::row_right(first_light, Platform::Linux, WindowFrame::OWN);
+            if left.is_empty() {
                 assert_eq!(right_edge, 0.0);
             } else {
                 assert_eq!(
                     right_edge,
                     first_light[0] - LINUX_METRICS.lead
-                        + (expected.len() - 1) as f32 * LINUX_METRICS.pitch
+                        + (left.len() - 1) as f32 * LINUX_METRICS.pitch
                         + LINUX_METRICS.button / 2.0
                 );
             }
+            assert_eq!(
+                utility_captions::corner_room(Platform::Linux, WindowFrame::OWN),
+                corner_room(right.len())
+            );
         }
     }
 
@@ -2876,6 +2840,38 @@ mod tests {
     }
 
     #[test]
+    fn utility_windows_split_the_buttons_only_where_the_desktop_chooses_their_side() {
+        use Control::*;
+        use WindowButton as B;
+        let _linux = Pinned::on(Platform::Linux);
+        let of = |platform| utility_captions::sides(platform, false, WindowFrame::OWN);
+        let split = desktop(&[B::Close], &[B::Minimize, B::Maximize]);
+        for style in [WindowButtons::Native, WindowButtons::TrafficLights] {
+            set_style(style);
+            set_desktop_layout(split);
+            let windows = of(Platform::Windows);
+            assert_eq!(windows.leading, vec![Minimize, Maximize, Close]);
+            assert!(windows.trailing.is_empty());
+            assert_eq!(of(Platform::Mac), Sides::default());
+        }
+        let lights = of(Platform::Linux);
+        assert_eq!(lights.leading, vec![CloseLight, MinimizeLight, ZoomLight]);
+        assert!(lights.trailing.is_empty());
+
+        set_style(WindowButtons::Native);
+        assert_eq!(of(Platform::Linux).leading, vec![Close]);
+        assert_eq!(of(Platform::Linux).trailing, vec![Minimize, Maximize]);
+        set_desktop_layout(None);
+        assert!(of(Platform::Linux).leading.is_empty());
+        assert_eq!(
+            of(Platform::Linux).trailing,
+            vec![Minimize, Maximize, Close]
+        );
+        set_style(WindowButtons::Hidden);
+        assert_eq!(of(Platform::Linux), Sides::default());
+    }
+
+    #[test]
     fn a_full_screen_utility_window_draws_no_caption_buttons() {
         let look = crate::look::Look::new(
             &ardia_state::BrowserState::default(),
@@ -2883,8 +2879,9 @@ mod tests {
             gpui::WindowAppearance::Light,
         );
         let drawn = |full_screen: bool| {
-            caption_buttons(
+            utility_captions::placed(
                 [0.0, 0.0],
+                800.0,
                 &look.p,
                 Platform::Windows,
                 false,

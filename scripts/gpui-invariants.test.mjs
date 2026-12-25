@@ -2908,7 +2908,7 @@ test("sidebar headers and tab strips take full screen from the live window frame
   assert.deepEqual(stale, [], "use c.layout.window_frame instead of persisted full screen state");
 });
 
-const drawsCaptionButtons = /caption_buttons::(?:caption_buttons|window_controls|window_controls_at|strip_peek_window_controls|corner_captions)\(/;
+const drawsCaptionButtons = /(?:utility_captions::caption_buttons|caption_buttons::(?:window_controls|window_controls_at|strip_peek_window_controls|corner_captions))\(/;
 
 test("a server decoration alone never decides who supplies Linux window buttons", () => {
   const source = maskLiterals(production(read(`${ui}/window/caption_buttons.rs`)));
@@ -2923,12 +2923,28 @@ test("a server decoration alone never decides who supplies Linux window buttons"
 });
 
 test("every UI window that draws caption buttons redraws when the desktop's button layout changes", () => {
-  const drawing = rust(ui).filter((path) => !path.endsWith("/window/caption_buttons.rs") && drawsCaptionButtons.test(production(read(path))));
+  const drawing = rust(ui).filter((path) => !/\/window\/(?:caption_buttons|utility_captions)\.rs$/.test(path) && drawsCaptionButtons.test(production(read(path))));
   assert.ok(drawing.length >= 3, `expected the browser, Settings and Little Ardia windows to draw caption buttons, found ${drawing}`);
   const deaf = drawing.filter((path) => !/\.observe_button_layout_changed\(/.test(production(read(path))));
   assert.deepEqual(deaf, []);
   const scale = production(read(`${ui}/scale.rs`));
   assert.match(scale, /caption_buttons::set_desktop_layout\(\s*cx\.button_layout\(\)\s*\)/, "scale::sync reads the desktop's button layout");
+});
+
+test("a window places its own buttons only through the shared caption code, which keeps the desktop's sides", () => {
+  const placesOneButton = /\b(?:inked_caption_button|caption_button|traffic_light|native_sides)\s*\(|\bcaption_buttons::(?:captions|sides)\s*\(/;
+  assert.match("caption_buttons::captions(platform, false, frame)", placesOneButton);
+  assert.match("inked_caption_button(control, [20., 19.], ink, m, close)", placesOneButton);
+  assert.doesNotMatch("utility_captions::caption_buttons(first, &p, window, close)", placesOneButton);
+  const own = rust(ui).filter((path) => !/\/window\/(?:caption_buttons|caption_fit|utility_captions)\.rs$/.test(path) && placesOneButton.test(maskLiterals(production(read(path)))));
+  assert.deepEqual(own, [], "draw a window's buttons with utility_captions::caption_buttons, so they follow the desktop's side");
+  const source = maskLiterals(production(read(`${ui}/window/utility_captions.rs`)));
+  for (const name of ["placed", "row_right", "corner_room"]) {
+    const body = functionBody(source, name);
+    assert.ok(body, name);
+    assert.match(body, /(?<!:)\bsides\(/, `${name} takes each side from utility_captions::sides`);
+    assert.doesNotMatch(body, /\bcaptions\(|\.all\(\)/, `${name} never joins the two sides`);
+  }
 });
 
 const tabPromptWiring = [

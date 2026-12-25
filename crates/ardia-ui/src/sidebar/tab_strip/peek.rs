@@ -271,19 +271,29 @@ pub fn uncovered_above(
     TabStripSpec { rect, .. }: TabStripSpec,
     cover: f32,
 ) -> AnyElement {
-    if cover >= rect.bottom() - 0.5 {
+    if cover >= rect.bottom() - 0.5 && !layout.morph.active {
         return strip;
     }
+    let alpha = if layout.morph.active {
+        layout.morph.strip_opacity
+    } else {
+        layout.strip_alpha(cover)
+    };
+    let (dx, dy) = if layout.morph.active {
+        (layout.morph.strip_shift[0], layout.morph.strip_shift[1])
+    } else {
+        (0.0, 0.0)
+    };
     div()
         .debug_selector(|| "tab-strip-uncovered".into())
         .place_at(Rect::new(rect.x, rect.y, rect.w, (cover - rect.y).max(0.0)))
-        .opacity(layout.strip_alpha(cover))
+        .opacity(alpha)
         .overflow_hidden()
         .child(
             div()
                 .absolute()
-                .left(px(-rect.x))
-                .top(px(-rect.y))
+                .left(px(-rect.x + dx))
+                .top(px(-rect.y + dy))
                 .size_full()
                 .child(strip),
         )

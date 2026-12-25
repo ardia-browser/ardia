@@ -325,7 +325,9 @@ impl BrowserWindowView {
             let sp = active.and_then(|t| self.state.split_of(t.as_str()));
             let (g, r) = (layout.frame.split_gap, Raster::new(sc));
             layout.card = quantize_held_card(layout.card, h, sp.map(std::sync::Arc::as_ref), g, r);
-        } else if self.dock.running(now) && layout.layout != EffectiveLayout::TopStrip {
+        } else if (self.dock.running(now) && layout.layout != EffectiveLayout::TopStrip)
+            || self.layout_morph.running(now)
+        {
             let r = Raster::new(sc);
             let card = &mut layout.card;
             let left = r.device_dots(card.x);

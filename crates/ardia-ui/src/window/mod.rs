@@ -24,6 +24,7 @@ pub mod full_screen_restore;
 pub mod hover_hold;
 pub(crate) mod keyboard_claim;
 pub mod layout;
+pub mod layout_morph;
 pub mod leaving_key;
 pub mod lost_screen;
 pub mod motion;

@@ -112,6 +112,7 @@ fn sidebar_slots_preserve_members_and_restore_group_header_after_muting(cx: &mut
 
 #[gpui::test]
 fn horizontal_slots_reserve_accessory_room_and_restore_strip_geometry(cx: &mut TestAppContext) {
+    let _clock = crate::common::SteppedClock::start();
     let opened = Opened::open(cx, |_| {});
     let first = opened.active();
     opened.act(

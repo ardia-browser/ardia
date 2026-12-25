@@ -18,7 +18,7 @@ pub(super) struct DockSlide {
 
 impl BrowserWindowView {
     pub(super) fn refresh_dock_resize_ack(&mut self, now: Instant) {
-        if self.dock.running(now) {
+        if self.dock.running(now) || self.layout_morph.running(now) {
             let ack = self.single_page_resize_ack();
             if let Some(slide) = &mut self.dock_slide {
                 slide.resize_ack = ack;
@@ -27,9 +27,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dock_holds_page(&mut self, now: Instant) -> bool {
-        if !self.dock.running(now)
-            || self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::TopStrip
-        {
+        let dock_horizontal = self.dock.running(now)
+            && self.state.effective_layout(self.window_id.as_str()) != EffectiveLayout::TopStrip;
+        if !dock_horizontal && !self.layout_morph.running(now) {
             return false;
         }
         let Some(slide) = self.dock_slide.as_mut() else {
@@ -118,11 +118,63 @@ impl BrowserWindowView {
         }
     }
 
+    pub(super) fn sync_layout_morph(
+        &mut self,
+        now: Instant,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let shown = self.state.sidebar_shown(self.window_id.as_str());
+        let next = self.state.effective_layout(self.window_id.as_str());
+        let instant = self.reduce_motion(cx) || (!shown && self.dock.value(now) <= 0.0);
+        let Some(end) = self.layout_morph.retarget(next, instant, now) else {
+            return;
+        };
+        crate::window::motion::begin_chrome_motion(window);
+        crate::sidebar::hover_card::interrupt(self.window_id.as_str(), window, cx);
+        crate::sidebar::strip_hover::interrupt(self.window_id.as_str(), window);
+        crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+        crate::window::slide_frames::begin(
+            &mut self.slide_frames,
+            window.window_handle().window_id().as_u64(),
+        );
+        self.dock_slide = Some(DockSlide {
+            duration: end.saturating_duration_since(now),
+            resize_ack: self.single_page_resize_ack(),
+            held_counted: false,
+        });
+        self.peek.snap(0.0);
+    }
+
+    pub(super) fn wrap_morph_sidebar(
+        layout: &ChromeLayout,
+        view: gpui::AnyElement,
+    ) -> gpui::AnyElement {
+        use gpui::{IntoElement, ParentElement, Styled, div};
+        if !layout.morph.active {
+            return view;
+        }
+        div()
+            .size_full()
+            .relative()
+            .left(crate::scale::px(layout.morph.sidebar_shift[0]))
+            .top(crate::scale::px(layout.morph.sidebar_shift[1]))
+            .opacity(layout.morph.sidebar_opacity)
+            .child(view)
+            .into_any_element()
+    }
+
     #[cfg(test)]
     pub(crate) fn snap_dock(&mut self, value: f32) {
         self.dock.snap(value);
         self.float_morph.snap(0.0);
         self.float_peek.snap(0.0);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snap_layout_morph(&mut self) {
+        let layout = self.state.effective_layout(self.window_id.as_str());
+        self.layout_morph.snap(layout);
     }
 
     pub(super) fn strip_peek_reveal(
@@ -174,7 +226,10 @@ impl BrowserWindowView {
             .state
             .active_tab(self.window_id.as_str())
             .is_some_and(|tab| !tab.url.is_empty());
-        if layout.layout == EffectiveLayout::TopStrip && web_page && self.dock.running(now) {
+        if (layout.layout == EffectiveLayout::TopStrip || layout.morph.active)
+            && web_page
+            && (self.dock.running(now) || self.layout_morph.running(now))
+        {
             (layout.card.y - layout.frame.inset).max(0.0)
         } else {
             0.0
@@ -182,6 +237,9 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dock_moving(&self, now: Instant) -> bool {
-        self.dock.running(now) || self.float_morph.running(now) || self.float_peek.running(now)
+        self.dock.running(now)
+            || self.float_morph.running(now)
+            || self.float_peek.running(now)
+            || self.layout_morph.running(now)
     }
 }

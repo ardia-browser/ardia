@@ -10,6 +10,7 @@ pub use docked_sidebar::FloatMorph;
 
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
+use crate::window::layout_morph::LayoutMorphPose;
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 
@@ -100,6 +101,7 @@ pub struct ChromeLayout {
     pub sidebar_clip: Option<Rect>,
     pub float_morph: f32,
     pub float_peek: f32,
+    pub morph: LayoutMorphPose,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
@@ -208,9 +210,14 @@ impl ChromeLayout {
     }
 
     pub(crate) fn native_page(&self, dock_sliding: bool, panel_sliding: bool) -> Rect {
+        let layout = if self.morph.active {
+            self.morph.sidebar_layout
+        } else {
+            self.layout
+        };
         self.held.native_page(
             self.page(),
-            self.layout,
+            layout,
             self.frame.inset,
             dock_sliding,
             panel_sliding,
@@ -307,21 +314,6 @@ fn ease(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }
 
-fn on_whole_points_between(from: f32, to: f32, dock: f32) -> f32 {
-    let dock = ease(dock);
-    if dock <= 0.0 {
-        from
-    } else if dock >= 1.0 {
-        to
-    } else {
-        (from + (to - from) * dock).round()
-    }
-}
-
-fn strip_card_top(inset: f32, dock: f32) -> f32 {
-    on_whole_points_between(inset, tab_strip::CARD_TOP, dock)
-}
-
 pub fn strip_rect(width: f32) -> Rect {
     Rect::new(0.0, 0.0, width, tab_strip::CARD_TOP)
 }
@@ -382,7 +374,10 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let inset = frame.inset;
     let row = toolbar::row(input.compact);
     let sidebar_width = input.sidebar_width.max(0.0);
-    let arc = input.layout == EffectiveLayout::ArcSidebar;
+    let arc = morph
+        .layout
+        .map_or(input.layout, |slice| slice.sidebar_layout)
+        == EffectiveLayout::ArcSidebar;
     let sidebar_field = arc && !input.address.field_hidden();
     let toolbar_place = ToolbarPlace::of(&input);
     let toolbar = toolbar_place.row_height(row.height);
@@ -401,18 +396,16 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         + if sidebar_field {
             sidebar::first_row_top(true, lights_y) + ARC_FIELD_ROW + ARC_FIELD_GAP
                 - (sidebar::PINNED_TOP - sidebar::HEADER)
-        } else if arc {
-            sidebar::first_row_top(true, lights_y)
         } else {
-            sidebar::first_row_top(false, lights_y)
+            sidebar::first_row_top(arc, lights_y)
         };
-    if input.layout == EffectiveLayout::TopStrip || !input.has_sidebar {
+    if input.layout == EffectiveLayout::TopStrip || !input.has_sidebar || morph.layout.is_some() {
         let strip_dock = if input.layout == EffectiveLayout::TopStrip && input.has_sidebar {
             ease(input.dock)
         } else {
             0.0
         };
-        let top = strip_card_top(inset, strip_dock);
+        let top = docked_sidebar::strip_card_top(inset, strip_dock);
         let card = Rect::new(inset, top, width - 2.0 * inset, height - top - inset);
         let strip = (strip_dock > 0.0).then(|| strip_rect(width));
         let strip_spot = strip.map(|rect| {
@@ -421,7 +414,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
                 lights::TOP_STRIP_CENTER[1] + rect.y,
             ]
         });
-        return ChromeLayout {
+        let out = ChromeLayout {
             layout: input.layout,
             width,
             height,
@@ -468,6 +461,13 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             sidebar_clip: None,
             float_morph: 0.0,
             float_peek: 0.0,
+            morph: LayoutMorphPose::default(),
+        };
+        return match morph.layout.filter(|_| input.has_sidebar) {
+            Some(slice) => {
+                crate::window::layout_morph::morph_docked_layout(out, input, slice, row.center)
+            }
+            None => out,
         };
     }
     let dock = ease(input.dock);
@@ -571,6 +571,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         sidebar_clip,
         float_morph: if peek_rect.is_some() { float } else { 0.0 },
         float_peek,
+        morph: LayoutMorphPose::default(),
     }
 }
 
@@ -1253,7 +1254,14 @@ mod tests {
             let floating = chrome_layout(docking).peek.expect("peeking");
             docking.peek = 0.0;
             let at = |dock: f32, float: f32, peek: f32| {
-                chrome_layout_morphing(LayoutInput { dock, ..docking }, FloatMorph { float, peek })
+                chrome_layout_morphing(
+                    LayoutInput { dock, ..docking },
+                    FloatMorph {
+                        float,
+                        peek,
+                        layout: None,
+                    },
+                )
             };
             let start = at(0.0, 1.0, 1.0);
             assert_eq!(start.peek, Some(floating));
@@ -1666,5 +1674,61 @@ mod tests {
             assert!(!rects_overlap(strip.rect, card));
         }
         assert!(little_ardia_frame_drag_rects(900.0, 640.0, card, true).is_empty());
+    }
+
+    #[test]
+    fn layout_morph_interpolates_card_sidebar_strip_and_lights_without_overlap() {
+        for trailing in [false, true] {
+            for sidebar_kind in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+                let base = LayoutInput {
+                    width: 1200.0,
+                    height: 800.0,
+                    layout: EffectiveLayout::TopStrip,
+                    inset: 9.0,
+                    sidebar_width: 220.0,
+                    trailing,
+                    dock: 1.0,
+                    ..LayoutInput::for_tests(EffectiveLayout::TopStrip)
+                };
+                let steps: Vec<ChromeLayout> = [0.0, 0.25, 0.5, 0.75, 1.0]
+                    .into_iter()
+                    .map(|t| {
+                        chrome_layout_morphing(
+                            base,
+                            FloatMorph {
+                                layout: Some(crate::window::layout_morph::LayoutMorphSlice {
+                                    t,
+                                    sidebar_layout: sidebar_kind,
+                                }),
+                                ..FloatMorph::default()
+                            },
+                        )
+                    })
+                    .collect();
+                for frame in &steps {
+                    assert!(frame.morph.active);
+                    assert!(frame.card.w > 0.0 && frame.card.h > 0.0);
+                    assert!(frame.card.y >= base.inset);
+                    if let Some(clip) = frame.sidebar_clip {
+                        assert!(!overlaps(clip, frame.card), "{clip:?} {:?}", frame.card);
+                    }
+                    assert!(frame.lights.is_some());
+                }
+                assert!(steps.windows(2).all(|w| w[1].card.y >= w[0].card.y));
+                assert!(steps.windows(2).all(|w| w[1].card.w >= w[0].card.w));
+                if trailing {
+                    assert!(
+                        steps
+                            .windows(2)
+                            .all(|w| w[1].card.right() >= w[0].card.right())
+                    );
+                } else {
+                    assert!(steps.windows(2).all(|w| w[1].card.x <= w[0].card.x));
+                }
+                assert!(steps[2].sidebar.is_some() && steps[2].strip.is_some());
+                assert_eq!(steps[0].strip, None);
+                assert_eq!(steps[4].sidebar, None);
+            }
+        }
     }
 }

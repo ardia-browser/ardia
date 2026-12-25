@@ -5,6 +5,7 @@ use ardia_theme::layout::PageFrame;
 pub struct FloatMorph {
     pub float: f32,
     pub peek: f32,
+    pub layout: Option<crate::window::layout_morph::LayoutMorphSlice>,
 }
 
 pub(super) struct Placed {
@@ -14,6 +15,18 @@ pub(super) struct Placed {
     pub float: f32,
     pub float_peek: f32,
     pub light_spot: Option<[f32; 2]>,
+}
+
+pub(super) fn strip_card_top(inset: f32, dock: f32) -> f32 {
+    let dock = ease(dock);
+    let to = ardia_theme::layout::tab_strip::CARD_TOP;
+    if dock <= 0.0 {
+        inset
+    } else if dock >= 1.0 {
+        to
+    } else {
+        (inset + (to - inset) * dock).round()
+    }
 }
 
 pub(super) fn place(
@@ -87,7 +100,9 @@ impl ChromeLayout {
 
     pub fn chrome_beside_card(&self) -> Rect {
         let card = self.unreserved_card;
-        if self.strip.is_some() {
+        if self.strip.is_some()
+            && (!self.morph.active || self.morph.strip_opacity >= self.morph.sidebar_opacity)
+        {
             Rect::new(0.0, 0.0, self.width, card.y.max(0.0))
         } else if self.trailing {
             let left = card.right().min(self.width);

@@ -71,6 +71,9 @@ impl ChromeLayout {
     }
 
     pub fn lights_alpha(&self, cover: f32) -> f32 {
+        if self.morph.active {
+            return 1.0;
+        }
         match (self.strip, self.lights) {
             (Some(_), Some([_, center])) => uncovered_share(cover, center),
             (None, Some(spot)) => self.lights_beside_the_card(spot),
@@ -82,7 +85,7 @@ impl ChromeLayout {
     }
 
     pub fn tuck_share(&self, cover: f32) -> f32 {
-        if self.layout != EffectiveLayout::TopStrip {
+        if self.layout != EffectiveLayout::TopStrip && !self.morph.active {
             return 0.0;
         }
         let rest = ardia_theme::layout::tab_strip::CARD_TOP;

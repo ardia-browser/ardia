@@ -7,12 +7,15 @@ use ardia_state::windows::WindowKind;
 use gpui::{SharedString, TestAppContext};
 
 use super::support::settings_window;
-use super::support::{Browser, OpenWindow};
+use super::support::{Browser, FRAME, OpenWindow, SteppedClock};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::popovers::context_menu::{MenuEntry, find};
 use crate::sidebar::app_menu::app_menu;
+use crate::sidebar::motion_clock;
 use crate::{UiHost, bind_global_keybindings};
+use ardia_state::model::TabPin;
+use ardia_state::settings::SettingsPatch;
 
 const TOGGLE: &str = "toggleTabLayout";
 
@@ -20,22 +23,109 @@ fn layout(browser: &Browser) -> TabLayout {
     browser.state().tab_layout(browser.window.as_str())
 }
 
+fn settle_morph(browser: &Browser, cx: &mut TestAppContext) {
+    browser.redraw(cx);
+    for _ in 0..40 {
+        let running = browser.view(cx, |view| view.layout_morph.running(motion_clock::now()));
+        if !running {
+            return;
+        }
+        motion_clock::advance(FRAME);
+        browser.redraw(cx);
+    }
+    panic!("layout morph did not settle");
+}
+
 #[gpui::test]
 fn the_layout_shortcut_and_command_flip_between_the_sidebar_and_top_tabs(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     assert_eq!(layout(&browser), TabLayout::Sidebar);
     browser.keys(cx, "shift-cmd-s");
     assert_eq!(layout(&browser), TabLayout::Top);
+    settle_morph(&browser, cx);
     assert!(browser.bounds(cx, "tab-strip").is_some());
     assert!(browser.bounds(cx, "sidebar").is_none());
     browser.keys(cx, "shift-cmd-s");
     assert_eq!(layout(&browser), TabLayout::Sidebar);
+    settle_morph(&browser, cx);
     assert!(browser.bounds(cx, "sidebar").is_some());
+    assert!(browser.bounds(cx, "tab-strip").is_none());
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::command(TOGGLE), window, cx)
     });
     cx.run_until_parked();
+    settle_morph(&browser, cx);
     assert_eq!(layout(&browser), TabLayout::Top);
+    assert!(browser.bounds(cx, "tab-strip").is_some());
+}
+
+#[gpui::test]
+fn layout_morph_interpolates_and_cleanly_reverses_mid_flight(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let pinned = browser.active();
+    browser.set_pin(cx, &pinned, Some(TabPin::Tile { folder: None }));
+    browser.new_tab(cx, "https://example.com/second");
+    browser.redraw(cx);
+    let start_card = browser.view(cx, |view| view.chrome_layout().expect("layout").card);
+
+    browser.keys(cx, "shift-cmd-s");
+    assert_eq!(layout(&browser), TabLayout::Top);
+    assert!(browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
+
+    for _ in 0..5 {
+        motion_clock::advance(FRAME);
+        browser.redraw(cx);
+    }
+    let mid = browser.view(cx, |view| view.chrome_layout().expect("mid layout"));
+    assert!(mid.morph.active);
+    assert!(mid.sidebar.is_some() && mid.strip.is_some());
+    assert!(mid.card.x < start_card.x && mid.card.x > mid.frame.inset);
+    assert!(mid.card.y > start_card.y);
+    let mid_t = browser.view(cx, |view| view.layout_morph.value(motion_clock::now()));
+
+    browser.keys(cx, "shift-cmd-s");
+    assert_eq!(layout(&browser), TabLayout::Sidebar);
+    let after_turn_t = browser.view(cx, |view| view.layout_morph.value(motion_clock::now()));
+    assert!((after_turn_t - mid_t).abs() < 1e-4);
+    settle_morph(&browser, cx);
+    let returned = browser.view(cx, |view| view.chrome_layout().expect("returned"));
+    assert!(!returned.morph.active);
+    assert!((returned.card.x - start_card.x).abs() < 1.0);
+    assert!((returned.card.y - start_card.y).abs() < 1.0);
+}
+
+#[gpui::test]
+fn layout_morph_respects_reduce_motion_right_sidebar_and_hidden_tabs(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    browser.keys(cx, "shift-cmd-s");
+    browser.redraw(cx);
+    assert_eq!(layout(&browser), TabLayout::Top);
+    assert!(!browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
+    assert!(browser.bounds(cx, "tab-strip").is_some());
+    assert!(browser.bounds(cx, "sidebar").is_none());
+    cx.update(|cx| cx.set_reduce_motion(false));
+
+    browser.patch(cx, SettingsPatch::new().set("sidebarSide", "right"));
+    browser.keys(cx, "shift-cmd-s");
+    for _ in 0..4 {
+        motion_clock::advance(FRAME);
+        browser.redraw(cx);
+    }
+    let mid_right = browser.view(cx, |view| view.chrome_layout().expect("mid right"));
+    assert!(mid_right.morph.active && mid_right.trailing);
+    settle_morph(&browser, cx);
+    assert_eq!(layout(&browser), TabLayout::Sidebar);
+
+    browser.toggle_sidebar(cx);
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
+    browser.keys(cx, "shift-cmd-s");
+    browser.redraw(cx);
+    assert!(!browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
 }
 
 #[test]

@@ -252,6 +252,12 @@ test("a CI run prints its output even when GitHub names no step, and a failed on
   }
   const silent = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "failure" }), encoding: "utf8", timeout: 60_000 });
   assert.match(silent.stderr, /GitHub gave no output for this run; try later: gh run view 5150 --log/);
+  writeFileSync(log, `Command\tSet up job\t2026-12-25T01:02:03.4567890Z setting up\n`);
+  const quiet = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.equal(quiet.stdout, "");
+  assert.match(quiet.stderr, /the log holds no output of the command; all GitHub sent is in \S+5150\.log/);
+  assert.doesNotMatch(quiet.stderr, /couldn't read the log|GitHub gave no output/);
 });
 
 test("a digest that crashes is tried once more, and never costs the log or blames GitHub", { skip: !canLock && "needs lockf or flock" }, () => {

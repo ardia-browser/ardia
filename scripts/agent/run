@@ -864,6 +864,9 @@ for _ in 1 2; do
 done
 if ((digested == 0)); then
   say "whole output in $logs/$run_id.log"
+elif ((digested == 1)) && [[ -s "$raw" ]]; then
+  mv -f "$raw" "$logs/$run_id.log"
+  say "the log holds no output of the command; all GitHub sent is in $logs/$run_id.log"
 elif [[ -s "$raw" ]]; then
   tail -n 120 "$raw"
   mv -f "$raw" "$logs/$run_id.log"

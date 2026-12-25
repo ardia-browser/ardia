@@ -259,7 +259,7 @@ crate::context_menu::mac::present(
                 origin: &AnyObject,
                 handler: &block2::DynBlock<dyn Fn(isize)>,
             ) {
-                handler.call((answer_permission_query(self, name, origin),));
+                answer_permission_query(self, name, origin, handler.copy());
             }
 
             #[unsafe(method(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:))]

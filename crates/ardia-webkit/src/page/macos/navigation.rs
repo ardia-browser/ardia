@@ -309,11 +309,20 @@ pub(super) fn answer_permission_query(
     delegate: &PageDelegate,
     name: &NSString,
     origin: &AnyObject,
-) -> isize {
-    security_site(origin).map_or(PERMISSION_PROMPT, |site| {
-        let profile = delegate.ivars().profile.borrow();
-        crate::permissions::query_decision(&profile, &site, &name.to_string())
-    })
+    handler: RcBlock<dyn Fn(isize)>,
+) {
+    let (Some(site), Some(coordinator)) = (security_site(origin), crate::host::coordinator())
+    else {
+        return handler.call((PERMISSION_PROMPT,));
+    };
+    let profile = delegate.ivars().profile.borrow().clone();
+    crate::permissions::answer_query(
+        &profile,
+        &site,
+        &name.to_string(),
+        move |decision| handler.call((decision,)),
+        |done| coordinator.load_answers(profile.clone(), site.clone(), done),
+    );
 }
 
 fn security_site(origin: &AnyObject) -> Option<String> {

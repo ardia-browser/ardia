@@ -45,6 +45,7 @@ struct Book {
     asking: HashMap<u64, Asking>,
     pending: HashMap<String, Pending>,
     displays: HashMap<TabId, Vec<DecideDisplay>>,
+    queries: HashMap<u64, crate::answer::Answer<isize>>,
     captures: HashMap<TabId, Vec<Capture>>,
     next: u64,
 }
@@ -73,17 +74,45 @@ pub fn capture_kinds(media_type: isize) -> Vec<String> {
     }
 }
 
-pub fn query_decision(profile: &str, origin: &str, name: &str) -> isize {
-    let kind = match name {
-        "geolocation" => "location",
-        "camera" | "microphone" => name,
-        _ => return PERMISSION_PROMPT,
-    };
-    match site_answers::answer(profile, origin, kind) {
+fn queried_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "geolocation" => Some("location"),
+        "camera" => Some("camera"),
+        "microphone" => Some("microphone"),
+        _ => None,
+    }
+}
+
+fn query_decision(profile: &str, origin: &str, name: &str) -> isize {
+    match queried_kind(name).and_then(|kind| site_answers::answer(profile, origin, kind)) {
         Some(true) => PERMISSION_GRANT,
         Some(false) => PERMISSION_DENY,
         None => PERMISSION_PROMPT,
     }
+}
+
+pub fn answer_query(
+    profile: &str,
+    origin: &str,
+    name: &str,
+    reply: impl FnOnce(isize) + 'static,
+    load: impl FnOnce(Box<dyn FnOnce() + Send>),
+) {
+    if queried_kind(name).is_none() {
+        return reply(PERMISSION_PROMPT);
+    }
+    let id = with_book(|book| {
+        book.next += 1;
+        let answer = crate::answer::Answer::new(PERMISSION_PROMPT, reply);
+        book.queries.insert(book.next, answer);
+        book.next
+    });
+    let (profile, origin, name) = (profile.to_owned(), origin.to_owned(), name.to_owned());
+    load(Box::new(move || {
+        if let Some(answer) = with_book(|book| book.queries.remove(&id)) {
+            answer.give(query_decision(&profile, &origin, &name));
+        }
+    }));
 }
 
 pub fn display_decision(source: Option<&str>) -> isize {
@@ -411,6 +440,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_permission_query_waits_until_the_saved_answers_are_loaded() {
+        let (profile, site) = ("query-wait-test", "https://query-wait.example");
+        let got = std::rc::Rc::new(Cell::new(None));
+        let ask = |name: &str| {
+            let (seen, mut loading) = (got.clone(), None);
+            let reply = move |decision| seen.set(Some(decision));
+            answer_query(profile, site, name, reply, |done| loading = Some(done));
+            loading
+        };
+        let loaded = ask("camera").expect("the saved answers are asked for");
+        assert_eq!(got.get(), None, "no answer before they are loaded");
+        site_answers::note(profile, site, "camera", Some(true));
+        loaded();
+        assert_eq!(got.take(), Some(PERMISSION_GRANT));
+        assert!(ask("notifications").is_none(), "nothing to load");
+        assert_eq!(got.get(), Some(PERMISSION_PROMPT));
     }
 
     #[test]

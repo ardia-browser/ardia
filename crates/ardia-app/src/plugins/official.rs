@@ -41,7 +41,7 @@ pub use metadata::{
     read_manifest_text, refusal, sha_of_folder_id,
 };
 use platform::remove_sealed_file;
-pub use tree::{TreeStamp, discard, is_sealed, seal, tree_pinned, tree_stamp};
+pub use tree::{TreeStamp, discard, is_sealed, seal, settled_tree_stamp, tree_pinned, tree_stamp};
 #[cfg(test)]
 pub use tree::{threads_that_hashed, tree_hashes_so_far};
 

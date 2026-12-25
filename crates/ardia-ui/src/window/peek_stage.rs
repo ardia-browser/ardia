@@ -22,14 +22,22 @@ impl BrowserWindowView {
         let source = peek
             .source_tab_id
             .as_ref()
-            .filter(|_| self.state.fullscreen_tab(self.window_id.as_str()).is_none())
             .and_then(|tab| self.state.tab(tab.as_str()));
-        let clicked_in = source.map_or(page, |tab| {
-            let pane = self.active_pane(page, &tab.id);
-            let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
-            let bar = PaneBadges::new(tab, false).bar_height(&self.state, layout, local);
-            Rect::new(pane.x, pane.y + bar, pane.w, (pane.h - bar).max(0.0))
-        });
+        let full = self.state.fullscreen_tab(self.window_id.as_str());
+        let clicked_in = match (source, full) {
+            (Some(tab), None) => {
+                let pane = self.active_pane(page, &tab.id);
+                let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
+                let bar = PaneBadges::new(tab, false).bar_height(&self.state, layout, local);
+                let below_bar = Rect::new(pane.x, pane.y + bar, pane.w, (pane.h - bar).max(0.0));
+                self.page_beside_devtools(below_bar, &tab.id)
+            }
+            (Some(tab), Some(full)) if tab.id == full.id => {
+                self.page_beside_devtools(page, &tab.id)
+            }
+            _ => page,
+        };
+
         peek_click_point(peek, clicked_in, window_scale * crate::scale::current())
     }
 

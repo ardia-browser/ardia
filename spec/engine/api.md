@@ -558,7 +558,7 @@ has no record of. What a host must do first is `ardia::ProfileDeletionHost`, whi
 at startup; without one, every deletion is refused. Plugins can't call this service: the app refuses it and points to
 `profiles.delete`, which asks the person.
 
-Container tabs keep their site data in a Chromium partition per container (`ardia-container-` and a SHA-256 prefix of the container id). Linux and Mac hosts implement them; callers must treat `{"ok": false}` from `container_clear` or `container_delete` as a failure. The desktop adapter asks `host.info` for `tabContainers` before any container tab, clear or delete and answers `Unsupported` when the host lacks it, so the Windows host (which ignores `container`) and an older Linux host never open a container tab in default storage.
+Container tabs keep their site data in a Chromium partition per container (`ardia-container-` and a SHA-256 prefix of the container id). All three desktop hosts implement them. Callers must treat `{"ok": false}` from `container_clear` or `container_delete` as a failure. The desktop adapter asks `host.info` for `tabContainers` before any container tab, clear or delete and answers `Unsupported` when the host lacks it. This prevents older hosts from opening a container tab in default storage.
 
 Saving a password the user edited (`resolve_password_prompt` with a password, the Mac's `ardia_bridge_tab_password`)
 never goes through a host verb. It uses `engineCall("ac_tab_resolve_password", profile, {"key", "action",

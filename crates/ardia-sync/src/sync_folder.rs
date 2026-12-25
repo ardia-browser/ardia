@@ -11,6 +11,7 @@ use ardia_state::sync_engine::scope::{FileMeta, Listing, Transport, TransportErr
 use parking_lot::Mutex;
 
 use crate::host::QUIT_CHECK;
+use crate::vault::rejected::Rejected;
 use crate::vault::{ChainStatus, Vault};
 
 pub(crate) const FOLDER_WAIT_AT_QUIT: Duration = Duration::from_secs(3);
@@ -29,6 +30,7 @@ pub(crate) struct FolderPatience {
     quit_seen: OnceLock<Instant>,
     at_the_latest: Mutex<Option<Instant>>,
     wait: Mutex<Duration>,
+    rejected: Arc<Rejected>,
     #[cfg(test)]
     pub(crate) before_access: Mutex<Option<FolderHook>>,
     #[cfg(test)]
@@ -42,11 +44,17 @@ impl FolderPatience {
             quit_seen: OnceLock::new(),
             at_the_latest: Mutex::default(),
             wait: Mutex::new(FOLDER_WAIT_AT_QUIT),
+            rejected: Arc::default(),
             #[cfg(test)]
             before_access: Mutex::default(),
             #[cfg(test)]
             accesses: Default::default(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rejected(&self) -> &Rejected {
+        &self.rejected
     }
 
     #[cfg(test)]
@@ -86,7 +94,7 @@ impl Deref for SyncFolder {
 impl SyncFolder {
     pub(crate) fn new(vault: Vault, patience: &Arc<FolderPatience>) -> Self {
         Self {
-            vault: Arc::new(vault),
+            vault: Arc::new(vault.remembering(Arc::clone(&patience.rejected))),
             patience: Arc::clone(patience),
         }
     }

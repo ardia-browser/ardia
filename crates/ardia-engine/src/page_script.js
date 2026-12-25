@@ -2746,8 +2746,56 @@
   const themeChanged = (records) => {
     if (themeTouched(records)) queuePageTheme();
   };
+  const STYLE_THEME_GAP_MS = 250;
+  let styleThemeQueued = false;
+  const queueStyleTheme = () => {
+    if (styleThemeQueued) return;
+    styleThemeQueued = true;
+    after(
+      () =>
+        whenIdle(() => {
+          styleThemeQueued = false;
+          queueTheme();
+        }),
+      STYLE_THEME_GAP_MS,
+    );
+  };
+  const holdsStyles = (node) => !!node && (node.localName === "style" || node.localName === "link");
+  let styleObserver = null;
+  const watchStyles = (node) => {
+    const links = node.localName === "link" ? [node] : node.localName === "head" ? node.querySelectorAll("link") : [];
+    for (const link of links) apply(nativeAddListener, link, ["load", queueStyleTheme, { once: true }]);
+    styleObserver.observe(node, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["media", "href", "rel", "disabled"] });
+  };
+  const stylesChanged = guard((records) => {
+    let touched = false;
+    for (const r of records) {
+      const inPage = r.target === document.documentElement || r.target === document.body;
+      if (holdsStyles(r.target) || (r.type === "characterData" && holdsStyles(r.target.parentNode))) touched = true;
+      if (r.type === "attributes" && r.target.localName === "link") watchStyles(r.target);
+      for (const node of r.addedNodes || []) {
+        if (!holdsStyles(node) && !(inPage && node.localName === "head")) continue;
+        touched = true;
+        if (inPage || node.localName === "link") watchStyles(node);
+      }
+      for (const node of r.removedNodes || []) if (holdsStyles(node)) touched = true;
+    }
+    if (touched) queueStyleTheme();
+  });
+  const startStyleTheme = () => {
+    addEventListener("focus", (e) => e.isTrusted && queueStyleTheme());
+    document.addEventListener("visibilitychange", (e) => e.isTrusted && !document.hidden && queueStyleTheme());
+    styleObserver = new NativeMutationObserver(stylesChanged);
+    if (document.head) watchStyles(document.head);
+    for (const parent of [document.documentElement, document.body]) {
+      if (!parent) continue;
+      styleObserver.observe(parent, { childList: true });
+      for (const node of parent.children) if (holdsStyles(node)) watchStyles(node);
+    }
+  };
   const startTheme = () => {
     reportTheme();
+    guard(startStyleTheme)();
     const observer = new NativeMutationObserver(themeChanged);
     for (const el of [document.documentElement, document.body])
       if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });

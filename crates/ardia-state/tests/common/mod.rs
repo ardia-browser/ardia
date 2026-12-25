@@ -4,6 +4,7 @@ use ardia_state::actions::{Action, ActionError, NewTab, Outcome, same_address};
 use ardia_state::ids::{IdGen, ProfileId, TabId, WindowId};
 use ardia_state::model::{Millis, PageKind, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
+use ardia_state::pin_share::holder_of;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::state::BrowserState;
 use ardia_state::tab_use;
@@ -506,6 +507,14 @@ pub fn check_invariants(state: &BrowserState) {
                 "active tab {active} belongs to another profile"
             );
             assert_eq!(&tab.window_id, id);
+        }
+        if let Some(shown) = w.active_tab().and_then(|t| state.tabs.get(t)) {
+            let empty = shown.page.kind == PageKind::Idle && !shown.url.is_empty();
+            assert!(
+                !empty || holder_of(state, &shown.id).is_none(),
+                "window {id} shows an empty {} whose page is in another window",
+                shown.id
+            );
         }
         if w.kind.has_tabs() {
             assert!(!w.tab_ids.is_empty(), "window {id} has no tabs");

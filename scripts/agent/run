@@ -49,6 +49,7 @@
 #   --artifact PATH  a repository-relative file or folder the command makes; a CI run sends it back to the same path
 #                    when it passes, a --host run (rsync) whatever its status if the command made or changed it;
 #                    target/… is read from that slot's CARGO_TARGET_DIR only when the command passes and wrote it.
+#                    Its download from CI may take AC_RUN_DOWNLOAD_TIMEOUT seconds (default 600) and is tried twice.
 #   --download RUN_ID/NAME  an artifact of another run in this repository, such as 50951110938/linux-ci-bins-x64, that
 #                    CI puts in $AGENT_DOWNLOADS/RUN_ID/NAME before the command starts; give it once per artifact. It
 #                    always goes to CI, and the command itself never gets a GitHub token.
@@ -339,7 +340,7 @@ fi
 index=$(mktemp "${TMPDIR:-/tmp}/agent-run-index.XXXXXX") || exit 1
 cleanup_index() { rm -f "$index"; }
 trap cleanup_index EXIT
-cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true
+cp -p "$(git rev-parse --git-path index)" "$index" 2>/dev/null || true
 GIT_INDEX_FILE="$index" git add -u >/dev/null 2>&1
 skipped=()
 untracked=()
@@ -853,31 +854,70 @@ logs="${TMPDIR:-/tmp}/ardia-agent-run-logs"
 [[ ! -d "$logs" ]] || find "$logs" -name '*.log' -mtime +7 -delete 2>/dev/null
 digest_flags=()
 [[ "$conclusion" == success ]] || digest_flags=(--failed)
-if gh run view "$run_id" --log 2>/dev/null | "$here/ci-log-digest.mjs" --save "$logs/$run_id.log" ${digest_flags[@]+"${digest_flags[@]}"}; then
+mkdir -p "$logs"
+raw="$logs/$run_id.raw.log" kept="$logs/$run_id.log"
+keep_raw() { mv -f "$raw" "$kept" || kept=$raw; }
+gh run view "$run_id" --log >"$raw" 2>/dev/null
+for _ in 1 2; do
+  "$here/ci-log-digest.mjs" --save "$logs/$run_id.log" ${digest_flags[@]+"${digest_flags[@]}"} <"$raw"
+  digested=$?
+  ((digested == 0 || digested == 3)) && break
+done
+if ((digested == 0)); then
   say "whole output in $logs/$run_id.log"
+elif ((digested == 3)) && [[ -s "$raw" ]]; then
+  keep_raw
+  say "the log holds no output of the command; all GitHub sent is in $kept"
+elif [[ -s "$raw" ]]; then
+  tail -n 120 "$raw"
+  keep_raw
+  say "scripts/agent/ci-log-digest.mjs couldn't read the log (exit $digested), so these are its last lines as GitHub sent them; the whole log is in $kept"
 else
   say "GitHub gave no output for this run; try later: gh run view $run_id --log"
 fi
+[[ "$kept" == "$raw" ]] || rm -f "$raw"
 
+download_seconds=${AC_RUN_DOWNLOAD_TIMEOUT:-600}
+[[ "$download_seconds" =~ ^[1-9][0-9]{0,5}$ ]] || download_seconds=600
+fetch_artifact() {
+  local attempt problem answered
+  for attempt in 1 2; do
+    fetched=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-artifact.XXXXXX") || exit 1
+    problem=$("$here/deadline" --timeout "$download_seconds" -- gh run download "$run_id" -n "agent-check-$nonce" -D "$fetched" 2>&1 >/dev/null)
+    answered=$?
+    ((answered == 0)) && [[ -f "$fetched/artifact.tgz" ]] && return 0
+    rm -rf "${fetched:?}"
+    [[ "$problem" != *"no valid artifacts found"* && "$problem" != *"no artifact matches"* ]] || return 1
+    if ((answered == 124)); then problem="it took over ${download_seconds}s"; else problem=${problem%%$'\n'*}; fi
+    say "the artifact didn't download (${problem:-exit $answered})$( ((attempt == 1)) && echo "; trying once more")"
+  done
+  return 1
+}
+unpacked=1
 if [[ -n "$artifact" ]]; then
-  fetched=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-artifact.XXXXXX") || exit 1
-  if gh run download "$run_id" -n "agent-check-$nonce" -D "$fetched" >/dev/null 2>&1 && [[ -f "$fetched/artifact.tgz" ]]; then
+  if fetch_artifact; then
     if tar -tzf "$fetched/artifact.tgz" | awk 'NR == 1 && /^\.\// { found = 1 } END { exit !found }'; then
-      mkdir -p "$top/$artifact" && tar -xzf "$fetched/artifact.tgz" -C "$top/$artifact"
+      into="$top/$artifact"
     else
-      mkdir -p "$(dirname "$top/$artifact")" && tar -xzf "$fetched/artifact.tgz" -C "$(dirname "$top/$artifact")"
+      into=$(dirname "$top/$artifact")
     fi
-    say "artifact in $top/$artifact"
+    if mkdir -p "$into" && tar -xzf "$fetched/artifact.tgz" -C "$into"; then
+      say "artifact in $top/$artifact"
+      rm -rf "${fetched:?}"
+    else
+      say "couldn't unpack the artifact into $into, so what is there may be incomplete; the download is in $fetched/artifact.tgz"
+      unpacked=0
+    fi
   elif [[ "$conclusion" == success ]]; then
     say "the run passed but its artifact didn't download: gh run download $run_id -n agent-check-$nonce"
   else
     say "the failed run sent no artifact back"
   fi
-  rm -rf "$fetched"
 fi
 
 if [[ "$conclusion" != success ]]; then
   say "CI run failed ($conclusion): $url"
   exit 1
 fi
+((unpacked)) || { say "the CI run itself passed, but its artifact isn't in place: $url"; exit 1; }
 say "CI run passed: $url"

@@ -1,3 +1,5 @@
+const { waitForTheLimit } = require("../quota/quota.cjs");
+
 const CONFIG = {
   signaturesPath: "signatures/cla-v1.json",
   branch: "cla-signatures",
@@ -326,12 +328,17 @@ async function check({ github, context, core, config }) {
   return outcome;
 }
 
-async function run({ github, context, core, config = CONFIG }) {
+function waitingForTheLimit(github, core, clock) {
+  const waiting = waitForTheLimit({ log: core.info, ...clock });
+  return { rest: github.rest, graphql: (query, variables) => waiting(() => github.graphql(query, variables)) };
+}
+
+async function run({ github, context, core, config = CONFIG, clock = {} }) {
   if (context.eventName === "pull_request_target" && context.payload.action === "closed") {
     if (context.payload.pull_request.merged) await lock(github, context.repo, context.payload.pull_request.number, core);
     return null;
   }
-  return check({ github, context, core, config });
+  return check({ github: waitingForTheLimit(github, core, clock), context, core, config });
 }
 
 module.exports = {

@@ -19,14 +19,13 @@ const MAX_FLAKY_DAYS = 14;
 const MAX_JSON_MERGES = 5;
 const MAX_FLAKE_RUNS = 10;
 const MAX_NEW_FLAGS = 15;
-const SIBLING_BATCH = 50;
+const SIBLING_BATCH = 35;
 const EXAMINED_KEEP = 500;
 const BOARD_BRANCH = "pr-board";
 const BOARD_FILE = "board.json";
 const BOARD_VERSION = 1;
 const BOARD_COMMIT_PREFIX = "PR board ";
 const PAGE = 20;
-const THREAD_PAGE = 100;
 const TRUSTED = "vouch:trusted";
 const LAND = "land";
 const UNVOUCHED = "vouch:unvouched";
@@ -51,7 +50,6 @@ const PR_FIELDS = `
   number title url updatedAt isDraft isCrossRepository locked headRefName headRefOid mergeable state ${gate.FACT_FIELDS}
   autoMergeRequest { enabledAt }
   labels(first: 100) { totalCount nodes { name } }
-  reviewThreads(first: ${THREAD_PAGE}) { totalCount nodes { isResolved } }
   commits(last: 1) { nodes { commit { oid checkSuites(first: 100) { totalCount nodes { databaseId status conclusion app { slug } workflowRun { databaseId event workflow { name } } } } statusCheckRollup { contexts(first: ${gate.CONTEXT_PAGE}) { ${gate.CONTEXT_FIELDS} } } } } }`;
 
 const BOARD_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
@@ -403,7 +401,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache, uiSur
       }
       const extra = nodes
         .filter((node) => node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
-        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node), codex: gate.codexFacts(node) }));
+        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node), uiSurface: gate.uiSurfaceFacts(node), codex: gate.codexFacts(node), coderabbit: gate.coderabbitFacts(node) }));
       if (extra.length) found.set(head, extra);
     });
   }
@@ -853,6 +851,7 @@ module.exports = {
   QUIET_MS,
   MAX_FLAKY_DAYS,
   MAX_NEW_FLAGS,
+  SIBLING_BATCH,
   LAND_WORKFLOW,
   LAND_RUN_STALE_MS,
   CONTEXT_CONCURRENCY,

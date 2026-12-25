@@ -32,6 +32,7 @@
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_observer.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/file_select_listener.h"
@@ -68,9 +69,10 @@ class TabInterceptorHost
     : public content::WebContentsUserData<TabInterceptorHost>,
       public content::WebContentsObserver,
       public content::JavaScriptDialogManager,
+      public content::DevToolsAgentHostObserver,
       public download::AllDownloadItemNotifier::Observer {
  public:
-  ~TabInterceptorHost() override { CancelAllPendingDialogs("closed"); }
+  ~TabInterceptorHost() override { content::DevToolsAgentHost::RemoveObserver(this); CancelAllPendingDialogs("closed"); }
 
   static TabInterceptorHost* MaybeFor(content::WebContents* contents) {
     if (!contents || contents->IsBeingDestroyed() ||
@@ -108,7 +110,7 @@ class TabInterceptorHost
   bool IsCurrentAppliedPolicyVersion(uint64_t v) const { return policy_gate_.IsCurrentApplied(v); }
 
   void SetPolicy(TabInterceptorPolicy policy) {
-    const bool dialog_changed = policy_.dialog != policy.dialog;
+    const bool dialog_changed = !policy_.dialog.AnswersLike(policy.dialog);
     policy_ = std::move(policy);
     armed_chooser_ = policy_.file_chooser.mode == FileChooserPolicyMode::kFiles
                          ? CaptureFileChooserBinding(web_contents(), primary_nav_epoch_)
@@ -137,24 +139,10 @@ class TabInterceptorHost
     return true;
   }
 
-  bool AnswerDialog(int64_t id,
-                    bool accept,
-                    const std::string& prompt_text,
-                    std::string* error) {
-    auto it = pending_.find(id);
-    if (it == pending_.end()) {
-      if (error) *error = "no pending dialog with that id";
-      return false;
-    }
-    PendingDialog pending = std::move(it->second);
-    pending_.erase(it);
-    pending.timer->Stop();
-    MarkAnswered(id, accept,
-                 ClipUtf8Text(prompt_text, kMaxCapturedDialogTextBytes),
-                 "answered");
-    if (pending.callback)
-      std::move(pending.callback).Run(accept, base::UTF8ToUTF16(prompt_text));
-    return true;
+  bool AnswerDialog(int64_t id, bool accept, const std::string& prompt_text, std::string* error) {
+    if (EndDialog(id, accept, prompt_text, prompt_text, "answered")) return true;
+    if (error) *error = "no pending dialog with that id";
+    return false;
   }
 
   bool HandleFileChooser(content::RenderFrameHost* frame,
@@ -272,7 +260,11 @@ class TabInterceptorHost
   bool HandleJavaScriptDialog(content::WebContents*, bool accept,
                               const std::u16string* prompt_override) override {
     const std::string text = prompt_override ? base::UTF16ToUTF8(*prompt_override) : std::string();
-    return !pending_.empty() && AnswerDialog(pending_.rbegin()->first, accept, text, nullptr);
+    return !pending_.empty() && EndDialog(pending_.rbegin()->first, accept, text, {}, "answered");
+  }
+
+  void DevToolsAgentHostDetached(content::DevToolsAgentHost*) override {
+    if (!pending_.empty() && !QueuesDialogs()) CancelAllPendingDialogs("client_gone");
   }
 
   void CancelDialogs(content::WebContents*, bool) override { CancelAllPendingDialogs("cancelled"); }
@@ -315,7 +307,7 @@ class TabInterceptorHost
 
   explicit TabInterceptorHost(content::WebContents* contents)
       : content::WebContentsUserData<TabInterceptorHost>(*contents),
-        content::WebContentsObserver(contents) {}
+        content::WebContentsObserver(contents) { content::DevToolsAgentHost::AddObserver(this); }
 
   void EnsureDownloadNotifier() {
     if (policy_.download.mode == DownloadPolicyMode::kOff) {
@@ -332,6 +324,10 @@ class TabInterceptorHost
       download_notifier_ =
           std::make_unique<download::AllDownloadItemNotifier>(manager, this);
     }
+  }
+
+  bool QueuesDialogs() {
+    return policy_.dialog.Queues(content::DevToolsAgentHost::IsDebuggerAttached(web_contents()));
   }
 
   void EvictAnsweredDialogIfFull() {
@@ -355,8 +351,7 @@ class TabInterceptorHost
         ClipUtf8Text(default_prompt, kMaxCapturedDialogTextBytes);
     entry.url = ClipUtf8Text(url, kMaxCapturedDialogTextBytes);
     EvictAnsweredDialogIfFull();
-    if (!policy_.dialog.Queues(
-            content::DevToolsAgentHost::IsDebuggerAttached(web_contents()))) {
+    if (!QueuesDialogs()) {
       entry.answered = true;
       entry.accepted = policy_.dialog.accept;
       entry.prompt_text =
@@ -383,13 +378,18 @@ class TabInterceptorHost
     pending_[id] = PendingDialog{std::move(callback), std::move(timer)};
   }
 
-  void OnDialogTimeout(int64_t id) {
+  void OnDialogTimeout(int64_t id) { EndDialog(id, false, {}, {}, "timeout"); }
+
+  bool EndDialog(int64_t id, bool accept, const std::string& page_text,
+                 const std::string& kept_text, const char* resolution) {
     auto it = pending_.find(id);
-    if (it == pending_.end()) return;
+    if (it == pending_.end()) return false;
     PendingDialog pending = std::move(it->second);
     pending_.erase(it);
-    MarkAnswered(id, false, std::string(), "timeout");
-    if (pending.callback) std::move(pending.callback).Run(false, std::u16string());
+    pending.timer->Stop();
+    MarkAnswered(id, accept, ClipUtf8Text(kept_text, kMaxCapturedDialogTextBytes), resolution);
+    if (pending.callback) std::move(pending.callback).Run(accept, base::UTF8ToUTF16(page_text));
+    return true;
   }
 
   void CancelAllPendingDialogs(const char* reason) {
@@ -402,9 +402,7 @@ class TabInterceptorHost
     }
   }
 
-  void MarkAnswered(int64_t id,
-                    bool accepted,
-                    const std::string& prompt_text,
+  void MarkAnswered(int64_t id, bool accepted, const std::string& prompt_text,
                     const char* resolution) {
     for (CapturedDialog& d : dialogs_) {
       if (d.id == id) {

@@ -44,7 +44,10 @@ struct DialogPolicy {
     return mode == DialogPolicyMode::kQueue &&
            (client_attached || !queue_needs_client);
   }
-  bool operator==(const DialogPolicy&) const = default;
+  bool AnswersLike(const DialogPolicy& other) const {
+    return mode == other.mode && accept == other.accept &&
+           prompt_text == other.prompt_text && timeout_ms == other.timeout_ms;
+  }
 };
 
 struct FileChooserPolicy {

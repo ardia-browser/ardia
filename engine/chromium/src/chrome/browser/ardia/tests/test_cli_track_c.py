@@ -47,15 +47,25 @@ class CliTrackCTests(unittest.TestCase):
 
         def member(signature):
             start = source.index("  " + signature)
+            line = source.index("\n", start)
+            if source[start:line].endswith("}"):
+                return source[start:line]
             return source[start:source.index("\n  }", start) + 4]
 
-        public = [member(f"bool {name}(") for name in ("AnswerDialog", "HandleJavaScriptDialog")]
-        private = [member("struct PendingDialog {") + ";"] + [
-            member(f"void {name}(")
-            for name in ("EvictAnsweredDialogIfFull", "HandleDialog", "OnDialogTimeout",
-                         "CancelAllPendingDialogs", "MarkAnswered")
-        ]
-        private = [part.replace("TabInterceptorHost::", "DialogHost::") for part in private]
+        begins = source.index("  explicit TabInterceptorHost(")
+        constructor = source[begins:source.index("\n\n", begins)]
+        self.assertIn("content::DevToolsAgentHost::AddObserver(this);", constructor)
+        public = [member(signature) for signature in (
+            "~TabInterceptorHost(", "void SetPolicy(", "bool AnswerDialog(", "bool HandleJavaScriptDialog(",
+            "void DevToolsAgentHostDetached(", "void CancelDialogs(", "void WebContentsDestroyed(",
+            "void DidFinishNavigation(",
+        )]
+        private = [member("struct PendingDialog {") + ";"] + [member(signature) for signature in (
+            "bool QueuesDialogs(", "void EvictAnsweredDialogIfFull(", "void HandleDialog(", "void OnDialogTimeout(",
+            "bool EndDialog(", "void CancelAllPendingDialogs(", "void MarkAnswered(",
+        )]
+        public, private = ([part.replace("TabInterceptorHost", "DialogHost") for part in parts]
+                           for parts in (public, private))
         with tempfile.TemporaryDirectory() as directory:
             for name, parts in (("public", public), ("private", private)):
                 (pathlib.Path(directory) / f"dialog_host_{name}.inc").write_text("\n\n".join(parts) + "\n")

@@ -475,6 +475,29 @@ function functionStart(code, at) {
   return -1;
 }
 
+const COLLECTS_OUTPUT = /\b([\w$]+)\s*\.\s*(?:stdout|stderr)\s*(?:\.\s*setEncoding\([^)]*\)\s*)?\.\s*on\(\s*(["'])data\2/g;
+
+export function jsOutputReadAtExit(code, codeAndStrings) {
+  const found = new Set();
+  for (const match of codeAndStrings.matchAll(COLLECTS_OUTPUT)) {
+    const listener = codeAndStrings.indexOf("(", match.index + match[0].lastIndexOf("on"));
+    if (!code.slice(listener, closingBracket(code, listener)).includes("+=")) continue;
+    const child = match[1].replaceAll("$", "\\$");
+    const declares = new RegExp(`\\b(?:const|let|var)\\s+${child}\\b`);
+    const waitsFor = (event, body) => new RegExp(`(?<![\\w$.])${child}\\s*\\.\\s*(?:on|once)\\(\\s*["']${event}["']|\\bonce\\(\\s*${child}\\s*,\\s*["']${event}["']`).test(body);
+    const bodies = [];
+    for (let at = functionStart(code, match.index); at >= 0; at = functionStart(code, at)) {
+      if (code[at] !== "{") continue;
+      bodies.push({ at, text: codeAndStrings.slice(at, closingBracket(code, at) + 1) });
+      if (declares.test(bodies.at(-1).text)) break;
+    }
+    const [inner = { at: -1, text: codeAndStrings }] = bodies;
+    const owner = bodies.find(({ text }) => declares.test(text)) ?? inner;
+    if (waitsFor("exit", owner.text) && !waitsFor("close", owner.text)) found.add(`${owner.at} ${child}`);
+  }
+  return found.size;
+}
+
 function unmatchedOpen(code, at) {
   let depth = 0;
   for (let k = at - 1; k >= 0; k--) {

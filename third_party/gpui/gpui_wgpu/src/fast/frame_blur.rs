@@ -1,9 +1,8 @@
 use std::cell::{Cell, RefCell};
-use std::ops::Range;
 
-use gpui::{PrimitiveBatch, Quad};
+use gpui::Quad;
 
-use crate::fast::frame::{FrameTarget, StepKind};
+use crate::fast::frame::FrameTarget;
 
 const REACH: f32 = 1.2;
 
@@ -37,7 +36,8 @@ fn fs_frame_blur(input: QuadVarying) -> @location(0) vec4<f32> {
         color += textureSampleLevel(t_sprite, s_sprite, far / extent, 0.0) * (0.28 / 6.0);
         offset = vec2<f32>(0.5 * offset.x - 0.8660254 * offset.y, 0.8660254 * offset.x + 0.5 * offset.y);
     }
-    return fast_clip_color(vec4<f32>(color.rgb, 1.0), position, globals.premultiplied_alpha != 0u);
+    let shown = blend_color(vec4<f32>(color.rgb, quad.background.solid.a), 1.0);
+    return fast_clip_color(shown, position, globals.premultiplied_alpha != 0u);
 }
 "#;
 
@@ -123,22 +123,5 @@ impl FrameBlur {
         );
         *kept = Some(view.clone());
         view
-    }
-}
-
-pub(crate) fn split(quads: &[Quad], range: Range<usize>, mut push: impl FnMut(StepKind)) {
-    let mut start = range.start;
-    for index in range.clone() {
-        if quads[index].background.frame_blur_radius().is_none() {
-            continue;
-        }
-        if start < index {
-            push(StepKind::Batch(PrimitiveBatch::Quads(start..index)));
-        }
-        push(StepKind::FrameBlur(index));
-        start = index + 1;
-    }
-    if start < range.end {
-        push(StepKind::Batch(PrimitiveBatch::Quads(start..range.end)));
     }
 }

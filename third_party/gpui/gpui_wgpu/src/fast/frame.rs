@@ -734,9 +734,9 @@ pub(crate) struct SceneDraw<'a> {
     pub(crate) clip_pass: ClipPass,
 }
 
-pub(crate) enum StepKind {
+enum StepKind {
     /// The scene's opaque rectangles, front to back, writing depth.
-    Opaque,
+    Opaque(Range<usize>),
     Batch(PrimitiveBatch),
     FrameBlur(usize),
 }
@@ -776,14 +776,17 @@ fn collect_steps(
     let base = graph.uploads[index].quads.first;
     let scale = quad_depth_scale((base as usize) + scene.quads.len());
     let map = |depth: f32| range.0 + depth * (range.1 - range.0);
+    let quad_step = |kind| DrawStep {
+        scene: index,
+        kind,
+        clip: binding,
+        depth: range,
+        tiles: 0..0,
+    };
+    let mut opaque = None;
     if !scene.quads.is_empty() && !plan.clipped {
-        steps.push(DrawStep {
-            scene: index,
-            kind: StepKind::Opaque,
-            clip: binding,
-            depth: range,
-            tiles: 0..0,
-        });
+        opaque = Some(steps.len());
+        steps.push(quad_step(StepKind::Opaque(0..scene.quads.len())));
     }
     let mut quad_cursor = 0u32;
     let mut tile_cursor = plan.tiles_start;
@@ -817,6 +820,7 @@ fn collect_steps(
                     child.scene,
                 ));
                 let child_binding = clip_sets.push(clips);
+                let child_steps = steps.len();
                 collect_steps(
                     group.content,
                     graph,
@@ -827,20 +831,30 @@ fn collect_steps(
                     clip_sets,
                 );
                 clips.pop();
+                if steps[child_steps..]
+                    .iter()
+                    .any(|step| matches!(step.kind, StepKind::FrameBlur(_)))
+                {
+                    defer_opaque(&mut opaque, quad_cursor as usize, scene.quads.len(), steps);
+                }
             }
             continue;
         }
         if let PrimitiveBatch::Quads(range) = batch {
             quad_cursor += range.len() as u32;
-            crate::fast::frame_blur::split(&scene.quads, range, |kind| {
-                steps.push(DrawStep {
-                    scene: index,
-                    kind,
-                    clip: binding,
-                    depth: (map(0.), map(1.)),
-                    tiles: 0..0,
-                });
-            });
+            let mut start = range.start;
+            for index in range.clone() {
+                if scene.quads[index].background.frame_blur_radius().is_none() {
+                    continue;
+                }
+                let quads = StepKind::Batch(PrimitiveBatch::Quads(start..index));
+                steps.push(quad_step(quads));
+                steps.push(quad_step(StepKind::FrameBlur(index)));
+                defer_opaque(&mut opaque, index, scene.quads.len(), steps);
+                start = index + 1;
+            }
+            let quads = StepKind::Batch(PrimitiveBatch::Quads(start..range.end));
+            steps.push(quad_step(quads));
             continue;
         }
         let mut tiles = 0..0;
@@ -861,6 +875,24 @@ fn collect_steps(
             tiles,
         });
     }
+}
+
+fn defer_opaque(opaque: &mut Option<usize>, from: usize, count: usize, steps: &mut Vec<DrawStep>) {
+    let Some(earlier) = opaque.and_then(|index| steps.get_mut(index)) else {
+        return;
+    };
+    if let StepKind::Opaque(range) = &mut earlier.kind {
+        range.end = from.max(range.start);
+    }
+    let (scene, clip, depth) = (earlier.scene, earlier.clip, earlier.depth);
+    *opaque = Some(steps.len());
+    steps.push(DrawStep {
+        scene,
+        kind: StepKind::Opaque(from..count),
+        clip,
+        depth,
+        tiles: 0..0,
+    });
 }
 
 fn begin_pass<'a>(
@@ -981,11 +1013,15 @@ pub(crate) fn draw_scene(
             viewport = Some(step.depth);
         }
         let batch = match step.kind {
-            StepKind::Opaque => {
+            StepKind::Opaque(range) => {
                 bound.set_pipeline(&mut pass, &pipelines.opaque_quads);
                 bound.set_bind_group(&mut pass, 0, scene_globals);
                 bound.set_bind_group(&mut pass, 1, &upload.quads.group);
-                pass.draw(0..4, 0..scene.quads.len() as u32);
+                let count = scene.quads.len();
+                pass.draw(
+                    0..4,
+                    (count - range.end) as u32..(count - range.start) as u32,
+                );
                 continue;
             }
             StepKind::FrameBlur(index) => {

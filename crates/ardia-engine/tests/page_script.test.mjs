@@ -46,9 +46,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   class EventTarget {
     addEventListener(type, fn, options) {
       const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const once = !!(options && typeof options === "object" && options.once);
       const list = bucketFor(this);
       if (!list.some((entry) => entry.type === type && entry.fn === fn && entry.capture === capture)) {
-        list.push({ type, fn, capture });
+        list.push({ type, fn, capture, once });
       }
     }
     removeEventListener(type, fn, options) {
@@ -63,6 +64,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       const list = [...(listeners.get(key) ?? [])];
       for (const entry of list) {
         if (entry.type !== event.type) continue;
+        if (entry.once) this.removeEventListener(entry.type, entry.fn, entry.capture);
         entry.fn.call(key, event);
         if (event._stopped) break;
       }
@@ -314,6 +316,9 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class HTMLElement extends Element {
+    querySelectorAll() {
+      return [];
+    }
     constructor(init = {}) {
       super(init);
       this._contentEditable = !!init.isContentEditable;
@@ -2063,6 +2068,7 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
 function styledPage({ children = () => [] } = {}) {
   const env = loadPageScript({ idle: true });
   env.document.documentElement.children = children(env);
+  env.document.body.children = [];
   env.paintFirstFrame();
   env.flushTimers();
   env.runIdle();
@@ -2083,6 +2089,7 @@ test("a stylesheet added, edited or removed after the page settled gives the too
   const text = (style) => ({ nodeType: 3, parentNode: style });
   const inHead = element("style");
   const stylus = element("style", root);
+  const inBody = element("style", env.document.body);
   const steps = {
     "a style in the head": () => changed(head, { addedNodes: [inHead] }),
     "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
@@ -2092,11 +2099,14 @@ test("a stylesheet added, edited or removed after the page settled gives the too
     "a style after the body": () => changed(root, { addedNodes: [stylus] }),
     "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
     "that one removed": () => changed(root, { removedNodes: [stylus] }),
+    "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
+    "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
+    "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
   };
   Object.entries(steps).forEach(([what, step], index) => {
     env.setPageColor(`rgb(${index + 1}, 0, 0)`);
     step();
-    assert.equal(settle(), `#0${index + 1}0000`, what);
+    assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
   });
 });
 
@@ -2123,11 +2133,16 @@ test("a linked stylesheet counts once it has loaded, also after its address chan
   assert.equal(settle(), "#010203");
 });
 
-test("a head that replaces the first one is watched, too", () => {
+test("a head that replaces the first one is watched, too, with the stylesheets still loading in it", () => {
   const { env, element, changed, settle, root } = styledPage();
   const head = element("head", root);
+  const link = element("link", head);
+  head.querySelectorAll = () => [link];
   changed(root, { addedNodes: [head] });
   settle();
+  env.setPageColor("rgb(1, 2, 3)");
+  link.dispatchEvent(new env.sandbox.Event("load"));
+  assert.equal(settle(), "#010203");
   env.setPageColor("rgb(16, 56, 32)");
   changed(head, { addedNodes: [element("style", head)] });
   assert.equal(settle(), "#103820");

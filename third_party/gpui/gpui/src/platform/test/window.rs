@@ -1254,7 +1254,8 @@ impl PlatformWindow for TestWindow {
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
-        None
+        let platform = self.0.lock().platform.upgrade()?;
+        platform.window_gpu.borrow().clone()
     }
 
     fn window_decorations(&self) -> Decorations {

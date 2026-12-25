@@ -903,8 +903,8 @@ fn opens_a_relative_private_native_messaging_directory() {
         .current_dir(scratch.path())
         .output()
         .unwrap();
-    let report = String::from_utf8_lossy(&ran.stdout).into_owned()
-        + &String::from_utf8_lossy(&ran.stderr);
+    let report =
+        String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{report}");
     assert!(report.contains("1 passed"), "{report}");
 }

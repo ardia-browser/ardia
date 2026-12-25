@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readdirSync, watch } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const binary = "ui-preview";
@@ -171,4 +172,4 @@ Examples: scripts/ui-preview.mjs --watch layout fresh
   await loop.close();
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2)) ?? process.exitCode;
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2)) ?? process.exitCode;

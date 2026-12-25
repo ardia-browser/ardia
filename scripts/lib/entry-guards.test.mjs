@@ -36,11 +36,18 @@ const GUARDED = [
   "scripts/lib/worktree-deps.mjs",
   "scripts/linux/drm-check.mjs",
   "scripts/verify-packaged-features.mjs",
+  "scripts/telemetry-schema-check.mjs",
+  "scripts/ui-preview.mjs",
+  "scripts/benchmarks/desktop/cpu-pressure.mjs",
+  "scripts/engine/pgo/merge.mjs",
+  "scripts/engine/pgo/train.mjs",
 ];
 
 const ARGV1 = String.raw`process\.argv\s*\[\s*1\s*\]`;
 const EXISTS = new RegExp(String.raw`\bexistsSync\(\s*${ARGV1}\s*\)`);
 const RESOLVES = new RegExp(String.raw`\brealpathSync\(\s*${ARGV1}\s*\)`);
+const MAIN_FLAG = /\bimport\.meta\.main\b/;
+const MAIN_MODULE = new RegExp(String.raw`${ARGV1}|${MAIN_FLAG.source}`);
 const OPTIONAL_PACKAGES = new Set(["@ardia/core", "yaml"]);
 
 function guardProblems(text) {
@@ -49,12 +56,13 @@ function guardProblems(text) {
   for (const statement of text.split(/(?<=[;{}])/)) {
     const at = start;
     start += statement.length;
-    if (!new RegExp(ARGV1).test(statement)) continue;
+    if (!MAIN_MODULE.test(statement)) continue;
     const line = text.slice(0, at + statement.length - statement.trimStart().length).split("\n").length;
     const where = `${line}: ${statement.trim().replace(/\s+/g, " ").slice(0, 200)}`;
     const exists = statement.search(EXISTS);
     const resolves = statement.search(RESOLVES);
-    if (statement.includes("import.meta.url") && resolves < 0) problems.push(`unresolved: ${where}`);
+    if (MAIN_FLAG.test(statement)) problems.push(`undefined before Node 24.2: ${where}`);
+    else if (statement.includes("import.meta.url") && resolves < 0) problems.push(`unresolved: ${where}`);
     else if (resolves >= 0 && !(exists >= 0 && exists < resolves)) problems.push(`resolved before checking it exists: ${where}`);
   }
   return problems;
@@ -76,9 +84,10 @@ test("the guard scan reads a statement across lines and whitespace", () => {
   assert.match(guardProblems("const x = 1;\nif (\n  process.argv[1] &&\n  realpathSync(\n    process.argv [1]\n  ) === self\n) {\n}\n").join(), /^resolved before checking it exists: 2: if \( process\.argv\[1\] && realpathSync/);
   assert.match(guardProblems("if (process.argv[1] &&\n  fileURLToPath(import.meta.url) ===\n  process.argv[1]) main();\n").join(), /^unresolved: 1:/);
   assert.match(guardProblems("const invokedAs = process.argv[1] ? realpathSync(process.argv[1]) : \"\";\n").join(), /^resolved before checking it exists/);
+  assert.match(guardProblems("const x = 1;\nif (import.meta.main) main();\n").join(), /^undefined before Node 24\.2: 2: if \(import\.meta\.main\) main\(\);/);
 });
 
-test("no script compares argv[1] with its own module without resolving symlinks, or resolves argv[1] before checking it exists", () => {
+test("no script compares argv[1] with its own module without resolving symlinks, resolves argv[1] before checking it exists, or relies on import.meta.main", () => {
   const files = execFileSync("git", ["-C", root, "ls-files", "-z", "*.mjs", "*.js", "*.cjs", "*.ts", "*.mts"], { encoding: "utf8" }).split("\0").filter(Boolean);
   const self = relative(root, fileURLToPath(import.meta.url));
   const problems = files.filter((file) => file !== self).flatMap((file) => {
@@ -88,7 +97,7 @@ test("no script compares argv[1] with its own module without resolving symlinks,
     } catch {
       return [];
     }
-    return /process\.argv\s*\[\s*1\s*\]/.test(text) ? guardProblems(text).map((problem) => `${file}:${problem}`) : [];
+    return MAIN_MODULE.test(text) ? guardProblems(text).map((problem) => `${file}:${problem}`) : [];
   });
   assert.deepEqual(problems, []);
 });

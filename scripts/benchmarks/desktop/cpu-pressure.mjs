@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { cpus, homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -229,7 +229,7 @@ async function snapshotTrial(binary) {
   });
 }
 
-if (import.meta.main) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { values: { host, arm, rounds, sample, tabs, page, snapshot, record } } = parseArgs({ options: {
     host: { type: "string" }, arm: { type: "string", multiple: true }, rounds: { type: "string", default: "2" },
     record: { type: "boolean" }, page: { type: "boolean" }, snapshot: { type: "boolean" }, sample: { type: "boolean" }, tabs: { type: "string", default: "400" },

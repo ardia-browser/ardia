@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { browsingPlan, checkProfraw, driveBrowsing, driveSuite, PROFRAW_NAME, serve, suitePage, TRAINING_ARGS } from "../../benchmarks/desktop/pgo-train.mjs";
 import { connect, launchArgs, launchEnv, RUN_TO_END, scoreFromMetrics } from "../../benchmarks/desktop/speedometer.mjs";
 
@@ -128,4 +129,4 @@ async function train(binary, scratch) {
   }
 }
 
-if (import.meta.main) await train(resolve(process.argv[2]), resolve(process.argv[3]));
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await train(resolve(process.argv[2]), resolve(process.argv[3]));

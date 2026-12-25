@@ -616,6 +616,9 @@ fn a_page_that_only_just_reaches_the_floors_is_kept() {
         custom_title: None,
         favicon: None,
     };
+    let result = build_suggestions("site", &index, &[tab], &options);
+    let expected = build_suggestions("site", &index.unpruned(), &[tab], &options);
+    assert_eq!(result, expected);
     let (_, with_tab) = shown(&index, &[tab]);
     assert!(with_tab.contains(&Some(urls[7].clone())), "{with_tab:?}");
 }
@@ -691,20 +694,24 @@ fn skipping_low_pages_never_changes_a_row_a_tag_or_a_tab() {
             })
             .collect();
 
+        let unpruned = index.unpruned();
         let source = Arc::new(());
         let mut kept = SuggestionSession::default();
         for text in ["site299.example", "site650", "site.example/deep", "deep"] {
             for end in 1..=text.len() {
                 let typed = &text[..end];
+                let expected = build_suggestions(typed, &unpruned, &tabs, &options);
                 let skipping = build_suggestions(typed, &index, &tabs, &options);
+                assert_eq!(skipping, expected, "{typed} {pages} {custom:?}");
                 for _ in 0..2 {
                     let result = kept.suggest(typed, &index, &source, tabs.clone(), &options);
-                    assert_eq!(result, skipping, "{typed} {pages} {custom:?}");
+                    assert_eq!(result, expected, "{typed} {pages} {custom:?}");
                 }
             }
         }
 
         let result = build_suggestions("site", &index, &tabs, &options);
+        assert_eq!(result, build_suggestions("site", &unpruned, &tabs, &options));
         let Suggestion::Page { url, tab_id, .. } = &result.items[0] else {
             panic!("{:?}", result.items[0]);
         };

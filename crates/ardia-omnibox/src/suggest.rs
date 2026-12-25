@@ -340,6 +340,15 @@ pub struct SuggestionIndex {
     order: Option<Vec<incremental::Rank>>,
 }
 
+#[cfg(test)]
+impl SuggestionIndex {
+    fn unpruned(&self) -> Self {
+        let mut copy = self.clone();
+        copy.filters = self.filters.unpruned();
+        copy
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct SavedRow {
     url: Arc<str>,

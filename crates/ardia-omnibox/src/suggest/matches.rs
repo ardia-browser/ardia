@@ -233,6 +233,13 @@ impl Planes {
             .map_or(f64::INFINITY, |&used| f64::from(used))
     }
 
+    #[cfg(test)]
+    pub(super) fn unpruned(&self) -> Self {
+        let mut copy = self.clone();
+        copy.unfiltered = true;
+        copy
+    }
+
     pub(super) fn scores<'a>(
         &'a self,
         filter: &'a QueryFilter,

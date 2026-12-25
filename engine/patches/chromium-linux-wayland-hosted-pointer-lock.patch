@@ -16,7 +16,7 @@ hosted pages now lock their own surface.
  #include "ui/ozone/platform/wayland/host/xdg_activation.h"
  #include "ui/ozone/platform/wayland/host/xdg_session.h"
  #include "ui/ozone/platform/wayland/host/xdg_surface.h"
-@@ -979,19 +978,6 @@ void WaylandToplevelWindow::StartWindowDraggingSessionIfNeeded(
+@@ -985,19 +984,6 @@ void WaylandToplevelWindow::StartWindowDraggingSessionIfNeeded(
    connection()->window_drag_controller()->StartDragSession(this, event_source);
  }
  

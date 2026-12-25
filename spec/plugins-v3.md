@@ -61,6 +61,10 @@ Window Overrides, Extensions & Page Scripts, WebView Origins, Secrets & Clipboar
 Windows and, for Command Line, Ardia control), and is never empty: a plugin that declares nothing
 says it has no special access. Installing an official plugin turns it on.
 
+An entry with `"preselected": true` starts ticked in onboarding, where the user can untick it or skip the step.
+Nothing is installed before they continue. An artifact whose `sha256` is `null` isn't published yet, so that
+platform doesn't offer the plugin. Command Line and Darkline PDF (`extras/plugins/pdf-viewer`) are preselected.
+
 Official plugins follow Ardia's pinned catalog (`apps/browser/official-plugins.json`). When Ardia
 launches with a newer pin for an official plugin you installed, it updates it in the background:
 the download must match the pinned SHA-256 before the copy is swapped in, an enabled plugin stops,

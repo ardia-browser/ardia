@@ -355,7 +355,17 @@ fn official_cli(blurb: &str, version: Option<&str>) -> Vec<OfficialPlugin> {
         version: version.map(str::to_owned),
         update: None,
         example: None,
+        preselected: true,
     }]
+}
+
+fn official_pdf_viewer() -> OfficialPlugin {
+    OfficialPlugin {
+        name: "pdf-viewer".into(),
+        title: "Darkline PDF".into(),
+        icon: "doc.richtext".into(),
+        ..official_cli("Read, mark up, fill and sign PDFs.", Some("1.0.0")).remove(0)
+    }
 }
 
 fn visit_for_history_test(host: &MockUiHost) {
@@ -2226,6 +2236,43 @@ fn the_plugins_step_installs_the_picked_plugins_then_continues(cx: &mut TestAppC
     o.click("onboarding-next");
     let done = o.read(|v| (v.flow.step, v.plugins_step.phase));
     assert_eq!(done, (Step::Outro, Phase::Offer));
+}
+
+#[gpui::test]
+fn onboarding_installs_every_preselected_plugin_and_none_that_was_unticked(
+    cx: &mut TestAppContext,
+) {
+    use crate::host::OfficialPluginState::{Available, Installed};
+
+    let _clock = SteppedClock::start();
+    for (untick, expected) in [
+        (false, [Installed, Installed]),
+        (true, [Installed, Available]),
+    ] {
+        let mut plugins = official_cli("Drive Ardia from your terminal or an agent.", None);
+        plugins.push(official_pdf_viewer());
+        let mut o = Win::onboarding(cx, |h| h.set_official_plugins(Some(plugins), None));
+        o.update(|v, _, cx| {
+            v.flow.go_to(Step::Plugins, 0);
+            cx.notify();
+        });
+        o.settle();
+        assert!(o.has("onboarding-plugin-cli") && o.has("onboarding-plugin-pdf-viewer"));
+        if untick {
+            o.click("onboarding-plugin-pdf-viewer");
+            o.settle();
+        }
+        o.click("onboarding-next");
+        o.settle();
+        assert_eq!(o.read(|v| v.plugins_step.phase), Phase::Installed);
+        let states = o.read(|v| {
+            v.official_plugins()
+                .iter()
+                .map(|p| p.state)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(states, expected);
+    }
 }
 
 #[gpui::test]

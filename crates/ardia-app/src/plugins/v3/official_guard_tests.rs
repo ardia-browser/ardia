@@ -290,6 +290,7 @@ fn shown(name: &str) -> OfficialPlugin {
         version: None,
         update: None,
         example: None,
+        preselected: false,
     }
 }
 

@@ -441,6 +441,7 @@ impl OnboardingWindowView {
             .current
             .as_ref()
             .and_then(|name| plugins.iter().find(|p| &p.name == name))
+            .filter(|p| p.example.is_some())
             .or_else(|| plugins.first());
         let linked = subject
             .map(|p| self.host.linked_programs(p.name.clone()))

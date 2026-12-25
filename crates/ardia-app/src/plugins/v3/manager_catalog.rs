@@ -246,6 +246,7 @@ impl Manager {
                     version: Some(entry.version.clone()).filter(|version| !version.is_empty()),
                     update: None,
                     example: entry.example.clone().filter(|_| offered),
+                    preselected: entry.preselected && offered,
                 }
             })
             .collect();
@@ -264,6 +265,7 @@ impl Manager {
                 version: None,
                 update: None,
                 example: None,
+                preselected: false,
             });
         }
         self.show_officials_with_catalog(&catalog, &mut shown);

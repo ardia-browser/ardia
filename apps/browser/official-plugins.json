@@ -63,6 +63,42 @@
         "ardia"
       ],
       "example": "ardia tabs"
+    },
+    {
+      "manifest": 3,
+      "name": "pdf-viewer",
+      "title": "Darkline PDF",
+      "blurb": "Read, mark up, fill and sign PDFs in a fast native viewer.",
+      "icon": "doc.richtext",
+      "version": "1.0.0",
+      "release": "https://github.com/ardia-browser/plugins/releases/download/pdf-viewer-v1.0.0",
+      "artifacts": {
+        "macos-arm64": {
+          "file": "pdf-viewer-plugin-1.0.0-macos-arm64.tar.gz",
+          "sha256": null
+        },
+        "macos-x64": {
+          "file": "pdf-viewer-plugin-1.0.0-macos-x64.tar.gz",
+          "sha256": null
+        },
+        "linux-x64": {
+          "file": "pdf-viewer-plugin-1.0.0-linux-x64.tar.gz",
+          "sha256": null
+        },
+        "linux-arm64": {
+          "file": "pdf-viewer-plugin-1.0.0-linux-arm64.tar.gz",
+          "sha256": null
+        },
+        "windows-x64": {
+          "file": "pdf-viewer-plugin-1.0.0-windows-x64.tar.gz",
+          "sha256": null
+        },
+        "windows-arm64": {
+          "file": "pdf-viewer-plugin-1.0.0-windows-arm64.tar.gz",
+          "sha256": null
+        }
+      },
+      "preselected": true
     }
   ],
   "comingSoon": [

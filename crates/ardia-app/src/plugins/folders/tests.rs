@@ -215,6 +215,29 @@ fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
 }
 
 #[test]
+fn the_pdf_viewer_is_offered_and_preselected_only_where_its_build_is_published() {
+    let mut doc: serde_json::Value = serde_json::from_str(PIN_TEXT).unwrap();
+    let viewer = doc["plugins"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|plugin| plugin["name"] == "pdf-viewer")
+        .unwrap();
+    viewer["artifacts"]["macos-arm64"]["sha256"] = "a".repeat(64).into();
+    viewer["artifacts"]["linux-x64"]["sha256"] = serde_json::Value::Null;
+    let text = doc.to_string();
+    let offered = |platform| {
+        parse_pin_for(&text, platform)
+            .into_iter()
+            .find(|entry| entry.name == "pdf-viewer")
+    };
+    let entry = offered("macos-arm64").expect("a published build is offered");
+    assert!(entry.preselected && entry.v3 && entry.url.is_some());
+    assert!(entry.reserved_programs.is_empty() && entry.legacy_install.is_none());
+    assert!(offered("linux-x64").is_none(), "an unpublished build isn't");
+}
+
+#[test]
 fn a_pinned_windows_plugin_folder_is_offered_with_its_release_url() {
     let mut doc: serde_json::Value = serde_json::from_str(PIN_TEXT).unwrap();
     let cli = doc["plugins"]

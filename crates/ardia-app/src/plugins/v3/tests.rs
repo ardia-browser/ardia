@@ -1563,6 +1563,11 @@ fn pdf_viewer_manifest_registers_its_page_and_entry_points() {
         })
         .unwrap();
     assert_eq!(page.view, "src/viewer.tsx");
+    let mut packed: Value = serde_json::from_str(text).unwrap();
+    packed["official"] = true.into();
+    assert!(super::manifest::parse(&packed.to_string()).is_ok());
+    packed["id"] = "not-in-the-catalog".into();
+    assert!(super::manifest::parse(&packed.to_string()).is_err());
 }
 
 fn sidechat_source() -> PathBuf {

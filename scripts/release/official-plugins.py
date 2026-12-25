@@ -29,6 +29,7 @@ RELEASE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releas
 ARTIFACTS = {
     "macos-arm64": "the plugin folder Ardia fetches on Install on macOS",
     "macos-arm64-standalone": "the macOS arm64 standalone command",
+    "macos-x64": "the plugin folder Ardia fetches on Install on an Intel Mac",
     "linux-arm64": "the Linux arm64 plugin folder",
     "linux-arm64-standalone": "the Linux arm64 standalone command",
     "linux-x64": "the plugin folder Ardia fetches on Install on Linux",
@@ -39,7 +40,7 @@ ARTIFACTS = {
     "windows-arm64-standalone": "the Windows arm64 standalone command",
     "installer": "install.sh",
 }
-PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"}
+PLUGIN_FOLDERS = {"macos-arm64", "macos-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"}
 WINDOWS_FOLDERS = {key for key in PLUGIN_FOLDERS if key.startswith("windows-")}
 WINDOWS_RUNNABLE = (".exe", ".com", ".cmd", ".bat")
 CLI_SIBLINGS = {

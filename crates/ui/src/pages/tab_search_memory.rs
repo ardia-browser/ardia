@@ -103,11 +103,9 @@ pub(super) fn remember(
 pub(super) fn new_search_input<T: 'static>(
     placeholder: &'static str,
     initial: String,
-    p: &Palette,
     cx: &mut Context<T>,
 ) -> Entity<TextInput> {
-    let style = InputStyle::palette(p);
-    cx.new(|cx| super::shell::search_input(placeholder, initial, style, cx))
+    cx.new(|cx| super::shell::search_input(placeholder, initial, cx))
 }
 
 pub(super) fn subscribe_history_search(
@@ -148,7 +146,6 @@ pub(super) fn mount_history_ui(
     cx: &mut App,
 ) -> (Entity<HistoryUi>, Entity<TextInput>, String) {
     let mut created = false;
-    let p_init = *p;
     let ui = window.use_keyed_state(
         ElementId::Name(SharedString::from(format!("history-ui:{tab}"))),
         cx,
@@ -159,20 +156,13 @@ pub(super) fn mount_history_ui(
                 *created = true;
                 let (initial, remembered_url, reset_scroll) =
                     initial_query(SearchPage::History, &tab, &url_query);
-                HistoryUi::from_remembered(
-                    &p_init,
-                    &tab,
-                    &owner,
-                    initial,
-                    remembered_url,
-                    reset_scroll,
-                    cx,
-                )
+                HistoryUi::from_remembered(&tab, &owner, initial, remembered_url, reset_scroll, cx)
             }
         },
     );
     let writer = ui.entity_id();
     let search = ui.read(cx).search.clone();
+    search.update(cx, |input, cx| input.set_style(InputStyle::palette(p), cx));
     if ui.read(cx).window != *window_id {
         let next = window_id.clone();
         ui.update(cx, |ui, _| ui.window = next);
@@ -215,7 +205,6 @@ pub(super) fn mount_downloads_ui(
     cx: &mut App,
 ) -> (Entity<DownloadsUi>, Entity<TextInput>, String) {
     let mut created = false;
-    let p_init = *p;
     let ui = window.use_keyed_state(
         ElementId::Name(SharedString::from(format!("downloads-ui:{tab}"))),
         cx,
@@ -226,7 +215,7 @@ pub(super) fn mount_downloads_ui(
                 *created = true;
                 recheck_files();
                 let (initial, _, _) = initial_query(SearchPage::Downloads, &tab, "");
-                let search = new_search_input("Search downloads", initial, &p_init, cx);
+                let search = new_search_input("Search downloads", initial, cx);
                 let tab_for_sub = tab.clone();
                 cx.subscribe(
                     &search,
@@ -252,6 +241,7 @@ pub(super) fn mount_downloads_ui(
     );
     let writer = ui.entity_id();
     let search = ui.read(cx).search.clone();
+    search.update(cx, |input, cx| input.set_style(InputStyle::palette(p), cx));
     if ui.read(cx).window != *window_id {
         let next = window_id.clone();
         ui.update(cx, |ui, _| ui.window = next);

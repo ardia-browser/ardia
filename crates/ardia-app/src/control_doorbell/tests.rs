@@ -937,7 +937,9 @@ fn a_question_that_ended_stops_the_tries_to_save_its_answer() {
         .ring(1, &p, p.approval_key(), token(7), now_seconds());
     let ask = asked(ring).ask;
     assert_eq!(app.settle_again(ask, Outcome::Always), Start::Refused);
-    gate.state.lock().doorbell.leave(1);
+    let too_late = now_seconds() + ASK_SECONDS + 1.0;
+    let ended = gate.state.lock().doorbell.check(too_late, |_| true);
+    assert_eq!(ended.len(), 1);
     assert_eq!(app.settle_again(ask, Outcome::Always), Start::Settled);
 }
 

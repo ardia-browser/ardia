@@ -631,6 +631,7 @@ jobs:
             /crates/*/src/lib.rs
             /crates/*/src/main.rs
             /crates/*/src/bin/*.rs
+            /crates/ardia-test-features/examples/unify.rs
             /crates/ardia-ui/preview.rs
             /crates/*/tests/*.rs
             /crates/*/tests/*/main.rs

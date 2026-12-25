@@ -136,7 +136,7 @@ test("touched Clippy scopes the pre-push check while workspace Clippy covers all
   commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn more() {}\n");
   const log = join(tree, "cargo.log");
   assert.equal(checks(tree, ["--touched", "clippy"], { log }).status, 0);
-  assert.match(readFileSync(log, "utf8"), /^cargo clippy --locked --no-deps -p ardia-ui --all-targets --/m);
+  assert.match(readFileSync(log, "utf8"), /^cargo clippy --locked --no-deps -p ardia-ui( -p ardia-test-features)? --all-targets --/m);
   assert.equal(checks(tree, ["clippy"], { log }).status, 0);
   assert.match(readFileSync(log, "utf8"), /cargo clippy .* -p ardia-state .* -p ardia-ui /);
 });

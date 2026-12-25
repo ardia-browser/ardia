@@ -420,6 +420,16 @@ struct AdapterTests {
     #expect(SettingsBridge.unchosen(client.settings) == [.barTint])
     try client.settings.set(key: tint, value: .text("none"))
     #expect(SettingsBridge.unchosen(client.settings).isEmpty)
+    let collapse = try #require(keys[.collapseBottomBar])
+    #expect(SettingsBridge.appValue(client.settings.get(key: collapse), for: .collapseBottomBar) == .bool(true))
+    try client.settings.set(key: collapse, value: .bool(false))
+    #expect(SettingsBridge.appValue(client.settings.get(key: collapse), for: .collapseBottomBar) == .bool(false))
+    let swipe = try #require(keys[.swipeNavigation])
+    #expect(SettingsBridge.appValue(client.settings.get(key: swipe), for: .swipeNavigation) == .text("screenEdges"))
+    for value in ["anywhere", "disabled", "screenEdges"] {
+      try client.settings.set(key: swipe, value: .text(value))
+      #expect(SettingsBridge.appValue(client.settings.get(key: swipe), for: .swipeNavigation) == .text(value))
+    }
     await runtime.close()
   }
 

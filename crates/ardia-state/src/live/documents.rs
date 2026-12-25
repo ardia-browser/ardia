@@ -209,6 +209,16 @@ fn drive_recency(file: &Value) -> i64 {
     .unwrap_or(0)
 }
 
+pub fn map_drive_reply(reply: &Value) -> Result<Vec<LiveItem>, super::LiveError> {
+    if reply.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
+        return Err(super::LiveError::new(
+            super::LiveErrorKind::Other,
+            "Google Drive returned an incomplete search across shared drives",
+        ));
+    }
+    Ok(map_drive(reply))
+}
+
 pub fn map_drive(files: &Value) -> Vec<LiveItem> {
     files
         .get("files")

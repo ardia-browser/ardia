@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use ardia_state::live::documents::{
-    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_notion,
-    notion_search_body,
+    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_drive_reply,
+    map_notion, notion_search_body,
 };
 use ardia_state::live::github::{
     self as gh, DETAILS_PAGE, Listing, SEARCH_AUTHORED, SEARCH_DIRECT, SEARCH_REVIEW,
@@ -1642,13 +1642,7 @@ pub fn fetch_drive(net: &Net, state: &LiveState, now: i64) -> Result<Vec<LiveIte
         &[("Authorization", bearer(&token))],
         None,
     )?;
-    if json.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
-        return Err(LiveError::new(
-            LiveErrorKind::Other,
-            "Google Drive returned an incomplete search across shared drives",
-        ));
-    }
-    Ok(map_drive(&json))
+    map_drive_reply(&json)
 }
 
 pub fn account(

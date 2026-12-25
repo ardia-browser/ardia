@@ -527,7 +527,11 @@ mod tests {
                     let sync_step = |s_inc: &mut ScopeState, s_full: &mut ScopeState, at: i64| {
                         let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || at);
                         let clock_ref = clock.clone();
-                        cx_full.memory.lock().clear();
+                        cx_full
+                            .memory
+                            .lock()
+                            .slot::<HistoryExtractAnchor>(&slot_key)
+                            .state = None;
                         run_cycle_with_clock(
                             &t_inc,
                             "p:x",
@@ -550,6 +554,8 @@ mod tests {
                             )],
                             &*clock_ref,
                         );
+                        cx_inc.view.refresh();
+                        cx_full.view.refresh();
                         assert_eq!(
                             s_inc.base, s_full.base,
                             "base mismatch for [{op0:?}, {op1:?}, {op2:?}]"

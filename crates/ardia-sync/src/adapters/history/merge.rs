@@ -173,4 +173,112 @@ mod tests {
             println!("one remote visit into 50000 rows: {before:.2} ms, now {after:.3} ms");
         }
     }
+
+    #[test]
+    fn exhaustive_merge_state_space_and_capacity_boundary_match_rebuilt() {
+        const URLS: [&str; 3] = [
+            "https://a.example",
+            "https://a.example/",
+            "https://b.example/",
+        ];
+        let mk = |url: &str, t: i64, title: &str| HistoryEntry {
+            url: url.to_owned(),
+            title: title.to_owned(),
+            favicon: None,
+            visits: 1,
+            last_visit: t,
+            visit_times: vec![t],
+        };
+
+        let mut cases = 0usize;
+        let mut alias_clashes = 0usize;
+        for c0 in 0..3u8 {
+            for c1 in 0..3u8 {
+                for c2 in 0..3u8 {
+                    let mut rows = Vec::new();
+                    for (idx, state) in [c0, c1, c2].into_iter().enumerate() {
+                        match state {
+                            1 => rows.push(mk(URLS[idx], 10, "")),
+                            2 => rows.push(mk(URLS[idx], 20, "Cur")),
+                            _ => {}
+                        }
+                    }
+                    let current = History::from_entries(rows);
+                    for u0 in 0..5u8 {
+                        for u1 in 0..5u8 {
+                            for u2 in 0..5u8 {
+                                let mut updates = Updates::new();
+                                for (idx, op) in [u0, u1, u2].into_iter().enumerate() {
+                                    match op {
+                                        1 => {
+                                            updates.insert(URLS[idx].to_owned(), None);
+                                        }
+                                        2 => {
+                                            updates.insert(
+                                                URLS[idx].to_owned(),
+                                                Some(mk(URLS[idx], 5, "Old")),
+                                            );
+                                        }
+                                        3 => {
+                                            updates.insert(
+                                                URLS[idx].to_owned(),
+                                                Some(mk(URLS[idx], 15, "Mid")),
+                                            );
+                                        }
+                                        4 => {
+                                            updates.insert(
+                                                URLS[idx].to_owned(),
+                                                Some(mk(URLS[idx], 25, "New")),
+                                            );
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                alias_clashes += updates
+                                    .keys()
+                                    .filter(|url| {
+                                        current.get(url).is_some_and(|kept| kept.url != **url)
+                                    })
+                                    .count();
+                                let full = rebuilt(&current, &updates);
+                                let merged = merged_history(&current, &updates);
+                                assert_eq!(
+                                    merged.is_some(),
+                                    full != current,
+                                    "presence mismatch for current=({c0},{c1},{c2}) updates=({u0},{u1},{u2})"
+                                );
+                                assert!(
+                                    merged.is_none_or(|m| m == full),
+                                    "value mismatch for current=({c0},{c1},{c2}) updates=({u0},{u1},{u2})"
+                                );
+                                cases += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 27 * 125);
+        assert!(alias_clashes > 0);
+
+        let full_current = History::from_entries((0..MAX_ENTRIES).map(|i| {
+            let t = (i as i64) + 1;
+            mk(&format!("https://cap-{i}.example/"), t, "Cap")
+        }));
+        let boundary_updates = Updates::from([
+            ("https://cap-0.example/".to_owned(), None),
+            (
+                "https://brand-new-cap.example/".to_owned(),
+                Some(mk(
+                    "https://brand-new-cap.example/",
+                    (MAX_ENTRIES as i64) + 100,
+                    "New",
+                )),
+            ),
+        ]);
+        let full = rebuilt(&full_current, &boundary_updates);
+        let merged = merged_history(&full_current, &boundary_updates);
+        assert_eq!(merged.is_some(), full != full_current);
+        assert_eq!(merged.unwrap(), full);
+    }
 }

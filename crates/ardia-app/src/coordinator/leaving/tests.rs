@@ -391,27 +391,51 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
 }
 
 #[test]
-fn a_silent_page_that_was_kept_still_closes_later() {
-    let sharing = Sharing::new();
-    sharing.time_passes();
-    sharing.answer(1, false);
-    assert!(!sharing.shared());
-    let close = || {
-        let _ = sharing.world.app.dispatch_action(Action::CloseTabs {
-            tabs: vec![sharing.tabs[0].clone()],
-            last_closes_window: false,
-        });
-        sharing.settle();
-    };
-    let open = || {
-        let state = sharing.world.app.store().snapshot();
-        state.tab(sharing.tabs[0].as_str()).is_some()
-    };
-    close();
-    assert!(open());
-    sharing.time_passes();
-    assert!(!open(), "the first question is still open in the engine");
-    assert_eq!(ended(), [PAGE_PROCESS]);
+fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
+    for shows in [
+        None,
+        Some("before the action stops"),
+        Some("after it stopped"),
+    ] {
+        let sharing = Sharing::new();
+        let engine = &sharing.world.engine;
+        let show = |when: &str| {
+            if shows == Some(when) {
+                engine.emit(EngineEvent::ActivationRequested {
+                    tab: sharing.pages[0],
+                    reason: "page".into(),
+                    from_other_app: false,
+                });
+                sharing.settle();
+            }
+        };
+        sharing.time_passes();
+        show("before the action stops");
+        sharing.answer(1, false);
+        show("after it stopped");
+        assert!(!sharing.shared());
+        let close = || {
+            let _ = sharing.world.app.dispatch_action(Action::CloseTabs {
+                tabs: vec![sharing.tabs[0].clone()],
+                last_closes_window: false,
+            });
+            sharing.settle();
+        };
+        let open = || {
+            let state = sharing.world.app.store().snapshot();
+            state.tab(sharing.tabs[0].as_str()).is_some()
+        };
+        close();
+        assert!(open(), "{shows:?}");
+        sharing.time_passes();
+        assert_eq!(open(), shows.is_some(), "{shows:?}");
+        let silent = vec![PAGE_PROCESS; usize::from(shows.is_none())];
+        assert_eq!(ended(), silent, "{shows:?}");
+        if shows.is_some() {
+            sharing.answer(0, true);
+            assert!(!open(), "{shows:?}");
+        }
+    }
 }
 
 #[test]

@@ -119,11 +119,10 @@ fn question_shown(me: &Weak<AppCoordinator>, page: EngineTabId) -> bool {
 
 impl AppCoordinator {
     pub(super) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
-        let mut bridge = self.bridge.lock();
         for SilentPage { page, reply, .. } in pages {
-            let shown = false;
+            let shown = self.leave_question_shown(page);
             let question = OpenQuestion { reply, shown };
-            bridge.open_questions.insert(page, question);
+            self.bridge.lock().open_questions.insert(page, question);
         }
     }
 

@@ -663,3 +663,18 @@ fn a_copy_used_again_gets_a_new_day() {
     cycle(&[&p.b]);
     assert!(!copy.exists());
 }
+
+#[test]
+fn a_close_that_got_no_answer_is_tried_again() {
+    let p = pair();
+    let tab = p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    close(&p.a, tab);
+    cycle(&[&p.a]);
+    let unanswered = &p.b.engine.host().unanswered;
+    unanswered.store(1, std::sync::atomic::Ordering::Release);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 1);
+    cycle(&[&p.b]);
+    assert!(copies(&p.b).is_empty());
+}

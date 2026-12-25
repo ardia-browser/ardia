@@ -439,6 +439,7 @@ test("the Caches workflow drops Blacksmith-only prefixes and keeps only the newe
     "phonon-android-",
     "core-rs-xcframework-v1-",
     "kani-tool-v1-",
+    "kani-cargo-v1-",
     "kani-cargo-v2-",
     "kani-target-v1-",
     "gpui-macos-clippy-v3-",

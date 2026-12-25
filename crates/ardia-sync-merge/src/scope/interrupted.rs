@@ -121,6 +121,18 @@ pub(super) fn merge_or_undo(
 }
 
 impl ScopeState {
+    pub(super) fn keep_dropped<K: AsRef<str>>(&mut self, keys: &[K]) {
+        if self.runtime.replaced.is_none() {
+            return;
+        }
+        for key in keys {
+            let old = self.records.get(key.as_ref()).cloned();
+            if old.is_some() {
+                self.runtime.keep_replaced(key.as_ref(), old);
+            }
+        }
+    }
+
     pub fn waits_for_lost_files(&self) -> bool {
         !self.runtime.lost.is_empty()
     }

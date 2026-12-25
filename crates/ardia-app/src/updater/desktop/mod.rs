@@ -1847,7 +1847,7 @@ mod tests {
                 let installs = backend.0.lock().install_calls.len();
                 let quitting = coordinator.is_shutting_down();
                 let running = backend.active_session().is_some();
-                let read_until = || backend.1.0.lock().check.read_until;
+                let read_until = || backend.1.read_until();
                 let was_owed = owed;
                 match event {
                     Click => {

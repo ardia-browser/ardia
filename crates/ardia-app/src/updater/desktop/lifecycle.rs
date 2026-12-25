@@ -293,8 +293,7 @@ impl<A: UpdateInstaller> DesktopBackend<A> {
         })
         .map_err(|problem| Failure::Unreachable(problem.to_string()))?;
         loop {
-            let read_until = self.worker.0.lock().check.read_until;
-            let answered = match read_until {
+            let answered = match self.worker.read_until() {
                 Some(at) => answers.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => answers.recv().map_err(Into::into),
             };

@@ -194,6 +194,10 @@ impl<R> UpdateWorker<R> {
         Some(state.gate.session)
     }
 
+    pub(crate) fn read_until(&self) -> Option<Instant> {
+        self.0.lock().check.read_until
+    }
+
     pub(crate) fn delivers(&self, session: u64) -> bool {
         let mut state = self.0.lock();
         let current = state.gate.session == session;

@@ -318,7 +318,7 @@ fn a_click_ends_a_slow_read_and_makes_a_plain_check_download() {
     assert_eq!(click(later), Some(session));
     assert_eq!(click(Some(Instant::now())), Some(session));
     assert_eq!(
-        backend.worker.0.lock().check.read_until,
+        backend.worker.read_until(),
         later,
         "a second click keeps the first limit"
     );

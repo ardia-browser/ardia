@@ -1949,7 +1949,7 @@ pub fn turn_on_question(detail: &PluginDetail) -> crate::host::Confirmation {
         &detail.title
     };
     let gets: Vec<&str> = detail
-        .consent
+        .turn_on
         .iter()
         .map(|line| line.text.as_str())
         .collect();
@@ -2542,6 +2542,23 @@ mod tests {
             status_of(&review, true),
             "Its plugin.json changed. Review it to turn it back on."
         );
+    }
+
+    #[test]
+    fn turning_a_plugin_on_asks_with_the_short_list() {
+        let line = |text: &str| crate::host::PluginLine {
+            icon: "globe".into(),
+            text: text.into(),
+        };
+        let detail = PluginDetail {
+            title: "Demo".into(),
+            consent: vec![line("Every site")],
+            turn_on: vec![line("Full access"), line("Six sites and 2 more")],
+            ..PluginDetail::default()
+        };
+        let question = turn_on_question(&detail);
+        assert_eq!(question.title, "Turn on Demo?");
+        assert_eq!(question.message, "Full access\nSix sites and 2 more");
     }
 
     #[test]

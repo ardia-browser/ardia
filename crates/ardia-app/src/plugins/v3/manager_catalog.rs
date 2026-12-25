@@ -395,6 +395,12 @@ impl Manager {
                     super::super::grants::what_it_gets(m, name == super::super::CONTROL_PLUGIN)
                 })
                 .unwrap_or_default(),
+            turn_on: manifest
+                .as_ref()
+                .map(|m| {
+                    super::super::grants::turn_on_lines(m, name == super::super::CONTROL_PLUGIN)
+                })
+                .unwrap_or_default(),
             problems,
             password_manager: false,
             plugins_folder: self.official_root().display().to_string(),
@@ -469,6 +475,9 @@ impl Manager {
             }),
             consent: manifest
                 .map(|m| super::super::grants::what_it_gets(m, false))
+                .unwrap_or_default(),
+            turn_on: manifest
+                .map(|m| super::super::grants::turn_on_lines(m, false))
                 .unwrap_or_default(),
             problems,
             password_manager: false,

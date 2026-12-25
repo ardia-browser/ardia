@@ -77,12 +77,14 @@ fn refresh(
     }
 }
 
+fn probe_the_system() -> OnboardingSystem {
+    crate::system_setup::probe(&PlatformSystem)
+}
+
 const FIRST_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub fn probed() -> OnboardingSystem {
-    refresh(&PROBED, &ANSWER, || {
-        crate::system_setup::probe(&PlatformSystem)
-    });
+    refresh(&PROBED, &ANSWER, probe_the_system);
     let mut cache = PROBED.lock();
     ANSWER.wait_while_for(
         &mut cache,

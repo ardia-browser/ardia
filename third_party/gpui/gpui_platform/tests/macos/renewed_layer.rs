@@ -2,7 +2,6 @@ use super::*;
 
 const DRAWABLES: usize = 3;
 const HEALTHY_FRAMES: usize = 90;
-const FRAMES_A_SECOND_ON_AN_UNLOCKED_SCREEN: usize = 20;
 
 fn layer_of(view: *mut AnyObject) -> *mut AnyObject {
     unsafe { msg_send![view, layer] }
@@ -30,6 +29,21 @@ struct Size2 {
 unsafe impl objc2::Encode for Size2 {
     const ENCODING: objc2::Encoding =
         objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+
+fn screen_is_locked() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGSessionCopyCurrentDictionary() -> *mut AnyObject;
+    }
+    unsafe {
+        let Some(session) = Retained::from_raw(CGSessionCopyCurrentDictionary()) else {
+            return true;
+        };
+        let locked: *mut AnyObject =
+            msg_send![&*session, objectForKey: &*ns_string(c"CGSSessionScreenIsLocked")];
+        !locked.is_null() && msg_send![locked, boolValue]
+    }
 }
 
 fn page_beneath(view: *mut AnyObject) -> Retained<AnyObject> {
@@ -69,8 +83,7 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         run_main_queue_until(|| link_frames.get() >= from + HEALTHY_FRAMES)
     };
     window.schedule_frame();
-    run_main_queue(1.);
-    let link_delivers = link_frames.get() >= FRAMES_A_SECOND_ON_AN_UNLOCKED_SCREEN;
+    let link_delivers = !screen_is_locked();
     if link_delivers {
         assert!(keeps_drawing(), "a healthy link: {}", window.debug_state());
     }
@@ -96,7 +109,7 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
 
     for _ in 0..2 {
         assert!(window.recover_frame_source());
-        run_main_queue(0.4);
+        run_main_queue(0.2);
     }
     let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold the fetch");
     assert!(window.recover_frame_source());

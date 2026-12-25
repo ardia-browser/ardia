@@ -72,6 +72,7 @@ mod new_tab_home;
 mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
+mod own_copy;
 mod popup_focus;
 #[cfg(test)]
 mod probes;
@@ -1291,6 +1292,7 @@ impl BrowserWindowView {
         self.forget_page_watches_without_a_view();
         self.sync_shortcuts(cx);
         self.schedule_toasts(&browser.chrome.toasts, cx);
+        self.keep_renaming_own_copy();
         if let Some(rename) = &self.ui.rename {
             let alive = match rename {
                 RenameTarget::Tab(tab) => self.state.tab(tab.as_str()).is_some(),
@@ -1541,6 +1543,7 @@ impl BrowserWindowView {
             }
             other => other,
         };
+        let msg = self.aimed_at_own_copy(msg);
         if let Msg::Store(action) = &msg
             && self.peek_motion_takes(action, cx)
         {
@@ -1932,7 +1935,9 @@ impl BrowserWindowView {
                 tabs: Vec::new(),
             });
         }
-        if browser.active_tab() != Some(&tab) {
+        let picked = self.state.tab(tab.as_str());
+        let only_a_picture = picked.is_some_and(|tab| crate::window::frozen_page::is_frozen(tab));
+        if only_a_picture || browser.active_tab() != Some(&tab) {
             self.dispatch(Action::ActivateTab { tab }, window, cx);
         } else {
             self.on_store(Topics::ALL, window, cx);
@@ -6144,19 +6149,19 @@ impl BrowserWindowView {
                 let under = this
                     .children(docked_resize.map(&resize_handle))
                     .children(card_under)
+                    .child(crate::window::swipe_tracker::swipe_area(
+                        Arc::clone(&self.host),
+                        self.window_id.clone(),
+                        self.swipe_panes(page),
+                    ))
                     .children(dock_elements);
-                let page_layer = crate::window::swipe_tracker::swipe_area(
-                    Arc::clone(&self.host),
-                    self.window_id.clone(),
-                    self.swipe_panes(page),
-                    self.page_content(
-                        &chrome,
-                        held_page,
-                        page_glide,
-                        &natives,
-                        page_slots.as_ref(),
-                        window,
-                    ),
+                let page_layer = self.page_content(
+                    &chrome,
+                    held_page,
+                    page_glide,
+                    &natives,
+                    page_slots.as_ref(),
+                    window,
                 );
                 let over = |this: gpui::Div| {
                     this.children(frozen_bridge.map(|picture| {

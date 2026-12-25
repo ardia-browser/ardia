@@ -54,6 +54,12 @@ pub fn away_from_home(tab: &Tab) -> bool {
     })
 }
 
+pub(super) fn is_new_home(tab: &Tab, home: &str) -> bool {
+    tab.pinned_url
+        .as_deref()
+        .is_some_and(|was| !crate::tabs::is_blank_address(was) && !same_address(was, home))
+}
+
 pub fn keeps_last_page(settings: &crate::settings::Settings, tab: &Tab) -> bool {
     away_from_home(tab) && !reopens_at_pinned_url(settings, tab)
 }

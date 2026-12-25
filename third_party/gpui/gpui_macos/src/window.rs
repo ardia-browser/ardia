@@ -50,8 +50,8 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
-    NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
+    NSArray, NSAttributedString, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint,
+    NSProcessInfo, NSRect, NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypePlainText};
 use parking_lot::Mutex;
@@ -937,12 +937,9 @@ impl MacWindowState {
         {
             return interval;
         }
-        let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
-        let interval = if screen.is_null() {
-            0.0
-        } else {
-            unsafe { msg_send![screen, minimumRefreshInterval] }
-        };
+        let interval = self
+            .display_id()
+            .map_or(0.0, |id| crate::screen_rates::rate_of(id).shortest_interval);
         self.cached_refresh_interval
             .set(Some((generation, interval)));
         interval
@@ -1396,7 +1393,8 @@ impl MacWindowState {
     }
 
     fn presents_directly(&self) -> bool {
-        matches!(self.frame_source, FrameSource::Metal(_)) && !self.present_mode.wants_link()
+        matches!(self.frame_source, FrameSource::Metal(_))
+            && (self.renewed_layer_unseen || !self.present_mode.wants_link())
     }
 
     fn request_direct_frame(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
@@ -2700,42 +2698,24 @@ impl MacWindow {
     }
 
     pub fn trim_memory_all() {
-        unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            if app.is_null() {
-                return;
+        for window_state in app_window_states(normal_window_state) {
+            let Some(mut lock) = window_state.try_lock() else {
+                continue;
+            };
+            if lock.closed.load(Ordering::Acquire)
+                || lock.in_frame_callback
+                || lock.in_commit_frame
+                || lock.in_link_step
+            {
+                continue;
             }
-            let windows: *mut AnyObject = msg_send![app, windows];
-            if windows.is_null() {
-                return;
+            let hidden = !lock.is_occlusion_visible()
+                || lock.native_window().isMiniaturized()
+                || !lock.native_window().isVisible();
+            if hidden {
+                lock.park_drawables();
             }
-            let count: NSUInteger = msg_send![windows, count];
-            let mut states = Vec::with_capacity(count as usize);
-            for i in 0..count {
-                let window: *mut AnyObject = msg_send![windows, objectAtIndex:i];
-                if let Some(window_state) = normal_window_state(window) {
-                    states.push(window_state);
-                }
-            }
-            for window_state in states {
-                let Some(mut lock) = window_state.try_lock() else {
-                    continue;
-                };
-                if lock.closed.load(Ordering::Acquire)
-                    || lock.in_frame_callback
-                    || lock.in_commit_frame
-                    || lock.in_link_step
-                {
-                    continue;
-                }
-                let hidden = !lock.is_occlusion_visible()
-                    || lock.native_window().isMiniaturized()
-                    || !lock.native_window().isVisible();
-                if hidden {
-                    lock.park_drawables();
-                }
-                lock.renderer.trim_unused_memory();
-            }
+            lock.renderer.trim_unused_memory();
         }
     }
 
@@ -4808,6 +4788,51 @@ unsafe fn window_state_of(window: *mut AnyObject) -> Option<Rc<Mutex<MacWindowSt
             window_state_if_set(&*window)
         } else {
             hosted::window_state(window)
+        }
+    }
+}
+
+fn app_window_states(
+    state_of: unsafe fn(*mut AnyObject) -> Option<Rc<Mutex<MacWindowState>>>,
+) -> Vec<Rc<Mutex<MacWindowState>>> {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return Vec::new();
+        }
+        let windows: *mut AnyObject = msg_send![app, windows];
+        if windows.is_null() {
+            return Vec::new();
+        }
+        let count: NSUInteger = msg_send![windows, count];
+        (0..count)
+            .filter_map(|index| {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: index];
+                state_of(window)
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn push_refresh_intervals() {
+    for window_state in app_window_states(window_or_panel_state) {
+        let Some(lock) = window_state.try_lock() else {
+            continue;
+        };
+        if let FrameSource::Metal(metal_frames) = &lock.frame_source
+            && (metal_frames.is_attached() || metal_frames.is_in_gesture_mode())
+        {
+            metal_frames.set_refresh_interval(gesture_present::refresh_interval(&lock));
+        }
+    }
+}
+
+unsafe fn window_or_panel_state(window: *mut AnyObject) -> Option<Rc<Mutex<MacWindowState>>> {
+    unsafe {
+        if !window.is_null() && msg_send![window, isKindOfClass: PANEL_CLASS] {
+            window_state_if_set(&*window)
+        } else {
+            normal_window_state(window)
         }
     }
 }
@@ -6944,15 +6969,15 @@ extern "C" fn attributed_substring_for_proposed_range(
         {
             unsafe { actual_range.write(NSRange::from(adjusted)) };
         }
-        unsafe {
-            let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
-            let string: *mut AnyObject =
-                msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
-        }
+        Some(autoreleased_attributed_string(&selected_text))
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
+}
+
+fn autoreleased_attributed_string(text: &str) -> *mut AnyObject {
+    let string = NSAttributedString::from_nsstring(&NSString::from_str(text));
+    Retained::autorelease_ptr(string).cast()
 }
 
 extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, selector: Sel) {
@@ -7370,7 +7395,7 @@ fn paces_with_metal_frames(metal_available: bool, films_while_hidden: bool) -> b
     metal_available && !films_while_hidden
 }
 
-fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
+pub(crate) fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
     if screen.is_null() {
         return None;
     }
@@ -7607,6 +7632,17 @@ mod tests {
         if std::env::var_os(gpui::frame_tap::FRAME_TAP_ENV).is_none() {
             assert!(!gpui::frame_tap::films_hidden_windows());
         }
+    }
+
+    #[test]
+    fn the_attributed_substring_goes_with_its_autorelease_pool() {
+        let substring = autoreleasepool(|_| {
+            let string = autoreleased_attributed_string("hello").cast::<NSAttributedString>();
+            let string = unsafe { Retained::retain(string) }.expect("an attributed string");
+            assert_eq!(string.string().to_string(), "hello");
+            objc2::rc::Weak::from_retained(&string)
+        });
+        assert!(substring.load().is_none(), "the substring leaked");
     }
 
     #[test]

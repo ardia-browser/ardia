@@ -1250,7 +1250,7 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let folder = h
         .app
         .dispatch_action(Action::GroupTabs {
-            tabs: vec![grouped],
+            tabs: vec![grouped.clone()],
             name: "Folder".into(),
             pinned: false,
         })
@@ -1261,6 +1261,8 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     h.app.run_command("newTab", None).unwrap();
     h.pump();
     let fresh = h.active(&first);
+    assert_ne!(fresh, grouped);
+    assert_eq!(tabs(&first), bf + 3);
     assert_eq!(
         h.state().group_of(fresh.as_str()).map(|g| g.id.clone()),
         Some(folder)

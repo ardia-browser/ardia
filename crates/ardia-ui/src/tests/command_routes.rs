@@ -376,6 +376,24 @@ fn a_new_tab_bar_pick_below_the_current_tab_opens_inside_its_folder(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_second_tab_from_a_blank_new_tab_opens_inside_the_same_folder(cx: &mut TestAppContext) {
+    for opens in ["page", "commandBar"] {
+        let browser = Browser::open(cx);
+        let (_, group) = folder_with_a_current_tab(&browser, cx, "page");
+        browser.keys(cx, "cmd-t");
+        let blank = browser.active();
+        if opens == "commandBar" {
+            settings(&browser, cx, SettingsPatch::new().set("newTabOpens", opens));
+            browser.keys(cx, "cmd-t");
+        }
+        browser.typed(cx, "https://second.example/");
+        browser.keys(cx, new_tab_enter());
+        assert_ne!(browser.active(), blank, "{opens}");
+        sits_below_in_the_folder(&browser, &blank, &group);
+    }
+}
+
+#[gpui::test]
 fn a_new_tab_asked_for_from_the_address_field_stays_out_of_the_folder(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (current, _) = folder_with_a_current_tab(&browser, cx, "commandBar");

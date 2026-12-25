@@ -1,4 +1,5 @@
 use super::*;
+use crate::folder_opening::FolderOpening;
 use crate::settings::NewTabPosition;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +33,15 @@ impl Tx<'_> {
             .filter(|g| g.window_id == tab.window_id && g.profile_id == tab.profile_id)
             .map(|g| g.id.clone());
         if let Some(group) = group {
+            let window = tab.window_id.clone();
             self.join_group(&group, id);
+            if let Some(w) = self.window_mut_as(&window, Topics::CHROME) {
+                w.chrome.folder_opening = Some(FolderOpening {
+                    tab: id.clone(),
+                    folder: group,
+                    moved: false,
+                });
+            }
         }
     }
 }

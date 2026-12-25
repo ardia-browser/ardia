@@ -470,13 +470,13 @@ impl BrowserWindowView {
                 }
             }
             Disposition::NewTab => {
-                let list = self
-                    .panel
-                    .new_tab
-                    .clone()
-                    .filter(|t| *t == NewTabTarget::List);
+                let destination = match self.panel.new_tab {
+                    Some(NewTabTarget::Group(_)) => Destination::NewTab,
+                    None if !self.panel.is_hero() => Destination::NewTab,
+                    _ => Destination::NewTabCommand,
+                };
                 self.dismiss_bar(window, cx);
-                let _ = self.open_typed(url, Destination::of(list, true), window, cx);
+                let _ = self.open_typed(url, destination, window, cx);
             }
             Disposition::NewWindow => {
                 self.dismiss_bar(window, cx);

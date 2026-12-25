@@ -1129,6 +1129,9 @@ impl BrowserState {
             out.changes.note_settled(next, &settled);
             *next = settled;
         }
+        if crate::folder_opening::settle_folder_openings(next, prev) {
+            out.changes.note(Topics::CHROME, false);
+        }
         for window in &out.changes.windows {
             if changes::settle_selection(next, window) {
                 out.changes.topics = out.changes.topics | Topics::CHROME;

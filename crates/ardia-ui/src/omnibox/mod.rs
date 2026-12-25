@@ -897,6 +897,7 @@ impl CommandPanel {
                 self.defer_rows();
                 return;
             };
+            self.incognito = crate::pages::links::private_window(state, window);
             self.refresh_actions(state, cx);
             Some(indexed)
         } else {

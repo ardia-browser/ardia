@@ -18,10 +18,12 @@ const CODERABBIT_APP = "coderabbitai";
 const CODERABBIT_CHECK = "CodeRabbit";
 const CODERABBIT_UNFINISHED = "CodeRabbit hasn't finished reviewing this head";
 const CODERABBIT_NO_FILES = /^no (?:files|reviewable changes) to review$/i;
-const CODERABBIT_BAD_NEUTRAL = /\b(?:paused|limit|disabled|excluded)\b/i;
+const CODERABBIT_BAD_NEUTRAL = /\b(?:paused|rate[- ]?limit\w*|limit(?:ed|s)?|disabled|excluded)\b/i;
 const ADVISORY_REVIEW_APPS = new Set(["greptile-apps"]);
+const ADVISORY_REVIEW_STATUSES = new Set([CODERABBIT_CHECK]);
 const COMMENT_PAGE = 50;
 const THREAD_PAGE = 100;
+const THREAD_PAGES = 10;
 const HOLD = "hold";
 const LAND = "land";
 const UI_APPROVED = "ui-approved";
@@ -115,7 +117,7 @@ const VISUAL_FIELDS = `bodyHTML files(first: ${FILE_PAGE}) { totalCount pageInfo
 
 const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body createdAt updatedAt } }`;
 
-const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } }`;
+const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } }`;
 
 const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
 
@@ -157,6 +159,10 @@ const LIST_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid files(first: ${FILE_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { path } } } }
+}`;
+
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid reviewThreads(first: ${THREAD_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } } }
 }`;
 
 const PULL_REVISIONS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
@@ -769,7 +775,8 @@ async function resolveVisual(github, repo, pull, visualCache) {
 async function resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfaceCache) {
   const withIssue = await resolveIssue(github, repo, pull, issueCache);
   const withVisual = await resolveVisual(github, repo, withIssue, visualCache);
-  return resolveUiSurface(github, repo, withVisual, uiSurfaceCache);
+  const withUiSurface = await resolveUiSurface(github, repo, withVisual, uiSurfaceCache);
+  return resolveCodeRabbit(github, repo, withUiSurface);
 }
 
 function uiSurfaceFacts(node) {
@@ -914,43 +921,98 @@ function isCodeRabbit(comment) {
   return Boolean(comment && comment.author) && comment.author.__typename === "Bot" && comment.author.login === CODERABBIT_APP;
 }
 
-function coderabbitFacts(node) {
-  const threads = node && node.reviewThreads;
-  if (!threads || !Array.isArray(threads.nodes)) return null;
+function countCodeRabbitThreads(nodes) {
   let unresolved = 0;
-  let complete = threads.totalCount === undefined || threads.totalCount <= threads.nodes.length;
-  for (const thread of threads.nodes) {
+  let allUnresolved = 0;
+  let hasNull = false;
+  for (const thread of nodes) {
     if (!thread) {
-      complete = false;
+      hasNull = true;
       continue;
     }
     if (thread.isResolved) continue;
+    allUnresolved += 1;
     const comments = thread.comments;
     if (comments === null || (comments !== undefined && !Array.isArray(comments.nodes))) {
-      complete = false;
+      hasNull = true;
       continue;
     }
     if (!comments) continue;
-    if (!comments.nodes.every(Boolean)) complete = false;
+    if (!comments.nodes.every(Boolean)) hasNull = true;
     if (comments.nodes.some(isCodeRabbit)) unresolved += 1;
   }
-  return { unresolved, complete };
+  return { unresolved, allUnresolved, hasNull };
 }
 
-function isCodeRabbitContext(context) {
-  if (!context) return false;
-  return context.kind === "check" ? context.app === CODERABBIT_APP : context.kind === "status" && context.name === CODERABBIT_CHECK;
+function coderabbitFacts(node) {
+  const threads = node && node.reviewThreads;
+  if (!threads || !Array.isArray(threads.nodes)) return null;
+  const { unresolved, allUnresolved, hasNull } = countCodeRabbitThreads(threads.nodes);
+  const count = threads.nodes.length;
+  const total = Number.isInteger(threads.totalCount) ? threads.totalCount : null;
+  const info = threads.pageInfo;
+  if (unresolved > 0) return { unresolved, allUnresolved, complete: !hasNull && (!info || !info.hasNextPage) && (total === null || count >= total) };
+  if (hasNull) return { unresolved: 0, allUnresolved, complete: false };
+  if (!info) return { unresolved: 0, allUnresolved, complete: total === null || count >= total };
+  if (!info.hasNextPage) return { unresolved: 0, allUnresolved, complete: total === null || count >= total };
+  if (typeof info.endCursor !== "string" || !info.endCursor) return { unresolved: 0, allUnresolved, complete: false };
+  return { unresolved: 0, allUnresolved, complete: false, after: info.endCursor, count, total };
+}
+
+async function resolveCodeRabbit(github, repo, pull) {
+  if (!pull || !pull.coderabbit || !pull.coderabbit.after || pull.coderabbit.unresolved > 0) return pull;
+  if (!github || typeof github.graphql !== "function") return pull;
+  const names = new Set(labelNames(pull));
+  if (names.has(AI_REVIEW_WAIVED) || names.has(CODEX_WAIVED) || codexPassedOnHead(pull.codex)) return pull;
+  let after = pull.coderabbit.after;
+  let count = Number.isInteger(pull.coderabbit.count) ? pull.coderabbit.count : 0;
+  let total = Number.isInteger(pull.coderabbit.total) ? pull.coderabbit.total : null;
+  let unresolved = pull.coderabbit.unresolved || 0;
+  let allUnresolved = pull.coderabbit.allUnresolved || 0;
+  const seen = new Set([after]);
+  try {
+    for (let page = 1; page < THREAD_PAGES; page += 1) {
+      const data = await github.graphql(THREADS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number, after });
+      const node = data && data.repository && data.repository.pullRequest;
+      const threads = node && node.reviewThreads;
+      if (!threads || !Array.isArray(threads.nodes)) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (pull.head && node.headRefOid && node.headRefOid !== pull.head) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (Number.isInteger(threads.totalCount)) {
+        if (total !== null && threads.totalCount !== total) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+        total = threads.totalCount;
+      }
+      const chunk = countCodeRabbitThreads(threads.nodes);
+      unresolved += chunk.unresolved;
+      allUnresolved += chunk.allUnresolved;
+      count += threads.nodes.length;
+      if (unresolved > 0) return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+      if (chunk.hasNull) return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      const info = threads.pageInfo;
+      if (!info) return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      if (!info.hasNextPage) {
+        const complete = total === null || count >= total;
+        const next = { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete } };
+        if (complete && typeof pull.threads === "number") next.threads = allUnresolved;
+        return next;
+      }
+      if (typeof info.endCursor !== "string" || !info.endCursor || seen.has(info.endCursor)) {
+        return { ...pull, coderabbit: { unresolved: 0, allUnresolved, complete: false } };
+      }
+      seen.add(info.endCursor);
+      after = info.endCursor;
+    }
+  } catch {
+    return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
+  }
+  return { ...pull, coderabbit: { unresolved, allUnresolved, complete: false } };
 }
 
 function coderabbitContext(contexts) {
   const checks = (contexts || []).filter((context) => context && context.kind === "check" && context.app === CODERABBIT_APP);
-  if (checks.length) {
-    const named = checks.filter((context) => context.name === CODERABBIT_CHECK);
-    const pool = named.length ? named : checks;
-    return pool.reduce((best, context) => (context.id >= best.id ? context : best));
-  }
-  const statuses = (contexts || []).filter((context) => context && context.kind === "status" && context.name === CODERABBIT_CHECK);
-  return statuses.length ? statuses[statuses.length - 1] : null;
+  if (!checks.length) return null;
+  const named = checks.filter((context) => context.name === CODERABBIT_CHECK);
+  const pool = named.length ? named : checks;
+  return pool.reduce((best, context) => (context.id >= best.id ? context : best));
 }
 
 function codexPassedOnHead(codex) {
@@ -969,20 +1031,15 @@ function coderabbitReason(contexts, coderabbit) {
   const ask = `comment \`@coderabbitai review\`, or add \`${AI_REVIEW_WAIVED}\` / \`${CODEX_WAIVED}\` to land without it`;
   const check = coderabbitContext(contexts);
   if (!check) return { wait: `${CODERABBIT_UNFINISHED} (${ask})` };
-  if (check.kind === "status") {
-    if (PENDING_STATES.has(check.state)) return { wait: `${CODERABBIT_UNFINISHED}: its status is ${safeCode(check.state.toLowerCase())}` };
-    if (check.state !== "SUCCESS") return { fail: `CodeRabbit's review of this head ended ${safeCode((check.state || "unknown").toLowerCase())}: ${ask}` };
-  } else {
-    if (check.status !== "COMPLETED") return { wait: `${CODERABBIT_UNFINISHED}: its review is ${safeCode((check.status || "pending").toLowerCase())}` };
-    const title = String(check.title || "").trim();
-    const detail = title ? ` (${safeCode(title)})` : "";
-    if (check.conclusion === "SKIPPED") {
-      if (!CODERABBIT_NO_FILES.test(title)) return { fail: `CodeRabbit skipped reviewing this head${detail}: ${ask}` };
-    } else if (check.conclusion === "NEUTRAL") {
-      if (CODERABBIT_BAD_NEUTRAL.test(title)) return { fail: `CodeRabbit did not review this head${detail}: ${ask}` };
-    } else if (check.conclusion !== "SUCCESS") {
-      return { fail: `CodeRabbit's review of this head ended ${safeCode((check.conclusion || "unknown").toLowerCase())}${detail}: ${ask}` };
-    }
+  if (check.status !== "COMPLETED") return { wait: `${CODERABBIT_UNFINISHED}: its review is ${safeCode((check.status || "pending").toLowerCase())}` };
+  const title = String(check.title || "").trim();
+  const detail = title ? ` (${safeCode(title)})` : "";
+  if (check.conclusion === "SKIPPED") {
+    if (!CODERABBIT_NO_FILES.test(title)) return { fail: `CodeRabbit skipped reviewing this head${detail}: ${ask}` };
+  } else if (check.conclusion === "NEUTRAL") {
+    if (CODERABBIT_BAD_NEUTRAL.test(title)) return { fail: `CodeRabbit did not review this head${detail}: ${ask}` };
+  } else if (check.conclusion !== "SUCCESS") {
+    return { fail: `CodeRabbit's review of this head ended ${safeCode((check.conclusion || "unknown").toLowerCase())}${detail}: ${ask}` };
   }
   if (!coderabbit) return { wait: `${CODERABBIT_UNFINISHED}: its review threads couldn't be read` };
   if (coderabbit.unresolved > 0) {
@@ -994,7 +1051,9 @@ function coderabbitReason(contexts, coderabbit) {
 }
 
 function isAdvisoryReview(context) {
-  return isCodeRabbitContext(context) || (context.kind === "check" && ADVISORY_REVIEW_APPS.has(context.app));
+  if (!context) return false;
+  if (context.kind === "check") return context.app === CODERABBIT_APP || ADVISORY_REVIEW_APPS.has(context.app);
+  return context.kind === "status" && ADVISORY_REVIEW_STATUSES.has(context.name);
 }
 
 function visualReason(visual) {
@@ -1529,6 +1588,7 @@ module.exports = {
   codexFacts,
   codexPassedOnHead,
   coderabbitFacts,
+  resolveCodeRabbit,
   coderabbitContext,
   resolveUiSurface,
   resolveFacts,

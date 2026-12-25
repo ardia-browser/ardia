@@ -19,7 +19,7 @@ const MAX_FLAKY_DAYS = 14;
 const MAX_JSON_MERGES = 5;
 const MAX_FLAKE_RUNS = 10;
 const MAX_NEW_FLAGS = 15;
-const SIBLING_BATCH = 50;
+const SIBLING_BATCH = 35;
 const EXAMINED_KEEP = 500;
 const BOARD_BRANCH = "pr-board";
 const BOARD_FILE = "board.json";
@@ -851,6 +851,7 @@ module.exports = {
   QUIET_MS,
   MAX_FLAKY_DAYS,
   MAX_NEW_FLAGS,
+  SIBLING_BATCH,
   LAND_WORKFLOW,
   LAND_RUN_STALE_MS,
   CONTEXT_CONCURRENCY,

@@ -106,6 +106,7 @@ function whenHeroSettles(run: () => void) {
 function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc: string, onLoad: () => void) {
   let started = false;
   let awake = false;
+  let warming = false;
   let warmed = false;
   let quietTimer = 0;
   let stirredAt = 0;
@@ -156,7 +157,10 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     const at = performance.now();
     stirredAt = at;
     clearTimeout(quietTimer);
-    if (!warmed) whenHeroSettles(warm);
+    if (!warming) {
+      warming = true;
+      whenHeroSettles(warm);
+    }
     if (canRest()) return;
     quietTimer = window.setTimeout(() => {
       whenHeroSettles(() => {

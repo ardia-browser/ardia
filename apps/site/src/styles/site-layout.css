@@ -27,7 +27,7 @@
     padding-top: calc(var(--navbar-height) + var(--section)) !important;
   }
 
-  main > section.voices[id] {
+  main > #voices {
     padding-bottom: 0 !important;
   }
 }

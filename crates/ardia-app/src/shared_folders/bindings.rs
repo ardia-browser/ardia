@@ -6,7 +6,7 @@ use super::*;
 pub use rounds::local_signature;
 use rounds::{keep_watching, run, watcher_for};
 
-type Ref = (String, String);
+pub(super) type Ref = (String, String);
 
 #[derive(Default)]
 struct Mutations {
@@ -47,12 +47,12 @@ pub(crate) struct Plan {
 }
 
 pub struct SharedFolders {
-    data_dir: PathBuf,
+    pub(super) data_dir: PathBuf,
     location: PathBuf,
     icloud_available: bool,
-    store: Arc<BrowserStore>,
+    pub(super) store: Arc<BrowserStore>,
     main: Weak<AppCoordinator>,
-    folders: Mutex<HashMap<Ref, Folder>>,
+    pub(super) folders: Mutex<HashMap<Ref, Folder>>,
     sync: Mutex<HashMap<Ref, SharedFolderState>>,
     signatures: Mutex<HashMap<Ref, String>>,
     pub(crate) watcher: crate::folder_watch::FolderWatcher,
@@ -66,7 +66,8 @@ pub struct SharedFolders {
     #[cfg(test)]
     pub(crate) at_the_watcher: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
-    ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
+    pub(super) files: files::FileSharing,
+    pub(super) ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
     confirmed_removals: Mutex<HashSet<GroupId>>,
 }
 
@@ -124,6 +125,7 @@ impl SharedFolders {
             #[cfg(test)]
             at_the_watcher: Mutex::new(None),
             wake: Condvar::new(),
+            files: files::FileSharing::new(data_dir, scratch),
             ubiquity: crate::sync_engine::vault::ubiquity(),
             confirmed_removals: Mutex::new(HashSet::new()),
         })
@@ -417,6 +419,7 @@ impl SharedFolders {
             return false;
         };
         let r = (profile.as_str().to_owned(), key.to_owned());
+        self.stop_sharing_files(&r);
         if self.folders.lock().remove(&r).is_none() {
             return true;
         }

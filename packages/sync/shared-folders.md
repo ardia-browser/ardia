@@ -48,7 +48,7 @@ Ardia Shared/
 - `.ardia-folder.json` holds the order; one from a newer version of Ardia is read as unknown and never overwritten. Files it doesn't list come after the listed ones, in name order (numbers
   sorted as numbers), so a folder made in Finder reads fine and a file dropped in from Finder lands at the end.
 - Ardia reads Finder's binary weblocs too (converted to XML natively, parsed in JS).
-- Only `http(s)` links are synced. Any other file, a webloc Ardia can't read or whose URL isn't `http(s)`, and an
+- Only `http(s)` links are synced as links (local files go as in Files below). Any other file, a webloc Ardia can't read or whose URL isn't `http(s)`, and an
   iCloud placeholder (`.<name>.webloc.icloud`, or a dataless file whose download status isn't current) is left
   alone: never shown, never deleted, its name stays taken. A placeholder gets `startDownloadingUbiquitousItem`
   and counts toward "Waiting for N links to download".
@@ -80,6 +80,25 @@ Ardia Shared/
 - A webloc over 64 KB or an order file over 1 MB is held. Reads are bounded (`O_NOFOLLOW`, `fstat`, at most the cap
   plus one byte). A directory that can't be listed
   (permissions, a NAS hiccup) fails the whole round, which changes nothing, rather than reading as empty.
+
+## Files
+
+A local file (PDF, image, text, audio or video) in a shared folder's tabs can go to the people in it, end-to-end
+encrypted (#16362). Links stay readable by anyone with the directory; files need a share code.
+
+- **Share code.** Shared Folder › Copy Share Code makes a random 128-bit key the first time and copies it as 32 base32
+  characters in groups of four, the last 32 bits a checksum. People send it to each other themselves, never through the
+  folder, and the other person picks Use Copied Share Code. No server and no account. Nothing is sent without a code.
+- **In the directory.** `.ardia-files/<chain tag>/<scope tag>/<file id>.nns`, a sealed file and a sealed record for each,
+  under keys derived from the code (`crates/ardia-sync/src/keys/share_code.rs`), never the sync key. Versions before this
+  skip the folder. Whoever carries the directory sees how many files there are, their sizes to 1 KiB and when they changed.
+- **Rules.** The same types, 25 MB limit, folder checks and private copies as a synced local file
+  (`packages/sync/sync.md` › Local files). At most 20 files sent by each person and 100 received.
+- **Arriving and leaving.** A file arrives as an unloaded tab at the end of the folder. Taking its tab out of the folder,
+  using another code or Stop Syncing Folder takes the sender's files back; copies nobody opened close. Closing a copy
+  never reaches the sender.
+- **Limits.** Anyone with the code can read the files and add or delete them. To shut someone out, everyone who stays
+  needs a new code, and what was already received stays received. A file in a subfolder arrives at the top level.
 
 ## Sync
 
@@ -127,6 +146,7 @@ Mac adds the shared folder once.
 | Concern | Where |
 | --- | --- |
 | Directory read, coordinated writes, placeholders, link files | `crates/ardia-app/src/shared_folders.rs` (`shared_folders/windows.rs` on Windows) |
+| Files sealed with a share code | `crates/ardia-app/src/shared_folders/files.rs`, `crates/ardia-sync/src/keys/share_code.rs`, `file_exchange.rs` |
 | Tree entries, three-way merge, order, file operations | `crates/ardia-state/src/shared_folders.rs` |
 | Swift reference of the directory side | `packages/sync/ios/Core/SharedFolderDirectory.swift` |
 

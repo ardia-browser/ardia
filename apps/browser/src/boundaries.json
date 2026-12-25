@@ -2292,6 +2292,28 @@
       ]
     },
     {
+      "id": "shared-folder-files:code",
+      "source": "other-app",
+      "guard": "A share code pasted from the clipboard is at most 256 bytes, exactly 32 base32 characters once dashes and spaces are gone, and must match its own checksum before it becomes a key. It is kept in the same key store as the sync key.",
+      "checks": [
+        "crates/ardia-sync/src/keys/share_code.rs#pub fn parse",
+        "crates/ardia-app/src/shared_folders/actions.rs#pub fn use_share_code"
+      ],
+      "detected": false
+    },
+    {
+      "id": "shared-folder-files:media",
+      "source": "sync",
+      "guard": "Anyone the folder is shared with can write in .ardia-files. A record is read only at its one fixed size and must authenticate under the share's key, at most 100 are taken, and the file then passes the same checks as a synced local file. A .ardia-files that is a link or not a folder is never used.",
+      "checks": [
+        "crates/ardia-app/src/shared_folders/files.rs#fn vault_in",
+        "crates/ardia-app/src/shared_folders/files.rs#fn receive_files",
+        "crates/ardia-sync/src/vault/blobs.rs#pub fn read_blob",
+        "crates/ardia-app/src/shared_folders/files.rs#a_linked_files_folder_is_never_written_through"
+      ],
+      "detected": false
+    },
+    {
       "id": "sync-local-files:media",
       "source": "sync",
       "guard": "A sealed file is read up to the length its record gives, must authenticate against its chain, profile and file id, and must match the record's length, SHA-256 and type before it is written. The copy's name is the checked id with the type's own extension, in a private folder in Ardia's data folder, so no name from another device reaches the disk. HTML, SVG and scripts are never on the type list.",

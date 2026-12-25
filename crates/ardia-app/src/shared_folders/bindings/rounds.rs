@@ -177,6 +177,7 @@ impl SharedFolders {
                         SharedFolderState::Synced
                     },
                 );
+                self.exchange_files(&r, &folder, &group);
             }
         }
     }
@@ -192,9 +193,7 @@ impl SharedFolders {
         let key = key.to_owned();
         let base = folder.base.clone();
         let remote = remote.clone();
-        let job = move |store: &BrowserStore,
-                        dispatch: &dyn Fn(Action)|
-              -> Option<(sf::TargetLevel, u32, GroupId)> {
+        let job = move |store: &BrowserStore, dispatch: &dyn Fn(Action)| {
             let s = store.snapshot();
             let Place::Shown(group) = folder_place(&s, &profile, &key) else {
                 return None;
@@ -224,6 +223,13 @@ impl SharedFolders {
             });
             Some((level, merged.waiting, group))
         };
+        self.with_store(job).flatten()
+    }
+
+    pub(in crate::shared_folders) fn with_store<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&BrowserStore, &dyn Fn(Action)) -> T + Send + 'static,
+    ) -> Option<T> {
         match self.main.upgrade() {
             Some(main) => {
                 if main.is_shutting_down() || self.plan.lock().stop {
@@ -248,14 +254,14 @@ impl SharedFolders {
                 if answer.is_none() {
                     given_up.store(true, std::sync::atomic::Ordering::Release);
                 }
-                answer.flatten()
+                answer
             }
             None => {
                 let store = self.store.clone();
                 let dispatch = |action: Action| {
                     let _ = store.dispatch(action);
                 };
-                job(&self.store, &dispatch)
+                Some(job(&self.store, &dispatch))
             }
         }
     }
@@ -264,8 +270,10 @@ impl SharedFolders {
 pub fn local_signature(s: &BrowserState, group: &GroupId, base: &[BaseEntry]) -> String {
     let mut names = HashMap::new();
     sf::known_names(base, &mut names);
-    sf::local_folder(s, group, &names)
-        .map_or_else(String::new, |f| LocalEntry::signature(&f.entries))
+    let links = sf::local_folder(s, group, &names)
+        .map_or_else(String::new, |f| LocalEntry::signature(&f.entries));
+    let files: Vec<String> = files::files_shown(s, group).shown.into_iter().collect();
+    format!("{links}{}", files.join("\n"))
 }
 
 pub(super) fn run(me: Weak<SharedFolders>) {

@@ -504,6 +504,7 @@ test("every close Ardia dispatches says who picked the tab, and an automatic one
     "plugins/v3/host/browser.rs": 1,
     "scripting.rs": 1,
     "shared_folders/bindings/rounds.rs": 1,
+    "shared_folders/files.rs": 1,
     "undo_reopen/mod.rs": 2,
     "webkit/tabs.rs": 1,
   };

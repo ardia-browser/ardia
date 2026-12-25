@@ -109,6 +109,14 @@ impl Ledger {
         }
     }
 
+    pub fn owns(&self, blob: &str) -> bool {
+        self.withdrawn.contains(blob) || self.sent.values().any(|sent| sent.blob == blob)
+    }
+
+    pub fn withdrawn(&self) -> Vec<String> {
+        self.withdrawn.iter().cloned().collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Ledger::default()
     }

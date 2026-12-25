@@ -732,7 +732,35 @@ impl BrowserWindowView {
             .and_then(|rest| rest.split_once(':'))
         {
             let group = ardia_state::GroupId::new(group);
+            let window_id = self.window_id.clone();
             let action = match kind {
+                "copyCode" => {
+                    let copy = crate::sync_api::SyncAction::CopyShareCode {
+                        window: window_id,
+                        group,
+                    };
+                    let reply = self.host.sync_action(copy);
+                    cx.spawn(async move |_, cx| {
+                        if let Ok(crate::sync_api::SyncAnswer::Copy(code)) = reply.await {
+                            cx.update(|cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.0));
+                            });
+                        }
+                    })
+                    .detach();
+                    return;
+                }
+                "useCode" => {
+                    let host = self.host.clone();
+                    crate::primitives::text_input::read_clipboard_text(cx, move |text, _| {
+                        drop(host.sync_action(crate::sync_api::SyncAction::UseShareCode {
+                            window: window_id,
+                            group,
+                            code: crate::sync_api::PhraseText(text.unwrap_or_default()),
+                        }));
+                    });
+                    return;
+                }
                 "share" => crate::sync_api::SyncAction::ShareFolder {
                     window: self.window_id.clone(),
                     group,

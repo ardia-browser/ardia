@@ -17,6 +17,7 @@ use crate::coordinator::AppCoordinator;
 
 mod actions;
 mod bindings;
+mod files;
 mod groups;
 #[cfg_attr(unix, path = "shared_folders/unix.rs")]
 #[cfg_attr(windows, path = "shared_folders/windows.rs")]

@@ -615,8 +615,7 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   copy is deleted once no tab, pin or Reopen Closed Tab entry has had it for a day, so Back still finds it. A sealed file with no record is deleted after 30 days, and
   the records of a computer removed from sync are deleted by the others.
   Clean Up keeps the file synced while its tab is in Recently Cleaned, and two tabs on one file send it once.
-- **Not yet.** iPhone, Android and Google Drive storage (#16361), and sharing with another person (#16362): shared
-  folders have no key.
+- **Not yet.** iPhone, Android and Google Drive storage (#16361). For another person, see `shared-folders.md` › Files.
 
 ### Sent tabs
 

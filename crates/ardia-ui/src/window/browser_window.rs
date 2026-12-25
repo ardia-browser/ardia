@@ -565,7 +565,10 @@ impl BrowserWindowView {
             cx,
             Self::on_host_data,
         );
-        let shown = state.sidebar_shown(window_id.as_str());
+        let (shown, initial_layout) = (
+            state.sidebar_shown(window_id.as_str()),
+            state.effective_layout(window_id.as_str()),
+        );
         let profile = state
             .window(window_id.as_str())
             .map(|w| w.profile_id.clone())
@@ -607,7 +610,7 @@ impl BrowserWindowView {
             backdrop: BackdropDriver::default(),
             ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
-            layout_morph: LayoutMorph::at(state.effective_layout(window_id.as_str())),
+            layout_morph: LayoutMorph::at(initial_layout),
             dock_slide: None,
             slide_frames: None,
             peek: Motion::rest(0.0),

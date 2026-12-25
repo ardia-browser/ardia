@@ -1,6 +1,6 @@
 mod address;
 mod corners;
-mod docked_sidebar;
+pub(crate) mod docked_sidebar;
 mod traffic_lights;
 pub use traffic_lights::STRIP_LANDING_FADE;
 

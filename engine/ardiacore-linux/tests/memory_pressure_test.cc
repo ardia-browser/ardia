@@ -124,13 +124,15 @@ void Levels() {
     assert(triggers.Observe(*ParseLinuxPsi(Psi(0, step.some, 0, 0)), step.now_us, step.triggered) == step.level);
     assert(triggers.NextWaitMs(true) == step.wait_ms);
   }
-  LinuxMemoryPressureTracker partial;
-  LinuxPsiTotals reading;
-  uint64_t now_us = 0;
-  for (const std::optional<uint64_t> full : {std::optional<uint64_t>(900), std::optional<uint64_t>(), std::optional<uint64_t>(5)}) {
-    reading.full = full;
-    assert(partial.Observe(reading, now_us, false) == normal);
-    now_us += 400000;
+  for (const uint64_t step_us : {uint64_t{400000}, uint64_t{500000}}) {
+    LinuxMemoryPressureTracker partial;
+    LinuxPsiTotals reading;
+    uint64_t now_us = 0;
+    for (const std::optional<uint64_t> full : {std::optional<uint64_t>(900), std::optional<uint64_t>(), std::optional<uint64_t>(5)}) {
+      reading.full = full;
+      assert(partial.Observe(reading, now_us, false) == normal);
+      now_us += step_us;
+    }
   }
 }
 

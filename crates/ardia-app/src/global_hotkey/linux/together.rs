@@ -38,7 +38,7 @@ trait Desktop {
 struct Together<D: Desktop> {
     desktop: D,
     bound: Option<D::Bound>,
-    held: Vec<HotKeyRole>,
+    registered: [bool; 2],
     known: [Option<Chord>; 2],
 }
 
@@ -47,23 +47,23 @@ impl<D: Desktop> Together<D> {
         Together {
             desktop,
             bound: None,
-            held: Vec::new(),
+            registered: [false; 2],
             known: [None; 2],
         }
     }
 
-    async fn apply(&mut self, wants: &Wants) -> &[HotKeyRole] {
+    async fn apply(&mut self, wants: &Wants) -> [bool; 2] {
         if let Some(bound) = self.bound.take() {
             self.desktop.close(bound).await;
         }
-        let held = std::mem::take(&mut self.held);
+        let registered = std::mem::take(&mut self.registered);
         let mut asked = Vec::new();
         for role in HotKeyRole::ALL {
             let known = &mut self.known[role.index()];
             let wanted = wants[role.index()].map(|want| want.chord);
             let outdated = match (*known, wanted) {
                 (Some(old), Some(new)) => old != new,
-                (Some(_), None) => held.contains(&role),
+                (Some(_), None) => registered[role.index()],
                 (None, _) => false,
             };
             if outdated {
@@ -83,10 +83,11 @@ impl<D: Desktop> Together<D> {
             && let Some((bound, listed)) = self.desktop.bind(&asked).await
         {
             self.bound = Some(bound);
-            asked.retain(|asked| listed.contains(&asked.id));
-            self.held = asked.into_iter().map(|asked| asked.role).collect();
+            for asked in &asked {
+                self.registered[asked.role.index()] = listed.contains(&asked.id);
+            }
         }
-        &self.held
+        self.registered
     }
 }
 
@@ -173,9 +174,9 @@ async fn kde_forget(connection: &zbus::Connection, shortcut: &str) -> zbus::Resu
     Ok(())
 }
 
-fn revoke(coordinator: &Weak<AppCoordinator>, wants: &Wants, bound: &[HotKeyRole]) {
+fn revoke(coordinator: &Weak<AppCoordinator>, wants: &Wants, bound: [bool; 2]) {
     for role in HotKeyRole::ALL {
-        if let Some(want) = wants[role.index()].filter(|_| !bound.contains(&role)) {
+        if let Some(want) = wants[role.index()].filter(|_| !bound[role.index()]) {
             hop(coordinator, move |app| {
                 super::revoked(app, role, want.ticket);
             });
@@ -200,9 +201,9 @@ pub async fn serve(
         Ok(connected) => connected,
         Err(problem) => {
             log::info!("the desktop has no global shortcuts portal: {problem}");
-            revoke(&coordinator, &first, &[]);
+            revoke(&coordinator, &first, [false; 2]);
             while let Some(wants) = waiting.next().await {
-                revoke(&coordinator, &wants, &[]);
+                revoke(&coordinator, &wants, [false; 2]);
             }
             return;
         }
@@ -223,7 +224,7 @@ pub async fn serve(
             let bound = shortcuts.apply(&wants).await;
             for role in HotKeyRole::ALL {
                 presses.forget(role);
-                live[role.index()] = wants[role.index()].filter(|_| bound.contains(&role));
+                live[role.index()] = wants[role.index()].filter(|_| bound[role.index()]);
             }
             revoke(&coordinator, &wants, bound);
         }
@@ -328,8 +329,8 @@ mod tests {
         }
     }
 
-    fn apply(shortcuts: &mut Together<Kde>, wants: Wants) -> Vec<HotKeyRole> {
-        futures::executor::block_on(shortcuts.apply(&wants)).to_vec()
+    fn apply(shortcuts: &mut Together<Kde>, wants: Wants) -> [bool; 2] {
+        futures::executor::block_on(shortcuts.apply(&wants))
     }
 
     fn triggers(wants: Wants) -> [Option<String>; 2] {
@@ -356,7 +357,7 @@ mod tests {
                             triggers(*want),
                             "{first:?} {second:?} {third:?}"
                         );
-                        assert_eq!(bound.len(), want.iter().flatten().count());
+                        assert_eq!(bound, want.map(|want| want.is_some()));
                     }
                 }
             }
@@ -390,13 +391,16 @@ mod tests {
             says_no: true,
             ..Kde::default()
         });
-        assert!(apply(&mut shortcuts, wants(None, Some('j'))).is_empty());
+        assert_eq!(
+            apply(&mut shortcuts, wants(None, Some('j'))),
+            [false, false]
+        );
         let refused = shortcuts.desktop.kept.clone();
         apply(&mut shortcuts, wants(None, None));
         assert_eq!(shortcuts.desktop.kept, refused);
 
         shortcuts.desktop.says_no = false;
-        assert_eq!(apply(&mut shortcuts, wants(None, Some('k'))), [Search]);
+        assert_eq!(apply(&mut shortcuts, wants(None, Some('k'))), [false, true]);
         assert_eq!(
             shortcuts.desktop.keys()[Search.index()],
             trigger(chord('k'))

@@ -351,7 +351,8 @@ against a system bus of its own with [`fake_geoclue.py`](fake_geoclue.py) on it,
 and blocks it for another. The allowed page must get the fake position twice, GeoClue must hear the desktop id `ardia`
 and city accuracy followed by exact accuracy, and nothing may reach GeoClue for the blocked page. It needs `dbus-daemon`
 and `python3-gi`. A test that only reads the source missed that the desktop app returned from `StartLinuxHost` before the
-provider was installed (#12417). CI passes `--allow-old-engine` when the package's engine isn't this commit's own.
+provider was installed (#12417). CI passes `--allow-old-engine` when the package's engine isn't this commit's own; it only
+excuses a provider that was never installed (error 2 twice, GeoClue never asked).
 
 ## Reauth check
 

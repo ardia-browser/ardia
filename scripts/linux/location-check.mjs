@@ -16,7 +16,8 @@ own with fake_geoclue.py on it, launches Ardia against that bus, allows location
 for another, and opens a page on each that calls getCurrentPosition. The allowed page must get the fake position for a
 coarse and a precise request, GeoClue must see Ardia ask for city and then exact accuracy, and the blocked page must be
 refused without GeoClue hearing of it. Writes location-check.md, results.json and Ardia's logs to --out.
---allow-old-engine reports a missing position as a known gap, for an engine built before the fix.`;
+--allow-old-engine reports one outcome as a known gap, for an engine built before the fix: both requests end with error 2
+and GeoClue was never asked. Any other wrong answer still fails.`;
 
 export const FAKE_GEOCLUE = fileURLToPath(new URL("./fake_geoclue.py", import.meta.url));
 export const POSITION = "48.8584,2.2945";
@@ -54,8 +55,9 @@ export function judge({ allowed, blocked, calls }) {
   if (asked("GetClient").length !== 1) problems.push(`GeoClue was asked for a client ${asked("GetClient").length} times, not once`);
   if (asked("DesktopId").join() !== "ardia") problems.push(`GeoClue heard the desktop id ${JSON.stringify(asked("DesktopId"))}, not ardia`);
   if (asked("RequestedAccuracyLevel").join() !== "4,8") problems.push(`GeoClue heard the accuracy levels ${JSON.stringify(asked("RequestedAccuracyLevel"))}, not 4 then 8`);
+  const missingProvider = !calls.length && allowed.every((answer) => answer === "error 2");
   const refused = blocked.every((answer) => answer === "error 1") ? [] : [`the blocked page got ${blocked.join(" then ")}, not a refusal`];
-  return { refused, problems };
+  return { refused, problems, missingProvider };
 }
 
 function lines(proc, onLine) {
@@ -67,29 +69,42 @@ function lines(proc, onLine) {
   });
 }
 
-export async function startGeoClue(dir) {
+export async function startGeoClue(dir, service = ["python3", "-I", FAKE_GEOCLUE]) {
   const config = join(dir, "bus.conf");
   const address = `unix:path=${join(dir, "bus")}`;
   writeFileSync(config, `<busconfig><listen>${address}</listen><auth>EXTERNAL</auth><policy context="default">
 <allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>`);
   const calls = [];
   const procs = [];
+  let stopping = false;
+  let broken = null;
   const started = (command, args, env, onLine) => new Promise((ready, failed) => {
     const proc = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"] });
-    procs.push(proc);
-    proc.on("error", failed);
-    proc.on("exit", (code) => failed(new Error(`${command} exited with ${code}`)));
+    procs.push({ proc, closed: new Promise((done) => proc.once("close", done)) });
+    const fail = (error) => {
+      if (!stopping) broken ??= error;
+      failed(error);
+    };
+    proc.on("error", fail);
+    proc.on("exit", (code, signal) => fail(new Error(`${command} exited (code=${code}, signal=${signal}) during the check`)));
     lines(proc, (line) => onLine(line, ready));
   });
-  const stop = () => procs.reverse().forEach((proc) => proc.kill());
+  const stop = () => {
+    stopping = true;
+    procs.reverse().forEach(({ proc }) => proc.kill());
+    return Promise.all(procs.map(({ closed }) => closed));
+  };
+  const alive = () => {
+    if (broken) throw broken;
+  };
   try {
     await started("dbus-daemon", [`--config-file=${config}`, "--nofork", "--print-address"], {}, (_, ready) => ready());
-    await started("python3", ["-I", FAKE_GEOCLUE], { DBUS_SYSTEM_BUS_ADDRESS: address }, (line, ready) => (line === "ready" ? ready() : calls.push(JSON.parse(line))));
+    await started(service[0], service.slice(1), { DBUS_SYSTEM_BUS_ADDRESS: address }, (line, ready) => (line === "ready" ? ready() : calls.push(JSON.parse(line))));
   } catch (error) {
-    stop();
+    await stop();
     throw error;
   }
-  return { address, calls, stop };
+  return { address, calls, alive, stop };
 }
 
 export async function runCheck(options, { geoclue: startService = startGeoClue } = {}) {
@@ -116,6 +131,7 @@ export async function runCheck(options, { geoclue: startService = startGeoClue }
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
         run.alive("a page to get its position");
+        geoclue.alive();
         const found = answerOf((await run.request("list_tabs")).find(({ id }) => id === tab)?.title);
         if (found) return found;
         await sleep(200);
@@ -124,11 +140,12 @@ export async function runCheck(options, { geoclue: startService = startGeoClue }
     };
     const blocked = await answer("localhost", "block");
     const heardOfBlocked = geoclue.calls.length;
-    const { refused, problems } = judge({ allowed: await answer("127.0.0.1", "allow"), blocked, calls: geoclue.calls });
+    const { refused, problems, missingProvider } = judge({ allowed: await answer("127.0.0.1", "allow"), blocked, calls: geoclue.calls });
+    geoclue.alive();
     if (heardOfBlocked) refused.push("GeoClue heard of the blocked page's request");
     if (refused.length) throw new Error(refused.join("; "));
     results.push("PASS  a blocked site was refused, and GeoClue never heard of it");
-    if (problems.length && !options.allowOldEngine) throw new Error(problems.join("; "));
+    if (problems.length && !(options.allowOldEngine && missingProvider)) throw new Error(problems.join("; "));
     results.push(problems.length ? `GAP   ${problems.join("; ")}. This engine was built before #12417 was fixed` : `PASS  an allowed site got ${POSITION} from GeoClue, at city and then exact accuracy`);
     await quitArdia(run);
     run = null;
@@ -139,7 +156,7 @@ export async function runCheck(options, { geoclue: startService = startGeoClue }
     throw error;
   } finally {
     await run?.stop();
-    geoclue?.stop();
+    await geoclue?.stop();
     server.close();
     server.closeAllConnections();
     rmSync(scratch, { recursive: true, force: true });

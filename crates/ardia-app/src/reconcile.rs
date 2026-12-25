@@ -6863,17 +6863,26 @@ mod tests {
     }
 
     #[test]
-    fn a_clicked_new_tab_link_peeks_on_windows_only_when_the_engine_saw_the_click() {
+    fn a_clicked_new_tab_link_peeks_only_when_the_engine_saw_the_click() {
         const ELSEWHERE: &str = "https://elsewhere.example/";
-        for (opens_in, pinned, clicked, peeks) in [
-            ("peek", false, true, true),
-            ("tab", true, true, true),
-            ("tab", false, true, false),
-            ("peek", true, false, false),
-        ] {
-            let case = format!("opens in {opens_in}, pinned {pinned}, clicked {clicked}");
+        let cases = [
+            ("peek", false, true, true, true),
+            ("tab", true, true, true, true),
+            ("tab", false, true, true, false),
+            ("peek", true, false, true, false),
+            ("peek", true, true, false, false),
+        ];
+        for (backend, (opens_in, pinned, clicked, plain, peeks)) in
+            [EngineBackend::Windows, EngineBackend::Linux]
+                .into_iter()
+                .flat_map(|backend| cases.map(|case| (backend, case)))
+        {
+            let case = format!(
+                "{backend:?}, opens in {opens_in}, pinned {pinned}, clicked {clicked}, plain {plain}"
+            );
             let _scope = crate::control_scope::ControlScope::isolated();
-            let h = SlotApp::build(EngineBackend::Windows, false);
+            crate::peek_links::spend_mouse_up();
+            let h = SlotApp::build(backend, false);
             h.slots(Vec::new());
             h.app
                 .dispatch_action(ardia_state::Action::UpdateSettings {
@@ -6907,18 +6916,74 @@ mod tests {
                     .map_or(0, |window| window.tab_ids.len())
             };
             let before = listed(&h);
-            crate::peek_links::note_mouse_up(0, Instant::now());
-            h.engine_sends(
-                "tab.opened",
-                json!({
-                    "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
-                    "window": false, "profile": "", "opener": page, "parent": "0",
-                    "fromClick": clicked
-                }),
-            );
+            let mut offer = json!({
+                "adopt": "ardiacore:81", "url": ELSEWHERE, "foreground": true,
+                "window": false, "profile": "", "opener": page, "parent": "0",
+                "fromClick": clicked
+            });
+            if backend == EngineBackend::Linux {
+                offer["mouseClick"] = json!(clicked && plain);
+            } else {
+                let keys = if plain {
+                    0
+                } else {
+                    crate::peek_links::KEY_CONTROL
+                };
+                crate::peek_links::note_mouse_up(keys, Instant::now());
+            }
+            h.engine_sends("tab.opened", offer);
             h.wait_until(|h| peek(h).is_some() || listed(h) > before);
             assert_eq!(peek(&h), peeks.then(|| h.tab.clone()), "{case}");
         }
+    }
+
+    #[test]
+    fn two_clicked_links_offered_together_both_keep_their_click_on_linux() {
+        const FIRST: &str = "https://first.example/";
+        const SECOND: &str = "https://second.example/";
+        let _scope = crate::control_scope::ControlScope::isolated();
+        crate::peek_links::spend_mouse_up();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        h.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("newTabLinksOpenIn", "peek"),
+                from_sync: false,
+            })
+            .expect("the setting is saved");
+        let page = h.calls_of("tab.create")[0]["key"]
+            .as_str()
+            .expect("the first tab has a key")
+            .to_owned();
+        let listed = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            state
+                .window(h.window.as_str())
+                .map_or(0, |window| window.tab_ids.len())
+        };
+        let peeked = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            let peek = state.shown_peek(h.window.as_str())?;
+            state.tab(peek.tab_id.as_str()).map(|tab| tab.url.clone())
+        };
+        let before = listed(&h);
+        for (adopt, url) in [("ardiacore:81", FIRST), ("ardiacore:82", SECOND)] {
+            h.engine_sends(
+                "tab.opened",
+                json!({
+                    "adopt": adopt, "url": url, "foreground": true, "window": false, "profile": "",
+                    "opener": page, "parent": "0", "fromClick": true, "mouseClick": true
+                }),
+            );
+        }
+        h.wait_until(|h| peeked(h).as_deref() == Some(SECOND) || listed(h) > before);
+        assert_eq!(peeked(&h).as_deref(), Some(SECOND));
+        assert_eq!(listed(&h), before, "neither link became an ordinary tab");
+        assert_eq!(
+            crate::peek_links::last_mouse_up().at,
+            None,
+            "a click the engine reports isn't mistaken for one the app saw"
+        );
     }
 
     #[test]

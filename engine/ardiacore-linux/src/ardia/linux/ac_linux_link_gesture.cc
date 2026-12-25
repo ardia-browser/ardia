@@ -82,6 +82,18 @@ void LinuxLinkGestureGate::Forget(uintptr_t surface) {
   up_point_.reset();
 }
 
+uint64_t LinuxLinkGestureGate::PlainClick(uintptr_t surface, double now) const {
+  const bool plain = surface && up_surface_ == surface && up_flags_ == 0 && !pressed_since_up_ && up_at_ >= 0 &&
+                     now >= up_at_ && now - up_at_ <= kPlainClickLifetime;
+  return plain ? up_sequence_ : 0;
+}
+
+bool LinuxLinkGestureGate::TakePlainClick(uint64_t click) {
+  if (!click || !plain_taken_.insert(click).second) return false;
+  if (plain_taken_.size() > kPlainClicksKept) plain_taken_.erase(plain_taken_.begin());
+  return true;
+}
+
 LinuxLinkDecision LinuxLinkGestureGate::Decide(const LinuxLinkRequest& request, const LinuxPageOptions& options) {
   const bool site = request.key == kLinuxOtherSiteKey;
   const auto action = site ? (request.other_sites ? std::optional<std::string>("peek") : std::nullopt)

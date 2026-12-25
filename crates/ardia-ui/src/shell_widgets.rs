@@ -5,30 +5,29 @@ use std::time::Instant;
 
 use ardia_shell::canvas_input::{canvas_listeners, canvas_pointer};
 pub use ardia_shell::scroll_view::ScrollViewWidget;
-use ardia_shell::{
-    CompiledStyle, NativeWidget, NativeWidgetRegistry, WidgetContext, WidgetEmitter,
-};
+use ardia_shell::{CompiledStyle, NativeWidget, NativeWidgetRegistry, WidgetContext};
 use ardia_state::docks::DockEdge;
 use gpui::{
-    AnyElement, App, Bounds, Entity, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point,
-    SharedString, Subscription, Window, div, point, prelude::*, px, size,
+    AnyElement, App, Bounds, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point,
+    SharedString, Window, div, point, prelude::*, px, size,
 };
 use serde_json::json;
 
 use crate::chrome_slots::{SlotId, native_slot};
 use crate::plugins::markdown::{Block, Span, parse_markdown};
-use crate::primitives::controls::{ButtonKind, PushButton, field_metrics};
+use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::primitives::icons::{Icon, icon, symbol_icon};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::tokens::{SheetSize, space};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::sidebar::motion_clock;
 use ardia_theme::tokens::{concentric, radius};
+pub use text_field::TextInputWidget;
 pub use thumbnail::TabViewportWidget;
 
 mod card_faces;
 mod group_faces;
 mod tab_faces;
+mod text_field;
 mod thumbnail;
 
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
@@ -307,80 +306,6 @@ impl NativeWidget for LiquidGlassWidget {
     }
 }
 
-#[derive(Default)]
-struct EchoGuard {
-    sent: u64,
-    answered: u64,
-    last_value: Option<String>,
-}
-
-impl EchoGuard {
-    fn posted(&mut self, seq: u64) {
-        self.sent = self.sent.max(seq);
-    }
-
-    fn resolve(
-        &mut self,
-        value: Option<&str>,
-        seen: u64,
-        text: &str,
-        focused: bool,
-    ) -> Option<String> {
-        let value = value?;
-        if seen < self.sent {
-            return None;
-        }
-        let answer = self.answered < self.sent;
-        self.answered = self.sent;
-        let changed = self.last_value.as_deref() != Some(value);
-        self.last_value = Some(value.to_owned());
-        (value != text && (answer || changed || !focused)).then(|| value.to_owned())
-    }
-}
-
-struct ShellInput {
-    input: Entity<TextInput>,
-    placeholder: SharedString,
-    echoes: EchoGuard,
-    emitter: Option<WidgetEmitter>,
-    _events: Subscription,
-}
-
-impl ShellInput {
-    fn new(placeholder: SharedString, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new(placeholder.clone(), cx);
-            input.set_verbatim_placeholder(true);
-            input
-        });
-        let events = cx.subscribe(
-            &input,
-            |shell: &mut ShellInput, input, event: &InputEvent, cx| {
-                let name = match event {
-                    InputEvent::Changed { .. } => "change",
-                    InputEvent::Submit(_) => "submit",
-                    _ => return,
-                };
-                let text = clip(input.read(cx).text(), MAX_INPUT_BYTES);
-                if let Some(seq) = shell
-                    .emitter
-                    .as_ref()
-                    .and_then(|emitter| emitter.emit_seq(name, &json!(text)))
-                {
-                    shell.echoes.posted(seq);
-                }
-            },
-        );
-        ShellInput {
-            input,
-            placeholder,
-            echoes: EchoGuard::default(),
-            emitter: None,
-            _events: events,
-        }
-    }
-}
-
 fn clip(text: &str, most: usize) -> &str {
     if text.len() <= most {
         return text;
@@ -390,85 +315,6 @@ fn clip(text: &str, most: usize) -> &str {
         end -= 1;
     }
     &text[..end]
-}
-
-pub struct TextInputWidget;
-
-impl NativeWidget for TextInputWidget {
-    fn props_type(&self) -> &str {
-        "{ value?: string; placeholder?: string }"
-    }
-
-    fn events(&self) -> &[(&'static str, &'static str)] {
-        &[("change", "string"), ("submit", "string")]
-    }
-
-    fn doc(&self) -> Option<&str> {
-        Some("Ardia's native single-line text field with IME, undo and selection.")
-    }
-
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
-        let placeholder =
-            SharedString::from(clip(cx.prop_str("placeholder").unwrap_or(""), 512).to_owned());
-        let value = cx
-            .prop_str("value")
-            .map(|value| clip(value, MAX_INPUT_BYTES).to_owned());
-        let state = {
-            let placeholder = placeholder.clone();
-            window.use_keyed_state(cx.id.clone(), app, move |_, cx| {
-                ShellInput::new(placeholder, cx)
-            })
-        };
-        let emitter = cx.emitter.clone();
-        let seen = emitter.event_seq();
-        let input = state.read(app).input.clone();
-        let focused = input.read(app).is_focused(window);
-        let current = input.read(app).text().to_owned();
-        let (stale, apply) = state.update(app, |shell, _| {
-            shell.emitter = Some(emitter);
-            let stale = shell.placeholder != placeholder;
-            shell.placeholder = placeholder.clone();
-            let apply = shell
-                .echoes
-                .resolve(value.as_deref(), seen, &current, focused);
-            (stale, apply)
-        });
-        input.update(app, |input, icx| {
-            if stale {
-                input.set_placeholder(placeholder.clone(), icx);
-            }
-            input.set_style(
-                InputStyle {
-                    text: color(&cx, "foreground"),
-                    placeholder: color(&cx, "muted"),
-                    caret: color(&cx, "accent"),
-                    selection: cx
-                        .palette
-                        .get("selection")
-                        .unwrap_or_else(|| color(&cx, "surface-hover")),
-                    ..InputStyle::default()
-                },
-                icx,
-            );
-            if let Some(value) = apply {
-                input.set_text(value, false, icx);
-            }
-        });
-        styled(
-            div()
-                .debug_selector(|| "shell-text-input".to_owned())
-                .flex()
-                .items_center()
-                .h(px(field_metrics::TEXT_HEIGHT))
-                .px(px(space::M))
-                .rounded(px(concentric(radius::field(), space::XXS)))
-                .border_1()
-                .border_color(color(&cx, "border")),
-            cx.style,
-        )
-        .child(input)
-        .into_any_element()
-    }
 }
 
 pub struct VirtualListWidget;
@@ -1733,6 +1579,7 @@ pub fn ardia_widgets() -> NativeWidgetRegistry {
 
 #[cfg(test)]
 mod tests {
+    use super::text_field::{EchoGuard, input_rows};
     use super::*;
 
     #[test]
@@ -1877,6 +1724,15 @@ mod tests {
             Some("AC".to_owned()),
             "a normalized answer replaces the typed text"
         );
+    }
+
+    #[test]
+    fn a_growing_field_keeps_sane_rows_for_any_number() {
+        assert_eq!(input_rows(None, None), 1..=8);
+        assert_eq!(input_rows(Some(3.0), None), 3..=8);
+        assert_eq!(input_rows(Some(12.0), None), 12..=12);
+        assert_eq!(input_rows(Some(6.0), Some(2.0)), 6..=6);
+        assert_eq!(input_rows(Some(-4.0), Some(1e300)), 1..=40);
     }
 
     #[test]

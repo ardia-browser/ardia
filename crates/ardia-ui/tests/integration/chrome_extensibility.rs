@@ -1371,6 +1371,8 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("onClick?: Handler<CanvasPointerPayload>"));
     assert!(dts.contains("tabId: string"));
     assert!(dts.contains("onChange?: Handler<string>"));
+    assert!(dts.contains("onCancel?: Handler<string>"));
+    assert!(dts.contains("multiline?: boolean"));
     assert!(dts.contains("const events: readonly string[]"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
     assert!(dts.contains("unreadCount?: number"));
@@ -2470,6 +2472,152 @@ fn text_input_widget_clears_when_submit_resets_controlled_value_while_focused(
         after.contains("\"x\"") && !after.contains("\"hix\""),
         "second submit saw only the new text after reset: before={second_sent:?} after={after}"
     );
+    cx.update(|cx| assert!(root.dispose(cx)));
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
+const NOTE_COMPOSER: &str = r##"
+import { TextInput } from "ardia/widgets";
+const log = (name: string, value: string) => console.log({ name, value });
+export default function Composer(_props: any, cx: any) {
+  const [draft, setDraft] = cx.useState("");
+  const [open, setOpen] = cx.useState(true);
+  return (
+    <div class="flex flex-col size-full" onKeyDown={(event: any) => log("key", event.key)}>
+      {open ? (
+        <TextInput
+          multiline
+          autoFocus
+          rows={2}
+          maxRows={4}
+          class="w-[240px]"
+          value={draft}
+          onChange={(value: string) => setDraft(value)}
+          onSubmit={(value: string) => {
+            log("submit", value);
+            setOpen(false);
+          }}
+          onCancel={() => log("cancel", draft)}
+        />
+      ) : null}
+    </div>
+  );
+}
+"##;
+
+#[gpui::test]
+fn a_multiline_field_types_grows_submits_and_hands_the_keys_back(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let source = MemorySource::new();
+    source.insert("note.tsx", NOTE_COMPOSER);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("note.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "note",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    let pump = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shell.update(cx, |view, cx| {
+                assert!(view.flush(SHELL_TIMEOUT, cx));
+                assert!(view.snapshot().is_some(), "{:?}", view.failure());
+            })
+        });
+        opened.settle(cx);
+    };
+    let logged = |name: &str| {
+        assert!(runtime.barrier(SHELL_TIMEOUT));
+        runtime
+            .diagnostics()
+            .console()
+            .into_iter()
+            .map(|line| serde_json::from_str::<serde_json::Value>(&line.message).unwrap())
+            .filter(|line| line["name"] == name)
+            .map(|line| line["value"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    pump(cx);
+    let short = opened.drawn(cx, "shell-text-input").size.height;
+    opened.visual(cx).simulate_input("one");
+    opened.visual(cx).simulate_keystrokes("enter shift-enter");
+    opened.visual(cx).simulate_input("three");
+    pump(cx);
+    let tall = opened.drawn(cx, "shell-text-input").size.height;
+    assert!(tall > short, "the field grows with its text");
+    assert!(
+        logged("submit").is_empty(),
+        "Return starts a line and sends nothing"
+    );
+    assert!(logged("key").iter().all(|key| key != "enter"));
+    opened.visual(cx).simulate_keystrokes("escape");
+    pump(cx);
+    assert_eq!(logged("cancel"), vec!["one\n\nthree".to_owned()]);
+    opened.visual(cx).simulate_keystrokes("secondary-enter");
+    pump(cx);
+    assert_eq!(logged("submit"), vec!["one\n\nthree".to_owned()]);
+    assert!(opened.bounds(cx, "shell-text-input").is_none());
+    opened.settle(cx);
+    opened.visual(cx).simulate_keystrokes("j");
+    assert_eq!(
+        logged("key").last().map(String::as_str),
+        Some("j"),
+        "keys reach the plugin again once its field is gone"
+    );
+    cx.update(|cx| assert!(root.dispose(cx)));
+    assert!(runtime.shutdown(SHELL_TIMEOUT));
+}
+
+#[gpui::test]
+fn typing_faster_than_a_plugin_renders_never_loses_a_letter(cx: &mut TestAppContext) {
+    let opened = Opened::open(cx, |_| {});
+    let source = MemorySource::new();
+    source.insert("composer.tsx", SUBMIT_CLEAR);
+    let runtime =
+        ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(ardia_widgets())))
+            .expect("the shell runtime starts");
+    let shell = cx.update(|cx| {
+        cx.new(|cx| ShellView::manual(runtime.clone(), MountSpec::new("composer.tsx"), cx))
+    });
+    let root = cx.update(|cx| {
+        chrome_slots::register(
+            view_contribution(
+                "composer",
+                SlotId::WindowRoot,
+                Composition::Replace,
+                shell.clone().into(),
+            ),
+            cx,
+        )
+    });
+    cx.update(|cx| shell.update(cx, |view, cx| assert!(view.flush(SHELL_TIMEOUT, cx))));
+    opened.settle(cx);
+    let field = opened.drawn(cx, "shell-text-input");
+    opened
+        .visual(cx)
+        .simulate_click(field.center(), Modifiers::default());
+    for letter in ["a", "b", "c", "d"] {
+        opened.visual(cx).simulate_input(letter);
+        assert!(runtime.barrier(SHELL_TIMEOUT));
+    }
+    cx.update(|cx| shell.update(cx, |view, cx| assert!(view.flush(SHELL_TIMEOUT, cx))));
+    opened.settle(cx);
+    opened.visual(cx).simulate_keystrokes("enter");
+    cx.update(|cx| shell.update(cx, |view, cx| assert!(view.flush(SHELL_TIMEOUT, cx))));
+    let sent = cx
+        .read(|cx| shell.read(cx).snapshot().map(|snap| format!("{snap:?}")))
+        .expect("snapshot exists");
+    assert!(sent.contains("\"abcd\""), "{sent}");
     cx.update(|cx| assert!(root.dispose(cx)));
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }

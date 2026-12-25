@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,12 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 pub use super::text_input_event::{Edit, InputEvent, SubmitKind};
+mod growth;
 mod limits;
+mod paragraphs;
+mod plugin_box;
 mod selection_drag;
+pub(crate) use plugin_box::plugin_field_box;
 
 actions!(
     ardia_input,
@@ -470,13 +474,20 @@ pub struct TextInput {
 struct TextInputOptions {
     secure: bool,
     multiline: bool,
+    grows: Option<RangeInclusive<u16>>,
     verbatim_placeholder: bool,
     folds_pasted_lines: bool,
-    passes_idle_history: bool,
+    passes: PassedKeys,
     tab_to_next: bool,
     max_len: Option<usize>,
     accepts: Option<fn(&str) -> bool>,
     substitutions: Substitutions,
+}
+
+#[derive(Default)]
+struct PassedKeys {
+    idle_history: bool,
+    escape: bool,
 }
 
 #[derive(Default)]
@@ -1079,6 +1090,9 @@ impl TextInput {
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(InputEvent::Cancel);
+        if self.options.passes.escape {
+            cx.propagate();
+        }
     }
 
     fn scroll_to_edge(&mut self, end: bool, cx: &mut Context<Self>) {
@@ -1222,12 +1236,12 @@ impl TextInput {
     }
 
     pub fn passing_idle_history(mut self) -> Self {
-        self.options.passes_idle_history = true;
+        self.options.passes.idle_history = true;
         self
     }
 
     fn passes_on_history_key(&self) -> bool {
-        self.options.passes_idle_history && self.text.is_empty()
+        self.options.passes.idle_history && self.text.is_empty()
     }
 
     fn bump_text_revision(&mut self) {
@@ -1776,16 +1790,6 @@ impl TextInput {
         };
     }
 
-    fn paragraph_end(&self, from: usize) -> usize {
-        if self.wraps() {
-            self.text[from..]
-                .find('\n')
-                .map_or(self.text.len(), |at| from + at)
-        } else {
-            self.text.len()
-        }
-    }
-
     fn kill_paragraph_end(&mut self, cx: &mut Context<Self>) {
         let (start, end) = if self.selection.is_empty() {
             let start = self.cursor();
@@ -2006,32 +2010,6 @@ impl TextInput {
             self.move_to(target, cx);
         }
         self.viewport.goal_x = goal;
-    }
-
-    fn paragraph_back_from(&self, from: usize) -> usize {
-        let start = self.paragraph_start(from);
-        if start < from || from == 0 {
-            start
-        } else {
-            self.paragraph_start(previous_boundary(&self.text, from))
-        }
-    }
-
-    fn paragraph_ahead_from(&self, from: usize) -> usize {
-        let end = self.paragraph_end(from);
-        if end > from || from >= self.text.len() {
-            end
-        } else {
-            self.paragraph_end(next_boundary(&self.text, from))
-        }
-    }
-
-    fn paragraph_start(&self, from: usize) -> usize {
-        if self.wraps() {
-            self.text[..from].rfind('\n').map_or(0, |at| at + 1)
-        } else {
-            0
-        }
     }
 
     fn perform_movement(&mut self, selector: &str, cx: &mut Context<Self>) -> bool {
@@ -2548,6 +2526,7 @@ impl TextInput {
                 self.granularity = Step::Word;
                 cx.notify();
             }
+            3.. if self.wraps() => self.select_paragraph_at(event.position, cx),
             3.. => self.select_all_text(cx),
             _ => {
                 self.pointer.drag = PointerDrag::Selecting {
@@ -3512,6 +3491,7 @@ impl Render for TextInput {
             crate::i18n::shared(self.spoken_label.clone())
         };
         let wraps = self.wraps();
+        let grows = self.options.grows.clone().filter(|_| wraps);
         let line_height = if wraps {
             line_height::PROSE_BODY
         } else {
@@ -3536,7 +3516,8 @@ impl Render for TextInput {
             .cursor(CursorStyle::IBeam)
             .flex()
             .w_full()
-            .when(wraps, |this| this.h_full().items_start())
+            .when(wraps, |this| this.items_start())
+            .when(wraps && grows.is_none(), |this| this.h_full())
             .when(!wraps, |this| this.items_center().h(px(line_height)))
             .overflow_hidden();
         listen_actions!(field, cx {
@@ -3572,7 +3553,8 @@ impl Render for TextInput {
             displayed,
             input: cx.entity(),
             line_height: px(line_height),
-            fills_height: wraps,
+            fills_height: wraps && grows.is_none(),
+            grows,
         })
     }
 }
@@ -3652,11 +3634,13 @@ struct InputShape {
     wrapped: Option<WrappedText>,
 }
 
+#[derive(Clone)]
 struct InputLine {
     displayed: SharedString,
     input: Entity<TextInput>,
     line_height: Pixels,
     fills_height: bool,
+    grows: Option<RangeInclusive<u16>>,
 }
 
 struct InputPaint {
@@ -3669,6 +3653,16 @@ struct InputPaint {
 
 impl InputLine {
     fn shape(&self, input: &TextInput, bounds: Bounds<Pixels>, window: &Window) -> Rc<InputShape> {
+        self.shape_in(input, bounds.size.width, window.text_style().font(), window)
+    }
+
+    fn shape_in(
+        &self,
+        input: &TextInput,
+        field_width: Pixels,
+        mut font: gpui::Font,
+        window: &Window,
+    ) -> Rc<InputShape> {
         let placeholder = input.text.is_empty();
         let style = input.style;
         let color = if placeholder {
@@ -3676,14 +3670,13 @@ impl InputLine {
         } else {
             style.text
         };
-        let mut font = window.text_style().font();
         font.weight = style.weight;
         let font_id = window.text_system().resolve_font(&font);
         let font_size = px(style.font_size);
         let scale = window.scale_factor();
         let wrap_width = input
             .wraps()
-            .then(|| (bounds.size.width - px(MULTILINE_INSET_X) * 2.).max(px(1.)));
+            .then(|| (field_width - px(MULTILINE_INSET_X) * 2.).max(px(1.)));
         let styled = !placeholder && !input.options.secure;
         let marked = input
             .inline
@@ -3932,6 +3925,9 @@ impl Element for InputLine {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
+        if let Some(rows) = self.grows.clone() {
+            return (self.request_growing_layout(style, rows, window), ());
+        }
         style.size.height = if self.fills_height {
             relative(1.).into()
         } else {
@@ -4457,6 +4453,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_growing_field_follows_its_text_between_its_limits(cx: &mut TestAppContext) {
+        let (input, cx) = sized_field(cx, true, 400.);
+        input.update(cx, |input, cx| input.set_growth(Some(2..=4), cx));
+        let mut height = |text: &str| {
+            input.update(cx, |input, cx| input.set_text(text, false, cx));
+            cx.run_until_parked();
+            field_bounds(&input, cx).size.height
+        };
+        let row = px(line_height::PROSE_BODY);
+        assert_eq!(height(""), row * 2.);
+        assert_eq!(height("one"), row * 2.);
+        assert_eq!(height("one\ntwo\nthree"), row * 3.);
+        assert_eq!(height("1\n2\n3\n4\n5\n6"), row * 4.);
+        assert_eq!(height("one"), row * 2.);
+    }
+
+    #[gpui::test]
+    fn a_field_that_stops_being_multiline_keeps_its_text_on_one_line(cx: &mut TestAppContext) {
+        let (input, cx) = sized_field(cx, true, 400.);
+        input.update(cx, |input, cx| {
+            input.set_text("one\ntwo", false, cx);
+            input.set_multiline(false, cx);
+        });
+        cx.run_until_parked();
+        input.read_with(cx, |input, _| assert_eq!(input.text(), "one two"));
+    }
+
+    #[gpui::test]
+    fn a_third_click_selects_the_clicked_paragraph_of_a_wrapping_field(cx: &mut TestAppContext) {
+        let (input, cx) = sized_field(cx, true, 400.);
+        input.update(cx, |input, cx| {
+            input.set_text("first line\nsecond line\nthird", false, cx)
+        });
+        cx.run_until_parked();
+        let bounds = field_bounds(&input, cx);
+        let at = point(
+            bounds.left() + px(12.),
+            bounds.top() + px(line_height::PROSE_BODY * 1.5),
+        );
+        for click_count in 1..=3 {
+            cx.simulate_event(MouseDownEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseDownEvent::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: at,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseUpEvent::default()
+            });
+        }
+        input.read_with(cx, |input, _| {
+            assert_eq!(&input.text()[input.selection()], "second line");
+        });
+    }
+
+    #[gpui::test]
     fn single_line_keeps_submit_and_flattens_newlines(cx: &mut TestAppContext) {
         let (input, cx) = field(cx, false);
         let submits = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -4804,7 +4859,7 @@ mod tests {
                 (0, 0),
                 "{platform:?}: an ordinary empty field keeps both keys off tab history"
             );
-            input.update(cx, |input, _| input.options.passes_idle_history = true);
+            input.update(cx, |input, _| input.options.passes.idle_history = true);
             cx.simulate_keystrokes(&format!("{undo} {redo}"));
             assert_eq!(passed.get(), (1, 1), "{platform:?}");
             cx.simulate_input("a");

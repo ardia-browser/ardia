@@ -310,9 +310,10 @@ inline constexpr char kThemeScript[] = R"JS((() => {
   };
   const holdsStyles = (node) => !!node && (node.localName === "style" || node.localName === "link");
   let styleObserver = null;
+  const styleLoaded = (e) => e.isTrusted && queueStyleTheme();
+  const watchLoad = (node) => apply(nativeAddListener, node, ["load", styleLoaded]);
   const watchStyles = (node) => {
-    const links = node.localName === "link" ? [node] : node.localName === "head" ? node.querySelectorAll("link") : [];
-    for (const link of links) apply(nativeAddListener, link, ["load", queueStyleTheme, { once: true }]);
+    for (const part of node.localName === "head" ? node.querySelectorAll("style, link") : [node]) watchLoad(part);
     styleObserver.observe(node, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["media", "href", "rel", "disabled"] });
   };
   const watchParent = (parent) => {
@@ -327,14 +328,14 @@ inline constexpr char kThemeScript[] = R"JS((() => {
     for (const r of records) {
       const inPage = r.target === document.documentElement || r.target === document.body;
       if (holdsStyles(r.target) || (r.type === "characterData" && holdsStyles(r.target.parentNode))) touched = true;
-      if (r.type === "attributes" && r.target.localName === "link") watchStyles(r.target);
       for (const node of r.addedNodes || []) {
         if (!holdsStyles(node) && !pagePart(r, node)) continue;
         touched = true;
         if (node.localName === "body") {
           watchPage(node);
           watchParent(node);
-        } else if (inPage || node.localName === "link") watchStyles(node);
+        } else if (inPage) watchStyles(node);
+        else watchLoad(node);
       }
       for (const node of r.removedNodes || []) if (holdsStyles(node) || pagePart(r, node)) touched = true;
     }

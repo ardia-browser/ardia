@@ -55,7 +55,7 @@ function meta(content, media) {
 function page({ top = true, protocol = "https:", metas = [], headerColor = null, bodyColor = "rgb(255, 255, 255)" } = {}) {
   const sent = [];
   const documentElement = element("html");
-  const body = element("body", { backgroundColor: bodyColor }, documentElement);
+  let body = element("body", { backgroundColor: bodyColor }, documentElement);
   let headNode = element("head", {}, documentElement);
   let metaNodes = metas.map(({ content, media }) => meta(content, media));
   let bar = headerColor ? element("header", { backgroundColor: headerColor, position: "sticky" }, body) : null;
@@ -86,7 +86,9 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
   const document = {
     readyState: "complete",
     documentElement,
-    body,
+    get body() {
+      return body;
+    },
     get head() {
       return headNode;
     },
@@ -215,8 +217,16 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
     paintBody: (color) => {
       body._style.backgroundColor = color;
     },
+    replaceBody: (color) => {
+      const old = body;
+      body = element("body", { backgroundColor: color }, documentElement);
+      mutations([{ type: "childList", target: documentElement, addedNodes: [body], removedNodes: [old] }]);
+      return body;
+    },
     root: documentElement,
-    body,
+    get body() {
+      return body;
+    },
     watches: (target, attribute) => observed.some((o) => o.target === target && (!attribute || o.options.attributeFilter?.includes(attribute))),
     head: () => headNode,
     window: windowEvents,
@@ -434,12 +444,22 @@ test("a stylesheet added or removed after loading retints the toolbar, wherever 
     env.advance(2000);
     assert.equal(last(), "#FFFFFF", `removed from ${parent.localName}`);
   }
-  const link = env.addStyle("link", env.head(), "rgb(255, 255, 255)");
-  env.advance(2000);
-  env.paintBody("rgb(1, 2, 3)");
-  link.heard.find((entry) => entry.type === "load").fn();
-  env.advance(2000);
-  assert.equal(last(), "#010203", "a linked stylesheet once it has loaded");
+  let shade = 0;
+  for (const parent of [env.head(), env.root, env.body]) {
+    for (const tag of ["link", "style"]) {
+      const node = env.addStyle(tag, parent, "rgb(255, 255, 255)");
+      const loads = (isTrusted) => node.heard.filter((entry) => entry.type === "load").forEach((entry) => entry.fn({ isTrusted }));
+      env.advance(2000);
+      const before = last();
+      env.paintBody(`rgb(${++shade}, 2, 3)`);
+      loads(false);
+      env.advance(2000);
+      assert.equal(last(), before, "a load event the page made up counts for nothing");
+      loads(true);
+      env.advance(2000);
+      assert.equal(last(), `#0${shade}0203`, `a ${tag} in ${parent.localName} once it and its imports have loaded`);
+    }
+  }
 });
 
 test("a removed head and a replaced body retint the toolbar, and the new body is watched", () => {
@@ -450,10 +470,18 @@ test("a removed head and a replaced body retint the toolbar, and the new body is
   env.removeStyle(env.head(), "rgb(16, 56, 32)");
   env.advance(2000);
   assert.equal(last(), "#103820");
-  const body = env.addStyle("body", env.root, "rgb(1, 2, 3)");
+  const old = env.body;
+  const body = env.replaceBody("rgb(1, 2, 3)");
   env.advance(2000);
   assert.equal(last(), "#010203");
   assert.ok(env.watches(body) && env.watches(body, "class"));
+  const style = env.addStyle("style", body, "rgb(4, 5, 6)");
+  env.advance(2000);
+  assert.equal(last(), "#040506", "a style added to the new body");
+  env.removeStyle(style, "rgb(7, 8, 9)");
+  env.advance(2000);
+  assert.equal(last(), "#070809");
+  assert.equal(old._style.backgroundColor, "rgb(16, 56, 32)", "the old body keeps its own color");
 });
 
 test("a page is read again when its window or tab is shown", () => {
@@ -492,6 +520,8 @@ const SHARED = [
   "transitionTheme",
   "queueStyleTheme",
   "holdsStyles",
+  "styleLoaded",
+  "watchLoad",
   "watchStyles",
   "watchParent",
   "watchPage",

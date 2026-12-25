@@ -2124,19 +2124,23 @@ for (const platform of ["Mac", "Linux"]) {
     assert.equal(settle(), "#103820");
   });
 
-  test(`${platform}: a linked stylesheet counts once it has loaded, also after its address changes`, () => {
-    const { env, element, changed, settle, head } = styledPage(scriptOf(platform));
-    const link = element("link");
-    changed(head, { addedNodes: [link] });
-    assert.equal(settle(), "#FFFFFF");
-    env.setPageColor("rgb(16, 56, 32)");
-    link.dispatchEvent(new env.sandbox.Event("load"));
-    assert.equal(settle(), "#103820");
-    changed(head, { type: "attributes", target: link, attributeName: "href" });
-    settle();
-    env.setPageColor("rgb(1, 2, 3)");
-    link.dispatchEvent(new env.sandbox.Event("load"));
-    assert.equal(settle(), "#010203");
+  test(`${platform}: a linked stylesheet or a style with imports counts each time it has loaded`, () => {
+    const { env, element, changed, settle, root, head } = styledPage(scriptOf(platform));
+    let shade = 0;
+    for (const parent of [head, root, env.document.body]) {
+      for (const tag of ["link", "style"]) {
+        const node = element(tag, parent);
+        changed(parent, { addedNodes: [node] });
+        settle();
+        for (const what of ["first", "after its address or text changed"]) {
+          env.setPageColor(`rgb(${++shade}, 2, 3)`);
+          node.dispatchEvent(new env.sandbox.Event("load", { isTrusted: false }));
+          assert.notEqual(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, "a load event the page made up counts for nothing");
+          node.dispatchEvent(new env.sandbox.Event("load"));
+          assert.equal(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, `${tag} in ${parent.localName}, ${what}`);
+        }
+      }
+    }
   });
 
   test(`${platform}: a head that replaces the first one is watched, too, with the stylesheets still loading in it`, () => {

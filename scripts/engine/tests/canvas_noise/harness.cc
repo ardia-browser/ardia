@@ -262,7 +262,8 @@ void CheckByteRead(const ByteRead& read, std::mt19937& random) {
                                    ardia_after::HeliumNoisePixel(
                                        base::span(plain).subspan(index * 4).first<4>(), hash, rgb_noise);
                                  });
-  ardia_after::HeliumNoiseBytePixels(token, source, fast, read.rect);
+  const SkColorType color_type = tally.byte_reads % 2 ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
+  ardia_after::HeliumNoisePixelBuffer(token, source, color_type, fast, read.rect);
   ++tally.byte_reads;
   tally.byte_reads_noised += plain != pixels;
   size_t i = 0;

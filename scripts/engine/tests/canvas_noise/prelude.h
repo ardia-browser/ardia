@@ -66,9 +66,32 @@ Dst checked_cast(Src value) {
   return static_cast<Dst>(value);
 }
 
+template <typename T>
+class CheckedNumeric {
+ public:
+  CheckedNumeric(T value) : value_(value) {}
+  CheckedNumeric& operator*=(T factor) {
+    if (__builtin_mul_overflow(value_, factor, &value_)) {
+      std::abort();
+    }
+    return *this;
+  }
+  T ValueOrDie() const { return value_; }
+
+ private:
+  T value_;
+};
+
 }
 
 using SkHalf = uint16_t;
+
+enum SkColorType {
+  kRGBA_8888_SkColorType,
+  kBGRA_8888_SkColorType,
+  kRGBA_F16_SkColorType,
+  kRGBA_F32_SkColorType,
+};
 
 using wtf_size_t = uint32_t;
 
@@ -81,6 +104,37 @@ using Vector = std::vector<T>;
       std::abort();       \
     }                     \
   } while (false)
+
+#define CHECK_EQ(left, right) DCHECK((left) == (right))
+
+struct Unreachable {
+  template <typename T>
+  const Unreachable& operator<<(const T&) const {
+    std::abort();
+  }
+};
+
+#define NOTREACHED() Unreachable()
+
+template <typename Bytes>
+std::array<float, 4> LoadHalfFloatPixel(Bytes) {
+  std::abort();
+}
+
+template <typename Bytes>
+void StoreHalfFloatPixel(Bytes, const std::array<float, 4>&) {
+  std::abort();
+}
+
+template <typename Bytes>
+std::array<float, 4> LoadFloatPixel(Bytes) {
+  std::abort();
+}
+
+template <typename Bytes>
+void StoreFloatPixel(Bytes, const std::array<float, 4>&) {
+  std::abort();
+}
 
 class HeliumNoiseToken {
  public:

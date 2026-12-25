@@ -258,7 +258,7 @@ impl Companion {
         put_work(c, &work);
         if let Err(err) = outcome {
             self.clear_view();
-            return Err(err);
+            return Err(err.into());
         }
         let scopes_changed = c.scopes.len() != scopes_before
             || c.scopes.values().map(|s| s.seen.len()).sum::<usize>() != seen_before;

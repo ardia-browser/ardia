@@ -118,12 +118,12 @@ pub(super) fn save_dirty(
         );
     }
     if dirty.has(Dirty::BOOSTS) {
-        note(
-            crate::boosts::save_boosts(dir, &state.boosts)
-                .map(|_| ())
-                .map_err(|e| format!("boosts: {e}")),
-            Dirty::BOOSTS,
-        );
+        let outcome = match crate::boosts::save_boosts(dir, &state.boosts) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("boosts: newer file version on disk".into()),
+            Err(e) => Err(format!("boosts: {e}")),
+        };
+        note(outcome, Dirty::BOOSTS);
     }
     let error = (!errors.is_empty()).then(|| errors.join("; "));
     SaveOutcome {

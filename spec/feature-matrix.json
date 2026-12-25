@@ -61,11 +61,11 @@
     "boosts": {
       "title": "Per-site Boosts (theme, typography, CSS/JS, Bright CRA Zap)",
       "core": "ardia-state",
-      "macos": "shared",
-      "windows": "shared",
-      "linux": "shared",
-      "iphone": "tracked:#16867",
-      "android": "tracked:#16867"
+      "macos": "tracked:#16867",
+      "windows": "tracked:#16867",
+      "linux": "tracked:#16867",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
     "cloud-sync": {
       "title": "Encrypted E2E sync (Spaces, Tabs, History, Bookmarks, Logins)",

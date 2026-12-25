@@ -233,7 +233,7 @@ fn window_equality_ignores_only_the_command_bar() {
 #[kani::proof]
 #[kani::unwind(6)]
 fn boost_size_and_selector_bounds() {
-    use crate::boosts::{MAX_SIZE_PCT, MIN_SIZE_PCT, clamp_size_pct, sanitize_selector};
+    use crate::boosts::{MAX_SIZE_PCT, MIN_SIZE_PCT, clamp_size_pct, is_safe_selector_bytes};
     let raw: u16 = kani::any();
     let clamped = clamp_size_pct(raw);
     assert!(clamped >= MIN_SIZE_PCT && clamped <= MAX_SIZE_PCT);
@@ -241,12 +241,15 @@ fn boost_size_and_selector_bounds() {
         assert_eq!(clamped, raw);
     }
     let bytes: [u8; 4] = kani::any();
-    kani::assume(bytes.iter().all(|b| b.is_ascii()));
-    let text = std::str::from_utf8(&bytes).unwrap();
-    if let Some(clean) = sanitize_selector(text) {
-        assert!(!clean.is_empty());
-        assert!(!clean.contains('{') && !clean.contains('}') && !clean.contains(';'));
-        assert!(!clean.contains('<') && !clean.contains('>'));
-        assert!(!clean.contains("/*") && !clean.contains("*/"));
+    if is_safe_selector_bytes(&bytes) {
+        for i in 0..4 {
+            let b = bytes[i];
+            assert!(b >= 0x20 && b != 0x7f);
+            assert!(!matches!(b, b'{' | b'}' | b';' | b'<'));
+            if i > 0 {
+                assert!(!(bytes[i - 1] == b'/' && b == b'*'));
+                assert!(!(bytes[i - 1] == b'*' && b == b'/'));
+            }
+        }
     }
 }

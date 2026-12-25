@@ -21,6 +21,7 @@ pub const MAX_SELECTORS_PER_GROUP: usize = 32;
 pub const MAX_CODE_BYTES: usize = 65_536;
 pub const MAX_ORIGINS_PER_PROFILE: usize = 512;
 pub const MAX_PROFILES: usize = 64;
+pub const MAX_STORE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,16 +186,27 @@ pub fn canonical_origin(raw: &str) -> Option<String> {
     valid.then_some(origin)
 }
 
+pub fn is_safe_selector_bytes(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > MAX_SELECTOR_BYTES {
+        return false;
+    }
+    let mut prev = 0u8;
+    for &b in bytes {
+        if b < 0x20 || b == 0x7f || matches!(b, b'{' | b'}' | b';' | b'<') {
+            return false;
+        }
+        if (prev == b'/' && b == b'*') || (prev == b'*' && b == b'/') {
+            return false;
+        }
+        prev = b;
+    }
+    true
+}
+
 pub fn sanitize_selector(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let bad = trimmed.is_empty()
-        || trimmed.len() > MAX_SELECTOR_BYTES
-        || trimmed.contains("/*")
-        || trimmed.contains("*/")
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '{' | '}' | ';' | '<' | '>'));
-    (!bad).then(|| trimmed.to_owned())
+    let ok = is_safe_selector_bytes(trimmed.as_bytes()) && !trimmed.chars().any(char::is_control);
+    ok.then(|| trimmed.to_owned())
 }
 
 pub fn sanitize_label(raw: &str) -> String {
@@ -254,16 +266,6 @@ impl SiteBoost {
         self
     }
 
-    pub fn has_changes(&self) -> bool {
-        self.theme.is_some()
-            || self.font != BoostFont::System
-            || self.size_pct != DEFAULT_SIZE_PCT
-            || self.text_case != BoostCase::None
-            || !self.zapped.is_empty()
-            || !self.css.trim().is_empty()
-            || !self.js.trim().is_empty()
-    }
-
     pub fn zapped_count(&self) -> usize {
         self.zapped.iter().map(|g| g.selectors.len()).sum()
     }
@@ -298,6 +300,20 @@ impl SiteBoost {
     }
 }
 
+fn entry_payload_bytes(origin: &str, boost: &SiteBoost) -> usize {
+    let zapped_bytes: usize = boost
+        .zapped
+        .iter()
+        .map(|g| {
+            g.id.len()
+                + g.label.len()
+                + g.selectors.iter().map(String::len).sum::<usize>()
+                + 32
+        })
+        .sum();
+    origin.len() + boost.css.len() + boost.js.len() + zapped_bytes + 512
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoostStore {
     profiles: IndexMap<String, IndexMap<String, SiteBoost>>,
@@ -314,27 +330,62 @@ impl BoostStore {
         self.profiles.get(profile)
     }
 
+    fn payload_bytes(&self) -> usize {
+        self.profiles
+            .iter()
+            .map(|(p, origins)| {
+                p.len()
+                    + 16
+                    + origins
+                        .iter()
+                        .map(|(o, b)| entry_payload_bytes(o, b))
+                        .sum::<usize>()
+            })
+            .sum()
+    }
+
     pub fn upsert(&mut self, profile: &str, url_or_origin: &str, boost: SiteBoost) -> bool {
         let Some(origin) = canonical_origin(url_or_origin) else {
             return false;
         };
-        if profile.trim().is_empty()
+        if profile.len() > MAX_ORIGIN_BYTES
+            || profile.chars().any(char::is_control)
             || (!self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES)
         {
             return false;
         }
         let clean = boost.sanitized();
-        let origins = self.profiles.entry(profile.to_owned()).or_default();
-        if origins.get(&origin) == Some(&clean) {
+        let existing_bytes = self
+            .profiles
+            .get(profile)
+            .and_then(|o| o.get(&origin))
+            .map(|b| entry_payload_bytes(&origin, b));
+        if self
+            .profiles
+            .get(profile)
+            .and_then(|o| o.get(&origin))
+            == Some(&clean)
+        {
             return false;
         }
-        if !origins.contains_key(&origin)
-            && origins.len() >= MAX_ORIGINS_PER_PROFILE
-            && let Some(oldest) = origins
-                .iter()
-                .min_by_key(|(_, b)| b.updated_at)
-                .map(|(k, _)| k.clone())
-        {
+        let adding_profile = usize::from(!self.profiles.contains_key(profile)) * (profile.len() + 16);
+        let evicted = self
+            .profiles
+            .get(profile)
+            .filter(|o| !o.contains_key(&origin) && o.len() >= MAX_ORIGINS_PER_PROFILE)
+            .and_then(|o| o.iter().min_by_key(|(_, b)| b.updated_at))
+            .map(|(k, b)| (k.clone(), entry_payload_bytes(k, b)));
+        let removed_bytes = existing_bytes.unwrap_or(0) + evicted.as_ref().map_or(0, |(_, n)| *n);
+        let next_bytes = self
+            .payload_bytes()
+            .saturating_sub(removed_bytes)
+            .saturating_add(adding_profile)
+            .saturating_add(entry_payload_bytes(&origin, &clean));
+        if next_bytes > MAX_STORE_BYTES {
+            return false;
+        }
+        let origins = self.profiles.entry(profile.to_owned()).or_default();
+        if let Some((oldest, _)) = evicted {
             origins.shift_remove(&oldest);
         }
         origins.insert(origin, clean);

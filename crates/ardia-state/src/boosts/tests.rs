@@ -259,3 +259,54 @@ fn boost_store_rejects_malformed_document_entries_without_panicking() {
     assert_eq!(store.get("Default", "javascript:alert(1)"), None);
     assert_eq!(store.get("Default", "https://bad-shape.example"), None);
 }
+
+#[test]
+fn boost_store_caps_total_document_size_below_loader_limit() {
+    let mut store = BoostStore::default();
+    let big = SiteBoost {
+        css: "a".repeat(MAX_CODE_BYTES),
+        js: "b".repeat(MAX_CODE_BYTES),
+        ..SiteBoost::default()
+    };
+    let mut accepted = 0usize;
+    for i in 0..40 {
+        let origin = format!("https://site-{i}.example");
+        if store.upsert("", &origin, big.clone()) {
+            accepted += 1;
+        }
+    }
+    assert!(accepted > 0 && accepted < 40);
+    let encoded = serde_json::to_vec(&store.to_value()).unwrap();
+    assert!(encoded.len() < crate::persistence::guard::Limits::DOCUMENT.max_bytes);
+}
+
+#[test]
+fn boost_save_refuses_to_overwrite_newer_version_and_reports_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(temp.path().to_path_buf());
+    let newer = serde_json::json!({ "version": VERSION + 1, "profiles": {} });
+    dir.write_atomic(DOCUMENT, &serde_json::to_vec(&newer).unwrap())
+        .unwrap();
+
+    let (store, _) = BrowserStore::open(dir.clone(), LoadOptions::default()).unwrap();
+    let profile = store.snapshot().profile_order[0].clone();
+    store
+        .dispatch(Action::UpsertBoost {
+            profile,
+            origin: "https://meridian.press".into(),
+            boost: SiteBoost {
+                font: BoostFont::Mono,
+                ..SiteBoost::default()
+            },
+        })
+        .unwrap();
+    assert!(!store.flush(std::time::Duration::from_secs(5)));
+    assert!(store.has_unsaved_changes());
+    assert!(
+        store
+            .last_save_error()
+            .is_some_and(|err| err.contains("newer file version"))
+    );
+    let raw: Value = serde_json::from_slice(&dir.read(DOCUMENT, 4096).unwrap().unwrap()).unwrap();
+    assert_eq!(raw["version"], VERSION + 1);
+}

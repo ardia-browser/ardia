@@ -19,20 +19,10 @@ function fakeGitHub(failingPage) {
       const page = Number(query.get("page") ?? 1);
       const size = Number(query.get("per_page"));
       if (page === failingPage) return reply({ message: "no" }, 502);
-      return reply(TAGS.slice((page - 1) * size, page * size).map((tag) => ({ tag_name: tag, published_at: "2026-12-01", assets: [{ name: "Ardia.dmg", download_count: downloads(tag) }] })));
+      return reply(TAGS.slice((page - 1) * size, page * size).map((tag) => ({ tag_name: tag, published_at: "2026-12-01", draft: false, prerelease: tag.includes("nightly"), assets: ["Ardia.dmg", "Ardia.zip"].map((name) => ({ name, download_count: downloads(tag) })) })));
     }
-    const { query } = JSON.parse(options.body);
-    const size = Number(query.match(/releases\(first: (\d+)/)[1]);
-    const from = Number(query.match(/after: "(\d+)"/)?.[1] ?? 0);
-    const nodes = TAGS.slice(from, from + size).map((tag) => ({
-      tagName: tag,
-      isDraft: false,
-      isPrerelease: tag.includes("nightly"),
-      publishedAt: "2026-12-01",
-      releaseAssets: { nodes: [{ name: "Ardia.dmg", downloadCount: downloads(tag) }, { name: "Ardia.zip", downloadCount: downloads(tag) }] },
-    }));
-    const end = from + nodes.length;
-    return reply({ data: { repository: { stargazerCount: 1, forkCount: 1, issues: { totalCount: 1 }, stargazers: { edges: [] }, releases: { pageInfo: { endCursor: String(end), hasNextPage: end < TAGS.length }, nodes } } } });
+    assert.doesNotMatch(options.body, /releases\(/, "GitHub refuses a GraphQL query over this many release assets");
+    return reply({ data: { repository: { stargazerCount: 1, forkCount: 1, issues: { totalCount: 1 }, stargazers: { edges: [] } } } });
   };
 }
 

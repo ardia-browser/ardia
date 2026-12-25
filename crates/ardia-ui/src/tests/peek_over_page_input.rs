@@ -299,7 +299,7 @@ fn reveal_from_windows_page(cx: &mut TestAppContext, side: &str, frame: u32) {
         point(px(x), page.center().y)
     };
     let scale = browser.update(cx, |_, window, _| f64::from(window.scale_factor()));
-    let band = f64::from(crate::sidebar::edge_peek::reveal_band(false)) * scale;
+    let band = f64::from(crate::sidebar::edge_peek::reveal_band(frame as f32, false)) * scale;
     let strip_left = if side == "right" {
         f64::from(width) * scale - band
     } else {

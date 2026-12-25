@@ -34,6 +34,7 @@
 #include "ardia/win/test_gate.h"
 #include "ardia/win/webui/webui_mode.h"
 #include "ardia/win/webui/webui_shell.h"
+#include "ardia/win/webui/webui_update_policy.h"
 #include "ardia/win/webui/webui_window_policy.h"
 #include "base/base_paths.h"
 #include "base/base_paths_win.h"
@@ -337,6 +338,15 @@ void DecideTestGate(base::CommandLine* command_line) {
   }
 }
 
+void KeepCoveredPagesDrawing(base::CommandLine* command_line) {
+  if (webui_update::InstanceValue(
+          base::WideToUTF8(Environment(L"ARDIA_INSTANCE")),
+          "allowOcclusion") != "1") {
+    command_line->AppendSwitch(
+        switches::kDisableBackgroundingOccludedWindowsForTesting);
+  }
+}
+
 void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoStartupWindow);
   command_line->AppendSwitch(switches::kNoFirstRun);
@@ -344,7 +354,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   command_line->AppendSwitch("keep-old-history");
   AddFeatures(command_line, switches::kDisableFeatures,
-              "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+              "SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
@@ -371,6 +381,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   }
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
+    KeepCoveredPagesDrawing(command_line);
     command_line->AppendSwitch(switches::kMuteAudio);
     command_line->AppendSwitch(switches::kUseFakeDeviceForMediaStream);
   }
@@ -911,8 +922,6 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoFirstRun);
   command_line->AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
-  AddFeatures(command_line, switches::kDisableFeatures,
-              "CalculateNativeWinOcclusion");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddDiskCacheSizeSwitch(command_line);
@@ -928,6 +937,7 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
+    KeepCoveredPagesDrawing(command_line);
     command_line->AppendSwitch(switches::kMuteAudio);
   }
   g_ardia_win_add_main_parts = &AddWebUIMainParts;

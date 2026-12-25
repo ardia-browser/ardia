@@ -1,0 +1,100 @@
+--- a/ui/aura/native_window_occlusion_tracker_win.cc
++++ b/ui/aura/native_window_occlusion_tracker_win.cc
+@@ -27,6 +27,8 @@
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/win/hwnd_util.h"
+ 
++#include "ardia/win/occlusion_policy.h"  // nogncheck
++
+ namespace aura {
+ 
+ namespace {
+@@ -40,6 +42,33 @@
+ // This global variable can be accessed only on main thread.
+ NativeWindowOcclusionTrackerWin* g_tracker = nullptr;
+ 
++bool ArdiaClipToVisibleFrame(HWND hwnd, gfx::Rect* window_rect) {
++  RECT shape;
++  if (::GetWindowRgnBox(hwnd, &shape) != 0) {
++    RECT bounds;
++    if (!::GetWindowRect(hwnd, &bounds)) {
++      return false;
++    }
++    ::OffsetRect(&shape, bounds.left, bounds.top);
++    window_rect->Intersect(gfx::Rect(shape));
++  }
++  RECT frame;
++  if (FAILED(::DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &frame,
++                                     sizeof(frame)))) {
++    return false;
++  }
++  window_rect->Intersect(gfx::Rect(frame));
++  return !window_rect->IsEmpty();
++}
++
++bool ArdiaIsOnScreen(const gfx::Rect& window_rect) {
++  return window_rect.Intersects(
++      gfx::Rect(::GetSystemMetrics(SM_XVIRTUALSCREEN),
++                ::GetSystemMetrics(SM_YVIRTUALSCREEN),
++                ::GetSystemMetrics(SM_CXVIRTUALSCREEN),
++                ::GetSystemMetrics(SM_CYVIRTUALSCREEN)));
++}
++
+ // The occluded region is calcuated in window pixel coordinates (aka screen
+ // coordinates). This maps it to DIPs (which the rest of the code needs) and
+ // converts to client coordinates (if necessary).
+@@ -736,9 +765,11 @@
+ 
+   // On Win7, default theme makes root windows have complex regions by
+   // default. But we can still check if their bounding rect is occluded.
++  bool bounds_known = window_is_occluding;
+   if (!window_is_occluding) {
+     RECT rect;
+     if (::GetWindowRect(hwnd, &rect) != 0) {
++      bounds_known = true;
+       SkRegion window_region(
+           SkIRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom));
+ 
+@@ -746,7 +777,9 @@
+       curr_unoccluded_destkop.op(window_region, SkRegion::kDifference_Op);
+     }
+   }
+-  if (unoccluded_desktop_region_ == curr_unoccluded_destkop) {
++  if (ardia_win::occlusion_policy::IsCovered(
++          bounds_known, ArdiaIsOnScreen(window_rect),
++          unoccluded_desktop_region_ != curr_unoccluded_destkop)) {
+     it->second.occlusion_state = Window::OcclusionState::OCCLUDED;
+     return true;
+   }
+@@ -783,7 +816,8 @@
+   // covering it as a topmost window). Filter on `occluding_window_rects_`
+   // rather than querying the HWND, because Win32 calls like GetWindowLong and
+   // GetWindowThreadProcessId can return zero for an already-destroyed HWND.
+-  if (event == EVENT_OBJECT_DESTROY) {
++  if (event == EVENT_OBJECT_DESTROY ||
++      (event == EVENT_OBJECT_HIDE && !showing_thumbnails_)) {
+     if (!occluding_window_rects_.contains(hwnd)) {
+       return;
+     }
+@@ -924,8 +958,19 @@
+     WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
+         HWND hwnd,
+         gfx::Rect* window_rect) {
+-  return gfx::IsWindowVisibleAndFullyOpaque(hwnd, window_rect) &&
+-         (IsWindowOnCurrentVirtualDesktop(hwnd) == true);
++  if (!gfx::IsWindowVisibleAndFullyOpaque(hwnd, window_rect)) {
++    return false;
++  }
++  DWORD pid = 0;
++  ::GetWindowThreadProcessId(hwnd, &pid);
++  return ardia_win::occlusion_policy::CanCover(
++      {.visible_and_opaque = true,
++       .on_current_desktop = IsWindowOnCurrentVirtualDesktop(hwnd),
++       .own_process = pid == ::GetCurrentProcessId(),
++       .has_owner = ::GetWindow(hwnd, GW_OWNER) != nullptr,
++       .may_be_translucent = (::GetWindowLong(hwnd, GWL_EXSTYLE) &
++                              WS_EX_NOREDIRECTIONBITMAP) != 0,
++       .visible_frame_known = ArdiaClipToVisibleFrame(hwnd, window_rect)});
+ }
+ 
+ std::optional<bool> NativeWindowOcclusionTrackerWin::WindowOcclusionCalculator::

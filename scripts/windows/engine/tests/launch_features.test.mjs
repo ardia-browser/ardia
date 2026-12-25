@@ -201,3 +201,18 @@ test("HeliumSelectorTokenCollector fast-path patch registers for all desktop pla
   assert.match(patch, /\+  const StringImpl\* recent_ids_\[2\] = \{\};/);
   assert.doesNotMatch(patch, /!element\.IsSVGElement\(\)/);
 });
+
+test("both Windows launch paths let covered pages stop drawing, except in a background instance", () => {
+  const main = read("../src/ardia/win/main.cc");
+  for (const signature of ["void AddLaunchSwitches(", "void BeforeWebUIChromeMain("]) {
+    const launch = body(main, signature);
+    assert.doesNotMatch(launch, /CalculateNativeWinOcclusion/, `${signature} leaves window occlusion on`);
+    const background = launch.slice(launch.indexOf("if (IsBackgroundLaunch()) {"));
+    assert.match(background.slice(0, background.indexOf("\n  }\n")), /KeepCoveredPagesDrawing\(command_line\);/);
+  }
+  assert.match(
+    body(main, "void KeepCoveredPagesDrawing("),
+    /"allowOcclusion"\) != "1"\) \{\s*command_line->AppendSwitch\(\s*switches::kDisableBackgroundingOccludedWindowsForTesting\);/,
+  );
+  assert.match(read("../series-win"), /^chromium chromium-win-covered-windows\.patch$/m);
+});

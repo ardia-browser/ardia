@@ -99,6 +99,7 @@ source_set("win") {
     "main.cc",
     "main.h",
     "native_hosts.h",
+    "occlusion_policy.h",
     "page_links.cc",
     "page_links.h",
     "page_links_internal.h",

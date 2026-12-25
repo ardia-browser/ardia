@@ -39,17 +39,11 @@ public final class LiveDeckSource: DeckSource {
   }
 
   nonisolated static func parsedIcon(_ raw: String?) -> (symbol: String?, emoji: String?) {
-    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return (nil, nil) }
-    if trimmed.hasPrefix("symbol:") {
-      let name = String(trimmed.dropFirst("symbol:".count).prefix(64))
-      return (name.isEmpty ? nil : name, nil)
+    guard let raw, let face = mobileIconFace(raw) else { return (nil, nil) }
+    switch face {
+    case .symbol(let name): return (name, nil)
+    case .emoji(let text): return (nil, text)
     }
-    if trimmed.hasPrefix("ardia-icon:") {
-      return (nil, nil)
-    }
-    let clipped = String(trimmed.prefix(64))
-    let isSymbol = clipped.unicodeScalars.allSatisfy { $0.isASCII }
-    return (isSymbol ? clipped : nil, isSymbol ? nil : clipped)
   }
 
   nonisolated static func space(_ space: MobileSpace, lookOverride: SpaceLook? = nil) -> DeckSpace {

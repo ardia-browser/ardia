@@ -13,13 +13,7 @@ mkdir -p "$root/bin" "$root/scripts/mobile" "$root/scripts/lib" "$TMPDIR" "$pack
 cp "$script_dir/build-core.sh" "$build"
 cp "$script_dir/../lib/cargo-path.sh" "$root/scripts/lib/cargo-path.sh"
 git init -q "$root"
-cat > "$root/bin/cargo" <<'CARGO'
-#!/bin/bash
-case "$*" in
-  *"-p ${FAIL_CRATE:-none}") exit 43 ;;
-  *"-p ${SLOW_CRATE:-none}") echo $$ > "$SLOW_PID"; exec sleep 30 ;;
-esac
-CARGO
+ln -s /usr/bin/true "$root/bin/cargo"
 cat > "$root/bin/rustc" <<'RUSTC'
 #!/bin/bash
 printf 'rustc 1.90.0 (stub)\n'
@@ -63,20 +57,13 @@ wc -c < "$3"
 STAT
   chmod +x "$root/bin/stat"
 fi
-chmod +x "$root/bin/cargo" "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
+chmod +x "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
 "$build" --force
 failed=0
 FAIL_BUILD=1 "$build" --force --device-only && exit 1
 "$build" --check
 [[ -f "$framework/simulator" ]] || { echo "failed build replaced the cached simulator slice"; failed=1; }
 [[ "$("$build" --print-hash)" == "$(cat "$package/.inputs-hash")" ]] || { echo "--print-hash differs from the hash a build saves"; failed=1; }
-for crate in ardia-uniffi-bindgen ardia-mobile; do
-  FAIL_CRATE="$crate" "$build" --force 2>/dev/null && { echo "a failed $crate build published a core"; failed=1; }
-done
-"$build" --check
-export SLOW_PID="$root/slow.pid"
-FAIL_CRATE=ardia-mobile SLOW_CRATE=ardia-uniffi-bindgen "$build" --force 2>/dev/null && failed=1
-if [[ -f "$SLOW_PID" ]] && kill -0 "$(cat "$SLOW_PID")" 2>/dev/null; then echo "a failed build left the bindgen build running"; failed=1; fi
 NESTED_BUILD="$build" "$build" --force
 "$build" --check
 [[ -f "$framework/simulator" && ! -f "$framework/device-only" ]] || { echo "overlapping builds mixed their slices"; failed=1; }

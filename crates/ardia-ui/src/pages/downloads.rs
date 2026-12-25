@@ -323,7 +323,10 @@ impl DownloadsUi {
 }
 
 fn list_key(window: &WindowId, tab: &TabId) -> SharedString {
-    SharedString::from(format!("downloads-page:{window}:{tab}"))
+    SharedString::from(format!(
+        "downloads-page:{}:{window}:{tab}",
+        window.as_str().len()
+    ))
 }
 
 #[derive(Clone)]
@@ -487,7 +490,7 @@ impl RenderOnce for DownloadsPage {
             .size_full()
             .into_any_element()
         } else {
-            let handle = virtual_list::scroll_handle(key.clone());
+            let handle = virtual_list::owned_scroll_handle(key.clone(), ctx.window.as_str());
             let all = Rc::clone(&self.downloads.items);
             let rows = virtual_list(key, &handle)
                 .items_with(revision, items.len(), |ix| items[ix].clone())

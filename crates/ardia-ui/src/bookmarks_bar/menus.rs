@@ -691,7 +691,7 @@ pub fn render_panels(
         {
             virtual_list::forget(&scroll_key);
         }
-        let scroll = virtual_list::scroll_handle(scroll_key.clone());
+        let scroll = virtual_list::owned_scroll_handle(scroll_key.clone(), ctx.window.as_str());
         let rows = virtual_list(scroll_key, &scroll)
             .items_with(revision, ids.len(), |index| {
                 VirtualItem::new(

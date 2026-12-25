@@ -994,7 +994,7 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         list::empty_line("No downloads yet", p).into_any_element()
     } else {
         let key = list_key(&c.window.id);
-        let handle = virtual_list::scroll_handle(key.clone());
+        let handle = virtual_list::owned_scroll_handle(key.clone(), c.window.id.as_str());
         let rows = virtual_list(key, &handle)
             .items_with(revision, keys.len(), |ix| {
                 VirtualItem::new(keys[ix].clone(), ROW)

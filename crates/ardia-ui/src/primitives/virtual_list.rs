@@ -257,18 +257,6 @@ pub fn forget(key: &str) {
     OWNERS.with(|o| o.borrow_mut().remove(&key));
 }
 
-fn list_of(key: &str, window: &str) -> bool {
-    [
-        "sidebar-rows:",
-        "sidebar-pinned:",
-        "bookmark-folder:",
-        "downloads-popover:",
-        "downloads-page:",
-    ]
-    .iter()
-    .any(|prefix| crate::window::forget::owns_after(key, prefix, window))
-}
-
 fn owned_by(window: &str) -> HashSet<SharedString> {
     OWNERS.with(|owners| {
         owners
@@ -287,9 +275,11 @@ fn listed_tab<'a>(key: &'a str, window: &str) -> Option<&'a str> {
         .iter()
         .find_map(|prefix| key.strip_prefix(prefix))
         .or_else(|| {
-            key.strip_prefix("downloads-page:")?
-                .strip_prefix(window)?
-                .strip_prefix(':')
+            let (length, rest) = key.strip_prefix("downloads-page:")?.split_once(':')?;
+            if length.parse::<usize>().ok()? != window.len() {
+                return None;
+            }
+            rest.strip_prefix(window)?.strip_prefix(':')
         })
 }
 
@@ -303,15 +293,11 @@ pub(crate) fn forget_closed_tab_lists(window: &str, open: impl Fn(&str) -> bool)
 pub(crate) fn forget_window(window: &str) {
     let owned = owned_by(window);
     LISTS.with(|lists| {
-        lists.borrow_mut().retain(|key, memory| {
-            !owned.contains(key) && !list_of(key, window) && memory.scope.as_deref() != Some(window)
-        })
-    });
-    HANDLES.with(|handles| {
-        handles
+        lists
             .borrow_mut()
-            .retain(|key, _| !owned.contains(key) && !list_of(key, window))
+            .retain(|key, memory| !owned.contains(key) && memory.scope.as_deref() != Some(window))
     });
+    HANDLES.with(|handles| handles.borrow_mut().retain(|key, _| !owned.contains(key)));
     OWNERS.with(|owners| owners.borrow_mut().retain(|key, _| !owned.contains(key)));
 }
 
@@ -665,6 +651,9 @@ impl<'a> VirtualList<'a> {
             notify_owner,
             empty,
         } = self;
+        if let Some(owner) = &scope {
+            OWNERS.with(|owners| owners.borrow_mut().insert(key.clone(), owner.clone()));
+        }
         let mut memory = LISTS.with(|lists| lists.borrow_mut().remove(&key).unwrap_or_default());
         sync_items(&mut memory, items, items_with, shape);
         let m = &mut memory;
@@ -952,17 +941,22 @@ mod tests {
             "history-page:tab-closed",
             "bookmarks-tree:tab-closed",
             "bookmarks-rows:tab-closed",
-            "downloads-page:window-1:tab-closed",
+            "downloads-page:8:window-1:tab-closed",
             "history-page:tab-open",
-            "downloads-page:window-1:tab-open",
-            "downloads-page:window-1:tab:open",
+            "downloads-page:8:window-1:tab-open",
+            "downloads-page:8:window-1:tab:open",
             "history-page:tab:open",
-            "downloads-page:window-2:tab-elsewhere",
+            "downloads-page:8:window-2:tab-elsewhere",
             "sidebar-rows:window-1:p",
         ];
         for key in keys {
             with_memory(&SharedString::from(key), |_| {});
-            owned_scroll_handle(key, "window-1");
+            let owner = if key.contains("window-2") {
+                "window-2"
+            } else {
+                "window-1"
+            };
+            owned_scroll_handle(key, owner);
         }
         forget_closed_tab_lists("window-1", |tab| tab == "tab-open" || tab == "tab:open");
         for key in keys {
@@ -971,6 +965,24 @@ mod tests {
         }
         forget_window("window-1");
         forget_window("window-2");
+    }
+
+    #[test]
+    fn window_ids_with_colons_do_not_share_list_keys_or_cleanup() {
+        let short = ["sidebar-rows:w:p", "downloads-page:1:w:x:tab"];
+        let long = ["sidebar-rows:w:x:p", "downloads-page:3:w:x:tab"];
+        for (keys, owner) in [(short, "w"), (long, "w:x")] {
+            for key in keys {
+                with_memory(&SharedString::from(key), |_| {});
+                owned_scroll_handle(key, owner);
+            }
+        }
+        forget_closed_tab_lists("w", |tab| tab == "x:tab");
+        assert!(long.iter().all(|key| keeps_key(|k| k == *key)));
+        forget_window("w");
+        assert!(short.iter().all(|key| !keeps_key(|k| k == *key)));
+        assert!(long.iter().all(|key| keeps_key(|k| k == *key)));
+        forget_window("w:x");
     }
 
     fn rows(n: usize, h: f32) -> Vec<VirtualItem> {

@@ -17,7 +17,14 @@ impl FileCheck {
     fn ask(&mut self) -> u64 {
         self.stale = false;
         self.probing = true;
-        self.asked += 1;
+        self.asked = PROBE_GENERATION.with(|generation| {
+            let next = generation
+                .get()
+                .checked_add(1)
+                .expect("probe generation overflow");
+            generation.set(next);
+            next
+        });
         self.asked
     }
 }
@@ -41,6 +48,7 @@ thread_local! {
     static WAITING: RefCell<Vec<Probe>> = const { RefCell::new(Vec::new()) };
     static FINISHED: RefCell<Vec<(DownloadId, String)>> = const { RefCell::new(Vec::new()) };
     static MENU_REQUESTS: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
+    static PROBE_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn recheck_files() {
@@ -361,6 +369,24 @@ mod tests {
         settle_probes(older);
         settle_probes(answers(true));
         assert!(file_exists(&file), "the newest probe decides");
+    }
+
+    #[test]
+    fn an_old_probe_cannot_settle_a_recreated_check_after_a_menu_probe() {
+        let file = finished("recreated-after-menu.zip");
+        let listed = || DownloadList::from_saved(vec![file.clone()]);
+        recheck_when_finished_changed(&listed());
+        known_file(&file);
+        let older = answers(false);
+        let menu = begin_menu_probe(&file, MenuScope::Page);
+        finish_menu_probe(menu, Some(true));
+        recheck_when_finished_changed(&DownloadList::from_saved(Vec::new()));
+        recheck_when_finished_changed(&listed());
+        known_file(&file);
+        let newer = answers(true);
+        settle_probes(newer);
+        settle_probes(older);
+        assert!(file_exists(&file));
     }
 
     #[test]

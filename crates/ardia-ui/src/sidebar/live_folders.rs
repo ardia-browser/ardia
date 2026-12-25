@@ -5,6 +5,7 @@ pub mod rows;
 use crate::sidebar::group_list::panel::now_millis;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::settings::LiveFolderIcon;
@@ -155,15 +156,28 @@ impl Default for LiveClock {
 }
 
 impl LiveClock {
-    fn first_seen(&mut self, key: (String, String)) -> Instant {
+    fn first_seen(&mut self, key: (String, String), feed: Option<&LiveFeed>) -> Instant {
         if let Some(start) = self.first_seen.get(&key) {
             return *start;
         }
         let start = motion_clock::now();
         self.first_seen.insert(key, start);
         if self.first_seen.len() > self.prune_above {
-            self.first_seen
-                .retain(|_, start| motion_clock::since(*start) <= rows::COMPLETION_WINDOW);
+            let completing: HashSet<(String, String)> = feed
+                .into_iter()
+                .flat_map(|feed| &feed.folders)
+                .flat_map(|(folder, data)| {
+                    data.completing.keys().flat_map(|item| {
+                        [
+                            (folder.id.clone(), item.clone()),
+                            (format!("pop:{}", folder.id), item.clone()),
+                        ]
+                    })
+                })
+                .collect();
+            self.first_seen.retain(|key, start| {
+                completing.contains(key) || motion_clock::since(*start) <= rows::COMPLETION_WINDOW
+            });
             self.prune_above = (2 * self.first_seen.len()).max(LIVE_STARTS_KEPT);
         }
         start
@@ -215,11 +229,14 @@ impl RenderOnce for HoverSwap {
 struct CompletingRow {
     key: (String, String),
     row: AnyElement,
+    feed: Option<Arc<LiveFeed>>,
 }
 
 impl RenderOnce for CompletingRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = cx.default_global::<LiveClock>().first_seen(self.key);
+        let start = cx
+            .default_global::<LiveClock>()
+            .first_seen(self.key, self.feed.as_deref());
         let delay = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
         let elapsed = motion_clock::since(start);
         let fold = if elapsed <= delay {
@@ -244,13 +261,15 @@ impl RenderOnce for CompletingRow {
 struct PoppingIcon {
     key: (String, String),
     icon: AnyElement,
+    feed: Option<Arc<LiveFeed>>,
 }
 
 impl RenderOnce for PoppingIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = cx
-            .default_global::<LiveClock>()
-            .first_seen((format!("pop:{}", self.key.0), self.key.1));
+        let start = cx.default_global::<LiveClock>().first_seen(
+            (format!("pop:{}", self.key.0), self.key.1),
+            self.feed.as_deref(),
+        );
         let t = motion_clock::since(start).as_secs_f64() / ICON_POP.as_secs_f64();
         if t < 1.0 {
             window.request_animation_frame();
@@ -308,6 +327,7 @@ fn item_icon(x: &Ctx, item: &Item, completion: Option<Completion>) -> AnyElement
         return PoppingIcon {
             key: (x.folder.id.clone(), item.id.clone()),
             icon: glyph(data, 14., 16., color, SymbolWeight::Semibold),
+            feed: x.c.ui.live_feed.clone(),
         }
         .into_any_element();
     }
@@ -593,6 +613,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
         let held_key = format!("live|{folder}|{}", item.id);
         return CompletingRow {
             key: (folder, item.id.clone()),
+            feed: x.c.ui.live_feed.clone(),
             row: row
                 .on_hover(crate::sidebar::scroll_hold::held_hover(
                     c.window.id.as_str().to_owned(),
@@ -1356,7 +1377,7 @@ mod ui_tests {
 
     fn live_pass(clock: &mut LiveClock, batch: usize, rows: usize) -> Vec<Instant> {
         (0..rows)
-            .map(|i| clock.first_seen((format!("folder-{batch}"), format!("item-{i}"))))
+            .map(|i| clock.first_seen((format!("folder-{batch}"), format!("item-{i}")), None))
             .collect()
     }
 
@@ -1404,6 +1425,26 @@ mod ui_tests {
         }
         assert_eq!(clock.first_seen.len(), rows);
         assert!(most <= 2 * LIVE_STARTS_KEPT, "{most}");
+    }
+
+    #[test]
+    fn delayed_completion_keeps_its_row_and_icon_starts_during_pruning() {
+        motion_clock::step_by_hand();
+        let mut clock = LiveClock::default();
+        let mut data = FolderData::default();
+        data.completing.insert("held".into(), Completion::Merged);
+        let mut feed = LiveFeed::default();
+        feed.folders.push((folder(FolderKind::PullRequests), data));
+        let row = ("lf".to_owned(), "held".to_owned());
+        let icon = ("pop:lf".to_owned(), "held".to_owned());
+        let row_start = clock.first_seen(row.clone(), Some(&feed));
+        let icon_start = clock.first_seen(icon.clone(), Some(&feed));
+        motion_clock::advance(rows::COMPLETION_WINDOW + Duration::from_millis(1));
+        for i in 0..LIVE_STARTS_KEPT {
+            clock.first_seen(("other".into(), format!("item-{i}")), Some(&feed));
+        }
+        assert_eq!(clock.first_seen(row, Some(&feed)), row_start);
+        assert_eq!(clock.first_seen(icon, Some(&feed)), icon_start);
     }
 
     #[test]

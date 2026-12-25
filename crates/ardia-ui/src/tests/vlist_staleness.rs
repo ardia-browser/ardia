@@ -128,7 +128,11 @@ fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestApp
     let tab = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
 
-    let page_key = format!("downloads-page:{}:{tab}", browser.window);
+    let page_key = format!(
+        "downloads-page:{}:{}:{tab}",
+        browser.window.as_str().len(),
+        browser.window
+    );
     let page_builds = virtual_list::sync_builds(&page_key);
     assert_eq!(page_builds, 1);
     assert_eq!(
@@ -179,6 +183,9 @@ fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestApp
         virtual_list::item_keys(&pop_key),
         vec![gpui::SharedString::from("d2")]
     );
+    virtual_list::forget_window(browser.window.as_str());
+    assert!(!virtual_list::keeps_key(|key| key == page_key.as_str()));
+    assert!(!virtual_list::keeps_key(|key| key == pop_key.as_str()));
 }
 
 #[gpui::test]
@@ -239,6 +246,8 @@ fn bookmarks_bar_folder_menu_skips_rebuilds_and_tracks_folder_edits(cx: &mut Tes
         virtual_list::item_keys(&menu_key),
         vec![gpui::SharedString::from(second.as_str().to_owned())]
     );
+    virtual_list::forget_window(browser.window.as_str());
+    assert!(!virtual_list::keeps_key(|key| key == menu_key.as_str()));
 }
 
 #[gpui::test]

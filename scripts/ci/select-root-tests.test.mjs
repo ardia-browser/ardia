@@ -4,7 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, namedPaths, knownIssueNotices, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
+import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, namedPaths, knownIssueNotices, macSkipLeftOut, macTestFiles, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import "../lib/scratch-git.mjs";
 
@@ -455,6 +455,7 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
   assert.equal(skipExpected("needs a browser. Download failed (the Linux workflow installs them)", "linux"), false);
   assert.equal(skipExpected("needs codesign", "linux"), true);
   assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
+  assert.equal(skipExpected("needs a Mac, whose host features it compares, with cargo and a filled registry cache", "darwin"), true, "no job fills that cache");
 });
 
 test("a root test failure with an open issue names that issue", () => {
@@ -491,4 +492,46 @@ test("every root test Checks skips is run unconditionally by Conventions", () =>
   for (const file of CONVENTIONS_OWNED_TESTS) {
     assert.ok(conventions.includes(file), `${file} is run by conventions.yml`);
   }
+});
+
+const macSources = () => new Map(rootTests().map((file) => [file, readFileSync(file, "utf8")]).filter(([file, source]) => needsMac(file, source)));
+const PERF_GATE_TESTS = ["scripts/benchmarks/desktop/quick-gate.test.mjs", "scripts/benchmarks/desktop/stable-gate.test.mjs"];
+
+test("a pull request runs the Mac-only tests it changes or whose scripts it changes, and starts no Mac otherwise", () => {
+  const sources = macSources();
+  const picked = (...changedFiles) => macTestFiles({ changedFiles, sources });
+  for (const file of ["scripts/lib/pid.test.mjs", "scripts/lib/app-pid.sh", "scripts/agent/config_matrix/live.py"]) {
+    assert.deepEqual(picked(file), ["scripts/lib/pid.test.mjs"], file);
+  }
+  assert.ok(picked(".agents/skills/release/scripts/feed.sh").includes("scripts/release/feed-sh.test.mjs"));
+  assert.ok(picked("scripts/dev-hot").includes("scripts/dev-hot.test.mjs"));
+  assert.ok(picked("engine/ardiacore/src/ardia/core/ac_video_upscaling.mm").includes("packages/ardiacore/tests/video-upscaling.test.mjs"));
+  for (const file of ["scripts/release/README.md", "crates/ardia-ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
+  const all = picked(".github/workflows/macos-scripts.yml");
+  assert.ok(all.length > 25);
+  assert.deepEqual(macTestFiles({ changedFiles: null, sources }), all, "an unreadable diff runs them all");
+  const gate = readFileSync(".github/workflows/perf-gate.yml", "utf8");
+  for (const file of PERF_GATE_TESTS) assert.ok(needsMac(file, sources.get(file)) && gate.includes(file) && !all.includes(file), file);
+});
+
+test("a Mac-only skip in a file the Mac job can't find fails the Linux run", () => {
+  const found = `test("t", { skip: process.platform !== ${JSON.stringify("darwin")} && "needs codesign" }, () => {});`;
+  assert.equal(macSkipLeftOut("a.test.mjs", found, "needs codesign", "linux"), false);
+  assert.equal(macSkipLeftOut("a.test.mjs", 'import { onMac } from "./mac.mjs";', "needs codesign", "linux"), true);
+  assert.equal(macSkipLeftOut("scripts/ci/promises.test.mjs", found, "needs codesign", "linux"), true);
+  assert.equal(macSkipLeftOut("a.test.mjs", "", "needs a build Mac, where ARDIA_TEST_REAL_CARGO=1 starts cargo", "linux"), false);
+  assert.equal(macSkipLeftOut("a.test.mjs", "", "needs codesign", "darwin"), false);
+});
+
+test("the Mac job starts on every file that selects a test, and plans from the sources Checks plans from", () => {
+  const read = (name) => YAML.parse(readFileSync(`.github/workflows/${name}`, "utf8"));
+  const { on, jobs } = read("macos-scripts.yml");
+  const triggers = on.pull_request.paths.map(globToRegExp);
+  const sources = macSources();
+  const missed = trackedFiles().filter((file) => !triggers.some((trigger) => trigger.test(file)) && macTestFiles({ changedFiles: [file], sources }).length);
+  assert.deepEqual(missed, []);
+  assert.equal(jobs.plan.steps[0].with["sparse-checkout"], read("checks.yml").jobs.changes.steps[0].with["sparse-checkout"]);
+  assert.equal(jobs.plan["runs-on"], "ubuntu-24.04");
+  assert.equal(jobs.test.if, "${{ !cancelled() && needs.plan.outputs.mac == 'true' }}");
+  for (const id of ["plan", "test"]) assert.equal(jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 2, `${id} compares the merge with its base`);
 });

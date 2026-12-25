@@ -29,6 +29,7 @@ mod control_socket;
 mod control_socket;
 mod dispatch;
 mod effects;
+mod engine_removals;
 mod home;
 mod host_commands;
 mod launch;

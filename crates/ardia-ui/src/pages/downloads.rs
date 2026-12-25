@@ -458,16 +458,15 @@ impl RenderOnce for DownloadsPage {
         });
         let action = clearable.then(|| {
             let clear = ctx.clone();
-            let all = Rc::clone(&self.downloads.items);
             div()
                 .debug_selector(|| "downloads-clear-all".into())
                 .child(
                     PushButton::new("downloads-clear-all", "Clear All", &p)
                         .kind(ButtonKind::Destructive)
                         .on_click(move |_, _, _| {
-                            for download in all.iter().filter(|download| !download.is_active()) {
-                                clear.remove(download.id.as_str());
-                            }
+                            clear.host.dispatch(Action::ClearDownloads {
+                                window: Some(clear.window.clone()),
+                            });
                         }),
                 )
                 .into_any_element()

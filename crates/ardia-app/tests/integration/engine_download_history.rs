@@ -1,14 +1,14 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_app::CoordinatorConfig;
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, EventBus, MockBrowserEngine};
-use ardia_state::BrowserStore;
 use ardia_state::DataDir;
 use ardia_state::actions::Action;
 use ardia_state::persistence::session::LoadOptions;
+use ardia_state::{BrowserStore, Interest, Topics};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -342,6 +342,74 @@ fn a_removal_the_engine_refuses_stays_removed_across_a_restart_and_is_sent_again
         "the removal was never sent again once the engine could take it",
     );
     assert_eq!(listed(&h), [guid(0)]);
+}
+
+#[test]
+fn a_clear_forgets_the_answered_removals_at_once_and_keeps_the_refused_and_unanswered_ones() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new((0..5).map(row).collect::<Vec<_>>()));
+    let (refused, stuck) = (guid(1), guid(2));
+    let pending = |h: &Harness| -> Vec<String> {
+        let removals = h.state().downloads.engine_removals().clone();
+        removals.into_keys().collect()
+    };
+    {
+        let h = launch(dir.path(), &history);
+        settle(
+            &h,
+            |h| listed(h).len() == 5 && !h.state().downloads.engine_listed().is_empty(),
+            "the engine's history never reached the list",
+        );
+        let (kept, refuses) = (history.clone(), refused.clone());
+        h.engine
+            .set_service_handler("ac_downloads_command", move |_, args| {
+                if args["id"] == refuses.as_str() {
+                    return Err(ardia_engine::EngineError::failed("profile not loaded"));
+                }
+                kept.lock().retain(|row| row["id"] != args["id"]);
+                Ok(json!({}))
+            });
+        let waits = stuck.clone();
+        h.engine.gate().hold(move |kind| {
+            matches!(kind, ardia_engine::mock_gate::HeldKind::Service { name, args, .. }
+                if name == "ac_downloads_command" && args["id"] == waits.as_str())
+        });
+        let changes = Arc::new(AtomicUsize::new(0));
+        let counted = changes.clone();
+        let _counting = h
+            .app
+            .store()
+            .subscribe(Interest::Topics(Topics::DOWNLOADS), move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+        h.app
+            .dispatch_action(Action::ClearDownloads { window: None })
+            .expect("cleared");
+        h.pump();
+        assert!(listed(&h).is_empty());
+        assert_eq!(pending(&h), [refused.clone(), stuck]);
+        assert_eq!(
+            changes.load(Ordering::SeqCst),
+            2,
+            "one change clears the rows and one forgets the three answered removals"
+        );
+        h.engine.gate().stop_holding();
+        h.engine.gate().release_all();
+        settle(
+            &h,
+            |h| pending(h) == [refused.clone()],
+            "the late answer was never heard",
+        );
+        assert!(h.app.store().flush(Duration::from_secs(5)));
+    }
+    assert_eq!(history.lock().len(), 1, "the engine refused one removal");
+    let h = launch(dir.path(), &history);
+    settle(
+        &h,
+        |h| history.lock().is_empty() && pending(h).is_empty(),
+        "the refused removal was never sent again after a restart",
+    );
+    assert!(listed(&h).is_empty(), "the refused removal came back");
 }
 
 #[test]

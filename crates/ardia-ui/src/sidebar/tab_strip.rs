@@ -5,12 +5,15 @@ mod hit_area;
 mod insets;
 mod peek;
 mod slots;
+mod switch_press;
 mod widths;
 use drag_snapshot::DragGeometry;
 use hit_area::{chip_hit_outset, tile_hit_outset};
 use peek::disarm_peek_at_edge;
 pub use peek::*;
 use slots::{strip_body, tab_chip_tucked};
+pub use switch_press::switched_by_press_within;
+use switch_press::{forget_left_page, note_switch_press, page_beneath_drag};
 #[cfg(test)]
 pub(crate) use widths::STALE_STRIP_WIDTHS_KEPT;
 use widths::{StripWidths, WidthKey};
@@ -542,49 +545,6 @@ pub(crate) fn chip_row(
 pub const CLOSE_AFTER_SELECT_GUARD: std::time::Duration = std::time::Duration::from_millis(500);
 pub const TAB_CLICK_SLOP: f32 = 10.0;
 
-#[derive(Clone, Debug, PartialEq)]
-struct SwitchPress {
-    window: String,
-    tab: TabId,
-    at: std::time::Instant,
-    point: gpui::Point<gpui::Pixels>,
-}
-
-thread_local! {
-    static SWITCH_PRESS: RefCell<Option<SwitchPress>> = const { RefCell::new(None) };
-}
-
-fn note_switch_press(window: &str, tab: &TabId, point: gpui::Point<gpui::Pixels>) {
-    SWITCH_PRESS.with(|press| {
-        *press.borrow_mut() = Some(SwitchPress {
-            window: window.to_owned(),
-            tab: tab.clone(),
-            at: motion_clock::now(),
-            point,
-        })
-    });
-}
-
-pub fn switched_by_press_within(
-    window: &str,
-    tab: &TabId,
-    within: std::time::Duration,
-    point: gpui::Point<gpui::Pixels>,
-) -> bool {
-    SWITCH_PRESS.with(|press| {
-        press.borrow().as_ref().is_some_and(|press| {
-            let (dx, dy) = (
-                crate::scale::points(point.x - press.point.x),
-                crate::scale::points(point.y - press.point.y),
-            );
-            press.window == window
-                && &press.tab == tab
-                && motion_clock::since(press.at) < within
-                && dx.hypot(dy) < TAB_CLICK_SLOP
-        })
-    })
-}
-
 fn press_handlers_in(
     c: &Chrome,
     tab: &Tab,
@@ -609,6 +569,7 @@ fn press_handlers_in(
     let press_tab = tab.id.clone();
     let press_target = crate::click_chain::tab_target(tab);
     let press_switches = !c.is_active(&tab.id);
+    let left_page = c.active.map(|active| active.id.clone());
     let top_app = dock.is_some() && ardia_state::pin_share::is_top_app(tab);
     let pick_window = c.window.id.clone();
     let card_other_profile = tab.profile_id != c.window.profile_id;
@@ -639,7 +600,7 @@ fn press_handlers_in(
                 if !plain_press(&click.down, clicks) {
                     return;
                 }
-                note_switch_press(pick_window.as_str(), &id, click.up.position);
+                note_switch_press(pick_window.as_str(), &id, click.up.position, None);
                 crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
             }
             emit.send(
@@ -681,6 +642,7 @@ fn press_handlers_in(
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         cx.stop_propagation();
         crate::sidebar::strip_hover::chip_pressed(&press_window, &press_tab, window, cx);
+        forget_left_page();
         if top_app && click::pop_out_press(event) {
             return;
         }
@@ -690,7 +652,7 @@ fn press_handlers_in(
         }
         let toggle = crate::keybindings::primary_held(&event.modifiers);
         if press_switches && !toggle && !event.modifiers.shift {
-            note_switch_press(&press_window, &press_tab, event.position);
+            note_switch_press(&press_window, &press_tab, event.position, left_page.clone());
             crate::sidebar::strip_counts::note_pick(&pick_window, motion_clock::now());
         }
         if event.modifiers.alt && event.modifiers.shift && !toggle {
@@ -4027,6 +3989,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let menu_emit = c.emit.clone();
     let hover_window = c.window.id.clone();
     let move_window = c.window.id.clone();
+    let move_emit = c.emit.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
     let index = super::paging_index(c);
@@ -4109,6 +4072,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             );
             if local_changed {
                 w.refresh();
+            }
+            if let Some(page) = page_beneath_drag(&move_window, &event.drag(cx).tab) {
+                move_emit.send(Msg::Store(Action::ActivateTab { tab: page }), w, cx);
             }
             if let Some(after) = hold {
                 retarget_local_later(move_window.clone(), after, w, cx);

@@ -522,18 +522,15 @@ pub struct PaneDrop {
     pub side: PaneDropSide,
 }
 
-pub const EDGE_BAND_SHARE: f32 = 0.25;
+pub const EDGE_BAND_SHARE: f32 = 1.0 / 3.0;
 pub const EDGE_BAND_MIN: f32 = 48.0;
-pub const EDGE_BAND_MAX: f32 = 180.0;
 pub const HELD_SLACK: f32 = 16.0;
 pub const DROP_PREVIEW_INSET: f32 = ardia_theme::tokens::space::S;
 pub(super) const DROP_PREVIEW_PRIORITY: usize = 3;
 pub const DROP_PREVIEW_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 
-fn edge_band(length: f32) -> f32 {
-    (length * EDGE_BAND_SHARE)
-        .clamp(EDGE_BAND_MIN, EDGE_BAND_MAX)
-        .min(length / 2.0)
+fn edge_band(length: f32, share: f32) -> f32 {
+    (length * share).max(EDGE_BAND_MIN).min(length / 2.0)
 }
 
 fn contains(rect: Rect, x: f32, y: f32) -> bool {
@@ -547,6 +544,8 @@ pub fn pane_side_at(
     sides: &[PaneDropSide],
     held: Option<PaneDropSide>,
 ) -> Option<PaneDropSide> {
+    let has_middle = sides.iter().any(|side| side.fills_pane());
+    let share = if has_middle { EDGE_BAND_SHARE } else { 0.5 };
     let mut best: Option<(PaneDropSide, f32)> = None;
     for side in sides.iter().copied().filter(|s| !s.fills_pane()) {
         let depth = match side {
@@ -555,7 +554,7 @@ pub fn pane_side_at(
             PaneDropSide::Top => y - pane.y,
             _ => pane.bottom() - y,
         };
-        let band = edge_band(if side.vertical() { pane.h } else { pane.w });
+        let band = edge_band(if side.vertical() { pane.h } else { pane.w }, share);
         if band <= 0.0 {
             continue;
         }
@@ -2054,6 +2053,27 @@ mod tests {
         );
         assert_eq!(panes[0].1, Rect::new(0.0, 0.0, 400.0, 340.0));
         assert_eq!(panes[1].1, Rect::new(0.0, 349.0, 400.0, 291.0));
+    }
+
+    #[test]
+    fn every_point_of_a_page_splits_toward_its_nearest_side() {
+        let page = Rect::new(0.0, 0.0, 1400.0, 800.0);
+        let side = |x, y| pane_side_at(page, x, y, &PaneDropSide::EDGES, None);
+        for (x, y, nearest) in [
+            (420.0, 400.0, PaneDropSide::Left),
+            (980.0, 400.0, PaneDropSide::Right),
+            (700.0, 260.0, PaneDropSide::Top),
+            (700.0, 560.0, PaneDropSide::Bottom),
+        ] {
+            assert_eq!(side(x, y), Some(nearest));
+        }
+        for step in 0..=20 {
+            let share = step as f32 / 20.0;
+            assert!(side(page.w * share, page.h / 2.0).is_some());
+            assert!(side(page.w / 2.0, page.h * share).is_some());
+        }
+        let middle = pane_side_at(page, 700.0, 400.0, &PaneDropSide::ALL, None);
+        assert_eq!(middle, Some(PaneDropSide::Center));
     }
 
     #[test]

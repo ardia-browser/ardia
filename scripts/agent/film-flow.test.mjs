@@ -39,6 +39,7 @@ import {
   clampKeyframeSec,
   computeSyncOffsets,
   executePlan,
+  serveBurstyPage,
   serveSlowPage,
   getScenario,
   makeBadgePng,
@@ -77,6 +78,7 @@ const EXPECTED_SCENARIOS = [
   "settings-strip-modes",
   "settings-filter-lists",
   "page-loading",
+  "page-loading-bursts",
   "tab-clone",
   "tab-hover-card-glass",
   "close-last-tab-home",
@@ -987,6 +989,29 @@ test("the slow page holds its headers, then streams its body in chunks, so a loa
     served.close();
   }
   assert.ok(SLOW_PAGE.headerDelayMs + SLOW_PAGE.chunks * SLOW_PAGE.chunkMs >= 6000);
+});
+
+test("the bursty page holds each image until its arrival time", async () => {
+  const held = [];
+  const schedule = (run, ms) => setTimeout(() => {
+    held.push(ms);
+    run();
+  }, 0);
+  const served = await serveBurstyPage({ arrivals: [300, 360, 1500], now: () => 1000, schedule });
+  try {
+    const body = await (await fetch(served.url)).text();
+    const images = [...body.matchAll(/src="([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(images, ["/image-0.svg", "/image-1.svg", "/image-2.svg"]);
+    for (const image of images) {
+      const response = await fetch(new URL(image, served.url));
+      assert.equal(response.headers.get("content-type"), "image/svg+xml");
+      await response.text();
+    }
+    assert.deepEqual(held, [300, 360, 1500]);
+    assert.equal((await fetch(new URL("/favicon.ico", served.url))).status, 404);
+  } finally {
+    served.close();
+  }
 });
 
 test("page-loading opens the slow page it serves for each side and closes it afterwards", async () => {

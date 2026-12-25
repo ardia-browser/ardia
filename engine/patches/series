@@ -187,16 +187,21 @@ chromium chromium-user-script-listener-per-profile.patch
 chromium chromium-hidden-window-navigate.patch
 chromium chromium-hosted-link-preview.patch linux
 chromium chromium-linux-dma-buf-modifier-bits.patch linux
+chromium chromium-hosted-location-bar-children-on-demand.patch linux,win
 chromium chromium-idle-timers-off.patch mac,linux
 chromium chromium-isolated-world-trusted-events.patch linux,win
 chromium chromium-lazy-subframe-input-hook.patch linux,win
 chromium chromium-link-to-copy.patch linux,win
+chromium chromium-hosted-omnibox-keyword-provider-only.patch linux,win
 chromium chromium-blink-memory-monitor-off.patch
 chromium chromium-selector-token-collector-fast-path.patch
 chromium chromium-html-fastpath-character-references.patch
 chromium chromium-viz-compositor-hang-watchdog.patch
 chromium chromium-regexp-interpreter-fallback.patch
 chromium chromium-console-flood-limit.patch
+chromium chromium-value-store-bloom-filter.patch
+chromium chromium-selection-direction-fast-return.patch
+chromium chromium-html-fastpath-sectioning-tags.patch
 chromium chromium-split-view-needs-new-active-tab.patch
 chromium chromium-page-storage-open-retry.patch
 chromium chromium-blank-page-embedded-document.patch

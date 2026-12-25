@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import land from "../.github/land/gate.cjs";
 import design from "../tools/lint-rules/design-system.cjs";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { test } from "node:test";
@@ -297,7 +297,13 @@ test("macOS attached tests wait for a drawable before asserting a draw, and wait
   assert.match(until, /HANG_GUARD/, `${attached}: run_main_queue_until waits for its event behind a hang guard`);
   assert.doesNotMatch(until, /for _ in 0\.\./, `${attached}: run_main_queue_until has no fixed number of turns`);
   const drawn = text.match(/fn drawn\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
-  assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the drawable, then draws`);
+  assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*wait_for_group_drawables\(window, scene\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the window's drawable and each group's, then draws`);
+  const timedDraw = rustFns(text).find((fn) => fn.name === poolCheck)?.body ?? "";
+  assert.match(
+    timedDraw,
+    /run_main_queue_until\(pool_has_room\)\);\s*gpui_macos::wait_for_drawable\(&\*window\)[^;]*;\s*gpui_macos::wait_for_group_drawables\(&\*window, &scene\)[^;]*;\s*let started = [^;]*;\s*assert!\(\s*window\.draw\(&scene\)/,
+    `${attached}: the timed fade waits for room in the pool, then for both drawables, before its clock starts (#16328)`,
+  );
 });
 
 test("sliding snapshots key PiP badges by tab instead of disabling reuse globally", () => {
@@ -342,6 +348,16 @@ test("Stateright models keep their hot paths optimized under the GPUI test profi
     const profile = profiles.find((section) => section.startsWith(`profile.test.package.${name}]`));
     assert.match(profile ?? "", /^opt-level\s*=\s*[23]\s*$/m, `${name} would run unoptimized on GPUI shards`);
   }
+});
+
+test("cargo test on a developer's machine optimizes the workspace as much as CI does, so a one-line edit doesn't wait on LLVM", () => {
+  const sections = read("Cargo.toml").split(/^\[/m);
+  const level = (name) => sections.find((section) => section.startsWith(`${name}]`))?.match(/^opt-level\s*=\s*(\d)\s*$/m)?.[1];
+  const ci = new Set([...read(".github/workflows/gpui.yml").matchAll(/^\s+CARGO_PROFILE_TEST_OPT_LEVEL: "(\d)"$/gm)].map(([, found]) => found));
+  assert.deepEqual([level("profile.test")], [...ci], "[profile.test] in Cargo.toml follows CARGO_PROFILE_TEST_OPT_LEVEL in gpui.yml");
+  const raised = [...read("scripts/ci/gpui-tests.py").matchAll(/"profile\.test\.package\.([\w-]+)\.opt-level=([1-3])"/g)];
+  assert.ok(raised.length, "gpui-tests.py raises some packages above the workspace");
+  for (const [, name, found] of raised) assert.equal(level(`profile.test.package.${name}`), found, `${name}'s test opt-level in Cargo.toml`);
 });
 
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
@@ -412,6 +428,18 @@ test("Copy Link shows its toast before asking the page anything and never waits 
   const commands = production(read(`${ui}/window/commands.rs`));
   const copy = block(commands, /fn copy_url\([^{]+\{([\s\S]*?)\n    \}/, "copy_url");
   assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
+});
+
+test("a link from another app never reads its rules on the main thread (#13392)", () => {
+  for (const path of ["coordinator/links.rs", "launch_open.rs", "launch_open/handoff.rs", "control_decide/outside_links.rs"]) {
+    const source = production(read(`${app}/${path}`));
+    assert.doesNotMatch(source, /\bdecide_opening_then\(|\bactive_decide_hooks\b/, `${path} must use decide_outside_opening_then or with_link_rules`);
+  }
+  const boot = production(read(`${app}/boot.rs`));
+  const configs = boot.match(/\bCoordinatorConfig \{/g) ?? [];
+  assert.equal((boot.match(/link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,/g) ?? []).length, configs.length, "every launch bounds the wait for a link's rules");
+  const kept = production(read(`${app}/automation_rules/link_rules.rs`));
+  assert.match(kept, /LINK_RULES_WAIT: Duration = Duration::from_millis\([1-8]\);/, "the wait stays under a frame");
 });
 
 test("search suggestions are asked for only where typing is waited out and the search engine's rest is kept (#13284)", () => {
@@ -988,6 +1016,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
   assert.match(production(read(metal)), /\(!self\.uses_chrome_surfaces\(\)\)\.then_some\(drawable\)/);
   assert.match(body(metal, "draw"), /self\.observe_display_time\(&drawable\)/);
+  assert.match(body(metal, "draw"), /command_buffer\.addCompletedHandler\(RcBlock::as_ptr\(&self\.failed_frame_observer\)\);[\s\S]*?if transactional \{[\s\S]*?command_buffer\.commit\(\);/, "every window frame reports a GPU failure, however it is presented (#10244)");
   assert.match(body(metal, "observe_display_time"), /self\.observable_drawable\(drawable\)[\s\S]*?submitted\.set\(observed\.map\([\s\S]*?if let Some\(drawable\) = observed \{\s*unsafe \{ drawable\.addPresentedHandler/);
   assert.match(present, /this\.renderer\.observable_drawable\(drawable\)[\s\S]*?frames\.watch_gesture_display\(drawable\)[\s\S]*?log\.watch\(drawable,/);
   assert.match(delivery("present_ready"), /let Some\(drawable\) = present\.observable_drawable\(\)\s*\{\s*log\.watch_input\(drawable,/);
@@ -1004,12 +1033,22 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   }
 });
 
+test("only Copy Diagnostics reads the GPU's failed frames, so they never leave the Mac by themselves (#16293)", () => {
+  const readers = globSync("crates/**/*.rs", { cwd: root }).filter((file) => read(file).includes("gpu_frame_failures"));
+  assert.deepEqual(readers, ["crates/ardia-app/src/graphics_report.rs"]);
+  assert.match(read("crates/ardia-app/src/shell/effects.rs"), /ShellEffect::CopyDiagnostics\(text\) => \{\s*let graphics = crate::graphics_report::lines\(cx\);\s*cx\.write_to_clipboard/);
+  const users = globSync("crates/**/*.rs", { cwd: root }).filter((file) => read(file).includes("graphics_report::"));
+  assert.deepEqual(users, ["crates/ardia-app/src/shell/effects.rs"]);
+});
+
 test("consecutive macOS chrome frames leave the drawable pool available", () => {
   const source = read("third_party/gpui/gpui_platform/tests/attached_macos.rs");
   const fade = rustFns(source).find((fn) => fn.name === "own_window_fades_a_material_and_its_content_as_one_layer").body;
   const timed = fade.slice(fade.indexOf("let fade_frames"));
   assert.equal(matches(timed, /(window\.draw)\(/g).length, 1);
-  assert.doesNotMatch(timed, /wait_for_last_frame|CATransaction|run_main_queue_until/);
+  assert.doesNotMatch(timed, /wait_for_last_frame|CATransaction/);
+  assert.equal(matches(timed, /(run_main_queue_until)\(/g).length, 1);
+  assert.match(fade, /let pool_has_room = \|\| \{\s*window\.debug_state\(\)\["renderer"\]\["deferred_presents_pending"\]\s*\.as_u64\(\)\s*\.is_some_and\(\|pending\| pending < 2\)\s*\};/, "the timed fade waits only for room, never for an empty queue, so its frames still overlap");
   assert.match(timed, /fade_frames\(false\)[\s\S]*?fade_frames\(true\)[\s\S]*?composited\("frames"\) - before, 18[\s\S]*?"unavailable_drawables"\], 0/);
   const pressure = rustFns(read("third_party/gpui/gpui_apple/src/metal_renderer.rs")).find((fn) => fn.name === "consecutive_chrome_frames_share_the_last_available_drawable").body;
   assert.match(pressure, /1\.\.layer\.maximumDrawableCount\(\)[\s\S]*?layer\.nextDrawable\(\)[\s\S]*?for _ in 0\.\.6[\s\S]*?renderer\.draw\(/);
@@ -3681,7 +3720,7 @@ function checkRustStructure(paths, ceilings, source = read) {
 }
 
 const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
-  .split("\0").filter(Boolean).sort();
+  .split("\0").filter((path) => path && existsSync(join(root, path))).sort();
 
 test("release builds can't read the debug switches (#12100)", () => {
   const switched = crateRustPaths.filter((path) => /"ARDIA_DEBUG_/.test(read(path)));
@@ -3720,6 +3759,89 @@ test("the source path guard catches slash literals and variable paths but allows
   assert.match('site.file().rsplit(r#"/src/"#)', rawFileMatch);
   assert.doesNotMatch('site.file().ends_with("marquee.rs")', rawFileMatch);
   assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
+});
+
+function guardsMadeTooEarly(text) {
+  const code = blankLiterals(withoutComments(text));
+  const guards = new Set([...code.matchAll(/\bDrop\s+for\s+(?:\w+::)*(\w+)/g)].map(([, name]) => name));
+  const impls = [...code.matchAll(/\bimpl\b[^{};]*\{/g)].map((match) => {
+    const open = match.index + match[0].length - 1;
+    const header = match[0].slice(4, -1).replace(/^\s*<[^{}]*?>\s+/, "").split(/\bwhere\b/)[0];
+    return { open, end: closingBrace(code, open), name: header.split(/\sfor\s/).at(-1).match(/(?:\w+::)*(\w+)/)?.[1] };
+  });
+  return [...code.matchAll(/\.\s*then_some\s*\(\s*(?:\w+::)*?(Self|[A-Z]\w*)\s*[({:]/g)].flatMap((match) => {
+    const around = impls.filter(({ open, end }) => open < match.index && match.index < end).at(-1);
+    const name = match[1] === "Self" ? around?.name : match[1];
+    return guards.has(name) ? [name] : [];
+  });
+}
+
+test("then_some never makes a value that cleans up when it is dropped (#16332)", () => {
+  const early = crateRustPaths.flatMap((path) => guardsMadeTooEarly(read(path)).map((name) => `${path}: ${name}`));
+  assert.deepEqual(early, [], "then_some makes its value before it checks, so a refused one still runs its cleanup: return None first");
+});
+
+test("the early guard check tells guards from plain values", () => {
+  const guard = "struct Guard<'a>(&'a Flag);\nimpl Drop for Guard<'_> { fn drop(&mut self) { self.0.clear(); } }\n";
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then_some(Guard(f)) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free()\n    .then_some(Guard { flag: f }) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then_some(Guard::new(f)) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}impl<'a> Guard<'a> { fn of(f: &'a Flag) -> Option<Self> { f.free().then_some(Self(f)) } }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then(|| Guard(f)) }`), []);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}impl Plain { fn of(n: u8) -> Option<Self> { (n > 0).then_some(Self(n)) } }`), []);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn first(guard: &Guard<'_>) -> Option<u8> { guard.0.free().then_some(1) }`), []);
+});
+
+const crashHandledIn = {
+  "crates/ardia-app/src/app_icon_choice/mod.rs warm": "fill",
+  "crates/ardia-app/src/app_icon_choice/platform.rs save": "write_until_settled",
+  "crates/ardia-app/src/plugins/v3/hot_reload/mod.rs settle": "drain",
+  "crates/ardia-app/src/plugins/v3/hot_reload/mod.rs track_replacing": "drain",
+  "crates/ardia-app/src/system_state/mod.rs ask_for_power": "read_power_while_asked",
+};
+const markOutlivesNoCrash = {
+  "crates/ardia-app/src/favicons.rs start_with_prune_idle": "the mark means pruned once",
+  "crates/ardia-app/src/find_replace.rs queue_find_work": "the work runs on the main thread, where a crash ends the app",
+  "crates/ardia-app/src/idle_profiles/deletion.rs delete_profile_once_saved": "the mark means told once",
+  "crates/ardia-app/src/link_activation/mac/stage_manager.rs watch": "the watcher starts once",
+  "crates/ardia-app/src/native_messaging/macos.rs resync_after_activation": "the mark goes back before the work",
+  "crates/ardia-app/src/webkit/notifications.rs show_web_notification": "the mark means shown once",
+  "crates/ardia-mobile/src/omnibox.rs schedule": "the mark goes back before the work",
+  "crates/ardia-webkit/src/site_data.rs save_soon_on": "the mark goes back before the work",
+};
+const handlesCrash = /\bIfItCrashes\(|\bcatch_unwind\(|\blet _\w+ = \w*Guard\b/;
+
+function marksKeptByACrash(text) {
+  const code = blankLiterals(production(text));
+  return [...code.matchAll(/\bfn (\w+)/g)].flatMap((match) => {
+    const open = code.indexOf("{", match.index);
+    const end = code.indexOf(";", match.index);
+    if (open < 0 || (end >= 0 && end < open)) return [];
+    const body = code.slice(open, closingBrace(code, open) + 1);
+    const marks = /\.swap\(\s*true\s*,|\bcompare_exchange(?:_weak)?\(\s*false\s*,\s*true\b|\bmem::replace\(\s*&mut [\w.]+\s*,\s*true\s*\)/.test(body);
+    const starts = /\.spawn\(|\b(?:thread|utility)_under\(|\bspawn_\w+\(|\bstart_\w*(?:thread|worker|writer)\(/.test(body);
+    return marks && starts && !handlesCrash.test(body) ? [match[1]] : [];
+  });
+}
+
+test("a crash in a background thread never leaves its running mark behind (#16210)", () => {
+  const kept = crateRustPaths.flatMap((path) => marksKeptByACrash(read(path)).map((name) => `${path} ${name}`)).sort();
+  assert.deepEqual(kept, Object.keys({ ...crashHandledIn, ...markOutlivesNoCrash }).sort(), "give the mark back with IfItCrashes, or catch the crash and go on; drop entries that no longer apply");
+  for (const [entry, handler] of Object.entries(crashHandledIn)) {
+    assert.match(functionBody(production(read(entry.split(" ")[0])), handler) ?? "", handlesCrash, `${entry}: ${handler} must handle a crash`);
+  }
+});
+
+test("the running mark check tells kept marks from handled ones", () => {
+  const work = (mark, start) => `fn go(&self) { if ${mark} { return; } ${start} }`;
+  const spawn = "std::thread::Builder::new().spawn(move || { work(); BUSY.store(false, Release); });";
+  assert.deepEqual(marksKeptByACrash(work("BUSY.swap(true, AcqRel)", spawn)), ["go"]);
+  assert.deepEqual(marksKeptByACrash(work("std::mem::replace(&mut state.busy, true)", "counted::thread_under(NAME, token, job);")), ["go"]);
+  assert.deepEqual(marksKeptByACrash(work("BUSY.compare_exchange(false, true, AcqRel, Acquire).is_err()", "self.spawn_worker();")), ["go"]);
+  assert.deepEqual(marksKeptByACrash(work("BUSY.swap(true, AcqRel)", spawn.replace("work();", "let _claim = IfItCrashes(free); work();"))), []);
+  assert.deepEqual(marksKeptByACrash(work("BUSY.swap(true, AcqRel)", spawn.replace("work();", "let _guard = BusyGuard; work();"))), []);
+  assert.deepEqual(marksKeptByACrash(work("BUSY.swap(true, AcqRel)", "work();")), []);
+  assert.deepEqual(marksKeptByACrash(work("BUSY.load(Acquire)", spawn)), []);
 });
 
 test("a caught GPU call catches every kind of error, since any other kind ends the app (#14034)", () => {

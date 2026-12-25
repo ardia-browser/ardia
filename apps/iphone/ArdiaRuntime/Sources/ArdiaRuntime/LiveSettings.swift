@@ -89,6 +89,7 @@ public final class LiveSettings: SettingsServices {
     if keys.isEmpty { keys = SettingsBridge.coreKeys(settings) }
     var next: [SettingsKey: SettingsValue] = [:]
     for (key, core) in keys { next[key] = SettingsBridge.appValue(settings.get(key: core), for: key) }
+    for key in SettingsBridge.unchosen(settings) { next[key] = .unset }
     if next != values { values = next }
     UserDefaults.standard.set(bool(.pageSummaries), forKey: SettingsKey.pageSummaries.rawValue)
   }
@@ -108,7 +109,7 @@ public final class LiveSettings: SettingsServices {
       return
     }
     switch key {
-    case .searchEngine, .searchSuggestions: runtime.configureOmnibox(client, customEngines: runtime.syncView?.search?.customEngines ?? [])
+    case .searchEngine, .searchSuggestions, .switchToOpenTab: runtime.configureOmnibox(client, customEngines: runtime.syncView?.search?.customEngines ?? [])
     case .blockingAds, .blockingTrackers, .blockingCookieBanners: hooks.refreshBlocking()
     case .nightShade: hooks.nightShadeChanged()
     case .talkToMe, .talkToMeVoice, .talkToMeSpeed: SettingsBridge.updateOldTalkToMe(key, to: self.value(key), defaults: .standard)

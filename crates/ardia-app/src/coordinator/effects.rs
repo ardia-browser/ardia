@@ -61,6 +61,7 @@ pub enum ShellEffect {
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
+    CopyDiagnostics(String),
     CopyImage(Vec<u8>),
     Quit,
     WindowsRanOut,

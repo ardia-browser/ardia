@@ -130,6 +130,10 @@ struct ArdiaApp: App {
     )
   }
 
+  private var barPreferences: BarPreferences {
+    BarPreferences(matchesPage: settings.bool(.barMatchesPage), tinted: settings.choice(.barTint, as: BarTint.self) == .bar)
+  }
+
   private var duoPageEdge: DuoMetrics.CardEdge {
     guard let settings = live?.settings else { return DuoMetrics.wideCardEdge(pageBorder: true, cornerRadius: Double(DuoMetrics.cardRadius)) }
     return DuoMetrics.wideCardEdge(pageBorder: settings.bool(.pageBorder), cornerRadius: settings.number(.pageCornerRadius))
@@ -149,6 +153,7 @@ struct ArdiaApp: App {
             .environment(\.deckTransition, deck.transition)
             .environment(\.settingsServices, settings)
             .environment(\.mediaPreferences, mediaPreferences)
+            .environment(\.barPreferences, barPreferences)
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
             .environment(\.designSystemGallery, BuildFlags.isTestBuild ? .designSystemGallery : nil)

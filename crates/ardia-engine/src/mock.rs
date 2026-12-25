@@ -158,6 +158,7 @@ struct MockState {
     lacks_sleep_if_unused: bool,
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
+    idle_unload_error: Option<EngineError>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -1488,7 +1489,7 @@ impl BrowserEngine for MockBrowserEngine {
 
     fn unload_idle_profile(&self, profile: EngineProfileId) -> EngineResult<String> {
         let mut state = self.state.lock();
-        state.profile(profile)?;
+        state.check_idle_unload(profile)?;
         let busy = state
             .tabs
             .values()

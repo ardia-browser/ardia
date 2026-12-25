@@ -122,6 +122,9 @@ impl LocalFiles<'_> {
     }
 
     pub fn send(&self, scope: &str, url: &str) -> Result<FileRecord, Refusal> {
+        if !self.vault.carries_files() {
+            return Err(Refusal::TryLater);
+        }
         let (name, kind, bytes) = self.read_shareable(url)?;
         let record = FileRecord {
             name,
@@ -137,6 +140,9 @@ impl LocalFiles<'_> {
     }
 
     pub fn receive(&self, scope: &str, record: &FileRecord) -> Received {
+        if !self.vault.carries_files() {
+            return Received::Waiting;
+        }
         let bytes = match self.vault.read_blob(scope, &record.blob, record.size) {
             BlobRead::Waiting => return Received::Waiting,
             BlobRead::Refused => return Received::Refused,

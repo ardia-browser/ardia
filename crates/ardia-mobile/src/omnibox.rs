@@ -11,7 +11,7 @@ use ardia_omnibox::suggest::{
     build_suggestions,
 };
 use ardia_omnibox::suggest_pace::SuggestPacer;
-use ardia_omnibox::url::{InputKind as InnerKind, classify, resolve_input};
+use ardia_omnibox::url::{InputKind as InnerKind, classify, has_known_scheme, resolve_input};
 use ardia_omnibox::{Millis, TabId};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -518,6 +518,9 @@ impl Omnibox {
 
     #[must_use]
     pub fn remote_request(&self, query: String) -> Option<String> {
+        if has_known_scheme(query.trim()) {
+            return None;
+        }
         let omnibox = &self.inner.omnibox;
         let request = omnibox.config().engine.suggest_request(&query)?;
         let resting = omnibox

@@ -892,10 +892,8 @@ pub(crate) fn settling_rig_in(
 
 #[test]
 fn without_a_thread_an_answer_is_saved_later_and_a_refusal_ends_at_once() {
-    use Outcome::{Always, Deny, HalfHour, Left, Once, Stopped, Timeout, Unshown};
-    for outcome in [
-        HalfHour, Always, Once, Deny, Unshown, Timeout, Left, Stopped,
-    ] {
+    use Outcome::{Always, Busy, Deny, HalfHour, Once, Replaced, Unshown};
+    for outcome in [HalfHour, Always, Once, Deny, Unshown, Replaced, Busy] {
         let dir = tempfile::tempdir().unwrap();
         let (app, gate) = settling_rig_in(Some(dir.path().to_path_buf()));
         gate.refuses_threads.store(true, Ordering::Release);

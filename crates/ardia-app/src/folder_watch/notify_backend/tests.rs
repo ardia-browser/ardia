@@ -20,8 +20,13 @@ thread_local! {
 fn a_watcher_without_a_thread_starts_by_itself_and_reports_what_it_missed() {
     let dir = tempfile::tempdir().unwrap();
     REFUSES_THREADS.set(true);
-    let (watcher, rx, roots) = watch_channel(&[dir.path().to_path_buf()]);
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::new(Box::new(move |hits| {
+        let _ = tx.send(hits);
+    }));
     REFUSES_THREADS.set(false);
+    let roots = vec![to_s(dir.path())];
+    watcher.watch(roots.clone());
     assert!(!watcher.watching());
     std::fs::write(dir.path().join("missed"), "1").unwrap();
     assert!(rx.try_recv().is_err());

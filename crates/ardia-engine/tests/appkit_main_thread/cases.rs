@@ -11,8 +11,8 @@ mod appkit {
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSWindow,
-        NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
+        NSWindow, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use serde_json::{Value, json};
@@ -1141,54 +1141,21 @@ mod appkit {
         }
     }
 
-    fn a_menu_item_is_greyed_in_place(mtm: MainThreadMarker) -> Result<(), String> {
-        use ardia_engine::macos::menu::{ItemEnabled, set_items_enabled};
-        let bar = dia_menu_bar(&context());
-        bar.install().map_err(|e| e.to_string())?;
-        let places = bar.command_places();
-        let menu = NSApplication::sharedApplication(mtm)
-            .mainMenu()
-            .ok_or("no main menu")?;
-        for (title, command, arg) in [
-            ("Stop", "stop", None),
-            ("Find\u{2026}", "findInPage", None),
-            ("Always", "setBookmarksBar", Some("always")),
-        ] {
-            let place = places
-                .iter()
-                .find(|place| place.command == command && place.arg.as_deref() == arg)
-                .ok_or("no place")?;
-            let mut holder = menu.clone();
-            for index in &place.menu {
-                holder = holder
-                    .itemAtIndex(*index as isize)
-                    .and_then(|item| item.submenu())
-                    .ok_or("no submenu")?;
-            }
-            let item = (0..holder.numberOfItems())
-                .filter_map(|i| holder.itemAtIndex(i))
-                .find(|item| item.title().to_string() == title)
-                .ok_or(title)?;
-            for enabled in [false, true, false] {
-                set_items_enabled(&[ItemEnabled {
-                    enabled,
-                    ..place.clone()
-                }])
-                .map_err(|e| e.to_string())?;
-                ensure(
-                    item.isEnabled() == enabled,
-                    format!("{title} enabled {enabled}"),
-                )?;
-                if arg.is_some() {
-                    let others = (0..holder.numberOfItems())
-                        .filter_map(|i| holder.itemAtIndex(i))
-                        .filter(|other| !other.isSeparatorItem() && other.title().to_string() != title);
-                    for other in others {
-                        ensure(other.isEnabled(), "only the asked argument changes")?;
-                    }
+    fn enabled_commands(menu: &NSMenu) -> Vec<String> {
+        (0..menu.numberOfItems())
+            .filter_map(|i| menu.itemAtIndex(i))
+            .flat_map(|item| match item.submenu() {
+                Some(inside) => enabled_commands(&inside),
+                None if item.action() == Some(objc2::sel!(perform:)) && item.isEnabled() => {
+                    vec![item.title().to_string()]
                 }
-            }
-        }
+                None => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn menu_items_are_greyed_in_place(mtm: MainThreadMarker) -> Result<(), String> {
+        use ardia_engine::macos::menu::{ItemEnabled, set_items_enabled};
         let link = |id: &str| MenuBookmark {
             id: id.into(),
             title: id.into(),
@@ -1204,39 +1171,56 @@ mod appkit {
         let bar = dia_menu_bar(&MenuContext {
             bookmarks: MenuBookmarks {
                 bar: vec![link("first"), folder],
+                other: vec![link("other")],
                 ..MenuBookmarks::default()
-            },
+            }
+            .into(),
             ..context()
         });
         bar.install().map_err(|e| e.to_string())?;
-        let places: Vec<ItemEnabled> = bar
-            .command_places()
-            .into_iter()
-            .filter(|place| place.command == "openBookmark")
-            .collect();
-        ensure(places.len() == 1, "one place stands for every bookmark")?;
-        let submenu = |menu: &NSMenu, title: &str| {
-            (0..menu.numberOfItems())
-                .filter_map(|i| menu.itemAtIndex(i)?.submenu())
-                .find(|menu| menu.title().to_string() == title)
+        let menu = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .ok_or("no main menu")?;
+        let window = submenu_at(&menu, 8)?;
+        let added = NSMenuItem::new(mtm);
+        added.setSubmenu(Some(&NSMenu::new(mtm)));
+        window.insertItem_atIndex(&added, 3);
+        let places = bar.command_places();
+        let set = |enabled: bool, chosen: &dyn Fn(&ItemEnabled) -> bool| {
+            let items: Vec<ItemEnabled> = places
+                .iter()
+                .filter(|place| chosen(place))
+                .map(|place| ItemEnabled {
+                    enabled,
+                    ..place.clone()
+                })
+                .collect();
+            set_items_enabled(&items).map_err(|e| e.to_string())
         };
-        let shown = submenu(&menu, "Bookmarks")
-            .and_then(|menu| submenu(&menu, "Bookmarks Bar"))
-            .ok_or("no Bookmarks Bar menu")?;
-        let inside = submenu(&shown, "Folder").ok_or("no folder menu")?;
-        for enabled in [false, true] {
-            set_items_enabled(&[ItemEnabled {
-                enabled,
-                ..places[0].clone()
-            }])
-            .map_err(|e| e.to_string())?;
-            for (menu, what) in [(&shown, "first"), (&inside, "inside")] {
-                let item = menu.itemAtIndex(0).ok_or(what)?;
-                ensure(item.title().to_string() == what, format!("found {what}"))?;
-                ensure(item.isEnabled() == enabled, format!("{what} enabled {enabled}"))?;
-            }
+        let shown = || {
+            let mut titles = enabled_commands(&menu);
+            titles.retain(|title| !["Recently Closed", "Empty"].contains(&title.as_str()));
+            titles
+        };
+        let all = shown();
+        for (command, arg, titles) in [
+            ("stop", None, vec!["Stop"]),
+            ("setBookmarksBar", Some("always"), vec!["Always"]),
+            ("switchProfile", Some("p2"), vec!["Work"]),
+            ("openBookmark", None, vec!["first", "inside", "other"]),
+        ] {
+            set(false, &|_| true)?;
+            let left = shown();
+            ensure(left.is_empty(), format!("still enabled: {left:?}"))?;
+            set(true, &|place| {
+                place.command == command && place.arg.as_deref() == arg
+            })?;
+            let on = shown();
+            ensure(on == titles, format!("{command} enabled {on:?}"))?;
         }
-        Ok(())
+        set(true, &|_| true)?;
+        window.removeItem(&added);
+        ensure(shown() == all, "every item is back on")
     }
 
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
@@ -2242,8 +2226,8 @@ mod appkit {
                 menu_installs_as_the_main_menu,
             ),
             (
-                "a menu item is greyed in place",
-                a_menu_item_is_greyed_in_place,
+                "menu items are greyed in place",
+                menu_items_are_greyed_in_place,
             ),
             (
                 "an Edit menu rebuild keeps Emoji & Symbols",

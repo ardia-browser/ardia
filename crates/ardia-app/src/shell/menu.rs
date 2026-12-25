@@ -295,6 +295,7 @@ impl Shell {
         let available = |command: &str, arg: Option<&str>| {
             coordinator.command_enabled_in(&state, window, &live_marks, command, arg)
         };
+        let mut titles = self.coordinator.menu_titles(&state);
         let tile_pin = available("togglePin", Some("tile"));
         let draws_its_own_menus = self.mode == ShellMode::Standalone;
         let mut marks = live_marks.clone();
@@ -303,7 +304,6 @@ impl Shell {
                 .disabled
                 .retain(|command| native::stores_greying(command));
         }
-        let mut titles = self.coordinator.menu_titles(&state);
         if tile_pin {
             titles.push(("togglePin:tile", native::TILE_PIN_TITLE));
         }

@@ -8,7 +8,7 @@ use crate::macos::{call_json, ensure_bridge_host, ffi};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemEnabled {
-    pub menu: Vec<usize>,
+    pub menu: Vec<String>,
     pub command: String,
     pub arg: Option<String>,
     pub every: bool,
@@ -40,8 +40,8 @@ impl MenuBar {
     }
 
     pub fn command_places(&self) -> Vec<ItemEnabled> {
-        fn walk(items: &[MenuItem], at: &[usize], out: &mut Vec<ItemEnabled>) {
-            for (index, item) in items.iter().enumerate() {
+        fn walk(items: &[MenuItem], at: &[String], out: &mut Vec<ItemEnabled>) {
+            for item in items {
                 match item {
                     MenuItem::Command(c) if c.command != "noop" => {
                         let every = SAME_FOR_EVERY_ARG.contains(&c.command.as_str());
@@ -59,14 +59,16 @@ impl MenuBar {
                             });
                         }
                     }
-                    MenuItem::Submenu(menu) => walk(&menu.items, &[at, &[index]].concat(), out),
+                    MenuItem::Submenu(menu) => {
+                        walk(&menu.items, &[at, &[menu.title.clone()]].concat(), out);
+                    }
                     _ => {}
                 }
             }
         }
         let mut out = Vec::new();
-        for (index, menu) in self.menus.iter().enumerate() {
-            walk(&menu.items, &[index], &mut out);
+        for menu in &self.menus {
+            walk(&menu.items, std::slice::from_ref(&menu.title), &mut out);
         }
         out
     }

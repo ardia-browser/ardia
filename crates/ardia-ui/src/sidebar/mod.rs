@@ -917,16 +917,12 @@ fn native_rows(
             profile.as_str(),
         ))
         .children(active_glide)
+        .when(tiles_above == Some(false), |this| {
+            let gap = sidebar::gap_under_scrolling_pins(pinned_rows);
+            this.child(div().flex_none().h(px(gap)))
+        })
         .when(pinned_rows, |this| {
-            this.child(
-                div()
-                    .when(tiles_above == Some(false), |this| {
-                        this.mt(px(sidebar::pinned_to_list()))
-                    })
-                    .flex()
-                    .flex_col()
-                    .children(pinned),
-            )
+            this.child(div().flex().flex_col().children(pinned))
         })
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
@@ -938,7 +934,9 @@ fn native_rows(
             };
             this.child(
                 div()
-                    .when(lift, |this| this.mt(px(-DOCKED_TILES_GAP)))
+                    .when(lift, |this| {
+                        this.mt(px(-DOCKED_TILES_GAP.min(sidebar::pinned_to_list())))
+                    })
                     .when(!lift && align > 0.0, |this| this.mt(px(-align)))
                     .child(clear_divider::clear_divider(c, profile, clearable)),
             )

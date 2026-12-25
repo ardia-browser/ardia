@@ -105,3 +105,42 @@ fn a_theme_spaces_the_top_apps_and_the_list_under_them(cx: &mut TestAppContext) 
     assert_eq!(themed.0, gpui::px(10.0));
     assert_eq!(themed.1 - stock.1, gpui::px(28.0 - sidebar::PINNED_TO_LIST));
 }
+
+#[gpui::test]
+fn a_themes_gap_under_the_top_apps_holds_when_they_scroll_and_nothing_is_pinned(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tiles: Vec<_> = (0..24)
+        .map(|i| browser.new_tab(cx, &format!("https://tile-{i}.test/")))
+        .collect();
+    for tab in &tiles {
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
+    }
+    let tab = browser.new_tab(cx, "https://ordinary.test/");
+    let [first_tile, last_tile]: [&'static str; 2] =
+        [&tiles[0], &tiles[23]].map(|tile| &*format!("tile:{tile}").leak());
+    let mut stock = Vec::new();
+    for themed in [false, true] {
+        let _look = themed.then(|| wear(serde_json::json!({"metrics": {"pinnedToList": 28}})));
+        cx.update(|cx| crate::scale::sync(&browser.state(), cx));
+        for (index, height) in [1000.0, 500.0].into_iter().enumerate() {
+            cx.simulate_window_resize(
+                browser.handle.into(),
+                gpui::size(gpui::px(1000.0), gpui::px(height)),
+            );
+            browser.redraw(cx);
+            browser.settle_rows(cx);
+            let last = browser.drawn(cx, last_tile);
+            let grid = last.bottom() - browser.drawn(cx, first_tile).top();
+            let share = browser.drawn(cx, "sidebar-pages").size.height * crate::sidebar::DOCK_SHARE;
+            assert_eq!(grid > share, index == 1, "the grid scrolls only when short");
+            let gap = browser.drawn(cx, row_selector(&tab)).top() - last.bottom();
+            if themed {
+                assert_eq!(gap - stock[index], gpui::px(22.0), "at {height} pt");
+            } else {
+                stock.push(gap);
+            }
+        }
+    }
+}

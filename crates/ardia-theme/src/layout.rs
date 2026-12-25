@@ -407,6 +407,14 @@ pub mod sidebar {
         row_metrics().pinned_to_list
     }
 
+    pub fn gap_under_scrolling_pins(pinned_rows: bool) -> f32 {
+        if pinned_rows {
+            pinned_to_list()
+        } else {
+            (pinned_to_list() - PINNED_TO_LIST).max(0.0)
+        }
+    }
+
     pub fn group_radius() -> f32 {
         crate::tokens::radius::card().min(crate::tokens::capsule(row_height()))
     }

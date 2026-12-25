@@ -10,12 +10,12 @@ pub(super) fn dispatch_from_ui(app: &AppCoordinator, action: Action) {
 }
 
 pub(super) fn dispatch_batch(app: &AppCoordinator, actions: Vec<Action>) {
-    let before = app.store.snapshot();
+    let before = app.shown_state();
     let has_restore = actions
         .iter()
         .any(|action| matches!(action, Action::RestoreClosed { .. }));
     if app.store.dispatch_batch(actions).is_ok() && has_restore {
-        let after = app.store.snapshot();
+        let after = app.shown_state();
         let mut profiles = std::collections::HashSet::new();
         for (id, tab) in after.tabs.iter() {
             if !before.tabs.contains_key(id) {

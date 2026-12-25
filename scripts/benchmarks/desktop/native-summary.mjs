@@ -99,6 +99,8 @@ export function summary(res) {
   add("tab switch → shown (median of 16 per run)", S.map((r) => median(r.tabSwitch)), "ms");
   add("new tab → first paint (median of 5 per run)", S.map((r) => median(r.newTab)), "ms");
   add("new tab → its page's first frame (median of 5 per run)", S.map((r) => median(r.newTabFrame ?? [])), "ms");
+  add("new tab after a 5 s pause → first paint (median of 5 per run)", S.map((r) => median(r.pausedTab ?? [])), "ms");
+  add("new tab after a 5 s pause → its page's first frame (median of 5 per run)", S.map((r) => median(r.pausedTabFrame ?? [])), "ms");
   const W = [...S, ...(res.windows ?? [])];
   add("new window → on screen (median per run)", W.map((r) => median(r.newWindow.map((w) => w.window))), "ms");
   add("new window → on screen with its content (median per run)", W.map((r) => median(r.newWindow.map((w) => w.withContent))), "ms");

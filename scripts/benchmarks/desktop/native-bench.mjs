@@ -166,6 +166,8 @@
 //   tab switch → shown                      sessionRun  switch: ac.actions.switchToTab → the page's visibilitychange to
 //                                                        visible + 2 rAFs (16 per run, among 20 tabs)
 //   new tab → first paint / first frame     sessionRun  newtab: store newTab → the new page's FCP / first rAF (5 per run)
+//   new tab after a 5 s pause → …           sessionRun  newtab: the same after 5 s without a new tab, as the run's last
+//                                                        step with only the seed tab open (5 per run)
 //   new window → on screen                  newWindow   ac.actions.openWindow → acperf newwindow (2 ms polls; ≥ 300×200,
 //                                                        alpha > 0). 3 per session run (newwindow), 8 per windows run
 //   new window → on screen with its content newWindow   the later of that and acmark's commit for that window
@@ -1296,6 +1298,7 @@ async function coldProfilesRun(side, i) {
   side.results.coldprofiles.push(r);
 }
 
+const NEW_TAB_PAUSE_MS = 5000;
 const SESSION_PARTS = ["idle", "memory", "switch", "newtab", "newwindow"];
 
 const QUICK = { switches: 8, swipes: 6, pageSwipes: 4, windows: 4, swipeWindowMs: 700 };
@@ -1466,11 +1469,20 @@ async function quickRun(side, i) {
 
 const jsHeap = (app) => app.gpui ? Promise.resolve(null) : app.run(`const s = globalThis.HermesInternal?.getInstrumentedStats?.(); return s ? { heapMB: s.js_heapSize / 1048576, allocatedMB: s.js_allocatedBytes / 1048576 } : null;`).catch(() => null);
 
+async function timeNewTab(app, r, id, paint, frame) {
+  const hidden = await throttled(app);
+  const at = await ops.newTab(app, `${base()}/static?id=${id}`);
+  const s = await app.pageState(`id=${id}`, 20_000, (st) => st.fcp);
+  if (hidden) r.throttled.newTab++;
+  paint.push(s && !hidden ? s.fcp - at : NaN);
+  frame.push(s?.frame && !hidden ? s.frame - at : NaN);
+}
+
 async function sessionRun(side, i, parts) {
   const has = (part) => parts.has(part);
   const secs = +opt.idle;
   const app = new Instance(side, freshDir(side, `session-${i}`));
-  const r = { memory: {}, heap: {}, idle: {}, tabSwitch: [], newTab: [], newTabFrame: [], newWindow: [], processes: {}, throttled: { tabSwitch: 0, newTab: 0 } };
+  const r = { memory: {}, heap: {}, idle: {}, tabSwitch: [], newTab: [], newTabFrame: [], pausedTab: [], pausedTabFrame: [], newWindow: [], processes: {}, throttled: { tabSwitch: 0, newTab: 0 } };
   if (parts.size < SESSION_PARTS.length) r.parts = [...parts];
   try {
     await app.launch();
@@ -1512,12 +1524,7 @@ async function sessionRun(side, i, parts) {
     }
 
     for (let k = 0; k < (has("newtab") ? 5 : 0); k++) {
-      const hidden = await throttled(app);
-      const at = await ops.newTab(app, `${base()}/static?id=n${k}`);
-      const s = await app.pageState(`id=n${k}`, 20_000, (st) => st.fcp);
-      if (hidden) r.throttled.newTab++;
-      r.newTab.push(s && !hidden ? s.fcp - at : NaN);
-      r.newTabFrame.push(s?.frame && !hidden ? s.frame - at : NaN);
+      await timeNewTab(app, r, `n${k}`, r.newTab, r.newTabFrame);
       await sleep(800);
     }
     if (has("newtab")) await ops.closeNewTabs(app);
@@ -1537,10 +1544,16 @@ async function sessionRun(side, i, parts) {
       r.heap.closed = await jsHeap(app);
       r.processes.closed = r.memory.closed.processes;
     }
+
+    if (has("newtab") && !has("memory")) await ops.closeToSeed(app);
+    for (let k = 0; k < (has("newtab") ? 5 : 0); k++) {
+      await sleep(NEW_TAB_PAUSE_MS);
+      await timeNewTab(app, r, `p${k}`, r.pausedTab, r.pausedTabFrame);
+    }
   } finally {
     await app.done();
   }
-  log(`${side.tag}session ${i}:`, JSON.stringify({ idle: r.idle, mem: Object.fromEntries(Object.entries(r.memory).map(([k, v]) => [k, Math.round(v.totalMB)])), sw: r.tabSwitch, nt: r.newTab, nw: r.newWindow }));
+  log(`${side.tag}session ${i}:`, JSON.stringify({ idle: r.idle, mem: Object.fromEntries(Object.entries(r.memory).map(([k, v]) => [k, Math.round(v.totalMB)])), sw: r.tabSwitch, nt: r.newTab, pt: r.pausedTab, nw: r.newWindow }));
   side.results.session.push(r);
 }
 

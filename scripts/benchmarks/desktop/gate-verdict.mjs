@@ -9,11 +9,12 @@
 //
 // A row fails when the pooled ranges separate (the candidate's best run is worse than the control's worst), or when the
 // candidate is worse in every round (two rounds at least) and its pooled median is worse by more than the control's own
-// round-to-round spread of medians. One round can only fail on separated ranges, so a stable gate runs two. The judged
+// round-to-round spread of medians. The new-tab-after-a-pause and power rows have a limit instead, like the quick rows:
+// worse in every round and by more than that limit. One round can only fail on separated ranges, so a stable gate runs two. The judged
 // rows are the ones those gates' pooled tables judged; memory is printed beside them, not judged, as it was then.
 // A round is invalid, and nothing is scored, when it isn't complete: each side needs the launch, session and windows
 // phases, --launch-runs launches and --runs session and windows runs, every one with all its samples (16 switches,
-// 5 new tabs, 3 + 8 new windows, both idle windows), none left out, and every round the same two apps.
+// 5 new tabs, 5 more after a pause, 3 + 8 new windows, both idle windows), none left out, and every round the same two apps.
 // --quick reads native-bench --quick rounds (launch x4 and one quick session per side) and judges seven rows instead:
 // launch → with content, tab switch, idle wakeups at 1 tab (browser process), profile swipe main-thread turn p99, a swipe to
 // an unopened and to an opened profile until its page shows, new
@@ -37,6 +38,8 @@ const POWER_ROWS = [
   ["video power", ENERGY_ROW_NAMES.videoPower, { relative: 0.2, absolute: 4 }],
 ];
 
+const PAUSED_TAB_LIMIT = { relative: 0.2, absolute: 10, optional: true, unmeasured: "rounds from before the row existed" };
+
 export const GATE_ROWS = [
   ["launch → window shown", "launch → window shown"],
   ["launch → with content", "launch → window shown with its content"],
@@ -45,6 +48,8 @@ export const GATE_ROWS = [
   ["launch → first frame", "launch → first page's first frame"],
   ["new tab → first paint", "new tab → first paint (median of 5 per run)"],
   ["new tab → first frame", "new tab → its page's first frame (median of 5 per run)"],
+  ["new tab after a pause → first paint", "new tab after a 5 s pause → first paint (median of 5 per run)", PAUSED_TAB_LIMIT],
+  ["new tab after a pause → first frame", "new tab after a 5 s pause → its page's first frame (median of 5 per run)", PAUSED_TAB_LIMIT],
   ["tab switch → shown", "tab switch → shown (median of 16 per run)"],
   ["new window → on screen", "new window → on screen (median per run)"],
   ["new window → first paint", "new window → first paint (median per run)"],
@@ -164,6 +169,10 @@ export function roundProblems(results, { launchRuns = 6, runs = 2 } = {}) {
     short("tab switches", r.tabSwitch, 16);
     short("new tabs painted", r.newTab, 5);
     short("new tabs' first frames", r.newTabFrame, 5);
+    if (r.pausedTab || r.pausedTabFrame) {
+      short("new tabs after a pause painted", r.pausedTab, 5);
+      short("new tabs' first frames after a pause", r.pausedTabFrame, 5);
+    }
     short("new windows", r.newWindow, 3, WINDOW_FIELDS);
     for (const t of ["tabs1", "tabs20"]) if (!IDLE_FIELDS(r?.idle?.[t])) problems.push(`session ${i}: no ${t} idle window`);
     for (const m of ["tabs1", "tabs10", "tabs20", "closed"]) if (!finite(r?.memory?.[m]?.totalMB, r?.memory?.[m]?.kinds?.browser)) problems.push(`session ${i}: no ${m} memory reading`);

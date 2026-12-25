@@ -231,12 +231,15 @@ era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on 
    --launch-runs 6 --runs 2`: 6 launches, 2 session runs and 2 windows runs per app, interleaved. Run two rounds, back
    to back, each into a new empty folder, and score only when both exited 0. `gate-verdict.mjs` reads them (the rule
    the 0.2.47 and 0.2.48 gates used). It scores nothing and exits 2 when a round is incomplete: a phase or run
-   missing, any run short of its samples (6 launches, 16 switches, 5 new tabs, 3 + 8 new windows, both idle windows),
+   missing, any run short of its samples (6 launches, 16 switches, 5 new tabs, 5 more after a pause, 3 + 8 new windows, both idle windows),
    samples left out, or the rounds measuring different builds (version, build or code signature hash). A session run
    as its five parts (`--only idle,memory,switch,newtab,newwindow`) counts as the session. A row fails when:
    - the pooled ranges separate: the candidate's best run is worse than the control's worst, or
    - the candidate is worse in both rounds and its pooled median is worse by more than the control's own
      round-to-round spread of medians.
+   The rows for a new tab after a pause and for power have a limit instead: they fail when the candidate is worse in
+   both rounds and by more than that limit (20% and at least 10 ms for the new tab). Rounds recorded before the
+   new-tab-after-a-pause rows existed show them as not measured.
    Overlapping ranges are noise, and so is a row that's worse in one round only. A single round can only fail on
    separated ranges, which is why the gate runs two: one round on a busy Mac separates some row by a hair, a
    different one each time (0.2.47's three rounds did).
@@ -659,6 +662,7 @@ third to half of runs, kept 60 to 70 MB until quit, so the memory rows swung by 
 | samples left out | Switches and new tabs dropped because the page got fewer than 5 frames in 250 ms |
 | tab switch → shown | `switchToTab` → the page turns visible and has drawn 2 frames (median of 16 among 20 tabs) |
 | new tab → first paint / first frame | Store `newTab` → the page's FCP / first frame (median of 5) |
+| new tab after a 5 s pause → first paint / first frame | The same, with 5 s before each tab, as the session run's last step with only the seed tab open (median of 5). The row above opens tabs right after each other, so with a process per tab it includes starting the page's process; after a pause a spare one is usually ready, as in everyday use |
 | new window → on screen / with its content / first paint / first frame | `openWindow` → the window on screen (2 ms polls) / the later of that and its content commit / its page's FCP / first frame |
 | J2 ⌘T key → JS has the new tab / command bar committed / on screen / typeable | A real ⌘T posted to the instance's pid (acperf `postkeys`), from the key down's own timestamp (what the field journeys start from) to the app's field-timing marks: the store has the new tab, its command bar's layout effect, that commit's Core Animation transaction committed, its field focused and on screen. The last is the J2 total. Sharing is on in the instance's data folder and nothing is uploaded (`bench-offline.js`). |
 | J2 keystroke → its suggestions on screen | One real key into the typeable bar → the commit with its suggestions on screen (the mark `suggest`) |

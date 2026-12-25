@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { summary } from "./native-summary.mjs";
 import { GATE_ROWS, fmt, gateVerdict, roundProblems, roundsProblems, rowVerdict, signed, verdictTable } from "./gate-verdict.mjs";
 
 const side = (values) => ({ values });
@@ -64,7 +65,7 @@ const win = { window: 50, firstPaint: 100, firstFrame: 80 };
 const complete = (app = "/dist/0.2.48/export/Ardia.app", source = { version: "0.2.48", build: "139", cdhash: "ab12" }) => ({
   meta: { only: ["launch", "session", "windows"], app, source, bundleSha: "b0" + source.cdhash },
   launch: Array.from({ length: 6 }, () => ({ window: 1, withContent: 1, js: 1, firstPaint: 1, firstFrame: 1 })),
-  session: Array.from({ length: 2 }, () => ({ tabSwitch: Array(16).fill(7), newTab: Array(5).fill(80), newTabFrame: Array(5).fill(60), newWindow: Array(3).fill(win), idle: { tabs1: idle, tabs20: idle }, memory: Object.fromEntries(["tabs1", "tabs10", "tabs20", "closed"].map((m) => [m, { totalMB: 300, kinds: { browser: 130 } }])) })),
+  session: Array.from({ length: 2 }, () => ({ tabSwitch: Array(16).fill(7), newTab: Array(5).fill(80), newTabFrame: Array(5).fill(60), pausedTab: Array(5).fill(52), pausedTabFrame: Array(5).fill(45), newWindow: Array(3).fill(win), idle: { tabs1: idle, tabs20: idle }, memory: Object.fromEntries(["tabs1", "tabs10", "tabs20", "closed"].map((m) => [m, { totalMB: 300, kinds: { browser: 130 } }])) })),
   windows: Array.from({ length: 2 }, () => ({ newWindow: Array(8).fill(win) })),
 });
 
@@ -76,6 +77,23 @@ test("a row with one surviving sample makes the round invalid, it doesn't pass",
   const r = complete();
   r.session[0].tabSwitch = r.session[0].tabSwitch.map((x, i) => (i ? NaN : x));
   assert.deepEqual(roundProblems(r), ["session 0: 1 of 16 tab switches"]);
+});
+
+test("the new tabs after a pause are judged by their own limit, and rounds from before them stay valid", () => {
+  const run = (paused) => ({ ...complete(), session: complete().session.map((r) => ({ ...r, pausedTab: Array(5).fill(paused), pausedTabFrame: Array(5).fill(paused - 7) })) });
+  const judge = (control, candidate) => gateVerdict([control, candidate].map((x) => x.map(summary)).reduce(([a], [b]) => [{ control: a, candidate: b }, { control: a, candidate: b }]));
+  assert.deepEqual(judge([run(52)], [run(61)]).fails, []);
+  assert.deepEqual(judge([run(52)], [run(64)]).fails, ["new tab after a pause → first paint", "new tab after a pause → first frame"]);
+  assert.deepEqual(judge([run(64)], [run(52)]).fails, []);
+  const before = complete();
+  for (const r of before.session) delete r.pausedTab, delete r.pausedTabFrame;
+  assert.deepEqual(roundProblems(before), []);
+  const old = judge([before], [before]);
+  assert.deepEqual(old.rows.filter((r) => /pause/.test(r.label)).map((r) => [r.missing, r.unmeasured]), Array(2).fill([true, "rounds from before the row existed"]));
+  assert.ok(!old.problems.some((p) => /pause/.test(p)));
+  const short = complete();
+  short.session[0].pausedTab = [52, NaN];
+  assert.deepEqual(roundProblems(short), ["session 0: 1 of 5 new tabs after a pause painted"]);
 });
 
 test("a missing phase, run or idle window, a part-only session, or too few launches makes the round invalid", () => {
@@ -104,10 +122,10 @@ test("every round must have measured the same two apps, so a retry can't score a
   assert.match(roundsProblems([{ control: ok.control, candidate: prepared("/dist/a") }, { control: ok.control, candidate: prepared("/dist/b") }]).join(), /differs between rounds/);
 });
 
-test("the judged rows are the 19 the 0.2.47 and 0.2.48 gates' pooled tables judged and the two power rows; memory is reported beside them", () => {
+test("the judged rows are the 19 the 0.2.47 and 0.2.48 gates' pooled tables judged, the two for a new tab after a pause and the two power rows; memory is reported beside them", () => {
   assert.deepEqual(GATE_ROWS.map(([label]) => label), [
     "launch → window shown", "launch → with content", "launch → JS running", "launch → first page painted", "launch → first frame",
-    "new tab → first paint", "new tab → first frame", "tab switch → shown",
+    "new tab → first paint", "new tab → first frame", "new tab after a pause → first paint", "new tab after a pause → first frame", "tab switch → shown",
     "new window → on screen", "new window → first paint", "new window → first frame",
     "idle CPU 1 tab, all", "idle CPU 1 tab, browser", "idle wakeups 1 tab, all", "idle wakeups 1 tab, browser",
     "idle CPU 20 tab, all", "idle CPU 20 tab, browser", "idle wakeups 20 tab, all", "idle wakeups 20 tab, browser",

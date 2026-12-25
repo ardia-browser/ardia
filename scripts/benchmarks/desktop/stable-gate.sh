@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stable perf gate: a GPUI stable candidate against the previous published stable, the full launch, session and
-# windows phases of native-bench over interleaved rounds, all under the perflab lock (about 40 minutes on mini).
+# windows phases of native-bench over interleaved rounds, all under the perflab lock (about 45 minutes on mini).
 #
 #   scripts/benchmarks/desktop/stable-gate.sh <candidate: Ardia.app, .dmg or .zip> [options]
 #     --previous <version>       the control stable (default: the newest published stable below the candidate)

@@ -1485,6 +1485,15 @@ if (ARGS.includes("--expired")) {
     const [first] = nodes;
     assert.deepEqual(nodes.filter(({ image }) => image !== first.image).map(({ path, image }) => `${path}: ${image}, not ${first.image}`), []);
   });
+  test("an iPhone tab's features read the address of the page on screen, not of a load WebKit dropped (#15725)", () => {
+    const reads = (text) => /\b(?:webView|view|web)[?!]?\.url\b/.test(text);
+    for (const text of ["LoginOrigin(url: webView?.url)", "let view = webView\nlet page = view.url", "web!.url?.host()"]) assert.ok(reads(text), text);
+    assert.ok(!reads("LoginOrigin(url: self.pageURL)"));
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources/ArdiaWeb", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0")
+      .filter((path) => /\/WebTab\+\w+\.swift$|\/ArdiaRuntime\/Sources\/.*\.swift$/.test(path));
+    assert.ok(files.length > 40);
+    assert.deepEqual(files.filter((path) => reads(readFileSync(REPO + path, "utf8"))), [], "read WebTab.pageURL");
+  });
   test("the iPhone app moves a page through history only once a stopped Back or Forward is undone (#15800)", () => {
     const direct = /\b(?:webView|view)[?!]?\.(?:goBack|goForward|go|reload|load)\([^)\n]*/g;
     const firstLoads = ["view.load(URLRequest(url: pendingURL", "view.load(URLRequest(url: pendingURL", "webView.load(URLRequest(url: url"];
@@ -1616,6 +1625,31 @@ if (ARGS.includes("--expired")) {
     const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"], { encoding: "utf8" }).stdout.split("\0").filter((path) => path && existsSync(REPO + path));
     assert.deepEqual(files.filter((path) => writes(readFileSync(REPO + path, "utf8"))).sort(), allowed, "keep a setting in CoreStore; a listed file that stops writing leaves the list");
   });
+  test("every Android text field a person can reach in Incognito tells the keyboard not to learn (#14184)", () => {
+    const fields = /(?<![\w.])(?:Basic|Outlined|Decorated)?TextField\s*\(/g;
+    const bare = (text) => {
+      const { code } = scanFile(text, "kotlin");
+      const covered = [];
+      for (const { index } of code.matchAll(/(?<!fun )\bNoPersonalizedLearning\s*\([^)]*\)\s*\{/g)) {
+        let at = code.indexOf("{", index);
+        const start = at;
+        for (let depth = 0; at < code.length; at++) {
+          if (code[at] === "{") depth++;
+          if (code[at] === "}" && !--depth) break;
+        }
+        covered.push([start, at]);
+      }
+      return [...code.matchAll(fields)].filter(({ index }) => !covered.some(([start, end]) => index > start && index < end)).length;
+    };
+    assert.equal(bare("BasicTextField(a)\nOutlinedTextField (b)\nNoPersonalizedLearning(on) { Box { BasicTextField(c) } }\nTextField(d)"), 3);
+    assert.equal(bare("NoPersonalizedLearning(on) { OutlinedTextField(a) }\nval x: TextFieldValue = y"), 0);
+    const settings = ["AirTrafficPane", "CustomSiteSearchesPane", "FilterListSettings", "SettingsHome"];
+    const wrappedByCaller = ["AddressField"];
+    const allowed = ["sync/SyncSettings", ...[...settings, ...wrappedByCaller].map((name) => `ui/${name}`)].map((name) => `apps/android/app/src/main/kotlin/com/ardia/android/${name}.kt`);
+    const files = git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "apps/android/app/src/main/*.kt"]).toString().split("\0").filter((path) => path && existsSync(REPO + path));
+    assert.ok(files.length > 50);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))).sort(), allowed.sort(), "wrap the field in NoPersonalizedLearning(incognito); a listed file that no longer needs it leaves the list");
+  });
   test("Swift tests open their UserDefaults with ScratchDefaults, because a named suite leaves a plist in ~/Library/Preferences", () => {
     const named = (text) => count(scanFile(text, "swift").code, /(?:\bUserDefaults|\.\s*init)\s*\(\s*suiteName\s*:/g);
     assert.equal(named('let a = UserDefaults(suiteName: name)\nlet b = UserDefaults\n  .init(\n    suiteName : "b")\nlet c = names.map(UserDefaults.init(suiteName:))\nlet d: UserDefaults? = .init(suiteName: name)\n'), 4);
@@ -1637,6 +1671,10 @@ if (ARGS.includes("--expired")) {
     assert.ok(files.some((path) => path.endsWith("/SyncCoordinator.swift")) && files.some((path) => path.endsWith("/AndroidSync.kt")));
     assert.deepEqual(files.filter((path) => listens(readFileSync(REPO + path, "utf8"))), ["apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/CoreMapping.swift"], "set sync health in runCycle, from what cycle() returned");
   });
+  test("AGENTS.md stays small, because every agent session loads all of it", () => {
+    const bytes = readFileSync(REPO + "AGENTS.md").length;
+    assert.ok(bytes <= 12_500, `AGENTS.md is ${bytes} bytes and may have 12500. Keep only rules that apply to every change, and move detail to the guide for its area (.agents/guides/)`);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
@@ -1645,6 +1683,14 @@ if (ARGS.includes("--expired")) {
     const asDoc = (text) => ["NOTICE", text.replaceAll("`", "").replace(/\/\n\s+(\S+)/g, "/$1\n").replace(/^.+$/gm, "`$&`")];
     assert.deepEqual(deadAgentDocPaths(REPO, [asDoc("- Kept (MIT, see third_party/bangs/LICENSE), and gone: apps/gone/\n  notices.json, https://example.com/apps/x")]), ["NOTICE:1 -> apps/gone/notices.json"]);
     assert.deepEqual(deadAgentDocPaths(REPO, [asDoc(readFileSync(REPO + "NOTICE", "utf8"))]), [], "Point NOTICE at where each file moved, and restore any licence text that went with it");
+  });
+  test("an iPhone tab stops a page that hasn't shown before it steps Back or Forward (#15876)", () => {
+    const bare = (text) => count(scanFile(text, "swift").code, /(?<!stopUnshownPage\(ifCanStep: \$0\.canGoBack\)\s*)\$0\s*\.\s*goBack\s*\(|(?<!stopUnshownPage\(ifCanStep: \$0\.canGoForward\)\s*)\$0\s*\.\s*goForward\s*\(/g);
+    assert.equal(bare("afterHistoryRepair { $0.goBack() }\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goBack()\n$0\n  .goForward()"), 3);
+    assert.equal(bare("self?.stopUnshownPage(ifCanStep: $0.canGoBack)\n$0.goBack()\nself?.stopUnshownPage(ifCanStep: $0.canGoForward)\n$0.goForward()\ntab.goBack()"), 0);
+    const files = git(["ls-files", "-z", "--", "apps/iphone/ArdiaUI/Sources", "apps/iphone/ArdiaRuntime/Sources"]).toString().split("\0").filter((path) => path.endsWith(".swift"));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((path) => bare(readFileSync(REPO + path, "utf8"))), [], "call stopUnshownPage(ifCanStep:) first, as WebTab.goBack() does");
   });
   test("the iPhone's Talk to Me notices are for the PhononCore release every iPhone package pins", () => {
     const { revision, version } = JSON.parse(readFileSync(REPO + "apps/iphone/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json", "utf8"));

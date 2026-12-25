@@ -645,7 +645,7 @@ pub struct LifecycleBook {
     pub(crate) reopening: HashMap<TabId, Option<Consent>>,
     counted_vetoes: HashSet<(TabId, SleepVeto)>,
     counted_in: CountedConsent,
-    pub(crate) history_bound: HashSet<TabId>,
+    pub(crate) history_pages: crate::saved_history::HistoryPages,
     pub(crate) profiles: crate::idle_profiles::ProfileUnloading,
     pub(crate) busy: crate::busy_tabs::BusyBook,
 }
@@ -851,7 +851,7 @@ impl LifecycleBook {
         self.ask_again_at.remove(tab);
         self.kept_at.remove(tab);
         self.menu_sleeps.forget(tab);
-        self.history_bound.remove(tab);
+        self.history_pages.forget(tab);
     }
 
     fn next_sweep_at(&self, rules: &SleepRules) -> Option<Millis> {
@@ -882,7 +882,7 @@ impl LifecycleBook {
         self.kept_at
             .retain(|tab, at| listed(tab) && now - *at < KEPT_RECENTLY_MS);
         self.menu_sleeps.retain(now, listed);
-        self.history_bound.retain(|tab| listed(tab));
+        self.history_pages.retain(listed);
     }
 }
 
@@ -2098,7 +2098,13 @@ pub(crate) mod tests {
         assert_eq!(engine_veto(&[999]), Some(SleepVeto::Other));
         assert_eq!(engine_veto(&[7, 104]), Some(SleepVeto::LiveConnection));
         assert_eq!(engine_veto(&[13, 25, 104]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[7, 106]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[107]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[108]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[109]), Some(SleepVeto::Other));
         assert!(only_automatic_protections(&[6, 7, 101]));
+        assert!(only_automatic_protections(&[106, 107, 108, 109]));
+        assert!(!only_automatic_protections(&[104, 106]));
         assert!(!only_automatic_protections(&[104]));
         assert!(!only_automatic_protections(&[13, 104]));
         assert!(!only_automatic_protections(&[7, 5]));
@@ -2695,6 +2701,10 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new(count: usize) -> World {
+            Self::on(ardia_engine::EngineBackend::Mock, count)
+        }
+
+        pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
             use ardia_state::ids::IdGen;
@@ -2706,7 +2716,8 @@ pub(crate) mod tests {
                 ),
                 IdGen::with_launch("b5"),
             ));
-            let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+            let engine =
+                std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
             app.start();
@@ -3321,6 +3332,31 @@ pub(crate) mod tests {
             "each reopened page counts once: {reopened:?}"
         );
         drop(started);
+    }
+
+    #[test]
+    fn only_a_tab_that_never_had_a_page_skips_looking_for_its_saved_history() {
+        let world = World::new(1);
+        let app = &world.app;
+        let mut tab = (*app.store().snapshot().tabs[&world.hidden[0]]).clone();
+        tab.id = app.store().ids().tab();
+        tab.restored_at = None;
+        assert!(app.never_had_a_page(&tab));
+        let reopened = ardia_state::tabs::Tab {
+            restored_at: Some(1),
+            ..tab.clone()
+        };
+        assert!(!app.never_had_a_page(&reopened));
+        let from_an_earlier_launch = ardia_state::tabs::Tab {
+            id: TabId::new("tab-earlier-1"),
+            ..tab.clone()
+        };
+        assert!(!app.never_had_a_page(&from_an_earlier_launch));
+        app.bridge.lock().lifecycle.history_pages.bind(&tab.id);
+        assert!(!app.never_had_a_page(&tab));
+        app.bridge.lock().lifecycle.history_pages.unload(&tab.id);
+        assert!(!app.never_had_a_page(&tab), "its page saved a history");
+        assert!(!app.bridge.lock().lifecycle.history_pages.is_bound(&tab.id));
     }
 
     fn reopen_with_saved_file(

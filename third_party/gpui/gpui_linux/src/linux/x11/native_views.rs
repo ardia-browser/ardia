@@ -317,6 +317,8 @@ fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) ->
         .collect()
 }
 
+const KEYS_FOLLOW_POINTER: xproto::Window = 1;
+
 const PAGE_CLICK_BUTTONS: [xproto::ButtonIndex; 2] =
     [xproto::ButtonIndex::M1, xproto::ButtonIndex::M2];
 
@@ -476,6 +478,7 @@ pub(crate) struct X11NativeViews {
     view_with_keys: Cell<Option<NativeViewId>>,
     view_may_return: Cell<bool>,
     leaves_keys_to_pointer: Cell<bool>,
+    borrows_keys: Cell<bool>,
     hit_test: Cell<Option<HitTestCallback>>,
     focused_callback: Cell<Option<FocusedCallback>>,
     host_visual: Cell<Option<Option<HostVisual>>>,
@@ -532,6 +535,7 @@ impl X11NativeViews {
             view_with_keys: Cell::new(None),
             view_may_return: Cell::new(false),
             leaves_keys_to_pointer: Cell::new(false),
+            borrows_keys: Cell::new(false),
             hit_test: Cell::new(None),
             focused_callback: Cell::new(None),
             host_visual: Cell::new(None),
@@ -1323,9 +1327,9 @@ impl X11NativeViews {
             return;
         };
         if focus.focus == self.window
+            || self.borrow_keys(focus.focus)
             || self.is_key_window(focus.focus)
             || (focus.focus != press.child && self.id_for_view(focus.focus).is_some())
-            || self.receives_unheld_keys(focus.focus)
         {
             self.move_focus(press.child, x11rb::CURRENT_TIME);
         }
@@ -1433,13 +1437,6 @@ impl X11NativeViews {
         self.leaves_keys_to_pointer.set(leaves);
     }
 
-    fn leave_keys_on_window(&self) {
-        let focus = self.input_focus_ancestors();
-        if focus.first() != Some(&self.window) && focus.contains(&self.window) {
-            self.move_focus(self.window, x11rb::CURRENT_TIME);
-        }
-    }
-
     fn window_manager_runs(&self) -> bool {
         self.xcb
             .get_window_attributes(self.root())
@@ -1456,30 +1453,55 @@ impl X11NativeViews {
             .query_pointer(self.root())
             .ok()
             .and_then(|cookie| cookie.reply().log_err())
-            .is_some_and(|pointer| pointer.child == self.window)
+            .is_some_and(|pointer| {
+                crate::fast::composition::x11::pointer_window_id(pointer.child) == self.window
+            })
     }
 
-    fn receives_unheld_keys(&self, focus: xproto::Window) -> bool {
-        focus == u32::from(xproto::InputFocus::POINTER_ROOT)
+    fn borrow_keys(&self, holder: xproto::Window) -> bool {
+        let borrows = holder == KEYS_FOLLOW_POINTER
             && !self.window_manager_runs()
             && self.pointer_is_over_window()
+            && self.input_focus_ancestors().first() == Some(&KEYS_FOLLOW_POINTER);
+        if borrows {
+            self.borrows_keys.set(true);
+        }
+        borrows
     }
 
-    fn take_unheld_keys(&self, time: xproto::Timestamp) -> bool {
-        let takes = self.has_views()
-            && self
-                .xcb
-                .get_input_focus()
-                .ok()
-                .and_then(|cookie| cookie.reply().log_err())
-                .is_some_and(|focus| self.receives_unheld_keys(focus.focus));
-        if takes {
-            self.focus_key_window(time);
+    fn give_keys_back(&self) -> bool {
+        let gives = self.borrows_keys.take() && self.input_focus_ancestors().contains(&self.window);
+        if gives {
+            self.move_focus(KEYS_FOLLOW_POINTER, x11rb::CURRENT_TIME);
         }
-        takes
+        gives
+    }
+
+    pub(crate) fn pointer_crossed(&self) {
+        if self.borrows_keys.get() {
+            if !self.pointer_is_over_window() {
+                self.give_keys_back();
+            }
+        } else {
+            self.move_keys_from(KEYS_FOLLOW_POINTER, x11rb::CURRENT_TIME);
+        }
+    }
+
+    fn leave_keys_on_window(&self) {
+        if self.give_keys_back() {
+            return;
+        }
+        let focus = self.input_focus_ancestors();
+        if focus.first() != Some(&self.window) && focus.contains(&self.window) {
+            self.move_focus(self.window, x11rb::CURRENT_TIME);
+        }
     }
 
     pub(crate) fn move_keys_off_window(&self, time: xproto::Timestamp) {
+        self.move_keys_from(self.window, time);
+    }
+
+    fn move_keys_from(&self, holder: xproto::Window, time: xproto::Timestamp) {
         let leaves_keys = self.leaves_keys_to_pointer.get() && self.focused.get().is_none();
         if leaves_keys || !self.has_views() {
             return;
@@ -1487,11 +1509,16 @@ impl X11NativeViews {
         let Ok(Ok(focus)) = self.xcb.get_input_focus().map(|cookie| cookie.reply()) else {
             return;
         };
-        if focus.focus != self.window {
+        if focus.focus != holder {
+            return;
+        }
+        if holder == self.window {
+            self.borrows_keys.set(false);
+        } else if !self.borrow_keys(holder) {
             return;
         }
         match self.focused.get().filter(|id| self.shows(*id)) {
-            Some(id) if self.view_may_return.take() => {
+            Some(id) if self.borrows_keys.get() || self.view_may_return.take() => {
                 self.focus_view(id, time);
             }
             Some(_) => {}
@@ -1520,7 +1547,7 @@ impl X11NativeViews {
 
     pub(crate) fn keys_are_elsewhere(&self) -> bool {
         let held = self.input_focus_ancestors();
-        let nobody = [x11rb::NONE, u32::from(xproto::InputFocus::POINTER_ROOT)];
+        let nobody = [x11rb::NONE, KEYS_FOLLOW_POINTER];
         held.first().is_some_and(|focus| !nobody.contains(focus)) && !held.contains(&self.window)
     }
 
@@ -1537,6 +1564,11 @@ impl X11NativeViews {
         match id {
             Some(id) => {
                 self.view_may_return.set(true);
+                if self.input_focus_ancestors().first() == Some(&KEYS_FOLLOW_POINTER)
+                    && !self.window_manager_runs()
+                {
+                    self.borrows_keys.set(true);
+                }
                 if !self.keys_are_elsewhere() {
                     self.focus_view(id, x11rb::CURRENT_TIME);
                 }
@@ -1547,8 +1579,9 @@ impl X11NativeViews {
                     self.leave_keys_on_window();
                 } else if self.input_focus_is_in_a_view() {
                     self.focus_key_window(x11rb::CURRENT_TIME);
-                } else if !self.take_unheld_keys(x11rb::CURRENT_TIME) {
+                } else {
                     self.move_keys_off_window(x11rb::CURRENT_TIME);
+                    self.move_keys_from(KEYS_FOLLOW_POINTER, x11rb::CURRENT_TIME);
                 }
             }
         }

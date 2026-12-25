@@ -69,7 +69,10 @@ impl PageOverlayBook {
             EngineEvent::UrlChanged { .. } => self.edit(tab, |page| {
                 page.status = None;
             }),
-            EngineEvent::DocumentCommitted { .. } => self.edit(tab, clear_crash),
+            EngineEvent::DocumentCommitted { .. } => self.edit(tab, |page| {
+                clear_crash(page);
+                page.unresponsive = false;
+            }),
             EngineEvent::TabWillClose { .. } => self.forget(tab),
             _ => false,
         }
@@ -477,6 +480,36 @@ mod tests {
             None
         ));
         assert!(!book.overlay(&tab).unresponsive);
+    }
+
+    #[test]
+    fn a_new_page_ends_the_question_about_the_stuck_one() {
+        let mut book = PageOverlayBook::default();
+        let tab = TabId::new("t");
+        let stuck = EngineEvent::Unresponsive { tab: engine_tab() };
+        let step = |book: &mut PageOverlayBook, event: &EngineEvent| {
+            book.apply(&tab, event, false, None);
+            book.overlay(&tab).unresponsive
+        };
+        assert!(step(&mut book, &stuck));
+        assert!(
+            step(
+                &mut book,
+                &EngineEvent::LoadingChanged {
+                    tab: engine_tab(),
+                    loading: true,
+                }
+            ),
+            "the stuck page is still there while the next one loads"
+        );
+        assert!(
+            !step(
+                &mut book,
+                &EngineEvent::DocumentCommitted { tab: engine_tab() }
+            ),
+            "the new page isn't stuck, so nothing covers it"
+        );
+        assert!(step(&mut book, &stuck), "the new page can get stuck too");
     }
 
     #[test]

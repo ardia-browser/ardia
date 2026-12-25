@@ -16,6 +16,7 @@ mod changes;
 mod commands;
 mod icons;
 mod popup_focus;
+pub(crate) mod popup_height;
 
 pub(crate) use icons::TabActions;
 mod staging;

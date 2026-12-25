@@ -80,6 +80,17 @@ pub(super) struct DiaLayoutToggle {
     pub room: f32,
 }
 
+pub(super) struct HeaderBounds {
+    pub sidebar_width: f32,
+    pub centred: bool,
+    pub overhang: f32,
+    pub menu_room: f32,
+    pub corner_room: f32,
+    pub update_w: f32,
+    pub downloads_here: bool,
+    pub fallback_room: f32,
+}
+
 impl DiaLayoutToggle {
     pub(super) fn fit(
         c: &Chrome,
@@ -133,37 +144,27 @@ impl DiaLayoutToggle {
         })
     }
 
-    pub(super) fn layout_bounds(
-        self,
-        c: &Chrome,
-        centred: bool,
-        overhang: f32,
-        menu_room: f32,
-        corner_room: f32,
-        update_w: f32,
-        downloads_here: bool,
-        fallback_room: f32,
-    ) -> ([f32; 2], f32) {
-        if !centred {
+    pub(super) fn layout_bounds(self, b: HeaderBounds) -> ([f32; 2], f32) {
+        if !b.centred {
             return (
                 [
-                    crate::sidebar::header::INDICATOR_X + overhang,
-                    HEADER_RIGHT + corner_room,
+                    crate::sidebar::header::INDICATOR_X + b.overhang,
+                    HEADER_RIGHT + b.corner_room,
                 ],
-                fallback_room,
+                b.fallback_room,
             );
         }
-        let trailing_w = crate::sidebar::header_room::trailing_width(update_w, downloads_here);
+        let trailing_w = crate::sidebar::header_room::trailing_width(b.update_w, b.downloads_here);
         let edges = if !self.shown {
             [
-                crate::sidebar::header_room::centred_leading(update_w, downloads_here),
-                HEADER_RIGHT + corner_room,
+                crate::sidebar::header_room::centred_leading(b.update_w, b.downloads_here),
+                HEADER_RIGHT + b.corner_room,
             ]
         } else {
-            let trailing_pad = if corner_room <= 0.0 && menu_room <= 0.0 {
+            let trailing_pad = if b.corner_room <= 0.0 && b.menu_room <= 0.0 {
                 HEADER_RIGHT + (TOOLS_PLATE - trailing_w).max(0.0)
             } else {
-                HEADER_RIGHT + corner_room
+                HEADER_RIGHT + b.corner_room
             };
             [
                 HEADER_RIGHT + (trailing_w - TOOLS_PLATE).max(0.0),
@@ -171,10 +172,10 @@ impl DiaLayoutToggle {
             ]
         };
         let room = if !self.shown {
-            fallback_room
+            b.fallback_room
         } else {
-            let used = edges[0] + self.room + trailing_w + menu_room + edges[1];
-            (c.layout.sidebar_width - used).max(0.0).min(fallback_room)
+            let used = edges[0] + self.room + trailing_w + b.menu_room + edges[1];
+            (b.sidebar_width - used).max(0.0).min(b.fallback_room)
         };
         (edges, room)
     }

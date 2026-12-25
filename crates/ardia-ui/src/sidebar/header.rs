@@ -912,16 +912,16 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         0.0
     };
-    let ([leading, trailing_pad], room) = dia_toggle.layout_bounds(
-        c,
+    let ([leading, trailing_pad], room) = dia_toggle.layout_bounds(layout_toggle::HeaderBounds {
+        sidebar_width: c.layout.sidebar_width,
         centred,
         overhang,
         menu_room,
         corner_room,
         update_w,
         downloads_here,
-        buttons_room - sides * update_slot(fit),
-    );
+        fallback_room: buttons_room - sides * update_slot(fit),
+    });
     let downloads =
         crate::sidebar::header_room::header_downloads(c, downloads_here, update.is_some());
     base.pl(px(leading))

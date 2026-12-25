@@ -54,6 +54,7 @@ public final class WebTab: NSObject {
   private var pendingTransition: CoreTransition?
   private var isProvisional = false
   private var hasAllowedPage = false
+  private var loadStart = LoadStart()
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
   private(set) var lastCommittedURL: URL?
@@ -138,16 +139,17 @@ public final class WebTab: NSObject {
       pendingState = nil
       pendingTransition = .restored
       view.interactionState = restore
+      loadStart = .requested(nil)
       if view.url == nil, let pendingURL {
         session?.blocker.prepare(view.configuration.userContentController, forHost: pendingURL.host(), isPrivate: isPrivate)
-        view.load(URLRequest(url: pendingURL))
+        requested(view.load(URLRequest(url: pendingURL)))
       }
       pendingURL = nil
       return
     }
     guard let pendingURL else { return }
     self.pendingURL = nil
-    view.load(URLRequest(url: pendingURL))
+    requested(view.load(URLRequest(url: pendingURL)))
   }
 
   public func park() {
@@ -177,9 +179,9 @@ public final class WebTab: NSObject {
       }
       pendingURL = nil
       pendingState = nil
-      afterHistoryRepair { [weak session = session, isPrivate = isPrivate] in
+      afterHistoryRepair { [weak self, weak session = session, isPrivate = isPrivate] in
         session?.blocker.prepare($0.configuration.userContentController, forHost: url.host(), isPrivate: isPrivate)
-        $0.load(URLRequest(url: url))
+        self?.requested($0.load(URLRequest(url: url)))
       }
     } else {
       pendingURL = url
@@ -212,9 +214,9 @@ public final class WebTab: NSObject {
         return
       }
       session?.blocker.prepare(webView.configuration.userContentController, forHost: url.host(), isPrivate: isPrivate)
-      webView.load(URLRequest(url: url))
+      requested(webView.load(URLRequest(url: url)))
     } else {
-      afterHistoryRepair { $0.reload() }
+      afterHistoryRepair { [weak self] in self?.requested($0.reload()) }
     }
   }
 
@@ -231,8 +233,29 @@ public final class WebTab: NSObject {
       state.isLoading = false
       return
     }
+    if let webView, loadStart.holdStop(isLoading: webView.isLoading, progress: webView.estimatedProgress) {
+      state.isLoading = false
+      state.isRetrying = false
+      endRefresh()
+      if isProvisional { pressStop() }
+      return
+    }
+    pressStop()
+  }
+
+  private func pressStop() {
     stoppedLoad.stopPressed()
     sendStop()
+  }
+
+  func requested(_ navigation: WKNavigation?) {
+    guard navigation != nil else { return }
+    loadStart = .requested(navigation)
+    showLoading()
+  }
+
+  private func showLoading() {
+    if webView?.isLoading == true, !stoppedLoad.isDropped, !state.isLoading { loadingChanged(true) }
   }
 
   private func sendStop() {
@@ -312,7 +335,7 @@ public final class WebTab: NSObject {
     state.failure = nil
     afterHistoryRepair { [weak self] in
       self?.stopUnshownPage(ifCanStep: $0.canGoBack)
-      $0.goBack()
+      self?.requested($0.goBack())
     }
   }
 
@@ -321,7 +344,7 @@ public final class WebTab: NSObject {
     state.failure = nil
     afterHistoryRepair { [weak self] in
       self?.stopUnshownPage(ifCanStep: $0.canGoForward)
-      $0.goForward()
+      self?.requested($0.goForward())
     }
   }
 
@@ -695,6 +718,7 @@ public final class WebTab: NSObject {
     view.removeFromSuperview()
     loadedView = nil
     stoppedLoad.settled()
+    loadStart = LoadStart()
     steadyOffsetY = nil
     heldInsets = nil
     committedGeneration = 0
@@ -722,6 +746,10 @@ public final class WebTab: NSObject {
       tab.progressChanged(view.estimatedProgress)
       if view.estimatedProgress >= 1, tab.stoppedLoad.progressFilled() {
         Task { if tab.stoppedLoad.owesStop { tab.sendStop() } }
+      }
+      if tab.loadStart.holdsStop, view.isLoading, view.estimatedProgress > LoadStart.progressBeforeStart {
+        tab.loadStart = LoadStart()
+        tab.pressStop()
       }
     }
     watch(\.url) { tab, _ in tab.urlChanged(tab.pageURL) }
@@ -970,9 +998,9 @@ public final class WebTab: NSObject {
   private func restartAfterProcessEnded(in view: WKWebView) {
     recovery.reloadStarted()
     if pageURL != nil {
-      view.reload()
+      requested(view.reload())
     } else if let url = state.url {
-      view.load(URLRequest(url: url))
+      requested(view.load(URLRequest(url: url)))
     }
   }
 
@@ -1052,6 +1080,8 @@ extension WebTab: WKNavigationDelegate {
       }
       if isMainFrame {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
+        let isJump = navigationAction.navigationType != .reload && isMoveInPage(to: request.url, in: webView)
+        if !isJump, !request.isRedirect || loadStart.wait != .none { loadStart.asked() }
         if navigationAction.navigationType == .backForward, !request.isRedirect { approvedTraversal = request.url }
         let isRedirect = request.isRedirect && request.url == webView.url
         if navigationAction.targetFrame != nil, !isRedirect, !isMoveInPage(to: request.url, in: webView) { hasAllowedPage = true }
@@ -1089,6 +1119,11 @@ extension WebTab: WKNavigationDelegate {
     snapshotTask?.cancel()
     if stoppedLoad.started() { followWebView(webView) }
     endHistoryRepair()
+    if loadStart.startsStopped(navigation) {
+      pressStop()
+    } else if !loadStart.holdsStop {
+      showLoading()
+    }
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

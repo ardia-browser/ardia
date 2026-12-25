@@ -614,6 +614,30 @@ fn a_restore_never_replaces_a_save_still_waiting_to_land() {
     assert_eq!(read(&target), b"{2}");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_restored_file_is_never_written_again_when_only_its_flush_failed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let target = dir.path().join("state.json");
+    let backup = super::backup_path(&target).expect("backup");
+    std::fs::write(&backup, b"{0}").expect("backup");
+    std::fs::write(&target, b"{trunc").expect("tear");
+    let writer = Writer::with_threads(replace_durably, false);
+    let _refusal = refuse_settling_after_publishing(&target);
+    writer.submit_unless(
+        target.clone(),
+        b"{0}".to_vec().into(),
+        Options::PLAIN,
+        Some(object),
+    );
+    assert_eq!(read(&target), b"{0}");
+    assert_eq!(read(&backup), b"{0}", "the next start can restore it again");
+    std::fs::write(&target, b"{newer").expect("another program writes it");
+    assert!(writer.flush(Duration::from_secs(10)));
+    assert_eq!(read(&target), b"{newer");
+}
+
+#[cfg(not(windows))]
 #[test]
 fn a_restore_retried_after_its_folder_sync_failed_finishes_that_sync() {
     let dir = tempfile::tempdir().expect("dir");

@@ -14,7 +14,8 @@ pub(crate) struct PageTheme {
     pub picture: u64,
     pub picture_shown: bool,
     pub picture_read: u64,
-    pub picture_reading: bool,
+    pub picture_reading: Option<u64>,
+    pub picture_aside: bool,
     pub reported: Option<RgbaColor>,
 }
 
@@ -22,6 +23,28 @@ impl PageTheme {
     pub(crate) fn drop_picture(&mut self) {
         self.picture = next_picture_generation();
         self.picture_shown = false;
+        self.picture_aside = false;
+    }
+
+    fn set_picture_aside(&mut self) {
+        let aside = self.picture_aside || self.picture_shown;
+        self.drop_picture();
+        self.picture_aside = aside;
+    }
+
+    fn bring_picture_back(&mut self) {
+        if std::mem::take(&mut self.picture_aside) {
+            self.picture_shown = true;
+            self.picture = next_picture_generation();
+        }
+    }
+
+    fn finish_reading(&mut self, generation: u64) -> bool {
+        let ours = self.picture_reading == Some(generation);
+        if ours {
+            self.picture_reading = None;
+        }
+        ours
     }
 }
 
@@ -96,6 +119,7 @@ impl AppCoordinator {
             let theme = &mut bridge.runtime_mut(&state_tab).engine.theme;
             theme.picture = next_picture_generation();
             theme.picture_shown = picture;
+            theme.picture_aside = false;
             theme.reported = color;
             theme.picture
         };
@@ -140,6 +164,20 @@ impl AppCoordinator {
         self.read_picture_theme(tab.clone(), engine_tab, generation);
     }
 
+    pub(crate) fn cover_page_theme(&self, tab: &TabId) {
+        if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
+            runtime.engine.theme.stale = false;
+            runtime.engine.theme.set_picture_aside();
+        }
+    }
+
+    pub(crate) fn uncover_page_theme(&self, tab: &TabId) {
+        if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
+            runtime.engine.theme.bring_picture_back();
+        }
+        self.read_picture_theme_when_shown(tab);
+    }
+
     pub(crate) fn read_picture_theme_when_shown(&self, tab: &TabId) {
         if !Self::USES_PAGE_SCRIPT_TINT {
             return;
@@ -177,9 +215,11 @@ impl AppCoordinator {
             let Some(runtime) = bridge.tab_runtime.get_mut(&tab) else {
                 return;
             };
-            if std::mem::replace(&mut runtime.engine.theme.picture_reading, true) {
+            let reading = &mut runtime.engine.theme.picture_reading;
+            if reading.is_some() {
                 return;
             }
+            *reading = Some(generation);
         }
         let reply = engine.capture_frame(engine_tab);
         let me = self.weak();
@@ -189,7 +229,7 @@ impl AppCoordinator {
                 if let Some(me) = crashed.upgrade()
                     && let Some(runtime) = me.bridge.lock().tab_runtime.get_mut(&read_for)
                 {
-                    runtime.engine.theme.picture_reading = false;
+                    runtime.engine.theme.finish_reading(generation);
                 }
             });
             let frame = reply.await.ok().flatten();
@@ -217,8 +257,7 @@ impl AppCoordinator {
                 return;
             };
             let theme = &mut runtime.engine.theme;
-            theme.picture_reading = false;
-            if !theme.picture_shown {
+            if !theme.finish_reading(generation) || !theme.picture_shown {
                 return;
             }
             if bound && theme.picture == generation {
@@ -339,36 +378,104 @@ mod tests {
         assert_ne!(theme.picture_read, old, "the old capture is never applied");
     }
 
-    #[test]
-    fn a_capture_that_arrives_after_the_tab_left_its_page_never_colours_the_next_one() {
-        let hero = || Some(strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]));
-        let picture = r##"{"color":"#1a2081","picture":true}"##;
-        for leaves in [true, false] {
+    const PICTURE: &str = r##"{"color":"#1a2081","picture":true}"##;
+    const HERO: RgbaColor = RgbaColor::hex(0x03041f);
+
+    struct Covered {
+        world: crate::tab_lifecycle::tests::World,
+        tab: TabId,
+        page: EngineTabId,
+    }
+
+    impl Covered {
+        fn reporting(report: &str) -> Self {
             let world = crate::tab_lifecycle::tests::World::new(1);
             let tab = world.hidden[0].clone();
             let page = world.engine_tab(&tab);
-            world.app.note_page_theme(page, picture);
-            let asked = world.app.bridge.lock().tab_runtime[&tab]
-                .engine
-                .theme
-                .picture;
-            if leaves {
-                world.app.show_internal_page(
-                    &tab,
-                    &ardia_ui::InternalPage::History {
-                        query: String::new(),
-                    },
-                );
-            }
-            world.app.picture_theme_arrived(&tab, page, asked, hero());
-            let state = world.app.store().snapshot();
-            let shown = state.tab(tab.as_str()).expect("the tab").live.theme_color;
-            assert_eq!(
-                shown == Some(RgbaColor::hex(0x03041f)),
-                !leaves,
-                "left its page: {leaves}"
+            world.app.note_page_theme(page, report);
+            Self { world, tab, page }
+        }
+
+        fn starts_reading(&self) -> u64 {
+            let mut bridge = self.world.app.bridge.lock();
+            let theme = &mut bridge.runtime_mut(&self.tab).engine.theme;
+            theme.picture_reading = Some(theme.picture);
+            theme.picture
+        }
+
+        fn picture_arrives(&self, generation: u64) {
+            let hero = strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]);
+            self.world
+                .app
+                .picture_theme_arrived(&self.tab, self.page, generation, Some(hero));
+        }
+
+        fn opens_history(&self) {
+            self.world.app.show_internal_page(
+                &self.tab,
+                &ardia_ui::InternalPage::History {
+                    query: String::new(),
+                },
             );
         }
+
+        fn color(&self) -> Option<RgbaColor> {
+            let state = self.world.app.store().snapshot();
+            state.tab(self.tab.as_str())?.live.theme_color
+        }
+
+        fn has_picture(&self) -> bool {
+            self.world.app.bridge.lock().tab_runtime[&self.tab]
+                .engine
+                .theme
+                .picture_shown
+        }
+    }
+
+    #[test]
+    fn a_capture_that_arrives_after_the_tab_left_its_page_never_colours_the_next_one() {
+        for leaves in [true, false] {
+            let covered = Covered::reporting(PICTURE);
+            let asked = covered.starts_reading();
+            if leaves {
+                covered.opens_history();
+            }
+            covered.picture_arrives(asked);
+            assert_eq!(covered.color() == Some(HERO), !leaves, "left: {leaves}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_comes_back_from_under_an_internal_page_has_its_picture_read_again() {
+        let covered = Covered::reporting(PICTURE);
+        let before = covered.starts_reading();
+        covered.opens_history();
+        covered.opens_history();
+        covered.picture_arrives(before);
+        assert!(!covered.has_picture());
+        assert!(covered.world.app.back_from_internal_page(&covered.tab));
+        assert!(covered.has_picture());
+        let again = covered.starts_reading();
+        assert_ne!(again, before);
+        covered.picture_arrives(again);
+        assert_eq!(covered.color(), Some(HERO));
+
+        let plain = Covered::reporting(r##"{"color":"#1a2081"}"##);
+        plain.opens_history();
+        assert!(plain.world.app.back_from_internal_page(&plain.tab));
+        assert!(!plain.has_picture(), "a page without a picture gets none");
+    }
+
+    #[test]
+    fn an_old_read_never_ends_the_one_running_now() {
+        let mut theme = PageTheme {
+            picture_reading: Some(2),
+            ..PageTheme::default()
+        };
+        assert!(!theme.finish_reading(1));
+        assert_eq!(theme.picture_reading, Some(2));
+        assert!(theme.finish_reading(2));
+        assert_eq!(theme.picture_reading, None);
     }
 
     #[test]
@@ -379,10 +486,11 @@ mod tests {
         let theme = &mut bridge.runtime_mut(&tab).engine.theme;
         theme.stale = true;
         theme.picture_shown = true;
+        theme.picture_aside = true;
         let before = theme.picture;
         bridge.leave_page_theme(&tab);
         let theme = &bridge.tab_runtime[&tab].engine.theme;
-        assert!(!theme.stale && !theme.picture_shown);
+        assert!(!theme.stale && !theme.picture_shown && !theme.picture_aside);
         assert_ne!(theme.picture, before);
     }
 

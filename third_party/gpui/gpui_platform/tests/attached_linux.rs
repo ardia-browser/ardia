@@ -1115,6 +1115,24 @@ mod linux_host {
             focused.borrow().is_empty(),
             "the pointer over a page doesn't move GPUI's focus to it"
         );
+        let keys_follow_the_pointer =
+            || window_manager_focuses(xproto::InputFocus::POINTER_ROOT.into());
+        window.set_focused_native_view(Some(page_id));
+        host.pump_for(Duration::from_millis(20));
+        keys_follow_the_pointer();
+        window.set_focused_native_view(None);
+        key_reaches_page(
+            false,
+            "GPUI's focus takes the keys when no window holds them and the pointer is over the page",
+        );
+        keys_follow_the_pointer();
+        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
+        host.pump_for(Duration::from_millis(50));
+        assert_eq!(
+            engine.get_input_focus().unwrap().reply().unwrap().focus,
+            page,
+            "a click gives the page the keys when no window holds them"
+        );
         window.set_focused_native_view(Some(page_id));
         key_reaches_page(true, "a focused page takes its keys");
         grab_presses(container).expect("GPUI doesn't hold up clicks on a focused page");

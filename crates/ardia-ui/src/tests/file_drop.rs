@@ -334,6 +334,7 @@ fn a_file_dropped_anywhere_on_the_window_opens_it_once(cx: &mut TestAppContext) 
         let (browser, first) = two_tabs_first_shown(cx);
         if layout == "top" {
             browser.keys(cx, "shift-cmd-s");
+            browser.snap_layout_morph(cx);
             browser.redraw(cx);
         }
         let before = browser.tab_count();

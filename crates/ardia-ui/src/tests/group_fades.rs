@@ -111,6 +111,7 @@ fn the_strip_hover_card_fades_as_one_layer(cx: &mut TestAppContext) {
     let other = browser.new_tab(cx, "https://b.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
     let chip = browser.drawn(cx, chip_selector);

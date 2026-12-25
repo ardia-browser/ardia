@@ -1120,12 +1120,14 @@ fn tab_layouts_swap_and_top_strip_hides_cleanly(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let cy = |cx: &mut TestAppContext| b.rect(cx, "content-card").origin.y;
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     assert!(b.shown(cx, "tab-strip") && !b.shown(cx, "sidebar") && cy(cx) == px(42.));
     b.hide_sidebar(cx);
     assert!(!b.shown(cx, "tab-strip") && b.lights_hidden(cx) && cy(cx) == px(9.));
 
     let b = H::open(cx);
     b.keys_all(cx, "shift-cmd-s shift-cmd-s");
+    b.snap_layout_morph(cx);
     assert!(b.shown(cx, "sidebar"));
     b.set(cx, "addressBar", "sidebar");
     assert!(!b.shown(cx, "toolbar") && b.rect(cx, "content-card").origin.y == px(9.));
@@ -1232,6 +1234,7 @@ fn with_top_tabs_and_no_calendar_tile_the_alert_sits_below_the_toolbar_in_the_pa
         });
     });
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     cx.executor()
         .advance_clock(crate::live::views::ALERT_APPEAR + std::time::Duration::from_millis(1));
     browser.redraw(cx);
@@ -1566,6 +1569,7 @@ fn tab_context_menu_renames_mutes_and_top_strip_renames(cx: &mut TestAppContext)
 
     let b = H::open(cx);
     b.keys(cx, "shift-cmd-s");
+    b.snap_layout_morph(cx);
     let tab = b.active();
     b.start_rename(cx, &tab);
     assert!(b.shown(cx, "rename-input"));

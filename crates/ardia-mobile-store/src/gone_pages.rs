@@ -12,6 +12,7 @@ pub struct GonePages {
     everything: bool,
     everywhere: HashSet<String>,
     by_space: HashMap<Space, HashSet<String>>,
+    visited_since: HashMap<Space, HashSet<String>>,
 }
 
 impl GonePages {
@@ -29,20 +30,36 @@ impl GonePages {
 
     #[must_use]
     pub fn covers(&self, url: &str, space: Option<&str>) -> bool {
-        if self.everything {
-            return true;
-        }
-        let page = page_key(url);
-        self.everywhere.contains(&page)
-            || self
-                .by_space
+        self.covers_page(&page_key(url), space)
+    }
+
+    fn covers_page(&self, page: &str, space: Option<&str>) -> bool {
+        let is_in = |spaces: &HashMap<Space, HashSet<String>>| {
+            spaces
                 .iter()
-                .any(|(of, pages)| of.as_deref() == space && pages.contains(&page))
+                .any(|(of, pages)| of.as_deref() == space && pages.contains(page))
+        };
+        let is_gone = self.everything || self.everywhere.contains(page) || is_in(&self.by_space);
+        is_gone && !is_in(&self.visited_since)
+    }
+
+    pub(crate) fn visited(&mut self, url: &str, space: Option<&str>) {
+        let page = page_key(url);
+        if self.covers_page(&page, space) {
+            let pages = self.visited_since.entry(space.map(str::to_owned));
+            pages.or_default().insert(page);
+        }
     }
 
     pub(crate) fn add(&mut self, more: Self) {
-        if self.everything || more.everything {
-            *self = Self::everything();
+        if more.everything {
+            *self = more;
+            return;
+        }
+        for (space, pages) in &mut self.visited_since {
+            pages.retain(|page| !more.covers_page(page, space.as_deref()));
+        }
+        if self.everything {
             return;
         }
         self.everywhere.extend(more.everywhere);
@@ -54,16 +71,20 @@ impl GonePages {
 
 #[derive(Default)]
 pub(crate) struct Deleted {
-    pages: HashMap<String, (String, HashSet<Space>)>,
+    documents: HashMap<String, HashMap<String, HashSet<Space>>>,
 }
 
 impl Deleted {
-    pub(crate) fn note(&mut self, url: &str, space: Space) {
-        self.pages
+    fn spaces_of(&mut self, url: &str) -> &mut HashSet<Space> {
+        self.documents
+            .entry(document_key(url).to_owned())
+            .or_default()
             .entry(page_key(url))
-            .or_insert_with(|| (document_key(url).to_owned(), HashSet::new()))
-            .1
-            .insert(space);
+            .or_default()
+    }
+
+    pub(crate) fn asked(&mut self, url: &str, spaces: impl IntoIterator<Item = Space>) {
+        self.spaces_of(url).extend(spaces);
     }
 
     pub(crate) fn delete(
@@ -78,7 +99,8 @@ impl Deleted {
         let mut rows = statement.query(values)?;
         let mut removed = 0u64;
         while let Some(row) = rows.next()? {
-            self.note(&row.get::<_, String>(0)?, row.get(1)?);
+            self.spaces_of(&row.get::<_, String>(0)?)
+                .insert(row.get(1)?);
             removed = removed.saturating_add(1);
         }
         Ok(removed)
@@ -91,23 +113,24 @@ impl Deleted {
              OR (url >= ?1 || '#' AND url < ?1 || '$') \
              OR (url >= ?1 || '/#' AND url < ?1 || '/$')",
         )?;
-        for (page, (document, spaces)) in self.pages {
-            let mut left: HashSet<Space> = HashSet::new();
+        for (document, pages) in self.documents {
+            let mut left: HashMap<String, HashSet<Space>> = HashMap::new();
             let mut rows = statement.query([document])?;
             while let Some(row) = rows.next()? {
-                if page_key(&row.get::<_, String>(0)?) == page {
-                    left.insert(row.get(1)?);
+                let page = page_key(&row.get::<_, String>(0)?);
+                left.entry(page).or_default().insert(row.get(1)?);
+            }
+            for (page, spaces) in pages {
+                let Some(left) = left.get(&page) else {
+                    gone.everywhere.insert(page);
+                    continue;
+                };
+                for space in spaces.difference(left) {
+                    gone.by_space
+                        .entry(space.clone())
+                        .or_default()
+                        .insert(page.clone());
                 }
-            }
-            if left.is_empty() {
-                gone.everywhere.insert(page);
-                continue;
-            }
-            for space in spaces.difference(&left) {
-                gone.by_space
-                    .entry(space.clone())
-                    .or_default()
-                    .insert(page.clone());
             }
         }
         Ok(gone)

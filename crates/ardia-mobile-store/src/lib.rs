@@ -272,6 +272,14 @@ impl Store {
     }
 
     fn emit(&self, event: StoreEvent) {
+        if let StoreEvent::HistoryChanged {
+            change:
+                history::HistoryChange::Added { visit } | history::HistoryChange::Amended { visit, .. },
+        } = &event
+        {
+            let space = visit.space_id.as_deref();
+            self.gone_pages.lock().visited(&visit.url, space);
+        }
         (self.listener)(event);
     }
 

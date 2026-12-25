@@ -272,7 +272,7 @@ pub fn delete_urls(
         )?);
     }
     for url in urls {
-        deleted.note(url, space.flatten().map(str::to_owned));
+        deleted.asked(url, space.map(|space| space.map(str::to_owned)));
     }
     Ok((removed, deleted.without_visits_left(tx)?))
 }

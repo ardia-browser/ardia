@@ -56,7 +56,9 @@ fn visits(conn: &Connection) -> Seen {
     all.into_iter().map(|v| (v.url, v.space_id)).collect()
 }
 
-fn check(before: &Seen, after: &Seen, asked: &Seen, gone: &GonePages, what: &str) {
+type Asked = Option<(&'static str, Option<Option<&'static str>>)>;
+
+fn check(before: &Seen, after: &Seen, asked: Asked, gone: &GonePages, what: &str) {
     let has = |visits: &Seen, url: &str, space: Option<Option<&str>>| {
         visits.iter().any(|(of, at)| {
             page_key(of) == page_key(url) && space.is_none_or(|space| at.as_deref() == space)
@@ -67,13 +69,16 @@ fn check(before: &Seen, after: &Seen, asked: &Seen, gone: &GonePages, what: &str
         let at = deleted.iter().position(|v| v == visit).unwrap();
         deleted.remove(at);
     }
-    deleted.extend(asked.iter().cloned());
+    if let Some((url, Some(space))) = asked {
+        deleted.push((url.to_owned(), space.map(str::to_owned)));
+    }
+    let asked_for = |url: &str| asked.is_some_and(|(page, _)| page_key(page) == page_key(url));
     for url in ASKED {
         for space in SPACES {
             let expected = if has(after, url, None) {
                 has(&deleted, url, Some(space)) && !has(after, url, Some(space))
             } else {
-                has(&deleted, url, None)
+                has(&deleted, url, None) || asked_for(url)
             };
             assert_eq!(
                 gone.covers(url, space),
@@ -87,28 +92,25 @@ fn check(before: &Seen, after: &Seen, asked: &Seen, gone: &GonePages, what: &str
 #[test]
 fn a_page_is_gone_exactly_when_a_deletion_left_no_visit_to_it() {
     for kept in 0..1usize << (PAGES.len() * SPACES.len()) {
-        let run = |what: &str, asked: Seen, delete: &dyn Fn(&Transaction<'_>) -> GonePages| {
+        let run = |what: &str, asked: Asked, delete: &dyn Fn(&Transaction<'_>) -> GonePages| {
             let mut conn = store_of(kept);
             let before = visits(&conn);
             let tx = conn.transaction().unwrap();
             let gone = delete(&tx);
             tx.commit().unwrap();
-            check(&before, &visits(&conn), &asked, &gone, what);
+            check(&before, &visits(&conn), asked, &gone, what);
         };
         for id in 1..=6 {
-            run("one visit", Vec::new(), &|tx| {
-                delete_visits(tx, &[id]).unwrap().1
-            });
+            run("one visit", None, &|tx| delete_visits(tx, &[id]).unwrap().1);
         }
         for (from, to) in [(0, 6), (0, 3), (2, 5), (4, 4)] {
-            run("a time range", Vec::new(), &|tx| {
+            run("a time range", None, &|tx| {
                 delete_range(tx, from, to).unwrap().1
             });
         }
         for url in PAGES {
             for space in [None, Some(None), Some(Some("work"))] {
-                let at = space.flatten().map(str::to_owned);
-                run("an address", vec![(url.to_owned(), at)], &|tx| {
+                run("an address", Some((url, space)), &|tx| {
                     delete_urls(tx, &[url.to_owned()], space).unwrap().1
                 });
             }
@@ -136,4 +138,30 @@ fn deletions_add_up_until_everything_is_gone() {
     gone.add(one(None, "https://c.example"));
     assert_eq!(gone, GonePages::everything());
     assert!(gone.covers("https://never.example/", Some("home")));
+}
+
+#[test]
+fn a_page_visited_again_is_back_until_it_is_deleted_again() {
+    let page = "https://a.example/page";
+    let one = || GonePages {
+        everywhere: HashSet::from([page.to_owned()]),
+        ..GonePages::default()
+    };
+    for (first, again) in [
+        (one(), one()),
+        (GonePages::everything(), one()),
+        (one(), GonePages::everything()),
+        (GonePages::everything(), GonePages::everything()),
+    ] {
+        let mut gone = GonePages::default();
+        gone.visited(page, None);
+        assert!(gone.is_empty(), "nothing is noted before a deletion");
+        gone.add(first);
+        assert!(gone.covers(page, None));
+        gone.visited(&format!("{page}/#part"), None);
+        assert!(!gone.covers(page, None));
+        assert!(gone.covers(page, Some("work")));
+        gone.add(again);
+        assert!(gone.covers(page, None));
+    }
 }

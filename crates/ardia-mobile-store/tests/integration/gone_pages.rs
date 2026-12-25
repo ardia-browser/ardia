@@ -89,3 +89,25 @@ fn a_page_deleted_in_one_space_stays_in_the_space_that_still_has_it() {
     assert!(gone.covers(PAGE, Some("home")));
     assert!(!gone.covers(PAGE, Some("work")));
 }
+
+#[test]
+fn a_page_visited_again_before_the_app_asks_is_not_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), false, Arc::new(|_| ())).unwrap();
+    for (at, everything) in [(1, false), (3, true)] {
+        let id = visited(&store, PAGE, None, at);
+        let other = visited(&store, "https://b.example/", None, at);
+        if everything {
+            store.clear_history().unwrap();
+        } else {
+            store.delete_visits(vec![id, other]).unwrap();
+        }
+        let moved = visited(&store, "https://c.example/", None, at + 1);
+        store
+            .amend_visit(moved, Some(PAGE.to_owned()), None)
+            .unwrap();
+        let gone = store.take_gone_pages();
+        assert!(!gone.covers(PAGE, None), "everything: {everything}");
+        assert!(gone.covers("https://b.example/", None));
+    }
+}

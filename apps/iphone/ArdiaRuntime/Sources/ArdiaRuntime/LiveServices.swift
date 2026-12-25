@@ -82,8 +82,8 @@ public final class LiveServices {
       actions: LibraryActions(
         cancelDownload: { [weak web] id in web?.downloads.cancel(activityID: id) },
         retryDownload: { [weak model] url in
-          guard let model, let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed) else { return }
-          model.openPage(validated)
+          guard let model else { return false }
+          return LiveLibrarySource.retryDownload(url, model: model)
         },
         retryPrivateDownload: { [weak web, weak model] id in
           guard let model, let downloads = web?.downloads else { return false }
@@ -139,7 +139,7 @@ public final class LiveServices {
     web.hiddenElements = LiveHiddenElements(runtime: runtime)
     web.sites = sites
     web.configureWebView = { [weak nightShade] webView, isPrivate in
-      nightShade?.install(in: webView, isPrivate: isPrivate)
+      nightShade?.install(in: webView, host: nil, isPrivate: isPrivate)
     }
     web.prepareNavigation = { [weak nightShade] webView, host, isPrivate in
       nightShade?.prepare(webView, host: host, isPrivate: isPrivate)
@@ -148,6 +148,7 @@ public final class LiveServices {
     web.summarizer = OnDeviceSummarizer(isEnabled: { [weak settings] in
       settings?.bool(.pageSummaries) ?? UserDefaults.standard.bool(forKey: OnDeviceSummarizer.enabledKey)
     })
+    TalkToMe.preferences = settings
     web.background = SystemBackgroundWork()
     web.prewarm()
     web.blocker.source = rules
@@ -195,7 +196,7 @@ public final class LiveServices {
       clearOnExit.coreOpened()
       await settings.start()
       if let model, onboarding.needsOnboarding, !model.shell.isOnboarding {
-        model.send(.beginOnboarding)
+        model.send(.beginOnboarding, by: .app)
       }
       if settings.bool(.autoOpenSearch) { model?.openSearchOnLaunch() }
       await sync.start()
@@ -209,7 +210,8 @@ public final class LiveServices {
     unlistedIconsWatch = Task { [runtime, sync] in
       for await event in runtime.events() where event == .iconsUnlisted || event == .resync {
         await FaviconLoader.shared.dropUnlisted {
-          try? await runtime.client?.history.listedIcons(synced: sync.view?.profiles ?? [], otherPages: []).sites
+          let listed = try? await runtime.client?.history.listedIcons(synced: sync.view?.profiles ?? [], otherPages: [])
+          return listed.map { (sites: $0.sites, icons: $0.icons) }
         }
       }
     }
@@ -373,6 +375,7 @@ public final class LiveServices {
     guard !Task.isCancelled, isCurrent() else { return false }
     services?.nightShade.forgetTones()
     let icons = await FaviconLoader.shared.forget()
+    guard !Task.isCancelled, isCurrent() else { return false }
     await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     guard !Task.isCancelled, isCurrent() else { return false }
     let widgets = await services?.forgetWidgetTabs() ?? true

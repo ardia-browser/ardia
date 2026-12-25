@@ -1,6 +1,7 @@
 import ArdiaCoreKit
 import ArdiaDesign
 import ArdiaShell
+import ArdiaTestSupport
 @testable import ArdiaRuntime
 @testable import ArdiaWeb
 import Foundation
@@ -8,7 +9,7 @@ import Testing
 import UIKit
 import WebKit
 
-@Suite("Clear Data on Exit", .timeLimit(.minutes(1)))
+@Suite("Clear Data on Exit", .serialized, .timeLimit(.minutes(1)))
 struct ClearOnLeavingTests {
   final class Rest {
     var runs = 0
@@ -196,11 +197,22 @@ struct ClearOnLeavingTests {
     #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
   }
 
+  @Test("Coming back while site icons are being removed keeps the website data")
+  func returnAfterIcons() async throws {
+    let folder = try #require(FaviconFiles.standardFolder())
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let cookies = WKWebsiteDataStore.default().httpCookieStore
+    let cookie = try #require(HTTPCookie(properties: [.domain: "kept.example", .path: "/", .name: "kept", .value: "1"]))
+    await cookies.setCookie(cookie)
+    let gone = await LiveServices.forgetStoredBrowsing { FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) }
+    #expect(!gone)
+    #expect(await cookies.allCookies().contains { $0.name == "kept" })
+    await cookies.deleteCookie(cookie)
+  }
+
   @Test("Night Shade forgets which sites were visited and keeps the choices made for them")
   func visitedHosts() throws {
-    let name = "clear-on-exit-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = ScratchDefaults()
     let sites = SiteStore(defaults: defaults)
     let shade = NightShadeController(sites: sites, globalMode: { .automatic }, webViews: { [] }, defaults: defaults)
     sites.setNightShade(.always, for: "chosen.example", isPrivate: false)

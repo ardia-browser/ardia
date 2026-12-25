@@ -910,12 +910,7 @@ pub(crate) fn web_slot(
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
         .and_then(|internal| crate::pages::internal_page(c, tab, &internal))
     {
-        return div()
-            .size_full()
-            .round_each(corners)
-            .overflow_hidden()
-            .child(internal)
-            .into_any_element();
+        return crate::primitives::plugin_surface::rounded_clip_frame(corners, internal);
     }
     let Some(page) = page else {
         let page = placeholder(c, tab, corners);

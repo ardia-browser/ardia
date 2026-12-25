@@ -100,7 +100,7 @@ fn already_received(data: &TabsData, request: &OpenRequest) -> bool {
 }
 
 impl Store {
-    fn persist(&self, delta: &Delta) -> StoreResult<()> {
+    pub(crate) fn persist(&self, delta: &Delta) -> StoreResult<()> {
         if delta.put.is_empty() && delta.remove.is_empty() && !delta.clear_archived {
             return Ok(());
         }
@@ -208,8 +208,8 @@ impl Store {
                 TabAction::Archive { ids, undoable } => {
                     data.archive_tabs(&ids, undoable, now, &mut delta);
                 }
-                TabAction::ClosePrivate { ids } => data.close_private_tabs(&ids, &mut delta),
-                TabAction::CloseAllPrivate => data.close_all_private(&mut delta),
+                TabAction::ClosePrivate { ids } => data.close_private_tabs(&ids, now, &mut delta),
+                TabAction::CloseAllPrivate => data.close_all_private(now, &mut delta),
                 TabAction::CloseAll => data.close_all(now, &mut delta),
                 TabAction::ForgetAll => data.forget_all(&mut delta),
                 TabAction::ReopenLastClosed => reopened = data.reopen_last_closed(now, &mut delta),
@@ -232,7 +232,7 @@ impl Store {
                     if let Some(space) = &space_id {
                         check_id(space)?;
                     }
-                    data.move_to_space(&id, space_id, &mut delta);
+                    data.move_to_space(&id, space_id, now, &mut delta);
                 }
                 TabAction::MoveTabsToSpace { ids, space_id } => {
                     if let Some(space) = &space_id {
@@ -241,7 +241,7 @@ impl Store {
                     if ids.len() > tabs::MOST_MOVED_TABS {
                         return Err(StoreError::Invalid("tab ids"));
                     }
-                    data.move_tabs_to_space(&ids, space_id.as_ref(), &mut delta);
+                    data.move_tabs_to_space(&ids, space_id.as_ref(), now, &mut delta);
                 }
                 TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
                 TabAction::RunAutoArchive { interval, in_use } => {
@@ -356,23 +356,40 @@ impl Store {
         self.commits.lock().get(tab_id).map(|c| c.navigation)
     }
 
-    pub fn set_spaces(&self, spaces: TabSpaces) -> StoreResult<u64> {
-        if spaces.known.len() > tabs::MOST_SPACES {
-            return Err(StoreError::Invalid("spaces"));
-        }
-        for id in spaces
-            .current
-            .iter()
-            .chain(spaces.default_id.iter())
-            .chain(spaces.known.iter())
-        {
-            check_id(id)?;
-        }
+    pub fn set_spaces(&self, spaces: TabSpaces, now: i64) -> StoreResult<u64> {
+        check_spaces(&spaces)?;
+        self.change_spaces(|data, delta| data.set_spaces(spaces, now, delta))
+    }
+
+    pub fn learn_spaces(&self, default_id: Option<String>, known: Vec<String>) -> StoreResult<u64> {
+        let mut learned = TabSpaces {
+            current: None,
+            default_id,
+            known,
+        };
+        check_spaces(&learned)?;
+        self.change_spaces(|data, _| {
+            learned.current.clone_from(&data.spaces.current);
+            let loses_all = learned.known.is_empty() && learned.current.is_some();
+            if loses_all || data.spaces == learned {
+                return false;
+            }
+            data.spaces = learned;
+            true
+        })
+    }
+
+    fn change_spaces(
+        &self,
+        change: impl FnOnce(&mut TabsData, &mut Delta) -> bool,
+    ) -> StoreResult<u64> {
         let revision = {
             let mut data = self.tabs.write();
-            if !data.set_spaces(spaces) {
+            let mut delta = Delta::default();
+            if !change(&mut data, &mut delta) {
                 return Ok(self.revision.load(Ordering::Acquire));
             }
+            self.persist(&delta)?;
             self.revision
                 .fetch_add(1, Ordering::AcqRel)
                 .saturating_add(1)
@@ -579,4 +596,15 @@ impl Store {
         self.db.writer().flush()?;
         self.db.read(|conn| rows::load_state(conn, id))
     }
+}
+
+fn check_spaces(spaces: &TabSpaces) -> StoreResult<()> {
+    if spaces.known.len() > tabs::MOST_SPACES {
+        return Err(StoreError::Invalid("spaces"));
+    }
+    let ids = spaces.current.iter().chain(spaces.default_id.iter());
+    for id in ids.chain(spaces.known.iter()) {
+        check_id(id)?;
+    }
+    Ok(())
 }

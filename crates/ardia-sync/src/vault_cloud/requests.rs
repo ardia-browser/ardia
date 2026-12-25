@@ -6,7 +6,9 @@ use parking_lot::Mutex;
 
 const FIRST_PAUSE: Duration = Duration::from_millis(crate::CYCLE_MS);
 const LONGEST_PAUSE: Duration = Duration::from_secs(2 * 60);
+const FORGOTTEN_AFTER: Duration = LONGEST_PAUSE.saturating_mul(2);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Request {
     at: Instant,
     pause: Duration,
@@ -18,30 +20,48 @@ struct Asked {
     cleaned: Option<Instant>,
 }
 
+impl Asked {
+    fn next_request(&mut self, path: &Path, now: Instant) -> Option<(Option<Request>, Request)> {
+        let since = |at: Instant| now.saturating_duration_since(at);
+        let known = self.files.get(path).copied();
+        let before = known.filter(|known| since(known.at) < FORGOTTEN_AFTER);
+        let pause = match before {
+            Some(known) if since(known.at) < known.pause => return None,
+            Some(known) => (known.pause * 2).min(LONGEST_PAUSE),
+            None => FIRST_PAUSE,
+        };
+        if self.cleaned.is_none_or(|at| since(at) >= LONGEST_PAUSE) {
+            self.files
+                .retain(|_, file| since(file.at) < FORGOTTEN_AFTER);
+            self.cleaned = Some(now);
+        }
+        let request = Request { at: now, pause };
+        self.files.insert(path.to_path_buf(), request);
+        Some((before, request))
+    }
+
+    fn take_back(&mut self, path: &Path, request: Request, before: Option<Request>) {
+        if self.files.get(path) != Some(&request) {
+            return;
+        }
+        match before {
+            Some(before) => self.files.insert(path.to_path_buf(), before),
+            None => self.files.remove(path),
+        };
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Requests(Mutex<Asked>);
 
 impl Requests {
     pub(crate) fn ask(&self, path: &Path, now: Instant, start: impl FnOnce() -> bool) {
-        let since = |at: Instant| now.saturating_duration_since(at);
-        let pause = match self.0.lock().files.get(path) {
-            Some(known) if since(known.at) < known.pause => return,
-            Some(known) => (known.pause * 2).min(LONGEST_PAUSE),
-            None => FIRST_PAUSE,
+        let Some((before, request)) = self.0.lock().next_request(path, now) else {
+            return;
         };
         if !start() {
-            return;
+            self.0.lock().take_back(path, request, before);
         }
-        let mut asked = self.0.lock();
-        if asked.cleaned.is_none_or(|at| since(at) >= LONGEST_PAUSE) {
-            asked
-                .files
-                .retain(|_, file| since(file.at) < LONGEST_PAUSE * 2);
-            asked.cleaned = Some(now);
-        }
-        asked
-            .files
-            .insert(path.to_path_buf(), Request { at: now, pause });
     }
 
     pub(crate) fn arrived(&self, path: &Path) {
@@ -112,6 +132,49 @@ mod tests {
         cloud.requests.arrived(Path::new("a"));
         assert_eq!(cloud.round("a", ROUND * 9), 1);
         assert_eq!(cloud.round("a", ROUND * 10), 1);
+    }
+
+    #[test]
+    fn a_file_that_waits_again_after_a_long_time_starts_over() {
+        let mut cloud = Cloud::new();
+        for round in 0..8 {
+            cloud.round("a", ROUND * round);
+        }
+        let last = ROUND * 7;
+        let asked_at = |cloud: &mut Cloud, after| cloud.round("a", last + after);
+        cloud.round("b", last + LONGEST_PAUSE);
+        assert_eq!(asked_at(&mut cloud, FORGOTTEN_AFTER), 1);
+        assert_eq!(asked_at(&mut cloud, FORGOTTEN_AFTER + ROUND), 1);
+    }
+
+    #[test]
+    fn a_file_that_arrives_during_its_request_is_not_held_back_later() {
+        for accepts in [true, false] {
+            let cloud = Cloud::new();
+            let (path, requests) = (Path::new("a"), &cloud.requests);
+            let mut asked = 0;
+            requests.ask(path, cloud.start, || {
+                requests.arrived(path);
+                accepts
+            });
+            requests.ask(path, cloud.start + ROUND / 2, || {
+                asked += 1;
+                true
+            });
+            assert_eq!(asked, 1, "accepts: {accepts}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_never_takes_back_a_newer_request() {
+        let cloud = Cloud::new();
+        let (path, requests) = (Path::new("a"), &cloud.requests);
+        requests.ask(path, cloud.start, || {
+            requests.arrived(path);
+            requests.ask(path, cloud.start + ROUND / 2, || true);
+            false
+        });
+        requests.ask(path, cloud.start + ROUND, || panic!("asked too early"));
     }
 
     #[test]

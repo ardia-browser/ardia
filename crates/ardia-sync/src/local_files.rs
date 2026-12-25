@@ -187,7 +187,7 @@ impl LocalFiles<'_> {
     }
 }
 
-fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
+pub fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
     let parked = state
         .persisted
         .parked_pins

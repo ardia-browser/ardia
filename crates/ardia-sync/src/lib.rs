@@ -1881,7 +1881,7 @@ impl SyncEngine {
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             if let Some(synced) = inner.scopes.get(&scope) {
-                adapters::local_files::receive(&cx, &profile, &scope, &files, synced);
+                adapters::local_files::receive(&cx, &profile, &scope, &files, synced, !retire);
                 view.refresh();
             }
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);

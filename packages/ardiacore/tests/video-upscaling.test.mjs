@@ -84,8 +84,9 @@ test("power source changes recompute the gate and the diagnostic reports the sam
   const answered = source.match(/void PowerAnswered\([^)]*\) \{[^]*?\n\}/)?.[0] ?? "";
   assert.match(answered, /VideoUpscalingInputsChanged\(\);\n\}$/);
   assert.doesNotMatch(answered, /ReadPowerIfUnsure/);
-  assert.match(source, /void ReadPowerIfUnsure\(\) \{\s*if \(!State\(\)\.power\.known\(\) \|\| !State\(\)\.power_source_token\) \{\s*ReadPower\(\);/);
-  assert.match(source, /usingBlock:\^\(NSNotification\*\) \{\s*if \(State\(\)\.stopped\) \{\s*return;\s*\}\s*ReadPowerIfUnsure\(\);\s*VideoUpscalingInputsChanged\(\);/);
+  const unsure = source.match(/void ReadPowerIfUnsure\(\) \{[^]*?\n\}/)?.[0] ?? "";
+  assert.match(unsure, /^void ReadPowerIfUnsure\(\) \{\s*if \(!content::BrowserThread::CurrentlyOn\(content::BrowserThread::UI\)\) \{\s*content::GetUIThreadTaskRunner\(\{\}\)->PostTask\(FROM_HERE, base::BindOnce\(&ReadPowerIfUnsure\)\);\s*return;\s*\}\s*if \(State\(\)\.stopped\) \{\s*return;\s*\}\s*if \(!State\(\)\.power\.known\(\) \|\| !State\(\)\.power_source_token\) \{\s*ReadPower\(\);/);
+  assert.match(source, /usingBlock:\^\(NSNotification\*\) \{\s*ReadPowerIfUnsure\(\);\s*VideoUpscalingInputsChanged\(\);/);
   assert.match(source, /@"onBattery"\s*:\s*@\(OnBattery\(\)\)/);
 });
 

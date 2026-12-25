@@ -438,7 +438,7 @@ impl AppCoordinator {
                 None => {
                     if host.opening {
                         host.opening_purges.push(DeferredPurge::Urls {
-                            profile: ns,
+                            profile: ns.clone(),
                             urls: urls.to_vec(),
                         });
                     }
@@ -494,7 +494,7 @@ impl AppCoordinator {
                         });
                         if !affected_urls.is_empty() {
                             host.opening_purges.push(DeferredPurge::Urls {
-                                profile: ns,
+                                profile: ns.clone(),
                                 urls: affected_urls.to_vec(),
                             });
                         }
@@ -551,7 +551,7 @@ impl AppCoordinator {
                 Some(worker) => Some(worker),
                 None => {
                     if host.opening {
-                        host.opening_purges.push(DeferredPurge::Profile(ns));
+                        host.opening_purges.push(DeferredPurge::Profile(ns.clone()));
                     }
                     None
                 }

@@ -278,7 +278,9 @@ impl AppCoordinator {
         if topics.intersects(Topics::SETTINGS | Topics::PROFILES) {
             self.post(|coordinator| coordinator.sync_user_scripts());
         }
-        if topics.intersects(Topics::BOOSTS | Topics::SETTINGS) {
+        if topics.intersects(Topics::BOOSTS)
+            || (topics.intersects(Topics::SETTINGS) && self.bridge.lock().boosts.has_applied_tabs())
+        {
             self.post(|coordinator| coordinator.sync_all_open_boosts());
         }
         self.sync_app_icon_on_update(topics);

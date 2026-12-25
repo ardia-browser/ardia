@@ -45,6 +45,7 @@ impl BoostKeys {
 
 #[derive(Clone, Debug)]
 struct TabBoostState {
+    applied: bool,
     zap_active: bool,
     zap_intensity: u8,
     zap_gen: u64,
@@ -54,6 +55,7 @@ struct TabBoostState {
 impl Default for TabBoostState {
     fn default() -> Self {
         Self {
+            applied: false,
             zap_active: false,
             zap_intensity: 1,
             zap_gen: 0,
@@ -86,6 +88,10 @@ impl BoostBook {
 
     pub(crate) fn keep_tabs(&mut self, open: impl Fn(&TabId) -> bool) {
         self.tabs.retain(|tab, _| open(tab));
+    }
+
+    pub(crate) fn has_applied_tabs(&self) -> bool {
+        self.tabs.values().any(|s| s.applied)
     }
 
     fn next_group_id(&mut self) -> String {
@@ -232,6 +238,7 @@ impl AppCoordinator {
             let cleared = {
                 let mut bridge = self.bridge.lock();
                 bridge.boosts.tabs.get_mut(&tab).is_some_and(|s| {
+                    s.applied = false;
                     let was = s.zap_active;
                     if was {
                         s.zap_active = false;
@@ -264,9 +271,22 @@ impl AppCoordinator {
         }
         let engine_profile = state.engine_profile(&listed.profile_id);
         let boost = state.boosts.get(&engine_profile, &listed.url);
+        let active = boost.is_some_and(|b| b.enabled && b.has_changes());
+        let (keys, should_send) = {
+            let mut bridge = self.bridge.lock();
+            let was_applied = bridge.boosts.tabs.get(tab).is_some_and(|s| s.applied);
+            if active {
+                bridge.boosts.tabs.entry(tab.clone()).or_default().applied = true;
+            } else if was_applied && let Some(entry) = bridge.boosts.tabs.get_mut(tab) {
+                entry.applied = false;
+            }
+            (bridge.boosts.keys(), active || was_applied)
+        };
+        if !should_send {
+            return;
+        }
         let ui_dark = state.app_dark(self.system_dark());
         let payload = boost_payload(boost, ui_dark);
-        let keys = self.bridge.lock().boosts.keys();
         let call = runtime_call(keys, "apply", &[payload]);
         let reply = self.evaluate_page_within(tab, &call, CALL_DEADLINE);
         self.spawn(async move {

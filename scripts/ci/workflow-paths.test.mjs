@@ -6511,3 +6511,46 @@ test("linux-update-verify restores core-rs rustup cache read-only and skips rust
     ["toolchain install", "target add x86_64-unknown-linux-musl"],
   );
 });
+
+test("ignored label events on labeled desktop workflows use isolated concurrency groups and never replace Land results", () => {
+  const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
+  assert.ok(!YAML.parse(workflow("linux.yml")).on.pull_request.types.includes("labeled"));
+  const evalGroup = (file, action, labelName, id) => {
+    const doc = YAML.parse(workflow(file));
+    const github = {
+      ref: "refs/pull/42/merge",
+      ref_type: "branch",
+      event_name: "pull_request",
+      workflow: doc.name,
+      run_id: id,
+      event: { action, label: labelName ? { name: labelName } : undefined, pull_request: { draft: false } },
+    };
+    return String(doc.concurrency.group).replace(/\$\{\{(.*?)\}\}/g, (_, expr) => new Function("github", "inputs", `return ${expr}`)(github, {}));
+  };
+  for (const file of ["gpui.yml", "windows.yml"]) {
+    const active = evalGroup(file, "synchronize", null, 100);
+    const ignored = evalGroup(file, "labeled", "bug", 200);
+    const land = evalGroup(file, "labeled", "land", 300);
+    assert.notEqual(ignored, active, `${file} isolates unrelated labels from active PR concurrency`);
+    assert.equal(land, active, `${file} keeps land label in the active PR concurrency group`);
+    const workflowName = YAML.parse(workflow(file)).name;
+    const verdict = gate.evaluate({
+      labels: ["vouch:trusted", gate.LAND],
+      issue: { state: "linked", numbers: [1] },
+      visual: { state: "unneeded" },
+      uiSurface: { state: "unneeded" },
+      codex: { head: "a", complete: true, review: { commit_sha: "a", status: "completed", has_any_findings: false } },
+      contexts: [
+        { kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow: gate.ANCHOR_WORKFLOW, event: "pull_request", name: "conventions", status: "COMPLETED", conclusion: "SUCCESS" },
+        { kind: "check", id: 101, suiteId: 10, app: "github-actions", workflow: workflowName, event: "pull_request", name: "job", status: "COMPLETED", conclusion: "FAILURE" },
+        { kind: "check", id: 201, suiteId: 20, app: "github-actions", workflow: workflowName, event: "pull_request", name: "gate", status: "COMPLETED", conclusion: "SKIPPED" },
+      ],
+      suites: [
+        { id: 1, app: "github-actions", workflow: gate.ANCHOR_WORKFLOW, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SUCCESS" },
+        { id: 10, app: "github-actions", workflow: workflowName, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "FAILURE" },
+        { id: 20, app: "github-actions", workflow: workflowName, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SKIPPED" },
+      ],
+    });
+    assert.equal(verdict.state, "failure", `${file} preserves failed suite past ignored-label skip`);
+  }
+});

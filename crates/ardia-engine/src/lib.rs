@@ -57,6 +57,9 @@ pub const fn engine_version() -> &'static str {
 
 pub trait BrowserEngine {
     fn backend(&self) -> EngineBackend;
+    fn reopens_profiles_unasked(&self) -> bool {
+        false
+    }
     fn events(&self) -> &EventBus;
     fn set_policy(&self, policy: Arc<dyn HostPolicy>);
 
@@ -149,9 +152,8 @@ pub trait BrowserEngine {
             "attach app windows: this engine makes its own",
         ))
     }
-    fn detach_app_window(&self, window: EngineWindowId) {
-        let _ = window;
-    }
+    fn detach_app_window(&self, _window: EngineWindowId) {}
+    fn app_window_closed(&self, _native: u64) {}
     fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,

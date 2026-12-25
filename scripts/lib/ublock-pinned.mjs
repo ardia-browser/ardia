@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -13,7 +13,6 @@ const UBLOCK_REPO = /^UBO_REPO="([^"]+)"/m.exec(uboScript)?.[1] ?? "imputnet/uBl
 const UBLOCK_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(uboScript)[1];
 const UBLOCK_ASSET_ID = /^UBO_ASSET_ID="([0-9]+)"/m.exec(uboScript)[1];
 const UBLOCK_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(uboScript)[1];
-export const HIDING_CLEANUP = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(uboScript)?.[1];
 
 const ZIP = `uBlock0_${UBLOCK_VERSION}.chromium.zip`;
 const URL_OF_ZIP = `https://github.com/${UBLOCK_REPO}/releases/download/${UBLOCK_VERSION}/${ZIP}`;
@@ -93,6 +92,27 @@ function unpackedFresh(zip) {
     return { root, tree };
   } catch (error) {
     rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function patchedUblock(script) {
+  const zip = await verifiedZip();
+  const root = mkdtempSync(join(tmpdir(), "ardia-ublock-patched-"));
+  const remove = () => rmSync(root, { recursive: true, force: true });
+  try {
+    const vendor = join(root, "vendor");
+    mkdirSync(join(vendor, "ubo"), { recursive: true });
+    mkdirSync(join(root, "scripts"));
+    copyFileSync(zip, join(vendor, "ubo", ZIP));
+    copyFileSync(script, join(root, "scripts/ubo.sh"));
+    execFileSync("bash", [join(root, "scripts/ubo.sh")], {
+      env: { ...process.env, PYTHONUTF8: "1", UBO_LOCKED: "1", UBO_VENDOR_DIR: vendor },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    return { ext: pathToFileURL(join(vendor, "ubo/ext/")), remove };
+  } catch (error) {
+    remove();
     throw error;
   }
 }

@@ -1,0 +1,26 @@
+{
+  "source": "crates/ardia-app/src/ladybird/page.rs",
+  "stubs": {
+    "stub::close": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::end_private_session": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::find": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::focus": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::generation": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::go_back": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::go_forward": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::has": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::load": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::open": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::page_url": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::profile_of": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::recolor_backdrop": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::reload": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::remote_context_id": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::set_muted": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::shutdown_all": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::stop": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::stop_finding": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::view": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost",
+    "stub::zoom_step": "desktop-only:ladybird-uses-mach-ipc-and-calayerhost"
+  }
+}

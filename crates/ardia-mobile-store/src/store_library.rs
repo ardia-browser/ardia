@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    SettingKey, SettingValue, Store, StoreError, StoreEvent, StoreResult, TabsData, bookmarks,
-    check_id, downloads, history, legacy, outbox, rows, settings,
+    Delta, SettingKey, SettingValue, Store, StoreError, StoreEvent, StoreResult, TabsData,
+    bookmarks, check_id, downloads, history, legacy, outbox, rows, settings,
 };
 
 const MOST_LISTED_CHANGES: usize = 1000;
@@ -223,21 +223,36 @@ impl Store {
     }
 
     pub fn delete_history_range(&self, from_ms: i64, to_ms: i64) -> StoreResult<u64> {
-        let removed = self
-            .db
-            .write(move |tx| history::delete_range(tx, from_ms, to_ms))?;
+        let (removed, addresses) = self.db.write(move |tx| {
+            Ok((
+                history::delete_range(tx, from_ms, to_ms)?,
+                downloads::clear_addresses_in(tx, from_ms, to_ms)?,
+            ))
+        })?;
         self.emit(StoreEvent::HistoryChanged {
             change: history::HistoryChange::RemovedRange { from_ms, to_ms },
         });
+        self.emit_cleared_addresses(addresses);
         Ok(removed)
     }
 
     pub fn clear_history(&self) -> StoreResult<u64> {
-        let removed = self.db.write(history::delete_all)?;
+        let (removed, addresses) = self
+            .db
+            .write(|tx| Ok((history::delete_all(tx)?, downloads::clear_addresses(tx)?)))?;
         self.emit(StoreEvent::HistoryChanged {
             change: history::HistoryChange::Reset,
         });
+        self.emit_cleared_addresses(addresses);
         Ok(removed)
+    }
+
+    fn emit_cleared_addresses(&self, cleared: u64) {
+        if cleared > 0 {
+            self.emit(StoreEvent::DownloadsChanged {
+                change: downloads::DownloadsChange::Reset,
+            });
+        }
     }
 
     pub fn prune_history(&self, now: i64) -> StoreResult<u64> {
@@ -252,6 +267,24 @@ impl Store {
             });
         }
         Ok(removed)
+    }
+
+    pub fn for_each_shown_page(&self, mut show: impl FnMut(&str, Option<&str>)) -> StoreResult<()> {
+        self.flush()?;
+        self.db.read(|conn| {
+            let mut statement = conn.prepare_cached(
+                "SELECT url, favicon_url FROM tabs \
+                 UNION ALL SELECT DISTINCT url, NULL FROM visits \
+                 UNION ALL SELECT url, NULL FROM bookmarks WHERE url IS NOT NULL \
+                 UNION ALL SELECT url, NULL FROM reading_list",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let icon: Option<String> = row.get(1)?;
+                show(&row.get::<_, String>(0)?, icon.as_deref());
+            }
+            Ok(())
+        })
     }
 
     pub fn replace_bookmarks(
@@ -411,11 +444,13 @@ impl Store {
                 let mut fresh = TabsData::launch(open, archived);
                 fresh.received_keys.extend(received);
                 fresh.privates = privates;
-                fresh.set_spaces(spaces);
                 if selected_private.is_some() {
                     fresh.selected_id = selected_private;
                 }
+                let mut delta = Delta::default();
+                fresh.set_spaces(spaces, now, &mut delta);
                 *data = fresh;
+                self.persist(&delta)?;
                 self.revision
                     .fetch_add(1, Ordering::AcqRel)
                     .saturating_add(1)

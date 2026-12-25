@@ -27,6 +27,7 @@
 #include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_link_to_copy.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -43,12 +44,14 @@
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
+#include "ardia/linux/ac_linux_kept_awake.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
+#include "ardia/linux/ac_linux_password_prompt.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -690,6 +693,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
     TheLifecycle().BeginStart(std::this_thread::get_id());
     ardia::desktop::InstallDesktopNavigationHold();
+    ardia::desktop::InstallDesktopLinkToCopy(
+        base::BindRepeating([](const base::DictValue& question) {
+          return TheHost().AskQuestion(question);
+        }));
     ac_engine_set_event_sink(&LinuxAppHost::OnEngineServiceEvent, nullptr);
     ardia::desktop::InstallDesktopExtensionInstallPrompt(base::BindRepeating(
         [](base::WeakPtr<LinuxAppHost> host, base::DictValue event) {
@@ -1016,6 +1023,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!TheLifecycle().OnUiThread()) {
       return;
     }
+    ardia::linux_password::HostWindowGone(window_handle);
     keyboard_wanted_.erase(window_handle);
     extension_view_browsers_.erase(window_handle);
     automation_parents_.erase(window_handle);
@@ -1280,6 +1288,30 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     return AskKeyQuestion("handleKey", hosted->second.parent, contents,
                           KeyEventDict(event, kind));
+  }
+
+  LinuxDialogParent DialogParent(uint64_t asked_from) {
+    base::DictValue question;
+    question.Set("question", "dialogParent");
+    if (asked_from != 0) {
+      question.Set("window", FormatDecimalUint64(asked_from));
+    }
+    const std::optional<std::string> answer_json = AskQuestion(question);
+    if (!answer_json) {
+      return {};
+    }
+    const std::optional<base::DictValue> answer =
+        base::JSONReader::ReadDict(*answer_json, base::JSON_PARSE_RFC);
+    if (!answer) {
+      return {};
+    }
+    const std::string* window = answer->FindString("window");
+    const std::string* toplevel = answer->FindString("toplevel");
+    return {
+        window ? ParseDecimalUint64(*window).value_or(0) : 0,
+        toplevel ? reinterpret_cast<void*>(static_cast<uintptr_t>(
+                       ParseDecimalUint64(*toplevel).value_or(0)))
+                 : nullptr};
   }
 
   bool AskKeyQuestion(const char* name,
@@ -2124,9 +2156,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     const std::string adopt = StringArg(args, "adopt");
-    const auto belongs_to_request = [&](content::WebContents* contents) {
-      return !names_partition ||
-             InPartition(contents, container);
+    const auto claim_for_request = [&](content::WebContents* contents) {
+      return !names_partition || ClaimPage(contents, container);
     };
     if (!adopt.empty()) {
       const std::optional<int> adopt_id = ParseOfferId(adopt);
@@ -2139,7 +2170,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           reply.SendError("tab key already in use");
           return;
         }
-        if (!belongs_to_request(existing)) {
+        if (!claim_for_request(existing)) {
           reply.SendError("the tab belongs to another container");
           return;
         }
@@ -2157,7 +2188,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         reply.SendError("no such offered tab");
         return;
       }
-      if (!belongs_to_request(offered)) {
+      if (!claim_for_request(offered)) {
         reply.SendError("the offered tab belongs to another container");
         return;
       }
@@ -2189,7 +2220,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (content::WebContents* existing = FindTab(key)) {
-      if (!belongs_to_request(existing)) {
+      if (!claim_for_request(existing)) {
         reply.SendError("the tab belongs to another container");
         return;
       }
@@ -2210,10 +2241,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
                        std::move(reply)));
   }
 
-  static bool InPartition(content::WebContents* contents,
-                          const std::string& container) {
+  static bool ClaimPage(content::WebContents* contents,
+                        const std::string& container) {
     return contents &&
-           ardia::IsInRequestedPartition(
+           ardia::ClaimPageForContainer(
                Profile::FromBrowserContext(contents->GetBrowserContext()),
                container, contents);
   }
@@ -2245,7 +2276,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     profile_names_[profile] = profile_name;
     if (content::WebContents* existing = FindTab(key)) {
-      if (names_partition && !InPartition(existing, container)) {
+      if (names_partition && !ClaimPage(existing, container)) {
         reply.SendError("the tab belongs to another container");
         return;
       }
@@ -2784,6 +2815,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
           std::move(reply).Run(std::move(*url));
         },
         base::Unretained(this));
+    hooks.kept_awake = base::BindRepeating(&LinuxTabKeptAwakeCodesNow);
     hooks.notify_zoom_without_change = true;
     return hooks;
   }
@@ -3642,6 +3674,11 @@ void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
 
 bool LinuxAppHostActive() {
   return LinuxAppLibraryMode();
+}
+
+LinuxDialogParent LinuxAppDialogParent(uint64_t asked_from) {
+  return LinuxAppLibraryMode() ? TheHost().DialogParent(asked_from)
+                               : LinuxDialogParent();
 }
 
 void PrepareLinuxAppHost() {

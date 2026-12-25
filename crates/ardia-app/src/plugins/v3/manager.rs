@@ -40,6 +40,10 @@ mod catalog;
 mod delivery;
 #[path = "manager_entry.rs"]
 mod entry;
+#[path = "manager_intact.rs"]
+mod intact;
+#[path = "manager_removal.rs"]
+mod removal;
 #[path = "manager_shown.rs"]
 mod shown;
 #[path = "manager_updates.rs"]
@@ -73,28 +77,6 @@ struct PushedPalette {
     revision: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct IntactCacheEntry {
-    digest: String,
-    stamp: super::official::TreeStamp,
-    intact: bool,
-    verified_at: Instant,
-}
-
-impl IntactCacheEntry {
-    fn is_fresh(&self) -> bool {
-        #[cfg(unix)]
-        {
-            let _ = self.verified_at;
-            true
-        }
-        #[cfg(not(unix))]
-        {
-            self.verified_at.elapsed() < std::time::Duration::from_secs(30)
-        }
-    }
-}
-
 pub struct Manager {
     config: ManagerConfig,
     env: Arc<dyn V3Env>,
@@ -122,7 +104,7 @@ pub struct Manager {
     programs: Arc<super::programs::Linker>,
     official_installs: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     official_transport: Mutex<Option<Arc<dyn crate::plugins::official::Download>>>,
-    intact_cache: Mutex<BTreeMap<String, IntactCacheEntry>>,
+    intact: intact::IntactChecks,
     shown: shown::Shown,
     #[cfg(test)]
     tree_hashes_before: AtomicUsize,
@@ -199,7 +181,7 @@ impl Manager {
             programs,
             official_installs: Mutex::new(BTreeMap::new()),
             official_transport: Mutex::new(official_transport),
-            intact_cache: Mutex::new(BTreeMap::new()),
+            intact: intact::IntactChecks::default(),
             shown,
             #[cfg(test)]
             tree_hashes_before: AtomicUsize::new(tree_hashes_before),
@@ -244,6 +226,10 @@ impl Manager {
     }
 
     pub fn start(self: &Arc<Self>) {
+        {
+            let _serial = self.lifecycle.lock();
+            super::official::interrupted::repair(&self.config.data_dir, &self.official_root());
+        }
         let started = Instant::now();
         self.start_journal_watch();
         self.discover();
@@ -346,6 +332,7 @@ impl Manager {
         let mut dropped = Vec::new();
         {
             let book = self.book.lock();
+            book.retry_failed_read();
             let mut plugins = self.plugins.lock();
             stale.extend(
                 plugins

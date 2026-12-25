@@ -703,20 +703,7 @@ pub fn folder_rows(
     rows
 }
 
-pub fn order_items(items: &mut [LiveItem]) {
-    let sort_time = |item: &LiveItem| {
-        item.doc
-            .as_ref()
-            .and_then(|doc| doc.recency_at)
-            .unwrap_or(item.updated_at)
-    };
-    items.sort_by(|a, b| {
-        a.section_or_authored()
-            .order()
-            .cmp(&b.section_or_authored().order())
-            .then(sort_time(b).cmp(&sort_time(a)))
-    });
-}
+pub use documents::order_items;
 
 fn without<T>(map: &mut BTreeMap<String, T>, key: &str) {
     map.remove(key);

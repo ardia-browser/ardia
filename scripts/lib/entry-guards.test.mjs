@@ -19,6 +19,7 @@ const GUARDED = [
   "scripts/perf/desktop/pgo-train.mjs",
   "scripts/release/preflight.mjs",
   "scripts/release/artifact-entry-fetch.mjs",
+  "scripts/release/post-quantum.mjs",
   "tools/checks/lint-pipefail-readers.mjs",
   "engine/scripts/upstream-pins.mjs",
   "tools/checks/ux-invariants.mjs",

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ardia_mobile_store::history::{HistoryChange, Transition, VisitInput};
 use ardia_mobile_store::{OpenRequest, TabAction, TabOrigin, TabSpaces};
-use ardia_mobile_sync::companion::view::ViewProfile;
+use ardia_mobile_sync::companion::view::{View, ViewProfile};
 
 use super::*;
 use crate::delivery_tests::{Rig, count_ops};
@@ -337,4 +337,39 @@ async fn an_answer_nobody_receives_waits_for_the_next_question() {
     drop(crate::library::GoneAnswer::take(store).unwrap());
     let gone = history.take_gone_pages().await.unwrap().unwrap();
     assert!(gone.covers("https://never.example/", None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn learning_spaces_while_they_are_listed_never_blocks() {
+    let rig = Rig::new().await;
+    let tabs = rig.core.tabs();
+    let inner = Arc::clone(&tabs.inner);
+    let learning = std::thread::spawn(move || {
+        for turn in 0..2_000_u32 {
+            let profile = ViewProfile {
+                sync_id: format!("space-{}", turn % 2),
+                name: String::new(),
+                color: None,
+                icon: None,
+                is_default: true,
+                theme: None,
+                send_targets: Vec::new(),
+                device_tabs: Vec::new(),
+                pinned: Default::default(),
+                bookmarks: Vec::new(),
+                history: Vec::new(),
+                logins_owner: String::new(),
+            };
+            let view = View {
+                profiles: vec![profile],
+                ..View::default()
+            };
+            inner.spaces.learn(&view, &inner.store, &inner.hub);
+        }
+    });
+    while !learning.is_finished() {
+        tabs.spaces();
+    }
+    learning.join().unwrap();
+    assert_eq!(tabs.snapshot().spaces.known, ["space-1"]);
 }

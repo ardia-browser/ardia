@@ -44,17 +44,18 @@ impl SpaceBook {
                 is_default: p.is_default,
             })
             .collect();
-        let mut current = self.names.lock();
-        if *current != names {
-            let default_id = names.iter().find(|n| n.is_default).or(names.first());
-            let _ = store.learn_spaces(
-                default_id.map(|n| n.id.clone()),
-                names.iter().map(|n| n.id.clone()).collect(),
-                now_ms(),
-            );
+        let default_id = names.iter().find(|n| n.is_default).or(names.first());
+        let default_id = default_id.map(|n| n.id.clone());
+        let known = names.iter().map(|n| n.id.clone()).collect();
+        let changed = {
+            let mut current = self.names.lock();
+            let changed = *current != names;
             *current = names;
+            changed
+        };
+        if changed {
+            let _ = store.learn_spaces(default_id, known, now_ms());
             self.revision.fetch_add(1, Ordering::AcqRel);
-            drop(current);
             hub.send(CoreEvent::SpacesChanged);
         }
     }

@@ -10,7 +10,6 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
   public var startedFromSettings: Bool
   public var archiveInterval: ArchiveInterval
   public var selectedPreset: SpacePreset
-  public var prefersGlass: Bool
   public var appearanceScheme: String
   public var searchEngineID: String
   public var deckGrid: Bool
@@ -24,7 +23,6 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
     startedFromSettings: Bool = false,
     archiveInterval: ArchiveInterval = .standard,
     selectedPreset: SpacePreset = .plum,
-    prefersGlass: Bool = true,
     appearanceScheme: String = "system",
     searchEngineID: String = "google",
     deckGrid: Bool = false,
@@ -36,7 +34,6 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
     self.startedFromSettings = startedFromSettings
     self.archiveInterval = archiveInterval
     self.selectedPreset = selectedPreset
-    self.prefersGlass = prefersGlass
     self.appearanceScheme = appearanceScheme
     self.searchEngineID = searchEngineID
     self.deckGrid = deckGrid
@@ -53,10 +50,6 @@ public final class InMemoryOnboardingSettings: OnboardingSettings {
 
   public func setPreset(_ preset: SpacePreset) {
     selectedPreset = preset
-  }
-
-  public func setPrefersGlass(_ glass: Bool) {
-    prefersGlass = glass
   }
 
   public func setAppearanceScheme(_ scheme: String) {

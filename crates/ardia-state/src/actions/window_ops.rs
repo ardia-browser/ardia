@@ -1269,8 +1269,12 @@ impl Tx<'_> {
             .and_then(|_| crate::pin_share::swap_pin_page(self.s, &active));
         let active = match swapped {
             Some(swapped) => {
+                let replaced = self.s.tabs.get(&active).cloned();
                 self.out.changes.note_settled(self.s, &swapped.state);
                 *self.s = swapped.state;
+                if let Some(replaced) = replaced {
+                    self.record_replaced_page(replaced);
+                }
                 swapped.holder
             }
             None => active,

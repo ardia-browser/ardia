@@ -1288,12 +1288,19 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             && commits(&theme, &|| page::load(tab, &theme));
         page::go_back(tab);
         page::stop(tab);
-        let stayed = wait(5, || settled_on(&theme));
+        let history_is_back_on = |address: &str| {
+            wait(5, || {
+                settled_on(address)
+                    && page::web_of(tab).is_some_and(|web| history_address(&web) == address)
+            })
+        };
+        let stayed = history_is_back_on(&theme);
+        if !stayed {
+            eprintln!("after a stopped Back: {}", load_state(tab));
+        }
         run.check(
             "a stopped Back leaves the history on the page still there",
-            prepared
-                && stayed
-                && page::web_of(tab).is_some_and(|web| history_address(&web) == theme),
+            prepared && stayed,
         );
         run.check(
             "Back after a stopped Back goes to the page before",
@@ -2981,6 +2988,21 @@ true"#,
             "a copy of a closed page starts with its saved back and forward history",
             in_the_middle && opens_in_the_middle(&TabId::new("native-copy-of-closed")),
         );
+        let moved_on = TabId::new("native-copy-moved-on");
+        let moved_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let elsewhere = page::open(spec(&moved_on, format!("{base}/third"), &moved_seen)).is_some()
+            && wait(10, || landed(&moved_seen, "/third", false, false));
+        page::copy_history(&source, &moved_on, "native-test");
+        let own_seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        run.check(
+            "a copy of a page that moved on gives way to the tab's own saved history",
+            in_the_middle
+                && elsewhere
+                && page::open(spec(&source, format!("{base}/again"), &own_seen)).is_some()
+                && wait(15, || landed(&own_seen, "/again", true, true)),
+        );
+        page::close(&source);
+        page::close(&moved_on);
 
         let origin = format!("http://127.0.0.1:{}", server.port);
         let cookie_seen: Seen = Arc::new(Mutex::new(Vec::new()));

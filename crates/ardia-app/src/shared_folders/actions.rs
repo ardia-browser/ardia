@@ -269,6 +269,12 @@ pub fn reveal_group_folder(engine: &ActionContext, group: &GroupId) -> SyncAnswe
     SyncAnswer::Done
 }
 
+fn code_failed(engine: &ActionContext, window: &ardia_state::WindowId, title: &str) -> SyncAnswer {
+    let icon = "exclamationmark.icloud";
+    toast(engine, window, title, Some(SAVE_FAILED), icon);
+    SyncAnswer::Failed(SAVE_FAILED.to_owned())
+}
+
 pub fn copy_share_code(
     engine: &ActionContext,
     window: &ardia_state::WindowId,
@@ -280,11 +286,8 @@ pub fn copy_share_code(
     let Some((profile, key, _)) = shared_group_of(&engine.host().state(), &folders, group) else {
         return SyncAnswer::Flag(false);
     };
-    let share = folders
-        .share_key(&profile, &key)
-        .or_else(|| ShareKey::random().filter(|made| folders.use_share_key(&profile, &key, made)));
-    let Some(share) = share else {
-        return SyncAnswer::Failed(SAVE_FAILED.to_owned());
+    let Some(share) = folders.share_key_or_new(&profile, &key) else {
+        return code_failed(engine, window, "Couldn’t Make a Share Code");
     };
     toast(
         engine,
@@ -327,7 +330,7 @@ pub fn use_share_code(
         return SyncAnswer::Flag(false);
     };
     if !folders.use_share_key(&profile, &key, &share) {
-        return SyncAnswer::Failed(SAVE_FAILED.to_owned());
+        return code_failed(engine, window, "Couldn’t Use This Share Code");
     }
     toast(
         engine,

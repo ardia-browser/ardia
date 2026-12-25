@@ -43,6 +43,7 @@ pub(crate) struct Plan {
     check_local_at: Option<Instant>,
     next_poll: Option<Instant>,
     rewatch: bool,
+    withdraw: bool,
     stop: bool,
     syncing: Worker,
     watching: Worker,
@@ -107,13 +108,15 @@ impl SharedFolders {
             }
         });
         let icloud_available = !real || crate::sync_engine::vault::is_dir(&icloud_drive());
+        let folders = load_folders(data_dir);
         Arc::new_cyclic(|me: &Weak<SharedFolders>| SharedFolders {
+            files: files::FileSharing::new(data_dir, scratch, store.clone(), &folders),
             data_dir: data_dir.to_path_buf(),
             location,
             icloud_available,
-            store: store.clone(),
+            store,
             main,
-            folders: Mutex::new(load_folders(data_dir)),
+            folders: Mutex::new(folders),
             sync: Mutex::new(HashMap::new()),
             signatures: Mutex::new(HashMap::new()),
             watcher: watcher_for(me.clone()),
@@ -127,7 +130,6 @@ impl SharedFolders {
             #[cfg(test)]
             at_the_watcher: Mutex::new(None),
             wake: Condvar::new(),
-            files: files::FileSharing::new(data_dir, scratch, store),
             ubiquity: crate::sync_engine::vault::ubiquity(),
             confirmed_removals: Mutex::new(HashSet::new()),
         })
@@ -175,6 +177,7 @@ impl SharedFolders {
             plan.syncing = Worker::Running;
             plan.watching = Worker::Running;
             plan.rewatch = true;
+            plan.withdraw = true;
         }
         let watched = Arc::downgrade(self);
         let watching = crate::counted::thread_under(

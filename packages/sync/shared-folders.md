@@ -95,7 +95,8 @@ encrypted (#16362). Links stay readable by anyone with the directory; files need
 - **Rules.** The same types, 25 MB limit, folder checks and private copies as a synced local file
   (`packages/sync/sync.md` › Local files). At most 20 files sent by each person and 100 received.
 - **Arriving and leaving.** A file arrives as an unloaded tab at the end of the folder. Taking its tab out of the folder,
-  using another code or Stop Syncing Folder takes the sender's files back; copies nobody opened close. Closing a copy
+  using another code or Stop Syncing Folder takes the sender's files back (tried again every minute for up to 30 days, also
+  after a restart, while the folder can't be reached); copies nobody opened close. Closing a copy
   never reaches the sender.
 - **Limits.** Anyone with the code can read the files and add or delete them. To shut someone out, everyone who stays
   needs a new code, and what was already received stays received. A file in a subfolder arrives at the top level.

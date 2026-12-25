@@ -39,6 +39,11 @@ impl SharedFolders {
         self.wake.notify_all();
     }
 
+    pub(in crate::shared_folders) fn withdraw_soon(&self) {
+        self.plan.lock().withdraw = true;
+        self.wake.notify_all();
+    }
+
     fn check_local(&self) {
         let s = self.store.snapshot();
         let folders: Vec<(Ref, Folder)> = self
@@ -307,15 +312,20 @@ pub(super) fn keep_watching(me: Weak<SharedFolders>) {
 fn run_rounds(me: &Weak<SharedFolders>) {
     loop {
         let Some(folders) = me.upgrade() else { return };
-        let (due, check_local, poll) = {
+        let owes_withdrawals = folders.files.owes_withdrawals();
+        let (due, check_local, poll, withdraw) = {
             let folders_guard = folders.folders.lock();
-            let has_folders = !folders_guard.is_empty();
+            let has_folders = !folders_guard.is_empty() || owes_withdrawals;
             let mut plan = folders.plan.lock();
             drop(folders_guard);
             if plan.stop {
                 return;
             }
-            if !has_folders && plan.due.is_empty() && plan.check_local_at.is_none() {
+            if !has_folders
+                && plan.due.is_empty()
+                && plan.check_local_at.is_none()
+                && !plan.withdraw
+            {
                 plan.next_poll = None;
                 folders.wake.wait(&mut plan);
                 continue;
@@ -328,6 +338,7 @@ fn run_rounds(me: &Weak<SharedFolders>) {
                 .copied()
                 .chain(plan.check_local_at)
                 .chain(next_poll)
+                .chain(plan.withdraw.then_some(now))
                 .min();
             match soonest {
                 Some(at) if at > now => {
@@ -360,8 +371,12 @@ fn run_rounds(me: &Weak<SharedFolders>) {
             if poll {
                 plan.next_poll = Some(now + POLL);
             }
-            (due, check, poll)
+            let withdraw = std::mem::take(&mut plan.withdraw) || poll;
+            (due, check, poll, withdraw)
         };
+        if withdraw {
+            folders.files.withdraw_left();
+        }
         if poll {
             folders.sync_all(Duration::ZERO);
         }

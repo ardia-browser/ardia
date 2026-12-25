@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use ardia_sync::file_exchange::{
-    Ledger, OpenedThisLaunch, Receipt, Round, Shown, sendable_file, unread,
+    Ledger, OpenedThisLaunch, Receipt, Round, Shown, copies_in, sendable_file, unread,
 };
 use ardia_sync::keys::KeyStore;
 use ardia_sync::keys::share_code::ShareKey;
@@ -12,166 +12,15 @@ use sha2::{Digest, Sha256};
 use super::bindings::Ref;
 use super::*;
 
-pub const FILES_DOC: &str = "shared-files.json";
+mod ledgers;
+pub(crate) use ledgers::FileSharing;
+use ledgers::{Entry, Make, account, settle_files, vault_in};
+
 const FILES_FOLDER: &str = ".ardia-files";
 const FILES: &str = "share";
 const RECORDS: &str = "share-records";
 const RECORD_BYTES: u64 = 1000;
 const MOST_RECEIVED: usize = 100;
-
-#[derive(Default)]
-struct Exchange {
-    ledgers: BTreeMap<String, Ledger>,
-    opened: HashMap<String, OpenedThisLaunch>,
-    changes: HashMap<String, u64>,
-}
-
-impl Exchange {
-    fn take(&mut self, account: &str) -> Option<Ledger> {
-        *self.changes.entry(account.to_owned()).or_default() += 1;
-        self.opened.remove(account);
-        self.ledgers.remove(account)
-    }
-
-    fn change(&self, account: &str) -> u64 {
-        self.changes.get(account).copied().unwrap_or_default()
-    }
-}
-
-struct Stopped {
-    account: String,
-    folder: Option<Folder>,
-    ledger: Option<Ledger>,
-}
-
-struct Leftover {
-    folder: Folder,
-    share: ShareKey,
-    ledger: Ledger,
-}
-
-pub(crate) struct FileSharing {
-    keys: Box<dyn KeyStore>,
-    key_change: Mutex<()>,
-    stopped: Mutex<Vec<Stopped>>,
-    saving: Mutex<()>,
-    exchange: Mutex<Exchange>,
-    pub(crate) home: Mutex<Option<PathBuf>>,
-    data_dir: PathBuf,
-    store: Arc<BrowserStore>,
-    ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
-}
-
-impl FileSharing {
-    pub(crate) fn new(
-        data_dir: &Path,
-        scratch: bool,
-        store: Arc<BrowserStore>,
-    ) -> Arc<FileSharing> {
-        let ledgers = std::fs::read(data_dir.join(FILES_DOC))
-            .ok()
-            .and_then(|saved| serde_json::from_slice(&saved).ok())
-            .unwrap_or_default();
-        Arc::new(FileSharing {
-            keys: crate::sync_engine::keys::store_for(data_dir, scratch),
-            key_change: Mutex::new(()),
-            stopped: Mutex::new(Vec::new()),
-            saving: Mutex::new(()),
-            exchange: Mutex::new(Exchange {
-                ledgers,
-                ..Exchange::default()
-            }),
-            home: Mutex::new(std::env::home_dir()),
-            data_dir: data_dir.to_path_buf(),
-            store,
-            ubiquity: crate::sync_engine::vault::ubiquity(),
-        })
-    }
-
-    fn load(&self, account: &str) -> Option<ShareKey> {
-        ShareKey::from_secret(&self.keys.load(account)?)
-    }
-
-    fn forget_stopped(&self) -> Vec<Leftover> {
-        let stopped = std::mem::take(&mut *self.stopped.lock());
-        let mut left = Vec::new();
-        for Stopped {
-            account,
-            folder,
-            ledger,
-        } in stopped
-        {
-            let share = self.load(&account);
-            self.keys.delete(&account);
-            if let (Some(folder), Some(share), Some(ledger)) = (folder, share, ledger) {
-                left.push(Leftover {
-                    folder,
-                    share,
-                    ledger,
-                });
-            }
-        }
-        left
-    }
-
-    fn remove(&self, left: Vec<Leftover>) {
-        for Leftover {
-            folder,
-            share,
-            mut ledger,
-        } in left
-        {
-            if let Some(vault) = vault_in(&folder, &share, self.ubiquity.clone()) {
-                let files = LocalFiles {
-                    vault: &vault,
-                    data_dir: &self.data_dir,
-                    home: None,
-                };
-                settle_files(&mut ledger, &mut Round::new(files), Shown::default());
-            }
-        }
-        self.save_ledgers();
-    }
-
-    fn remove_soon(self: &Arc<Self>, left: Vec<Leftover>) {
-        let files = self.clone();
-        let started = crate::counted::thread_under(
-            "ardia-shared-files",
-            crate::counted::token(),
-            move || {
-                let mut left = left;
-                left.extend({
-                    let _change = files.key_change.lock();
-                    files.forget_stopped()
-                });
-                files.remove(left);
-            },
-        );
-        if let Err(problem) = started {
-            log::warn!("[shared-folders] shared files weren't taken back: {problem}");
-        }
-    }
-
-    fn save_ledgers(&self) {
-        let target = self.data_dir.join(FILES_DOC);
-        let written = self.store.write_fenced(|| {
-            let _saving = self.saving.lock();
-            let bytes = serde_json::to_vec(&self.exchange.lock().ledgers);
-            let bytes = bytes.map_err(std::io::Error::other)?;
-            let options = ardia_fs::durable::Options::PLAIN.private();
-            ardia_fs::durable::replace(&target, &bytes, options)
-        });
-        if let Err(problem) = written {
-            log::warn!("the shared files list wasn't saved: {problem}");
-        }
-    }
-}
-
-fn account((profile, key): &Ref) -> String {
-    let digest = Sha256::digest(format!("{profile}\n{key}"));
-    let short: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("share-{short}")
-}
 
 pub(super) fn files_shown(s: &BrowserState, group: &GroupId) -> Shown {
     let homes = s
@@ -248,105 +97,47 @@ fn padded(record: &Value) -> Vec<u8> {
     text
 }
 
-fn vault_in(
-    folder: &Folder,
-    share: &ShareKey,
-    ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
-) -> Option<Vault> {
-    open_root(&folder.path, folder.identity).ok()?;
-    let place = Path::new(&folder.path).join(FILES_FOLDER);
-    match std::fs::symlink_metadata(&place) {
-        Ok(found) if !found.is_dir() => return None,
-        Err(problem) if problem.kind() != std::io::ErrorKind::NotFound => return None,
-        Err(_) => std::fs::create_dir(&place).ok()?,
-        Ok(_) => {}
-    }
-    let vault = Vault::new(&place, Arc::new(share.keys()), ubiquity);
-    (vault.chain_exists() || vault.create_chain().is_ok()).then_some(vault)
-}
-
-fn settle_files(ledger: &mut Ledger, round: &mut Round, shown: Shown) -> Vec<String> {
-    let too_large = ledger.send(round, FILES, "", shown);
-    let withdrawn = ledger.withdrawn();
-    if !withdrawn.is_empty() && round.files.vault.remove_blobs(RECORDS, &withdrawn).is_ok() {
-        ledger.remove_withdrawn(&round.files, FILES, |_| true);
-    }
-    too_large
-}
-
 impl SharedFolders {
     pub fn share_key(&self, profile: &ProfileId, key: &str) -> Option<ShareKey> {
-        self.current_key(&account(&(profile.as_str().to_owned(), key.to_owned())))
+        self.files
+            .current_key(&account(&(profile.as_str().to_owned(), key.to_owned())))
     }
 
-    fn current_key(&self, account: &str) -> Option<ShareKey> {
-        let (share, left) = {
-            let _change = self.files.key_change.lock();
-            let left = self.files.forget_stopped();
-            (self.files.load(account), left)
-        };
-        if !left.is_empty() {
-            self.files.remove_soon(left);
-        }
+    pub fn share_key_or_new(&self, profile: &ProfileId, key: &str) -> Option<ShareKey> {
+        let account = account(&(profile.as_str().to_owned(), key.to_owned()));
+        let share = self.files.key_or_new(&account);
+        self.schedule(profile, key, Duration::ZERO);
         share
     }
 
     pub fn use_share_key(&self, profile: &ProfileId, key: &str, share: &ShareKey) -> bool {
-        let r = (profile.as_str().to_owned(), key.to_owned());
-        let account = account(&r);
-        let (saved, left) = {
-            let _change = self.files.key_change.lock();
-            let mut left = self.files.forget_stopped();
-            let now = self.files.load(&account);
-            let same = now
-                .as_ref()
-                .is_some_and(|now| now.secret() == share.secret());
-            if !same {
-                let ledger = self.files.exchange.lock().take(&account);
-                let folder = self.folders.lock().get(&r).cloned();
-                if let (Some(folder), Some(share), Some(ledger)) = (folder, now, ledger) {
-                    left.push(Leftover {
-                        folder,
-                        share,
-                        ledger,
-                    });
-                }
-            }
-            (same || self.files.keys.save(share.secret(), &account), left)
-        };
-        if !left.is_empty() {
-            self.files.remove_soon(left);
-        }
+        let account = account(&(profile.as_str().to_owned(), key.to_owned()));
+        let saved = self.files.replace_key(&account, share);
+        self.withdraw_soon();
         self.schedule(profile, key, Duration::ZERO);
         saved
     }
 
     pub(super) fn stop_sharing_files(&self, r: &Ref) {
-        let account = account(r);
-        let stopped = Stopped {
-            folder: self.folders.lock().get(r).cloned(),
-            ledger: self.files.exchange.lock().take(&account),
-            account,
-        };
-        self.files.stopped.lock().push(stopped);
-        self.files.remove_soon(Vec::new());
+        self.files.stop(account(r));
+        self.withdraw_soon();
     }
 
     pub(super) fn exchange_files(&self, r: &Ref, folder: &Folder, group: &GroupId) {
         let account = account(r);
         let (change, before) = {
             let exchange = self.files.exchange.lock();
-            let ledger = exchange.ledgers.get(&account).cloned();
+            let ledger = exchange.entries.get(&account).map(|e| e.ledger.clone());
             (exchange.change(&account), ledger.unwrap_or_default())
         };
-        let Some(share) = self.current_key(&account) else {
+        let Some(share) = self.files.current_key(&account) else {
             return;
         };
-        let Some(vault) = vault_in(folder, &share, self.ubiquity.clone()) else {
+        let (path, identity, ubiquity) = (&folder.path, folder.identity, self.ubiquity.clone());
+        let Ok(Some(vault)) = vault_in(path, identity, &share, ubiquity, Make::IfMissing) else {
             return;
         };
         let mut ledger = before.clone();
-        let now = ardia_state::store::now_ms();
         let state = self.store.snapshot();
         {
             let mut exchange = self.files.exchange.lock();
@@ -367,28 +158,31 @@ impl SharedFolders {
                     log::warn!("[shared-folders] a file's record wasn't written: {problem:?}");
                 }
             }
-            self.receive_files(&mut ledger, &mut round, &recorded, group, &account, now);
+            self.receive_files(
+                &mut ledger,
+                &mut round,
+                &recorded,
+                group,
+                (&account, change),
+            );
         }
         if ledger == before {
-            return;
+            return self.files.save_if_owed();
         }
+        let entry = Entry::new(folder, ledger);
         let changed = {
             let mut exchange = self.files.exchange.lock();
             let changed = exchange.change(&account) != change;
             if !changed {
-                exchange.ledgers.insert(account, ledger.clone());
+                exchange.entries.insert(account, entry.clone());
             }
             changed
         };
         if changed {
-            let folder = folder.clone();
-            self.files.remove(vec![Leftover {
-                folder,
-                share,
-                ledger,
-            }]);
+            self.files.set_aside(&share, entry);
+            self.withdraw_soon();
         } else {
-            self.files.save_ledgers();
+            self.files.save();
         }
     }
 
@@ -398,9 +192,9 @@ impl SharedFolders {
         round: &mut Round,
         recorded: &HashSet<String>,
         group: &GroupId,
-        account: &str,
-        now: i64,
+        (account, change): (&str, u64),
     ) {
+        let now = ardia_state::store::now_ms();
         let ended = ledger.take_ended(|blob| recorded.contains(blob));
         if !ended.is_empty() && !self.close_unread(group, &ended) {
             ledger.received.extend(ended);
@@ -421,12 +215,16 @@ impl SharedFolders {
             .collect();
         let state = self.store.snapshot();
         let records = arrived.iter().map(|(blob, value)| (blob.as_str(), value));
-        let settled = ledger.receive(round, FILES, records, &state, now, |record, url| {
+        let members = state.groups.get(group).into_iter().flat_map(|g| &g.tab_ids);
+        let open = copies_in(members.filter_map(|id| state.tabs.get(id)));
+        let settled = ledger.receive(round, FILES, records, &open, |record, url| {
             let (group, name, url) = (group.clone(), record.name.clone(), url.to_owned());
+            let (files, account) = (self.files.clone(), account.to_owned());
             self.with_store(move |store, _| {
-                store
-                    .edit(|s| with_folder_tab(s, &group, &name, &url, store.ids(), now))
-                    .is_some()
+                files.exchange.lock().change(&account) == change
+                    && store
+                        .edit(|s| with_folder_tab(s, &group, &name, &url, store.ids(), now))
+                        .is_some()
             })
             .unwrap_or(false)
         });
@@ -492,6 +290,7 @@ impl SharedFolders {
 #[cfg(test)]
 mod tests {
     use super::super::bindings::group_tests::{mac, shared_group};
+    use super::ledgers::FILES_DOC;
     use super::*;
     use ardia_state::TabId;
     use tempfile::TempDir;
@@ -723,11 +522,8 @@ mod tests {
                         .use_share_key(&profile(), &t.ann.key(), &share)
                 );
             }
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !sealed(t.shared()).is_empty() {
-                assert!(Instant::now() < deadline, "stop={stop}");
-                std::thread::yield_now();
-            }
+            t.ann.folders.files.withdraw_left();
+            assert!(sealed(t.shared()).is_empty());
         }
     }
 
@@ -742,14 +538,115 @@ mod tests {
         assert!(t.ann.folders.bind(&profile, &key, &t.made.path, made));
         let share = ShareKey::random().unwrap();
         assert!(t.ann.folders.use_share_key(&profile, &key, &share));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !sealed(t.shared()).is_empty() {
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
+        t.ann.folders.files.withdraw_left();
+        assert!(sealed(t.shared()).is_empty());
         t.ann.round();
         assert_eq!(sealed(t.shared()).len(), 2);
         assert_eq!(t.ann.share().secret(), share.secret());
+    }
+
+    #[test]
+    fn files_are_taken_back_once_an_unreachable_folder_returns_even_after_a_restart() {
+        for restart in [false, true] {
+            let mut t = team(&[]);
+            t.ann.open(&t.file("a.pdf"));
+            t.ann.round();
+            let away = t.shared().with_extension("away");
+            std::fs::rename(t.shared(), &away).unwrap();
+            assert!(t.ann.folders.unbind(&profile(), &t.ann.key()));
+            if !restart {
+                t.ann.folders.files.withdraw_left();
+            }
+            if restart {
+                let store = t.ann.store.clone();
+                t.ann.folders = SharedFolders::new(t.ann.data.path(), true, store, Weak::new());
+            }
+            t.ann.folders.files.withdraw_left();
+            assert!(t.ann.folders.files.owes_withdrawals());
+            std::fs::rename(&away, t.shared()).unwrap();
+            assert_eq!(sealed(t.shared()).len(), 2);
+            t.ann.folders.files.withdraw_left();
+            assert!(sealed(t.shared()).is_empty(), "restart={restart}");
+            assert!(!t.ann.folders.files.owes_withdrawals());
+        }
+    }
+
+    #[test]
+    fn two_first_codes_made_at_once_are_the_same_code() {
+        let t = team(&[]);
+        let (bo, key) = (&t.bo.folders, t.bo.key());
+        let made = std::thread::scope(|scope| {
+            let makers =
+                [(); 8].map(|()| scope.spawn(|| bo.share_key_or_new(&profile(), &key).unwrap()));
+            makers.map(|maker| maker.join().unwrap())
+        });
+        for share in &made {
+            assert_eq!(share.secret(), t.bo.share().secret());
+        }
+    }
+
+    #[test]
+    fn a_list_that_was_not_saved_is_saved_by_a_later_quiet_round() {
+        let t = team(&[]);
+        let list = t.ann.data.path().join(FILES_DOC);
+        std::fs::remove_file(&list).unwrap();
+        std::fs::create_dir_all(list.join("in-the-way")).unwrap();
+        t.ann.open(&t.file("a.pdf"));
+        t.ann.round();
+        assert!(list.is_dir());
+        std::fs::remove_dir_all(&list).unwrap();
+        t.ann.round();
+        assert!(list.is_file());
+    }
+
+    #[test]
+    fn a_file_reaches_every_folder_bound_to_the_same_directory() {
+        let t = team(&[]);
+        t.join();
+        let s = t.bo.store.snapshot();
+        let window = s.groups[&t.bo.group].window_id.clone();
+        let other = shared_group(&t.bo.store, &window, &[]);
+        let key = t.bo.store.snapshot().groups[&other].pin_key().to_owned();
+        let made = Some(t.made.identity);
+        assert!(t.bo.folders.bind(&profile(), &key, &t.made.path, made));
+        assert!(t.bo.folders.use_share_key(&profile(), &key, &t.ann.share()));
+        t.ann.open(&t.file("a.pdf"));
+        t.ann.round();
+        t.bo.round();
+        t.bo.folders.round(&profile(), &key);
+        let s = t.bo.store.snapshot();
+        for group in [&t.bo.group, &other] {
+            let tabs = s.groups[group].tab_ids.iter().map(|id| &s.tabs[id]);
+            assert_eq!(copies_in(tabs).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_round_that_began_before_a_stop_opens_nothing() {
+        let t = team(&[]);
+        t.join();
+        t.ann.open(&t.file("a.pdf"));
+        t.ann.round();
+        let account = account(&(profile().as_str().to_owned(), t.bo.key()));
+        let (path, identity) = (&t.made.path, Some(t.made.identity));
+        let ubiquity = t.bo.folders.ubiquity.clone();
+        let Ok(Some(vault)) = vault_in(path, identity, &t.bo.share(), ubiquity, Make::Never) else {
+            panic!("the vault is there");
+        };
+        let recorded = vault.blob_ids(RECORDS).unwrap();
+        let began = t.bo.folders.files.exchange.lock().change(&account);
+        for (change, opened) in [(began + 1, 0), (began, 1)] {
+            let mut round = Round::new(LocalFiles {
+                vault: &vault,
+                data_dir: t.bo.data.path(),
+                home: None,
+            });
+            let (mut ledger, group) = (Ledger::default(), &t.bo.group);
+            let at = (account.as_str(), change);
+            t.bo.folders
+                .receive_files(&mut ledger, &mut round, &recorded, group, at);
+            assert_eq!(t.bo.copies().len(), opened);
+        }
     }
 
     #[cfg(unix)]

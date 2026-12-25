@@ -2306,7 +2306,7 @@
       "source": "sync",
       "guard": "Anyone the folder is shared with can write in .ardia-files. A record is read only at its one fixed size and must authenticate under the share's key, at most 100 are taken, and the file then passes the same checks as a synced local file. A .ardia-files that is a link or not a folder is never used.",
       "checks": [
-        "crates/ardia-app/src/shared_folders/files.rs#fn vault_in",
+        "crates/ardia-app/src/shared_folders/files/ledgers.rs#fn vault_in",
         "crates/ardia-app/src/shared_folders/files.rs#fn receive_files",
         "crates/ardia-sync/src/vault/blobs.rs#pub fn read_blob",
         "crates/ardia-app/src/shared_folders/files.rs#a_linked_files_folder_is_never_written_through"

@@ -23,7 +23,6 @@
 #include "chrome/browser/ardia/ac_tab_restore.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
-#include "chrome/browser/extensions/api/messaging/native_message_process_host.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
@@ -251,7 +250,6 @@ void OnSessionEnding() {
   StopVideoUpscaling();
   NotifyShutdownWillBegin(YES);
   CloseAllExtensionViews();
-  extensions::NativeMessageProcessHost::EndHostsAfterQuit();
   id<ArdiaCoreEngineDelegate> delegate = g_delegate;
   if ([delegate respondsToSelector:@selector(engineSessionWillEnd)]) {
     [(id<ArdiaCoreSessionEnding>)delegate engineSessionWillEnd];

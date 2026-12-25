@@ -448,6 +448,7 @@
     "usage_counts.media_artwork_failures": "Times media artwork for the sidebar player or pinned-tab hover player could not be fetched or decoded, so the site icon stood in",
     "usage_counts.media_artwork_loads": "Times media artwork (Media Session artwork or a playing video's poster) was fetched and decoded for the sidebar player or pinned-tab hover player",
     "usage_counts.reopen_history_from_file": "Reopened tabs and windows whose page had not loaded when it closed, so Chromium kept no Back history for it, and whose Back history came back from the saved history file instead",
+    "usage_counts.sidebar_resize_handle_gone": "Times a sidebar resize drag was dropped because the resize handle left the layout while the button was still held (the sidebar was hidden or its peek closed), so the width was never committed",
     "usage_counts.sidebar_peeks_docked": "Times the sidebar was docked (Auto-Hide Tabs turned off, \u2318S or the sidebar button) while it was peeking out over the page, so the floating sidebar settled into the dock instead of sliding in from the edge",
     "usage_counts.sidebar_player_volume_changes": "Times you changed a playing session's volume from the volume pill's slider in the open sidebar player or the pinned-tab hover player, one per drag or key press, never the volume chosen",
     "usage_counts.media_volume_pill_opens": "Times the speaker in the sidebar player or pinned-tab hover player grew into its volume pill because the pointer rested on it, one per opening, never the volume chosen",

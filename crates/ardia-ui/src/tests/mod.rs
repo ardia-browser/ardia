@@ -179,6 +179,7 @@ mod sidebar_outer_edge_dwell;
 mod sidebar_page_focus;
 mod sidebar_peek_dock;
 mod sidebar_peek_holds;
+mod sidebar_resize_gone;
 mod sidebar_peek_speed;
 mod sidebar_profile_name;
 mod sidebar_rows;

@@ -55,7 +55,9 @@ impl Pair {
 
     fn slept_after_three_hours(&self) -> [bool; 2] {
         let now = ardia_state::store::now_ms() + 3 * 60 * MINUTE_MS;
-        self.world.app.sleep_unused_tabs(now);
+        self.world
+            .app
+            .sleep_unused_tabs_with_slice(now, SLEEPS_PER_TICK, u64::MAX);
         self.world.pump();
         [&self.woken, &self.never_slept].map(|tab| self.world.asleep(tab))
     }
@@ -154,7 +156,9 @@ fn a_page_woken_in_one_window_moves_to_the_other_instead_of_opening_twice() {
         assert!(state().tabs[&tabs[1]].page.has_page());
     };
     shows_the_page(&tabs[0]);
+    let before = state();
     world.app.mark_woken_page(&tabs[0]);
+    assert!(std::sync::Arc::ptr_eq(&before.tabs, &state().tabs));
     shows_the_page(&tabs[0]);
     world.pump();
     shows_the_page(&tabs[0]);

@@ -1,4 +1,86 @@
+use ardia_state::WindowId;
 use ardia_state::commands::Command;
+use ardia_state::shortcuts::Modifiers;
+
+use crate::host::UiHost;
+use crate::window::browser_window::BrowserWindowView;
+use crate::window::lost_screen::WindowSight;
+
+pub fn brings_an_unseen_window_into_view(command: &str) -> bool {
+    use Command::*;
+    command == "closeWindow"
+        || Command::parse_id(command).is_some_and(|(command, _)| {
+            home(command) == CommandHome::Window
+                && !matches!(
+                    command,
+                    NewWindow
+                        | NewIncognitoWindow
+                        | NewLittleArdia
+                        | ToggleOpenLinksInLittleArdia
+                        | ClearRecentlyClosed
+                        | SetAppearance
+                        | OpenSettings
+                        | ManagePlugins
+                        | ManageExtensions
+                        | Autofill
+                        | KeyboardShortcuts
+                        | ImportBrowserData
+                        | ShowOnboarding
+                        | PluginInspector
+                        | Hide
+                        | HideOthers
+                        | ShowAll
+                        | Minimize
+                )
+        })
+}
+
+pub fn only_shows_an_unseen_window(command: &str) -> bool {
+    use Command::*;
+    command == "closeWindow"
+        || Command::parse_id(command).is_some_and(|(command, _)| {
+            matches!(
+                command,
+                CloseTab
+                    | CloseWindow
+                    | CloseAllTabs
+                    | CloseDuplicateTabs
+                    | CleanUpTabs
+                    | CloseTabGroup
+                    | ClosePeek
+            )
+        })
+}
+
+pub(crate) fn key_only_shows_the_window(
+    host: &dyn UiHost,
+    window_id: &WindowId,
+    window: &gpui::Window,
+    command: &str,
+) -> bool {
+    if !brings_an_unseen_window_into_view(command)
+        || host.window_sight(window).sight != WindowSight::Hidden
+    {
+        return false;
+    }
+    ardia_telemetry::counts::count("unseen_window_shown_for_key");
+    host.raise_window(window_id.clone());
+    only_shows_an_unseen_window(command)
+}
+
+impl BrowserWindowView {
+    pub(crate) fn run_key_command(
+        &mut self,
+        command: &str,
+        modifiers: Option<Modifiers>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !key_only_shows_the_window(&*self.host, &self.window_id, window, command) {
+            self.run_command_with_modifiers(command, modifiers, window, cx);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandHome {

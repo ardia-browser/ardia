@@ -364,9 +364,9 @@ test("the check sees this repository's untrusted events, reusable calls and comp
   const breach = (workflows, actions = {}) => checkTexts({ workflows, actions });
   const real = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
   assert.ok(breach({ "w.yml": real(".github/workflows/rust.yml").replace("github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'", "steps.cache.outputs.cache-hit != 'true'") }).some((p) => /rust\.yml|w\.yml/.test(p) && /cache save/.test(p)), "rust.yml's core-rs save is what keeps pull requests out");
-  const action = real(".github/actions/core-rs-xcframework/action.yml").replace("github.event_name == 'push' && ", "");
-  assert.ok(breach({ "w.yml": workflow(PR, "      - uses: ./.github/actions/core-rs-xcframework") }, { ".github/actions/core-rs-xcframework": action }).some((p) => /core-rs-xcframework/.test(p)), "a composite action is checked against the events of the step that uses it");
-  assert.deepEqual(breach({ "w.yml": workflow("  push:", "      - uses: ./.github/actions/core-rs-xcframework") }, { ".github/actions/core-rs-xcframework": action }), [], "a push caller lets the composite action save");
+  const action = real(".github/actions/ubo-seed/action.yml").replace(" && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')", "");
+  assert.ok(breach({ "w.yml": workflow(PR, "      - uses: ./.github/actions/ubo-seed") }, { ".github/actions/ubo-seed": action }).some((p) => /ubo-seed/.test(p)), "a composite action is checked against the events of the step that uses it");
+  assert.deepEqual(breach({ "w.yml": workflow("  push:", "      - uses: ./.github/actions/ubo-seed") }, { ".github/actions/ubo-seed": action }), [], "a push caller lets the composite action save");
 });
 
 test("an event comparison counts only where it decides the condition", () => {

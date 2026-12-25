@@ -171,7 +171,6 @@ DEB_GPU_LOADED_AT_RUNTIME = ('libegl1', 'libgl1', 'libgl1-mesa-dri', 'libvulkan1
 DEB_CLI_INSTALLER = ('curl',)
 DEB_UPDATER = ('openssl',)
 DEB_RECOMMENDS = ('polkitd | policykit-1', 'pkexec | policykit-1')
-BROWSER_ALTERNATIVES = ('x-www-browser', 'gnome-www-browser')
 RPM_GPU_LOADED_AT_RUNTIME = ('libEGL.so.1()(64bit)', 'libGL.so.1()(64bit)')
 RPM_VULKAN_LOADER = 'libvulkan.so.1'
 RPM_REQUIRES = ('libgtk-3.so.0()(64bit)', 'libsecret-1.so.0()(64bit)', 'liberation-fonts', 'xdg-utils',

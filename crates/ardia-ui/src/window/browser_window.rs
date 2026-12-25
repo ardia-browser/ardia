@@ -1624,13 +1624,6 @@ impl BrowserWindowView {
             }
             Msg::ClearUnpinned => self.clear_unpinned(window, cx),
             Msg::CleanUpTabs => self.clean_up_tabs(window, cx),
-            Msg::UndoClear => self.dispatch(
-                Action::UndoClear {
-                    window: self.window_id.clone(),
-                },
-                window,
-                cx,
-            ),
             Msg::DismissToast(id) => self.dispatch(
                 Action::DismissToast {
                     window: self.window_id.clone(),
@@ -6073,8 +6066,19 @@ impl BrowserWindowView {
                 Some(tab_strip::uncovered_above(view, &layout, spec, strip_cover))
             }
         });
-        let [card_under, card_over] =
-            self.cover_page(card_view, &chrome, page, strip_cover, window, cx);
+        let (strip_under, strip_over) = if stock_shown && strip_cover > card.y {
+            (None, strip_view)
+        } else {
+            (strip_view, None)
+        };
+        let [card_under, card_over] = self.cover_page(
+            (card_view, strip_over),
+            &chrome,
+            page,
+            strip_cover,
+            window,
+            cx,
+        );
         self.publish_viewport_drawn_pages(&chrome, page, &natives);
         let dock_elements: Vec<AnyElement> = dock_plans
             .iter()
@@ -6147,7 +6151,7 @@ impl BrowserWindowView {
             .inset_0()
             .children(sidebar_view)
             .children(embedded)
-            .children(strip_view)
+            .children(strip_under)
             .when(stock_shown, |this| {
                 let under = this
                     .children(docked_resize.map(&resize_handle))
@@ -6173,7 +6177,8 @@ impl BrowserWindowView {
                     .children(card_over)
                     .children(capture_scene.map(|scene| self.capture_layer(&chrome, scene, cx)))
                     .children(crate::content::toolbar::floating_incognito_overlay(
-                        &chrome, card,
+                        &chrome,
+                        tab_strip::peeked_card(card, strip_cover),
                     ))
                     .when_some(collapsed_toolbar, |this, height| {
                         this.child(gpui::hot_call!(

@@ -87,7 +87,6 @@ pub struct TabLive {
     pub security: SecurityState,
     pub unread_count: u32,
     pub blocked_requests: u32,
-    pub blocked_popups: Vec<String>,
     pub prompts: Vec<SitePrompt>,
     pub find: FindState,
     pub peek: bool,

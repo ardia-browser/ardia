@@ -587,13 +587,13 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.deepEqual(policy(`${base}-main-abc-27A0000-tree`, { EVENT: "push" }), { save: "true", main_lock_hit: "false" });
   assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
   const windowsKey = run("key", { PREFIX: inputs(windows).cache_prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
-  assert.equal(windowsKey.previous_base, "gpui-windows-v5-rust-1.100.0");
-  assert.equal(windowsKey.base, windowsKey.previous_base + "-tar-v1");
+  assert.equal(windowsKey.previous_base, "gpui-windows-v5-rust-1.100.0-tar-v1");
+  assert.equal(windowsKey.base, "gpui-windows-v5-rust-1.100.0-tar-zstd-v2");
   const prefix = "gpui-win-app-v4-x64-ci-package-pax";
   const appKey = run("key", { PREFIX: prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(appKey.previous_base, prefix + "-rust-1.100.0-tar-v1");
   assert.equal(appKey.base, prefix + "-rust-1.100.0-tar-zstd-v2");
-  const moved = run("key", { PREFIX: "gpui-windows-v5", FALLBACK_PREFIX: "gpui-windows-v4", RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0", WINDOWS_CACHE_ZSTD: "true" });
+  const moved = run("key", { PREFIX: "gpui-windows-v5", FALLBACK_PREFIX: "gpui-windows-v4", RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(moved.fallback_base, "gpui-windows-v4-rust-1.100.0-tar-zstd-v2", "a renamed Windows cache starts from the packed cache it replaces");
   assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, XCODE_PREFIX: "", PREVIOUS_BASE: windowsKey.previous_base }),
     { save: "false", main_lock_hit: "true" });
@@ -3202,6 +3202,8 @@ test("Windows starts Peek after smoke navigation, joins both processes and repor
   }
 });
 
+const withoutTimes = (script) => `python() { :; }\npython3() { :; }\n${script}`;
+
 test("macOS Cargo saves use fast zstd and keep long-distance frames for gpui-macos-v3", (t) => {
   const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
   const save = steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@"));
@@ -3232,7 +3234,7 @@ test("macOS Cargo saves use fast zstd and keep long-distance frames for gpui-mac
     const build = () => run("cargo", ["test", "--no-run", "--message-format=json"]).trim().split("\n")
       .map((line) => JSON.parse(line)).filter((m) => m.reason === "compiler-artifact").map((m) => m.fresh);
     assert.deepEqual(build(), [false, false, false]);
-    run("bash", ["-ec", steps.find((step) => step.name === "Prune transient Cargo artifacts").run]);
+    run("bash", ["-ec", withoutTimes(steps.find((step) => step.name === "Prune transient Cargo artifacts").run)], { TIMES_FILE: "target/gpui-source-times.json" });
     run(tar, ["--posix", "-I", "zstdmt", "-cf", "../cache.tzst", "target"]);
     rmSync(env.CARGO_TARGET_DIR, { recursive: true });
     run(tar, ["-I", "unzstd", "-xf", "../cache.tzst"]);
@@ -3253,7 +3255,6 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
   assert.equal(steps.some((step) => step.name === "Record GPUI Metal inputs"), false);
   assert.equal(steps.some((step) => step.name === "Record cached source timestamps"), false);
   assert.equal(prune.env.METAL_STAMP, "${{ inputs.metal_stamp }}");
-  assert.equal(prune.env.RECORD_TIMES, "${{ inputs.record_times }}");
   assert.equal(prune.env.TIMES_FILE, "${{ inputs.times_file }}");
 
   const temp = mkdtempSync(join(tmpdir(), "rust-cache-save-prune-"));
@@ -3280,7 +3281,6 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
       RUNNER_OS: "macOS",
       XCODE: "27A9275",
       METAL_STAMP: "target/gpui-metal-inputs.sha256",
-      RECORD_TIMES: "true",
       GITHUB_SHA: "deadbeef",
       TIMES_FILE: "target/gpui-source-times.json",
       SCOPED_CRATES: "ardia-app",
@@ -3308,7 +3308,7 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
       PATH: process.env.PATH,
       RUNNER_OS: "macOS",
       METAL_STAMP: "target/gpui-metal-inputs.sha256",
-      RECORD_TIMES: "false",
+      TIMES_FILE: "target/gpui-source-times.json",
     },
   });
   assert.equal(failRes.status, 0, failRes.stderr);
@@ -3320,7 +3320,7 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
       PATH: process.env.PATH,
       RUNNER_OS: "macOS",
       METAL_STAMP: "target/gpui-metal-inputs.sha256",
-      RECORD_TIMES: "false",
+      TIMES_FILE: "target/gpui-source-times.json",
     },
   });
   assert.notEqual(errRes.status, 0);
@@ -3334,10 +3334,10 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
   writeFileSync(join(winDir, "target/debug/drop.d"), "x");
   writeFileSync(join(winDir, "target/debug/drop.rcgu.obj"), "x");
   writeFileSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.pdb"), "keep");
-  const winRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+  const winRes = spawnSync("bash", ["--norc", "-c", withoutTimes(prune.run)], {
     cwd: winDir,
     encoding: "utf8",
-    env: { PATH: process.env.PATH, RUNNER_OS: "Windows", RECORD_TIMES: "false" },
+    env: { PATH: process.env.PATH, RUNNER_OS: "Windows", TIMES_FILE: "target/gpui-source-times.json" },
   });
   assert.equal(winRes.status, 0, winRes.stderr);
   for (const dropped of ["drop.pdb", "drop.ilk", "drop.exp", "drop.d", "drop.rcgu.obj"]) {
@@ -3363,10 +3363,7 @@ function windowsCacheScripts(steps) {
   assert.match(prep.run, /gpui-cache-times\.py record/);
   assert.ok(save.runs.steps.indexOf(pack) < save.runs.steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@")));
   for (const step of [pack, unpack]) assert.equal(step.env.CACHE_PATHS, "${{ inputs.cache_path }}");
-  for (const action of [restore, save]) assert.equal(action.inputs.windows_cache_zstd.default, "true");
-  assert.equal(pack.env.WINDOWS_CACHE_ZSTD, "${{ inputs.windows_cache_zstd }}");
   const key = restore.runs.steps.find((step) => step.id === "key");
-  assert.equal(key.env.WINDOWS_CACHE_ZSTD, pack.env.WINDOWS_CACHE_ZSTD);
   assert.equal(restore.runs.steps.find((step) => step.id === "main-cache").env.ARDIA_PACKED_CACHE, "true");
   assert.equal(restore.runs.steps.find((step) => step.id === "cache").env.ARDIA_PACKED_CACHE, "${{ contains(steps.key.outputs.base, '-tar-') }}");
   const prefix = steps.find((step) => step.id === "env").with.cache_prefix;
@@ -3377,7 +3374,6 @@ function windowsCacheScripts(steps) {
   }
   return {
     setup: `
-      export WINDOWS_CACHE_ZSTD="${save.inputs.windows_cache_zstd.default}"
       (
         export RUNNER_OS=Windows TOOLCHAIN=1.100.0 XCODE="" LOCK=abc PREFIX='${prefix}' GITHUB_OUTPUT="$PWD/keys"
         ${key.run}
@@ -3425,7 +3421,7 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   writeFileSync(join(dir, "lib.rs"), "pub fn probe() -> u32 { 115 }");
   const build = "cargo test --offline --no-run --message-format=json";
   run(build);
-  run(prune.run);
+  run(`export TIMES_FILE=target/gpui-source-times.json\n${withoutTimes(prune.run)}`);
   run(`
     ln -s "$(command -v zstd)" zstd.exe
     export PATH="$PWD:$PATH"
@@ -3453,7 +3449,8 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   for (const format of ["tar-zstd-v2", "tar-v1"]) {
     if (format === "tar-v1") run(`
       ${cache.setup}
-      WINDOWS_CACHE_ZSTD=false ${cache.pack}
+      rm -rf "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/index" target/cargo-cache.tar.zst
+      zstd -dc packed/cargo-cache.tar.zst > target/cargo-cache.tar
       test -s target/cargo-cache.tar
       ${cache.unpack}
     `);
@@ -3482,8 +3479,8 @@ for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient a
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, file);
   }
-  const result = spawnSync("bash", ["-eo", "pipefail", "-c", prune.run], {
-    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir, RUNNER_OS: os },
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", withoutTimes(prune.run)], {
+    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir, RUNNER_OS: os, TIMES_FILE: "target/gpui-source-times.json" },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(prune.run, /\bdu\s/);
@@ -3767,6 +3764,8 @@ PYTHON
     }
     touch target/debug/ardia_app_host.pdb target/debug/unrelated.pdb
     RUNNER_OS=Windows
+    TIMES_FILE=target/gpui-source-times.json
+    python() { python3 "$@"; }
     ${prune.run}
     test -f target/debug/ardia_app_host.pdb
     test ! -f target/debug/unrelated.pdb
@@ -5771,8 +5770,6 @@ test("GPUI Linux sticky jobs store rustup, apt caches, and sources.pack on their
     const { env, steps } = jobs[id];
     const sticky = dirname(env.CARGO_TARGET_DIR);
     assert.equal(env.RUSTUP_HOME, `${sticky}/rustup`);
-    const rust = steps.find((step) => step.id === "env");
-    assert.equal(rust.with.linux_packages, undefined);
     const expand = steps.find((step) => step.env?.GPUI_SOURCES);
     assert.match(expand.run, /sources\.pack[\s\S]*git index-pack --stdin/, `${id} restores sources.pack`);
     const prepare = steps.find((step) => step.name === "Prepare sticky disk writes");

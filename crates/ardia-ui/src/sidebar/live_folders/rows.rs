@@ -188,7 +188,6 @@ pub struct FolderData {
     pub show_all: HashSet<(String, Section)>,
     pub collapsed_stacks: HashSet<String>,
     pub completing: HashMap<String, Completion>,
-    pub completed_shown: usize,
     pub completed: Vec<crate::sidebar::completed_footer::CompletedRow>,
     pub status: Option<Status>,
 }

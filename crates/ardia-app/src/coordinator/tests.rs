@@ -1597,13 +1597,13 @@ fn rejected_update_holds_quits_and_download_confirmations() {
     let window = first_engine_window(&app);
     emit_confirm_downloads(&mock, window, 41);
     app.pump();
-    app.answer_close_with_downloads(41, true);
+    app.answer_downloads_question(41, true, true);
     assert!(has_resolved_downloads(&mock, 41));
     app.hold_for_quit();
     emit_confirm_downloads(&mock, window, 42);
     app.pump();
     let asked = std::time::Instant::now();
-    app.answer_close_with_downloads(42, true);
+    app.answer_downloads_question(42, true, true);
     assert!(!has_resolved_downloads(&mock, 42));
     assert!(matches!(
         crate::updater::answer_for_staged("100", "1.0", None, false),
@@ -1623,7 +1623,7 @@ fn rejected_update_holds_quits_and_download_confirmations() {
     app.hold_for_quit();
     emit_confirm_downloads(&mock, window, 55);
     app.pump();
-    app.answer_close_with_downloads(55, true);
+    app.answer_downloads_question(55, true, true);
     mock.emit(EngineEvent::QuitCancelled);
     app.pump();
     crate::updater::answer_for_staged("100", "1.0", None, false);
@@ -1638,7 +1638,7 @@ fn rejected_update_holds_quits_and_download_confirmations() {
     emit_confirm_downloads(&mock, window, 56);
     app.pump();
     assert_eq!(download_questions(&app), [(2, true)]);
-    app.answer_close_with_downloads(56, true);
+    app.answer_downloads_question(56, true, true);
     app.resync();
     assert!(download_questions(&app).is_empty());
 
@@ -1649,7 +1649,7 @@ fn rejected_update_holds_quits_and_download_confirmations() {
     app.pump();
     assert_eq!(download_questions(&app), [(1, false)]);
     app.hold_for_quit();
-    app.answer_close_with_downloads(57, true);
+    app.answer_downloads_question(57, true, true);
     assert!(has_resolved_downloads(&mock, 57));
 
     let _caches = setup_rejected_update(true);

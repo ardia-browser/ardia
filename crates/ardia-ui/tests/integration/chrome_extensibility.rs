@@ -33,6 +33,8 @@ use serde_json::json;
 mod sidebar_slots;
 #[path = "chrome_extensibility/surfaces.rs"]
 mod surface_slots;
+#[path = "chrome_extensibility/view_escape.rs"]
+mod view_escape;
 #[path = "chrome_extensibility/wrappers.rs"]
 mod wrappers;
 

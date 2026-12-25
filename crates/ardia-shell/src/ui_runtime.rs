@@ -238,6 +238,7 @@ pub const ELEMENT_METHODS: &[(&str, &str)] = &[
     ("onPinch", "(handler: Handler<PinchPayload>): this"),
     ("onScroll", "(handler: Handler<ScrollPayload>): this"),
     ("onKeyDown", "(handler: Handler<KeyPayload>): this"),
+    ("onEscape", "(handler: Handler<KeyPayload>): this"),
     ("key", "(key: string | number): this"),
     ("id", "(key: string | number): this"),
 ];
@@ -336,7 +337,7 @@ class El {
   key(value) { this.$kv = value == null ? null : String(value); return this; }
   id(value) { return this.key(value); }
 }
-for (const event of ["click", "mouseDown", "mouseUp", "mouseMove", "hover", "pinch", "scroll", "keyDown"]) {
+for (const event of ["click", "mouseDown", "mouseUp", "mouseMove", "hover", "pinch", "scroll", "keyDown", "escape"]) {
   const method = "on" + event[0].toUpperCase() + event.slice(1);
   Object.defineProperty(El.prototype, method, { value(handler) { return this.on(event, handler); }, writable: true, configurable: true });
 }

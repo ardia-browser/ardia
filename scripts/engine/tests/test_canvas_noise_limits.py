@@ -24,7 +24,8 @@ PIXEL_CODE = ("int GetSignedNoiseValue(", "bool IsChannelAtLimit(", "void Helium
 READ_CODE = ("int GetSignedNoiseValue(", "int GetNonZeroSignedNoiseValue(", "RgbNoise GetSmoothRgbNoiseVector(",
              "RgbNoise GetFullRgbNoiseVector(", "RgbNoise GetRgbNoiseVector(", "uint64_t MixCanvasCoordinateSeed(",
              "bool IsChannelAtLimit(", "void HeliumNoisePixel(", "uint8_t QuantizeFloatChannel(",
-             "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(")
+             "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(",
+             "size_t CheckedPixelStorageSize(")
 READ_LOOPS = ("wtf_size_t PixelIndex(", "void HeliumNoisePixelBuffer(")
 REQUIRED = tuple(name for name in PIXEL_CODE if name != "bool IsChannelAtLimit(")
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable", "-Wno-unused-function"]
@@ -66,8 +67,9 @@ def read_code(source):
     lines = source.splitlines()
     first, last = (next((n for n, line in enumerate(lines) if line.startswith(name)), None) for name in READ_LOOPS)
     if first is None or last is None or first > last:
-        raise AssertionError(f"{HELPER}: can't find the code between {READ_LOOPS[0]!r} and {READ_LOOPS[1]!r}")
-    return pixel_code(source, READ_CODE, READ_CODE) + "\n" + "\n".join(lines[first:last]) + "\n"
+        raise AssertionError(f"{HELPER}: can't find the code from {READ_LOOPS[0]!r} to {READ_LOOPS[1]!r}")
+    end = lines.index("}", last) + 1
+    return pixel_code(source, READ_CODE, READ_CODE) + "\n" + "\n".join(lines[first:end]) + "\n"
 
 
 def read_member(tarball, path):

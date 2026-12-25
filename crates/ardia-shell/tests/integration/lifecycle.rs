@@ -155,6 +155,95 @@ fn stale_events_from_an_earlier_mount_never_reach_a_reloaded_view(app: &mut Test
     wait_for_text(&view, &mut cx, "count 1");
 }
 
+const TYPED: &str = r#"
+import { div } from "ardia/ui";
+export default function App(_props, cx) {
+  const [text, setText] = cx.useState("");
+  const [clicks, setClicks] = cx.useState(0);
+  return div().class("size-full")
+    .onMouseMove((payload) => setText((before) => before + payload.x))
+    .onClick(() => setClicks((before) => before + 1))
+    .child(`${text}/${clicks}`);
+}
+"#;
+
+#[gpui::test]
+fn input_that_arrives_between_two_frames_still_reaches_its_view_but_a_late_press_does_not(
+    app: &mut TestAppContext,
+) {
+    let runtime = spawn(config(&[("typed.js", TYPED)]));
+    let (view, mut cx) = open(app, &runtime, MountSpec::new("typed.js"));
+    let drawn = snapshot(&view, &mut cx).unwrap();
+    let root = &drawn.nodes[0];
+    let moved = root.handlers.mouse_move.unwrap();
+    let click = root.handlers.click.unwrap();
+    let id = view_id(&view, &mut cx);
+    for x in 1..=3 {
+        assert!(runtime.dispatch(id, drawn.generation, moved, &json!({ "x": x })));
+        assert!(runtime.barrier(Duration::from_secs(20)));
+    }
+    assert!(runtime.dispatch(id, drawn.generation, click, &json!({})));
+    settle(&view, &mut cx);
+    assert_eq!(view_texts(&view, &mut cx), vec!["123/0"]);
+    for x in 0..20 {
+        assert!(runtime.dispatch(id, drawn.generation + 3 + x, moved, &json!({ "x": "" })));
+        assert!(runtime.barrier(Duration::from_secs(20)));
+    }
+    assert!(runtime.dispatch(id, drawn.generation, moved, &json!({ "x": 9 })));
+    settle(&view, &mut cx);
+    assert_eq!(
+        view_texts(&view, &mut cx),
+        vec!["123/0"],
+        "only the last few frames are remembered"
+    );
+}
+
+const REDRAWN: &str = r#"
+import { div } from "ardia/ui";
+export default function App(_props, cx) {
+  const [moves, setMoves] = cx.useState(0);
+  const [log, setLog] = cx.useState("");
+  const add = (name) => () => setLog((before) => before + name + moves);
+  const button = (name) => div().key(name).onClick(add(name));
+  return div().class("size-full")
+    .onMouseMove(() => setMoves((before) => before + 1))
+    .child(moves < 2 ? button("gone") : null)
+    .child(button("kept"))
+    .child(div().key("twin").onClick(add("twin")))
+    .child(moves ? div().key("twin").onClick(add("other")) : null)
+    .child(moves < 2 ? div().key("shared").onClick(add("shared")) : null)
+    .child(moves < 2 ? div().key("shared").onMouseDown(add("down")) : div().key("shared").onClick(add("wrong")))
+    .child(`${moves}:${log}`);
+}
+"#;
+
+#[gpui::test]
+fn a_press_that_arrives_after_a_redraw_reaches_the_same_control_or_none(app: &mut TestAppContext) {
+    let runtime = spawn(config(&[("redrawn.js", REDRAWN)]));
+    let (view, mut cx) = open(app, &runtime, MountSpec::new("redrawn.js"));
+    let drawn = snapshot(&view, &mut cx).unwrap();
+    let id = view_id(&view, &mut cx);
+    let moved = drawn.nodes[0].handlers.mouse_move.unwrap();
+    let click = |key: &str| {
+        drawn
+            .nodes
+            .iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .and_then(|node| node.handlers.click)
+            .unwrap()
+    };
+    for _ in 0..2 {
+        assert!(runtime.dispatch(id, drawn.generation, moved, &json!({})));
+        assert!(runtime.barrier(Duration::from_secs(20)));
+    }
+    for key in ["gone", "twin", "shared", "kept"] {
+        assert!(runtime.dispatch(id, drawn.generation, click(key), &json!({})));
+        assert!(runtime.barrier(Duration::from_secs(20)));
+    }
+    settle(&view, &mut cx);
+    assert_eq!(view_texts(&view, &mut cx), vec!["2:kept2"]);
+}
+
 const GATED_MOVES: &str = r#"
 import { hold, record } from "ardia/gate";
 import { div } from "ardia/ui";

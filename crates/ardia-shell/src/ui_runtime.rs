@@ -454,6 +454,12 @@ const makeCx = (view) => ({
     return view.hooks[index];
   },
 });
+const PAST_SNAPSHOTS = 16;
+const PRESS_EVENTS = new Set(["click", "mouseDown", "pointerDown", "select", "toggle", "action", "confirm", "dismiss"]);
+const onlyIndex = (snapshot, event, key) => {
+  if (key == null || snapshot.owners.get(key) !== 1) return -1;
+  return snapshot.keys.findIndex((name, index) => name === key && snapshot.events[index] === event);
+};
 const flatten = (root, view) => {
   const out = [];
   const stack = [root];
@@ -461,10 +467,11 @@ const flatten = (root, view) => {
     if (out.length >= MAX_NODES) throw new RangeError("ardia/ui: the view has more than " + MAX_NODES + " nodes");
     const node = stack.pop();
     if (!(node instanceof El)) { out.push([1, null, String(node), null, 0, null, null]); continue; }
+    if (node.$kv != null) view.owners.set(node.$kv, (view.owners.get(node.$kv) ?? 0) + 1);
     let handlers = null;
     if (node.$h) {
       handlers = {};
-      for (const name of Object.keys(node.$h)) { handlers[name] = view.handlers.length; view.handlers.push(node.$h[name]); }
+      for (const name of Object.keys(node.$h)) { handlers[name] = view.handlers.length; view.handlers.push(node.$h[name]); view.events.push(name); view.keys.push(node.$kv); }
     }
     const children = node.$c;
     out.push([KIND[node.$k] ?? 0, node.$s || null, node.$x, handlers, children.length, node.$p, node.$kv]);
@@ -500,7 +507,7 @@ const ui = Object.freeze({
     if (typeof target !== "function") throw new TypeError("ardia/ui: " + spec + " has no view export named " + exportName);
     const props = jsonParse(propsJson);
     const gen = Number.isFinite(generationBase) && generationBase > 0 ? generationBase : 0;
-    const view = { id, hooks: [], hook: 0, handlers: [], gen, props, cx: null, render: null, hasAsyncError: false, asyncError: null, pendingAnswer: false, subs: new Set() };
+    const view = { id, hooks: [], hook: 0, handlers: [], events: [], keys: [], owners: new Map(), past: [], gen, props, cx: null, render: null, hasAsyncError: false, asyncError: null, pendingAnswer: false, subs: new Set() };
     view.cx = makeCx(view);
     views.set(id, view);
     if (target.prototype && typeof target.prototype.render === "function") {
@@ -525,7 +532,9 @@ const ui = Object.freeze({
     const view = views.get(id);
     if (!view) throw new Error("ardia/ui: view " + id + " is not mounted");
     if (view.hasAsyncError) { const error = view.asyncError; view.hasAsyncError = false; view.asyncError = null; throw error; }
-    view.handlers = [];
+    view.past.push({ gen: view.gen, handlers: view.handlers, events: view.events, keys: view.keys, owners: view.owners });
+    if (view.past.length > PAST_SNAPSHOTS) view.past.shift();
+    [view.handlers, view.events, view.keys, view.owners] = [[], [], [], new Map()];
     view.hook = 0;
     view.pendingAnswer = false;
     view.gen++;
@@ -541,8 +550,11 @@ const ui = Object.freeze({
   },
   dispatch(id, gen, handler, payloadJson) {
     const view = views.get(id);
-    if (!view || view.gen !== gen) return false;
-    const callback = view.handlers[handler];
+    const drawn = view?.gen === gen ? view : view?.past.find((snapshot) => snapshot.gen === gen);
+    if (!drawn) return false;
+    const [event, key] = [drawn.events[handler], drawn.keys[handler]];
+    const late = drawn !== view && PRESS_EVENTS.has(event);
+    const callback = !late ? drawn.handlers[handler] : event === "select" || onlyIndex(drawn, event, key) < 0 ? null : view.handlers[onlyIndex(view, event, key)];
     if (!callback) return false;
     const previous = current;
     current = view;

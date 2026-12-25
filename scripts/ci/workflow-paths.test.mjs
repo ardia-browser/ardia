@@ -1019,12 +1019,14 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     if (name !== "coverage") assert.ok(![job.needs].flat().includes("planner-tests"), `${name} must not wait for planner tests`);
   }
   assert.equal(plan.outputs.run_planner_tests, "${{ steps.scope.outputs.run_planner_tests }}");
+  assert.equal(plan.outputs.planner_tests_full, "${{ steps.scope.outputs.planner_tests_full }}");
   assert.equal(tests.needs, "plan");
   assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}");
   assert.equal(tests["runs-on"], "ubuntu-24.04");
-  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py --repo-invariants" && step.if === "needs.plan.outputs.planner_tests_full != 'true'"));
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-plan.test.py"));
-  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/metal-inputs.test.py"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/metal-inputs.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
   assert.equal(coverage.steps[0].env.PLANNER_TESTS_RESULT, "${{ needs.planner-tests.result }}");
   assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
@@ -1072,16 +1074,16 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     'python3() { echo "$*"; }',
     scope,
   ].join("\n");
-  for (const [event, changed, run, override = "", expected = "--base HEAD^1"] of [
-    ["push", "", true, "", "--full"],
-    ["pull_request", "crates/example", true, "LAND", "--base HEAD^1 --land"],
-    ["pull_request", "crates/example", true, "FULL_CI", "--full"],
-    ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true],
-    ["pull_request", "scripts/ci/gpui-plan.py", true],
-    ["pull_request", "scripts/ci/metal-inputs.py", true],
-    ["pull_request", "third_party/gpui/gpui_apple/build.rs", true],
-    ["pull_request", ".github/workflows/gpui.yml", true],
-    ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false],
+  for (const [event, changed, run, fullPlanner, override = "", expected = "--base HEAD^1"] of [
+    ["push", "", true, true, "", "--full"],
+    ["pull_request", "crates/example", true, false, "LAND", "--base HEAD^1 --land"],
+    ["pull_request", "crates/example", true, false, "FULL_CI", "--full"],
+    ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true, true],
+    ["pull_request", "scripts/ci/gpui-plan.py", true, true],
+    ["pull_request", "scripts/ci/metal-inputs.py", true, true],
+    ["pull_request", "third_party/gpui/gpui_apple/build.rs", true, true],
+    ["pull_request", ".github/workflows/gpui.yml", true, true],
+    ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false, false],
   ]) {
     const output = join(dir, "output");
     writeFileSync(output, "");
@@ -1090,7 +1092,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${expected}`);
-    assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}`, changed);
+    assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}\nplanner_tests_full=${fullPlanner}`, changed);
   }
 });
 
@@ -4584,17 +4586,18 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
 
 test("Rust isolates the export builds and restores the same BoringSSL inputs main saves", () => {
   const jobs = YAML.parse(workflow("rust.yml")).jobs;
+  const linuxStep = jobs["core-linux"].steps.find((step) => step.run?.includes("tests/check_exports.py"));
+  assert.ok(linuxStep, "core-linux checks FFI exports alongside its release library build");
+  assert.match(linuxStep.run, /cargo build --locked --release -p ardia-ffi/);
+  assert.match(linuxStep.run, /--profile release-fast --all-targets -p ardia-ffi/);
+  assert.match(linuxStep.run, /tests\/check_exports\.py --profile release-fast/);
   const exports = jobs["core-linux-exports"];
-  assert.deepEqual(exports.strategy.matrix.suite, ["ffi", "workspace"]);
-  assert.equal(exports.strategy["fail-fast"], false);
+  assert.equal(exports.strategy, undefined);
   const checks = exports.steps.filter((step) => step.run?.includes("tests/check_exports.py"));
-  assert.deepEqual(checks.map((step) => step.if), ["matrix.suite == 'ffi'", "matrix.suite == 'ffi'", "matrix.suite == 'workspace'"]);
-  assert.match(checks[0].run, /cargo build --locked --release -p ardia-ffi/);
-  assert.match(checks[1].run, /--profile release-fast --all-targets -p ardia-ffi/);
-  assert.match(checks[1].run, /tests\/check_exports\.py --profile release-fast/);
-  assert.match(checks[2].run, /--profile release-fast --workspace --all-targets --all-features/);
-  assert.match(checks[2].run, /tests\/check_exports\.py --profile release-fast/);
-  assert.match(exports.steps.find((step) => step.id === "cache").with.key, /matrix.suite/);
+  assert.equal(checks.length, 1);
+  assert.match(checks[0].run, /--profile release-fast --workspace --all-targets --all-features/);
+  assert.match(checks[0].run, /tests\/check_exports\.py --profile release-fast/);
+  assert.match(exports.steps.find((step) => step.id === "cache").with.key, /^core-rs-exports-workspace-v3-/);
   const checkExportsUnit = spawnSync("python3", ["-I", "packages/core-rs/tests/test_check_exports.py"], { cwd: REPO, encoding: "utf8" });
   assert.equal(checkExportsUnit.status, 0, checkExportsUnit.stdout + checkExportsUnit.stderr);
   const { steps } = jobs["core-linux-boringssl"];

@@ -4245,11 +4245,11 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
-        self.assertEqual(full["linux_shards"], list(range(1, 13)))
-        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (12, 12), (13, 12)):
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (13, 8)):
             names = {f"crate-{i}" for i in range(size)}
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
-        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 12), ({"ardia-app", "ardia-ui"}, 12)):
+        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 8), ({"ardia-app", "ardia-ui"}, 8)):
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
@@ -8075,9 +8075,43 @@ def run_parallel():
     sys.stderr.write(f"OK{suffix}\n")
 
 
+REPO_INVARIANT_TESTS = (
+    "test_expected_macos_harnesses_cover_every_workspace_custom_harness",
+    "test_every_linux_waiting_prefix_is_weighted_and_names_a_real_test",
+    "test_macos_harnesses_have_distinct_objc_classes_and_relaunch_with_a_selector",
+    "test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process",
+    "test_every_bin_an_integration_test_runs_is_one_the_stream_waits_for",
+    "test_macos_scale_parts_match_the_parts_the_harness_knows",
+    "test_windows_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_macos_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_no_rust_file_gpui_plan_calls_macos_only_builds_on_linux_or_windows",
+    "test_fake_engine_adapters_scope_to_their_own_platform",
+    "test_ardia_app_bin_is_gated_out_of_default_test_builds",
+)
+
+
+def run_repo_invariants():
+    loader = unittest.defaultTestLoader
+    module = sys.modules[__name__]
+    wanted = set(REPO_INVARIANT_TESTS)
+    selected = []
+    for test_id in iter_test_ids(loader.loadTestsFromModule(module)):
+        if test_id.rsplit(".", 1)[-1] in wanted:
+            selected.append(test_id)
+    found = {test_id.rsplit(".", 1)[-1] for test_id in selected}
+    missing = sorted(wanted - found)
+    if missing:
+        raise SystemExit(f"missing repo-invariant tests: {missing}")
+    suite = loader.loadTestsFromNames(selected, module)
+    result = unittest.TextTestRunner(verbosity=1).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--worker"]:
         run_worker()
+    elif sys.argv[1:] == ["--repo-invariants"]:
+        run_repo_invariants()
     else:
         ensure_rust_toolchain()
         if len(sys.argv) == 1 and os.environ.get("GPUI_TESTS_SERIAL") != "1":

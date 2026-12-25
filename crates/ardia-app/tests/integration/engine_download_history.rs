@@ -707,27 +707,43 @@ fn a_running_download_loses_its_address_at_once_and_its_engine_record_when_it_en
 }
 
 #[test]
-fn a_download_that_ends_while_the_engine_clears_keeps_its_row_without_its_address() {
+fn downloads_that_end_while_the_engine_clears_keep_their_rows_without_their_addresses() {
     let dir = tempfile::tempdir().expect("dir");
-    let history = Arc::new(Mutex::new(vec![row(0)]));
+    let mut running = row(6);
+    running["state"] = json!("downloading");
+    let history = Arc::new(Mutex::new(vec![row(0), running]));
     let h = launch(dir.path(), &history);
-    settle(&h, |h| listed(h).len() == 1, "the download never came");
+    settle(&h, |h| listed(h).len() == 2, "the downloads never came");
+    assert!(
+        h.state()
+            .downloads
+            .get(&guid(6))
+            .is_some_and(|d| d.is_active())
+    );
     let (engine, records) = (Arc::downgrade(&h.engine), history.clone());
     h.engine
         .set_service_handler("ac_downloads_list", move |_, _| {
-            if records.lock().len() == 1 {
-                records.lock().push(row(7));
+            if records
+                .lock()
+                .iter()
+                .any(|row| row["state"] == "downloading")
+            {
+                *records.lock() = vec![row(0), row(6), row(7)];
                 let engine = engine.upgrade().expect("the engine");
-                engine.emit(EngineEvent::Download(DownloadEvent::Changed {
-                    profile: Some("/mock/Default".into()),
-                    item: Box::new(serde_json::from_value(row(7)).expect("an item")),
-                }));
+                for ended in [row(6), row(7)] {
+                    engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+                        profile: Some("/mock/Default".into()),
+                        item: Box::new(serde_json::from_value(ended).expect("an item")),
+                    }));
+                }
             }
             Ok(json!({ "downloads": *records.lock(), "historyLoaded": true }))
         });
     clear_history_since(&h, None);
     assert!(history.lock().is_empty());
-    assert_eq!(addresses(&h), [(guid(7), false), (guid(0), false)]);
+    let kept = [(guid(7), false), (guid(6), false), (guid(0), false)];
+    assert_eq!(addresses(&h), kept);
+    assert!(h.state().downloads.items().iter().all(|d| !d.is_active()));
 }
 
 #[test]

@@ -232,9 +232,14 @@ test("Linux engine fixtures scope a pull request's run to the modules it reaches
   const matrix = jobs.scope.steps.find((step) => step.id === "shards");
   const dir = mkdtempSync(join(tmpdir(), "linux-matrix-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5]]]) {
-    const output = join(dir, `shards-${expected.length}`);
-    const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ONLY: only, GITHUB_OUTPUT: output } });
+  for (const [label, env, expected] of [
+    ["scoped-pr", { GITHUB_EVENT_NAME: "pull_request", ONLY: "test_cast.py", LABELS: "[]" }, [1]],
+    ["unscoped-pr", { GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: "[]" }, []],
+    ["land-pr", { GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["land"]' }, [1, 2, 3, 4, 5]],
+    ["push", { GITHUB_EVENT_NAME: "push", ONLY: "", LABELS: "[]" }, [1, 2, 3, 4, 5]],
+  ]) {
+    const output = join(dir, `shards-${label}`);
+    const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ...env, GITHUB_OUTPUT: output } });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(readFileSync(output, "utf8").trim(), `shards=${JSON.stringify(expected)}`);
   }

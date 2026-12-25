@@ -8,7 +8,9 @@ the delayed task that ends it is dropped when the browser quits first.
   nothing. That helper gets handles of the browser and the hosts, so a process number used again can't mislead it. It
   waits for the browser's end, gives the hosts 2 seconds to finish, and ends those that are left. It leaves a job that
   allows it, runs before chrome.dll is loaded, and is no crash reporting client, like the crash handler.
-- Only cmd.exe and what it started itself are ended. A program that the host started stays open.
+- Only cmd.exe and what it started itself are ended. A program that the host started stays open. If the host is a batch
+  file, cmd.exe runs it, so a program that the batch file starts ends too.
+- What cmd.exe started ends before cmd.exe. If the browser is gone halfway, cmd.exe still runs and the helper goes on.
 
 The list of hosts needs no lock: only the IO thread changes it, and that has ended before ThreadPoolWillTerminate().
 

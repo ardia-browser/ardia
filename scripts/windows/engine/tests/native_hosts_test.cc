@@ -48,7 +48,11 @@ Handle Launch(std::wstring line, HANDLE job = nullptr) {
     return Handle();
   }
   if (job) {
-    ::AssignProcessToJobObject(job, process.hProcess);
+    const bool inside = ::AssignProcessToJobObject(job, process.hProcess);
+    Expect(inside, "the process starts in its job");
+    if (!inside) {
+      ::TerminateProcess(process.hProcess, 0);
+    }
     ::ResumeThread(process.hThread);
   }
   ::CloseHandle(process.hThread);
@@ -76,6 +80,21 @@ Handle OnlyChild(HANDLE shell) {
 
 bool EndsWithin(HANDLE process, DWORD ms) {
   return ::WaitForSingleObject(process, ms) == WAIT_OBJECT_0;
+}
+
+bool StaysOpen(HANDLE process, DWORD ms) {
+  return ::WaitForSingleObject(process, ms) == WAIT_TIMEOUT;
+}
+
+Handle JobWith(DWORD flags) {
+  Handle job(::CreateJobObjectW(nullptr, nullptr));
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+  limits.BasicLimitInformation.LimitFlags = flags;
+  Expect(job && ::SetInformationJobObject(
+                    job.get(), JobObjectExtendedLimitInformation, &limits,
+                    sizeof(limits)),
+         "the job has its limits");
+  return job;
 }
 
 DWORD ExitCode(HANDLE process) {
@@ -117,7 +136,7 @@ void EndsAShellAndItsHost() {
   const Handle player = OnlyChild(direct.get());
   End(direct.get());
   Expect(EndsWithin(direct.get(), 2000), "a host started directly ends");
-  Expect(!EndsWithin(player.get(), 500), "a program it started stays open");
+  Expect(StaysOpen(player.get(), 500), "a program it started stays open");
   ::TerminateProcess(player.get(), 0);
 
   const Handle second_shell = Launch(BehindShell(L"stay-with-child"));
@@ -125,9 +144,42 @@ void EndsAShellAndItsHost() {
   const Handle second_player = OnlyChild(second_host.get());
   End(second_shell.get());
   Expect(EndsWithin(second_host.get(), 2000) &&
-             !EndsWithin(second_player.get(), 500),
+             StaysOpen(second_player.get(), 500),
          "a program started by a host behind a shell stays open");
   ::TerminateProcess(second_player.get(), 0);
+}
+
+void EndsTheHostBeforeItsShell() {
+  const Handle shell = Launch(BehindShell(L"stay"));
+  const Handle host = OnlyChild(shell.get());
+  const Handle no_ending =
+      Duplicate(shell.get(), SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                false);
+  Expect(IsRunning(host.get()) && !::TerminateProcess(no_ending.get(), 0),
+         "a shell that can't be ended from here");
+  End(no_ending.get());
+  Expect(!IsRunning(shell.get()) && EndsWithin(host.get(), 0),
+         "a host ends first, so its shell ends by itself");
+  ::TerminateProcess(shell.get(), 0);
+  ::TerminateProcess(host.get(), 0);
+}
+
+void TakesNoReusedNumberForAChild() {
+  const Handle shell = Launch(BehindShell(L"stay"));
+  const Handle host = OnlyChild(shell.get());
+  const Handle other = Launch(Role(L"stay"));
+  const DWORD host_id = ::GetProcessId(host.get());
+  const DWORD other_id = ::GetProcessId(other.get());
+  Expect(host_id && other_id && StartOf(other.get()) >= StartOf(shell.get()),
+         "the other process is younger than the shell");
+  const std::vector<Handle> children =
+      OpenChildren(shell.get(), {other_id, host_id});
+  Expect(children.size() == 1 && ::GetProcessId(children[0].get()) == host_id,
+         "a listed number that now belongs to another process is left alone");
+  End(shell.get());
+  Expect(EndsWithin(host.get(), 2000) && StaysOpen(other.get(), 0),
+         "only the shell's own host ends");
+  ::TerminateProcess(other.get(), 0);
 }
 
 void ForgetsHostsThatEnded() {
@@ -162,16 +214,12 @@ void AfterAQuit(const char* name, DWORD job_flags, bool survives_job) {
   const Handle other = Launch(Role(L"stay"));
   Handle job;
   if (job_flags) {
-    job = Handle(::CreateJobObjectW(nullptr, nullptr));
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
-    limits.BasicLimitInformation.LimitFlags = job_flags;
-    ::SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation,
-                              &limits, sizeof(limits));
+    job = JobWith(job_flags);
   }
   const Handle browser = Launch(
       Role(L"browser ") + IdOf(stubborn) + IdOf(direct) + IdOf(saver),
       job.get());
-  Expect(!EndsWithin(stubborn_host.get(), 2500),
+  Expect(StaysOpen(stubborn_host.get(), 2500),
          "no host ends while the browser runs");
   Expect(EndsWithin(browser.get(), 5000) && ExitCode(browser.get()) < 1000,
          "the helper started and the browser didn't wait for it");
@@ -181,7 +229,7 @@ void AfterAQuit(const char* name, DWORD job_flags, bool survives_job) {
       Handle(::OpenEventW(EVENT_MODIFY_STATE, FALSE, QuitEvent().c_str()))
           .get());
   job = Handle();
-  Expect(!EndsWithin(stubborn_host.get(), 1500), "a host has time to finish");
+  Expect(StaysOpen(stubborn_host.get(), 1500), "a host has time to finish");
   Expect(EndsWithin(saver.get(), 2000) && ExitCode(saver.get()) == 7,
          "a host that is still saving finishes");
   const bool ended = EndsWithin(stubborn_host.get(), 3000) &&
@@ -192,7 +240,7 @@ void AfterAQuit(const char* name, DWORD job_flags, bool survives_job) {
   Expect(ended == survives_job, survives_job
                                     ? "hosts that stay are ended"
                                     : "a job without a way out ends the helper");
-  Expect(!EndsWithin(other.get(), 0), "no other process is touched");
+  Expect(StaysOpen(other.get(), 0), "no other process is touched");
   for (const Handle* process : {&stubborn_host, &stubborn, &direct, &other}) {
     ::TerminateProcess(process->get(), 0);
   }
@@ -232,6 +280,8 @@ int wmain(int argc, wchar_t** argv) {
   ReadsOnlyHandles();
   ForgetsHostsThatEnded();
   EndsAShellAndItsHost();
+  EndsTheHostBeforeItsShell();
+  TakesNoReusedNumberForAChild();
   AfterAQuit("a plain quit", 0, true);
   AfterAQuit("a quit in a job that ends its processes",
              JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,

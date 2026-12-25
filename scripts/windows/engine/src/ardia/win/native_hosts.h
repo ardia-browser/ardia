@@ -5,6 +5,7 @@
 
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cwchar>
 #include <optional>
@@ -75,42 +76,69 @@ inline bool IsShell(HANDLE process) {
                     L"cmd.exe") == 0;
 }
 
-inline std::vector<Handle> ChildrenOf(HANDLE parent) {
-  std::vector<Handle> children;
-  const DWORD parent_id = ::GetProcessId(parent);
-  const std::optional<uint64_t> parent_start = StartOf(parent);
+inline std::vector<DWORD> ChildIds(DWORD parent) {
+  std::vector<DWORD> children;
   const Handle all(::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-  if (!parent_id || !parent_start || !all) {
+  if (!parent || !all) {
     return children;
   }
   PROCESSENTRY32W entry = {};
   entry.dwSize = sizeof(entry);
   for (BOOL more = ::Process32FirstW(all.get(), &entry); more;
        more = ::Process32NextW(all.get(), &entry)) {
-    if (entry.th32ParentProcessID != parent_id ||
-        ::_wcsicmp(entry.szExeFile, L"conhost.exe") == 0) {
-      continue;
+    if (entry.th32ParentProcessID == parent &&
+        ::_wcsicmp(entry.szExeFile, L"conhost.exe") != 0) {
+      children.push_back(entry.th32ProcessID);
     }
-    Handle child(::OpenProcess(kHostAccess, FALSE, entry.th32ProcessID));
+  }
+  return children;
+}
+
+inline std::vector<Handle> OpenChildren(HANDLE parent,
+                                        const std::vector<DWORD>& listed) {
+  std::vector<Handle> children;
+  const std::optional<uint64_t> parent_start = StartOf(parent);
+  if (listed.empty() || !parent_start) {
+    return children;
+  }
+  for (DWORD id : listed) {
+    Handle child(::OpenProcess(kHostAccess, FALSE, id));
     const std::optional<uint64_t> start =
         child ? StartOf(child.get()) : std::nullopt;
     if (start && *start >= *parent_start) {
       children.push_back(std::move(child));
     }
   }
+  const std::vector<DWORD> still = ChildIds(::GetProcessId(parent));
+  std::erase_if(children, [&still](const Handle& child) {
+    return std::ranges::find(still, ::GetProcessId(child.get())) ==
+           still.end();
+  });
   return children;
+}
+
+inline std::vector<Handle> ChildrenOf(HANDLE parent) {
+  return OpenChildren(parent, ChildIds(::GetProcessId(parent)));
+}
+
+inline void EndChildrenOf(HANDLE shell) {
+  for (const Handle& started : ChildrenOf(shell)) {
+    ::TerminateProcess(started.get(), kEndedExitCode);
+  }
 }
 
 inline void End(HANDLE host) {
   const bool shell = IsShell(host);
-  if (!IsRunning(host) || !::TerminateProcess(host, kEndedExitCode)) {
+  if (!IsRunning(host)) {
     return;
   }
   if (shell) {
+    EndChildrenOf(host);
+  }
+  ::TerminateProcess(host, kEndedExitCode);
+  if (shell) {
     ::WaitForSingleObject(host, kTimeToFinishMs);
-    for (const Handle& started : ChildrenOf(host)) {
-      ::TerminateProcess(started.get(), kEndedExitCode);
-    }
+    EndChildrenOf(host);
   }
 }
 

@@ -1082,6 +1082,8 @@ pub struct BookmarkSync {
     fail_next_offload: bool,
     #[cfg(test)]
     refuse_threads: usize,
+    #[cfg(test)]
+    refuse_timers: usize,
 }
 
 impl BookmarkSync {
@@ -4494,6 +4496,66 @@ mod tests {
                     .any(|op| op["u"] == "https://offline.example/")
             );
         }
+    }
+
+    #[test]
+    fn bookmarks_sync_again_after_both_the_worker_and_its_timer_were_refused() {
+        const REFUSALS: usize = 5;
+        const { assert!(REFUSALS > MAX_APPLY_RETRIES as usize + 1) };
+        let cx = gpui::TestAppContext::single();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let chrome = Chrome::install(&world, &roots_json(json!([]), json!([])));
+        let (tasks, waker) = manual_spawner(app);
+        assert!(
+            app.background_executor
+                .set(cx.background_executor.clone())
+                .is_ok()
+        );
+        let main = std::thread::current().id();
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.bookmark_sync.engines.clear();
+            bridge.bookmark_sync.prep_threads.clear();
+        }
+        let refuse = || {
+            let sync = &mut app.bridge.lock().bookmark_sync;
+            (sync.refuse_threads, sync.refuse_timers) = (REFUSALS, REFUSALS);
+        };
+        let still_refused = || app.bridge.lock().bookmark_sync.refuse_threads > 0;
+        let recover = |what: &str| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while still_refused() {
+                assert!(std::time::Instant::now() < until, "{what} stopped trying");
+                poll_once(app, &tasks, &waker);
+                cx.background_executor
+                    .advance_clock(std::time::Duration::from_secs(5));
+            }
+            let sync = &app.bridge.lock().bookmark_sync;
+            assert!(
+                sync.prep_threads.iter().all(|thread| *thread != main),
+                "{what}"
+            );
+            assert!(
+                sync.engines[""].paused_tree.is_none(),
+                "{what} was given up"
+            );
+            assert_eq!(sync.engines[""].apply_failures, 0, "{what}");
+        };
+        refuse();
+        app.load_engine_bookmarks();
+        recover("the first read");
+        drain_manual(app, "", &tasks, &waker, &|| {
+            app.bridge.lock().bookmark_sync.engines[""].shadow.is_some()
+        });
+        assert_eq!(chrome.reads(), 1, "the first answer from Chrome was kept");
+        refuse();
+        let added = add_at(app, &bar_id(), None, "Later", "https://later.example/");
+        recover("the push");
+        drain_manual(app, "", &tasks, &waker, &|| {
+            chrome.lock().nodes.contains_key(added.as_str())
+        });
+        assert_eq!((chrome.reads(), chrome.applies()), (1, 1));
     }
 
     #[test]

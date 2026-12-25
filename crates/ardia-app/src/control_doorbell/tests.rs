@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::control_peer::Signer;
+use crate::folder_watch::start_later::Start;
 
 #[test]
 #[cfg(unix)]
@@ -922,6 +923,22 @@ fn without_a_thread_an_answer_is_saved_later_and_a_refusal_ends_at_once() {
         }
         assert_eq!(saved(), usize::from(saves), "{outcome:?}");
     }
+}
+
+#[test]
+fn a_question_that_ended_stops_the_tries_to_save_its_answer() {
+    let (app, gate) = settling_rig();
+    gate.refuses_threads.store(true, Ordering::Release);
+    let p = peer("agent");
+    let ring = gate
+        .state
+        .lock()
+        .doorbell
+        .ring(1, &p, p.approval_key(), token(7), now_seconds());
+    let ask = asked(ring).ask;
+    assert_eq!(app.settle_again(ask, Outcome::Always), Start::Refused);
+    gate.state.lock().doorbell.leave(1);
+    assert_eq!(app.settle_again(ask, Outcome::Always), Start::Settled);
 }
 
 type AskEnding = fn(&AppCoordinator, &ControlGate);

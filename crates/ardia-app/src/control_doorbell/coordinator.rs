@@ -131,12 +131,22 @@ impl AppCoordinator {
         let me = self.weak();
         let saves = matches!(outcome, Outcome::HalfHour | Outcome::Always);
         let later = saves
-            && try_until_settled("control answer", move || match me.upgrade() {
-                Some(me) if !me.settle_on_a_thread(ask, outcome) => Start::Refused,
-                _ => Start::Settled,
+            && try_until_settled("control answer", move || {
+                me.upgrade()
+                    .map_or(Start::Settled, |me| me.settle_again(ask, outcome))
             });
         if !later {
             self.settle_with(ask, outcome, |_| None, |_| {});
+        }
+    }
+
+    pub(super) fn settle_again(&self, ask: u64, outcome: Outcome) -> Start {
+        let gate = self.control_gate();
+        let open = gate.state.lock().doorbell.open_asks().contains(&ask);
+        if open && !self.settle_on_a_thread(ask, outcome) {
+            Start::Refused
+        } else {
+            Start::Settled
         }
     }
 

@@ -24,13 +24,37 @@ pub(super) async fn run_off_main<T: Send + 'static>(
     let (tx, rx) = futures::channel::oneshot::channel();
     let slot = Arc::new(Mutex::new(Some((job, tx))));
     while !started(coordinator, &slot) {
-        let waited = crate::counted::sleep_under("bookmark worker", TRY_AGAIN_AFTER).await;
-        if waited.is_err() || coordinator.is_shutting_down() {
+        if !waited(coordinator).await {
             log::warn!("[bookmarks] no thread could start for the bookmarks");
             return None;
         }
     }
     rx.await.ok()
+}
+
+async fn waited(coordinator: &AppCoordinator) -> bool {
+    #[cfg(test)]
+    let refused = take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refuse_timers);
+    #[cfg(not(test))]
+    let refused = false;
+    if !refused {
+        let slept = crate::counted::sleep_under("bookmark worker", TRY_AGAIN_AFTER).await;
+        if slept.is_ok() {
+            return true;
+        }
+    }
+    let Some(executor) = coordinator.background_executor.get().cloned() else {
+        return false;
+    };
+    executor.timer(TRY_AGAIN_AFTER).await;
+    true
+}
+
+#[cfg(test)]
+fn take_refusal(left: &mut usize) -> bool {
+    let refused = *left > 0;
+    *left = left.saturating_sub(1);
+    refused
 }
 
 type Slot<T, J> = Arc<Mutex<Option<(J, futures::channel::oneshot::Sender<T>)>>>;
@@ -41,12 +65,8 @@ where
     J: FnOnce() -> T + Send + 'static,
 {
     #[cfg(test)]
-    {
-        let refusals = &mut coordinator.bridge.lock().bookmark_sync.refuse_threads;
-        if *refusals > 0 {
-            *refusals -= 1;
-            return false;
-        }
+    if take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refuse_threads) {
+        return false;
     }
     let (slot, wake) = (Arc::clone(slot), coordinator.weak());
     crate::counted::utility_under("ardia-bookmarks", crate::counted::token(), move || {

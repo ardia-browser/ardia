@@ -758,12 +758,18 @@ impl X11Client {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
                             {
-                                if let Some((window, _)) = self.native_view_owner(press.child) {
+                                let kept_from_page = self.page_click_owner(&press).is_some();
+                                if !kept_from_page
+                                    && let Some((window, _)) = self.native_view_owner(press.child)
+                                {
                                     window.native_views.focus_for_page_press(&press);
                                 }
-                                xcb_connection
-                                    .allow_events(xproto::Allow::REPLAY_POINTER, press.time)
-                                    .log_err();
+                                let answer = if kept_from_page {
+                                    xproto::Allow::ASYNC_POINTER
+                                } else {
+                                    xproto::Allow::REPLAY_POINTER
+                                };
+                                xcb_connection.allow_events(answer, press.time).log_err();
                                 xcb_flush(xcb_connection);
                                 if let Some(release_event) = last_key_release.take() {
                                     events.push(release_event);
@@ -1012,7 +1018,7 @@ impl X11Client {
         })
     }
 
-    fn replay_page_click(&self, press: &xproto::ButtonPressEvent) -> Option<()> {
+    fn take_page_click(&self, press: &xproto::ButtonPressEvent) -> Option<()> {
         let Some(ButtonOrScroll::Button(button)) =
             button_or_scroll_from_event_detail(u32::from(press.detail))
         else {
@@ -1167,7 +1173,7 @@ impl X11Client {
                 }
             }
             Event::ButtonPress(press) if press.response_type == xproto::BUTTON_PRESS_EVENT => {
-                self.replay_page_click(&press)?;
+                self.take_page_click(&press)?;
             }
             Event::ShapeNotify(event) if event.shape_kind == shape::SK::BOUNDING => {
                 if let Some((window, _)) = self.native_view_owner(event.affected_window) {

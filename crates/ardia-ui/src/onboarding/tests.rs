@@ -40,6 +40,24 @@ fn every_preset_value_is_a_valid_setting() {
 }
 
 #[test]
+fn only_arcs_preset_decides_undo_where_reopening_tabs_is_the_default() {
+    let on_by_default = Settings::default().undo_reopens_closed_tab;
+    for source in Source::ALL {
+        let expected = match source {
+            Source::Arc => Some(json!(true)),
+            Source::Fresh => None,
+            _ => (!on_by_default).then(|| json!(false)),
+        };
+        assert_eq!(
+            source.preset().get("undoReopensClosedTab"),
+            expected.as_ref(),
+            "{}",
+            source.key()
+        );
+    }
+}
+
+#[test]
 fn custom_setup_asks_the_whole_questionnaire_in_order() {
     let cx = cx();
     let mut flow = Flow::new();

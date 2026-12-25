@@ -633,7 +633,6 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
         use ardia_app::undo_reopen::key_responder_edits_text;
         use ardia_state::actions::{Action, NewTab};
-        use ardia_state::settings::SettingsPatch;
         use ardia_state::windows::WindowKind;
         use ardia_state::{
             BrowserState, BrowserStore, ids::IdGen, persistence::session::SessionData,
@@ -654,10 +653,6 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             },
         );
         let act = |action| app.dispatch_action(action).expect("action");
-        act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("undoReopensClosedTab", true),
-            from_sync: false,
-        });
         act(Action::OpenWindow {
             kind: WindowKind::Main,
             profile: None,

@@ -1,6 +1,7 @@
 use crate::common::{World, reloaded};
 use ardia_state::actions::Action;
 use ardia_state::persistence::session::{LoadOptions, session_from_doc};
+use ardia_state::platform::Platform;
 use ardia_state::settings::{
     PageScrollBars, SETTINGS, Settings, SettingsMeta, SettingsPatch, SleepUnusedTabsAfter,
 };
@@ -83,6 +84,27 @@ fn an_old_session_nobody_chose_system_scroll_bars_in_turns_thin_once() {
     for _ in 0..2 {
         assert_eq!(chosen.settings.page_scroll_bars, PageScrollBars::System);
         assert!(chosen.settings_meta.chosen_here("pageScrollBars"));
+        chosen = reloaded(&chosen, 1);
+    }
+}
+
+#[test]
+fn undo_reopens_closed_tabs_by_default_on_the_mac_and_an_off_someone_chose_stays() {
+    let by_default = Platform::current().is_mac();
+    assert_eq!(Settings::default().undo_reopens_closed_tab, by_default);
+    let mut old: Value = serde_json::from_str(include_str!("../fixtures/session-v12.json"))
+        .expect("the fixture is JSON");
+    old["settings"]["undoReopensClosedTab"] = json!(false);
+    old["settingsMeta"] = json!({"chosen": [], "inferred": []});
+    let loaded = loaded_from(old.clone(), 1);
+    assert_eq!(loaded.settings.undo_reopens_closed_tab, by_default);
+    assert!(!loaded.settings_meta.chosen_here("undoReopensClosedTab"));
+
+    old["settingsMeta"]["chosen"] = json!(["undoReopensClosedTab"]);
+    let mut chosen = loaded_from(old, 1);
+    for _ in 0..2 {
+        assert!(!chosen.settings.undo_reopens_closed_tab);
+        assert!(chosen.settings_meta.chosen_here("undoReopensClosedTab"));
         chosen = reloaded(&chosen, 1);
     }
 }

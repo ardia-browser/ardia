@@ -431,21 +431,26 @@ fn the_desktop_undo_and_redo_commands_reopen_and_reclose_tabs_only_when_turned_o
             .any(|url| url == "https://closed.example/")
     };
 
+    let switch = |on: bool| {
+        h.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("undoReopensClosedTab", on),
+                from_sync: false,
+            })
+            .unwrap();
+        h.pump();
+    };
+
+    switch(false);
     close(&closed);
     h.app.run_command("std:undo:", None).unwrap();
     h.pump();
     assert!(
         !shows_closed(),
-        "undo leaves closed tabs alone until the setting is on"
+        "undo leaves closed tabs alone while the setting is off"
     );
 
-    h.app
-        .dispatch_action(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("undoReopensClosedTab", true),
-            from_sync: false,
-        })
-        .unwrap();
-    h.pump();
+    switch(true);
     h.app.run_command("std:undo:", None).unwrap();
     h.pump();
     assert!(shows_closed(), "undo reopens the closed tab");

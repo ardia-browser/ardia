@@ -6,6 +6,7 @@ use crate::omnibox::engines::{CustomSearchEngine, ExtensionSearchEngine, custom_
 use crate::omnibox::site_search::{
     CustomSiteSearch, custom_site_searches_from, without_engine_shortcuts,
 };
+use crate::platform::{Platform, PlatformCapabilities};
 use ardia_theme::SidebarTextSize;
 use ardia_theme::layout::{
     DEFAULT_SIDEBAR_WIDTH, FrameRules, PAGE_FRAME_DEFAULT, PAGE_FRAME_MAX, PAGE_FRAME_MIN,
@@ -394,7 +395,7 @@ settings! {
     pinned_tabs_reopen_at_pinned_url: "pinnedTabsReopenAtPinnedUrl" => bool = true, any, true;
     tab_reorder_haptics: "tabReorderHaptics" => bool = true, any, true;
     swipe_between_tabs: "swipeBetweenTabs" => bool = true, any, true;
-    undo_reopens_closed_tab: "undoReopensClosedTab" => bool = false, any, true;
+    undo_reopens_closed_tab: "undoReopensClosedTab" => bool = PlatformCapabilities::for_os(Platform::current()).sees_page_text_focus(), any, true;
     warn_before_moving_tabs_to_profile: "warnBeforeMovingTabsToProfile" => bool = true, any, true;
     share_tabs_across_windows: "shareTabsAcrossWindows" => bool = false, any, false;
     extend_website_color: "extendWebsiteColor" => bool = true, any, true;

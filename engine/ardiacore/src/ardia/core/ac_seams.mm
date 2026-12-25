@@ -21,6 +21,7 @@
 #include "extensions/browser/extension_install_prompt_client.h"
 #include "extensions/common/extension_id.h"
 #include "ardia/core/ac_hooks.h"
+#include "ardia/core/ac_auth_session.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_cast_dialog.h"
 #include "ardia/core/ac_browser_window.h"
@@ -128,7 +129,7 @@ const char* BrowserTypeName(const BrowserWindowInterface* browser) {
     case BrowserWindowInterface::TYPE_NORMAL:
       return "normal";
     case BrowserWindowInterface::TYPE_POPUP:
-      return "popup";
+      return StartingAuthSession() ? "auth" : "popup";
     case BrowserWindowInterface::TYPE_DEVTOOLS:
       return "devtools";
     case BrowserWindowInterface::TYPE_FLOATING:

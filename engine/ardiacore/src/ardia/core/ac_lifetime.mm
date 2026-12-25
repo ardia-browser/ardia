@@ -37,6 +37,7 @@
 #include "ui/color/color_provider_manager.h"
 #include "ui/native_theme/native_theme.h"
 #include <vector>
+#include "ardia/core/ac_auth_session.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_main_delegate.h"
 #include "ardia/core/ac_launch_switches.h"
@@ -408,6 +409,7 @@ void InstallAppOverrides() {
                    queue:nil
               usingBlock:^(NSNotification*) {
                 InstallQuitAppleEventHandler();
+                InstallAuthSessionHandler();
               }];
 }
 

@@ -509,6 +509,94 @@ fn a_half_is_kept_if_any_copy_has_a_page_even_with_the_mark_still_on() {
 }
 
 #[test]
+fn an_empty_copy_with_an_open_page_is_kept_too() {
+    for beside in SHARED {
+        for in_one in [false, true] {
+            for way in WAYS {
+                let mut p = Halves::open(beside);
+                let half = if in_one {
+                    p.copy_in_one()
+                } else {
+                    p.empty.clone()
+                };
+                let tabs = Arc::make_mut(&mut p.w.state.tabs);
+                let tab = Arc::make_mut(tabs.get_mut(&half).expect("the half"));
+                tab.page = TabPage::LOADED;
+                assert!(tab.url.is_empty() && tab.pin_home().is_empty());
+                p.end(way);
+                let why = format!("{beside:?}, page in window one: {in_one}, {way:?}");
+                assert!(p.keeps_its_row(), "{why}");
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Left {
+    InWindowOne,
+    InAWindowOpenedLater,
+}
+
+impl Halves {
+    fn window_two_closes(&mut self, left: Left) {
+        let window = match left {
+            Left::InWindowOne => self.one.clone(),
+            Left::InAWindowOpenedLater => self.w.open(),
+        };
+        let key = self.w.state.tabs[&self.empty].pin_key().to_owned();
+        for other in [self.two.clone(), self.one.clone()] {
+            if other != window {
+                self.w.act(Action::CloseWindow { window: other });
+            }
+        }
+        let mut tabs = self.w.order(&window).into_iter();
+        let half = tabs.find(|t| self.w.state.tabs[t].pin_key() == key);
+        self.empty = half.expect("the half is in the window that is left");
+        self.picked = self.w.open_tab(&window, "https://later.example/");
+        let tab = self.empty.clone();
+        self.w.act(Action::ActivateTab { tab });
+        assert!(self.w.state.split_of(self.empty.as_str()).is_some());
+        (self.one, self.two) = (window.clone(), window);
+    }
+}
+
+#[test]
+fn an_empty_half_leaves_no_row_after_its_window_closed() {
+    let mut wrong = Vec::new();
+    for beside in SHARED {
+        for left in [Left::InWindowOne, Left::InAWindowOpenedLater] {
+            for way in WAYS {
+                let mut p = Halves::open(beside);
+                p.window_two_closes(left);
+                let half = p.empty.clone();
+                p.end(way);
+                if p.w.state.tabs.contains_key(&half) {
+                    wrong.push(format!("{beside:?}, {left:?}, {way:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "the row stayed: {wrong:#?}");
+}
+
+#[test]
+fn a_half_somebody_kept_keeps_its_row_after_that_window_closed() {
+    for beside in SHARED {
+        for left in [Left::InWindowOne, Left::InAWindowOpenedLater] {
+            for way in WAYS {
+                let mut p = Halves::open(beside);
+                let tab = p.empty.clone();
+                p.w.act(Action::RemoveFromSplit { tab });
+                p.drop_beside_lead();
+                p.window_two_closes(left);
+                p.end(way);
+                assert!(p.keeps_its_row(), "{beside:?}, {left:?}, {way:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn nothing_about_the_empty_half_is_saved() {
     for beside in ALL {
         let p = Halves::open(beside);

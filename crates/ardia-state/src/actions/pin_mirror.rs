@@ -851,7 +851,7 @@ impl Tx<'_> {
         t.zoom = src.zoom;
         t.pin_key = Some(src.pin_key().to_owned());
         t.page = TabPage::ASLEEP;
-        t.unseen = false;
+        t.live.split_half = src.live.split_half;
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(t));
         self.note_tab(&id, Topics::TABS, false);
         id

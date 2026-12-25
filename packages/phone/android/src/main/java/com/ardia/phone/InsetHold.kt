@@ -38,6 +38,7 @@ class InsetHold(private val clock: () -> Long = SystemClock::uptimeMillis) {
         val diff = before.diff(next)
         val change = "0x${Integer.toHexString(diff)}"
         when {
+            fullscreen -> lab { "inset hold: the change $change leaves fullscreen's hold on" }
             diff and ActivityInfo.CONFIG_UI_MODE != 0 && diff and LAYOUT_CHANGES == 0 -> {
                 themeBase = Configuration(before)
                 holdsStatus = false
@@ -45,7 +46,6 @@ class InsetHold(private val clock: () -> Long = SystemClock::uptimeMillis) {
                 followsTheBar = false
                 heldIme = lastIme
             }
-            fullscreen -> lab { "inset hold: the change $change leaves fullscreen's hold on" }
             clock() >= until -> {
                 holdsStatus = false
                 Unit

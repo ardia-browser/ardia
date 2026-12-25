@@ -3,11 +3,12 @@ Ends native messaging hosts that stay after the browser has quit (#15726).
 Chromium closes a host's pipes and kills it 2 seconds later if it is still running. That kill is a task in the browser
 itself (a thread on Linux), so a quit drops it, and a host that ignores its closed stdin keeps running for good.
 
-NativeMessageProcessHost now remembers the hosts it started. When the thread pool is about to end, and in ArdiaCore's
-OnSessionEnding on macOS, EndHostsAfterQuit() starts a small shell script if any of them still runs. It waits for the
-browser's exit, which closes the pipe it reads, then gives the hosts the same 2 seconds and kills those that are left.
-It only kills the process it saw at its start, not another one that got the same number since. The browser waits for
-nothing, and a host that is still saving can finish. The list and the script are in ac_native_hosts.h.
+NativeMessageProcessHost now remembers the hosts it started. EndHostsAfterQuit() starts a small shell script if any of
+them still runs: when the thread pool is about to end, and when a SIGTERM ends the session.
+The script waits for the browser's exit, which closes the pipe it reads, then gives the hosts the same 2 seconds and
+kills those that are left. It only kills the process it saw at its start, not another one that got the same number
+since. The browser waits for nothing, and a host that is still saving can finish. The list and the script are in
+ac_native_hosts.h.
 
 On macOS the kill task itself held up the quit for up to 2 seconds once it had started. It is now posted with
 CONTINUE_ON_SHUTDOWN, so the thread pool doesn't wait for it. The task owns the process it waits for and touches nothing
@@ -17,6 +18,24 @@ Windows isn't covered: it has the same gap, but no such script.
 
 Removable when Chromium itself ends the hosts that stay after a quit.
 
+--- a/chrome/browser/chrome_browser_main_posix.cc
++++ b/chrome/browser/chrome_browser_main_posix.cc
+@@ -20,6 +20,7 @@
+ #include "base/notreached.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
++#include "chrome/browser/extensions/api/messaging/native_message_process_host.h"
+ #include "chrome/browser/lifetime/application_lifetime.h"
+ #include "chrome/browser/lifetime/application_lifetime_desktop.h"
+ #include "chrome/browser/lifetime/browser_shutdown.h"
+@@ -113,6 +114,7 @@
+         // `kill` can't be reliably told apart from a logout or shutdown, and
+         // a graceful Exit() during a real session end risks losing data when
+         // SIGKILL follows. SessionEnding() saves state promptly in both cases.
++        extensions::NativeMessageProcessHost::EndHostsAfterQuit();
+         chrome::SessionEnding();
+         break;
+       default:
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -689,6 +689,7 @@

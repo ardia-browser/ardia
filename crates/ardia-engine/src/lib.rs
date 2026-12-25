@@ -28,10 +28,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-pub use bridge_event::LinkActivation;
+pub use bridge_event::{LinkActivation, QUESTION_ACTIVATION};
 pub use capture::{CaptureArea, CaptureFrame, CapturedImage};
 pub use commands::{
-    EngineQuery, GlobalCommand, ProfileCommand, TabAction, TabCommand, WindowCommand,
+    EngineQuery, GlobalCommand, KEPT_ALREADY_ASLEEP, KEPT_SLEPT_PAST_SOFT_KEEPS, ProfileCommand,
+    TabAction, TabCommand, WindowCommand,
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
@@ -47,9 +48,6 @@ pub use policy::{
 pub use reply::{Reply, Responder};
 pub use services::{DownloadCommand, SecretValue, ServiceName, Services};
 pub use types::*;
-
-pub const KEPT_ALREADY_ASLEEP: i32 = -1;
-pub const KEPT_SLEPT_PAST_SOFT_KEEPS: i32 = 200;
 
 pub const fn engine_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -254,6 +252,7 @@ pub trait BrowserEngine {
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>>;
+    fn asks_before_leaving(&self, tab: EngineTabId) -> EngineResult<bool>;
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool>;
     fn choose_files_to_open(&self, window: Option<EngineWindowId>) -> Reply<Vec<PathBuf>> {
         let _ = window;

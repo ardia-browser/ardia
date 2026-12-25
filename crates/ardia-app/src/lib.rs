@@ -93,6 +93,7 @@ pub mod host_window;
 pub mod hosted_desktop;
 mod icon_loader;
 pub mod idle_profiles;
+mod if_it_crashes;
 pub mod import;
 pub mod import_apply;
 pub mod import_clash;

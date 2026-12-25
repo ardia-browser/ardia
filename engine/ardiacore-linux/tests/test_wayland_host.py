@@ -162,7 +162,7 @@ class WaylandHostTests(unittest.TestCase):
             for path, lines in file_sections(patch.read_text()).items():
                 if path.startswith('ui/ozone/platform/wayland/host/'):
                     added = '\n'.join(line[1:] for line in lines if line.startswith('+'))
-                    self.assertNotRegex(added, r'(?m)(?<![.\w>:])Close\(\);', f'{patch.name}: {path}')
+                    self.assertNotRegex(added, r'(?<![.\w>:])Close\s*\(\s*\)\s*;', f'{patch.name}: {path}')
 
     def test_the_shared_libwayland_links_one_exported_copy_of_its_sources(self):
         gn = added_lines(PATCH.read_text(), 'third_party/wayland/BUILD.gn')

@@ -952,6 +952,10 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     return;
   }
   std::string profile_name = Text(args, "profile");
+  if (IsQuitting()) {
+    std::move(reply).Run(Error("Ardia is quitting"));
+    return;
+  }
   std::optional<uint64_t> attach_generation;
   if (auto found = attach_generation_.find(parent);
       found != attach_generation_.end()) {

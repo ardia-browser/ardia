@@ -70,8 +70,11 @@ impl Vault {
             return BlobRead::Waiting;
         }
         let whole = sealed_bytes(size);
-        if std::fs::symlink_metadata(&path).map_or(0, |meta| meta.len()) != whole {
-            return BlobRead::Waiting;
+        let settled = modified.elapsed().unwrap_or_default() >= STILL_COPIED;
+        match std::fs::symlink_metadata(&path).map_or(0, |meta| meta.len()) {
+            length if length > whole && settled => return BlobRead::Refused,
+            length if length != whole => return BlobRead::Waiting,
+            _ => {}
         }
         let limit = usize::try_from(whole).unwrap_or(usize::MAX);
         let sealed = match file_coordination::read(&path, || folder.read_bounded(&name, limit)) {
@@ -80,8 +83,8 @@ impl Vault {
         };
         match self.keys.open(&sealed, &tag, id) {
             Ok(bytes) => BlobRead::Opened(bytes),
-            Err(_) if modified.elapsed().unwrap_or_default() < STILL_COPIED => BlobRead::Waiting,
-            Err(_) => BlobRead::Refused,
+            Err(_) if settled => BlobRead::Refused,
+            Err(_) => BlobRead::Waiting,
         }
     }
 }
@@ -160,6 +163,31 @@ mod tests {
         let url = url::Url::from_file_path(&away).unwrap();
         assert!(files.send("p:one", url.as_str()).is_err());
         assert_eq!(*asked.0.lock(), [away]);
+    }
+
+    #[test]
+    fn a_blob_that_stays_too_long_is_refused_and_a_short_one_waits() {
+        let folder = tempfile::tempdir().unwrap();
+        let keys = Arc::new(SyncKeys::new(&[7; 32]));
+        let vault = Vault::new(folder.path(), keys, Arc::new(crate::vault::PlainFolders));
+        vault.create_chain().unwrap();
+        let id = "a".repeat(26);
+        vault.write_blob("p:one", &id, FILE).unwrap();
+        let place = vault.chain_path().join(vault.blob_folder_name("p:one"));
+        let sealed = place.join(file_name(&id));
+        let whole = std::fs::metadata(&sealed).unwrap().len();
+        let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let read = |length: u64, old: bool| {
+            let file = std::fs::File::options().write(true).open(&sealed).unwrap();
+            file.set_len(length).unwrap();
+            if old {
+                file.set_modified(hour_ago).unwrap();
+            }
+            vault.read_blob("p:one", &id, FILE.len() as u64)
+        };
+        assert!(matches!(read(whole + 1, false), BlobRead::Waiting));
+        assert!(matches!(read(whole + 1, true), BlobRead::Refused));
+        assert!(matches!(read(whole - 1, true), BlobRead::Waiting));
     }
 
     #[test]

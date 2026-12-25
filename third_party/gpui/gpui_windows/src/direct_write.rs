@@ -1830,7 +1830,7 @@ fn is_line_separator(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::DirectWriteTextSystem;
+    use super::{BEFORE_SHAPE_DIRECTWRITE, DirectWriteTextSystem};
     use crate::direct_write::ClusterAnalyzer;
     use anyhow::Result;
     use gpui::{Font, FontWeight, PlatformTextSystem, TextRun, TextSystem, WindowTextSystem, px};

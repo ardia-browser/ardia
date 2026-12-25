@@ -3,13 +3,15 @@ mod appkit {
     use std::path::PathBuf;
 
     use ardia_engine::macos::dialogs::{Alert, FilePanel};
-    use ardia_engine::macos::menu::{MenuContext, ProfileEntry, dia_menu_bar};
+    use ardia_engine::macos::menu::{
+        MenuBookmark, MenuBookmarks, MenuContext, ProfileEntry, dia_menu_bar,
+    };
     use ardia_engine::macos::{missing_classes, platform, retain_window};
     use ardia_engine::{Modifiers, NativeWindow, NativeWindowHandle};
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSWindow,
         NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -1147,13 +1149,17 @@ mod appkit {
         let menu = NSApplication::sharedApplication(mtm)
             .mainMenu()
             .ok_or("no main menu")?;
-        for (title, command) in [("Stop", "stop"), ("Find\u{2026}", "findInPage")] {
-            let (at, _) = places
+        for (title, command, arg) in [
+            ("Stop", "stop", None),
+            ("Find\u{2026}", "findInPage", None),
+            ("Always", "setBookmarksBar", Some("always")),
+        ] {
+            let place = places
                 .iter()
-                .find(|(_, id)| id == command)
+                .find(|place| place.command == command && place.arg.as_deref() == arg)
                 .ok_or("no place")?;
             let mut holder = menu.clone();
-            for index in at {
+            for index in &place.menu {
                 holder = holder
                     .itemAtIndex(*index as isize)
                     .and_then(|item| item.submenu())
@@ -1165,15 +1171,69 @@ mod appkit {
                 .ok_or(title)?;
             for enabled in [false, true, false] {
                 set_items_enabled(&[ItemEnabled {
-                    menu: at.clone(),
-                    command: command.into(),
                     enabled,
+                    ..place.clone()
                 }])
                 .map_err(|e| e.to_string())?;
                 ensure(
                     item.isEnabled() == enabled,
                     format!("{title} enabled {enabled}"),
                 )?;
+                if arg.is_some() {
+                    let others = (0..holder.numberOfItems())
+                        .filter_map(|i| holder.itemAtIndex(i))
+                        .filter(|other| !other.isSeparatorItem() && other.title().to_string() != title);
+                    for other in others {
+                        ensure(other.isEnabled(), "only the asked argument changes")?;
+                    }
+                }
+            }
+        }
+        let link = |id: &str| MenuBookmark {
+            id: id.into(),
+            title: id.into(),
+            url: Some("https://bookmark.example/".into()),
+            children: None,
+        };
+        let folder = MenuBookmark {
+            id: "folder".into(),
+            title: "Folder".into(),
+            url: None,
+            children: Some(vec![link("inside")]),
+        };
+        let bar = dia_menu_bar(&MenuContext {
+            bookmarks: MenuBookmarks {
+                bar: vec![link("first"), folder],
+                ..MenuBookmarks::default()
+            },
+            ..context()
+        });
+        bar.install().map_err(|e| e.to_string())?;
+        let places: Vec<ItemEnabled> = bar
+            .command_places()
+            .into_iter()
+            .filter(|place| place.command == "openBookmark")
+            .collect();
+        ensure(places.len() == 1, "one place stands for every bookmark")?;
+        let submenu = |menu: &NSMenu, title: &str| {
+            (0..menu.numberOfItems())
+                .filter_map(|i| menu.itemAtIndex(i)?.submenu())
+                .find(|menu| menu.title().to_string() == title)
+        };
+        let shown = submenu(&menu, "Bookmarks")
+            .and_then(|menu| submenu(&menu, "Bookmarks Bar"))
+            .ok_or("no Bookmarks Bar menu")?;
+        let inside = submenu(&shown, "Folder").ok_or("no folder menu")?;
+        for enabled in [false, true] {
+            set_items_enabled(&[ItemEnabled {
+                enabled,
+                ..places[0].clone()
+            }])
+            .map_err(|e| e.to_string())?;
+            for (menu, what) in [(&shown, "first"), (&inside, "inside")] {
+                let item = menu.itemAtIndex(0).ok_or(what)?;
+                ensure(item.title().to_string() == what, format!("found {what}"))?;
+                ensure(item.isEnabled() == enabled, format!("{what} enabled {enabled}"))?;
             }
         }
         Ok(())

@@ -4168,6 +4168,18 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
   });
 }
 
+namespace {
+
+void SetEnabled(NSMenu *menu, NSDictionary *change, bool every, bool enabled) {
+  for (NSMenuItem *item in menu.itemArray) {
+    if (every && item.submenu) SetEnabled(item.submenu, change, every, enabled);
+    NSDictionary *command = item.target == MenuTarget() && [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
+    if ([command[@"command"] isEqual:change[@"command"]] && (every || [command[@"arg"] isEqual:change[@"arg"]])) item.enabled = enabled;
+  }
+}
+
+}
+
 extern "C" ArdiaBridgeStatus ardia_bridge_menu_set_enabled(const char *json) {
   return Guarded([&]() -> ArdiaBridgeStatus {
     if (!NSApp) return ARDIA_BRIDGE_NOT_STARTED;
@@ -4175,10 +4187,7 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_set_enabled(const char *json) {
       NSMenu *menu = NSApp.mainMenu;
       for (NSNumber *index in List(change, @"menu"))
         menu = index.integerValue < menu.numberOfItems ? [menu itemAtIndex:index.integerValue].submenu : nil;
-      for (NSMenuItem *item in menu.itemArray) {
-        NSDictionary *command = item.target == MenuTarget() && [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
-        if ([command[@"command"] isEqual:change[@"command"]] && command[@"arg"] == NSNull.null) item.enabled = Flag(change, @"enabled");
-      }
+      SetEnabled(menu, change, Flag(change, @"every"), Flag(change, @"enabled"));
     }
     return ARDIA_BRIDGE_OK;
   });

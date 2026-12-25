@@ -3,9 +3,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
+use ardia_engine::EngineResult;
 use ardia_engine::macos::menu::{
-    MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, SharedBookmarks,
-    dia_menu_bar,
+    ItemEnabled, MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry,
+    SharedBookmarks, dia_menu_bar,
 };
 use ardia_state::bookmarks::BookmarkTree;
 use ardia_state::{BrowserState, TabId};
@@ -226,20 +227,58 @@ pub fn stores_greying(command: &str) -> bool {
             && crate::app_commands::is_settings_menu_command(command, None))
 }
 
-pub fn greying_to_set(
-    places: &[(Vec<usize>, String)],
-    changed: impl Fn(&str) -> bool,
-    available: &dyn Fn(&str, Option<&str>) -> bool,
-) -> Vec<ardia_engine::macos::menu::ItemEnabled> {
-    places
-        .iter()
-        .filter(|(_, command)| !stores_greying(command) && changed(command))
-        .map(|(menu, command)| ardia_engine::macos::menu::ItemEnabled {
-            menu: menu.clone(),
-            command: command.clone(),
-            enabled: available(command, None),
-        })
-        .collect()
+#[derive(Default)]
+pub struct Greying {
+    places: Vec<ItemEnabled>,
+    sent: Vec<Option<bool>>,
+    queued: Vec<(usize, ItemEnabled)>,
+}
+
+impl Greying {
+    pub fn installed(&mut self, bar: &MenuBar) {
+        self.places = bar.command_places();
+        self.sent = vec![None; self.places.len()];
+    }
+
+    pub fn queue(&mut self, available: &dyn Fn(&str, Option<&str>) -> bool) {
+        self.queued = self
+            .places
+            .iter()
+            .zip(&self.sent)
+            .enumerate()
+            .filter_map(|(index, (place, sent))| {
+                let enabled = place.enabled && available(&place.command, place.arg.as_deref());
+                (*sent != Some(enabled)).then(|| {
+                    let change = ItemEnabled {
+                        enabled,
+                        ..place.clone()
+                    };
+                    (index, change)
+                })
+            })
+            .collect();
+    }
+
+    pub fn send(
+        &mut self,
+        set: impl FnOnce(&[ItemEnabled]) -> EngineResult<()>,
+    ) -> EngineResult<()> {
+        let (places, items): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.queued).into_iter().unzip();
+        if items.is_empty() {
+            return Ok(());
+        }
+        set(&items)?;
+        for (place, item) in places.into_iter().zip(items) {
+            self.sent[place] = Some(item.enabled);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn places(&self) -> usize {
+        self.places.len()
+    }
 }
 
 pub fn marks_signature(marks: &crate::menu_marks::MenuMarks) -> u64 {

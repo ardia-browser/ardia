@@ -10,8 +10,12 @@ use crate::macos::{call_json, ensure_bridge_host, ffi};
 pub struct ItemEnabled {
     pub menu: Vec<usize>,
     pub command: String,
+    pub arg: Option<String>,
+    pub every: bool,
     pub enabled: bool,
 }
+
+const SAME_FOR_EVERY_ARG: &[&str] = &["openBookmark", "addFolderToSidebar", "restoreArcFolders"];
 
 pub fn set_items_enabled(items: &[ItemEnabled]) -> EngineResult<()> {
     call_json(
@@ -35,12 +39,25 @@ impl MenuBar {
         .map(|_| ())
     }
 
-    pub fn command_places(&self) -> Vec<(Vec<usize>, String)> {
-        fn walk(items: &[MenuItem], at: &[usize], out: &mut Vec<(Vec<usize>, String)>) {
+    pub fn command_places(&self) -> Vec<ItemEnabled> {
+        fn walk(items: &[MenuItem], at: &[usize], out: &mut Vec<ItemEnabled>) {
             for (index, item) in items.iter().enumerate() {
                 match item {
-                    MenuItem::Command(c) if c.arg.is_none() && c.command != "noop" => {
-                        out.push((at.to_vec(), c.command.clone()));
+                    MenuItem::Command(c) if c.command != "noop" => {
+                        let every = SAME_FOR_EVERY_ARG.contains(&c.command.as_str());
+                        let menu = if every { &at[..1] } else { at };
+                        let listed = |place: &ItemEnabled| {
+                            place.every && place.menu == menu && place.command == c.command
+                        };
+                        if !every || !out.iter().any(listed) {
+                            out.push(ItemEnabled {
+                                menu: menu.to_vec(),
+                                command: c.command.clone(),
+                                arg: c.arg.clone().filter(|_| !every),
+                                every,
+                                enabled: c.enabled,
+                            });
+                        }
                     }
                     MenuItem::Submenu(menu) => walk(&menu.items, &[at, &[index]].concat(), out),
                     _ => {}

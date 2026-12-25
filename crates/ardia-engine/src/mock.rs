@@ -2502,6 +2502,9 @@ impl BrowserEngine for MockBrowserEngine {
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {
         let mut state = self.state.lock();
+        if state.leave_prompts.contains_key(&tab) {
+            return Reply::ok(false);
+        }
         match state.tab(tab) {
             Ok(entry) if entry.info.asks_before_leaving => {
                 let (responder, reply) = Reply::channel();

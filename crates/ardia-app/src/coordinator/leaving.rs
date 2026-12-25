@@ -14,49 +14,131 @@ mod tests;
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
-pub(super) async fn page_leaves(
+#[derive(Debug)]
+pub struct OpenQuestion {
+    reply: Reply<bool>,
+    pub(crate) shown: bool,
+}
+
+pub(super) enum Answer {
+    Leaves,
+    Stays,
+    Silent(SilentPage),
+}
+
+pub(super) struct SilentPage {
+    tab: TabId,
+    page: EngineTabId,
+    reply: Reply<bool>,
+}
+
+fn answer(reply: ardia_engine::EngineResult<bool>) -> Answer {
+    if reply.unwrap_or(true) {
+        Answer::Leaves
+    } else {
+        Answer::Stays
+    }
+}
+
+pub(super) async fn ask_page(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     tab: &TabId,
     page: EngineTabId,
-) -> bool {
-    let mut reply = engine.ask_before_leaving(page);
-    if let Some(leaves) = answered_in_time(me, &mut reply, page).await {
-        return leaves;
+) -> Answer {
+    let Some(app) = me.upgrade() else {
+        return Answer::Leaves;
+    };
+    let mut reply = app
+        .take_open_question(page)
+        .unwrap_or_else(|| engine.ask_before_leaving(page));
+    let clock = app.clock();
+    drop(app);
+    let limit = std::pin::pin!(clock.sleep("page leave answer", ANSWER_LIMIT));
+    if let Either::Left((given, _)) = select(&mut reply, limit).await {
+        return answer(given);
     }
-    let session = engine.tab_info(page).map(|info| info.tab_id);
-    let tasks = engine.call_service("ac_tasks_list", "", "{}").await;
-    if let (Ok(session), Ok(tasks), Some(me)) = (session, tasks, me.upgrade())
-        && !me.leave_question_shown(page)
-    {
-        let mut others = me.session_tab_map();
-        others.remove(&i64::from(session));
-        let own = processes_of_only(&tasks, i64::from(session), |tab| others.contains_key(&tab));
-        log::warn!("{tab}'s page doesn't answer, so its processes end: {own:?}");
-        for process in own {
-            end_process(process);
-        }
+    if question_shown(me, page) {
+        return answer(reply.await);
     }
-    answered_in_time(me, &mut reply, page).await.unwrap_or(true)
+    let tab = tab.clone();
+    Answer::Silent(SilentPage { tab, page, reply })
 }
 
-async fn answered_in_time(
+pub(super) async fn end_silent_pages(
     me: &Weak<AppCoordinator>,
-    reply: &mut Reply<bool>,
-    page: EngineTabId,
-) -> Option<bool> {
-    let clock = me.upgrade()?.clock();
-    let limit = std::pin::pin!(clock.sleep("page leave answer", ANSWER_LIMIT));
-    if let Either::Left((answer, _)) = select(&mut *reply, limit).await {
-        return Some(answer.unwrap_or(true));
-    }
-    if me.upgrade()?.leave_question_shown(page) {
-        return Some(reply.await.unwrap_or(true));
+    engine: &Arc<dyn BrowserEngine>,
+    pages: &mut Vec<SilentPage>,
+    still_wanted: impl Fn(&AppCoordinator) -> bool,
+) -> Option<TabId> {
+    let tasks = loop {
+        let tasks = engine.call_service("ac_tasks_list", "", "{}").await;
+        let mut waited = false;
+        let mut index = 0;
+        while let Some(silent) = pages.get_mut(index) {
+            let mut given = silent.reply.try_take();
+            if given.is_none() && question_shown(me, silent.page) {
+                given = Some((&mut silent.reply).await);
+                waited = true;
+            }
+            match given.map(answer) {
+                None => index += 1,
+                Some(Answer::Stays) => return Some(pages.remove(index).tab),
+                Some(_) => drop(pages.remove(index)),
+            }
+        }
+        if !waited {
+            break tasks;
+        }
+    };
+    let app = me.upgrade().filter(|app| still_wanted(app))?;
+    let pages = std::mem::take(pages);
+    let mut others = app.session_tab_map();
+    let closing: Vec<i64> = pages
+        .iter()
+        .filter_map(|silent| engine.tab_info(silent.page).ok())
+        .map(|info| i64::from(info.tab_id))
+        .collect();
+    others.retain(|session, _| !closing.contains(session));
+    let own = tasks.map_or_else(
+        |_| Vec::new(),
+        |tasks| processes_of_only(&tasks, &closing, |tab| others.contains_key(&tab)),
+    );
+    let tabs: Vec<&TabId> = pages.iter().map(|silent| &silent.tab).collect();
+    log::warn!("{tabs:?} don't answer, so their processes end: {own:?}");
+    for process in own {
+        end_process(process);
     }
     None
 }
 
+fn question_shown(me: &Weak<AppCoordinator>, page: EngineTabId) -> bool {
+    me.upgrade()
+        .is_some_and(|app| app.leave_question_shown(page))
+}
+
 impl AppCoordinator {
+    pub(super) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
+        let mut bridge = self.bridge.lock();
+        for SilentPage { page, reply, .. } in pages {
+            let shown = false;
+            let question = OpenQuestion { reply, shown };
+            bridge.open_questions.insert(page, question);
+        }
+    }
+
+    fn take_open_question(&self, page: EngineTabId) -> Option<Reply<bool>> {
+        let mut bridge = self.bridge.lock();
+        let mut open = bridge.open_questions.remove(&page)?;
+        if open.reply.try_take().is_some() {
+            return None;
+        }
+        if open.shown {
+            bridge.leave_states.insert(page, LeaveState::Prompting);
+        }
+        Some(open.reply)
+    }
+
     fn leave_question_shown(&self, page: EngineTabId) -> bool {
         let coming = self.event_in_flight(&EngineEvent::ActivationRequested {
             tab: page,
@@ -67,7 +149,7 @@ impl AppCoordinator {
     }
 }
 
-fn processes_of_only(tasks: &Value, page: i64, is_other: impl Fn(i64) -> bool) -> Vec<u32> {
+fn processes_of_only(tasks: &Value, closing: &[i64], is_other: impl Fn(i64) -> bool) -> Vec<u32> {
     let mut processes: HashMap<u32, (bool, bool)> = HashMap::new();
     for task in tasks["tasks"].as_array().into_iter().flatten() {
         let Some(process) = task["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) else {
@@ -75,9 +157,11 @@ fn processes_of_only(tasks: &Value, page: i64, is_other: impl Fn(i64) -> bool) -
         };
         let (own, shared) = processes.entry(process).or_default();
         for tab in task["tabIds"].as_array().into_iter().flatten() {
-            let tab = tab.as_i64();
-            *own |= tab == Some(page) && task["type"] == "renderer";
-            *shared |= tab.is_some_and(&is_other);
+            let Some(tab) = tab.as_i64() else {
+                continue;
+            };
+            *own |= closing.contains(&tab) && task["type"] == "renderer";
+            *shared |= is_other(tab);
         }
     }
     let mut own: Vec<u32> = processes

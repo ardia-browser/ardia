@@ -786,6 +786,7 @@ impl AppCoordinator {
         let confirmed = {
             let mut bridge = self.bridge.lock();
             bridge.closing_tabs.insert(engine_tab);
+            bridge.open_questions.remove(&engine_tab);
             if bridge.leave_states.get(&engine_tab)
                 == Some(&crate::coordinator::LeaveState::Confirmed)
             {

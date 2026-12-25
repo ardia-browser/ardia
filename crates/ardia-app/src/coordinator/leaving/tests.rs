@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ardia_state::actions::Action;
+use ardia_state::ProfileId;
+use ardia_state::actions::{Action, NewTab};
 use serde_json::json;
 
 use super::*;
@@ -128,19 +129,17 @@ fn ended() -> Vec<u32> {
 enum Expected {
     Asking,
     QuestionOnScreen,
-    ProcessEnded,
     Stays,
     Closed,
 }
 
 fn expected_after(before: Expected, step: Step) -> Option<Expected> {
-    use Expected::{Asking, Closed, ProcessEnded, QuestionOnScreen, Stays};
+    use Expected::{Asking, Closed, QuestionOnScreen, Stays};
     match (before, step) {
         (Stays, Step::CloseAgain) => Some(Asking),
         (_, Step::CloseAgain) => Some(before),
-        (Asking, Step::TimePasses) => Some(ProcessEnded),
+        (Asking, Step::TimePasses) => Some(Closed),
         (Asking, Step::QuestionShows) => Some(QuestionOnScreen),
-        (ProcessEnded, Step::TimePasses | Step::Leave) => Some(Closed),
         (QuestionOnScreen, Step::TimePasses) => Some(QuestionOnScreen),
         (Asking | QuestionOnScreen, Step::Stay) => Some(Stays),
         (Asking | QuestionOnScreen, Step::Leave) => Some(Closed),
@@ -168,11 +167,12 @@ fn a_page_that_never_answers_closes_and_a_question_on_screen_is_never_taken_away
             if let Some(next) = expected_after(state, step) {
                 let mut steps: Vec<Step> = steps.clone();
                 steps.push(step);
-                open.push((steps, next, process_ended || next == Expected::ProcessEnded));
+                let silent = state == Expected::Asking && step == Step::TimePasses;
+                open.push((steps, next, process_ended || silent));
             }
         }
     }
-    assert!(walked > 60, "{walked} orders");
+    assert!(walked > 40, "{walked} orders");
 }
 
 #[test]
@@ -197,9 +197,7 @@ fn a_question_that_shows_as_the_time_ends_still_counts() {
 fn a_process_another_open_tab_uses_is_kept_until_that_tab_closes_too() {
     let mut closing = Closing::new(Some(1));
     closing.take(Step::TimePasses);
-    assert!(closing.open());
-    closing.take(Step::TimePasses);
-    assert!(!closing.open(), "the tab closes all the same");
+    assert!(!closing.open(), "the tab closes without a second wait");
     assert_eq!(ended(), Vec::<u32>::new(), "the other tab keeps its page");
     closing.tab = closing.world.hidden[1].clone();
     closing.page = closing.world.engine_tab(&closing.tab);
@@ -207,6 +205,212 @@ fn a_process_another_open_tab_uses_is_kept_until_that_tab_closes_too() {
     engine.set_asks_before_leaving(closing.page, true).unwrap();
     closing.take(Step::CloseAgain);
     closing.take(Step::TimePasses);
+    assert_eq!(ended(), [PAGE_PROCESS]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Leaves,
+    Stays,
+    Silent,
+    AsksLateAndLeaves,
+    AsksLateAndStays,
+}
+
+struct Sharing {
+    world: World,
+    passed: Arc<AtomicU64>,
+    work: ProfileId,
+    personal: ProfileId,
+    tabs: [TabId; 2],
+    pages: [EngineTabId; 2],
+}
+
+impl Sharing {
+    fn new() -> Self {
+        ENDED.with_borrow_mut(Vec::clear);
+        let world = World::new(0);
+        let app = &world.app;
+        let state = app.store().snapshot();
+        let window = state.window_order[0].clone();
+        let personal = state.window(window.as_str()).unwrap().profile_id.clone();
+        let created = Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        };
+        let work = app.dispatch_action(created).unwrap().profile.unwrap();
+        app.dispatch_quietly(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        });
+        world.pump();
+        let mut tabs = ["https://one.example/", "https://two.example/"].map(|url| {
+            let tab = NewTab {
+                url: Some(url.into()),
+                profile: Some(work.clone()),
+                ..NewTab::default()
+            };
+            let window = window.clone();
+            let opened = app.dispatch_action(Action::NewTab { window, tab }).unwrap();
+            world.pump();
+            opened.tab.unwrap()
+        });
+        tabs.sort();
+        let pages = tabs.each_ref().map(|tab| world.engine_tab(tab));
+        let sessions = pages.map(|page| world.engine.tab_info(page).unwrap().tab_id);
+        world
+            .engine
+            .set_service_handler("ac_tasks_list", move |_, _| {
+                let tasks = [0, 1].map(|index| {
+                    let process = PAGE_PROCESS + index as u32;
+                    json!({ "type": "renderer", "pid": process, "tabIds": [sessions[index]] })
+                });
+                Ok(json!({ "tasks": tasks }))
+            });
+        let passed = Arc::new(AtomicU64::new(0));
+        let (start, reading) = (Instant::now(), Arc::clone(&passed));
+        app.set_clock(move || start + Duration::from_secs(reading.load(Ordering::Acquire)));
+        for page in pages {
+            world.engine.set_asks_before_leaving(page, true).unwrap();
+        }
+        let sharing = Self {
+            world,
+            passed,
+            work,
+            personal,
+            tabs,
+            pages,
+        };
+        let _ = sharing.world.app.dispatch_action(Action::ShareProfileData {
+            profile: sharing.work.clone(),
+            with: sharing.personal.clone(),
+        });
+        sharing.settle();
+        sharing
+    }
+
+    fn settle(&self) {
+        for _ in 0..6 {
+            self.world.app.poll_parked();
+            self.world.pump();
+        }
+    }
+
+    fn time_passes(&self) {
+        self.passed
+            .fetch_add(ANSWER_LIMIT.as_secs(), Ordering::AcqRel);
+        self.world.app.clock().moved();
+        self.settle();
+    }
+
+    fn answer(&self, page: usize, leave: bool) {
+        assert!(
+            self.world
+                .engine
+                .answer_leave_prompt(self.pages[page], leave)
+        );
+        self.settle();
+    }
+
+    fn first_answer(&self, page: usize, how: Page) {
+        match how {
+            Page::Leaves => self.answer(page, true),
+            Page::Stays => self.answer(page, false),
+            _ => self.time_passes(),
+        }
+    }
+
+    fn shared(&self) -> bool {
+        let state = self.world.app.store().snapshot();
+        state.engine_profile(&self.work) == state.engine_profile(&self.personal)
+    }
+}
+
+#[test]
+fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
+    use Page::{AsksLateAndLeaves, AsksLateAndStays, Leaves, Silent, Stays};
+    for first in [Leaves, Stays, Silent, AsksLateAndLeaves, AsksLateAndStays] {
+        for second in [Leaves, Stays, Silent] {
+            for another_tab in [false, true] {
+                let case = format!("{first:?}, {second:?}, another tab: {another_tab}");
+                let sharing = Sharing::new();
+                let engine = &sharing.world.engine;
+                assert_eq!(engine.leave_prompts(), [sharing.pages[0]], "{case}");
+                sharing.first_answer(0, first);
+                assert_eq!(ended(), Vec::<u32>::new(), "{case}: ended too early");
+                if first != Stays {
+                    assert!(engine.leave_prompts().contains(&sharing.pages[1]), "{case}");
+                    if another_tab {
+                        let state = sharing.world.app.store().snapshot();
+                        sharing.world.app.dispatch_quietly(Action::NewTab {
+                            window: state.window_order[0].clone(),
+                            tab: NewTab {
+                                url: Some("https://three.example/".into()),
+                                profile: Some(sharing.work.clone()),
+                                ..NewTab::default()
+                            },
+                        });
+                        sharing.settle();
+                    }
+                    let asks_late = matches!(first, AsksLateAndLeaves | AsksLateAndStays);
+                    if asks_late {
+                        engine.emit(EngineEvent::ActivationRequested {
+                            tab: sharing.pages[0],
+                            reason: "page".into(),
+                            from_other_app: false,
+                        });
+                        sharing.settle();
+                    }
+                    sharing.first_answer(1, second);
+                    if asks_late && second != Stays {
+                        assert!(!sharing.shared(), "{case}: the question was skipped");
+                        assert_eq!(ended(), Vec::<u32>::new(), "{case}");
+                        sharing.answer(0, first == AsksLateAndLeaves);
+                    }
+                }
+                let stays = first == Stays || first == AsksLateAndStays || second == Stays;
+                let goes_ahead = !stays && !another_tab;
+                assert_eq!(sharing.shared(), goes_ahead, "{case}");
+                let silent = [first, second]
+                    .into_iter()
+                    .zip(PAGE_PROCESS..)
+                    .filter(|(page, _)| goes_ahead && *page == Silent)
+                    .map(|(_, process)| process);
+                assert_eq!(ended(), silent.collect::<Vec<_>>(), "{case}");
+                if !goes_ahead {
+                    let live = engine.live_tabs();
+                    assert!(
+                        sharing.pages.iter().all(|page| live.contains(page)),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_silent_page_that_was_kept_still_closes_later() {
+    let sharing = Sharing::new();
+    sharing.time_passes();
+    sharing.answer(1, false);
+    assert!(!sharing.shared());
+    let close = || {
+        let _ = sharing.world.app.dispatch_action(Action::CloseTabs {
+            tabs: vec![sharing.tabs[0].clone()],
+            last_closes_window: false,
+        });
+        sharing.settle();
+    };
+    let open = || {
+        let state = sharing.world.app.store().snapshot();
+        state.tab(sharing.tabs[0].as_str()).is_some()
+    };
+    close();
+    assert!(open());
+    sharing.time_passes();
+    assert!(!open(), "the first question is still open in the engine");
     assert_eq!(ended(), [PAGE_PROCESS]);
 }
 

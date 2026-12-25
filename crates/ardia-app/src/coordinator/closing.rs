@@ -6,6 +6,7 @@ use ardia_state::TabId;
 use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
 
+use super::leaving::{Answer, ask_page, end_silent_pages};
 use super::{AppCoordinator, LeaveState, action_name};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -214,13 +215,26 @@ impl AppCoordinator {
         self.spawn(ardia_telemetry::counts::counting_in(consent, async move {
             let mut staying = Vec::new();
             let mut leaving = Vec::new();
+            let mut silent = Vec::new();
             let mut asking = asking.into_iter();
             while let Some((tab, engine_tab)) = asking.next() {
                 if me.upgrade().is_none() {
                     return;
                 }
                 log::info!("{tab} asks before it closes");
-                let leave = super::leaving::page_leaves(&me, &engine, &tab, engine_tab).await;
+                let leave = match ask_page(&me, &engine, &tab, engine_tab).await {
+                    Answer::Leaves => true,
+                    Answer::Stays => false,
+                    Answer::Silent(page) if all_or_nothing => {
+                        silent.push(page);
+                        true
+                    }
+                    Answer::Silent(page) => {
+                        end_silent_pages(&me, &engine, &mut vec![page], |_| true)
+                            .await
+                            .is_none()
+                    }
+                };
                 log::info!("{tab} {}", if leave { "leaves" } else { "stays" });
                 let Some(coordinator) = me.upgrade() else {
                     return;
@@ -253,9 +267,14 @@ impl AppCoordinator {
                     }
                 }
             }
+            if staying.is_empty() && !silent.is_empty() {
+                let same = |app: &AppCoordinator| app.still_closes_the_same_pages(&action, &all);
+                staying.extend(end_silent_pages(&me, &engine, &mut silent, same).await);
+            }
             let Some(coordinator) = me.upgrade() else {
                 return;
             };
+            coordinator.keep_open_questions(silent);
             if all_or_nothing {
                 coordinator.restore_fronts(&fronts, &asked_tabs);
             }

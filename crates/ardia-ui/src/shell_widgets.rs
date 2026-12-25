@@ -26,6 +26,7 @@ pub use thumbnail::TabViewportWidget;
 
 mod card_faces;
 mod group_faces;
+mod selectable_text;
 mod tab_faces;
 mod text_field;
 mod thumbnail;
@@ -1554,6 +1555,10 @@ fn register_widgets(
     registry.register("DockArea", Arc::new(DockAreaWidget))?;
     registry.register("LiquidGlass", Arc::new(LiquidGlassWidget))?;
     registry.register("TextInput", Arc::new(TextInputWidget))?;
+    registry.register(
+        "SelectableText",
+        Arc::new(selectable_text::SelectableTextWidget),
+    )?;
     registry.register("VirtualList", Arc::new(VirtualListWidget))?;
     registry.register("Markdown", Arc::new(MarkdownWidget))?;
     registry.register("WebView", Arc::new(webview))?;

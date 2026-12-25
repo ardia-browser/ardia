@@ -11,6 +11,7 @@ use crate::style::{CompiledStyle, ThemePalette};
 
 pub const STANDARD_WIDGETS: &[&str] = &[
     "TextInput",
+    "SelectableText",
     "LiquidGlass",
     "VirtualList",
     "ScrollView",

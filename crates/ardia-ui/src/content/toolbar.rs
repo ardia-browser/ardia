@@ -17,6 +17,7 @@ use gpui::{
     ParentElement, SharedString, Styled, div, img, prelude::*,
 };
 
+use crate::content::load_color::LoadColors;
 use crate::host_data::MediaCapture;
 use crate::msg::Msg;
 use crate::primitives::controls::IconButton;
@@ -38,6 +39,7 @@ use actions::toolbar_popover_button;
 pub use actions::{PageAction, page_action, send_all, translate_tooltip};
 
 use crate::chrome_slots::{self, SlotId};
+pub(crate) use trailing::sidebar_field_items;
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
 
 pub use incognito::{
@@ -893,9 +895,12 @@ fn address(
             id: ElementId::Name(SharedString::from(format!("field-load:{}", tab.id))),
             loading: tab.live.loading,
             progress: tab.live.progress,
+            pace: crate::content::load_fill::Pace::Page {
+                navigation: tab.page.nav_seq,
+            },
             width: width.max(0.0),
             height: row.field,
-            color: field_load_color_on(c, ink.fill.unwrap_or(c.p.card)),
+            colors: field_load_colors_on(c, ink.fill.unwrap_or(c.p.card)),
             radius: row.field_radius,
         })
         .children(edge_motion::collapsing_badges(
@@ -1227,25 +1232,6 @@ pub fn sidebar_field_extensions_shown(c: &Chrome, hovered: bool) -> bool {
         || crate::content::toolbar_extensions::drag_of(&c.window.id).is_some()
 }
 
-pub(crate) fn sidebar_field_items(
-    row: &toolbar::ToolbarRow,
-    room: f32,
-    casting: bool,
-    actions: usize,
-    menu: bool,
-) -> TrailingItems {
-    let needed = minimum_slots(casting, actions).max(usize::from(casting) + usize::from(menu));
-    let slots = items_fitting(row, room).max(needed);
-    let items = trailing_items(casting, actions, slots);
-    if !menu || items.overflow || items.count() >= slots {
-        return items;
-    }
-    TrailingItems {
-        overflow: true,
-        ..items
-    }
-}
-
 pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
     let Some(tab) = c.active else {
         return false;
@@ -1255,7 +1241,8 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || feed.casting.contains(&tab.id)
+    menu || !trailing::dock_panel_edges(c).is_empty()
+        || feed.casting.contains(&tab.id)
         || (!extension_row::holds_extensions(c)
             && !feed.actions_of(&c.window.profile_id).is_empty())
 }
@@ -1263,7 +1250,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
-    room: impl FnOnce(f32) -> f32,
+    room: impl Fn(f32) -> f32,
     pressed: Option<&'static str>,
     menu: bool,
 ) -> Option<AnyElement> {
@@ -1283,20 +1270,36 @@ pub fn sidebar_field_accessories(
         .as_ref()
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
+    let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
-    let room = room(items_width(row, actions.len() + usize::from(casting)));
-    let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0).map(|tab| {
-        let bar = Bar {
-            c,
-            ink: ink_for(c, None),
-            row,
-            pressed,
-        };
-        trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
+    let (dock_slots, dock_overflow, remaining_room) =
+        trailing::sidebar_dock_budget(row, dock_count, casting, actions.len(), menu, room);
+    let items = sidebar_field_items(
+        row,
+        remaining_room,
+        casting,
+        actions.len(),
+        menu || dock_overflow,
+    );
+    tab.filter(|_| items.count() > 0 || dock_slots > 0)
+        .map(|tab| {
+            let bar = Bar {
+                c,
+                ink: ink_for(c, None),
+                row,
+                pressed,
+            };
+            trailing_row(
+                &bar,
+                tab,
+                actions,
+                items,
+                Some(dock_slots),
+                "sidebar-field-extensions",
+            )
             .flex_none()
             .into_any_element()
-    })
+        })
 }
 
 pub struct ToolbarPlan {
@@ -1379,14 +1382,14 @@ pub fn tabs_toggle_icon(state: &ardia_state::BrowserState, window: &str) -> Icon
     }
 }
 
-pub fn field_load_color(c: &Chrome) -> Hsla {
+pub fn field_load_colors(c: &Chrome) -> LoadColors {
     if c.look.theme.custom.is_some()
         && let Some(color) = c.look.theme.power_up_color
     {
-        return hsla(color);
+        return LoadColors::custom(hsla(color));
     }
     if c.window.profile_id.is_incognito() {
-        return c.p.accent;
+        return LoadColors::single(c.p.accent);
     }
     let preset = c
         .state
@@ -1394,11 +1397,11 @@ pub fn field_load_color(c: &Chrome) -> Hsla {
         .map_or(ardia_theme::ProfileColor::Plum, |profile| {
             profile.color.preset()
         });
-    hsla(preset.spec().swatch)
+    LoadColors::preset(preset)
 }
 
-pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
-    crate::content::load_color::legible_on(field_load_color(c), backdrop)
+pub fn field_load_colors_on(c: &Chrome, backdrop: Hsla) -> LoadColors {
+    field_load_colors(c).on(Some(backdrop))
 }
 
 pub const DIM_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;
@@ -1696,6 +1699,7 @@ fn stock_pane_bar(
     });
     let targets = edge_motion::EdgeTargets {
         reserve: plan.trailing.field_right,
+        docks: trailing::dock_panel_edges(c).len(),
         update: update_fit.is_some() && !(tabs_shown && c.state.sidebar_shown(window_id)),
         incognito: shows_incognito_badge(c, pane.owns_incognito),
     };

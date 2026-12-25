@@ -4,12 +4,14 @@ use crate::drawable::Drawable;
 use crate::metal_atlas::{AtlasReclaimer, MetalAtlas};
 use fast_frame::EncoderState;
 
+mod frame_failures;
 mod frame_tap;
 mod pipeline_archive;
 #[allow(unexpected_cfgs)]
 mod transaction_wait;
 mod uber;
 
+pub use frame_failures::gpu_frame_failures;
 use transaction_wait::HandoffState;
 pub use transaction_wait::{DrawableLease, DrawablesInUse, is_standard_refresh_interval};
 
@@ -1053,6 +1055,7 @@ pub struct MetalRenderer {
     #[cfg(any(test, feature = "test-support"))]
     last_command_buffer: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     frame_tap: Option<frame_tap::FrameTap>,
+    failed_frame_observer: RcBlock<frame_failures::CompletedFrame>,
 }
 
 impl Drop for MetalRenderer {
@@ -1426,11 +1429,36 @@ impl MetalRenderer {
             #[cfg(any(test, feature = "test-support"))]
             last_command_buffer: None,
             frame_tap,
+            failed_frame_observer: frame_failures::observer(),
         })
     }
 
     pub fn layer(&self) -> Option<&CAMetalLayer> {
         self.layer.as_deref()
+    }
+
+    #[allow(missing_docs)]
+    #[cfg(target_os = "macos")]
+    pub fn renew_layer(&mut self) -> bool {
+        let Some(old) = self.layer.take() else {
+            return false;
+        };
+        let layer = CAMetalLayer::new();
+        let deep_color = self.drawable_format == drawable_pixel_format(true);
+        let transparent = !old.isOpaque();
+        Self::configure_layer(
+            &layer,
+            &self.device,
+            transparent,
+            self.use_display_p3,
+            deep_color,
+        );
+        layer.setDrawableSize(old.drawableSize());
+        layer.setContentsScale(old.contentsScale());
+        layer.setContentsGravity(&old.contentsGravity());
+        layer.setPresentsWithTransaction(old.presentsWithTransaction());
+        self.layer = Some(layer);
+        true
     }
 
     pub fn layer_ptr(&self) -> *mut CAMetalLayer {
@@ -1531,8 +1559,10 @@ impl MetalRenderer {
             }
         }
         if size.width.0 == 1 && size.height.0 == 1 {
-            if clear_layers {
+            if clear_layers && self.is_apple_gpu {
                 self.chrome_surfaces.drop_spares();
+            } else if clear_layers {
+                self.release_chrome_surfaces();
             }
             self.set_purgeable_volatile();
         } else {
@@ -1657,6 +1687,11 @@ impl MetalRenderer {
     }
 
     #[allow(missing_docs)]
+    pub fn device_name(&self) -> String {
+        self.device.name().to_string()
+    }
+
+    #[allow(missing_docs)]
     pub fn draw(
         &mut self,
         scene: &Scene,
@@ -1727,7 +1762,7 @@ impl MetalRenderer {
         ) {
             Ok(command_buffer) => command_buffer,
             Err(error) => {
-                log::error!("failed to render: {error:#}");
+                frame_failures::report(&self.device, &format!("{error:#}"));
                 return None;
             }
         };
@@ -1736,6 +1771,9 @@ impl MetalRenderer {
         let layer_opaque = self.opaque && !shows_native_views;
         if let Some(tap) = self.frame_tap.as_mut() {
             tap.capture(&self.device, &command_buffer, &texture);
+        }
+        unsafe {
+            command_buffer.addCompletedHandler(RcBlock::as_ptr(&self.failed_frame_observer));
         }
 
         let rendered = mem::take(&mut self.composited_rendered);
@@ -5903,6 +5941,38 @@ mod tests {
     }
 
     #[test]
+    fn every_window_frame_is_watched_for_a_gpu_failure_however_it_is_presented() -> Result<()> {
+        let watched = Arc::new(AtomicU64::new(0));
+        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        assert!(!renderer.device_name().is_empty());
+        renderer.failed_frame_observer = RcBlock::new({
+            let watched = watched.clone();
+            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                watched.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        renderer.update_drawable_size(size(DevicePixels(16), DevicePixels(16)));
+        renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+        for (frame, (transaction, chrome)) in [(false, false), (true, false), (true, true)]
+            .into_iter()
+            .enumerate()
+        {
+            renderer.set_presents_with_transaction(transaction);
+            renderer.set_chrome_transaction(chrome);
+            assert!(finished(renderer.draw(&Scene::default()))?);
+            if let Some(present) = renderer.take_deferred_present() {
+                present.present();
+            }
+            assert_eq!(
+                watched.load(Ordering::SeqCst),
+                frame as u64 + 1,
+                "transaction {transaction}, chrome {chrome}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_frame_that_fails_to_draw_leaves_the_layer_opacity_alone() -> Result<()> {
         let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
         renderer.update_drawable_size(size(DevicePixels(16), DevicePixels(16)));
@@ -5933,7 +6003,10 @@ mod tests {
             image_buffer: bgra_surface(16, 16),
         });
         failing.finish();
+        let failures = gpu_frame_failures().count;
         assert!(renderer.draw(&failing).is_none());
+        let seen = gpu_frame_failures();
+        assert!(seen.count > failures && seen.last.is_some());
         assert!(
             !is_opaque(&renderer),
             "the glass frame is still on screen, so the layer stays translucent"
@@ -6193,65 +6266,128 @@ mod tests {
             size(DevicePixels(32), DevicePixels(16)),
             size(DevicePixels(48), DevicePixels(24)),
         ];
-        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
-        renderer.update_drawable_size(sizes[0]);
-        renderer.set_chrome_transaction(true);
-        renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
-        let layer = renderer.layer().context("the Metal layer")?.retain();
-        let queue = unsafe { layer.contents() };
-        for code in 0..STEPS.len().pow(LENGTH) {
-            let steps: Vec<Step> = (0..LENGTH)
-                .map(|at| STEPS[code / STEPS.len().pow(at) % STEPS.len()])
+        let total = STEPS.len().pow(LENGTH);
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 4));
+        let chunk = total.div_ceil(workers);
+        SharedMetal::get()?;
+        std::thread::scope(|scope| -> Result<()> {
+            let handles: Vec<_> = (0..workers)
+                .map(|worker| {
+                    let start = worker * chunk;
+                    let end = (start + chunk).min(total);
+                    scope.spawn(move || -> Result<()> {
+                        objc2::rc::autoreleasepool(|_| -> Result<()> {
+                            let mut renderer =
+                                MetalRenderer::new(Default::default(), false, false)?;
+                            renderer.is_apple_gpu = true;
+                            renderer.update_drawable_size(sizes[0]);
+                            renderer.set_chrome_transaction(true);
+                            renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+                            let layer = renderer.layer().context("the Metal layer")?.retain();
+                            let queue = unsafe { layer.contents() };
+                            for code in start..end {
+                                let steps: Vec<Step> = (0..LENGTH)
+                                    .map(|at| STEPS[code / STEPS.len().pow(at) % STEPS.len()])
+                                    .collect();
+                                let mut full = 0;
+                                renderer.set_drawable_size(sizes[full], true);
+                                for _ in 0..3 {
+                                    draw_chrome(&mut renderer, &layer)?;
+                                }
+                                let mut current = draw_chrome(&mut renderer, &layer)?;
+                                let mut shrunk = false;
+                                assert!(!renderer.chrome_surfaces.0.borrow()[0].spares.is_empty());
+                                for step in &steps {
+                                    match step {
+                                        Step::Draw if shrunk => {}
+                                        Step::Draw => current = draw_chrome(&mut renderer, &layer)?,
+                                        Step::Hide => renderer.set_drawable_size(tiny, true),
+                                        Step::HideMidFrame => {
+                                            let reading = renderer.sprite_atlas.gpu_reads().read();
+                                            renderer.set_drawable_size(tiny, true);
+                                            drop(reading);
+                                        }
+                                        Step::Idle => renderer.set_drawable_size(tiny, false),
+                                        Step::Show => renderer.set_drawable_size(sizes[full], true),
+                                        Step::Resize => {
+                                            full = 1 - full;
+                                            if !shrunk {
+                                                renderer.set_drawable_size(sizes[full], true);
+                                            }
+                                        }
+                                    }
+                                    shrunk = match step {
+                                        Step::Hide | Step::HideMidFrame | Step::Idle => true,
+                                        Step::Show => false,
+                                        Step::Draw | Step::Resize => shrunk,
+                                    };
+                                    let shown = unsafe { layer.contents() }
+                                        .context("a hidden window went blank")?;
+                                    assert!(
+                                        ptr::eq(&*shown, &*current),
+                                        "{step:?} in {steps:?} replaced the current picture"
+                                    );
+                                    assert!(
+                                        !queue
+                                            .as_ref()
+                                            .is_some_and(|queue| ptr::eq(&*shown, &**queue))
+                                    );
+                                    let held = renderer.chrome_surfaces.0.borrow();
+                                    assert_eq!(held.len(), 1, "{steps:?}");
+                                    assert!(
+                                        !matches!(step, Step::Hide | Step::HideMidFrame)
+                                            || held[0].spares.is_empty(),
+                                        "{steps:?} keeps a spare picture while hidden"
+                                    );
+                                }
+                            }
+                            Ok(())
+                        })
+                    })
+                })
                 .collect();
-            let mut full = 0;
-            renderer.set_drawable_size(sizes[full], true);
-            for _ in 0..3 {
-                draw_chrome(&mut renderer, &layer)?;
-            }
-            let mut current = draw_chrome(&mut renderer, &layer)?;
-            let mut shrunk = false;
-            assert!(!renderer.chrome_surfaces.0.borrow()[0].spares.is_empty());
-            for step in &steps {
-                match step {
-                    Step::Draw if shrunk => {}
-                    Step::Draw => current = draw_chrome(&mut renderer, &layer)?,
-                    Step::Hide => renderer.set_drawable_size(tiny, true),
-                    Step::HideMidFrame => {
-                        let reading = renderer.sprite_atlas.gpu_reads().read();
-                        renderer.set_drawable_size(tiny, true);
-                        drop(reading);
-                    }
-                    Step::Idle => renderer.set_drawable_size(tiny, false),
-                    Step::Show => renderer.set_drawable_size(sizes[full], true),
-                    Step::Resize => {
-                        full = 1 - full;
-                        if !shrunk {
-                            renderer.set_drawable_size(sizes[full], true);
-                        }
-                    }
+            for handle in handles {
+                match handle.join() {
+                    Ok(result) => result?,
+                    Err(panic) => std::panic::resume_unwind(panic),
                 }
-                shrunk = match step {
-                    Step::Hide | Step::HideMidFrame | Step::Idle => true,
-                    Step::Show => false,
-                    Step::Draw | Step::Resize => shrunk,
-                };
-                let shown = unsafe { layer.contents() }.context("a hidden window went blank")?;
-                assert!(
-                    ptr::eq(&*shown, &*current),
-                    "{step:?} in {steps:?} replaced the current picture"
-                );
-                assert!(
-                    !queue
-                        .as_ref()
-                        .is_some_and(|queue| ptr::eq(&*shown, &**queue))
-                );
-                let held = renderer.chrome_surfaces.0.borrow();
-                assert_eq!(held.len(), 1, "{steps:?}");
-                assert!(
-                    !matches!(step, Step::Hide | Step::HideMidFrame) || held[0].spares.is_empty(),
-                    "{steps:?} keeps a spare picture while hidden"
-                );
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn on_other_gpus_a_hidden_window_leaves_the_path_that_allocates_surfaces() -> Result<()> {
+        let full = size(DevicePixels(32), DevicePixels(16));
+        let tiny = size(DevicePixels(1), DevicePixels(1));
+        for (apple_gpu, hides, stays) in [
+            (true, true, true),
+            (true, false, true),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+            renderer.update_drawable_size(full);
+            renderer.set_chrome_transaction(true);
+            renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+            let layer = renderer.layer().context("the Metal layer")?.retain();
+            draw_chrome(&mut renderer, &layer)?;
+            renderer.set_chrome_transaction(false);
+            assert!(renderer.uses_chrome_surfaces());
+            assert!(layer.presentsWithTransaction());
+            renderer.is_apple_gpu = apple_gpu;
+            renderer.set_drawable_size(tiny, hides);
+            renderer.set_drawable_size(full, hides);
+            assert_eq!(
+                renderer.uses_chrome_surfaces(),
+                stays,
+                "Apple GPU {apple_gpu}, hidden {hides}"
+            );
+            assert_eq!(
+                layer.presentsWithTransaction(),
+                renderer.presents_in_transaction(),
+                "the layer presents the way the renderer does: Apple GPU {apple_gpu}, hidden {hides}"
+            );
         }
         Ok(())
     }
@@ -6272,6 +6408,7 @@ mod tests {
             })
         };
         let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        renderer.is_apple_gpu = true;
         renderer.update_drawable_size(full);
         renderer.set_chrome_transaction(true);
         renderer.set_deferred_present_ready(Some(Arc::new(|| {})));

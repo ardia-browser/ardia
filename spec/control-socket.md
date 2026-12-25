@@ -807,8 +807,10 @@ the window restarted its frame source because it owed the screen a frame (dirty,
 several refreshes (at least 250 ms) since its last present while input kept arriving: GPUI checks after each input it
 dispatches (platform keys and mouse, keys forwarded from native views, input-method text), so an idle window adds no
 timer or wakeup. A restart counts only when it arms a frame source; a stall it doesn't end is restarted again at most
-every 2 s. A refused restart is retried after 250 ms, then 500 ms, 1 s and 2 s while it keeps being refused, and a present starts that wait over at 250 ms. Never while hidden, occluded or parked (macOS restarts
-the display link the way a tab switch does; other platforms don't restart and report 0). `stalled_with` is one number whose bits are the presentation flags set at the last restart, in fixed order: 1 `display_link_attached`, 2 `display_link_paused`, 4 `frame_demand_pending`, 8 `gesture_mode`, 16 `pending_material_motion`, 32 `presents_with_transaction`, 64 `uses_chrome_surfaces`, 128 `chrome_surfaces_bound`, 256 `observing_commit`, 512 `deferred_presents_pending`; 0 when it never restarted. A number, not a list of names, so telemetry's string limit can't cut it. Both ride on
+every 2 s. A refused restart is retried after 250 ms, then 500 ms, 1 s and 2 s while it keeps being refused, and a present starts that wait over at 250 ms. Never while hidden or occluded (macOS draws
+the owed frame directly where a `CAMetalDisplayLink` drives the window, because a new link can stay as silent as the old
+one, and attaches a link again when more frames are due; with `ARDIA_GPUI_DIRECT_PRESENT=0` or a `CVDisplayLink` it only
+restarts the link; other platforms don't restart and report 0). Where the owed frame is drawn directly, the third restart in a row also gives the window a new Metal layer; in a row means at most 10 s after the one before, with fewer than 30 frames from the link in between. `stalled_with` is one number whose bits are the presentation flags set at the last restart, in fixed order: 1 `display_link_attached`, 2 `display_link_paused`, 4 `frame_demand_pending`, 8 `gesture_mode`, 16 `pending_material_motion`, 32 `presents_with_transaction`, 64 `uses_chrome_surfaces`, 128 `chrome_surfaces_bound`, 256 `observing_commit`, 512 `deferred_presents_pending`; 0 when it never restarted. A number, not a list of names, so telemetry's string limit can't cut it. Both ride on
 `app_stuck` too. On the Mac `renderer` says which presentation path the window's
 Metal renderer is on and what it holds back: `presentation` (`idle_detached`, `animated_display_link`, or
 `cv_display_link` while a `CVDisplayLink` drives it instead of `CAMetalDisplayLink`: before macOS 15, while the frame tap
@@ -1114,7 +1116,9 @@ results instead of raw protocol data. Every method is in `methods` with its sche
 | `devtools.styles` | For the first element matching `selector`, which declaration wins each property (selector, specificity, origin, stylesheet line), each overridden one with why it lost, and the computed value |
 | `devtools.logpoint`, `devtools.logpoints`, `devtools.clearLogpoint` | Non-pausing logpoints on a tab the command opened; `url` may be an original source path named by a script's inline `data:` source map, and then the logpoint binds to that one script (`Debugger.setBreakpoint` by script id), not to every script sharing its URL. A logpoint the tab won't remove stays listed so it can be cleared again. The condition wraps the expression so it always answers `false`, so the page never pauses. The expression and condition are **not** a sandbox: they run as the page's own JavaScript where the line runs, with the page's privileges, and can change page state, so keep them to reads. At most 50 per connection; they end when the connection closes, control stops, or their tab's inspection session ends (when the tab closes, for example) |
 
-**Scope.** A trace counts only the inspected tab: its main frame's navigation, its frames' requests and its renderer process, from the selected navigation's start up to the next one.
+**Scope.** A trace counts only the inspected tab: its main frame's navigation, its frames' requests and its renderer
+process, from the selected navigation's start up to the next one. Chromium can write a second `navigationStart` without
+an address within 3 ms of the page's own; that one never ends the trace's window.
 
 **Isolation.** `InspectionSession` (`state/automation/devToolsSession.ts`) sends only `INSPECTION_METHODS`, never an
 emulation, network or audit override, so it can't reset what the command or DevTools set. Each session belongs to the
@@ -1122,6 +1126,21 @@ connection that opened it and ends when that connection closes or control stops,
 opening; once it starts closing it refuses new commands and waits for the ones in flight, for at most two seconds, before it cleans up; the transport is always closed, and an open still pending when its connection closes is abandoned at once. When it closes it removes its
 breakpoints, ends its trace and disables only the domains it enabled. Each trace is recorded into a buffer owned by
 that call and analysed into a model built for that call, so nothing carries over from one trace to the next.
+
+**Limits.** The app holds at most 64 MiB of an inspection's events, as JSON text, and 20,000 of them until the method
+reads them. Past that new events are dropped, except the one that ends a trace. A method whose events were dropped, there
+or in the engine, answers `truncated: true` and `eventsDropped` with how many, since its inspection opened (`perfTrace`
+always has `truncated`; everything else is added only then).
+
+- `eventsDropped` counts DevTools events. One `Tracing.dataCollected` event holds many trace entries.
+- It adds up what this limit dropped, what the engine says it dropped, and events the engine cut because they were over
+  16 MiB. Each is counted once.
+- It's `null` when some may be gone but the number can't be known. Either Ardia's queue for all engine events overflowed,
+  or on Windows and Linux a single event was still over 16 MiB when it reached the app. Neither tells which session lost
+  any, so every open inspection says so.
+- Not included: what the engine dropped after the last event it sent.
+- `perfTrace` can answer `truncated: true` without `eventsDropped`: Chromium's own trace buffer was full, or the trace had
+  more than 1,000,000 entries.
 
 **Field data is opt-in.** `includeFieldData: true` with your `fieldDataKey` asks the public field-data service for
 real-user metrics of the traced page's origin, read from the tab after the trace ends: only the origin, never a path or
@@ -1131,9 +1150,10 @@ and never for a private window's page.
 **Engine.** The tab-reading methods run on the engine's event-capable sessions (`engine.cliDevToolsOpen` with
 `scope: "inspect"`, `ac_cli_devtools_sessions.cc`, #4055): a separate DevTools client per session that never shares or
 resets another client's overrides, sends only the same `INSPECTION_METHODS` list again in the engine (an inspect session
-refuses anything else and any child `sessionId`), and pushes the tab's events back (`engine.cliDevTools`; trace chunks up
-to 16 MiB). On Windows, whose engine has no such session yet, they answer `failed` with "This Ardia can't open a DevTools
-inspection session on a tab yet." Ardia's app makes no request for a source map: React Native's `fetch` follows
+refuses anything else and any child `sessionId`), and pushes the tab's events back (`engine.cliDevTools`; events up to
+16 MiB arrive whole on every OS). A tab with no live page, such as a sleeping one, has nothing to attach to:
+`perfTrace`, `issues`, `styles` and `logpoint` then answer `failed` with "This Ardia can't open a DevTools inspection
+session on a tab yet.", on every OS. Ardia's app makes no request for a source map: React Native's `fetch` follows
 redirects and buffers whole bodies, so it can't enforce the limits such a fetch needs.
 
 **Why not the DevTools frontend's own trace engine.** `third_party/devtools-frontend`'s `models/trace` handlers and

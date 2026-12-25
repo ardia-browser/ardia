@@ -134,7 +134,11 @@ MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
 MACOS_ENGINE_PROBES = "ardia-engine/integration/macos::"
-MACOS_PIP_BUILDS = ("macos::pip_auto_reopen::", "macos::pip_document_window::", "macos::kept_panels::")
+MACOS_ENGINE_PROBE_WEIGHTS = (
+    ("macos::kept_panels::", 1400),
+    ("macos::pip_auto_reopen::", 600),
+    ("macos::pip_document_window::", 500),
+)
 MACOS_ISOLATED_TESTS = (
     MACOS_ENGINE_PROBES,
     "ardia-app/ardia_app/platform::messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
@@ -147,7 +151,7 @@ MACOS_ISOLATED_TESTS = (
     "gpui_macos/gpui_macos/window::layout_writes::",
 )
 MACOS_APPLE_SINGLETON_WEIGHTS = {
-    "metal_renderer::tests::a_hidden_window_keeps_exactly_its_current_chrome": 1200,
+    "metal_renderer::tests::a_hidden_window_keeps_exactly_its_current_chrome": 1000,
 }
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_MACOS_CHUNK_TESTS = 24
@@ -185,33 +189,69 @@ WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
 WINDOWS_SINGLETON_WEIGHTS = {
     "plugins::programs::tests::concurrent_readers_always_find_the_launcher_and_both_version_pointers": 720,
     "platform::backend::notifications::toast::tests::runs_that_never_finish_are_stopped_at_the_deadline_with_their_output": 120,
+    "hosted_desktop::tests::nothing_starts_after_a_quit_that_ran_out_of_time_to_save": 120,
 }
+CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for name, weight in (
+    ("a_start_that_fails_or_hangs_", 680),
+    ("an_engine_that_cannot_say_has_", 680),
+    ("a_blocker_lost_after_", 340),
+    ("a_blocker_started_again_with_no_page_", 340),
+    ("a_blocker_that_is_still_there_", 340),
+    ("a_closed_profile_is_loaded_again_before_", 340),
+    ("a_failed_second_load_", 340),
+    ("a_further_profile_started_again_", 340),
+    ("a_late_word_about_the_blocker_", 340),
+    ("a_new_window_after_the_last_one_closed_", 340),
+    ("a_private_window_brings_the_blocker_back_", 340),
+    ("a_profile_that_still_has_a_page_", 340),
+    ("a_question_", 340),
+    ("a_running_blocker_started_again_", 340),
+    ("a_tab_keeps_its_history_when_its_profile_", 340),
+    ("an_engine_that_cannot_say_starts_", 340),
+    ("an_engine_that_keeps_its_profiles_", 340),
+))
+LIBTEST_WAITING_LANES = 2
+LIBTEST_WAITING_TESTS = (
+    *(name for name, _ in CONTENT_BLOCKER_WAITS),
+    "shutdown_exit::a_",
+    "shutdown_exit::stalled_sync_",
+    "drain_store_stuck::",
+    "hosted_desktop::tests::a_stuck_write_",
+    "platform::backend::notifications::freedesktop::tests::an_unanswered_",
+)
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 2000),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 1550),
     (CONTROL_WRITE_ORDERINGS, 1420),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 1410),
     ("race_lab::cold_init::class3_sync_cold_init", 1320),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 1150),
-    ("tests::top_apps_boundary::a_row_swept_across_balanced_", 1050),
+    ("tests::a11y_coverage::old_labels_in_onboarding_checkboxes", 1280),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
-    ("tests::top_apps_boundary::a_row_swept_across_", 1000),
     ("store::writer_tests::stateright_store::stateright_store", 960),
     ("tests::peek_glass::command_t_on_a_new_tab_page_", 930),
+    ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it", 910),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 880),
     ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 870),
+    ("tests::top_apps_boundary::a_row_swept_across_balanced_", 860),
+    ("tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears", 800),
+    ("tests::top_apps_boundary::a_row_swept_across_", 730),
     ("tests::peek_glass::chip_glass_and_its_shadow_cut_out_", 680),
     ("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_", 650),
+    ("tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen", 630),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip", 630),
     ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 600),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below", 580),
     ("tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays", 540),
+    ("tests::a11y_coverage::old_labels_in_onboarding_choices", 530),
     ("gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation", 520),
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
     ("store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost", 500),
+    ("tests::a11y_coverage::old_labels_in_live_folders", 490),
     ("tests::peek_glass::pinned_tiles_on_the_hover_sidebar_", 480),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 480),
     ("tests::top_app_popout::background_tile_in_top_strip", 460),
     ("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", 450),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", 440),
+    ("tests::command_bar_soak::new_tab_still_opens_the_bar_after_hours_of_use", 430),
     ("tests::profile_swipe_backdrop::raster_top_strip_light_colour", 410),
     ("stateright_sync", 410),
     ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 410),
@@ -246,6 +286,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("model_check::panes::panes", 170),
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
+    *CONTENT_BLOCKER_WAITS,
     ("race_lab::control_writes::", 120),
     ("model_check::profiles::profiles", 100),
     ("model_check::profiles::lifecycle", 70),
@@ -268,24 +309,12 @@ LINUX_HARNESS_WEIGHTS = {
     ("ardia-app-host", "fake_engine"): 650,
     ("ardia-ui", "shots"): 1950,
 }
-WINDOWS_HARNESS_WEIGHTS = {
-    ("gpui_platform", "attached_windows"): 720,
-    ("ardia-app", "refusal_dialog_attached"): 120,
-    ("ardia-app-host", "fake_engine"): 120,
-}
-WINDOWS_CHECKS_WEIGHT = 360
-WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 12
-WINDOWS_TWO_SHARD_HARNESS_SECONDS = {
-    ("gpui_platform", "attached_windows"): 50,
-    ("ardia-app", "refusal_dialog_attached"): 5,
-    ("ardia-app-host", "fake_engine"): 5,
-}
-WINDOWS_TWO_SHARD_CHECKS_SECONDS = 3
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
 LIBTEST_STARTED = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. ", re.MULTILINE)
 LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|ignored)\b", re.MULTILINE)
+LIBTEST_FAILURE = re.compile(r"^---- (\S+) stdout ----$", re.MULTILINE)
 LIBTEST_LATE_OUTCOME = re.compile(r"^(?:ok|FAILED|ignored)\b")
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
@@ -307,12 +336,22 @@ MACOS_ATTACHED_COMPATIBLE_MODULES = (
     "ardia-app/ardia_app/platform::folder_watch::tests::",
     "ardia-app/ardia_app/platform::update_prewarm::tests::",
 )
+FILESYSTEM_CALL = re.compile(
+    r"\b(?:symlink(?:_dir|_file)?|link_dir|links::link|hard_link|canonicalize|same_folder(?:_in)?|dir_identity_match)\("
+)
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch", "ardia-platform"})
 WINDOWS_ONLY_TEST_CRATES = frozenset({"gpui_windows", "ardia-platform"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 LINUX_ZSTD_WINDOW = "--long=27"
 STICKY_PRUNE_CUTOFF_SECONDS = 43200
+CLIPPY_INCREMENTAL_UNITS = (
+    ("ardia_app-", 2), ("ardia_ui-", 1), ("integration-", 2), ("macos_harnesses-", 1),
+    ("ardia_engine-", 2), ("ardia_state-", 1), ("ardia_webkit-", 2),
+)
+WINDOWS_INCREMENTAL_UNITS = (
+    ("ardia_app-", 2), ("ardia_ui-", 2), ("ardia_state-", 2), ("ardia_engine-", 2), ("integration-", 1),
+)
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
@@ -470,20 +509,54 @@ LEGACY_ARTIFACT = re.compile(
 TEST_TARGETS = ("test-lib-", "test-bin-", "test-integration-test-")
 
 
+def default_features_enabled(metadata):
+    features = metadata.get("features") or {}
+    if "default" not in features:
+        return set()
+    enabled = {"default"}
+    pending = list(features["default"])
+    while pending:
+        name = pending.pop()
+        if name in enabled:
+            continue
+        enabled.add(name)
+        pending.extend(features.get(name, ()))
+    return enabled
+
+
 def workspace_executable_targets():
     declared = {}
     for package, metadata in workspace_packages().items():
+        defaults = default_features_enabled(metadata)
         stems = set()
         for target in metadata["targets"]:
             name = target["name"]
             if "test" in target["kind"]:
                 stems.add("test-integration-test-" + name)
             elif "bin" in target["kind"]:
-                stems.update(("bin-" + name, "test-bin-" + name))
-            else:
+                required = target.get("required-features") or ()
+                if set(required).issubset(defaults):
+                    stems.add("bin-" + name)
+                    if target.get("test") is not False:
+                        stems.add("test-bin-" + name)
+            elif target.get("test") is not False:
                 stems.add("test-lib-" + name)
         declared[package] = stems
     return declared
+
+
+def gated_workspace_bins(declared):
+    if not declared:
+        return set()
+    live_bins = {stem[4:] for stems in declared.values() for stem in stems if stem.startswith("bin-")}
+    gated = set()
+    for package, metadata in workspace_packages().items():
+        if package not in declared:
+            continue
+        for target in metadata["targets"]:
+            if "bin" in target["kind"] and target["name"] not in live_bins:
+                gated.add(target["name"])
+    return gated
 
 
 def cargo_units(directory, active, *, test_cache=False):
@@ -572,7 +645,76 @@ def hashed_cargo_output(unit, name, suffix):
     return folder / f"{name.replace('-', '_')}-{digest}{suffix}"
 
 
+def cargo_dep_info_paths(path, package_root, target_root_dir):
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 10:
+        return None
+    version = int.from_bytes(data[0:4], "little")
+    if version != 1 or data[4] != 0xFF or data[5] != 1:
+        return None
+    count = int.from_bytes(data[6:10], "little")
+    offset = 10
+    paths = []
+    for _ in range(count):
+        if offset + 5 > len(data):
+            return None
+        kind = data[offset]
+        length = int.from_bytes(data[offset + 1:offset + 5], "little")
+        offset += 5
+        if offset + length + 1 > len(data):
+            return None
+        try:
+            text = data[offset:offset + length].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        offset += length
+        checksum = data[offset]
+        offset += 1
+        if checksum != 0:
+            return None
+        if kind == 0:
+            if package_root is None:
+                continue
+            paths.append(package_root / text)
+        elif kind == 1:
+            paths.append(target_root_dir / text)
+        elif kind == 2:
+            paths.append(Path(text))
+        else:
+            return None
+    return paths
+
+
+def unit_compiled_inputs_stale(unit, key, package_roots, cutoff_ns):
+    directory, package, target, _, _ = key
+    folder = unit if unit.parent.name == ".fingerprint" else unit / "fingerprint"
+    dep_info = folder / f"dep-{target}"
+    stamp = folder / "invoked.timestamp"
+    if not (dep_info.is_file() and stamp.is_file()):
+        return False
+    try:
+        threshold = max(cutoff_ns, stamp.stat().st_mtime_ns)
+    except OSError:
+        return False
+    paths = cargo_dep_info_paths(dep_info, package_roots.get(package), directory.parent)
+    if not paths:
+        return False
+    for path in paths:
+        if not path.is_symlink():
+            try:
+                if path.stat().st_mtime_ns > threshold:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
 def outdated_test_binaries(units, providers, current, active, declared):
+    if not declared:
+        return
     linked = {}
     for unit in current:
         (_, package, target, _, _), fingerprint, _ = units[unit]
@@ -581,6 +723,7 @@ def outdated_test_binaries(units, providers, current, active, declared):
             if library in active and library.is_file():
                 linked[fingerprint] = library.stat().st_mtime_ns
     referenced = {dep for _, _, deps in units.values() for dep in deps}
+    candidates = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
         if unit in current or fingerprint in referenced or package not in declared or not target.startswith(TEST_TARGETS):
@@ -588,9 +731,40 @@ def outdated_test_binaries(units, providers, current, active, declared):
         name = next(target[len(prefix):] for prefix in TEST_TARGETS if target.startswith(prefix))
         binary = hashed_cargo_output(unit, name, ".exe" if sys.platform == "win32" else "")
         if binary.is_file() and not binary.is_symlink():
-            modified = binary.stat().st_mtime_ns
-            if any(linked.get(dep, 0) > modified for dep in dependencies):
-                yield unit
+            candidates.append((unit, key, dependencies, binary.stat().st_mtime_ns))
+    if not candidates:
+        return
+    package_roots = None
+    stale_dep_cache = {}
+
+    def dep_unit_stale(dep_unit, cutoff_ns):
+        cached = stale_dep_cache.get((dep_unit, cutoff_ns))
+        if cached is not None:
+            return cached
+        dep_key = units[dep_unit][0]
+        if dep_key[1] not in declared:
+            stale_dep_cache[(dep_unit, cutoff_ns)] = False
+            return False
+        nonlocal package_roots
+        if package_roots is None:
+            package_roots = {
+                pkg: Path(meta["manifest_path"]).parent for pkg, meta in workspace_packages().items()
+            }
+        result = unit_compiled_inputs_stale(dep_unit, dep_key, package_roots, cutoff_ns)
+        stale_dep_cache[(dep_unit, cutoff_ns)] = result
+        return result
+
+    for unit, key, dependencies, modified in candidates:
+        transitive = cargo_dependency_closure(units, providers, [unit]) - {unit}
+        if any(linked.get(dep, 0) > modified for dep in dependencies) or any(
+            linked.get(units[dep_unit][1], 0) > modified for dep_unit in transitive
+        ):
+            yield unit
+            continue
+        if dep_unit_stale(unit, modified) or any(
+            dep_unit not in current and dep_unit_stale(dep_unit, modified) for dep_unit in transitive
+        ):
+            yield unit
 
 
 def propagate_stale_dependencies(units, providers, current, reasons, variants):
@@ -616,8 +790,9 @@ def propagate_stale_dependencies(units, providers, current, reasons, variants):
                 pending.append(unit)
 
 
-def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, complete_graph=False, test_cache=False):
-    declared = workspace_executable_targets() if test_cache else {}
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, complete_graph=False, test_cache=False, declared=None):
+    if declared is None:
+        declared = workspace_executable_targets() if test_cache else {}
     units = {}
     variants = {}
     current = set()
@@ -672,9 +847,11 @@ def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cuto
         return
     debug = target_root() / "debug"
     try:
+        target_dirs = directories or [debug]
+        declared = workspace_executable_targets() if test_cache else {}
         stale = stale_cargo_units(
-            directories or [debug], active, focused_packages, cutoff=cutoff, complete_graph=complete_graph,
-            test_cache=test_cache,
+            target_dirs, active, focused_packages, cutoff=cutoff, complete_graph=complete_graph,
+            test_cache=test_cache, declared=declared,
         )
         removed = Counter()
 
@@ -687,14 +864,33 @@ def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cuto
             shutil.rmtree(path)
 
         legacy = {}
+        deleted_bins = set()
         for unit, reason in stale.items():
             if unit.parent.name == ".fingerprint":
                 directory = unit.parent.parent
+                if reason == "deleted targets":
+                    for marker in unit.glob("bin-*.json"):
+                        deleted_bins.add((directory, marker.stem[4:]))
                 legacy.setdefault(directory / "deps", {})[unit.name.rsplit("-", 1)[1]] = reason
                 build = directory / "build" / unit.name
                 if build.is_dir() and build.resolve() == build:
                     remove_tree(build, reason)
+            else:
+                if reason == "deleted targets" and unit.parent.parent.name == "build":
+                    directory = unit.parent.parent.parent
+                    for marker in (unit / "fingerprint").glob("bin-*.json"):
+                        deleted_bins.add((directory, marker.stem[4:]))
             remove_tree(unit, reason)
+        if test_cache and not complete_graph and cutoff is None:
+            for name in gated_workspace_bins(declared):
+                for directory in target_dirs:
+                    deleted_bins.add((directory, name))
+        for directory, name in deleted_bins:
+            for candidate in (directory / name, directory / f"{name}.exe"):
+                if candidate not in active and candidate.is_file() and not candidate.is_symlink():
+                    if test_cache:
+                        removed["deleted targets"] += candidate.stat().st_size
+                    candidate.unlink()
         for deps, hashes in legacy.items():
             if not deps.is_dir() or deps.resolve() != deps:
                 continue
@@ -729,13 +925,13 @@ def sticky_children(directory):
                 yield path
 
 
-def stage_clippy_incremental():
+def stage_incremental(name, units, profile="debug", cutoff=0):
     root = target_root()
-    entries = list(sticky_children(root / "debug" / "incremental"))
-    saved = root / "clippy-incremental"
+    entries = list(sticky_children(root / profile / "incremental"))
+    saved = root / name
     shutil.rmtree(saved, ignore_errors=True)
-    for prefix, count in (("ardia_app-", 2), ("ardia_ui-", 1)):
-        candidates = [path for path in entries if path.name.startswith(prefix) and path.is_dir()]
+    for prefix, count in units:
+        candidates = [path for path in entries if path.name.startswith(prefix) and path.is_dir() and path.stat().st_mtime >= cutoff]
         for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
             saved.mkdir(exist_ok=True)
             path.rename(saved / path.name)
@@ -1419,6 +1615,33 @@ def unfinished_tests(output):
     return list(dict.fromkeys(pending))
 
 
+def load_known_issues(path=Path(__file__).with_name("known-issues.json")):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        print(f"Could not read the known issues: {error}", flush=True)
+        return {}
+
+
+def known_issue_notices(output="", *, hung=()):
+    failed = {name for name, outcome in LIBTEST_OUTCOME.findall(output) if outcome == "FAILED"}
+    failed.update(LIBTEST_FAILURE.findall(output), hung)
+    leaves = {name.rsplit("::", 1)[-1] for name in failed}
+    prefix = "::notice::" if os.environ.get("CI") else ""
+    return [
+        f"{prefix}KNOWN ISSUE #{issue}: {failure} has failed before, see {ISSUES_URL}/{issue}"
+        for issue, known in load_known_issues().items()
+        for failure in [
+            *(name for name in known.get("tests", ()) if name in leaves),
+            *(text for text in known.get("output", ()) if text in output),
+        ]
+    ]
+
+
+def failure_message(error):
+    return "\n".join([f"GPUI tests: {error}", *known_issue_notices(str(error))])
+
+
 def heartbeat_lines(running, now, interval):
     return [
         f"... still running after {now - started:.0f}s: {label}"
@@ -1501,6 +1724,9 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
                 hung = unfinished_tests(output)
                 if hung and isinstance(error, subprocess.TimeoutExpired):
                     print(f"TIMEOUT: {label} hung in {', '.join(hung)}", flush=True)
+                if isinstance(error, subprocess.TimeoutExpired):
+                    for notice in known_issue_notices(output, hung=hung):
+                        print(notice, flush=True)
                 print(f"Output from {label} ({process.pid}):\n{output}", flush=True)
             raise
         if log is None:
@@ -1510,6 +1736,7 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
 
 DID_NOTHING = re.compile(r"^(?:[\w-]+: )?(?:skipped\b|skipping\b|[\w-]+ rendered nothing\b).*$", re.MULTILINE)
 IDLE_HARNESSES = {"framework_load": "#13277"}
+ISSUES_URL = "https://github.com/ardia-browser/ardia/issues"
 GOLDEN_IMAGES = ("ardia-ui", "shots")
 
 
@@ -1868,13 +2095,15 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
     return False
 
 
-def uses_platform_test_inputs(text, platform):
+def uses_platform_test_inputs(text, platform, filesystem=False):
+    if filesystem and FILESYSTEM_CALL.search(text):
+        return True
     if platform == "macos":
         return "primary_keys::" in text
     return platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', text) is not None
 
 
-def scan_source_tree(root, platform):
+def scan_source_tree(root, platform, *, filesystem=False):
     planner = planner_cfg_helpers()
     cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
     mod_after = re.compile(r'\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*[;{]')
@@ -1887,7 +2116,7 @@ def scan_source_tree(root, platform):
     mod_prefixes = {root.resolve(): {""}} if root.is_file() else resolve_mod_prefixes(root, files, platform)
     for filepath in files:
         text = filepath.read_text(encoding="utf-8")
-        if "cfg" not in text and not uses_platform_test_inputs(text, platform):
+        if "cfg" not in text and not uses_platform_test_inputs(text, platform, filesystem):
             continue
         bases = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)
@@ -1953,7 +2182,7 @@ def scan_source_tree(root, platform):
                 continue
             open_pos = text.find("{", match.end())
             body = brace_body(text, open_pos) if open_pos != -1 else ""
-            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform):
+            if text_has_platform_cfg(body, platform) or uses_platform_test_inputs(body, platform, filesystem):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
@@ -1963,13 +2192,12 @@ def scan_source_tree(root, platform):
 
 def discover_selectors(package, root=REPO, *, platform="macos"):
     crate_dir = package_dir(package, root)
-    src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform)
+    filesystem = platform == "macos" and package in planner_cfg_helpers().MACOS_FILESYSTEM_CRATES
+    src_prefixes, src_tests = scan_source_tree(crate_dir / "src", platform, filesystem=filesystem)
     if platform == "macos" and package == "ardia-fs":
         src_prefixes.update({"atomic::", "beneath::", "file_coordination::", "opened_file::", "posix::"})
     if platform == "windows" and package == "ardia-fs":
         src_prefixes.update({"atomic::", "beneath::", "opened_file::"})
-    if platform == "macos" and package == "ardia-sync":
-        src_tests.add(("tests", "vault_creation_write_and_read_safety_guards"))
     if platform in ("macos", "windows") and package == "ardia-app":
         src_tests.update({
             ("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"),
@@ -1987,9 +2215,9 @@ def discover_selectors(package, root=REPO, *, platform="macos"):
     if tests_dir.exists():
         for entry in sorted(tests_dir.iterdir()):
             if entry.is_dir() and (entry / "main.rs").exists():
-                targets[entry.name] = scan_source_tree(entry, platform)
+                targets[entry.name] = scan_source_tree(entry, platform, filesystem=filesystem)
             elif entry.is_file() and entry.suffix == ".rs":
-                targets[entry.stem] = scan_source_tree(entry, platform)
+                targets[entry.stem] = scan_source_tree(entry, platform, filesystem=filesystem)
     return targets
 
 
@@ -2297,6 +2525,7 @@ class LibtestJob:
         self.manifest_dir = manifest_dir
         self.names = names
         self.race = race
+        self.waits = not race and len(names) == 1 and names[0].startswith(LIBTEST_WAITING_TESTS)
         self.weight = sum(libtest_test_weight(name, package) for name in names) if weight is None else weight
 
     def identity(self, name):
@@ -2335,6 +2564,13 @@ def shard_libtest_jobs(jobs, index, count, *, initial_loads=None):
         buckets[target].append(job)
         loads[target] += job.weight
     return buckets[index - 1]
+
+
+def shard_linux_libtest_jobs(jobs, index, count, harnesses):
+    working = shard_libtest_jobs(
+        [job for job in jobs if not job.waits], index, count, initial_loads=linux_shard_initial_loads(harnesses, count),
+    )
+    return working + shard_libtest_jobs([job for job in jobs if job.waits], index, count)
 
 
 def libtest_env(manifest_dir):
@@ -2389,7 +2625,10 @@ def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None, can
     )
     for job in jobs:
         if job.identity(job.names[0]).startswith(MACOS_ENGINE_PROBES):
-            job.weight = 1200 if job.names[0].startswith(MACOS_PIP_BUILDS) else 55
+            job.weight = next(
+                (weight for prefix, weight in MACOS_ENGINE_PROBE_WEIGHTS if job.names[0].startswith(prefix)),
+                55,
+            )
         elif job.package == "gpui_apple" and job.target == "gpui_apple" and len(job.names) == 1:
             job.weight = MACOS_APPLE_SINGLETON_WEIGHTS.get(job.names[0], job.weight)
         elif job.package == "ardia-app":
@@ -2537,12 +2776,13 @@ def run_libtest_job(job, *, cancelled=None):
 
 
 class LibtestQueue:
-    def __init__(self, race_limit, race_first=True, cancelled=None):
+    def __init__(self, race_limit, race_first=True, cancelled=None, waiting_lanes=0):
         self.ready = threading.Condition()
         self.pending = []
         self.race_limit = race_limit
         self.race_first = race_first
         self.cancelled = cancelled
+        self.waiting_lanes = waiting_lanes
         self.running_races = self.total = self.done = 0
         self.passed = set()
         self.failures = []
@@ -2554,23 +2794,30 @@ class LibtestQueue:
             self.pending.sort(key=lambda job: (self.race_first and not job.race, -job.weight, -len(job.names)))
             self.ready.notify_all()
 
-    def take(self):
+    def take(self, waiting=False):
         with self.ready:
             while self.pending and not (self.cancelled and self.cancelled.is_set()):
-                for index, job in enumerate(self.pending):
+                candidates = list(enumerate(self.pending))
+                if waiting:
+                    candidates = [entry for entry in candidates if entry[1].waits]
+                    if not candidates:
+                        return None
+                elif self.waiting_lanes:
+                    candidates.sort(key=lambda entry: entry[1].waits)
+                for index, job in candidates:
                     if not job.race or self.running_races < self.race_limit:
                         self.running_races += job.race
                         return self.pending.pop(index)
                 self.ready.wait()
             return None
 
-    def work(self, lane=None, run_job=None):
+    def work(self, lane=None, run_job=None, waiting=False):
         if lane is not None:
             try:
                 lane.exception()
             except CancelledError:
                 return
-        while job := self.take():
+        while job := self.take(waiting):
             started = time.monotonic()
             outcome = "ok"
             try:
@@ -2606,16 +2853,16 @@ class LibtestQueue:
                 )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None):
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None, waiting_lanes=0):
     if isinstance(jobs, LibtestQueue):
         queue = jobs
     else:
-        queue = LibtestQueue(race_limit, race_first, cancelled)
+        queue = LibtestQueue(race_limit, race_first, cancelled, waiting_lanes)
         queue.add(jobs)
 
-    def work(lane=None):
+    def work(lane=None, waiting=False):
         try:
-            queue.work(lane, run_job)
+            queue.work(lane, run_job, waiting)
         except BaseException as error:
             with queue.ready:
                 queue.failures.append(str(error))
@@ -2626,6 +2873,7 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             stop_active_processes()
 
     threads = [threading.Thread(target=work, args=(lane,)) for lane in [None] * workers + list(reserved_lanes)]
+    threads += [threading.Thread(target=work, kwargs={"waiting": True}) for _ in range(queue.waiting_lanes)]
     for thread in threads:
         thread.start()
     try:
@@ -2842,8 +3090,7 @@ def run_linux(
     if archive is not None:
         executables, standard, counted = load_linux_tests(archive, packages, harnesses)
         every_job, every_test, ignored = linux_libtest_jobs(standard, packages)
-        initial_loads = linux_shard_initial_loads(harnesses, count)
-        jobs = shard_libtest_jobs(every_job, index, count, initial_loads=initial_loads)
+        jobs = shard_linux_libtest_jobs(every_job, index, count, harnesses)
         expected = {job.identity(name) for job in jobs for name in job.names}
         listed = every_test
         workers = os.cpu_count() or 4
@@ -2852,7 +3099,9 @@ def run_linux(
             f"in {len(jobs)} of {len(every_job)} libtest chunks on {workers} workers",
             flush=True,
         )
-        passed = run_libtest_jobs(jobs, workers=workers, race_limit=1, race_first=False) if jobs else set()
+        passed = run_libtest_jobs(
+            jobs, workers=workers, race_limit=1, race_first=False, waiting_lanes=LIBTEST_WAITING_LANES,
+        ) if jobs else set()
         if passed != expected:
             raise ValueError(f"linux: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
         run_here = harnesses if last else []
@@ -3035,6 +3284,11 @@ def pack_test_archive(files, archive, root, zstd_flags, *, stage=None):
 
 def pack_windows_tests(files, archive, root=REPO):
     return pack_test_archive(files, archive, root, ["-1", "--long=27"])
+
+
+def keep_windows_tests(files, archive, root=REPO):
+    archive.unlink(missing_ok=True)
+    return f"==> kept {len(files)} files in {target_root(root)} for the tests of this job\n"
 
 
 def pack_linux_tests(files, archive, root=REPO, *, stage=None):
@@ -3266,7 +3520,10 @@ def build_windows_tests(
     prune_stale=False,
     full_windows=False,
     portable_packages=(),
+    in_place=False,
 ):
+    if in_place and run_harnesses != "focused":
+        raise ValueError("only focused Windows tests run in the target directory that built them")
     focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages, root)
     harnesses = windows_harnesses(run_harnesses, packages)
     allowed = set(packages)
@@ -3302,7 +3559,7 @@ def build_windows_tests(
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
     doctests = pack_with_doctests(
-        pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root,
+        keep_windows_tests if in_place else pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root,
         focused=focused and not portable_packages,
     )
     if prune_stale:
@@ -3327,6 +3584,7 @@ def build_windows_tests(
             print(f"==> stopped Windows compiler output pruning: {error}", flush=True)
     manifest = windows_tests_manifest(packages, harnesses, executables, standard, doctests, root, doctests_ran=bool(doc_packages))
     manifest["portable_packages"] = sorted(portable_packages)
+    manifest["in_place"] = in_place
     (out_dir / WINDOWS_TESTS_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     print(
         f"==> windows build: {len(standard)} test binaries, {len(harnesses)} harnesses, "
@@ -3356,7 +3614,8 @@ def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doc
         raise ValueError("the Windows build and shard disagree on portable crates")
     if require_doctests and not manifest.get("doctests_ran", True):
         raise ValueError("the build skipped doctests (focused mode), so it cannot satisfy a shard that requires doctests")
-    unpack_test_archive(directory / WINDOWS_TESTS_ARCHIVE, root)
+    if not manifest.get("in_place"):
+        unpack_test_archive(directory / WINDOWS_TESTS_ARCHIVE, root)
     executables = {(pkg, target): (root / exe, root / folder) for pkg, target, exe, folder in manifest["executables"]}
     standard = [(pkg, target, tuple(kinds), root / exe, root / folder) for pkg, target, kinds, exe, folder in manifest["standard"]]
     return executables, standard, (manifest["doctests"], manifest["ignored_doctests"])
@@ -3385,34 +3644,7 @@ def run_gpui_windows_checks(standard):
     return ran
 
 
-def windows_shard_harnesses(harnesses, index, count):
-    if count <= 1:
-        return list(harnesses)
-    if count == 2:
-        return [pair for pair in harnesses if index == (1 if pair in WINDOWS_PLATFORM_HARNESSES else 2)]
-    slots = [s for s in range(1, count + 1) if s != 2] + [2] if count >= 4 else list(range(1, count + 1))
-    return [pair for i, pair in enumerate(harnesses) if slots[i % len(slots)] == index]
-
-
-def windows_shard_initial_loads(harnesses, packages, count):
-    if count <= 1:
-        return [0]
-    weights = WINDOWS_TWO_SHARD_HARNESS_SECONDS if count == 2 else WINDOWS_HARNESS_WEIGHTS
-    loads = [0] * count
-    for shard_index in range(1, count + 1):
-        for pair in windows_shard_harnesses(harnesses, shard_index, count):
-            loads[shard_index - 1] += weights[pair]
-    if "gpui_windows" in packages:
-        loads[1] += WINDOWS_TWO_SHARD_CHECKS_SECONDS if count == 2 else WINDOWS_CHECKS_WEIGHT
-    if count == 2:
-        return [seconds * WINDOWS_TWO_SHARD_TESTS_PER_SECOND for seconds in loads]
-    return loads
-
-
-def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=None, gpui_windows_checks=False,
-                portable_packages=()):
-    index, count = shard
-    first = index == 1
+def run_windows(packages, output, *, run_harnesses=False, archive=None, gpui_windows_checks=False, portable_packages=()):
     focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages)
     harnesses = windows_harnesses(run_harnesses, packages)
     if archive is None:
@@ -3431,33 +3663,20 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
             archive, packages, harnesses, require_doctests=bool(doc_packages), portable_packages=portable_packages,
         )
         doctests = lambda: counted
-    every_job, every_test, ignored = windows_libtest_jobs(
+    jobs, expected, ignored = windows_libtest_jobs(
         standard, packages, focused=focused, portable_packages=portable_packages,
     )
-    initial_loads = windows_shard_initial_loads(harnesses, packages, count)
-    jobs = shard_libtest_jobs(every_job, index, count, initial_loads=initial_loads)
-    expected = {job.identity(name) for job in jobs for name in job.names}
     workers = os.cpu_count() or 4
-    print(
-        f"==> windows shard {index}/{count}: {len(expected)} of {len(every_test)} tests "
-        f"in {len(jobs)} of {len(every_job)} libtest chunks on {workers} workers",
-        flush=True,
-    )
+    print(f"==> windows: {len(expected)} tests in {len(jobs)} libtest chunks on {workers} workers", flush=True)
     passed = run_libtest_jobs(jobs, workers=workers, race_limit=WINDOWS_RACE_LAB_THREADS) if jobs else set()
     if passed != expected:
         raise ValueError(f"windows: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
-    run_here = windows_shard_harnesses(harnesses, index, count)
-    lanes = [[harness_job(executables, pair) for pair in run_here]]
-    doctest_count, ignored_doctests = 0, 0
-    if first and doc_packages:
-        doctest_count, ignored_doctests = run_lanes(lanes, beside=doctests)
-    else:
-        run_lanes(lanes)
+    lanes = [[harness_job(executables, pair) for pair in harnesses]]
+    doctest_count, ignored_doctests = run_lanes(lanes, beside=doctests if doc_packages else None) or (0, 0)
     checks = run_gpui_windows_checks(standard) if gpui_windows_checks else []
     finish_portable(
-        f"windows {index}/{count}", output, run_here, expected, ignored if first else set(),
-        passed, doctest_count, ignored_doctests,
-        extra={"shard": [index, count], "listed": sorted(every_test), "checks": checks},
+        "windows", output, harnesses, expected, ignored, passed, doctest_count, ignored_doctests,
+        extra={"shard": [1, 1], "listed": sorted(expected), "checks": checks},
     )
 
 
@@ -3657,8 +3876,13 @@ class MacosTests:
 
     def release_deferred(self):
         pending, self.deferred = self.deferred, None
+        queued = []
         for task, *args in pending:
-            task(*args)
+            if task == self.enqueue:
+                queued.extend(args[0])
+            else:
+                task(*args)
+        self.enqueue(queued)
 
     def enqueue(self, jobs):
         if jobs:
@@ -3969,6 +4193,7 @@ def main():
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("prune-lint")
+    subparsers.add_parser("stage-windows-incremental").add_argument("profile")
     sticky_cmd = subparsers.add_parser("prune-sticky")
     sticky_cmd.add_argument("root", type=Path)
     sticky_cmd.add_argument("--package-messages", type=Path, nargs=2, default=(), metavar=("APP", "VERIFY"))
@@ -4006,7 +4231,6 @@ def main():
     windows_cmd.add_argument("--crates", required=True)
     windows_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "mixed", "platform"))
     windows_cmd.add_argument("--portable-crates", default="")
-    windows_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
     windows_cmd.add_argument("--archive", type=Path)
     windows_cmd.add_argument("--gpui-windows-checks", action="store_true")
 
@@ -4018,6 +4242,7 @@ def main():
     windows_build_cmd.add_argument("--unify-crates", default="")
     windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
     windows_build_cmd.add_argument("--full-windows", action="store_true")
+    windows_build_cmd.add_argument("--in-place", action="store_true")
 
     selectors_cmd = subparsers.add_parser("macos-selectors")
     selectors_cmd.add_argument("output", type=Path)
@@ -4059,7 +4284,11 @@ def main():
 def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
-        stage_clippy_incremental()
+        if not any(sticky_children(target_root() / "debug" / "incremental")):
+            raise ValueError("Clippy left no incremental state to cache; set CARGO_INCREMENTAL=1, because Cargo ignores per-package overrides on CI")
+        stage_incremental("clippy-incremental", CLIPPY_INCREMENTAL_UNITS)
+    elif args.command == "stage-windows-incremental":
+        stage_incremental("windows-incremental", WINDOWS_INCREMENTAL_UNITS, args.profile, time.time() - 2 * 86400)
     elif args.command == "prune-sticky":
         prune_sticky(args.root, package_messages=args.package_messages)
     elif args.command == "prune-bundle":
@@ -4094,7 +4323,6 @@ def dispatch(args):
             args.report.resolve(),
             portable_packages=[c for c in args.portable_crates.split(",") if c],
             run_harnesses=args.harnesses,
-            shard=args.shard,
             archive=args.archive.resolve() if args.archive else None,
             gpui_windows_checks=args.gpui_windows_checks,
         )
@@ -4107,6 +4335,7 @@ def dispatch(args):
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
             full_windows=args.full_windows,
+            in_place=args.in_place,
         )
     elif args.command == "macos-selectors":
         packages = [c for c in args.crates.split(",") if c]
@@ -4145,4 +4374,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        sys.exit(f"GPUI tests: {error}")
+        sys.exit(failure_message(error))

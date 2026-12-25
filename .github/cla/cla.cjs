@@ -17,6 +17,7 @@ const WORKFLOW_BOT = "github-actions[bot]";
 const BOT_MARKER = /.*CLA Assistant Lite bot.*/m;
 const SIGNATURE = /^.*i \s*have \s*read \s*the \s*cla \s*document \s*and \s*i \s*hereby \s*sign \s*the \s*cla.*$/;
 const PAGE = 100;
+const WRITE_ATTEMPTS = 5;
 
 const COMMIT_FIELDS = `
   pageInfo { hasNextPage endCursor }
@@ -250,12 +251,16 @@ async function writeSignatures(github, repo, file, newSigned, message, config) {
       ...(current.sha ? { sha: current.sha } : {}),
     });
   };
-  try {
-    await put(file);
-  } catch (error) {
-    if (![409, 422].includes(error.status)) throw error;
+  let current = file;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await put(current);
+      return;
+    } catch (error) {
+      if (![409, 422].includes(error.status) || attempt === WRITE_ATTEMPTS) throw error;
+    }
     const data = await github.graphql(SIGNATURES_QUERY, { owner: repo.owner, repo: repo.repo, signatures: signaturesExpression(config) });
-    await put(await signatureFile(github, repo, data.repository.signatures, config));
+    current = await signatureFile(github, repo, data.repository.signatures, config);
   }
 }
 
@@ -309,13 +314,13 @@ async function check({ github, context, core, config }) {
     repoId: (context.payload.repository || {}).id,
     number,
   });
-  if (outcome.comment !== null && (!botComment || botComment.body !== outcome.comment)) {
-    if (botComment) await github.rest.issues.updateComment({ ...repo, comment_id: botComment.id, body: outcome.comment });
-    else await github.rest.issues.createComment({ ...repo, issue_number: number, body: outcome.comment });
-  }
   if (outcome.newSigned.length) {
     const message = signedCommitMessage(config, { actor: context.actor, owner: repo.owner, repo: repo.repo, number });
     await writeSignatures(github, repo, pull.file, outcome.newSigned, message, config);
+  }
+  if (outcome.comment !== null && (!botComment || botComment.body !== outcome.comment)) {
+    if (botComment) await github.rest.issues.updateComment({ ...repo, comment_id: botComment.id, body: outcome.comment });
+    else await github.rest.issues.createComment({ ...repo, issue_number: number, body: outcome.comment });
   }
   if (!outcome.allSigned) {
     core.setFailed(`Committers of Pull Request number ${number} have to sign the CLA 📝`);

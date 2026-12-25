@@ -14,6 +14,7 @@ const users = {
   owner: { login: "mantrakp04", databaseId: 1001 },
   alice: { login: "alice", databaseId: 2002 },
   bob: { login: "bob", databaseId: 3003 },
+  carol: { login: "carol", databaseId: 5005 },
   dependabot: { login: "dependabot[bot]", databaseId: 4004 },
 };
 
@@ -37,10 +38,9 @@ function connection(nodes, size = 100) {
   return { all: nodes, size };
 }
 
-function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = false, truncated = false, runs = [], conflictOnce = false } = {}) {
+function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = false, truncated = false, runs = [], conflictOnce = false, conflictAlways = false, store = { file: { signedContributors: signed }, version: 1 } } = {}) {
   const calls = [];
-  const file = { signedContributors: signed };
-  let sha = "blob1";
+  const blobSha = () => (fileMissing ? undefined : `blob${store.version}`);
   let conflicted = false;
   const page = (list, after, size) => {
     const start = after ? Number(after) : 0;
@@ -51,7 +51,7 @@ function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = fa
     calls.push({ name, params });
     return handler(params || {});
   };
-  const blob = () => (fileMissing ? null : { oid: sha, text: truncated ? "" : JSON.stringify(file), isTruncated: truncated });
+  const blob = () => (fileMissing ? null : { oid: blobSha(), text: truncated ? "" : JSON.stringify(store.file), isTruncated: truncated });
   const graphql = async (query, variables) => {
     const operation = /query (\w+)/.exec(query)[1];
     calls.push({ name: `graphql.${operation}`, params: variables });
@@ -68,14 +68,16 @@ function fakeGithub({ commits = [], comments = [], signed = [], fileMissing = fa
   };
   const rest = {
     repos: {
-      getContent: record("repos.getContent", () => ({ data: { content: Buffer.from(JSON.stringify(file)).toString("base64"), encoding: "base64" } })),
+      getContent: record("repos.getContent", () => ({ data: { content: Buffer.from(JSON.stringify(store.file)).toString("base64"), encoding: "base64" } })),
       createOrUpdateFileContents: record("repos.createOrUpdateFileContents", (params) => {
         if (conflictOnce && !conflicted) {
           conflicted = true;
-          file.signedContributors.push({ name: "racer", id: 9999 });
-          sha = "blob2";
-          throw Object.assign(new Error("conflict"), { status: 409 });
+          store.file.signedContributors.push({ name: "racer", id: 9999 });
+          store.version += 1;
         }
+        if (conflictAlways || params.sha !== blobSha()) throw Object.assign(new Error("conflict"), { status: 409 });
+        store.file = JSON.parse(Buffer.from(params.content, "base64").toString("utf8"));
+        store.version += 1;
         return { data: {} };
       }),
     },
@@ -167,8 +169,8 @@ test("signing by comment records the signature, flips the comment and re-runs th
   assert.equal(core.failed, null);
   assert.deepEqual(github.names(), [
     "graphql.ClaPull",
-    "issues.updateComment",
     "repos.createOrUpdateFileContents",
+    "issues.updateComment",
     "actions.listWorkflowRuns",
     "actions.reRunWorkflow",
   ]);
@@ -299,6 +301,32 @@ test("a signature that loses a race to another is written again on top of it", a
   assert.equal(puts[1].params.sha, "blob2");
   const names = JSON.parse(Buffer.from(puts[1].params.content, "base64").toString("utf8")).signedContributors.map((entry) => entry.name);
   assert.deepEqual(names, ["racer", "alice"]);
+});
+
+test("three people who sign at the same moment are all stored", async () => {
+  const store = { file: { signedContributors: [] }, version: 1 };
+  const signers = [users.alice, users.bob, users.carol];
+  const runs = signers.map((user, at) => {
+    const github = fakeGithub({
+      commits: [commitBy(user)],
+      comments: [commentBy("github-actions[bot]", NOT_SIGNED_ONE, 501, { bot: true }), commentBy(user.login, SIGN, 910 + at)],
+      store,
+    });
+    return runWith(github, commentEvent(SIGN, user.login));
+  });
+  const results = await Promise.allSettled(runs);
+  assert.deepEqual(store.file.signedContributors.map((entry) => entry.name).sort(), ["alice", "bob", "carol"]);
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled", "fulfilled"]);
+});
+
+test("the comment doesn't say everyone signed when the signature could not be stored", async () => {
+  const github = fakeGithub({
+    commits: [commitBy(users.alice)],
+    comments: [commentBy("github-actions[bot]", NOT_SIGNED_ONE, 501, { bot: true }), commentBy("alice", SIGN, 920)],
+    conflictAlways: true,
+  });
+  await assert.rejects(runWith(github, commentEvent(SIGN)), { status: 409 });
+  assert.deepEqual(github.named("issues.updateComment"), []);
 });
 
 test("a signature file too big for GraphQL is read once over REST", async () => {

@@ -173,14 +173,19 @@ struct StopBeforeStartTests {
     }
   }
 
-  @Test("A form sent to a # address after Stop opens")
-  func formAfterStop() async throws {
+  @Test("A form sent to a # address after Stop opens", arguments: [false, true])
+  func formAfterStop(stopsLink: Bool) async throws {
     try await Self.browse { server, tab, view, page in
       server.answers = true
       tab.load(page)
       try await Self.until("the page to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
       server.answers = false
-      _ = try await view.evaluateJavaScript("location.href = '\(page.absoluteString.replacing("127.0.0.1", with: "localhost"))'; 1")
+      let otherSite = page.absoluteString.replacing("127.0.0.1", with: "localhost")
+      if stopsLink {
+        _ = try await view.evaluateJavaScript("location.href = '\(otherSite)'; 1")
+      } else {
+        tab.load(try #require(URL(string: otherSite)))
+      }
       try await Self.until("the link to be asked for") { view.isLoading }
       tab.stopLoading()
       #expect(tab.lastCommittedURL == page)

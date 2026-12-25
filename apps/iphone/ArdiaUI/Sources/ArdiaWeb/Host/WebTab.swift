@@ -54,7 +54,7 @@ public final class WebTab: NSObject {
   private var pendingTransition: CoreTransition?
   private var isProvisional = false
   private var hasAllowedPage = false
-  private var loadStart = LoadStart()
+  private var loadStart = LoadStart<WKNavigation>()
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
   private(set) var lastCommittedURL: URL?
@@ -248,9 +248,9 @@ public final class WebTab: NSObject {
     sendStop()
   }
 
-  func requested(_ navigation: WKNavigation?, keepsStop: Bool = false) {
+  func requested(_ navigation: WKNavigation?, traversalTarget: URL? = nil) {
     guard let navigation else { return }
-    loadStart.requested(navigation, keepsStop: keepsStop)
+    loadStart.requested(navigation, traversalTarget: traversalTarget)
     showLoading()
   }
 
@@ -334,8 +334,9 @@ public final class WebTab: NSObject {
     session?.model?.personActed()
     state.failure = nil
     afterHistoryRepair { [weak self] in
+      let target = $0.backForwardList.backItem?.url
       self?.stopUnshownPage(ifCanStep: $0.canGoBack)
-      self?.requested($0.goBack(), keepsStop: true)
+      self?.requested($0.goBack(), traversalTarget: target)
     }
   }
 
@@ -343,8 +344,9 @@ public final class WebTab: NSObject {
     session?.model?.personActed()
     state.failure = nil
     afterHistoryRepair { [weak self] in
+      let target = $0.backForwardList.forwardItem?.url
       self?.stopUnshownPage(ifCanStep: $0.canGoForward)
-      self?.requested($0.goForward(), keepsStop: true)
+      self?.requested($0.goForward(), traversalTarget: target)
     }
   }
 
@@ -747,7 +749,7 @@ public final class WebTab: NSObject {
       if view.estimatedProgress >= 1, tab.stoppedLoad.progressFilled() {
         Task { if tab.stoppedLoad.owesStop { tab.sendStop() } }
       }
-      if tab.loadStart.stopsNewestLoad, view.isLoading, view.estimatedProgress > LoadStart.progressBeforeStart {
+      if tab.loadStart.stopsNewestLoad, view.isLoading, view.estimatedProgress > progressBeforeLoadStarts {
         tab.loadStart = LoadStart()
         tab.pressStop()
       }
@@ -1083,7 +1085,7 @@ extension WebTab: WKNavigationDelegate {
         let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
         let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
         if !isJump, !request.isRedirect || loadStart.isWaiting {
-          loadStart.asked(isTraversal: navigationAction.navigationType == .backForward && !request.isRedirect)
+          loadStart.asked(traversalTarget: navigationAction.navigationType == .backForward && !request.isRedirect ? request.url : nil)
         }
         if navigationAction.navigationType == .backForward, !request.isRedirect { approvedTraversal = request.url }
         let isRedirect = request.isRedirect && request.url == webView.url

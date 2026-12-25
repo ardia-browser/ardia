@@ -210,8 +210,9 @@ UI
 - `WKWebView.stopLoading()` before `didStartProvisionalNavigation` is lost, and the load then never ends. `WebTab`
   shows the load as stopped at once, and `LoadStart` holds that Stop and sends it when the load starts. It keeps every
   load `WebTab` asked for until that load or a newer one starts, because a Back or Forward within the page never starts
-  and WebKit doesn't say so in advance. A new address replaces a held Stop; Back and Forward keep it for the loads
-  before them. A load the page asks for has no `WKNavigation` until it starts, so it is tracked from the policy question.
+  and WebKit doesn't say so in advance. A newer load replaces a held Stop: a new address at once, Back, Forward and the
+  page's own loads once WebKit asks the policy about them. WebKit asks in order, and a page's load has no `WKNavigation`
+  before it starts, so an ask that fits no waiting request is the page's. `LoadStartTests` tries every order of events.
   Don't end the wait on `isLoading` or the address: both can change while the load still waits. Pass every load `WebTab`
   starts through `requested(_:)`, except the one `repairHistory` asks for and refuses. The site can still get the
   request (#15686).

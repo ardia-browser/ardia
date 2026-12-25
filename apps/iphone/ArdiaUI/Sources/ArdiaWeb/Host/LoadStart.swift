@@ -1,70 +1,83 @@
-#if canImport(WebKit)
-import WebKit
+import Foundation
 
-struct LoadStart {
+let progressBeforeLoadStarts = 0.1
+
+struct LoadStart<Load: AnyObject> {
   private enum PageLoad { case none, expected, asked }
 
-  static let progressBeforeStart = 0.1
+  private struct Request {
+    let load: Load
+    let traversalTarget: URL?
+    var isAsked = false
+    var isStopped = false
+    var isBeforePageLoad = false
+  }
 
-  private var requested: [WKNavigation] = []
-  private var stopped: [WKNavigation] = []
-  private var requestedBeforeAsk = 0
+  private var requests: [Request] = []
   private var pageLoad = PageLoad.none
   private var stopsPageLoad = false
-  private var traversalReplacesStopped = false
 
-  var isWaiting: Bool { !requested.isEmpty || pageLoad != .none }
-  var holdsStop: Bool { !stopped.isEmpty || stopsPageLoad }
+  var isWaiting: Bool { !requests.isEmpty || pageLoad != .none }
+  var holdsStop: Bool { stopsPageLoad || requests.contains(where: \.isStopped) }
 
   var stopsNewestLoad: Bool {
-    guard let newest = requested.last else { return stopsPageLoad }
-    return stopped.contains { $0 === newest }
+    guard let newest = requests.last, !newest.isBeforePageLoad else { return stopsPageLoad }
+    return newest.isStopped
   }
 
   static func restoring() -> LoadStart {
     LoadStart(pageLoad: .expected)
   }
 
-  mutating func requested(_ navigation: WKNavigation, keepsStop: Bool) {
-    if !keepsStop { dropStop() }
-    traversalReplacesStopped = false
-    requested.append(navigation)
+  mutating func requested(_ load: Load, traversalTarget: URL? = nil) {
+    if traversalTarget == nil { dropStop() }
+    requests.append(Request(load: load, traversalTarget: traversalTarget))
   }
 
-  mutating func asked(isTraversal: Bool) {
-    if isTraversal, let newest = requested.last, !stopped.contains(where: { $0 === newest }) { traversalReplacesStopped = true }
+  mutating func asked(traversalTarget: URL? = nil) {
+    if let index = requests.firstIndex(where: { !$0.isAsked && $0.traversalTarget == traversalTarget }) {
+      if !requests[index].isStopped { dropStop() }
+      requests[index].isAsked = true
+      return
+    }
     if pageLoad != .expected {
-      stopsPageLoad = false
-      requestedBeforeAsk = requested.count
+      dropStop()
+      for index in requests.indices where requests[index].isAsked { requests[index].isBeforePageLoad = true }
     }
     pageLoad = .asked
   }
 
   mutating func holdStop(isLoading: Bool, progress: Double) -> Bool {
-    guard isWaiting, isLoading, progress <= Self.progressBeforeStart else {
+    guard isWaiting, isLoading, progress <= progressBeforeLoadStarts else {
       dropStop()
       return false
     }
-    stopped = requested
+    for index in requests.indices { requests[index].isStopped = true }
     stopsPageLoad = pageLoad != .none
     return true
   }
 
-  mutating func startsStopped(_ started: WKNavigation?) -> Bool {
-    let own = requested.firstIndex { $0 === started }
-    let isStopped = own == nil ? stopsPageLoad : !traversalReplacesStopped && stopped.contains { $0 === started }
-    let settled = requested.prefix(own.map { $0 + 1 } ?? requestedBeforeAsk)
-    requested.removeFirst(settled.count)
-    stopped.removeAll { stop in settled.contains { $0 === stop } }
-    requestedBeforeAsk = 0
+  mutating func startsStopped(_ started: Load?) -> Bool {
+    guard let own = requests.firstIndex(where: { $0.load === started }) else {
+      defer {
+        requests.removeAll(where: \.isBeforePageLoad)
+        settlePageLoad()
+      }
+      return stopsPageLoad
+    }
+    let request = requests[own]
+    requests.removeFirst(own + 1)
+    if !request.isBeforePageLoad { settlePageLoad() }
+    return request.isStopped
+  }
+
+  private mutating func settlePageLoad() {
     pageLoad = .none
     stopsPageLoad = false
-    return isStopped
   }
 
   private mutating func dropStop() {
-    stopped = []
+    for index in requests.indices { requests[index].isStopped = false }
     stopsPageLoad = false
   }
 }
-#endif

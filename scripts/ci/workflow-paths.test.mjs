@@ -1109,6 +1109,7 @@ test("a main push rebuilds the Windows test cache once it is half an hour old", 
   assert.ok(save >= 0 && save < record && record < upload, "a run that fails before the cache save never counts as fresh");
   assert.equal(build[record].if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.equal(build[upload].if, "steps.cache-saved.outcome == 'success'");
+  assert.equal(build[upload]["continue-on-error"], true, "a lost marker only refreshes the cache sooner");
   assert.ok(age.run.includes(`artifacts?name=${build[upload].with.name}&`), "the age comes from the marker the Windows job uploads");
   const dir = mkdtempSync(join(tmpdir(), "windows-cache-age-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1117,7 +1118,8 @@ test("a main push rebuilds the Windows test cache once it is half an hour old", 
     created_at: new Date((now - minutes * 60) * 1000).toISOString().replace(".000", ""),
     workflow_run: { head_branch: branch, repository_id: 1, head_repository_id: head },
   });
-  for (const [artifacts, status, stale] of [
+  const hasJq = spawnSync("jq", ["--version"]).status === 0;
+  for (const [artifacts, status, stale] of !hasJq ? [] : [
     [[saved(29)], 0, false], [[saved(30)], 0, true], [[saved(90), saved(5)], 0, false], [[], 0, true], [[saved(5)], 1, false],
     [[saved(5, "topic"), saved(5, "main", 2), saved(45)], 0, true],
   ]) {

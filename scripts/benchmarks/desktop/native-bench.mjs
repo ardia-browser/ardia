@@ -847,7 +847,7 @@ function freshDir(side, name) {
   if (tooLong) throw new Error(`${side.label}: ${tooLong}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", side.template, dir]);
+  execFileSync("/bin/cp", ["-Rc", side.template, dir]);
   if (side.gpui) writeGpuiAccess(dir);
   return dir;
 }
@@ -857,7 +857,7 @@ async function launchRun(side, i) {
   if (copy) {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(copy, { recursive: true });
-    execFileSync("cp", ["-Rc", side.app, join(copy, "Ardia.app")]);
+    execFileSync("/bin/cp", ["-Rc", side.app, join(copy, "Ardia.app")]);
   }
   const app = new Instance(copy ? { ...side, app: join(copy, "Ardia.app") } : side, freshDir(side, `launch-${i}`));
   const traceFile = join(app.dataDir, "startup-trace.json");

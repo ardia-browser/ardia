@@ -860,8 +860,8 @@ if [[ $bundle_framework -eq 1 ]]; then
   else
     say "cloning $framework"
     if [[ $dry -eq 1 ]]; then
-      run cp -cR "$framework" "$contents/Frameworks/$framework_name"
-    elif ! cp -cR "$framework" "$contents/Frameworks/$framework_name" 2>/dev/null; then
+      run /bin/cp -cR "$framework" "$contents/Frameworks/$framework_name"
+    elif ! /bin/cp -cR "$framework" "$contents/Frameworks/$framework_name" 2>/dev/null; then
       rm -rf "$contents/Frameworks/$framework_name"
       cp -R "$framework" "$contents/Frameworks/$framework_name"
     fi

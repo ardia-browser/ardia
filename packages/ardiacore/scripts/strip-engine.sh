@@ -15,11 +15,11 @@ for bin in "${binaries[@]}"; do
   [ -f "$bin" ] || continue
   rel="${bin#"$fwv"/}"
   mkdir -p "$symbols/$(dirname "$rel")"
-  cp -c "$bin" "$symbols/$rel"
+  /bin/cp -c "$bin" "$symbols/$rel"
   before_uuid="$(uuid "$bin")" before_exports="$(dyld_info -exports "$bin" | tail -n +2 | sort)"
-  before="$(stat -f %z "$bin")"
+  before="$(/usr/bin/stat -f %z "$bin")"
   strip -x "$bin" 2>/dev/null
-  after="$(stat -f %z "$bin")"
+  after="$(/usr/bin/stat -f %z "$bin")"
   [ "$(uuid "$bin")" = "$before_uuid" ] || { echo "error: strip changed the UUID of $rel" >&2; exit 1; }
   [ "$(dyld_info -exports "$bin" | tail -n +2 | sort)" = "$before_exports" ] \
     || { echo "error: strip changed what $rel exports" >&2; exit 1; }

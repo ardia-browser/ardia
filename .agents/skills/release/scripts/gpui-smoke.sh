@@ -133,7 +133,7 @@ PICK
 fetch_published() {
   local as="$1" build="$2" url="$3" length="$4" signature="$5" cache_dir="${GPUI_SMOKE_ZIP_CACHE:-}" cached=""
   if [ -n "$cache_dir" ] && [ -f "$cache_dir/build-$build.zip" ]; then
-    if [ "$(stat -f %z "$cache_dir/build-$build.zip")" = "$length" ] \
+    if [ "$(/usr/bin/stat -f %z "$cache_dir/build-$build.zip")" = "$length" ] \
       && "$work/ed25519" verify "$cache_dir/build-$build.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1; then
       cp -c "$cache_dir/build-$build.zip" "$work/$as.zip" 2>/dev/null || cp "$cache_dir/build-$build.zip" "$work/$as.zip"
       cached=1
@@ -141,7 +141,7 @@ fetch_published() {
   fi
   if [ -z "$cached" ]; then
     curl -fsSL --retry 3 -o "$work/$as.zip" "$url" || die "couldn't download $url"
-    [ "$(stat -f %z "$work/$as.zip")" = "$length" ] && "$work/ed25519" verify "$work/$as.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1 \
+    [ "$(/usr/bin/stat -f %z "$work/$as.zip")" = "$length" ] && "$work/ed25519" verify "$work/$as.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1 \
       || die "build $build's zip doesn't match the appcast's length and EdDSA signature"
     if [ -n "$cache_dir" ]; then
       mkdir -p "$cache_dir"

@@ -188,7 +188,7 @@ export const ARDIA_SYNC_STATE = ["sync", "sync.json", "shared-folders.json"];
 export function cloneProfile(template, target, { platform = process.platform, copy = spawnSync, ardia = false } = {}) {
   rmSync(target, { recursive: true, force: true });
   mkdirSync(dirname(target), { recursive: true });
-  const r = copy("cp", cloneArgs(template, target, platform), { encoding: "utf8" });
+  const r = copy(platform === "darwin" ? "/bin/cp" : "cp", cloneArgs(template, target, platform), { encoding: "utf8" });
   if (r.error || r.status !== 0 || !existsSync(target)) {
     rmSync(target, { recursive: true, force: true });
     const why = r.error?.message ?? ((r.stderr ?? "").trim() || `cp exited with ${r.status ?? r.signal}`);

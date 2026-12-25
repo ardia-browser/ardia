@@ -33,6 +33,9 @@
     "scripts/agent/locked": 1
   },
   "mktemp-cd": {},
+  "mac-tool": {
+    "apps/cli/install.sh": 4
+  },
   "test-folder": {
     "scripts/release/artifact-entry-fetch.test.mjs": 6,
     "scripts/release/clean-checkout.test.mjs": 2,

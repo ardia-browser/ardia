@@ -294,7 +294,7 @@ if [ "$phase" != sign ]; then
     echo "commit $(git -C "$root" rev-parse HEAD)${dirty:+ + uncommitted changes}"
     python3 -I "$stages/official-plugins.py" describe
     echo "framework $(plutil -extract SCMRevision raw "$framework_src/Versions/Current/Resources/Info.plist" 2>/dev/null)"
-    echo "framework built $(stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")"
+    echo "framework built $(/usr/bin/stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")"
     echo "engine key ${head_engine:-$(macos_engine_key)}"
   } > "$dist/provenance.txt"
   GPUI_TREE="$gpui_tree" "$stages/gpui-archive.sh" "$dist" "$framework_src" "${GPUI_TARGET_DIR:-$gpui_tree/target/release-gpui}" \

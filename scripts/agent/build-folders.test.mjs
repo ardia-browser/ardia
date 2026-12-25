@@ -90,7 +90,7 @@ test("unique blocks leave out what a clone or a hard link elsewhere still holds"
   const size = 1024 * 1024;
   const one = path.join(home, "one");
   write(path.join(one, "lib"), "z".repeat(size));
-  spawnSync("cp", ["-cR", one, path.join(home, "two")]);
+  spawnSync("/bin/cp", ["-cR", one, path.join(home, "two")]);
   write(path.join(one, "own"), "q".repeat(size));
   fs.linkSync(path.join(one, "own"), path.join(home, "outside"));
   const measured = measureBlocks([one, path.join(home, "two")]);

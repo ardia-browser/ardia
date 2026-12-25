@@ -148,7 +148,7 @@ lockf -s -k -t 120 "$lock" /bin/bash -euc '
 ' publish "$work" "$framework" "$generated" "$hash_file" "$wanted"
 
 for target in "${targets[@]}"; do
-  size="$(stat -f %z "$target_dir/$target/$profile_dir/libardia_mobile.a")"
+  size="$(wc -c < "$target_dir/$target/$profile_dir/libardia_mobile.a")"
   echo "$target libardia_mobile.a $((size / 1048576)) MiB"
 done
 echo "built $framework"

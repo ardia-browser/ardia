@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -929,6 +930,31 @@ test("a focused build with ardia-test-features resolves the features the workspa
     assert.deepEqual(extra, [], `${crate} would compile these again on a warm target`);
   }
   assert.notDeepEqual([...treeOf(["-p", "ardia-app"])].filter((entry) => !workspaceTree.has(entry)), [], "alone it still differs, so the extra package is what matches them");
+});
+
+const unitsOf = (args) => {
+  const graph = spawnSync("cargo", [...args, "-Z", "unstable-options", "--unit-graph", "--locked", "--offline"], { cwd: path.join(here, "..", ".."), encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, RUSTC_BOOTSTRAP: "1" } });
+  assert.equal(graph.status, 0, graph.stderr);
+  const { units, roots } = JSON.parse(graph.stdout);
+  const ids = [];
+  const id = (index) => (ids[index] ??= createHash("sha256").update(JSON.stringify([
+    units[index].pkg_id, units[index].target, units[index].profile, units[index].platform, units[index].mode, units[index].features,
+    units[index].dependencies.map((unit) => id(unit.index)).sort(),
+  ])).digest("hex"));
+  return { units: new Map(units.map((unit, index) => [id(index), unit])), roots: roots.map((index) => units[index].pkg_id) };
+};
+const nameOf = (pkg) => pkg.split("#")[0].split("/").pop();
+
+test("Cargo plans nothing for a crate that a whole-workspace build doesn't have, and ardia-test-features adds no target of its own (#16543)", { skip: !workspaceTree && "needs a Mac, whose host features it compares, with cargo and a filled registry cache" }, () => {
+  for (const step of [["test", "--no-run"], ["check", "--all-targets"]]) {
+    const workspace = unitsOf([...step, "--workspace"]).units;
+    for (const crate of ["ardia-state", "ardia-ui", "ardia-app"]) {
+      const { units, roots } = unitsOf([...step, "-p", crate, "-p", "ardia-test-features"]);
+      const missing = [...units].filter(([id]) => !workspace.has(id)).map(([, unit]) => nameOf(unit.pkg_id));
+      assert.deepEqual([...new Set(missing)], [], `${step[0]} ${crate} would compile these again`);
+      assert.deepEqual([...new Set(roots.map(nameOf))], [crate], `${step[0]} ${crate} must not also build ardia-test-features, which pulls in every crate above the one that changed`);
+    }
+  }
 });
 
 test("a list of relocated units that an older sync carried over from another build is ignored for that build's own list", { skip: !onMac && "APFS clones need macOS" }, () => {

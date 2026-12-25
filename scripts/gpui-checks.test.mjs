@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -282,19 +281,6 @@ test("a failed cargo metadata stops the run instead of building without the feat
   assert.deepEqual(result.cargo, []);
 });
 
-const unitsOf = (args) => {
-  const graph = spawnSync("cargo", [...args, "-Z", "unstable-options", "--unit-graph", "--locked", "--offline", "--target", "aarch64-apple-darwin"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, env: { ...hostEnv(), RUSTC_BOOTSTRAP: "1" } });
-  assert.equal(graph.status, 0, graph.stderr);
-  const { units, roots } = JSON.parse(graph.stdout);
-  const ids = [];
-  const id = (index) => (ids[index] ??= createHash("sha256").update(JSON.stringify([
-    units[index].pkg_id, units[index].target, units[index].profile, units[index].platform, units[index].mode, units[index].features,
-    units[index].dependencies.map((unit) => id(unit.index)).sort(),
-  ])).digest("hex"));
-  return { units: new Map(units.map((unit, index) => [id(index), unit])), roots: roots.map((index) => units[index].pkg_id) };
-};
-const nameOf = (pkg) => pkg.split("#")[0].split("/").pop();
-
 const realCargo = spawnSync("cargo", ["metadata", "--locked", "--offline", "--format-version", "1"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, env: hostEnv() });
 const offlineWorkspace = realCargo.status === 0 ? false : "needs cargo and this workspace's dependencies already fetched";
 
@@ -321,18 +307,6 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
     } else {
       assert.equal(resolved.status, 0, `${crate} ${features}: ${resolved.stderr}`);
       assert.match(resolved.stdout.split("\n")[0], /^gpui_apple .*\bruntime_shaders\b/, crate);
-    }
-  }
-});
-
-test("Cargo plans nothing for a crate that a whole-workspace build doesn't have, and ardia-test-features adds no target or dependent of its own", { skip: offlineWorkspace || (process.platform !== "darwin" && "compares a Mac's host features") }, () => {
-  for (const step of [["test", "--no-run"], ["check", "--all-targets"]]) {
-    const workspace = unitsOf([...step, "--workspace"]).units;
-    for (const crate of ["ardia-state", "ardia-ui", "ardia-app"]) {
-      const { units, roots } = unitsOf([...step, "-p", crate, "-p", "ardia-test-features"]);
-      const missing = [...units].filter(([id]) => !workspace.has(id)).map(([, unit]) => nameOf(unit.pkg_id));
-      assert.deepEqual([...new Set(missing)], [], `${step[0]} ${crate} would compile these again`);
-      assert.deepEqual([...new Set(roots.map(nameOf))], [crate], `${step[0]} ${crate} must not also build ardia-test-features, which pulls in every crate above the one that changed`);
     }
   }
 });

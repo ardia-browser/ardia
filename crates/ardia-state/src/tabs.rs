@@ -232,15 +232,18 @@ pub struct Tab {
     pub extra: Fields,
 }
 
+pub(crate) type PageForm<'a> = (bool, std::borrow::Cow<'a, str>, &'a str);
+
+pub(crate) fn page_form(url: &str) -> PageForm<'_> {
+    let page = url.split_once('#').map_or(url, |(page, _)| page);
+    let (path, query) = page.split_at(page.find('?').unwrap_or(page.len()));
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let (app, path) = crate::omnibox::url::page_form(path);
+    (app, path, query)
+}
+
 pub fn same_page_key(a: &str, b: &str) -> bool {
-    fn key(url: &str) -> (&str, &str) {
-        let page = url.split_once('#').map_or(url, |(page, _)| page);
-        let (path, query) = page.split_at(page.find('?').unwrap_or(page.len()));
-        (path.strip_suffix('/').unwrap_or(path), query)
-    }
-    let (a_path, a_query) = key(a);
-    let (b_path, b_query) = key(b);
-    a_query == b_query && crate::omnibox::url::same_page(a_path, b_path)
+    page_form(a) == page_form(b)
 }
 
 pub fn single_line(text: &str) -> String {

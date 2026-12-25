@@ -15,130 +15,179 @@ function run(workflow, name, { app = "github-actions", status = "COMPLETED", con
 
 const conventions = (options = {}) => run("Conventions", "conventions across the repository", options);
 const greptile = (options = {}) => run("", "Greptile Review", { app: "greptile-apps", ...options });
-const coderabbit = (options = {}) => run("", "CodeRabbit", { app: "coderabbitai", ...options });
+const coderabbit = (options = {}) => run("", "CodeRabbit", { app: "coderabbitai", title: "Finished", ...options });
 const HEAD = "a".repeat(40);
 const CODEX_BOT = { __typename: "Bot", login: gate.CODEX_APP };
+const CODERABBIT_BOT = { __typename: "Bot", login: gate.CODERABBIT_APP };
 const codexState = (head, review = {}) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: head, has_any_findings: false, has_unresolved_findings: false, status: "completed", ...review }, security_review: { commit_sha: head, has_any_findings: null, has_unresolved_findings: null, status: "completed" } })} -->\n<details><summary>Codex Review Summary</summary></details>`;
 const codexComment = (head, review, author = CODEX_BOT) => ({ author, body: codexState(head, review) });
 const codexOf = (comments, head = HEAD, totalCount = comments.length) => gate.codexFacts({ headRefOid: head, comments: { totalCount, nodes: comments } });
 const CODEX_PASSED = codexOf([codexComment(HEAD)]);
+const crThread = ({ isResolved = false, author = CODERABBIT_BOT, comments } = {}) => ({ isResolved, comments: comments !== undefined ? comments : { nodes: [{ author }] } });
+const coderabbitOf = (threads, totalCount = threads.length) => gate.coderabbitFacts({ reviewThreads: { totalCount, nodes: threads } });
+const CODERABBIT_CLEAN = coderabbitOf([]);
 const LINKED = { state: "linked", numbers: [12] };
 const NOT_UI = { state: "unneeded" };
-const evalGate = ({ trusted = true, optedIn = true, issue = LINKED, visual = NOT_UI, uiSurface = NOT_UI, codex = CODEX_PASSED, ...options }) => gate.evaluate({ ...options, issue, visual, uiSurface, codex, labels: [...(options.labels || []), ...(trusted ? ["vouch:trusted"] : []), ...(optedIn ? ["land"] : [])] });
+const evalGate = ({ trusted = true, optedIn = true, issue = LINKED, visual = NOT_UI, uiSurface = NOT_UI, codex = null, coderabbit: cr = CODERABBIT_CLEAN, ...options }) => gate.evaluate({ ...options, issue, visual, uiSurface, codex, coderabbit: cr, labels: [...(options.labels || []), ...(trusted ? ["vouch:trusted"] : []), ...(optedIn ? ["land"] : [])] });
 const mergeCheck = (options = {}) => run("Merge check", "rule tests on today's main", options);
-const green = () => [conventions(), run("Checks", "repository, vouch and stale tests")];
+const green = () => [conventions(), coderabbit(), run("Checks", "repository, vouch and stale tests")];
 
-test("a head whose checks passed, that Codex reviewed and nothing holds is ready", () => {
+test("a head whose checks passed, that CodeRabbit reviewed cleanly and nothing holds is ready", () => {
   assert.deepEqual(evalGate({ contexts: green() }), { state: "success", reasons: [] });
+  assert.deepEqual(evalGate({ contexts: [conventions(), coderabbit({ conclusion: "NEUTRAL", title: "" })] }), { state: "success", reasons: [] });
+  assert.deepEqual(evalGate({ contexts: [conventions(), coderabbit({ conclusion: "SKIPPED", title: "No files to review" })] }), { state: "success", reasons: [] });
 });
 
-test("Codex passing on the head lands it while CodeRabbit is pending, running, failed or rate limited and Greptile never ran", () => {
+test("an unauthenticated legacy CodeRabbit commit status can never satisfy the AI review requirement", () => {
+  for (const state of ["SUCCESS", "PENDING", "FAILURE", "ERROR"]) {
+    const verdict = evalGate({ contexts: [conventions(), { kind: "status", name: "CodeRabbit", state }] });
+    assert.equal(verdict.state, "pending", state);
+    assert.ok(verdict.reasons.some((reason) => reason.startsWith(gate.CODERABBIT_UNFINISHED)), state);
+  }
+});
+
+test("an already-completed clean Codex review on the head still lands it while CodeRabbit is missing, running, failed or has threads, and Greptile is advisory", () => {
   const advisory = [
-    coderabbit({ status: "QUEUED", conclusion: "" }),
-    coderabbit({ status: "IN_PROGRESS", conclusion: "" }),
+    coderabbit({ status: "QUEUED", conclusion: "", title: "Review queued" }),
+    coderabbit({ status: "IN_PROGRESS", conclusion: "", title: "Review in progress" }),
     coderabbit({ conclusion: "FAILURE", title: "Review limit reached" }),
     coderabbit({ conclusion: "ACTION_REQUIRED" }),
-    coderabbit({ conclusion: "SKIPPED" }),
+    coderabbit({ conclusion: "SKIPPED", title: "Review paused" }),
     greptile({ status: "IN_PROGRESS", conclusion: "" }),
     greptile({ conclusion: "FAILURE" }),
     { kind: "status", name: "CodeRabbit", state: "PENDING" },
     { kind: "status", name: "CodeRabbit", state: "FAILURE" },
   ];
-  for (const context of advisory) assert.deepEqual(evalGate({ contexts: [...green(), context] }), { state: "success", reasons: [] }, JSON.stringify(context));
-  assert.deepEqual(evalGate({ contexts: [...green(), ...advisory] }), { state: "success", reasons: [] });
+  for (const context of advisory) assert.deepEqual(evalGate({ contexts: [conventions(), context], codex: CODEX_PASSED, coderabbit: coderabbitOf([crThread()]) }), { state: "success", reasons: [] }, JSON.stringify(context));
+  assert.deepEqual(evalGate({ contexts: [conventions(), ...advisory], codex: CODEX_PASSED }), { state: "success", reasons: [] });
+  assert.deepEqual(evalGate({ contexts: [...green(), greptile({ status: "IN_PROGRESS", conclusion: "" }), greptile({ conclusion: "FAILURE" })] }), { state: "success", reasons: [] });
 });
 
-test("a check from an app that isn't a review bot still blocks, even beside an ignored CodeRabbit check", () => {
-  assert.equal(evalGate({ contexts: [...green(), coderabbit({ status: "IN_PROGRESS", conclusion: "" }), run("", "CodeRabbit", { app: "someone-else", conclusion: "FAILURE" })] }).state, "failure");
+test("a check from an app that isn't a review bot still blocks, even beside a CodeRabbit check", () => {
+  assert.equal(evalGate({ contexts: [...green(), run("", "CodeRabbit", { app: "someone-else", conclusion: "FAILURE" })] }).state, "failure");
   assert.equal(evalGate({ contexts: [...green(), run("", "Macroscope", { app: "macroscopeapp", status: "IN_PROGRESS", conclusion: "" })] }).state, "pending");
 });
 
-test("a head Codex hasn't reviewed waits, and so does one it is still reviewing or reviewed at an older commit", () => {
+test("a head CodeRabbit hasn't finished reviewing waits while missing, queued, pending or in progress, and passes when waived", () => {
   const cases = {
-    missing: codexOf([]),
-    unread: null,
-    reset: codexOf([codexComment(null, { status: null, has_any_findings: null, has_unresolved_findings: null })]),
-    running: codexOf([codexComment(HEAD, { status: "running", has_any_findings: null, has_unresolved_findings: null })]),
-    queued: codexOf([codexComment(HEAD, { status: "queued", has_any_findings: null, has_unresolved_findings: null })]),
-    stale: codexOf([codexComment("b".repeat(40))]),
-    summaryPastFirstPage: codexOf([], HEAD, gate.COMMENT_PAGE + 1),
+    missing: [conventions()],
+    queued: [conventions(), coderabbit({ status: "QUEUED", conclusion: "", title: "Review queued" })],
+    inProgress: [conventions(), coderabbit({ status: "IN_PROGRESS", conclusion: "", title: "Review in progress" })],
+    pending: [conventions(), coderabbit({ status: "PENDING", conclusion: "" })],
   };
-  for (const [name, codex] of Object.entries(cases)) {
-    const verdict = evalGate({ contexts: green(), codex });
+  for (const [name, contexts] of Object.entries(cases)) {
+    const verdict = evalGate({ contexts });
     assert.equal(verdict.state, "pending", name);
-    assert.ok(verdict.reasons.some((reason) => reason.startsWith(gate.CODEX_UNFINISHED)), name);
-    assert.equal(evalGate({ contexts: green(), codex, labels: [gate.CODEX_WAIVED] }).state, "success", name);
+    assert.ok(verdict.reasons.some((reason) => reason.startsWith(gate.CODERABBIT_UNFINISHED)), name);
+    assert.equal(evalGate({ contexts, labels: [gate.AI_REVIEW_WAIVED] }).state, "success", name);
+    assert.equal(evalGate({ contexts, labels: [gate.CODEX_WAIVED] }).state, "success", name);
   }
-  assert.match(evalGate({ contexts: green(), codex: cases.stale }).reasons.join("\n"), /last review was of `bbbbbbbbb`/);
 });
 
-test("Codex findings left unresolved on the head, or a review that ended without completing, block until fixed or waived", () => {
-  const cases = {
-    unresolved: codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: true })]),
-    failed: codexOf([codexComment(HEAD, { status: "failed", has_any_findings: null, has_unresolved_findings: null })]),
-    cancelled: codexOf([codexComment(HEAD, { status: "cancelled", has_any_findings: null, has_unresolved_findings: null })]),
+test("CodeRabbit paused, config-skipped, cancelled, failed, rate-limited or with unresolved threads fails with an actionable message until fixed or waived", () => {
+  const badChecks = {
+    paused: coderabbit({ conclusion: "SKIPPED", title: "Review paused" }),
+    autoDisabled: coderabbit({ conclusion: "SKIPPED", title: "Review skipped: automatic reviews are disabled" }),
+    excludedLabel: coderabbit({ conclusion: "SKIPPED", title: "Review skipped: excluded by label configuration" }),
+    blankSkipped: coderabbit({ conclusion: "SKIPPED", title: "" }),
+    neutralPaused: coderabbit({ conclusion: "NEUTRAL", title: "Review paused" }),
+    neutralRateLimited: coderabbit({ conclusion: "NEUTRAL", title: "Review rate limited" }),
+    neutralHyphenRateLimited: coderabbit({ conclusion: "NEUTRAL", title: "Rate-limited" }),
+    neutralLimits: coderabbit({ conclusion: "NEUTRAL", title: "Review limits reached" }),
+    cancelled: coderabbit({ conclusion: "CANCELLED", title: "Review cancelled" }),
+    rateLimited: coderabbit({ conclusion: "FAILURE", title: "Review limit reached" }),
+    timedOut: coderabbit({ conclusion: "TIMED_OUT", title: "" }),
+    actionRequired: coderabbit({ conclusion: "ACTION_REQUIRED", title: "" }),
   };
-  for (const [name, codex] of Object.entries(cases)) {
-    assert.equal(evalGate({ contexts: green(), codex }).state, "failure", name);
-    assert.equal(evalGate({ contexts: green(), codex, labels: [gate.CODEX_WAIVED] }).state, "success", name);
+  for (const [name, check] of Object.entries(badChecks)) {
+    const verdict = evalGate({ contexts: [conventions(), check] });
+    assert.equal(verdict.state, "failure", name);
+    assert.match(verdict.reasons.join("\n"), /@coderabbitai review.*ai-review-waived.*codex-waived/, name);
+    assert.equal(evalGate({ contexts: [conventions(), check], labels: [gate.AI_REVIEW_WAIVED] }).state, "success", name);
+    assert.equal(evalGate({ contexts: [conventions(), check], labels: [gate.CODEX_WAIVED] }).state, "success", name);
   }
-  assert.match(evalGate({ contexts: green(), codex: cases.unresolved }).reasons.join("\n"), /Codex left unresolved findings/);
-  const resolved = codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: false })]);
-  assert.equal(evalGate({ contexts: green(), codex: resolved }).state, "success");
-  const undecided = codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: null })]);
-  assert.equal(evalGate({ contexts: green(), codex: undecided }).state, "pending");
+  assert.match(evalGate({ contexts: [conventions(), badChecks.paused] }).reasons.join("\n"), /`Review paused`/);
+  assert.match(evalGate({ contexts: [conventions(), badChecks.neutralRateLimited] }).reasons.join("\n"), /`Review rate limited`/);
+  assert.match(evalGate({ contexts: [conventions(), badChecks.rateLimited] }).reasons.join("\n"), /`Review limit reached`/);
 });
 
-test("only Codex's own bot comment counts, and its review of the head wins over an older summary", () => {
-  const impostors = [
-    codexComment(HEAD, {}, { __typename: "User", login: gate.CODEX_APP }),
-    codexComment(HEAD, {}, { __typename: "Bot", login: "coderabbitai" }),
-    codexComment(HEAD, {}, null),
-    { author: CODEX_BOT, body: "<!-- codex-review-state:v1 {not json} -->" },
-    { author: CODEX_BOT, body: "Codex Review Summary" },
+test("a newer CodeRabbit check run in the same suite supersedes an older paused or completed run", () => {
+  const paused = coderabbit({ id: 100, suiteId: 42, conclusion: "SKIPPED", title: "Review paused" });
+  const finished = coderabbit({ id: 200, suiteId: 42, conclusion: "SUCCESS", title: "Finished" });
+  const rerun = coderabbit({ id: 300, suiteId: 42, status: "IN_PROGRESS", conclusion: "", title: "Review in progress" });
+  assert.equal(evalGate({ contexts: [conventions(), paused, finished] }).state, "success");
+  assert.equal(evalGate({ contexts: [conventions(), finished, paused] }).state, "success");
+  assert.equal(evalGate({ contexts: [conventions(), finished, rerun] }).state, "pending");
+});
+
+test("unresolved CodeRabbit review threads block even when the CodeRabbit check succeeded, while resolved, non-CodeRabbit or impostor threads do not", () => {
+  const oneUnresolved = coderabbitOf([crThread({ isResolved: false })]);
+  const verdict = evalGate({ contexts: green(), coderabbit: oneUnresolved });
+  assert.equal(verdict.state, "failure");
+  assert.match(verdict.reasons.join("\n"), /CodeRabbit left 1 unresolved review thread: fix and resolve it, or add `ai-review-waived` \/ `codex-waived`/);
+  assert.equal(evalGate({ contexts: green(), coderabbit: oneUnresolved, labels: [gate.AI_REVIEW_WAIVED] }).state, "success");
+  assert.equal(evalGate({ contexts: green(), coderabbit: oneUnresolved, labels: [gate.CODEX_WAIVED] }).state, "success");
+
+  const twoUnresolved = coderabbitOf([crThread({ isResolved: false }), crThread({ isResolved: false })]);
+  assert.match(evalGate({ contexts: green(), coderabbit: twoUnresolved }).reasons.join("\n"), /CodeRabbit left 2 unresolved review threads: fix and resolve them/);
+
+  const nonBlocking = coderabbitOf([
+    crThread({ isResolved: true }),
+    crThread({ isResolved: false, author: { __typename: "User", login: "someone" } }),
+    crThread({ isResolved: false, author: { __typename: "User", login: gate.CODERABBIT_APP } }),
+    crThread({ isResolved: false, author: CODEX_BOT }),
+    crThread({ isResolved: false, author: null }),
+  ]);
+  assert.equal(evalGate({ contexts: green(), coderabbit: nonBlocking }).state, "success");
+
+  assert.equal(evalGate({ contexts: green(), coderabbit: null }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), coderabbit: coderabbitOf([], gate.THREAD_PAGE + 1) }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), coderabbit: coderabbitOf([null]) }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), coderabbit: coderabbitOf([crThread({ isResolved: false, comments: null })]) }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), coderabbit: coderabbitOf([crThread({ isResolved: false, comments: { nodes: [null] } })]) }).state, "pending");
+  assert.equal(evalGate({ contexts: green(), coderabbit: coderabbitOf([crThread({ isResolved: false }), null]) }).state, "failure");
+});
+
+test("a failed or stale Codex summary never blocks when CodeRabbit reviewed the head cleanly, and only a completed clean Codex review on this head stands in for CodeRabbit", () => {
+  const codexQuotaFailed = codexOf([codexComment(HEAD, { status: "failed", has_any_findings: true, has_unresolved_findings: true })]);
+  assert.equal(evalGate({ contexts: green(), codex: codexQuotaFailed }).state, "success");
+
+  const notClean = [
+    codexOf([]),
     null,
+    codexOf([codexComment(HEAD, { status: "running", has_any_findings: null, has_unresolved_findings: null })]),
+    codexOf([codexComment("b".repeat(40))]),
+    codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: true })]),
+    codexOf([codexComment(HEAD, { status: "failed", has_any_findings: null, has_unresolved_findings: null })]),
+    codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: null })]),
+    codexOf([codexComment(HEAD, {}, { __typename: "User", login: gate.CODEX_APP })]),
+    codexOf([codexComment(HEAD, {}, { __typename: "Bot", login: gate.CODERABBIT_APP })]),
   ];
-  for (const comment of impostors) assert.equal(evalGate({ contexts: green(), codex: codexOf([comment]) }).state, "pending", JSON.stringify(comment));
-  const older = codexComment("b".repeat(40));
-  assert.equal(evalGate({ contexts: green(), codex: codexOf([codexComment(HEAD), older]) }).state, "success");
-  assert.equal(evalGate({ contexts: green(), codex: codexOf([older, codexComment(HEAD, { has_unresolved_findings: true })]) }).state, "failure");
-});
-
-test("a Codex review that says running but has gone quiet still waits, and the gate says how to restart it", () => {
-  const now = Date.parse("2026-12-22T01:00:00Z");
-  const at = (minutes) => new Date(now - minutes * 60_000).toISOString();
-  const summary = (minutes) => ({ ...codexComment(HEAD, { status: "running", has_any_findings: null, has_unresolved_findings: null }), updatedAt: at(minutes) });
-  const clean = (minutes) => ({ author: CODEX_BOT, updatedAt: at(minutes), body: `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues.\n\n**Reviewed commit:** \`${HEAD.slice(0, 10)}\`` });
-  const person = { author: { __typename: "User", login: "someone" }, updatedAt: at(1), body: "still waiting" };
-  const verdict = (nodes, unread = 0) => evalGate({ contexts: green(), codex: gate.codexFacts({ headRefOid: HEAD, comments: { totalCount: nodes.length + unread, nodes } }, now) });
-  for (const [nodes, unread, stuck] of [
-    [[summary(36), clean(38)], 0, true],
-    [[summary(36), person], 0, true],
-    [[summary(14)], 0, false],
-    [[summary(36), clean(3)], 0, false],
-    [[summary(36)], 1, false],
-    [[{ ...summary(36), updatedAt: undefined }], 0, false],
-  ]) {
-    const { state, reasons } = verdict(nodes, unread);
-    assert.equal(state, "pending", "a commit's first ten characters never prove which commit Codex read");
-    assert.equal(/said nothing for over 15 minutes, so it may be stuck \(comment `@codex review`/.test(reasons.join("\n")), stuck);
+  for (const codex of notClean) {
+    assert.equal(gate.codexPassedOnHead(codex), false, JSON.stringify(codex));
+    assert.equal(evalGate({ contexts: [conventions()], codex }).state, "pending", JSON.stringify(codex));
   }
+  const older = codexComment("b".repeat(40));
+  assert.equal(evalGate({ contexts: [conventions()], codex: codexOf([codexComment(HEAD), older]) }).state, "success");
+  assert.equal(evalGate({ contexts: [conventions()], codex: codexOf([codexComment(HEAD, { has_any_findings: true, has_unresolved_findings: false })]) }).state, "success");
 });
 
-test("a waived Codex review never waives a failed check", () => {
-  assert.equal(evalGate({ contexts: [...green(), run("Mac", "build", { conclusion: "FAILURE" })], codex: codexOf([]), labels: [gate.CODEX_WAIVED] }).state, "failure");
+test("a waived AI review never waives a failed check", () => {
+  assert.equal(evalGate({ contexts: [conventions(), run("Mac", "build", { conclusion: "FAILURE" })], labels: [gate.AI_REVIEW_WAIVED] }).state, "failure");
+  assert.equal(evalGate({ contexts: [conventions(), run("Mac", "build", { conclusion: "FAILURE" })], labels: [gate.CODEX_WAIVED] }).state, "failure");
+  assert.ok(gate.LABEL_SPECS.some((spec) => spec.name === gate.AI_REVIEW_WAIVED));
   assert.ok(gate.LABEL_SPECS.some((spec) => spec.name === gate.CODEX_WAIVED));
   assert.ok(!gate.LABEL_SPECS.some((spec) => spec.name === "greptile-waived"));
 });
 
-test("a stale greptile-waived label is harmless: it neither blocks nor waives Codex", () => {
+test("a stale greptile-waived label is harmless: it neither blocks nor waives CodeRabbit", () => {
   assert.equal(evalGate({ contexts: green(), labels: ["greptile-waived"] }).state, "success");
-  assert.equal(evalGate({ contexts: green(), codex: codexOf([]), labels: ["greptile-waived"] }).state, "pending");
+  assert.equal(evalGate({ contexts: [conventions()], labels: ["greptile-waived"] }).state, "pending");
 });
 
 test("Land evaluates every repository shard in the same Checks suite", () => {
   const shards = [1, 2, 3, 4].map((n) => run("Checks", `repository, vouch and stale tests (${n}/4)`, { suiteId: 1 }));
-  const contexts = [conventions(), greptile(), ...shards];
+  const contexts = [conventions(), coderabbit(), greptile(), ...shards];
   assert.equal(evalGate({ contexts }).state, "success");
   for (const shard of shards) {
     shard.conclusion = "FAILURE";
@@ -439,7 +488,14 @@ test("the gate filters label events to gate labels while polling checks and Code
 
 test("the labels the gate reads are the ones that re-run it", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  for (const name of [gate.HOLD, gate.CODEX_WAIVED, gate.UI_APPROVED, "vouch:trusted", "vouch:unvouched", "vouch:denounced"]) assert.ok(land.includes(`"${name}"`), name);
+  for (const name of [gate.HOLD, gate.AI_REVIEW_WAIVED, gate.CODEX_WAIVED, gate.UI_APPROVED, "vouch:trusted", "vouch:unvouched", "vouch:denounced"]) assert.ok(land.includes(`"${name}"`), name);
+});
+
+test(".coderabbit.yaml enables automatic reviews for non-draft vouched or run-ci PRs", () => {
+  const config = YAML.parse(fs.readFileSync(path.resolve(__dirname, "..", "..", ".coderabbit.yaml"), "utf8"));
+  assert.equal(config.reviews?.auto_review?.enabled, true);
+  assert.equal(config.reviews?.auto_review?.drafts, false);
+  assert.deepEqual(config.reviews?.auto_review?.labels, ["vouch:trusted", "run-ci"]);
 });
 
 
@@ -455,12 +511,13 @@ test("events map to the head and the pull requests they name", () => {
 
 const sha = (n) => String(n).repeat(40).slice(0, 40);
 const conventionsNode = { __typename: "CheckRun", databaseId: 3, name: "conventions", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 30, app: { slug: "github-actions" }, workflowRun: { databaseId: 300, event: "pull_request", workflow: { name: "Conventions" } } } };
+const coderabbitNode = { __typename: "CheckRun", databaseId: 5, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Finished", checkSuite: { databaseId: 25, app: { slug: "coderabbitai" }, workflowRun: null } };
 const greptileNode = { __typename: "CheckRun", databaseId: 2, name: "Greptile Review", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 20, app: { slug: "greptile-apps" }, workflowRun: null } };
 const linkedNode = { __typename: "CheckRun", databaseId: 4, name: "linked-issue", status: "COMPLETED", conclusion: "SUCCESS", checkSuite: { databaseId: 31, app: { slug: "github-actions" }, workflowRun: { databaseId: 301, event: "pull_request_target", workflow: { name: "Linked issue" } } } };
 const failedNode = { __typename: "CheckRun", databaseId: 40, name: "late", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { databaseId: 41, app: { slug: "github-actions" }, workflowRun: { databaseId: 400, event: "pull_request", workflow: { name: "Mac" } } } };
 const gateNode = (status, conclusion, title, id = 9) => ({ __typename: "CheckRun", databaseId: id, name: gate.GATE, status, conclusion, title, checkSuite: { databaseId: 90, app: { slug: "github-actions" }, workflowRun: null } });
 
-function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(number), baseOid = sha(9), labels = [], defaultLabels = ["vouch:trusted", "land"], contexts = [conventionsNode, greptileNode], hasNextPage = false, oid, updatedAt = new Date().toISOString(), suites = [], autoMerge = false, base = "main", repoName = "o/r", body = "Closes #12", bodyHTML = `<p>${body}</p>`, closing = [12], closingTotal, author = { __typename: "User", login: "someone" }, files = ["crates/ardia-state/src/lib.rs"], fileTotal, moreFiles = false, fileCursor = "f1", codex = {}, comments } = {}) {
+function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(number), baseOid = sha(9), labels = [], defaultLabels = ["vouch:trusted", "land"], contexts = [conventionsNode, coderabbitNode, greptileNode], hasNextPage = false, oid, updatedAt = new Date().toISOString(), suites = [], autoMerge = false, base = "main", repoName = "o/r", body = "Closes #12", bodyHTML = `<p>${body}</p>`, closing = [12], closingTotal, author = { __typename: "User", login: "someone" }, files = ["crates/ardia-state/src/lib.rs"], fileTotal, moreFiles = false, fileCursor = "f1", codex = null, comments, reviewThreads = { totalCount: 0, nodes: [] } } = {}) {
   const allLabels = [...defaultLabels, ...labels];
   return {
     number,
@@ -479,11 +536,12 @@ function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(num
     autoMergeRequest: autoMerge ? { enabledAt: updatedAt } : null,
     labels: { totalCount: allLabels.length, nodes: allLabels.map((name) => ({ name })) },
     comments: comments || { totalCount: codex ? 1 : 0, nodes: codex ? [codexComment(head, codex)] : [] },
+    reviewThreads,
     commits: { nodes: [{ commit: { oid: oid || head, checkSuites: { totalCount: suites.length, nodes: suites }, statusCheckRollup: { contexts: { pageInfo: { hasNextPage, endCursor: "c" }, nodes: contexts } } } }] },
   };
 }
 
-function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, prFiles = {}, prFilesError = null, revisions = {} } = {}) {
+function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, threadPages = {}, threadError = null, prFiles = {}, prFilesError = null, revisions = {} } = {}) {
   const calls = [];
   const sweepQueue = [...sweepPages];
   const listQueue = [...listPages];
@@ -546,6 +604,16 @@ function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], list
       if (query.includes("associatedPullRequests")) {
         return { repository: { object: { associatedPullRequests: { nodes: (search[variables.sha] || []).map((number) => ({ number, state: "OPEN", headRefOid: variables.sha })) } } } };
       }
+      if (query.includes("headRefOid reviewThreads(first:")) {
+        if (threadError) throw threadError;
+        const [head, nodes, more, pageInfo, totalCount] = (threadPages[variables.number] || {})[variables.after] || [null, null, false];
+        if (!nodes) throw new Error(`no thread page after ${variables.after}`);
+        const reviewThreads = { nodes };
+        if (totalCount !== undefined) reviewThreads.totalCount = totalCount;
+        if (pageInfo === undefined) reviewThreads.pageInfo = { hasNextPage: more, endCursor: more ? `${variables.after}+` : null };
+        else if (pageInfo !== null) reviewThreads.pageInfo = pageInfo;
+        return { repository: { pullRequest: { headRefOid: head, reviewThreads } } };
+      }
       if (query.includes("headRefOid baseRefOid files(")) {
         const [head, paths, more, pageInfo, baseOid = sha(9), totalCount] = (filePages[variables.number] || {})[variables.after] || [null, null, false];
         if (!paths) throw new Error(`no file page after ${variables.after}`);
@@ -585,13 +653,13 @@ function fakeGithub({ pulls = {}, search = {}, queue = [], sweepPages = [], list
 const REPO = { owner: "o", repo: "r" };
 const writes = (github) => github.calls.filter((call) => call.kind === "create" || call.kind === "update");
 
-test("Codex editing its summary on a PR gates that PR's current head, and a comment on an issue gates nothing", async () => {
+test("a comment on a PR gates that PR's current head, and a comment on an issue gates nothing", async () => {
   const github = fakeGithub({ pulls: { 5: graphNode({ number: 5 }) } });
   await gate.run({ github, context: { repo: REPO, eventName: "issue_comment", payload: { issue: { number: 5, pull_request: { url: "u" } }, comment: { user: { login: "chatgpt-codex-connector[bot]" } } } }, core: null });
   const [create] = writes(github);
   assert.equal(create.params.head_sha, sha(5));
   assert.equal(create.params.conclusion, "success");
-  const blocked = fakeGithub({ pulls: { 6: graphNode({ number: 6, codex: { has_any_findings: true, has_unresolved_findings: true } }) } });
+  const blocked = fakeGithub({ pulls: { 6: graphNode({ number: 6, reviewThreads: { totalCount: 1, nodes: [crThread({ isResolved: false })] } }) } });
   await gate.run({ github: blocked, context: { repo: REPO, eventName: "issue_comment", payload: { issue: { number: 6, pull_request: { url: "u" } } } }, core: null });
   assert.equal(writes(blocked)[0].params.conclusion, "failure");
   const issue = fakeGithub();
@@ -599,12 +667,12 @@ test("Codex editing its summary on a PR gates that PR's current head, and a comm
   assert.deepEqual(issue.calls, []);
 });
 
-test("a PR whose Codex summary reviewed an older head waits for Codex on the new one", async () => {
-  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, comments: { totalCount: 1, nodes: [codexComment(sha(4))] } }) } });
+test("a PR with no CodeRabbit check and only an older Codex summary waits for CodeRabbit on the new head", async () => {
+  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, contexts: [conventionsNode], comments: { totalCount: 1, nodes: [codexComment(sha(4))] } }) } });
   await gate.gateHead(github, REPO, sha(5), [5], null);
   const [create] = writes(github);
   assert.equal(create.params.status, "in_progress");
-  assert.match(create.params.output.title, /^Waiting: Codex hasn't finished reviewing this head/);
+  assert.match(create.params.output.title, /^Waiting: CodeRabbit hasn't finished reviewing this head/);
 });
 
 test("a pull request event writes the gate on its head", async () => {
@@ -641,7 +709,7 @@ test("a pending verdict updates the open gate run instead of adding one", async 
 });
 
 test("an unchanged verdict writes nothing, which keeps the token's budget", async () => {
-  const github = fakeGithub({ pulls: { 1: graphNode({ contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }) } });
+  const github = fakeGithub({ pulls: { 1: graphNode({ contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }) } });
   await gate.gateHead(github, REPO, sha(1), [1], null);
   assert.deepEqual(writes(github), []);
 });
@@ -675,7 +743,7 @@ test("a fork's run, which lists no pull requests, is found by its head", async (
 
 test("the sweep hands on only the heads whose verdict changed", async () => {
   const github = fakeGithub({
-    sweepPages: [{ nodes: [graphNode({ number: 1, contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }), graphNode({ number: 2, labels: ["hold"] }), graphNode({ number: 3, hasNextPage: true })] }],
+    sweepPages: [{ nodes: [graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }), graphNode({ number: 2, labels: ["hold"] }), graphNode({ number: 3, hasNextPage: true })] }],
   });
   const changed = [];
   await gate.sweep(github, REPO, null, { write: async (head) => { changed.push(head); } });
@@ -760,9 +828,9 @@ test("a green written from a read that a hold overtook is replaced, even when th
 
 test("a waiting PR is read again every minute until its checks finish, without another run", async () => {
   const clock = serveClock();
-  const pull = graphNode({ number: 1, contexts: [conventionsNode, runningNode, waitingGate()] });
+  const pull = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
   const github = fakeGithub({ queue: () => {
-    if (clock.minutes() >= 7) pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, { ...failedNode, conclusion: "SUCCESS" }, writes(github).length ? greenGate() : waitingGate()];
+    if (clock.minutes() >= 7) pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, coderabbitNode, { ...failedNode, conclusion: "SUCCESS" }, writes(github).length ? greenGate() : waitingGate()];
     return [pull];
   }, sweepPages: Array.from({ length: 20 }, () => ({ nodes: [] })), pulls: { 1: pull } });
   await gate.serve({ github, context: finishedElsewhere, core: null, ...clock });
@@ -812,14 +880,14 @@ test("serve() turns a PR green within two minutes after its last check and Codex
 test("a shepherd wake dispatch gates both fork PRs (missing from associatedPullRequests) and reruns of failed jobs", async () => {
   const dispatch = { repo: REPO, eventName: "workflow_dispatch", payload: {} };
   const forkHead = sha(42);
-  const forkPull = graphNode({ number: 42, head: forkHead, contexts: [conventionsNode, waitingGate()] });
+  const forkPull = graphNode({ number: 42, head: forkHead, contexts: [conventionsNode, coderabbitNode, waitingGate()] });
   const forkGithub = fakeGithub({ pulls: { 42: forkPull }, search: { [forkHead]: [] }, sweepPages: [{ nodes: [] }, { nodes: [] }] });
   await gate.serve({ github: forkGithub, context: dispatch, core: null, sha: forkHead, numbers: "42", ...serveClock() });
   assert.deepEqual(writes(forkGithub).map(({ kind, params }) => [kind, params.conclusion]), [["update", "success"]]);
 
   const rerunHead = sha(43);
   const passedRerun = { ...failedNode, databaseId: 90, checkSuite: { ...failedNode.checkSuite, databaseId: 91 }, conclusion: "SUCCESS" };
-  const rerunPull = graphNode({ number: 43, head: rerunHead, contexts: [conventionsNode, failedNode, passedRerun, gateNode("COMPLETED", "FAILURE", "Blocked: Failed: Mac / late")] });
+  const rerunPull = graphNode({ number: 43, head: rerunHead, contexts: [conventionsNode, coderabbitNode, failedNode, passedRerun, gateNode("COMPLETED", "FAILURE", "Blocked: Failed: Mac / late")] });
   const rerunGithub = fakeGithub({ pulls: { 43: rerunPull }, sweepPages: [{ nodes: [] }, { nodes: [] }] });
   await gate.serve({ github: rerunGithub, context: dispatch, core: null, sha: rerunHead, numbers: "43", ...serveClock() });
   assert.deepEqual(writes(rerunGithub).map(({ kind, params }) => [kind, params.conclusion]), [["create", "success"]]);
@@ -851,7 +919,7 @@ test("a request that hangs ends the whole run, so a late answer can't write afte
 });
 
 test("two PRs on one settled head count as nothing changed, still wait when it waits, and a bad dispatch input fails", async () => {
-  for (const [contexts, waits] of [[[conventionsNode, greenGate()], false], [[conventionsNode, runningNode, waitingGate()], true]]) {
+  for (const [contexts, waits] of [[[conventionsNode, coderabbitNode, greenGate()], false], [[conventionsNode, coderabbitNode, runningNode, waitingGate()], true]]) {
     const pair = [5, 6].map((number) => graphNode({ number, head: sha(7), contexts }));
     const title = waits ? "Waiting: #5: Running: Mac / late (+1 more)" : "Ready to land";
     for (const pull of pair) pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = contexts.map((node) => (node.name === gate.GATE ? { ...node, title } : node));
@@ -906,7 +974,7 @@ test("only a scheduled or manual run looks back three days, once, and events loo
 
 test("a run stops at its limit while a PR still waits, and a pass that failed is tried again", async () => {
   const clock = serveClock();
-  const stuck = graphNode({ number: 1, contexts: [conventionsNode, runningNode, waitingGate()] });
+  const stuck = graphNode({ number: 1, contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()] });
   let reads = 0;
   const github = fakeGithub({ queue: () => {
     reads += 1;
@@ -943,7 +1011,7 @@ test("the sweep stops at PRs quiet for days but still gates any with auto-merge 
   const github = fakeGithub({
     sweepPages: [{ more: true, nodes: [graphNode({ number: 1, labels: ["hold"], updatedAt: new Date(now).toISOString() }), graphNode({ number: 2, labels: ["hold"], updatedAt: old })] }],
     listPages: [[{ number: 1, headRefOid: sha(1), autoMergeRequest: { enabledAt: old } }, { number: 2, headRefOid: sha(2), autoMergeRequest: null }, { number: 6, headRefOid: sha(6), autoMergeRequest: { enabledAt: old } }, { number: 7, headRefOid: sha(7), autoMergeRequest: { enabledAt: old } }]],
-    pulls: { 6: graphNode({ number: 6, labels: ["hold"], updatedAt: old }), 7: graphNode({ number: 7, updatedAt: old, contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }) },
+    pulls: { 6: graphNode({ number: 6, labels: ["hold"], updatedAt: old }), 7: graphNode({ number: 7, updatedAt: old, contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] }) },
   });
   const changed = [];
   await gate.sweep(github, REPO, null, { now, write: async (head) => { changed.push(head); } });
@@ -1020,7 +1088,7 @@ test("only the newest run of each workflow counts, so a job renamed in a re-run 
 });
 
 test("PRs sharing a head on different sweep pages are judged together", async () => {
-  const github = fakeGithub({ sweepPages: [{ more: true, nodes: [graphNode({ number: 1, head: sha(9), contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] })] }, { nodes: [graphNode({ number: 2, head: sha(9), labels: ["hold"] })] }] });
+  const github = fakeGithub({ sweepPages: [{ more: true, nodes: [graphNode({ number: 1, head: sha(9), contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] })] }, { nodes: [graphNode({ number: 2, head: sha(9), labels: ["hold"] })] }] });
   const changed = [];
   await gate.sweep(github, REPO, null, { write: async (head) => { changed.push(head); } });
   assert.deepEqual(changed, [sha(9)]);
@@ -1073,7 +1141,7 @@ test("the gate checks the closing issue itself on every run, so a description th
 test("the retired Linked issue workflow's old runs on a head, failed or never started, no longer hold the gate", async () => {
   const suites = [{ databaseId: 77, status: "COMPLETED", conclusion: "STARTUP_FAILURE", app: { slug: "github-actions" }, workflowRun: { databaseId: 4242, event: "pull_request_target", workflow: { name: "Linked issue" } } }];
   const failedCheck = { ...linkedNode, conclusion: "FAILURE" };
-  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, contexts: [conventionsNode, greptileNode, failedCheck], suites }) } });
+  const github = fakeGithub({ pulls: { 5: graphNode({ number: 5, contexts: [conventionsNode, coderabbitNode, greptileNode, failedCheck], suites }) } });
   await gate.gateHead(github, REPO, sha(5), [5], null);
   assert.equal(writes(github)[0].params.conclusion, "success");
   const other = [{ ...suites[0], workflowRun: { ...suites[0].workflowRun, workflow: { name: "Vouch" } } }];
@@ -1207,7 +1275,7 @@ test("closing references GitHub counts but the gate can't read never pass, and a
 });
 
 test("the sweep judges a stacked PR's closing references the way its own run does, so it doesn't re-dispatch an unchanged head", async () => {
-  const done = graphNode({ number: 5, base: "stack/a", closing: [], body: "Closes #12", contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] });
+  const done = graphNode({ number: 5, base: "stack/a", closing: [], body: "Closes #12", contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "SUCCESS", "Ready to land")] });
   const github = fakeGithub({ sweepPages: [{ nodes: [done] }], issues: { 12: "Issue" } });
   const changed = [];
   await gate.sweep(github, REPO, null, { write: async (head) => { changed.push(head); } });
@@ -1438,7 +1506,7 @@ const SHOT = "https://github.com/user-attachments/assets/2a3b4c5d-6e7f-4a8b-9c0d
 const PRIVATE_VIDEO = "https://private-user-images.githubusercontent.com/134207149/730668263-c2394990-5d7d-4994-9d8f-5cd93fbe113b.mp4?jwt=tok";
 const PRIVATE_PNG_A = "https://private-user-images.githubusercontent.com/61931072/1-a.png?jwt=tok1";
 const PRIVATE_PNG_B = "https://private-user-images.githubusercontent.com/61931072/2-b.png?jwt=tok2";
-const uiPull = ({ body = "Closes #12", bodyHTML = `<p>${body}</p>`, files = [UI_FILE], labels = [], author, repoName = "ardia-browser/ardia", uiSurface = { state: "clean" } } = {}) => ({ ...gate.toPull(graphNode({ body, bodyHTML, files, labels, author, repoName }), [conventionsNode, greptileNode].map(gate.normalizeContext), true), uiSurface });
+const uiPull = ({ body = "Closes #12", bodyHTML = `<p>${body}</p>`, files = [UI_FILE], labels = [], author, repoName = "ardia-browser/ardia", uiSurface = { state: "clean" } } = {}) => ({ ...gate.toPull(graphNode({ body, bodyHTML, files, labels, author, repoName }), [conventionsNode, coderabbitNode, greptileNode].map(gate.normalizeContext), true), uiSurface });
 const verdictOf = (pull) => gate.evaluate(pull);
 
 test("a UI PR with no screenshot or video in its description fails the gate and says what to add", () => {
@@ -1594,7 +1662,7 @@ test("the gate's PR query and the shepherd's read bodyHTML and changed files wit
 });
 
 test("the sweep judges a UI PR's visual proof the way its own run does", async () => {
-  const blocked = graphNode({ number: 4, files: [UI_FILE], contexts: [conventionsNode, greptileNode, gateNode("COMPLETED", "FAILURE", gate.gateTitle(verdictOf(uiPull())))] });
+  const blocked = graphNode({ number: 4, files: [UI_FILE], contexts: [conventionsNode, coderabbitNode, greptileNode, gateNode("COMPLETED", "FAILURE", gate.gateTitle(verdictOf(uiPull())))] });
   const github = fakeGithub({ sweepPages: [{ nodes: [blocked] }] });
   const changed = [];
   await gate.sweep(github, REPO, null, { write: async (head) => { changed.push(head); } });
@@ -1818,7 +1886,7 @@ function hideAppsBehindIpAllowList(github, extraErrors = () => []) {
 
 const cursorRunNode = { __typename: "CheckRun", databaseId: 6, name: "Cursor Bugbot", status: "COMPLETED", conclusion: "NEUTRAL", title: "", checkSuite: { databaseId: 61, app: { slug: "cursor" }, workflowRun: null } };
 const cursorSuiteNode = { databaseId: 61, status: "COMPLETED", conclusion: "NEUTRAL", app: { slug: "cursor" }, workflowRun: null };
-const reviewedByCursor = (options = {}) => graphNode({ contexts: [conventionsNode, greptileNode, cursorRunNode], suites: [cursorSuiteNode], ...options });
+const reviewedByCursor = (options = {}) => graphNode({ contexts: [conventionsNode, coderabbitNode, greptileNode, cursorRunNode], suites: [cursorSuiteNode], ...options });
 
 function recordingCore() {
   const warnings = [];
@@ -2101,7 +2169,7 @@ test("serve() reuses issue, visual, and UI surface caches across passes and into
     body: "Closes #12",
     bodyHTML: `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`,
     files: [UI_FILE],
-    contexts: [conventionsNode, runningNode, waitingGate()],
+    contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate()],
   });
   const waitingGate2 = () => gateNode("IN_PROGRESS", null, "Waiting: Running: Mac / late", 10);
   const pagedPull = graphNode({
@@ -2112,7 +2180,7 @@ test("serve() reuses issue, visual, and UI surface caches across passes and into
     fileTotal: 2,
     body: "Closes #12",
     bodyHTML: "<p>Closes #12</p>",
-    contexts: [conventionsNode, runningNode, waitingGate2()],
+    contexts: [conventionsNode, coderabbitNode, runningNode, waitingGate2()],
   });
   let fileQueries = 0;
   let issueQueries = 0;
@@ -2120,8 +2188,8 @@ test("serve() reuses issue, visual, and UI surface caches across passes and into
     queue: () => {
       if (clock.minutes() >= 5) {
         const done = { ...failedNode, conclusion: "SUCCESS" };
-        uiPull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, done, writes(github).some((w) => w.params.head_sha === sha(1) || w.params.check_run_id === 9) ? greenGate() : waitingGate()];
-        pagedPull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, done, writes(github).some((w) => w.params.head_sha === sha(2) || w.params.check_run_id === 10) ? greenGate() : waitingGate2()];
+        uiPull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, coderabbitNode, done, writes(github).some((w) => w.params.head_sha === sha(1) || w.params.check_run_id === 9) ? greenGate() : waitingGate()];
+        pagedPull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [conventionsNode, coderabbitNode, done, writes(github).some((w) => w.params.head_sha === sha(2) || w.params.check_run_id === 10) ? greenGate() : waitingGate2()];
       }
       return [uiPull, pagedPull];
     },
@@ -2176,12 +2244,12 @@ test("serve() does not cache a truncated UI surface patch across passes and sett
     number: 1,
     files: [UI_FILE],
     bodyHTML: videoBody,
-    contexts: [conventionsNode],
+    contexts: [conventionsNode, coderabbitNode],
   });
   let listCalls = 0;
   const github = fakeGithub({
     queue: () => {
-      pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = gateWritten ? [conventionsNode, gateWritten] : [conventionsNode];
+      pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = gateWritten ? [conventionsNode, coderabbitNode, gateWritten] : [conventionsNode, coderabbitNode];
       return [pull];
     },
     sweepPages: Array.from({ length: 10 }, () => ({ nodes: [] })),
@@ -2209,4 +2277,46 @@ test("serve() does not cache a truncated UI surface patch across passes and sett
     writes(github).map(({ kind, params }) => [kind, params.conclusion || params.status]),
     [["create", "in_progress"], ["update", "success"]],
   );
+});
+
+test("a PR with more than 100 review threads paginates remaining pages before deciding CodeRabbit completeness", async () => {
+  const resolvedPage = Array.from({ length: 100 }, () => crThread({ isResolved: true }));
+  const firstPage = { totalCount: 101, pageInfo: { hasNextPage: true, endCursor: "t1" }, nodes: resolvedPage };
+
+  const allResolved = fakeGithub({
+    pulls: { 5: graphNode({ number: 5, reviewThreads: firstPage }) },
+    threadPages: { 5: { t1: [sha(5), [crThread({ isResolved: true })], false, undefined, 101] } },
+  });
+  await gate.gateHead(allResolved, REPO, sha(5), [5], null);
+  assert.equal(writes(allResolved)[0].params.conclusion, "success");
+
+  const unresolvedOnPage2 = fakeGithub({
+    pulls: { 6: graphNode({ number: 6, reviewThreads: firstPage }) },
+    threadPages: { 6: { t1: [sha(6), [crThread({ isResolved: false })], false, undefined, 101] } },
+  });
+  await gate.gateHead(unresolvedOnPage2, REPO, sha(6), [6], null);
+  assert.equal(writes(unresolvedOnPage2)[0].params.conclusion, "failure");
+  assert.match(writes(unresolvedOnPage2)[0].params.output.summary, /CodeRabbit left 1 unresolved review thread/);
+
+  const pageError = fakeGithub({
+    pulls: { 7: graphNode({ number: 7, reviewThreads: firstPage }) },
+    threadError: Object.assign(new Error("Server Error"), { status: 502 }),
+  });
+  await gate.gateHead(pageError, REPO, sha(7), [7], null);
+  assert.equal(writes(pageError)[0].params.status, "in_progress");
+  assert.match(writes(pageError)[0].params.output.title, /^Waiting: CodeRabbit hasn't finished reviewing this head/);
+
+  const movedHead = fakeGithub({
+    pulls: { 8: graphNode({ number: 8, reviewThreads: firstPage }) },
+    threadPages: { 8: { t1: [sha(9), [crThread({ isResolved: true })], false, undefined, 101] } },
+  });
+  await gate.gateHead(movedHead, REPO, sha(8), [8], null);
+  assert.equal(writes(movedHead)[0].params.status, "in_progress");
+
+  const countChanged = fakeGithub({
+    pulls: { 9: graphNode({ number: 9, reviewThreads: firstPage }) },
+    threadPages: { 9: { t1: [sha(9), [crThread({ isResolved: true })], false, undefined, 102] } },
+  });
+  await gate.gateHead(countChanged, REPO, sha(9), [9], null);
+  assert.equal(writes(countChanged)[0].params.status, "in_progress");
 });

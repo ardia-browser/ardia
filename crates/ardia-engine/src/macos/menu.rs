@@ -1,6 +1,8 @@
 mod profiles;
+mod shared_bookmarks;
 
 pub use profiles::ProfileEntry;
+pub use shared_bookmarks::{MenuBookmarks, SharedBookmarks};
 use std::ffi::c_char;
 
 use serde::Serialize;
@@ -103,13 +105,6 @@ pub struct MenuBookmark {
     pub children: Option<Vec<MenuBookmark>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct MenuBookmarks {
-    pub recent: Vec<MenuBookmark>,
-    pub bar: Vec<MenuBookmark>,
-    pub other: Vec<MenuBookmark>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MenuContext {
     pub app_name: String,
@@ -118,7 +113,7 @@ pub struct MenuContext {
     pub recently_closed: Vec<MenuEntry>,
     pub recently_closed_groups: Vec<MenuEntry>,
     pub extensions: Vec<MenuEntry>,
-    pub bookmarks: MenuBookmarks,
+    pub bookmarks: SharedBookmarks,
     pub bookmarks_hidden: bool,
     pub show_onboarding: bool,
     pub video_tour: bool,

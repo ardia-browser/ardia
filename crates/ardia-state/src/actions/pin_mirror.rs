@@ -1,3 +1,4 @@
+use super::pin_keys::ByPinKey;
 use super::*;
 use crate::omnibox::url::same_page;
 use crate::{
@@ -868,6 +869,7 @@ impl Tx<'_> {
         };
         let cur = section_of(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let by_key = ByPinKey::of(&mine);
         let wanted: HashSet<String> = spec
             .items
             .iter()
@@ -880,10 +882,7 @@ impl Tx<'_> {
             let tile = item.group.is_none();
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
-                .collect();
+            let same = by_key.unused(&key, &used);
             let mut found = same
                 .iter()
                 .find(|m| m.page.has_page())

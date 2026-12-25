@@ -2075,7 +2075,14 @@ function styledPage(scriptPath, prepare) {
   env.runIdle();
   env.runFrames();
   const element = (localName, target = env.document.head) => Object.assign(new env.sandbox.HTMLElement({ localName }), { parentNode: target });
-  const changed = (target, record) => env.observed.filter((o) => o.target === target && o.options.childList).at(-1).deliver(record);
+  const changed = (target, record) => {
+    const { type = "childList", target: at = target, attributeName } = record;
+    const heard = env.observed.filter(
+      ({ target: watched, options }) => watched === target && options[type] && (at === target || options.subtree) && (type !== "attributes" || (options.attributeFilter?.includes(attributeName) ?? true)),
+    );
+    assert.ok(heard.length, `an observer asked for ${type} changes ${at === target ? "of" : "below"} ${target.localName}`);
+    heard.at(-1).deliver(record);
+  };
   const settle = () => {
     env.flushTimers();
     env.runIdle();

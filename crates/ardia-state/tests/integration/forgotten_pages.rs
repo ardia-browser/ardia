@@ -224,7 +224,8 @@ fn a_page_the_history_doesnt_know_and_that_was_shown_after_the_range_stays() {
             shown("inside", now - HOUR / 2),
             shown("after", now + HOUR),
             shown("before", now - 3 * HOUR),
-        ],
+        ]
+        .into(),
         ..ClosedLists::default()
     });
     let removed = Removed::Visited {

@@ -7,8 +7,8 @@ use futures::StreamExt;
 use gpui::accesskit::Role;
 use gpui::{
     AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Task,
-    Window, div, px,
+    Keystroke, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, px,
 };
 use serde_json::json;
 
@@ -41,6 +41,8 @@ pub struct ShellView {
     state: ViewState,
     reloading: bool,
     focus: FocusHandle,
+    holds_focus: bool,
+    focus_watch: Option<[Subscription; 4]>,
     metrics: ViewMetrics,
     _pump: Task<()>,
 }
@@ -79,6 +81,8 @@ impl ShellView {
             state: ViewState::Loading,
             reloading: false,
             focus: cx.focus_handle(),
+            holds_focus: false,
+            focus_watch: None,
             metrics: ViewMetrics::default(),
             _pump: pump,
         }
@@ -146,6 +150,61 @@ impl ShellView {
         self.reloading = true;
         self.runtime.reload(self.view);
         cx.notify();
+    }
+
+    fn watch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_watch.is_some() {
+            return;
+        }
+        let focus = self.focus.clone();
+        let own_window = window.window_handle().window_id();
+        let this = cx.weak_entity();
+        self.focus_watch = Some([
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let stroke = &event.keystroke;
+                if window.window_handle().window_id() != own_window
+                    || stroke.key != "escape"
+                    || stroke.modifiers.modified()
+                {
+                    return;
+                }
+                let taken = this
+                    .read_with(cx, |view, _| {
+                        view.focus.is_focused(window) && view.dispatch_escape(stroke, event.is_held)
+                    })
+                    .unwrap_or(false);
+                if taken {
+                    cx.stop_propagation();
+                }
+            }),
+            cx.on_focus_in(&focus, window, |view, _, _| view.holds_focus = true),
+            cx.on_focus_out(&focus, window, |view, _, _, _| view.holds_focus = false),
+            cx.on_focus_lost(window, |view, window, cx| {
+                let held = std::mem::take(&mut view.holds_focus);
+                if held && window.focused_element_left_the_frame() && view.focus.is_rendered(window)
+                {
+                    window.focus(&view.focus, cx);
+                }
+            }),
+        ]);
+    }
+
+    fn dispatch_escape(&self, stroke: &Keystroke, held: bool) -> bool {
+        let ViewState::Live(snapshot) = &self.state else {
+            return false;
+        };
+        let sink = self.runtime.event_sink(self.view);
+        let payload = json!({
+            "key": stroke.key,
+            "keyChar": stroke.key_char,
+            "held": held,
+            "modifiers": modifiers_payload(stroke.modifiers),
+        });
+        let mut taken = false;
+        for handler in &snapshot.escape_handlers {
+            taken |= sink.send(snapshot.generation, *handler, &payload);
+        }
+        taken
     }
 
     fn dispatch_key(&self, event: &KeyDownEvent) {
@@ -363,6 +422,7 @@ impl Drop for ShellView {
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.metrics.gpui_renders += 1;
+        self.watch_focus(window, cx);
         match &self.state {
             ViewState::Loading => div().size_full().into_any_element(),
             ViewState::Live(snapshot) => {

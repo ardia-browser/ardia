@@ -98,6 +98,7 @@ pub struct Snapshot {
     pub nodes: Vec<Node>,
     pub styles: Vec<Arc<CompiledStyle>>,
     pub key_handlers: Vec<HandlerId>,
+    pub escape_handlers: Vec<HandlerId>,
     pub stats: SnapshotStats,
 }
 
@@ -145,6 +146,7 @@ impl Snapshot {
             nodes: vec![Node::div()],
             styles: Vec::new(),
             key_handlers: Vec::new(),
+            escape_handlers: Vec::new(),
             stats: SnapshotStats {
                 nodes: 1,
                 ..SnapshotStats::default()
@@ -177,6 +179,7 @@ impl Snapshot {
         let mut styles: Vec<Arc<CompiledStyle>> = Vec::new();
         let mut style_index: HashMap<usize, u32> = HashMap::new();
         let mut key_handlers = Vec::new();
+        let mut escape_handlers = Vec::new();
         let mut stats = SnapshotStats::default();
         let mut frames: Vec<Frame> = Vec::new();
         for (position, item) in wire.n.into_iter().enumerate() {
@@ -222,6 +225,10 @@ impl Snapshot {
             let mut events = Vec::new();
             let is_widget = kind == WIDGET_KIND;
             for (name, id) in handlers.into_iter().flatten() {
+                if name == "escape" {
+                    escape_handlers.push(id);
+                    continue;
+                }
                 if is_widget {
                     events.push((SharedString::from(name), id));
                     continue;
@@ -302,6 +309,7 @@ impl Snapshot {
             nodes,
             styles,
             key_handlers,
+            escape_handlers,
             stats,
         }
     }
@@ -354,7 +362,7 @@ mod tests {
         let json = r#"{"g":3,"n":[
             [0,"flex p-2",null,{"click":0},2,null,null],
             [1,null,"hello",null,0,null,null],
-            [0,"flex p-2",null,{"keyDown":1,"change":2},1,null,"k"],
+            [0,"flex p-2",null,{"keyDown":1,"change":2,"escape":4},1,null,"k"],
             [4,null,"TextInput",{"change":3},0,{"value":"x"},null]
         ]}"#;
         let snapshot = Snapshot::from_wire(json, &mut cache(), MAX_NODES).unwrap();
@@ -365,6 +373,7 @@ mod tests {
         assert_eq!(snapshot.styles.len(), 1);
         assert_eq!(snapshot.nodes[0].style, snapshot.nodes[2].style);
         assert_eq!(snapshot.key_handlers, vec![1]);
+        assert_eq!(snapshot.escape_handlers, vec![4]);
         let NodeKind::Widget(widget) = &snapshot.nodes[3].kind else {
             panic!("widget node expected");
         };
@@ -375,10 +384,11 @@ mod tests {
     fn widget_nodes_keep_every_handler_as_a_widget_event() {
         let json = r#"{"g":1,"n":[
             [0,null,null,{"keyDown":0},1,null,null],
-            [4,null,"TextInput",{"click":1,"hover":2,"scroll":3,"keyDown":4,"change":5},0,null,null]
+            [4,null,"TextInput",{"click":1,"hover":2,"scroll":3,"keyDown":4,"change":5,"escape":6},0,null,null]
         ]}"#;
         let snapshot = Snapshot::from_wire(json, &mut cache(), MAX_NODES).unwrap();
         assert_eq!(snapshot.key_handlers, vec![0]);
+        assert_eq!(snapshot.escape_handlers, vec![6]);
         let widget = &snapshot.nodes[1];
         assert_eq!(widget.handlers, Handlers::default());
         let NodeKind::Widget(widget) = &widget.kind else {

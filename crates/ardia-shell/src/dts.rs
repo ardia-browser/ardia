@@ -66,6 +66,7 @@ const PAYLOADS: &str = r#"  export interface Modifiers { shift: boolean; control
     onPinch?: Handler<PinchPayload>;
     onScroll?: Handler<ScrollPayload>;
     onKeyDown?: Handler<KeyPayload>;
+    onEscape?: Handler<KeyPayload>;
   }
   export class View<P = Record<string, unknown>> {
     constructor(props: P, cx: ViewContext<P>);

@@ -340,6 +340,7 @@ sidebar drops. OS menus and system gestures remain under platform control.
   `TabViewport`, `NativeSlot`, `DockArea`, `WebView`, `Canvas`, `Favicon`, `Modal`, `Animated`,
   `PinnedTile`, `TabRow`, `StripTab`, `PinnedFolder`, `TabGroup`, and `TabHoverCard`.
 - Text, gesture, scroll and key events drawn in a slightly older render still arrive. A press (`onClick`, `onMouseDown`, `onPointerDown`) reaches the control with the same `key` in the current render, and nothing when that control is gone, has no key or shares it with another. `onSelect` of a `VirtualList` reports a row number, so it counts only on the render it was drawn in.
+- `onEscape` on any element gets Escape while the plugin's own view has the keyboard, before Ardia uses it. Set it only while there's something to dismiss: without it Escape stays with Ardia, and a focused text field always gets its own first. Pressing Escape three times still brings stock chrome back. Versions up to 0.2.53 never send it, so keep another way to dismiss.
 - `PinnedTile`, `TabRow`, and `StripTab` draw a tab exactly as the sidebar's pinned grid, the
   vertical tab list, and the horizontal tab strip do, from plain data instead of a live tab id, so
   a plugin can show tabs that are closed, archived, saved, remote, or made up. They take the

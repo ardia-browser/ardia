@@ -7,8 +7,8 @@ the next monitor. SupportsPointerLock() and LockPointer() move to WaylandExtensi
 Compositors differ on which surface activates a pointer constraint for a subsurface: Mutter and Hyprland match the
 pointer-focused subsurface (root_surface), while Sway/wlroots and KWin match the keyboard-focused / active toplevel
 (host_surface). For a hosted window, WaylandZwpPointerConstraints requests locks on both surfaces, drops the unused one
-once either activates, unlocks when the hosted window detaches or closes, and guards missing seat/pointer handles so
-touch or mouse-disconnect paths never dereference null.
+once either activates, unlocks only for the owning page when it detaches, reattaches, or closes, and guards missing
+seat/pointer handles so touch or mouse-disconnect paths never dereference null.
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 @@ -29,6 +29,7 @@
@@ -19,38 +19,32 @@ touch or mouse-disconnect paths never dereference null.
  
  void (*g_ardia_wayland_sync_failed)() = nullptr;
  void (*g_ardia_wayland_hosted_page_focused)(void* page_surface) = nullptr;
-@@ -153,6 +154,12 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
+@@ -153,6 +154,9 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
      : WaylandWindow(delegate, connection) {}
  
  WaylandHostedWindow::~WaylandHostedWindow() {
 +  if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
-+    pointer_constraints->UnlockSurface(host_surface_);
-+    if (root_surface()) {
-+      pointer_constraints->UnlockSurface(root_surface()->surface());
-+    }
++    pointer_constraints->UnlockOwner(root_surface());
 +  }
    SetHostedKeyboardFocus(false);
    if (g_ardia_wayland_hosted_page_gone && root_surface()) {
      g_ardia_wayland_hosted_page_gone(root_surface()->surface());
-@@ -202,6 +209,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -202,6 +206,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
                                         xdg_toplevel* host_toplevel,
                                         const gfx::Vector2d& offset_in_host_dip) {
    if (host_surface_ != host_surface) {
 +    if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
-+      pointer_constraints->UnlockSurface(host_surface_);
++      pointer_constraints->UnlockOwner(root_surface());
 +    }
      SetHostedKeyboardFocus(false);
      HideChildPopups();
    }
-@@ -212,6 +222,12 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -212,6 +219,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
  }
  
  void WaylandHostedWindow::DetachFromHost() {
 +  if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
-+    pointer_constraints->UnlockSurface(host_surface_);
-+    if (root_surface()) {
-+      pointer_constraints->UnlockSurface(root_surface()->surface());
-+    }
++    pointer_constraints->UnlockOwner(root_surface());
 +  }
    pending_activation_ = false;
    SetHostedKeyboardFocus(false);
@@ -134,7 +128,7 @@ touch or mouse-disconnect paths never dereference null.
 +    wl_surface* host_surface = hosted ? hosted->host_surface() : nullptr;
 +    pointer_constraints->LockPointer(root_surface(), host_surface);
 +  } else {
-+    pointer_constraints->UnlockPointer();
++    pointer_constraints->UnlockOwner(root_surface());
 +  }
 +}
 +
@@ -154,7 +148,7 @@ touch or mouse-disconnect paths never dereference null.
    bool CanAcceptEvent(const Event& event) override;
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
-@@ -57,38 +57,99 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+@@ -57,38 +57,91 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
  
  WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
  
@@ -179,14 +173,13 @@ touch or mouse-disconnect paths never dereference null.
        .locked = &OnLocked,
        .unlocked = &OnUnlocked,
    };
-+  locked_surface_ = reinterpret_cast<uintptr_t>(surface->surface());
++  locked_owner_ = reinterpret_cast<uintptr_t>(surface);
 +  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
 +      obj_.get(), surface->surface(), pointer, nullptr,
 +      ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
    zwp_locked_pointer_v1_add_listener(locked_pointer_.get(),
                                       &kLockedPointerListener, this);
 +  if (host_surface && host_surface != surface->surface()) {
-+    host_locked_surface_ = reinterpret_cast<uintptr_t>(host_surface);
 +    host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
 +        obj_.get(), host_surface, pointer, nullptr,
 +        ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
@@ -200,8 +193,7 @@ touch or mouse-disconnect paths never dereference null.
 +  const bool had_constraint =
 +      locked_pointer_ || host_locked_pointer_ || pointer_locked_;
 +  pointer_locked_ = false;
-+  locked_surface_ = 0;
-+  host_locked_surface_ = 0;
++  locked_owner_ = 0;
    locked_pointer_.reset();
 -  connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
 +  host_locked_pointer_.reset();
@@ -213,12 +205,8 @@ touch or mouse-disconnect paths never dereference null.
 +  }
 +}
 +
-+void WaylandZwpPointerConstraints::UnlockSurface(wl_surface* surface) {
-+  if (!surface) {
-+    return;
-+  }
-+  const uintptr_t id = reinterpret_cast<uintptr_t>(surface);
-+  if (id == locked_surface_ || id == host_locked_surface_) {
++void WaylandZwpPointerConstraints::UnlockOwner(WaylandSurface* owner) {
++  if (owner && reinterpret_cast<uintptr_t>(owner) == locked_owner_) {
 +    UnlockPointer();
 +  }
  }
@@ -231,10 +219,8 @@ touch or mouse-disconnect paths never dereference null.
 -  self->connection_->zwp_relative_pointer_manager()->EnableRelativePointer();
 +  if (locked_pointer == self->locked_pointer_.get()) {
 +    self->host_locked_pointer_.reset();
-+    self->host_locked_surface_ = 0;
 +  } else if (locked_pointer == self->host_locked_pointer_.get()) {
 +    self->locked_pointer_.reset();
-+    self->locked_surface_ = 0;
 +  } else {
 +    return;
 +  }
@@ -286,17 +272,16 @@ touch or mouse-disconnect paths never dereference null.
 +  void LockPointer(WaylandSurface* surface,
 +                   wl_surface* host_surface = nullptr);
    void UnlockPointer();
-+  void UnlockSurface(wl_surface* surface);
++  void UnlockOwner(WaylandSurface* owner);
  
   private:
    // zwp_locked_pointer_v1_listener callbacks:
-@@ -45,6 +51,10 @@ class WaylandZwpPointerConstraints
+@@ -45,6 +51,9 @@ class WaylandZwpPointerConstraints
  
    wl::Object<zwp_pointer_constraints_v1> obj_;
    wl::Object<zwp_locked_pointer_v1> locked_pointer_;
 +  wl::Object<zwp_locked_pointer_v1> host_locked_pointer_;
-+  uintptr_t locked_surface_ = 0;
-+  uintptr_t host_locked_surface_ = 0;
++  uintptr_t locked_owner_ = 0;
 +  bool pointer_locked_ = false;
    const raw_ptr<WaylandConnection> connection_;
  };

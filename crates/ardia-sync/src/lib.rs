@@ -168,6 +168,7 @@ type DocHook = Arc<dyn Fn(&SyncDoc) + Send + Sync>;
 struct TestHooks {
     edit_clock_held: Option<TestHook>,
     retired: Option<TestHook>,
+    stop_saved: Option<TestHook>,
     setting_edit_held: Option<TestHook>,
     setting_staged: Option<TestHook>,
     publication_built: Option<TestHook>,
@@ -2202,7 +2203,7 @@ impl SyncEngine {
         if !self.enabled() {
             return self.confirm_saved();
         }
-        if self.stopping.swap(true, Ordering::AcqRel) {
+        let Some(claimed) = Claimed::of(&self.stopping) else {
             let deadline = Instant::now() + Duration::from_secs(60);
             while self.stopping.load(Ordering::Acquire) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
@@ -2214,7 +2215,15 @@ impl SyncEngine {
                 return Err("Sync couldn't be turned off.".to_owned());
             }
             return self.confirm_saved();
-        }
+        };
+        self.stop_or_go_back(claimed, |claimed| self.stop_claimed(delete_data, claimed))
+    }
+
+    fn stop_claimed(
+        &self,
+        delete_data: bool,
+        claimed: &mut Option<Claimed<'_>>,
+    ) -> Result<(), String> {
         let _remote_edits = self.remote_edits.lock();
         {
             let mut schedule = self.schedule.lock();
@@ -2279,6 +2288,10 @@ impl SyncEngine {
                 ),
                 _ => writer.with_store(|store, at| store.stop(at, fresh.clone(), target)),
             };
+            #[cfg(test)]
+            let hook = self.hooks.lock().stop_saved.take();
+            #[cfg(test)]
+            hook.into_iter().for_each(|hook| hook());
             let landed = matches!(made, Ok(_) | Err(CommitError::Unsynced(_)));
             if let Some(handle) = stalled.filter(|_| landed) {
                 *writer = Writer::new(Ok(handle), writer.outside().clone(), None);
@@ -2306,13 +2319,13 @@ impl SyncEngine {
                 "Sync was turned off, but the disk hasn't confirmed it yet, so its key is kept until it does: {problem}"
             );
             self.memory.lock().clear();
-            self.stopping.store(false, Ordering::Release);
+            drop(claimed.take());
             self.settle_settings_without_sync();
             self.publish_status(SyncState::Off, Some(error.clone()), None);
             return Err(error);
         }
         if let Err(problem) = committed {
-            self.stopping.store(false, Ordering::Release);
+            drop(claimed.take());
             let state = self.status().state;
             let error = format!(
                 "Sync couldn't be turned off because its settings couldn't be saved: {problem}"
@@ -2326,7 +2339,7 @@ impl SyncEngine {
             let mut schedule = self.schedule.lock();
             schedule.forget_wakes();
         }
-        self.stopping.store(false, Ordering::Release);
+        drop(claimed.take());
         self.settle_settings_without_sync();
         self.publish(None);
         if drive_account.is_some() && self.pending_drive_cleanup().is_some() {

@@ -9,8 +9,11 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
+mod follow;
 mod pulse;
 
+use follow::Reach;
+pub use follow::{FINISH_RATE, FOLLOW_RATE, Follow, Pace, TRICKLE_CEILING};
 pub use pulse::{
     PULSE_CALM, PULSE_LOW, PULSE_PERIOD, PULSE_QUIET, PULSE_STEP, Pulse, pulse_brightness,
     pulse_since,
@@ -38,10 +41,6 @@ pub const CORNER_TAPER: [f32; 5] = [0.09, 0.28, 0.52, 0.76, 0.96];
 pub const LASTING_AFTER: Duration = duration::BASE;
 pub const SHOW: Duration = duration::MEDIUM;
 pub const PROGRESS: Duration = duration::SLOW;
-pub const FOLLOW_RATE: f32 = 10.0;
-pub const FINISH_RATE: f32 = 30.0;
-pub const TRICKLE_CEILING: f32 = 0.9;
-pub const TRICKLE_RATE: f32 = 0.3;
 pub const FINISH: Duration = duration::SLOWER;
 pub const HOLD: Duration = duration::MEDIUM;
 pub const HIDE: Duration = duration::SLOW;
@@ -305,71 +304,6 @@ impl Glide {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Follow {
-    from: f32,
-    speed: f32,
-    to: f32,
-    rate: f32,
-    start: Instant,
-}
-
-impl Follow {
-    pub fn rest(value: f32, now: Instant) -> Self {
-        Follow {
-            from: value,
-            speed: 0.0,
-            to: value,
-            rate: 0.0,
-            start: now,
-        }
-    }
-
-    fn state(&self, now: Instant) -> (f32, f32) {
-        let gap = self.from - self.to;
-        if gap == 0.0 || self.rate <= 0.0 {
-            return (self.to, 0.0);
-        }
-        let t = now.saturating_duration_since(self.start).as_secs_f32();
-        let pull = self.speed + self.rate * gap;
-        let left = gap + pull * t;
-        if left * gap <= 0.0 {
-            return (self.to, 0.0);
-        }
-        let decay = (-self.rate * t).exp();
-        (self.to + left * decay, (pull - self.rate * left) * decay)
-    }
-
-    pub fn value(&self, now: Instant) -> f32 {
-        self.state(now).0
-    }
-
-    pub fn target(&self) -> f32 {
-        self.to
-    }
-
-    fn aim(&mut self, to: f32, rate: f32, now: Instant) {
-        let (at, speed) = self.state(now);
-        let toward = (to - at).signum();
-        *self = Follow {
-            from: at,
-            speed: if speed * toward > 0.0 { speed } else { 0.0 },
-            to,
-            rate,
-            start: now,
-        };
-    }
-
-    fn set(&mut self, value: f32, now: Instant) {
-        *self = Follow::rest(value, now);
-    }
-}
-
-pub fn trickled(reached: f32, elapsed: Duration) -> f32 {
-    let room = (TRICKLE_CEILING - reached).max(0.0);
-    reached + room * (1.0 - (-TRICKLE_RATE * elapsed.as_secs_f32()).exp())
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -386,8 +320,7 @@ pub struct LoadFill {
     comet: Glide,
     anchor: f32,
     reported: Option<f32>,
-    reached: f32,
-    stepped: Instant,
+    reach: Reach,
     waiting: Pulse,
     width: f32,
     shows: &'static str,
@@ -414,8 +347,7 @@ impl LoadFill {
             comet: Glide::rest(0.0, now),
             anchor: 0.0,
             reported: None,
-            reached: 0.0,
-            stepped: now,
+            reach: Reach::new(now),
             waiting: Pulse::rest(now),
             width: 0.0,
             shows,
@@ -434,8 +366,7 @@ impl LoadFill {
         self.anchor = progress;
         self.waiting.wait_from((!still).then_some(now), now);
         self.reported = Some(progress);
-        self.reached = progress.clamp(0.0, 1.0);
-        self.stepped = now;
+        self.reach.start(progress, now);
         self.refit(now, still);
     }
 
@@ -447,11 +378,7 @@ impl LoadFill {
                 self.waiting.wait_from((!still).then_some(now), now);
             }
         }
-        if !still {
-            self.reached = trickled(self.reached, now.saturating_duration_since(self.stepped));
-        }
-        self.stepped = now;
-        self.reached = self.reached.max(progress.clamp(0.0, 1.0));
+        self.reach.step(progress, now, still);
         self.refit(now, still);
     }
 
@@ -459,13 +386,10 @@ impl LoadFill {
         if self.width <= 0.0 {
             return;
         }
-        let to = filled_at(self.reached, self.width);
-        if (self.filled.target() - to).abs() < 1e-5 {
-            return;
-        }
+        let to = filled_at(self.reach.at(), self.width);
         if still {
             self.filled.set(to, now);
-        } else {
+        } else if (self.filled.target() - to).abs() >= 1e-5 {
             self.filled.aim(to, FOLLOW_RATE, now);
         }
     }
@@ -482,6 +406,12 @@ impl LoadFill {
             self.filled.aim(1.0, FINISH_RATE, now);
             self.comet.go(1.0, FINISH, Duration::ZERO, false, now);
             self.opacity.go(0.0, HIDE, FINISH + HOLD, true, now);
+        }
+    }
+
+    pub fn follow(&mut self, pace: Pace) {
+        if self.reach.follow(pace) {
+            self.anchor = 0.0;
         }
     }
 
@@ -746,6 +676,7 @@ pub struct FieldLoadFill {
     pub id: ElementId,
     pub loading: bool,
     pub progress: f32,
+    pub pace: Pace,
     pub width: f32,
     pub height: f32,
     pub color: Hsla,
@@ -766,6 +697,7 @@ fn draw_field_fill(field: &FieldLoadFill, window: &mut Window, cx: &mut App) -> 
     let still = cx.reduce_motion();
     let state = window.use_keyed_state(field.id.clone(), cx, |_, _| LoadFill::new(now));
     let (frame, shown, animating) = state.update(cx, |fill, _| {
+        fill.follow(field.pace);
         fill.sync(field.loading, field.progress, field.width, now, still);
         (fill.frame(now), fill.shown(now), fill.animating(now))
     });
@@ -919,6 +851,48 @@ mod tests {
             "speed jumped {jerk} in one frame against a peak of {peak}"
         );
         assert!(*seen.last().unwrap() < filled_at(1.0, 500.0));
+    }
+
+    #[test]
+    fn a_new_navigation_glides_back_while_a_redirect_holds_its_place() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.8);
+        let second = Duration::from_secs(1);
+        play(&mut fill, shown, second, FRAME, |_| 0.8);
+        let redirected = play(&mut fill, shown + second, second, FRAME, |_| 0.1);
+        assert!(
+            redirected.windows(2).all(|w| w[1] >= w[0]),
+            "{redirected:?}"
+        );
+        assert!(redirected[0] > 0.7);
+
+        fill.follow(Pace::Page { navigation: 1 });
+        let restarted = play(&mut fill, shown + second * 2, second, FRAME, |_| 0.1);
+        let steps = restarted.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.05, "{restarted:?}");
+        let end = *restarted.last().unwrap();
+        assert!((0.1..0.35).contains(&end), "{restarted:?}");
+    }
+
+    #[test]
+    fn a_measured_fill_settles_on_its_report_and_waits_there() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.2);
+        fill.follow(Pace::Measured);
+        let seen = play(&mut fill, shown, Duration::from_secs(5), FRAME, |_| 0.2);
+        assert!(seen.iter().all(|x| *x <= 0.2 + 1e-5), "{seen:?}");
+        assert!((seen.last().unwrap() - 0.2).abs() < 1e-3, "{seen:?}");
+    }
+
+    #[test]
+    fn reduce_motion_turned_on_mid_glide_stops_the_fill_at_once() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.9);
+        let moving = shown + FRAME * 6;
+        assert!(fill.frame(moving).filled < 0.6);
+        for (at, progress) in [(moving, 0.9), (moving + FRAME, 1.0)] {
+            fill.sync(true, progress, 500.0, at, true);
+            assert_eq!(fill.frame(at).filled, filled_at(1.0, 500.0));
+        }
+        let later = fill.frame(moving + Duration::from_secs(3)).filled;
+        assert_eq!(later, filled_at(1.0, 500.0));
     }
 
     #[test]

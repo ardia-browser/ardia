@@ -7,7 +7,7 @@ use gpui::{
     Styled, div, prelude::*,
 };
 
-use crate::content::load_fill::{FLOOR as LOAD_FILL_FLOOR, FieldLoadFill, filled_at};
+use crate::content::load_fill::{FLOOR as LOAD_FILL_FLOOR, FieldLoadFill, Pace, filled_at};
 use crate::host::{PendingUpdate, UpdateStage};
 use crate::primitives::controls::{PushButton, PushTint, tooltip};
 use crate::primitives::glass::{GlassLook, GlassState};
@@ -202,6 +202,7 @@ fn button(c: &Chrome, fit: Fit, update: PendingUpdate) -> gpui::Stateful<gpui::D
             id: load_id,
             loading: in_progress,
             progress: fill_progress(&update, button_width),
+            pace: Pace::Measured,
             width: button_width,
             height: HEIGHT,
             color: crate::content::toolbar::field_load_color(c),

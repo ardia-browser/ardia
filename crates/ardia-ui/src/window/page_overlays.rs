@@ -12,7 +12,7 @@ use gpui::{
     ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
-use crate::content::load_fill::{LoadFill, LoadFrame};
+use crate::content::load_fill::{LoadFill, LoadFrame, Pace};
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::{Emit, Msg};
@@ -724,6 +724,9 @@ impl LoadingPresence {
         let fill = self
             .fill
             .get_or_insert_with(|| LoadFill::counting(now, "loading_pill_shows"));
+        fill.follow(Pace::Page {
+            navigation: load.navigation,
+        });
         fill.sync(
             load.loading,
             load.progress,
@@ -746,6 +749,7 @@ impl LoadingPresence {
 pub struct LoadingInput {
     pub loading: bool,
     pub progress: f32,
+    pub navigation: u64,
     pub page_width: f32,
     pub reduce_motion: bool,
 }
@@ -2244,6 +2248,7 @@ mod tests {
         LoadingInput {
             loading,
             progress,
+            navigation: 0,
             page_width: 1200.0,
             reduce_motion: false,
         }

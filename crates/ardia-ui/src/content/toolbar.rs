@@ -1246,7 +1246,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
-    room: impl FnOnce(f32) -> f32,
+    room: impl Fn(f32) -> f32,
     pressed: Option<&'static str>,
     menu: bool,
 ) -> Option<AnyElement> {
@@ -1267,18 +1267,15 @@ pub fn sidebar_field_accessories(
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
     let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
-    let room = room(items_width(
+    let (dock_slots, dock_overflow, remaining_room) =
+        trailing::sidebar_dock_budget(row, dock_count, actions.len() + usize::from(casting), room);
+    let items = sidebar_field_items(
         row,
-        actions.len() + usize::from(casting) + dock_count,
-    ));
-    let slots = items_fitting(row, room);
-    let dock_slots = dock_count.min(slots);
-    let remaining_room = if dock_slots > 0 {
-        (room - items_width(row, dock_slots) - row.item_gap).max(0.0)
-    } else {
-        room
-    };
-    let items = sidebar_field_items(row, remaining_room, casting, actions.len(), menu);
+        remaining_room,
+        casting,
+        actions.len(),
+        menu || dock_overflow,
+    );
     tab.filter(|_| items.count() > 0 || dock_slots > 0)
         .map(|tab| {
             let bar = Bar {
@@ -1730,6 +1727,9 @@ fn stock_pane_bar(
         .top_0()
         .bottom_0()
         .w(px(width));
+    if let Some(shown) = tab.filter(|_| plan.trailing.items_width > 0.) {
+        controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
+    }
     let mut overflow = PaneOverflow::default();
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(
@@ -1861,9 +1861,6 @@ fn stock_pane_bar(
                 .child(icon(Icon::Incognito, 12., bar.ink.secondary))
                 .child(crate::i18n::t("Incognito")),
         );
-    }
-    if let Some(shown) = tab.filter(|_| plan.trailing.items_width > 0.) {
-        controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
     }
     if let Some(shown) = tab.filter(|_| pane.in_split && width > 0.0) {
         if folded {

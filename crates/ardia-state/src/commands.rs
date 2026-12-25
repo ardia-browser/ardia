@@ -476,7 +476,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         .window_off(),
     spec(Command::ToggleSidePanel, "Toggle Side Panel")
         .symbol("sidebar.right")
-        .keys(&["⌥⌘E"])
         .window_off(),
     spec(Command::ToggleCompactToolbar, "Compact Toolbar")
         .symbol("rectangle.compress.vertical")

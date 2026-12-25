@@ -3564,9 +3564,8 @@ export default function Panel(props: { tabId: string }) {
     opened.settle(cx);
 
     let dock_bounds = opened.drawn(cx, "dock-rail-right");
-    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on) = opened
-        .handle
-        .update(cx, |_, window, cx| {
+    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on) = cx
+        .update_window(opened.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -3627,9 +3626,8 @@ export default function Panel(props: { tabId: string }) {
     );
     opened.settle(cx);
 
-    let (has_clip_off_glass, glass_in_dock_when_off) = opened
-        .handle
-        .update(cx, |_, window, cx| {
+    let (has_clip_off_glass, glass_in_dock_when_off) = cx
+        .update_window(opened.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -3748,24 +3746,30 @@ fn plugin_dock_panel_can_be_closed_reopened_and_toggled_from_ui_and_command(
         "clicking toolbar-dock-panel-right reopens a collapsed right dock rail"
     );
 
-    let shortcut = if ardia_state::platform::Platform::current().is_mac() {
-        "cmd-alt-e"
-    } else {
-        "ctrl-alt-e"
+    let run_toggle = |cx: &mut TestAppContext| {
+        cx.update_window(opened.handle.into(), |_, window, cx| {
+            window.dispatch_action(
+                Box::new(ardia_ui::keybindings::RunCommand {
+                    id: "toggleSidePanel".into(),
+                    shortcut_modifiers: None,
+                }),
+                cx,
+            );
+        })
+        .expect("window updates");
+        opened.settle(cx);
     };
-    opened.visual(cx).simulate_keystrokes(shortcut);
-    opened.settle(cx);
+    run_toggle(cx);
     assert!(
         opened.bounds(cx, "dock-rail-right").is_none()
             && opened.bounds(cx, "dock-rail-left").is_none(),
-        "toggleSidePanel shortcut closes all open dock rails"
+        "toggleSidePanel command closes all open dock rails"
     );
-    opened.visual(cx).simulate_keystrokes(shortcut);
-    opened.settle(cx);
+    run_toggle(cx);
     assert!(
         opened.bounds(cx, "dock-rail-right").is_some()
             && opened.bounds(cx, "dock-rail-left").is_some(),
-        "toggleSidePanel shortcut reopens all collapsed dock rails"
+        "toggleSidePanel command reopens all collapsed dock rails"
     );
     cx.update(|cx| {
         assert!(right_handle.dispose(cx));

@@ -24,6 +24,35 @@ pub(super) fn dock_panel_edges(c: &Chrome) -> Vec<DockEdge> {
     crate::window::dock_rails::available_edges(&c.window.docks, private)
 }
 
+pub(super) fn sidebar_dock_budget(
+    row: &toolbar::ToolbarRow,
+    dock_count: usize,
+    other_count: usize,
+    room: impl Fn(f32) -> f32,
+) -> (usize, bool, f32) {
+    let mut room_width = room(super::items_width(row, other_count + dock_count));
+    let mut slots = super::items_fitting(row, room_width);
+    if slots == 0 && dock_count > 0 {
+        let single_room = room(super::items_width(row, 1));
+        if super::items_fitting(row, single_room) > 0 {
+            room_width = single_room;
+            slots = super::items_fitting(row, room_width);
+        }
+    }
+    let overflow = dock_count > slots;
+    let dock_slots = if overflow {
+        slots.saturating_sub(1).min(dock_count)
+    } else {
+        dock_count.min(slots)
+    };
+    let remaining = if dock_slots > 0 {
+        (room_width - super::items_width(row, dock_slots) - row.item_gap).max(0.0)
+    } else {
+        room_width
+    };
+    (dock_slots, overflow, remaining)
+}
+
 pub(super) fn slot_needed(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     chrome_slots::shown_for(slot, window, key)
         || chrome_slots::inspection::inspecting(slot)

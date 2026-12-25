@@ -35,6 +35,10 @@ pub(crate) fn compile(scene: &mut Scene) {
     // input. Only the renderer traverses holes inside clip groups.
     scene.native_views.sort_by_key(|view| view.order);
     scene.keep_first_painted_native_views();
+    let kept_native_views: Vec<(crate::NativeViewId, crate::HitboxId)> = scene
+        .attached_native_views()
+        .map(|view| (view.id, view.hitbox_id))
+        .collect();
     let operations = mem::take(&mut scene.paint_operations);
     let fallbacks = mem::take(&mut scene.fallbacks);
     let group_frosts = mem::take(&mut scene.group_frosts);
@@ -78,7 +82,6 @@ pub(crate) fn compile(scene: &mut Scene) {
                 let target = current(scene, stack);
                 let skip = (has_effects && !shape.force_with_effects)
                     || target.effects_active()
-                    || !target.layer_stack.is_empty()
                     || shapes.iter().any(|(active, skipped)| {
                         !skipped && active.bounds == shape.bounds && active.radii == shape.radii
                     });
@@ -212,9 +215,9 @@ pub(crate) fn compile(scene: &mut Scene) {
             PaintOperation::Primitive(crate::Primitive::NativeView(view)) => {
                 // AppKit hosts one occurrence of each view. Keep its first paint
                 // across sibling clip groups as well as within any one scene.
-                if native_views
+                if kept_native_views
                     .iter()
-                    .any(|first| first.id == view.id && first.hitbox_id == view.hitbox_id)
+                    .any(|&(id, hitbox_id)| id == view.id && hitbox_id == view.hitbox_id)
                 {
                     current(scene, stack).insert_primitive(*view);
                 }
@@ -424,6 +427,91 @@ mod tests {
                 .x
                 .0,
             2.
+        );
+    }
+
+    #[test]
+    fn forced_rounded_clip_preserves_grouped_native_views() {
+        let mut scene = Scene::default();
+        let bounds = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(80.), ScaledPixels(80.)),
+        };
+        let radius = size(ScaledPixels(10.), ScaledPixels(10.));
+        let shape = Shape {
+            bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        record(&mut scene, ClipOperation::Begin(shape));
+        scene.insert_primitive(Quad {
+            bounds,
+            content_mask: ContentMask { bounds },
+            ..Default::default()
+        });
+        record(&mut scene, ClipOperation::End);
+        scene.push_group(0.5);
+        scene.insert_primitive(crate::PaintNativeView::new(
+            crate::NativeViewId::for_test(42),
+            crate::HitboxId::placeholder(),
+            bounds,
+            ContentMask { bounds },
+            crate::Hsla::default(),
+        ));
+        scene.pop_group();
+        scene.finish();
+        assert!(scene.fast_rounded_clip.compiled);
+        let attached: Vec<_> = scene.attached_native_views().collect();
+        assert_eq!(attached.len(), 1);
+        assert_eq!(attached[0].id, crate::NativeViewId::for_test(42));
+    }
+
+    #[test]
+    fn balanced_rounded_clip_inside_paint_layer_materializes_and_keeps_layers_balanced() {
+        let mut scene = Scene::default();
+        let outer = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(100.), ScaledPixels(100.)),
+        };
+        let inner = Bounds {
+            origin: point(ScaledPixels(8.), ScaledPixels(8.)),
+            size: size(ScaledPixels(64.), ScaledPixels(64.)),
+        };
+        let radius = size(ScaledPixels(8.), ScaledPixels(8.));
+        let shape = Shape {
+            bounds: inner,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        scene.push_layer(outer);
+        record(&mut scene, ClipOperation::Begin(shape));
+        scene.push_layer(inner);
+        scene.insert_primitive(Quad {
+            bounds: inner,
+            content_mask: ContentMask { bounds: inner },
+            ..Default::default()
+        });
+        scene.pop_layer();
+        record(&mut scene, ClipOperation::End);
+        scene.pop_layer();
+        scene.finish();
+        assert!(scene.fast_rounded_clip.compiled);
+        assert!(scene.layer_stack.is_empty());
+        assert!(
+            scene
+                .polychrome_sprites
+                .iter()
+                .any(|sprite| sprite.tile.texture_id.index >= CLIP_TEXTURE_BASE)
         );
     }
 }

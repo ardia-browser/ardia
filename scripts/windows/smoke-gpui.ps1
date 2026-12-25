@@ -152,12 +152,12 @@ function Find-ControlPipe([string]$dir, [string]$sid) {
   return $match.Substring("\\.\pipe\".Length)
 }
 
-function Invoke-PipeRequest([System.IO.StreamWriter]$writer, [System.IO.StreamReader]$reader, [int]$id, [string]$method, [hashtable]$params) {
+function Invoke-PipeRequest([System.IO.StreamWriter]$writer, [System.IO.StreamReader]$reader, [int]$id, [string]$method, [hashtable]$params, [double]$TimeoutSeconds = 20) {
   $req = [ordered]@{ id = $id; method = $method; params = $params } | ConvertTo-Json -Depth 10 -Compress
   $writer.WriteLine($req)
   $writer.Flush()
   $readTask = $reader.ReadLineAsync()
-  $deadline = (Get-Date).AddSeconds(20)
+  $deadline = (Get-Date).AddSeconds([Math]::Max(0.1, $TimeoutSeconds))
   while (-not $readTask.IsCompleted) {
     Pump-Http
     if ((Get-Date) -gt $deadline) { throw "control pipe timed out waiting for reply to $method" }
@@ -271,13 +271,24 @@ try {
   do {
     Pump-Http
     if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for uBlock Origin" }
-    $blocker = (Invoke-PipeRequest $writer $reader $reqId "features.status" @{}).adBlocker
+    $remaining = ($blockerDeadline - (Get-Date)).TotalSeconds
+    if ($remaining -le 0) { break }
+    try {
+      $blocker = (Invoke-PipeRequest $writer $reader $reqId "features.status" @{} ([Math]::Min(20, $remaining))).adBlocker
+    } catch {
+      if ("$_" -match "control pipe timed out waiting for reply to features\.status" -and (Get-Date) -ge $blockerDeadline) { break }
+      throw
+    }
     $reqId += 1
     $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.settingsAvailable -and $blocker.enabledLists -gt 0 -and -not $blocker.error)
     if ($blockerReady) { break }
     Start-Sleep -Milliseconds 250
   } while ((Get-Date) -lt $blockerDeadline)
-  $blockerState = "loaded=$($blocker.loaded), ready=$($blocker.ready), enabled=$($blocker.enabled), settingsAvailable=$($blocker.settingsAvailable), lists $($blocker.enabledLists)/$($blocker.lists), $($blocker.networkFilters) network filters, error='$($blocker.error)'"
+  $blockerState = if ($blocker) {
+    "loaded=$($blocker.loaded), ready=$($blocker.ready), enabled=$($blocker.enabled), settingsAvailable=$($blocker.settingsAvailable), lists $($blocker.enabledLists)/$($blocker.lists), $($blocker.networkFilters) network filters, error='$($blocker.error)'"
+  } else {
+    "features.status answered no adBlocker row"
+  }
   if (-not $blockerReady) { throw "the built-in uBlock Origin or its settings weren't ready within $TimeoutSeconds s ($blockerState)" }
   $results.Add("PASS  features.status -> uBlock Origin $blockerState")
 

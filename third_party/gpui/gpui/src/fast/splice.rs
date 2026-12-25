@@ -1363,11 +1363,18 @@ impl Window {
             self.next_frame.focus = self.focus;
         }
 
+        let min_priority = self.active_deferred_priority;
+        let outer_cap = self.deferred_priority_cap;
+        let depth = self.active_deferred_depth.min(usize::from(u8::MAX)) as u8;
         for deferred_draw in &self.rendered_frame.deferred_draws
             [range.start.deferred_draws_index..range.end.deferred_draws_index]
         {
-            let (priority, priority_cap) =
-                self.replayed_deferred_draw_priority_and_cap(deferred_draw);
+            let (priority, priority_cap) = crate::window::replay_deferred_priority_and_cap(
+                min_priority,
+                outer_cap,
+                deferred_draw.priority,
+                deferred_draw.priority_cap,
+            );
             self.next_frame.deferred_draws.push(DeferredDraw {
                 current_view: deferred_draw.current_view,
                 parent_node: dispatch.refresh(deferred_draw.parent_node),
@@ -1377,7 +1384,7 @@ impl Window {
                 rem_size: deferred_draw.rem_size,
                 priority,
                 priority_cap,
-                depth: self.active_deferred_depth.min(usize::from(u8::MAX)) as u8,
+                depth,
                 element: None,
                 absolute_offset: deferred_draw.absolute_offset,
                 paint_transform: deferred_draw.paint_transform,

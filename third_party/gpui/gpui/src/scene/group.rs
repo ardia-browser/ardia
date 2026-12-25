@@ -6,7 +6,7 @@ use super::glass_holes::{
 use super::underlay::{GlassShape, fold_underlay};
 use super::{
     Bounds, ContentMask, Corners, DrawOrder, HitboxId, LiquidGlassRegion, NativeViewId,
-    PaintNativeView, PaintOperation, Point, Primitive, PrimitiveBatch, ScaledPixels, Scene,
+    PaintNativeView, PaintOperation, Primitive, PrimitiveBatch, ScaledPixels, Scene,
     VisualEffectRegion, point, size,
 };
 use crate::{LiquidGlassStyle, Rgba};
@@ -24,7 +24,7 @@ pub struct GlassHole {
     pub bounds: Bounds<ScaledPixels>,
     pub clip: Bounds<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
-    pub triangle: Option<[Point<ScaledPixels>; 3]>,
+    pub triangle: Option<[[f32; 2]; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1053,11 +1053,12 @@ impl Scene {
                 continue;
             }
             if let Some(tri) = region.triangle {
-                let tri_f32 = [
-                    [tri[0].x.0, tri[0].y.0],
-                    [tri[1].x.0, tri[1].y.0],
-                    [tri[2].x.0, tri[2].y.0],
-                ];
+                let tri_f32 = tri.map(|[ux, uy]| {
+                    [
+                        region.bounds.origin.x.0 + region.bounds.size.width.0 * ux,
+                        region.bounds.origin.y.0 + region.bounds.size.height.0 * uy,
+                    ]
+                });
                 if rect_covered_by_clipped_triangle(surface_rect, to_rect(vis), tri_f32) {
                     occluded_by_triangle = true;
                 }
@@ -1087,11 +1088,12 @@ impl Scene {
                 continue;
             }
             if let Some(tri) = region.triangle {
-                let tri_f32 = [
-                    [tri[0].x.0, tri[0].y.0],
-                    [tri[1].x.0, tri[1].y.0],
-                    [tri[2].x.0, tri[2].y.0],
-                ];
+                let tri_f32 = tri.map(|[ux, uy]| {
+                    [
+                        region.bounds.origin.x.0 + region.bounds.size.width.0 * ux,
+                        region.bounds.origin.y.0 + region.bounds.size.height.0 * uy,
+                    ]
+                });
                 if rect_covered_by_clipped_triangle(surface_rect, to_rect(vis), tri_f32) {
                     occluded_by_triangle = true;
                 }
@@ -3825,11 +3827,7 @@ mod tests {
         });
         tri_scene.pop_group();
         let tri_bounds = rect(0., 0., 100., 100.);
-        let triangle = [
-            crate::point(ScaledPixels(0.), ScaledPixels(0.)),
-            crate::point(ScaledPixels(100.), ScaledPixels(0.)),
-            crate::point(ScaledPixels(50.), ScaledPixels(100.)),
-        ];
+        let triangle = [[0., 0.], [1., 0.], [0.5, 1.]];
         tri_scene.insert_liquid_glass(LiquidGlassRegion {
             id: 61,
             order: 0,

@@ -1357,6 +1357,38 @@ pub(crate) enum DeferredPriorityCap {
     Exempt,
 }
 
+pub(crate) fn replay_deferred_priority_and_cap(
+    min_priority: Option<usize>,
+    outer_cap: DeferredPriorityCap,
+    draw_priority: usize,
+    draw_cap: DeferredPriorityCap,
+) -> (usize, DeferredPriorityCap) {
+    let priority = min_priority.map_or(draw_priority, |min| draw_priority.max(min));
+    if draw_cap == DeferredPriorityCap::Exempt {
+        return (priority, DeferredPriorityCap::Exempt);
+    }
+    let priority_cap = match (outer_cap, draw_cap) {
+        (DeferredPriorityCap::Capped(a), DeferredPriorityCap::Capped(b)) => {
+            DeferredPriorityCap::Capped(a.min(b))
+        }
+        (DeferredPriorityCap::Capped(a), _) | (_, DeferredPriorityCap::Capped(a)) => {
+            DeferredPriorityCap::Capped(a)
+        }
+        (DeferredPriorityCap::Exempt, DeferredPriorityCap::Inherited) => {
+            DeferredPriorityCap::Exempt
+        }
+        (DeferredPriorityCap::Inherited, DeferredPriorityCap::Inherited) => {
+            DeferredPriorityCap::Inherited
+        }
+        (_, DeferredPriorityCap::Exempt) => DeferredPriorityCap::Exempt,
+    };
+    let priority = match priority_cap {
+        DeferredPriorityCap::Capped(max) => priority.min(max),
+        DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => priority,
+    };
+    (priority, priority_cap)
+}
+
 pub(crate) struct DeferredDraw {
     pub(crate) current_view: EntityId,
     pub(crate) priority: usize,
@@ -7406,50 +7438,56 @@ impl Window {
             self.next_frame.focus = self.focus;
         }
 
+        let min_priority = self.active_deferred_priority;
+        let outer_cap = self.deferred_priority_cap;
         let depth = self.active_deferred_depth.min(usize::from(u8::MAX)) as u8;
-        let reused_draws: Vec<DeferredDraw> = self.rendered_frame.deferred_draws
-            [range.start.deferred_draws_index..range.end.deferred_draws_index]
-            .iter()
-            .map(|deferred_draw| {
-                let (priority, priority_cap) =
-                    self.replayed_deferred_draw_priority_and_cap(deferred_draw);
-                DeferredDraw {
-                    current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-                    element_id_stack: deferred_draw.element_id_stack.clone(),
-                    text_style_stack: deferred_draw.text_style_stack.clone(),
-                    content_mask: deferred_draw.content_mask,
-                    rem_size: deferred_draw.rem_size,
-                    priority,
-                    priority_cap,
-                    depth,
-                    element: None,
-                    absolute_offset: deferred_draw.absolute_offset,
-                    paint_transform: deferred_draw.paint_transform,
-                    hitbox_parent: reparent(deferred_draw.hitbox_parent),
-                    prepaint_range: deferred_draw.prepaint_range.clone(),
-                    paint_range: deferred_draw.paint_range.clone(),
-                    accessed_entities: deferred_draw.accessed_entities.clone(),
-                    rem_dependent: deferred_draw.rem_dependent,
-                    enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
-                    retained_records: deferred_draw.retained_records.clone(),
-                    fast_beyond_window: deferred_draw.fast_beyond_window,
-                    a11y_ids: Vec::new(),
-                    guard: self
-                        .guard_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.guard.clone()),
-                    caught_token: None,
-                    paint_hook: self
-                        .deferred_paint_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.paint_hook.clone()),
-                }
-            })
-            .collect();
-        self.next_frame.deferred_draws.extend(reused_draws);
+        self.next_frame.deferred_draws.extend(
+            self.rendered_frame.deferred_draws
+                [range.start.deferred_draws_index..range.end.deferred_draws_index]
+                .iter()
+                .map(|deferred_draw| {
+                    let (priority, priority_cap) = replay_deferred_priority_and_cap(
+                        min_priority,
+                        outer_cap,
+                        deferred_draw.priority,
+                        deferred_draw.priority_cap,
+                    );
+                    DeferredDraw {
+                        current_view: deferred_draw.current_view,
+                        parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                        element_id_stack: deferred_draw.element_id_stack.clone(),
+                        text_style_stack: deferred_draw.text_style_stack.clone(),
+                        content_mask: deferred_draw.content_mask,
+                        rem_size: deferred_draw.rem_size,
+                        priority,
+                        priority_cap,
+                        depth,
+                        element: None,
+                        absolute_offset: deferred_draw.absolute_offset,
+                        paint_transform: deferred_draw.paint_transform,
+                        hitbox_parent: reparent(deferred_draw.hitbox_parent),
+                        prepaint_range: deferred_draw.prepaint_range.clone(),
+                        paint_range: deferred_draw.paint_range.clone(),
+                        accessed_entities: deferred_draw.accessed_entities.clone(),
+                        rem_dependent: deferred_draw.rem_dependent,
+                        enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
+                        retained_records: deferred_draw.retained_records.clone(),
+                        fast_beyond_window: deferred_draw.fast_beyond_window,
+                        a11y_ids: Vec::new(),
+                        guard: self
+                            .guard_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.guard.clone()),
+                        caught_token: None,
+                        paint_hook: self
+                            .deferred_paint_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.paint_hook.clone()),
+                    }
+                }),
+        );
     }
 
     #[allow(missing_docs)]
@@ -8912,40 +8950,6 @@ impl Window {
             DeferredPriorityCap::Capped(max_priority) => priority.min(max_priority),
             DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => priority,
         }
-    }
-
-    pub(crate) fn replayed_deferred_draw_priority_and_cap(
-        &self,
-        deferred_draw: &DeferredDraw,
-    ) -> (usize, DeferredPriorityCap) {
-        let priority = self
-            .active_deferred_priority
-            .map_or(deferred_draw.priority, |min| {
-                deferred_draw.priority.max(min)
-            });
-        if deferred_draw.priority_cap == DeferredPriorityCap::Exempt {
-            return (priority, DeferredPriorityCap::Exempt);
-        }
-        let priority_cap = match (self.deferred_priority_cap, deferred_draw.priority_cap) {
-            (DeferredPriorityCap::Capped(a), DeferredPriorityCap::Capped(b)) => {
-                DeferredPriorityCap::Capped(a.min(b))
-            }
-            (DeferredPriorityCap::Capped(a), _) | (_, DeferredPriorityCap::Capped(a)) => {
-                DeferredPriorityCap::Capped(a)
-            }
-            (DeferredPriorityCap::Exempt, DeferredPriorityCap::Inherited) => {
-                DeferredPriorityCap::Exempt
-            }
-            (DeferredPriorityCap::Inherited, DeferredPriorityCap::Inherited) => {
-                DeferredPriorityCap::Inherited
-            }
-            (_, DeferredPriorityCap::Exempt) => DeferredPriorityCap::Exempt,
-        };
-        let priority = match priority_cap {
-            DeferredPriorityCap::Capped(max) => priority.min(max),
-            DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => priority,
-        };
-        (priority, priority_cap)
     }
 
     #[allow(missing_docs)]

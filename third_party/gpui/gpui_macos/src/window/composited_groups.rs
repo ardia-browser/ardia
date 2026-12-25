@@ -279,14 +279,12 @@ fn hole_in_container(
     let frame = rect_in_container(hole.bounds, pixels, scale_factor)?;
     let clip = rect_in_container(hole.clip, pixels, scale_factor)?;
     let radii = clamped_radii(hole.corner_radii, frame[2], frame[3], scale_factor);
-    let triangle = hole.triangle.map(|tri| {
-        let height_pt = f64::from(pixels.height) / scale_factor;
-        let ox = f64::from(pixels.x) / scale_factor;
-        let oy = f64::from(pixels.y) / scale_factor;
-        tri.map(|p| {
+    let triangle = hole.triangle.map(|corners| {
+        let [left, bottom, width, height] = frame;
+        corners.map(|[ux, uy]| {
             [
-                f64::from(p.x.0) / scale_factor - ox,
-                height_pt - (f64::from(p.y.0) / scale_factor - oy),
+                left + width * f64::from(ux),
+                bottom + height * (1. - f64::from(uy)),
             ]
         })
     });

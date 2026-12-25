@@ -228,6 +228,7 @@ fn worker_handles_backpressure_search_and_full_wipe() {
         retention_days: 7,
         now_ms: now,
     }));
+    assert_eq!(worker.dropped_count(), 0);
     worker.flush();
 
     let (tx, rx) = mpsc::sync_channel(1);

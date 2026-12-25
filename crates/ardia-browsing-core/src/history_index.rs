@@ -452,6 +452,7 @@ mod tests {
 
     #[test]
     fn retention_days_validation_and_cutoff() {
+        assert_eq!(DEFAULT_RETENTION_DAYS, 30);
         assert!(!valid_retention_days(0));
         assert!(valid_retention_days(1));
         assert!(valid_retention_days(7));

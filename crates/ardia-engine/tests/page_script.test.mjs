@@ -2059,8 +2059,8 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   assert.equal(page.reads.hits, 8);
 });
 
-function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
-  const env = loadPageScript();
+function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {
+  const env = loadPageScript(scriptPath ? { scriptPath } : {});
   env.setPageColor(page);
   let y = scrollY;
   const bands = [];
@@ -2090,11 +2090,22 @@ function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
     y = next;
     return resample();
   };
+  const settle = () => {
+    env.flushTimers();
+    env.runFrames();
+    env.flushTimers();
+    return themes().at(-1);
+  };
+  const scroll = (next) => {
+    y = next;
+    env.sandbox.dispatchEvent(new env.sandbox.Event("scroll", { target: env.document }));
+    return settle();
+  };
   const fresh = () => {
     env.sandbox.dispatchEvent(new env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
     return themes().at(-1);
   };
-  return { env, band, themes, resample, scrollTo, fresh };
+  return { env, band, themes, resample, scrollTo, fresh, settle, scroll };
 }
 
 test("the toolbar takes the header painted under it and ignores the page's theme-color, as Dia 1.60 does", () => {
@@ -2212,16 +2223,110 @@ test("a sticky header that changes colour as the page scrolls is followed once i
   assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background" }, "a previously sampled header that slides above the viewport resamples");
 });
 
-test("a picture or gradient at the top shows the page background, and a coloured band under an image keeps its colour", () => {
+test("a picture or gradient at the top shows the page background and asks for its pixels, and a coloured band under an image keeps its colour", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
-  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "Dia reads the hero's pixels; without them the page shows through");
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true }, "the app reads the hero's pixels, as Dia does; until then the page shows through");
+  let sent = page.themes().length;
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent, "the same picture isn't reported twice");
   hero._style = { ...hero._style, backgroundImage: "linear-gradient(90deg, rgb(255, 107, 107), rgb(78, 205, 196))" };
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1, "a new picture is reported again, so the app reads its pixels again");
+  sent = page.themes().length;
   page.band({ height: 64, background: "rgb(46, 125, 50)", image: "url(logo.svg)", front: true });
   assert.deepEqual(page.resample(), { color: "#2E7D32", source: "header" });
   page.band({ height: 500, tag: "video", front: true });
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.deepEqual(page.scrollTo(300), { color: "#1A2081", source: "background" }, "once scrolled the page shows, as in Dia");
+});
+
+test("a picture under two of the four probes, or under a painted band, asks for no pixels, and under three it does", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.band({ width: 500, height: 500, image: "url(https://cdn.example/side.webp)" });
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "x = 0 and 320 are under it, x = 640 and 960 are not: a tie");
+  const three = bandPage({ page: "rgb(26, 32, 129)" });
+  three.band({ width: 750, height: 500, image: "url(https://cdn.example/wide.webp)" });
+  assert.deepEqual(three.fresh(), { color: "#1A2081", source: "background", picture: true });
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  painted.band({ height: 64, background: "rgba(0, 0, 0, 0.5)", front: true });
+  assert.deepEqual(painted.fresh(), { color: "#0D1041", source: "header" });
+});
+
+test("the same picture cropped differently is reported again, so the app reads its pixels again", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  hero._style = { ...hero._style, backgroundPosition: "0% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, backgroundPosition: "0% 100%" };
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+  page.resample();
+  assert.equal(page.themes().length, sent + 1, "an unchanged crop isn't reported twice");
+  page.settle();
+  hero._style = { ...hero._style, backgroundPosition: "0% 50%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "background-position-y" }));
+  page.settle();
+  assert.equal(page.themes().length, sent + 2, "a background-position transition ends on its longhand name, and that resamples");
+  hero._style = { ...hero._style, backgroundPosition: "100% 50%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "background-position-x" }));
+  page.settle();
+  assert.equal(page.themes().length, sent + 3, "a horizontal crop move ends on background-position-x, and that resamples too");
+});
+
+test("a picture whose crop moves in a transition is reported again once the transition ends", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, tag: "img" });
+  hero.currentSrc = "https://cdn.example/hero.webp";
+  hero._style = { ...hero._style, objectPosition: "50% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, objectPosition: "50% 100%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "object-position" }));
+  assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+});
+
+test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
+  const page = bandPage();
+  let width = 256;
+  const bar = page.band({ height: 64, background: "rgb(220, 38, 38)", position: "fixed" });
+  bar.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 64, width, height: 64 });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.deepEqual(page.settle(), { color: "#FFFFFF", source: "background" });
+  width = 1280;
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: bar, propertyName: "width" }));
+  assert.deepEqual(page.settle(), { color: "#DC2626", source: "header" });
+});
+
+test("a gradient on a transparent body asks for its pixels like one on a child, and a painted body doesn't", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.env.document.body._style = { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "linear-gradient(rgb(3, 4, 31), rgb(26, 32, 129))" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.env.document.body._style = { backgroundColor: "rgb(26, 32, 129)", backgroundImage: "url(noise.png)" };
+  assert.deepEqual(painted.fresh(), { color: "#1A2081", source: "background" });
+});
+
+test("a picture that covered a header and slides above the viewport shows the header again", () => {
+  const page = bandPage({ page: "rgb(255, 255, 255)" });
+  page.band({ height: 64, background: "rgb(220, 38, 38)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)", front: true });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background", picture: true });
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background", picture: true }, "settled under the hero");
+  hero.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -600, bottom: -100, width: 1280, height: 500 });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "transform" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#DC2626", source: "header" });
 });
 
 test("switching scroll direction off and on starts from where the page is", () => {
@@ -3210,6 +3315,26 @@ test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
   assert.deepEqual(page.scrollStates(), []);
   page.gesture(3, 40);
   assert.deepEqual(page.scrollStates(), ["down"]);
+});
+
+test("the Linux page script colours the toolbar from the band at the top and ignores theme-color, like the Mac one", () => {
+  const page = bandPage({ page: "rgb(13, 17, 23)", scriptPath: linuxScriptPath });
+  const meta = new page.env.sandbox.HTMLElement({ localName: "meta", attrs: { name: "theme-color", content: "#1e2327" } });
+  page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
+  page.band({ height: 64, background: "rgb(1, 4, 9)" });
+  assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
+  page.settle();
+  assert.deepEqual(page.scroll(300), { color: "#0D1117", source: "background" }, "a scroll alone, without a resize, resamples");
+  const sticky = bandPage({ scrollY: 1450, scriptPath: linuxScriptPath });
+  sticky.band({ height: 700, background: "rgb(26, 35, 126)" });
+  assert.deepEqual(sticky.resample(), { color: "#FFFFFF", source: "background" });
+  const header = sticky.band({ height: 56, position: "sticky", front: true });
+  sticky.band({ height: 56, background: "rgb(98, 0, 238)", parent: header, front: true });
+  assert.deepEqual(sticky.resample(), { color: "#6200EE", source: "header" });
+  const thin = bandPage({ scriptPath: linuxScriptPath });
+  thin.band({ height: 4, background: "rgb(255, 0, 0)" });
+  thin.band({ left: 400, width: 480, height: 64, background: "rgb(0, 0, 255)" });
+  assert.deepEqual(thin.resample(), { color: "#FFFFFF", source: "background" });
 });
 
 test("the Linux page script keeps password-eye listeners lazy, defers theme checkpoints to idle, and skips layout for non-login inputs", () => {

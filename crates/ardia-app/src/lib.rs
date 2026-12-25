@@ -165,6 +165,7 @@ pub mod page_overlays;
 pub mod page_script;
 pub mod page_scroll_direction;
 pub mod page_swipe;
+mod page_theme;
 mod page_window_drag;
 pub(crate) mod page_world;
 pub mod page_zoom;

@@ -18,8 +18,9 @@ function element(tag, style = {}, parent = null) {
   return {
     nodeName: tag.toUpperCase(),
     style: {},
-    _style: { backgroundColor: "rgba(0, 0, 0, 0)", position: "static", colorScheme: "normal", ...style },
+    _style: { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible", colorScheme: "normal", ...style },
     parentElement: parent,
+    getBoundingClientRect: () => ({ left: 0, right: 1280, top: 0, bottom: 64, width: 1280, height: 64 }),
     getAttribute: (name) => attributes[name] ?? null,
     setAttribute: (name, value) => {
       attributes[name] = String(value);
@@ -78,7 +79,7 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
     },
     scrollingElement: documentElement,
     querySelectorAll: () => metaNodes,
-    elementFromPoint: () => bar ?? body,
+    elementsFromPoint: () => [...(bar ? [bar] : []), body, documentElement],
     addEventListener: documentEvents.addEventListener,
     removeEventListener() {},
     createElement: (tag) => {
@@ -96,6 +97,8 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
     document,
     location: { protocol },
     innerWidth: 1280,
+    devicePixelRatio: 2,
+    performance: { now: () => now },
     scrollY: 0,
     JSON,
     Math,
@@ -159,8 +162,16 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
       env.flush();
     },
     pending: () => frames.length + pendingMutations.length + timers.length,
-    setHeader: (color) => {
-      bar = element("header", { backgroundColor: color, position: "sticky" }, body);
+    setHeader: (color, position = "sticky") => {
+      bar = element("header", { backgroundColor: color, position }, body);
+    },
+    setHeaderBox: ({ left, width, height }) => {
+      bar.getBoundingClientRect = () => ({ left, right: left + width, top: 0, bottom: height, width, height });
+    },
+    scrollTo: (y) => {
+      sandbox.scrollY = y;
+      windowEvents.dispatch("scroll", { target: document });
+      env.advance(400);
     },
     replaceHead: (contents) => {
       headNode = element("head", {}, documentElement);
@@ -194,15 +205,35 @@ test("a page with neither a meta nor a header sends its background", () => {
   assert.deepEqual(run({ bodyColor: "rgb(30, 90, 60)" }), [{ color: "#1E5A3C", source: "background" }]);
 });
 
-test("a dark theme-color meta is sent as the page's color", () => {
-  assert.deepEqual(run({ metas: [{ content: "rgb(16, 32, 48)" }] }), [{ color: "#102030", source: "meta" }]);
+test("a theme-color meta is ignored and the page's own colour is sent, as Dia 1.60.1 does", () => {
+  assert.deepEqual(run({ metas: [{ content: "rgb(30, 35, 40)" }], bodyColor: "rgb(13, 17, 23)" }), [{ color: "#0D1117", source: "background" }]);
+  assert.deepEqual(
+    run({ metas: [{ content: "rgb(30, 35, 40)" }], headerColor: "rgb(1, 4, 9)", bodyColor: "rgb(13, 17, 23)" }),
+    [{ color: "#010409", source: "header" }],
+  );
 });
 
-test("a light meta on a dark page gives way to the page, as on the Mac", () => {
-  assert.deepEqual(
-    run({ metas: [{ content: "rgb(255, 255, 255)" }], bodyColor: "rgb(18, 18, 18)" }),
-    [{ color: "#121212", source: "background" }],
-  );
+test("once scrolled only a fixed or sticky header colours the toolbar", () => {
+  const env = page({ headerColor: "rgb(98, 0, 238)" });
+  env.run();
+  env.flush();
+  env.setHeader("rgb(26, 35, 126)", "static");
+  env.scrollTo(400);
+  assert.deepEqual(env.themes().at(-1), { color: "#FFFFFF", source: "background" });
+  env.setHeader("rgb(98, 0, 238)", "sticky");
+  env.window.dispatch("resize");
+  env.flush();
+  assert.deepEqual(env.themes().at(-1), { color: "#6200EE", source: "header" });
+});
+
+test("a thin stripe or a narrow middle column at the top doesn't colour the toolbar", () => {
+  const env = page({ headerColor: "rgb(255, 0, 0)" });
+  env.setHeaderBox({ left: 0, width: 1280, height: 4 });
+  env.run();
+  env.setHeaderBox({ left: 400, width: 480, height: 64 });
+  env.window.dispatch("resize");
+  env.flush();
+  assert.deepEqual(env.themes(), [{ color: "#FFFFFF", source: "background" }]);
 });
 
 test("subframes and pages off the web send nothing, and a re-run page installs once", () => {
@@ -222,10 +253,13 @@ test("a page restored from the back/forward cache sends its colour again, once p
   env.flush();
   assert.equal(env.themes().length, 1);
   env.window.dispatch("pageshow", { persisted: true });
-  env.window.dispatch("pageshow", { persisted: true });
+  env.flush();
+  env.window.dispatch("pageshow", { persisted: false });
+  env.flush();
   env.window.dispatch("pageshow", { persisted: true });
   env.flush();
   assert.deepEqual(env.themes(), [
+    { color: "#1A2B3C", source: "header" },
     { color: "#1A2B3C", source: "header" },
     { color: "#1A2B3C", source: "header" },
   ]);
@@ -257,15 +291,15 @@ test("a real load does resample, so the synthetic-event checks above can fail", 
   assert.deepEqual(env.themes().at(-1), { color: "#C86400", source: "header" });
 });
 
-test("the colour probe the sampler adds to <html> doesn't keep it sampling every frame", () => {
-  const env = page({ metas: [{ content: "rgb(16, 32, 48)" }] });
+test("the sampler leaves nothing queued once the page settles", () => {
+  const env = page({ metas: [{ content: "rgb(16, 32, 48)" }], bodyColor: "rgb(16, 32, 48)" });
   env.run();
   env.advance(5000);
   assert.equal(env.pending(), 0, "nothing is left queued once the page settles");
   env.api().resample();
   env.advance(5000);
   assert.equal(env.pending(), 0, "a resample settles too");
-  assert.deepEqual(env.themes(), [{ color: "#102030", source: "meta" }]);
+  assert.deepEqual(env.themes(), [{ color: "#102030", source: "background" }]);
 });
 
 test("a same-document route change that only swaps the header retints the toolbar", () => {
@@ -299,22 +333,14 @@ test("a route whose header renders after the commit is caught by the settle pass
   assert.equal(env.pending(), 0);
 });
 
-test("a theme-color in a head that replaced the first one is still followed", () => {
+test("a theme-color added or changed later sends nothing", () => {
   const env = page({ metas: [{ content: "rgb(16, 32, 48)" }] });
   env.run();
-  env.flush();
-  const first = env.head();
-  assert.ok(env.watches(first));
-  env.replaceHead([meta("rgb(64, 0, 64)")]);
-  env.flush();
-  assert.ok(env.watches(env.head()), "the new head is observed");
+  env.advance(5000);
+  assert.equal(env.watches(env.head()), false, "the head isn't watched for theme-color");
   env.changeMeta("rgb(0, 64, 0)");
-  env.flush();
-  assert.deepEqual(env.themes(), [
-    { color: "#102030", source: "meta" },
-    { color: "#400040", source: "meta" },
-    { color: "#004000", source: "meta" },
-  ]);
+  env.advance(5000);
+  assert.deepEqual(env.themes(), [{ color: "#FFFFFF", source: "background" }]);
 });
 
 test("resend sends the cached colour again when a tab is adopted", () => {
@@ -359,7 +385,23 @@ test("the link host caps messages before parsing and hands main-frame samples to
   assert.match(tabState, /if \(!handle->IsSameDocument\(\)\)[\s\S]*else\n\s+links->ResampleTheme\(\);/);
 });
 
-const SHARED = ["parse", "hex", "backgroundOf", "pageBackground", "blend", "LINEAR_SRGB_FROM"];
+const SHARED = [
+  "parse",
+  "hex",
+  "backgroundOf",
+  "pageBackground",
+  "blend",
+  "LINEAR_SRGB_FROM",
+  "isBand",
+  "isPinned",
+  "hasZeroOpacityAncestor",
+  "bandAt",
+  "bandColor",
+  "reportTheme",
+  "settleScrollBand",
+  "scrollTheme",
+  "transitionTheme",
+];
 
 const definition = (source, name) => {
   const start = source.indexOf(`\n  const ${name} = `);
@@ -369,7 +411,7 @@ const definition = (source, name) => {
   return rest.slice(0, end < 0 ? undefined : end + 1).trim();
 };
 
-test("the Windows sampler reads page colours exactly as the Mac page script does", () => {
+test("the Windows sampler reads page colours and samples the top band exactly as the Mac page script does", () => {
   for (const name of SHARED) {
     assert.equal(definition(themeScript, name), definition(macScript, name), `${name} matches the Mac page script`);
   }

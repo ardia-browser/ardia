@@ -2620,6 +2620,12 @@
     "translate",
     "top",
     "height",
+    "width",
+    "background-position",
+    "background-position-x",
+    "background-position-y",
+    "background-size",
+    "object-position",
   ]);
   const bandWidth = () => (document.documentElement && document.documentElement.clientWidth) || innerWidth;
   const isBand = (el, width) => {
@@ -2649,8 +2655,20 @@
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
+    let underPicture = "";
     for (const el of document.elementsFromPoint(x, BAND_PROBE_Y)) {
-      if (el === document.body || el === document.documentElement) break;
+      if (el === document.body || el === document.documentElement) {
+        for (const root of layers.length ? [] : [document.body, document.documentElement]) {
+          const rs = getComputedStyle(root);
+          const rc = parse(rs.backgroundColor);
+          if (rc && rc.a > 0) break;
+          if (rs.backgroundImage && rs.backgroundImage !== "none") {
+            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize].join("|");
+            break;
+          }
+        }
+        break;
+      }
       if (!isBand(el, width)) continue;
       const cs = getComputedStyle(el);
       const opacity = +cs.opacity;
@@ -2660,7 +2678,14 @@
       const painted = !!c && c.a > 0;
       const picture = !painted && (replaced || (!!cs.backgroundImage && cs.backgroundImage !== "none"));
       if (!painted && !picture) continue;
-      if (picture) break;
+      if (picture) {
+        if (!layers.length) {
+          const source = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
+          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit].join("|");
+        }
+        sampled.add(el);
+        break;
+      }
       const a = c.a * (opacity >= 0 && opacity < 1 ? opacity : 1);
       const pinned = !layers.length && (pinnedOnly || a < 1) && isPinned(el);
       if (pinnedOnly && !layers.length && !pinned) break;
@@ -2671,7 +2696,7 @@
     }
     let color = page;
     for (let i = layers.length - 1; i >= 0; i--) color = blend(layers[i], color);
-    return { color, translucentPinned };
+    return { color, translucentPinned, picture: underPicture };
   };
   const bandColor = () => {
     const width = bandWidth();
@@ -2683,9 +2708,11 @@
     let winner = null;
     let most = 0;
     let translucentPinned = false;
+    const pictures = [];
     for (const x of xs) {
       const sample = bandAt(x, width, page, scrolled, sampled);
       if (sample.translucentPinned) translucentPinned = true;
+      if (sample.picture) pictures.push(sample.picture);
       const key = hex(sample.color);
       const count = (votes.get(key) || 0) + 1;
       votes.set(key, count);
@@ -2701,7 +2728,9 @@
       }
     }
     const root = hex(page);
-    return { color: (votes.get(root) || 0) >= most ? root : winner, root, translucentPinned };
+    const color = (votes.get(root) || 0) >= most ? root : winner;
+    const picture = !scrolled && color === root && pictures.length * 2 > xs.length ? [...new Set(pictures)].join(" ") : "";
+    return { color, root, translucentPinned, picture };
   };
   let lastTheme;
   let hasTranslucentPinned = false;
@@ -2709,13 +2738,13 @@
   const reportTheme = guard(() => {
     if (!document.documentElement || !document.body) return;
     scrolledPastTop = window.scrollY > 0;
-    const { color, root, translucentPinned } = bandColor();
+    const { color, root, translucentPinned, picture } = bandColor();
     hasTranslucentPinned = translucentPinned;
     const source = color === root ? "background" : "header";
-    const key = color + source;
+    const key = color + source + picture;
     if (key === lastTheme) return;
     lastTheme = key;
-    send("theme", { color, source });
+    send("theme", picture ? { color, source, picture: true } : { color, source });
   });
   let themeQueued = false;
   let pageThemeQueued = false;

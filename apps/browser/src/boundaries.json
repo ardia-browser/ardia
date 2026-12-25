@@ -607,6 +607,11 @@
       "guard": "scroll state for toolbar hiding, enum only"
     },
     {
+      "id": "page-script-listener:transitionend",
+      "source": "page",
+      "guard": "property name checked against a fixed set; only re-reads computed colours at the top band for the toolbar tint"
+    },
+    {
       "id": "page-script-listener:submit",
       "source": "page",
       "guard": "reads fields only after a trusted keystroke or press was recorded"

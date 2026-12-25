@@ -355,7 +355,7 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             let page = &mut bridge.runtime_mut(tab).engine;
             page.new_tab = true;
-            page.theme_stale = false;
+            page.theme.stale = false;
             bridge.clear_tab_icon(tab);
         }
         self.clear_recorded_visit(tab);

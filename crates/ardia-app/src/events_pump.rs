@@ -737,6 +737,7 @@ impl AppCoordinator {
         }
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
+            self.reread_picture_theme(&tab, event.tab());
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
             if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
                 update.theme_color = Some(None);
@@ -2933,41 +2934,6 @@ impl AppCoordinator {
             .snapshot()
             .tab(tab.as_str())
             .is_some_and(|listed| crate::scroll_zoom::runs_page_script(&listed.url))
-    }
-
-    fn mark_page_theme_stale(&self, tab: &TabId) {
-        if !Self::USES_PAGE_SCRIPT_TINT {
-            return;
-        }
-        let had_theme = self
-            .store
-            .snapshot()
-            .tab(tab.as_str())
-            .is_some_and(|listed| listed.live.theme_color.is_some());
-        if had_theme {
-            self.bridge.lock().runtime_mut(tab).engine.theme_stale = true;
-        }
-    }
-
-    fn note_page_theme(&self, tab: EngineTabId, json: &str) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-            return;
-        };
-        self.bridge.lock().take_theme_stale(&state_tab);
-        let color = value
-            .get("color")
-            .and_then(serde_json::Value::as_str)
-            .and_then(RgbaColor::parse);
-        self.dispatch_quietly(Action::UpdatePage {
-            tab: state_tab,
-            update: PageUpdate {
-                theme_color: Some(color),
-                ..PageUpdate::default()
-            },
-        });
     }
 
     fn note_page_scroll(&self, tab: EngineTabId, json: &str) {

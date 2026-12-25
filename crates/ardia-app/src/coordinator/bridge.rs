@@ -127,7 +127,7 @@ pub(crate) struct EngineTabState {
     pub devtools_open: bool,
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
-    pub theme_stale: bool,
+    pub theme: crate::page_theme::PageTheme,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
     pub opened_here: Option<crate::stopped_loads::OpenedHere>,
@@ -216,7 +216,7 @@ impl Bridge {
     pub(crate) fn take_theme_stale(&mut self, tab: &TabId) -> bool {
         self.tab_runtime
             .get_mut(tab)
-            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme_stale))
+            .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme.stale))
     }
 }
 

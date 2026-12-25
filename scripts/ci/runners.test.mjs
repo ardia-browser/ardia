@@ -54,7 +54,7 @@ const BLACKSMITH_ALLOWED = {
   },
   "mobile-core.yml": {
     rust: "blacksmith-4vcpu-ubuntu-2404",
-    android: "blacksmith-4vcpu-ubuntu-2404",
+    android: "blacksmith-16vcpu-ubuntu-2404",
     "android-engine": "blacksmith-4vcpu-ubuntu-2404",
     xcframework: "blacksmith-12vcpu-macos-27",
     "ardia-ui": "blacksmith-6vcpu-macos-27",

@@ -353,7 +353,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}
@@ -663,7 +663,7 @@ jobs:
           wait "$apt_pid"
       - id: install-bindgen
         if: steps.bindgen.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
         with:
           tool: bindgen-cli@${{ env.BINDGEN_CLI_VERSION }}
       - name: Pinned bindgen CLI
@@ -931,7 +931,7 @@ jobs:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
       - if: steps.nextest-cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
         with:
           tool: cargo-nextest@0.9.114
       - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}

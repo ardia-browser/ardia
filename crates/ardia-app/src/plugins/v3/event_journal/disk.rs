@@ -75,7 +75,7 @@ pub(super) enum DiskOp {
 #[derive(Clone, Default)]
 pub(super) struct Disk {
     rewrite_owed: Arc<AtomicBool>,
-    purge_owed: Arc<AtomicBool>,
+    pub(super) purge_owed: Arc<AtomicBool>,
     pending_wipes: Arc<Mutex<Vec<(PathBuf, String)>>>,
     #[cfg(test)]
     pub(super) refuses_threads: Arc<AtomicBool>,

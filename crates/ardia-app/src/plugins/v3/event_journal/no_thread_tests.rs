@@ -150,6 +150,10 @@ fn state_after(steps: &[Step]) -> State {
             assert_eq!(world.on_disk(), file_before, "{steps:?}");
             let tries = journal.inner.lock().trying_again;
             assert!(tries || world.all_saved(), "{steps:?}: nothing tries again");
+            if *step == Step::ClearHistory {
+                let purge_owed = disk.purge_owed.load(Ordering::Acquire);
+                assert!(purge_owed, "{steps:?}: the purge is forgotten");
+            }
         }
         if has_writer && !journal.inner.lock().trying_again {
             assert!(world.all_saved(), "{steps:?}: work is still owed");

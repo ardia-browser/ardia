@@ -660,6 +660,8 @@ fn prepare_persist_batch(inner: &mut Inner, batch: &[JournalEvent]) -> Option<Di
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
     use crate::plugins::v3::test_support::{open_tab, open_window, profile_store};
 

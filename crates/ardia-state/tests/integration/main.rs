@@ -38,6 +38,7 @@ mod lifecycle;
 mod load_keeps_tabs;
 mod lost_page_check;
 mod minimalism_layout;
+mod number_keys_collapsed_folders;
 mod opener_groups;
 mod opening_pin_keeps_page;
 mod page_frame_menu_bar;

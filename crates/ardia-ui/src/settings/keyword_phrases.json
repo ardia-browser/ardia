@@ -146,6 +146,7 @@
   "shortcuts.menuCommands": ["shortcuts", "keyboard shortcuts", "hotkeys", "keybindings", "remap", "menu shortcuts", "customize keyboard shortcuts", "mouse button", "middle click", "mouse shortcut", "side button"],
   "shortcuts.extensionShortcuts": ["hotkeys", "extension shortcuts"],
   "shortcuts.undoReopensClosedTab": ["undo", "undo close tab", "reopen", "restore tab", "arc", "cmd z"],
+  "shortcuts.numberKeysSkipCollapsedFolders": ["cmd 1", "number keys", "select tab", "collapsed folder", "skip"],
   "shortcuts.peekModifier": ["peek", "preview", "shift click", "option click", "arc"],
   "shortcuts.splitLinkModifier": ["split view", "split screen", "side by side", "option click", "alt click", "option shift click", "download", "dia"],
   "shortcuts.cmdClickCreatesTabGroup": ["command click", "cmd click", "control click", "ctrl click", "tab group", "auto group", "automatic grouping", "group tabs", "nested tabs", "background tab"],

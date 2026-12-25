@@ -893,6 +893,13 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "numberKeysSkipCollapsedFolders": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "offerWebKitForProtectedVideo": {
       "macos": "implemented",
       "windows": "not-applicable:webkit-engine-is-macos-only",

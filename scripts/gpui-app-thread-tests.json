@@ -28,6 +28,10 @@
       "take_over_folds_the_card_and_the_pill_still_answers_done",
       "the_agents_own_input_never_folds_the_card"
     ],
+    "crates/ardia-app/src/host_window/linux_tests.rs": [
+      "linux_geometry_follows_gpui_bounds_and_visibility",
+      "linux_maximize_wakes_the_pump_and_a_plain_resize_does_not"
+    ],
     "crates/ardia-app/src/keep_on_top_tests.rs": [
       "an_extension_popup_from_little_ardia_opens_as_its_dialog_in_front_of_it",
       "little_ardia_opens_kept_on_top_and_keep_window_on_top_lets_other_windows_overlap_it",
@@ -42,8 +46,17 @@
       "the_pages_escape_closes_little_ardia_without_waiting_on_a_busy_bridge"
     ],
     "crates/ardia-app/src/shell/menu/tests.rs": [
+      "a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen",
+      "a_pump_coalesces_tab_switches_into_the_final_tabs_menu",
+      "hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts",
+      "hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys",
+      "opening_during_the_pump_leaves_menu_sync_for_the_next_turn",
       "sync_menu_defers_while_native_menu_tracks_and_flushes_after_end",
       "sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes"
+    ],
+    "crates/ardia-app/src/shell/tests.rs": [
+      "a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again",
+      "launch_binds_the_keymap_the_first_window_would_otherwise_reinstall"
     ],
     "crates/ardia-app/src/test_fixtures.rs": [
       "a_signal_from_an_app_thread_updates_the_window_on_its_own_thread",

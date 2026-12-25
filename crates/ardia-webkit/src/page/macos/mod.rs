@@ -448,6 +448,9 @@ impl PageDelegate {
                 });
                 return WKNavigationActionPolicy::Cancel;
             }
+            if navigation::opens_beside(self, action, &text) {
+                return WKNavigationActionPolicy::Cancel;
+            }
         }
         if main {
             if let Some(policy) = restricted_port_policy(self, _web, action, &text) {

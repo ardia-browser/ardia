@@ -79,7 +79,7 @@ pub fn engine_link_open(data: &Value) -> Option<(EngineLinkOpen, String)> {
     let url = data
         .get("url")
         .and_then(Value::as_str)
-        .filter(|url| url.len() <= MAX_PEEK_URL && http(url))?;
+        .filter(|url| url.len() <= MAX_PEEK_URL && web_url(url))?;
     let open = match data.get("disposition").and_then(Value::as_str)? {
         "peek" => EngineLinkOpen::Link(LinkAction::Peek),
         "split" => EngineLinkOpen::Link(LinkAction::Split),
@@ -177,7 +177,7 @@ pub fn refusal(mouse: &MouseUp, flag: u8, now: Instant) -> Option<&'static str> 
     None
 }
 
-fn http(url: &str) -> bool {
+pub(crate) fn web_url(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
@@ -223,7 +223,7 @@ pub fn decide(
     if other_site && !main {
         return Err("only the page itself peeks links to other sites");
     }
-    if !http(url) {
+    if !web_url(url) {
         return Err("not http(s)");
     }
     if !other_site
@@ -443,7 +443,13 @@ impl AppCoordinator {
         }
     }
 
-    fn open_link(&self, tab: TabId, action: LinkAction, url: String, click_px: Option<[f32; 2]>) {
+    pub(crate) fn open_link(
+        &self,
+        tab: TabId,
+        action: LinkAction,
+        url: String,
+        click_px: Option<[f32; 2]>,
+    ) {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
@@ -456,11 +462,12 @@ impl AppCoordinator {
         match action {
             LinkAction::Split => {
                 if let Err(problem) = self.dispatch_action(Action::OpenSplitPane {
-                    window,
+                    window: window.clone(),
                     side: SplitSide::Right,
-                    url: Some(url),
+                    url: Some(url.clone()),
                 }) {
-                    log::debug!("a split link didn't open: {problem}");
+                    log::debug!("a split link opens in its own tab: {problem}");
+                    ardia_ui::UiHost::send(self, ardia_ui::HostCommand::Navigate(window, tab, url));
                 }
             }
             LinkAction::Peek if little || in_peek => {
@@ -881,6 +888,29 @@ mod tests {
         assert!(state.split_of(other.as_str()).is_none());
         assert!(state.split_of(live.tab.as_str()).is_none());
         assert!(!has_url(&state, "https://example.com/late-split"));
+    }
+
+    #[test]
+    fn a_split_click_that_finds_no_room_opens_the_link_in_its_own_tab() {
+        let live = Live::new("engine-full-split");
+        for pane in 1..ardia_state::splits::MAX_SPLIT_PANES {
+            live.open(Action::OpenSplitPane {
+                window: live.window.clone(),
+                side: SplitSide::Right,
+                url: Some(format!("https://example.com/pane-{pane}")),
+            });
+        }
+        let link = "https://example.com/one-too-many";
+        live.app
+            .open_link(live.tab.clone(), LinkAction::Split, link.into(), None);
+        live.pump();
+        let state = live.app.store().snapshot();
+        let split = state.split_of(live.tab.as_str()).expect("the full split");
+        assert_eq!(split.tab_ids().len(), ardia_state::splits::MAX_SPLIT_PANES);
+        assert_eq!(
+            state.tab(live.tab.as_str()).map(|tab| tab.url.as_str()),
+            Some(link)
+        );
     }
 
     #[test]

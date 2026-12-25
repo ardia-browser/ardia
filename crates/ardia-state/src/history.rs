@@ -276,6 +276,22 @@ impl History {
         self.entries.values()
     }
 
+    pub fn slots(&self) -> usize {
+        self.entries.slots()
+    }
+
+    pub fn slot_of(&self, url: &str) -> Option<usize> {
+        self.entries.slot_of(url)
+    }
+
+    pub fn entry_at(&self, slot: usize) -> Option<&HistoryEntry> {
+        self.entries.entry_at(slot)
+    }
+
+    pub fn entries_with_slots(&self) -> impl Iterator<Item = (usize, &HistoryEntry)> {
+        self.entries.entries_with_slots()
+    }
+
     pub fn rows(&self) -> impl Iterator<Item = PageRow<'_>> {
         self.entries.values().map(HistoryEntry::row)
     }

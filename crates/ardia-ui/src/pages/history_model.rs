@@ -271,7 +271,7 @@ impl HistoryLayout {
 #[derive(Clone, Default)]
 pub struct HistoryIndex {
     history: Option<Arc<History>>,
-    order: Vec<usize>,
+    order: Vec<(i64, usize)>,
     has_punycode: bool,
 }
 
@@ -288,34 +288,22 @@ impl HistoryIndex {
         if self.matches(history) {
             return;
         }
-        self.history = history.cloned();
-        self.order.clear();
-        self.has_punycode = false;
-        let Some(history) = self.history.as_deref() else {
-            return;
-        };
-        let mut keyed: Vec<(i64, usize)> = Vec::with_capacity(history.len());
-        for (ix, entry) in history.entries().enumerate() {
-            if !self.has_punycode
-                && (contains_ignore_ascii_case(&entry.url, "xn--")
-                    || contains_ignore_ascii_case(&entry.title, "xn--"))
-            {
-                self.has_punycode = true;
-            }
-            keyed.push((entry.last_visit, ix));
-        }
-        keyed.sort_by_key(|&(last_visit, _)| std::cmp::Reverse(last_visit));
-        self.order.reserve(keyed.len());
-        self.order.extend(keyed.into_iter().map(|(_, ix)| ix));
+        super::history_index::sync_order(
+            &mut self.history,
+            &mut self.order,
+            &mut self.has_punycode,
+            history,
+        );
     }
 
     pub fn layout(&self, query: &str, now: i64) -> HistoryLayout {
         let Some(history) = self.history.as_deref() else {
             return HistoryLayout::default();
         };
-        let raw: Vec<&HistoryEntry> = history.entries().collect();
         layout_history_iter(
-            self.order.iter().filter_map(|&ix| raw.get(ix).copied()),
+            self.order
+                .iter()
+                .filter_map(|&(_, slot)| history.entry_at(slot)),
             self.order.len(),
             query,
             now,

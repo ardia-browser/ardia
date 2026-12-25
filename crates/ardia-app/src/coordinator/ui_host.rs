@@ -34,6 +34,10 @@ impl UiHost for AppCoordinator {
         super::new_tab::dispatch_from_ui(self, action);
     }
 
+    fn dispatch_batch(&self, actions: Vec<Action>) {
+        super::new_tab::dispatch_batch(self, actions);
+    }
+
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
         self.without_typed_text(tabs)
     }

@@ -390,6 +390,15 @@ pub fn options_arg(args: &[Value], index: usize) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+fn when_loaded(ctx: &Arc<PluginCtx>, start: fn(&Arc<PluginCtx>)) -> impl FnOnce() + Send + 'static {
+    let ctx = Arc::downgrade(ctx);
+    move || {
+        if let Some(ctx) = ctx.upgrade() {
+            start(&ctx);
+        }
+    }
+}
+
 pub fn modules(
     ctx: &Arc<PluginCtx>,
     pillars: Option<&Arc<super::pillars::Pillars>>,
@@ -405,9 +414,9 @@ pub fn modules(
         secrets::module(ctx),
         clipboard::module(ctx),
         worker::module(ctx),
-        browser::tabs_module_with_watch(ctx, true),
+        browser::tabs_module(ctx),
         browser::browser_module(ctx),
-        state::module_with_watch(ctx, true),
+        state::module(ctx),
         engine::module(ctx),
         cdp::module(ctx),
         shortcuts::module(ctx),
@@ -424,9 +433,9 @@ pub fn worker_modules(ctx: &Arc<PluginCtx>) -> Vec<HostModule> {
         net::module(ctx),
         secrets::module(ctx),
         clipboard::module(ctx),
-        browser::tabs_module_with_watch(ctx, true),
+        browser::tabs_module(ctx),
         browser::browser_module(ctx),
-        state::module_with_watch(ctx, true),
+        state::module(ctx),
         engine::module(ctx),
     ]
 }

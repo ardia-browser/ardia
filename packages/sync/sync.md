@@ -598,7 +598,8 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   The list of what was sent, with its addresses, stays in this device's own sync state (`localFiles`).
 - **What is sent.** PDF, PNG, JPEG, GIF, WebP, plain text and Markdown (kept as `.txt`), MP3, M4A, WAV, OGG, FLAC, MP4
   and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle over all profiles. The file goes once, as it was
-  then; a later change to it isn't sent while its tab stays on it.
+  then; a later change to it isn't sent while its tab stays on it, unless the sealed file goes missing from the sync folder:
+  then the file is sent again as it is now.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
   `Library` (except iCloud Drive and CloudStorage), `AppData`, everything outside the home folder that isn't another
   drive (and there, folders named like a system or home folder), Ardia's data and the sync folder. The check uses the opened file's real path, so a linked folder can't get

@@ -277,18 +277,15 @@ fn a_copy_counts_as_delivered_only_once_its_session_is_saved() {
     let session = (*p.b.store.snapshot()).clone();
     let _data = crash_and_restart(&mut p, session);
     cycle(&[&p.b]);
-    let receipt = |p: &Pair, edit: &dyn Fn(&mut serde_json::Value)| {
+    let saved = |p: &Pair| {
         let scope = scope(&p.b);
-        let mut doc = p.b.engine.doc.lock();
-        let ledger = &mut doc.extra["localFiles"][scope.as_str()]["received"];
-        let receipts = ledger.as_object_mut().unwrap();
-        let (_, receipt) = receipts.iter_mut().next().unwrap();
-        edit(receipt);
+        let doc = p.b.engine.doc.lock();
+        let ledger = &doc.extra["localFiles"][scope.as_str()]["received"];
+        let (_, receipt) = ledger.as_object().unwrap().iter().next().unwrap();
         receipt["saved"].as_bool().unwrap()
     };
-    receipt(&p, &|receipt| receipt["at"] = 1.into());
-    cycle(&[&p.b]);
-    assert!(!receipt(&p, &|_| {}), "a failing save is no save");
+    cycle(&[&p.b, &p.b]);
+    assert!(!saved(&p), "a failing save is no save");
     let (told, heard) = std::sync::mpsc::channel();
     p.b.store.when_session_saved(move |saved| {
         let _ = told.send(saved);
@@ -296,7 +293,7 @@ fn a_copy_counts_as_delivered_only_once_its_session_is_saved() {
     p.b.store.release_saves();
     assert_eq!(heard.recv_timeout(Duration::from_secs(20)), Ok(true));
     cycle(&[&p.b]);
-    assert!(receipt(&p, &|_| {}));
+    assert!(saved(&p));
 }
 
 #[test]
@@ -811,16 +808,16 @@ fn a_close_that_got_no_answer_is_tried_again_after_the_profile_stops() {
 
 #[test]
 fn a_copy_whose_receipt_was_lost_still_closes_with_its_file() {
-    for read in [false, true] {
+    for used in [0, 1, -5000] {
         let p = pair();
         let tab = p.open(&p.file("a.pdf", PDF));
         cycle(&[&p.a, &p.b]);
         p.b.engine.doc.lock().extra.shift_remove("localFiles");
-        if read {
+        if used != 0 {
             let mut state = (*p.b.store.snapshot()).clone();
             for tab in copies(&p.b) {
                 let mut opened = tab.clone();
-                opened.last_active_at += 1;
+                opened.last_active_at += used;
                 std::sync::Arc::make_mut(&mut state.tabs)
                     .insert(tab.id, std::sync::Arc::new(opened));
             }
@@ -829,7 +826,7 @@ fn a_copy_whose_receipt_was_lost_still_closes_with_its_file() {
         cycle(&[&p.b]);
         close(&p.a, tab);
         cycle(&[&p.a, &p.b]);
-        assert_eq!(copies(&p.b).len(), usize::from(read));
+        assert_eq!(copies(&p.b).len(), usize::from(used != 0), "{used}");
     }
 }
 

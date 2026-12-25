@@ -81,7 +81,11 @@ test("unplugging pauses upscaling on the next update and plugging back in resume
 test("power source changes recompute the gate and the diagnostic reports the same source", () => {
   assert.match(source, /state\.enabled && !OnBattery\(\) && !LowPower\(\)/);
   assert.match(source, /notify_register_dispatch\(\s*kIOPSNotifyAnyPowerSource,[^;]+dispatch_get_main_queue\(\),\s*\^\(int\)\s*\{[^]*?ReadPower\(\);\s*\}\);/);
-  assert.match(source, /void PowerAnswered\([^]*?VideoUpscalingInputsChanged\(\);\n\}/);
+  const answered = source.match(/void PowerAnswered\([^)]*\) \{[^]*?\n\}/)?.[0] ?? "";
+  assert.match(answered, /VideoUpscalingInputsChanged\(\);\n\}$/);
+  assert.doesNotMatch(answered, /ReadPowerIfUnsure/);
+  assert.match(source, /void ReadPowerIfUnsure\(\) \{\s*if \(!State\(\)\.power\.known\(\) \|\| !State\(\)\.power_source_token\) \{\s*ReadPower\(\);/);
+  assert.match(source, /usingBlock:\^\(NSNotification\*\) \{\s*if \(State\(\)\.stopped\) \{\s*return;\s*\}\s*ReadPowerIfUnsure\(\);\s*VideoUpscalingInputsChanged\(\);/);
   assert.match(source, /@"onBattery"\s*:\s*@\(OnBattery\(\)\)/);
 });
 

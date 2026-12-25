@@ -63,9 +63,36 @@ void FailedReads() {
   assert(reads.on_battery());
 }
 
+void KnownOnlyAfterASuccessfulRead() {
+  ardiacore::PowerReads reads;
+  assert(!reads.known());
+  assert(reads.Ask());
+  assert(!reads.Answer(std::nullopt));
+  assert(!reads.known());
+  assert(!reads.on_battery());
+  assert(reads.Ask());
+  assert(!reads.Answer(true));
+  assert(reads.known());
+  assert(reads.Ask());
+  assert(!reads.Answer(std::nullopt));
+  assert(reads.known());
+}
+
+void WindowChangesDuringARead() {
+  ardiacore::PowerReads reads;
+  assert(reads.Ask());
+  for (int i = 0; i < 100; ++i) assert(!reads.Ask());
+  assert(reads.Answer(std::nullopt));
+  assert(reads.Ask());
+  assert(!reads.Answer(std::nullopt));
+  assert(!reads.known());
+}
+
 }
 
 int main() {
   assert(Walk(World(), 12) > 1000);
   FailedReads();
+  KnownOnlyAfterASuccessfulRead();
+  WindowChangesDuringARead();
 }

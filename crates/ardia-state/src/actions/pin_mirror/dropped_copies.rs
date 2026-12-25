@@ -12,7 +12,7 @@ fn is_page(url: &str) -> bool {
     !crate::tabs::is_blank_address(url) && !crate::tabs::is_new_tab_url(url)
 }
 
-fn holds_address(tab: &Tab) -> bool {
+pub(in crate::actions) fn holds_address(tab: &Tab) -> bool {
     is_page(&tab.url)
 }
 
@@ -27,7 +27,7 @@ fn is_entry_of_pin(entry: &crate::closed::ClosedTab, tab: &Tab) -> bool {
         && entry.tab.url == tab.url
 }
 
-fn was_opened(tab: &Tab) -> bool {
+pub(in crate::actions) fn was_opened(tab: &Tab) -> bool {
     tab.page.wake.is_some() || tab.last_active_at > tab.created_at
 }
 

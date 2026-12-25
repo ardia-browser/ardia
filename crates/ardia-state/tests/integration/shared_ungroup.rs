@@ -206,6 +206,26 @@ fn move_to(w: &mut World, id: &TabId, url: &str) {
     });
 }
 
+fn browse_in(w: &mut World, id: &TabId, url: &str) -> TabId {
+    let tab = &w.state.tabs[id];
+    let window = tab.window_id.clone();
+    let active = w.state.active_tab(window.as_str());
+    if !tab.page.has_page() || active.is_none_or(|t| t.id != *id) {
+        w.act(Action::ActivateTab { tab: id.clone() });
+    }
+    let shown = w.active(&window);
+    move_to(w, &shown, url);
+    shown
+}
+
+fn leave_asleep(w: &mut World, id: &TabId) {
+    let window = w.state.tabs[id].window_id.clone();
+    w.open_tab(&window, &site("rest"));
+    w.act(Action::SleepTabs {
+        tabs: vec![id.clone()],
+    });
+}
+
 fn asleep_with(token: &str) -> TabPage {
     TabPage {
         wake: Some(token.to_owned()),
@@ -347,6 +367,143 @@ fn shared_ungroup_and_unpin_from_either_window_keep_tabs_in_every_window() {
     }
 }
 
+type Visit = (usize, &'static str);
+
+#[test]
+fn shared_ungroup_and_unpin_keep_each_address_a_window_left_asleep() {
+    let cases: [(&[Visit], bool, usize); 5] = [
+        (&[(0, "first"), (1, "second")], false, 0),
+        (&[(0, "first"), (1, "second")], false, 1),
+        (&[(0, "first"), (1, "second")], true, 2),
+        (&[(0, "first")], true, 1),
+        (&[(0, "first"), (1, "first"), (2, "second")], false, 2),
+    ];
+    for (visits, last_sleeps, home) in cases {
+        let mut expected: Vec<String> = visits.iter().map(|(_, name)| site(name)).collect();
+        expected.sort();
+        expected.dedup();
+        for release in ["ungroup", "unpin", "move out"] {
+            let at = format!("{visits:?}, last sleeps={last_sleeps}, {release} in {home}");
+            let mut w = World::new();
+            w.set_setting("shareTabsAcrossWindows", true);
+            let first = w.open();
+            let tab = w.open_tab(&first, &site("home"));
+            let folder = group_tabs(&mut w, vec![tab.clone()], "Folder", true);
+            let key = key_of(&w, &folder);
+            let all = [first, w.open(), w.open()];
+            for (n, (window, name)) in visits.iter().enumerate() {
+                let copy = pinned_rows(&w, &all[*window], tab.as_str()).remove(0);
+                let shown = browse_in(&mut w, &copy, &site(name));
+                if last_sleeps || n + 1 < visits.len() {
+                    leave_asleep(&mut w, &shown);
+                }
+            }
+            let closed = w.state.closed.clone();
+            let group = group_in(&w, &all[home], &key).unwrap();
+            if release == "move out" {
+                w.act(Action::MoveGroup {
+                    group,
+                    before: None,
+                    pinned: false,
+                    parent: None,
+                });
+            } else {
+                release_group(&mut w, group, release == "unpin");
+            }
+            for window in &all {
+                let mut open = w.urls(window);
+                open.retain(|url| ["home", "first", "second"].iter().any(|n| *url == site(n)));
+                open.sort();
+                assert_eq!(open, expected, "{at}: {window}");
+            }
+            assert!(pinned_copies(&w, &key).is_empty(), "{at}");
+            assert_eq!(w.state.closed, closed, "{at}");
+            check_invariants(&w.state);
+        }
+    }
+}
+
+fn shows_in_every_window(w: &World, windows: &[WindowId], names: &[&str], at: &str) {
+    let named = ["home", "first", "second", "third"].map(site);
+    let expected: Vec<String> = names.iter().map(|name| site(name)).collect();
+    for window in windows {
+        let mut open = w.urls(window);
+        open.retain(|url| named.contains(url));
+        open.sort();
+        assert_eq!(open, expected, "{at}: {window}");
+    }
+    check_invariants(&w.state);
+}
+
+#[test]
+fn a_folder_page_opened_without_a_click_stays_when_its_shared_folder_is_let_go() {
+    let start = |pinned_first: bool, page: &str| {
+        let mut w = World::new();
+        w.set_setting("shareTabsAcrossWindows", true);
+        let one = w.open();
+        let tab = w.open_tab(&one, &site("home"));
+        if !pinned_first {
+            move_to(&mut w, &tab, &site(page));
+        }
+        group_tabs(&mut w, vec![tab.clone()], "Folder", true);
+        if pinned_first {
+            move_to(&mut w, &tab, &site(page));
+        }
+        let two = w.open();
+        (w, [one, two], tab)
+    };
+    let copy_in = |w: &World, window: &WindowId, tab: &TabId| {
+        pinned_rows(w, window, w.state.tabs[tab].pin_key()).remove(0)
+    };
+    let let_go = |w: &mut World, tab: &TabId, unpinning: bool| {
+        let group = w.state.group_of(tab.as_str()).unwrap().id.clone();
+        release_group(w, group, unpinning);
+    };
+    let pin_again = |w: &mut World, tab: &TabId| {
+        let Some(group) = w.state.group_of(tab.as_str()).map(|g| g.id.clone()) else {
+            group_tabs(w, vec![tab.clone()], "Again", true);
+            return;
+        };
+        let patch = GroupPatch {
+            pinned: Some(true),
+            ..GroupPatch::default()
+        };
+        w.act(Action::UpdateGroup { group, patch });
+    };
+    for (unpinning, variant) in [(false, false), (false, true), (true, false), (true, true)] {
+        let at = format!("unpin={unpinning}, pinned before browsing={variant}");
+        let (mut w, all, tab) = start(variant, "first");
+        leave_asleep(&mut w, &tab);
+        let copy = copy_in(&w, &all[1], &tab);
+        browse_in(&mut w, &copy, &site("second"));
+        let_go(&mut w, &tab, unpinning);
+        shows_in_every_window(&w, &all, &["first", "second"], &at);
+        pin_again(&mut w, &tab);
+        let copy = copy_in(&w, &all[1], &tab);
+        browse_in(&mut w, &copy, &site("third"));
+        let_go(&mut w, &tab, unpinning);
+        shows_in_every_window(&w, &all, &["first", "second", "third"], &at);
+
+        let at = format!("unpin={unpinning}, woken copy browsed={variant}");
+        let (mut w, all, tab) = start(true, "home");
+        let copy = copy_in(&w, &all[1], &tab);
+        w.act(Action::ActivateTab { tab: copy.clone() });
+        assert_eq!(w.active(&all[0]), copy, "{at}");
+        leave_asleep(&mut w, &tab);
+        assert!(w.state.tabs[&copy].page.has_page(), "{at}");
+        if variant {
+            move_to(&mut w, &copy, &site("first"));
+        }
+        leave_asleep(&mut w, &copy);
+        browse_in(&mut w, &tab, &site("second"));
+        let_go(&mut w, &tab, unpinning);
+        let left = if variant { "first" } else { "home" };
+        let mut expected = [left, "second"];
+        expected.sort_unstable();
+        shows_in_every_window(&w, &all, &expected, &at);
+    }
+}
+
 #[test]
 fn shared_unpin_by_dragging_into_a_regular_folder_unpins_it_in_every_window() {
     let (mut w, f) = folder(2, true);
@@ -482,6 +639,29 @@ fn shared_ungroup_of_a_split_folder_preserves_other_window_and_diverged_panes() 
     assert_eq!(w.state.closed, closed);
     assert!(splits_in(&w, &a).is_empty() && splits_in(&w, &b).len() == 1);
     check_invariants(&w.state);
+}
+
+#[test]
+fn shared_ungroup_of_a_split_folder_keeps_the_pane_another_window_left_asleep() {
+    for unpinning in [false, true] {
+        let (mut w, a, b, key) = split_only_folder(Some("keep"));
+        let away = split_pane_with(&w, &a, |t| t.url == site("one"));
+        let home = split_pane_with(&w, &b, |t| t.url == site("one"));
+        browse_in(&mut w, &away, &site("first"));
+        leave_asleep(&mut w, &away);
+        browse_in(&mut w, &home, &site("second"));
+        assert!(!owns(&w.state.tabs[&away]));
+        let closed = w.state.closed.clone();
+        release_in(&mut w, &b, &key, unpinning);
+        for win in [&a, &b] {
+            let urls = w.urls(win);
+            assert!(urls.contains(&site("first")), "unpin={unpinning}: {urls:?}");
+        }
+        assert!(w.urls(&b).contains(&site("second")));
+        assert!(splits_in(&w, &a).is_empty() && splits_in(&w, &b).len() == 1);
+        assert_eq!(w.state.closed, closed);
+        check_invariants(&w.state);
+    }
 }
 
 fn check_top_app_splits(orientations: &[Orientation], require_live_page: bool, unpinning: bool) {
@@ -749,6 +929,26 @@ fn generated_layout(seed: u32) -> (World, GroupId, String, Option<WindowId>) {
     (w, from, key, split)
 }
 
+fn leave_copies_asleep(w: &mut World, key: &str, seed: u32) -> Vec<(TabId, String)> {
+    let mut r = Rng(!seed);
+    let mut left = Vec::new();
+    let copies: Vec<TabId> = pinned_copies(w, key)
+        .iter()
+        .flat_map(|g| w.state.groups[g].tab_ids.clone())
+        .collect();
+    for id in copies {
+        if r.next() < 0.5 && w.state.tabs.contains_key(&id) {
+            let page = format!("{}/{}", w.state.tabs[&id].pin_key(), r.below(3));
+            let url = format!("{}{page}", site("slept"));
+            let shown = browse_in(w, &id, &url);
+            leave_asleep(w, &shown);
+            left.push((shown, url));
+        }
+    }
+    left.retain(|(id, url)| w.state.tabs.get(id).is_some_and(|t| t.url == *url));
+    left
+}
+
 fn owns(t: &Tab) -> bool {
     t.page.has_page() || t.page.wake.is_some()
 }
@@ -783,8 +983,13 @@ fn owners_kept(w: &World, owners: &[Arc<Tab>], family_of: &HashMap<TabId, String
     }
 }
 
-fn check_generated_seed(seed: u32, unpinning: bool) {
+fn check_generated_seed(seed: u32, unpinning: bool, left_asleep: bool) {
     let (mut w, from, key, split) = generated_layout(seed);
+    let left = if left_asleep {
+        leave_copies_asleep(&mut w, &key, seed)
+    } else {
+        Vec::new()
+    };
     let before = w.state.clone();
     let owners: Vec<Arc<Tab>> = before.tabs.values().filter(|t| owns(t)).cloned().collect();
     let mut families: HashMap<String, HashSet<String>> = HashMap::new();
@@ -796,7 +1001,12 @@ fn check_generated_seed(seed: u32, unpinning: bool) {
     }
     let from_window = w.state.groups[&from].window_id.clone();
     release_group(&mut w, from, unpinning);
-    let at = format!("seed {seed} unpin={unpinning}");
+    let at = format!("seed {seed} unpin={unpinning} left asleep={left_asleep}");
+    for (_, url) in &left {
+        let open = w.state.tabs.values().any(|t| t.url == *url);
+        let listed = w.state.closed.snapshots().any(|t| t.url == *url);
+        assert!(open || listed, "{at}: {url} is gone");
+    }
     assert_eq!(w.state.closed, before.closed, "{at}");
     owners_kept(&w, &owners, &family_of, &at);
     for t in w.state.tabs.values() {
@@ -832,7 +1042,8 @@ fn check_generated_seed(seed: u32, unpinning: bool) {
 fn across_200_generated_layouts_shared_ungroup_and_unpin_keep_every_owner() {
     for unpinning in [false, true] {
         for seed in 1..=200 {
-            check_generated_seed(seed, unpinning);
+            check_generated_seed(seed, unpinning, false);
+            check_generated_seed(seed, unpinning, true);
         }
     }
 }

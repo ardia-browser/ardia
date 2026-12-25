@@ -202,6 +202,13 @@ void PowerAnswered(std::optional<bool> on_battery) {
 }
 
 void ReadPowerIfUnsure() {
+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI)) {
+    content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE, base::BindOnce(&ReadPowerIfUnsure));
+    return;
+  }
+  if (State().stopped) {
+    return;
+  }
   if (!State().power.known() || !State().power_source_token) {
     ReadPower();
   }
@@ -289,9 +296,6 @@ void StartVideoUpscaling() {
                                                      object:nil
                                                       queue:nil
                                                  usingBlock:^(NSNotification*) {
-                                                   if (State().stopped) {
-                                                     return;
-                                                   }
                                                    ReadPowerIfUnsure();
                                                    VideoUpscalingInputsChanged();
                                                  }]];

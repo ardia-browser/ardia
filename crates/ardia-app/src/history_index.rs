@@ -231,6 +231,7 @@ impl AppCoordinator {
         let purges = std::mem::take(&mut host.opening_purges);
         let docs = std::mem::take(&mut host.opening_docs);
         let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
+        let _ = worker.prune_expired(host.retention_days, ardia_state::store::now_ms());
         for site in &excluded {
             let _ = worker.purge_site(site.clone());
         }
@@ -549,18 +550,25 @@ impl AppCoordinator {
         }
         let ns = self.history_namespace(&profile);
         let parsed = parse_full_text_query(&query);
-        let worker = self.history_index.lock().worker.clone();
+        let (worker, retention_days) = {
+            let host = self.history_index.lock();
+            (host.worker.clone(), host.retention_days)
+        };
         let Some(worker) = worker else {
             let _ = answer.send(Vec::new());
             return reply;
         };
+        let now = ardia_state::store::now_ms();
+        let _ = worker.prune_expired(retention_days, now);
+        let cutoff = retention_cutoff_ms(now, retention_days);
         let rx = worker.search(ns, parsed, limit);
         let wake = self.weak();
         if crate::counted::utility_under(
             "ardia-history-index-search",
             crate::counted::token(),
             move || {
-                let hits = rx.recv().ok().and_then(Result::ok).unwrap_or_default();
+                let mut hits = rx.recv().ok().and_then(Result::ok).unwrap_or_default();
+                hits.retain(|hit| hit.visited_ms >= cutoff);
                 let _ = answer.send(hits);
                 if let Some(app) = wake.upgrade() {
                     app.wake();

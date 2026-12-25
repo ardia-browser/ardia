@@ -138,11 +138,9 @@ impl AppCoordinator {
             Action::SetMuted { tab, .. } => self.send_mute_again(tab),
             Action::RemoveHistory { profile, url } => {
                 self.forget_history_in_engine(profile, std::slice::from_ref(url));
-                self.purge_history_index_urls(profile, std::slice::from_ref(url));
             }
             Action::RemoveHistoryPages { profile, urls } => {
                 self.forget_history_in_engine(profile, urls);
-                self.purge_history_index_urls(profile, urls);
             }
             Action::UpdateSettings {
                 patch,

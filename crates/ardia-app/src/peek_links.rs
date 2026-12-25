@@ -79,7 +79,7 @@ pub fn engine_link_open(data: &Value) -> Option<(EngineLinkOpen, String)> {
     let url = data
         .get("url")
         .and_then(Value::as_str)
-        .filter(|url| url.len() <= MAX_PEEK_URL && http(url))?;
+        .filter(|url| url.len() <= MAX_PEEK_URL && web_url(url))?;
     let open = match data.get("disposition").and_then(Value::as_str)? {
         "peek" => EngineLinkOpen::Link(LinkAction::Peek),
         "split" => EngineLinkOpen::Link(LinkAction::Split),
@@ -177,7 +177,7 @@ pub fn refusal(mouse: &MouseUp, flag: u8, now: Instant) -> Option<&'static str> 
     None
 }
 
-fn http(url: &str) -> bool {
+pub(crate) fn web_url(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }
@@ -223,7 +223,7 @@ pub fn decide(
     if other_site && !main {
         return Err("only the page itself peeks links to other sites");
     }
-    if !http(url) {
+    if !web_url(url) {
         return Err("not http(s)");
     }
     if !other_site
@@ -443,7 +443,13 @@ impl AppCoordinator {
         }
     }
 
-    fn open_link(&self, tab: TabId, action: LinkAction, url: String, click_px: Option<[f32; 2]>) {
+    pub(crate) fn open_link(
+        &self,
+        tab: TabId,
+        action: LinkAction,
+        url: String,
+        click_px: Option<[f32; 2]>,
+    ) {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;

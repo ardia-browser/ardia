@@ -860,6 +860,7 @@ pub fn open_worker_window(profile: &str, origin: Option<&str>, held: &str, url: 
             held: held.to_owned(),
             url: url.to_owned(),
             background: false,
+            click: None,
         },
     );
     true

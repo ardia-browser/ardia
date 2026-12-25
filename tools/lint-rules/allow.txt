@@ -126,3 +126,5 @@ set-modified-read-only crates/ardia-app/src/installed_apps/shims.rs::a_rescan_fo
 set-modified-read-only crates/ardia-hotpatch/src/cgu_graph.rs::the_newest_finished_session_is_picked a macOS-only crate ages a folder, which can't be opened for writing
 page-opened-without-blocker-check crates/ardia-app/src/content_blocker/mod.rs::blocker_page uBlock Origin's own hidden page, opened after the blocker loaded
 page-opened-without-blocker-check crates/ardia-app/src/live/session.rs::run_on_coordinator a hidden github.com page that only reads the signed-in session; it shows no ads
+fixed-pause-in-sync-test crates/ardia-sync/src/rebase_tests.rs::remote_profile_edit_and_stop_guards gives a stop or edit that ignores the lock time to end early; a slow machine can't fail it
+fixed-pause-in-sync-test crates/ardia-sync/src/crash_tests.rs::stop_races_unconfirmed_flushes_and_stubborn_keys lets a second stop join the first one; if it comes late the disk still fails it, too

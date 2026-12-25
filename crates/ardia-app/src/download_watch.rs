@@ -244,7 +244,7 @@ impl AppCoordinator {
             && downloads.get(id).is_some_and(Download::address_cleared)
             && let Some(profile) = downloads.engine_removals().get(id)
         {
-            self.remove_from_engine(profile, id);
+            self.remove_from_engine([(profile.as_str(), id)]);
         }
     }
 

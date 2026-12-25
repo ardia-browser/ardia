@@ -214,3 +214,69 @@ fn two_macs_share_one_directory() {
     b.unbind(&profile, &key_b);
     assert!(b.statuses().is_empty());
 }
+
+const GIVE_UP: Duration = Duration::from_secs(20);
+
+pub(crate) type Held = (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>);
+
+pub(crate) fn hold(at: &Mutex<Option<Box<dyn FnOnce() + Send>>>) -> Held {
+    let (reach, reached) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    *at.lock() = Some(Box::new(move || {
+        let _ = reach.send(());
+        let _ = released.recv();
+    }));
+    (reached, release)
+}
+
+#[test]
+fn a_quit_never_waits_for_a_stuck_watcher() {
+    let data = tempfile::tempdir().unwrap();
+    let (store, _) = mac("w");
+    for stuck_while_it_stops in [false, true] {
+        let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+        let (mut reached, mut release) = hold(&folders.at_the_watcher);
+        folders.start();
+        reached.recv_timeout(GIVE_UP).unwrap();
+        if stuck_while_it_stops {
+            let first = release;
+            (reached, release) = hold(&folders.at_the_watcher);
+            folders.stop();
+            first.send(()).unwrap();
+            reached.recv_timeout(GIVE_UP).unwrap();
+        }
+        let deadline = Instant::now() + GIVE_UP;
+        let stopped = folders.stop_by(deadline);
+        assert!(Instant::now() < deadline, "it waited for the watcher");
+        assert!(
+            stopped.finished && stopped.succeeded,
+            "stuck while it stops: {stuck_while_it_stops}: {stopped:?}"
+        );
+        release.send(()).unwrap();
+        let mut plan = folders.plan.lock();
+        while plan.worker != Worker::Gone {
+            let late = folders.wake.wait_for(&mut plan, GIVE_UP).timed_out();
+            assert!(!late, "the worker never ends");
+        }
+    }
+}
+
+#[test]
+fn a_quit_still_waits_for_a_change_that_is_being_saved() {
+    let data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let (store, _) = mac("w");
+    let folders = SharedFolders::new(data.path(), true, store, Weak::new());
+    let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+    let (reached, release) = hold(&folders.after_save_snapshot);
+    let binding = folders.clone();
+    let profile = ProfileId::new("default");
+    let bind =
+        std::thread::spawn(move || binding.bind(&profile, "key", &made.path, Some(made.identity)));
+    reached.recv_timeout(GIVE_UP).unwrap();
+    assert!(!folders.stop_by(Instant::now()).finished, "it isn't saved");
+    release.send(()).unwrap();
+    assert!(folders.stop_by(Instant::now() + GIVE_UP).finished);
+    assert!(bind.join().unwrap());
+    assert_eq!(load_folders(data.path()).len(), 1);
+}

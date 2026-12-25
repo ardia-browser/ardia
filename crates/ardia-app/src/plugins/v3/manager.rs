@@ -50,8 +50,11 @@ mod shown;
 mod updates;
 #[path = "manager_upgrade.rs"]
 pub mod upgrade;
+#[path = "manager_work.rs"]
+mod work;
 
 use entry::{Entry, still_approved};
+use work::WorkGuard;
 
 pub use ops::theme_info;
 pub use safe::Inspected;
@@ -113,21 +116,6 @@ pub struct Manager {
     tree_hashes_before: AtomicUsize,
     #[cfg(test)]
     hashes_during_discovery: AtomicUsize,
-}
-
-struct WorkGuard(Arc<Manager>);
-
-impl WorkGuard {
-    fn enter(manager: &Arc<Manager>) -> Self {
-        manager.pending_work.fetch_add(1, Ordering::AcqRel);
-        WorkGuard(Arc::clone(manager))
-    }
-}
-
-impl Drop for WorkGuard {
-    fn drop(&mut self) {
-        self.0.pending_work.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 impl Manager {

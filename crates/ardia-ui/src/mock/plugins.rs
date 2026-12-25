@@ -4,6 +4,7 @@ use super::MockUiHost;
 use crate::plugins::model::{PluginRemoval, RemovalIdentity};
 
 pub(super) type HeldRemoval = oneshot::Receiver<PluginRemoval>;
+pub(super) type Identity = RemovalIdentity;
 
 impl MockUiHost {
     pub fn hold_plugin_removal(&self) -> oneshot::Sender<PluginRemoval> {
@@ -26,6 +27,19 @@ impl MockUiHost {
             .plugin_removal
             .take()
             .unwrap_or_else(|| oneshot::channel().1)
+    }
+
+    pub(super) fn rows_of_plugin_details(&self) -> Vec<crate::host::PluginRow> {
+        self.recorded
+            .lock()
+            .plugin_details
+            .iter()
+            .map(|detail| crate::host::PluginRow {
+                name: detail.name.clone(),
+                active: detail.active,
+                problems: detail.problems.clone(),
+            })
+            .collect()
     }
 
     pub fn set_plugin_details(&self, details: Vec<crate::host::PluginDetail>) {

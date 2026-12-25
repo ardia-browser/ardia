@@ -1549,16 +1549,7 @@ impl UiHost for MockUiHost {
     }
 
     fn plugin_rows(&self) -> Vec<crate::host::PluginRow> {
-        self.recorded
-            .lock()
-            .plugin_details
-            .iter()
-            .map(|detail| crate::host::PluginRow {
-                name: detail.name.clone(),
-                active: detail.active,
-                problems: detail.problems.clone(),
-            })
-            .collect()
+        self.rows_of_plugin_details()
     }
 
     fn plugin_detail(&self, name: &str) -> Option<crate::host::PluginDetail> {
@@ -1570,18 +1561,11 @@ impl UiHost for MockUiHost {
             .cloned()
     }
 
-    fn plugin_removal_identity(
-        &self,
-        name: &str,
-    ) -> Option<crate::plugins::model::RemovalIdentity> {
+    fn plugin_removal_identity(&self, name: &str) -> Option<plugins::Identity> {
         self.held_removal_identity(name)
     }
 
-    fn remove_confirmed_plugin(
-        &self,
-        _: &str,
-        _: &crate::plugins::model::RemovalIdentity,
-    ) -> plugins::HeldRemoval {
+    fn remove_confirmed_plugin(&self, _: &str, _: &plugins::Identity) -> plugins::HeldRemoval {
         self.take_held_removal()
     }
 

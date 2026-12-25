@@ -50,8 +50,8 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
-    NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
+    NSArray, NSAttributedString, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint,
+    NSProcessInfo, NSRect, NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypePlainText};
 use parking_lot::Mutex;
@@ -6870,15 +6870,15 @@ extern "C" fn attributed_substring_for_proposed_range(
         {
             unsafe { actual_range.write(NSRange::from(adjusted)) };
         }
-        unsafe {
-            let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
-            let string: *mut AnyObject =
-                msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
-        }
+        Some(autoreleased_attributed_string(&selected_text))
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
+}
+
+fn autoreleased_attributed_string(text: &str) -> *mut AnyObject {
+    let string = NSAttributedString::from_nsstring(&NSString::from_str(text));
+    Retained::autorelease_ptr(string).cast()
 }
 
 extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, selector: Sel) {
@@ -7533,6 +7533,17 @@ mod tests {
         if std::env::var_os(gpui::frame_tap::FRAME_TAP_ENV).is_none() {
             assert!(!gpui::frame_tap::films_hidden_windows());
         }
+    }
+
+    #[test]
+    fn the_attributed_substring_goes_with_its_autorelease_pool() {
+        let substring = autoreleasepool(|_| {
+            let string = autoreleased_attributed_string("hello").cast::<NSAttributedString>();
+            let string = unsafe { Retained::retain(string) }.expect("an attributed string");
+            assert_eq!(string.string().to_string(), "hello");
+            objc2::rc::Weak::from_retained(&string)
+        });
+        assert!(substring.load().is_none(), "the substring leaked");
     }
 
     #[test]

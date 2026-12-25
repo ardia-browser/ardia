@@ -3,9 +3,6 @@ process-wide-view-state crates/ardia-ui/src/window/native_views.rs::RETIRED_PAGE
 process-wide-view-state crates/ardia-ui/src/window/native_views.rs::HELD_ELSEWHERE native views a window lends another; shared by design
 process-wide-view-state crates/ardia-ui/src/press_telemetry.rs::SWITCHER the app's one press-telemetry tally; no test reads it
 process-wide-view-state crates/ardia-ui/src/press_telemetry.rs::WATCHING the app's one press-telemetry tally; no test reads it
-process-wide-view-state crates/ardia-ui/src/launch_frames.rs::WATCHING the app launches once; launch frame timings
-process-wide-view-state crates/ardia-ui/src/launch_frames.rs::CONTENT_AT the app launches once; launch frame timings
-process-wide-view-state crates/ardia-ui/src/launch_frames.rs::USABLE_AT the app launches once; launch frame timings
 process-wide-view-state crates/ardia-ui/src/ntp/extras.rs::ASK_SHOWN_TABS New Tabs the sharing ask was shown in, app-wide; no test reads it
 process-wide-view-state crates/ardia-ui/src/primitives/text_editing.rs::FOCUSED_FIELD the app has one focused field, read by the Edit menu; no ardia-ui test reads it
 process-wide-view-state crates/ardia-ui/src/primitives/favicon.rs::TONES a bounded cache keyed by render image ID, seeded by icon decode workers
@@ -73,7 +70,7 @@ no-raw-spacing-const crates/ardia-ui/src/sidebar/strip_layout.rs::GROUP_TITLE_GA
 no-raw-spacing-const crates/ardia-ui/src/sidebar/strip_layout.rs::MEMBERS_INSET the sidebar strip's Dia-measured geometry
 no-raw-spacing-const crates/ardia-ui/src/sidebar/drag.rs::SPLIT_GAP the split drop target's distance, not a spacing step
 no-raw-spacing-const crates/ardia-ui/src/onboarding/tour.rs::GAP the coach card's gap from its target, kept where the old tour put it
-no-instant-now-in-ui crates/ardia-ui/src/launch_frames.rs::watch_first_window launch frame timings measure real time for telemetry, not motion
+no-instant-now-in-ui crates/ardia-ui/src/launch_frames.rs::watch_first_frame launch frame timings measure real time for telemetry, not motion
 no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_press_started press telemetry measures real time, not motion
 no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_press_released press telemetry measures real time, not motion
 no-instant-now-in-ui crates/ardia-ui/src/press_telemetry.rs::note_drag_ended press telemetry measures real time, not motion

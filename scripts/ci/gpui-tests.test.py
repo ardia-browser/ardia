@@ -151,7 +151,7 @@ class CoverageTest(unittest.TestCase):
         harness = ("gpui_platform", "attached_macos")
         macos = self.reports / "macos.json"
         builds, lists, runs = [], [], []
-        portable = "ardia-ui/ardia_ui/primitives::file_drag::tests::a_symlink_in_place_of_the_download_never_leaves_the_window"
+        portable = "ardia-ui/ardia_ui/report::identity::tests::identity_is_stable_and_case_insensitive"
         native = "tests::native_menus::the_overflow_menu_matches_the_old_one"
         selected = {f"ardia-ui/ardia_ui/{native}", "ardia-hotpatch/ardia-hotpatch/hotpatch"}
         active = set()
@@ -745,9 +745,69 @@ class DiscoveryTest(unittest.TestCase):
             self.assertTrue(gpui.is_selected(fs, "ardia_fs", f"{module}::tests::example"))
         sync = gpui.discover_selectors("ardia-sync")
         self.assertTrue(gpui.is_selected(sync, "ardia_sync", "tests::vault_creation_write_and_read_safety_guards"))
-        self.assertFalse(gpui.is_selected(
-            sync, "ardia_sync", "store::migrate::tests::discarding_never_follows_a_linked_legacy_copy",
-        ))
+        self.assertFalse(gpui.is_selected(sync, "ardia_sync", "tests::an_ordinary_portable_test"))
+
+    def test_filesystem_sensitive_tests_run_on_macos_without_another_test_binary(self):
+        for package, target, names in (
+            ("ardia-app", "ardia_app", (
+                "cli::tests::a_case_alias_or_link_of_the_installed_folder_is_the_installed_folder",
+                "cli::tests::a_missing_folder_behind_a_linked_parent_matches_the_launchers_readlink_m",
+                "download_mover::tests::swaps_missing_files_hard_links_strays_and_renamed_staging",
+                "private_folder::tests::a_folder_reached_through_a_link_others_can_swap_is_left_alone",
+                "extensions::staging::unix::tests::a_staging_folder_that_is_a_link_or_open_to_others_is_refused",
+            )),
+            ("ardia-app", "integration", ("coordinator::unix_control_socket_file_safety_and_drop",)),
+            ("ardia-fs", "ardia_fs", ("opened_file::tests::the_opened_path_names_the_file_behind_the_descriptor",)),
+            ("ardia-import-readers", "ardia_import_readers", (
+                "sqlite::tests::a_database_or_its_sidecar_linked_out_of_the_profile_is_not_read",
+            )),
+            ("ardia-profile", "ardia_profile", ("stuck_note::tests::a_link_is_never_followed_to_read_or_to_write",)),
+            ("ardia-sync", "ardia_sync", ("store::migrate::tests::discarding_never_follows_a_linked_legacy_copy",)),
+            ("ardia-ui", "ardia_ui", (
+                "primitives::file_drag::tests::a_folder_symlink_repointed_after_the_download_landed_is_refused",
+            )),
+        ):
+            selectors = gpui.discover_selectors(package)
+            for name in names:
+                self.assertTrue(gpui.is_selected(selectors, target, name), name)
+        planner = gpui.planner_cfg_helpers()
+        crates = planner.MACOS_FILESYSTEM_CRATES
+        selected = {package: gpui.discover_selectors(package) for package in crates}
+        with patch.object(planner, "MACOS_FILESYSTEM_CRATES", frozenset()):
+            for package in crates:
+                before = gpui.discover_selectors(package)
+                self.assertEqual(
+                    {target for target in before if gpui.focused_target(before, target)},
+                    {target for target in selected[package] if gpui.focused_target(selected[package], target)},
+                    f"{package}: a filesystem test would make macOS build another test binary",
+                )
+                self.assertEqual({t: prefixes for t, (prefixes, _) in before.items()}, {t: prefixes for t, (prefixes, _) in selected[package].items()})
+
+    def test_a_filesystem_call_in_a_test_body_selects_only_that_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "lib.rs"
+            source.write_text(
+                "mod tests {\n"
+                "    #[test] fn linked() { std::os::unix::fs::symlink(a, b).unwrap(); }\n"
+                "    #[test] fn resolved() { a.canonicalize().unwrap(); }\n"
+                "    #[test] fn looked_at() { std::fs::symlink_metadata(a).unwrap(); }\n"
+                "    #[test] fn portable() {}\n"
+                "}\n"
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (set(), set()))
+            self.assertEqual(
+                gpui.scan_source_tree(source, "macos", filesystem=True), (set(), {("tests", "linked"), ("tests", "resolved")}),
+            )
+
+    def test_case_alias_symlink_identity_test_is_selected_for_macos(self):
+        selectors = gpui.discover_selectors("ardia-app")
+        self.assertTrue(
+            gpui.is_selected(
+                selectors,
+                "ardia_app",
+                "idle_profiles::tests::case_alias_symlink_and_history_sharing_respect_canonical_folder_identity",
+            )
+        )
 
     def test_windows_ignores_production_fallbacks_but_keeps_test_only_backends(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2077,6 +2137,48 @@ class RunnerTest(unittest.TestCase):
                         run()
                 else:
                     self.assertIn(line, run())
+
+    def test_a_known_failure_names_its_open_issue_in_one_line(self):
+        url = "https://github.com/ardia-browser/ardia/issues"
+        name = "launch_open::tests::forwarded_window_waits_for_the_hook_before_replying"
+        stopped = "a stopped Back leaves the history on the page still there"
+        with patch.dict(os.environ, {"CI": "true"}):
+            for output, issue in (
+                (f"test {name} ... FAILED\n", 16030),
+                (f"test {name} ... a log line\nFAILED\n\n---- {name} stdout ----\n", 16030),
+                (f"FAIL {stopped}\n", 16146),
+            ):
+                with self.subTest(output=output):
+                    (notice,) = gpui.known_issue_notices(output)
+                    self.assertTrue(notice.startswith(f"::notice::KNOWN ISSUE #{issue}: "), notice)
+                    self.assertTrue(notice.endswith(f"{url}/{issue}"), notice)
+            self.assertEqual(len(gpui.known_issue_notices(hung=[name])), 1)
+            for output in (f"test {name} ... ok\n", f"ok   {stopped}\n", "test other::tests::new_bug ... FAILED\n", f"not seen passing ['{name}']"):
+                self.assertEqual(gpui.known_issue_notices(output), [], output)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(gpui.load_known_issues(self.scratch / "gone.json"), {})
+        self.assertIn("Could not read the known issues", log.getvalue())
+
+    def test_a_failed_run_ends_with_the_known_issue(self):
+        output = "test a::forwarded_window_waits_for_the_hook_before_replying ... FAILED"
+        with patch.dict(os.environ, {"CI": "true"}):
+            first, second, last = gpui.failure_message(ValueError(f"ardia-app: exit 101:\n{output}")).splitlines()
+        self.assertEqual((first, second), ("GPUI tests: ardia-app: exit 101:", output))
+        self.assertRegex(last, r"^::notice::KNOWN ISSUE #16030: .*/issues/16030$")
+        self.assertEqual(gpui.failure_message(ValueError("something new")), "GPUI tests: something new")
+
+    def test_every_known_issue_names_a_test_or_message_that_still_exists(self):
+        root = Path(__file__).resolve().parents[2]
+        sources = "\n".join(
+            path.read_text(encoding="utf-8") for folder in ("crates", "third_party/gpui") for path in (root / folder).rglob("*.rs")
+        ) + (root / "scripts/lib/ci-status-watchers.mjs").read_text()
+        for issue, known in gpui.load_known_issues().items():
+            self.assertTrue(issue.isdecimal() and (known.get("tests") or known.get("output")), issue)
+            self.assertLessEqual(set(known), {"tests", "output"}, issue)
+            for name in known.get("tests", ()):
+                self.assertIn(f"fn {name}(", sources, issue)
+            for text in known.get("output", ()):
+                self.assertIn(text.removeprefix("FAIL "), sources, issue)
 
     def test_a_virtual_screen_never_resets_between_two_connections(self):
         with patch.object(gpui, "run_logged", return_value=(0, "")) as run:
@@ -4080,12 +4182,10 @@ class ScopeTest(unittest.TestCase):
         flags = ("linux_portable", "linux_os", "macos", "macos_bundle", "windows_lint", "windows_tests")
         for expected, paths in (
             ({"linux_portable"}, [
-                "crates/ardia-state/src/lib.rs",
-                "crates/ardia-import-readers/src/lib.rs", "crates/ardia-telemetry/src/lib.rs",
+                "crates/ardia-state/src/lib.rs", "crates/ardia-telemetry/src/lib.rs",
             ]),
             ({"linux_portable", "macos_bundle"}, [
                 "crates/ardia-state/Cargo.toml",
-                "crates/ardia-app/build.rs",
             ]),
             ({"macos", "macos_bundle"}, [
                 "crates/ardia-engine/src/macos/pip/view.mm",
@@ -4309,6 +4409,23 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(gpui.is_selected(state_selectors, "ardia_state", "persistence::tests::flushes"))
         sync_selectors = gpui.discover_selectors("ardia-sync", platform="windows")
         self.assertTrue(gpui.is_selected(sync_selectors, "ardia_sync", "store::durable::tests::writes"))
+
+    def test_a_ready_change_to_a_crate_with_filesystem_tests_runs_them_on_macos(self):
+        self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}
+        self.packages["crates/ardia-app"]["dependencies"].append({"path": str(self.planner.ROOT / "crates/ardia-import-readers")})
+        for path in ("crates/ardia-app/src/idle_profiles.rs", "crates/ardia-app/build.rs", "crates/ardia-import-readers/src/lib.rs"):
+            ready = self.planner.plan(self.packages, [path], land=True)
+            self.assertTrue(ready["run_macos"] and ready["run_linux_portable"], path)
+            self.assertIn("ardia-app", ready["macos_crates_csv"].split(","))
+            self.assertIn("ardia-app", ready["macos_unify_crates_csv"].split(","))
+            self.assertFalse(ready["run_macos_lint"] or ready["macos_attached"] or ready["macos_visual"], path)
+            self.assertFalse(self.plan(path)["run_macos"], path)
+        for path, changes in (
+            ("crates/ardia-state/src/lib.rs", {}),
+            ("crates/ardia-app/README.md", {}),
+            ("crates/ardia-app/src/lib.rs", {"crates/ardia-app/src/lib.rs": {"windows"}}),
+        ):
+            self.assertFalse(self.planner.plan(self.packages, [path], changes=changes, land=True)["run_macos"], path)
 
     def test_reverse_closure_does_not_make_a_leaf_edit_a_ui_or_workspace_edit(self):
         self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}

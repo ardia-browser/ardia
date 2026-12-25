@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { scansPath as pipefailLintScans } from "../lint-pipefail-readers.mjs";
 
 const SKIP_REPORTER = new URL("./skip-reporter.mjs", import.meta.url).href;
+const KNOWN_ISSUES = new URL("./known-issues.json", import.meta.url);
 const NEEDS_A_MAC = /\b(?:macos|mac|appkit|mach-o|plutil|plistbuddy|lipo|codesign|bsd stat)\b|\/applications\b/i;
 const RUN_BY_ANOTHER_WORKFLOW = [
   /^needs [\w, -]+ \(the Linux workflow installs them\)$/,
@@ -415,6 +416,20 @@ export function skipExpected(reason, platform = process.platform) {
   return (platform !== "darwin" && NEEDS_A_MAC.test(reason)) || [...RUN_BY_ANOTHER_WORKFLOW, ...RUN_BY_NO_JOB_YET].some((known) => known.test(reason));
 }
 
+export function knownIssueNotices(output, issues) {
+  let catalog = issues;
+  if (catalog === undefined) {
+    try {
+      catalog = JSON.parse(readFileSync(KNOWN_ISSUES, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  if (!catalog || typeof catalog !== "object") return [];
+  return Object.entries(catalog).flatMap(([issue, entry]) => (entry?.output ?? []).filter((text) => output.includes(text))
+    .map((text) => `::notice::KNOWN ISSUE #${issue}: ${text} has failed before, see https://github.com/ardia-browser/ardia/issues/${issue}`));
+}
+
 function runTestFile(file) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -464,6 +479,7 @@ async function runPool(files, concurrency) {
       } else {
         console.error(`FAIL ${file} (${seconds}s, exit=${outcome.code}${outcome.signal ? `, signal=${outcome.signal}` : ""})`);
         if (outcome.output) process.stderr.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
+        for (const notice of knownIssueNotices(outcome.output)) console.error(notice);
       }
       for (const { name, reason } of outcome.skips) console.log(`  SKIP ${name}: ${reason || "no reason given"}`);
       for (const { name, reason } of outcome.surprises) console.error(`::error file=${file}::"${name}" didn't run in CI: ${reason || "no reason given"}. Give this job what the test needs, or list the reason in scripts/ci/select-root-tests.mjs`);

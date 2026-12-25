@@ -349,10 +349,27 @@ Windows attached checks are skipped when every changed path is macOS-only.
 **What a ready pull request runs.** Once it is ready for review, a change to shared code in `ardia-ui`, `ardia-engine`,
 `ardia-webkit` or shared GPUI runs the native Mac tests and Mac lint, and one in `ardia-ui` also compiles and lints for
 Windows. The `land` label starts nothing and adds nothing. A draft skips the Mac and Windows tests.
-Other shared code, such as `ardia-state`, and portable tests still run on Linux only, so green CI doesn't prove them on
+
+**Tests that depend on the Mac's file system.** A Mac ignores upper and lower case in file names and reaches its temporary
+folder through a link, so a test can pass on Linux and fail there. A ready pull request that touches a crate in
+`MACOS_FILESYSTEM_CRATES` (`scripts/ci/gpui-plan.py`: `ardia-app`, `ardia-fs`, `ardia-import-readers`, `ardia-profile`,
+`ardia-sync`, `ardia-ui`) runs the native Mac tests, without Mac lint unless something else asks for it. Those include each
+test in these crates whose own body makes a call in `FILESYSTEM_CALL` (`scripts/ci/gpui-tests.py`: links, `canonicalize`,
+folder identity). Add a new helper's name there if a test reaches the file system through it. The list holds only crates
+whose test binaries the Mac builds anyway. The link tests in `ardia-state` and `ardia-shell` would each need another binary,
+so they run on Linux only.
+
+Other shared code, such as `ardia-state`, and other portable tests still run on Linux only, so green CI doesn't prove them on
 Windows or a Mac. Before asking for `land`, show
 the new tests passing by name on Windows and on a Mac (`scripts/agent/run --ci --runner windows`, and a build Mac or
 `--runner macos`), or write "Linux only" in the pull request.
+
+**A failure with an open issue names it.** When a test in `scripts/ci/known-issues.json` fails or hangs, `gpui-tests.py` ends
+with one line, `KNOWN ISSUE #<number>: <test> has failed before, see <link>`, and the job still fails. The root test runner
+does the same for messages. `tests` holds Rust test function names and `output` holds text that only a failure prints, such as
+a harness's `FAIL …` line. Read the issue before re-running: a listed test can also fail for a new reason. List only open
+issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
+gone from the source.
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare

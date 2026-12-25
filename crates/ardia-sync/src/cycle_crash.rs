@@ -15,7 +15,10 @@ pub(crate) struct Claimed<'a>(&'a AtomicBool);
 
 impl<'a> Claimed<'a> {
     pub(crate) fn of(flag: &'a AtomicBool) -> Option<Self> {
-        (!flag.swap(true, Ordering::AcqRel)).then_some(Claimed(flag))
+        if flag.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        Some(Claimed(flag))
     }
 }
 

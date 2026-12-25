@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::rebase_tests::{default_profile, pin_urls, pinned_set};
 use super::tests::{Mac, mac, open_engine, tmp};
-use super::{APP_SCOPE, RESEED_SCOPES, SyncEngine};
+use super::{APP_SCOPE, Claimed, RESEED_SCOPES, SyncEngine};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CrashesWhile {
@@ -224,6 +224,18 @@ fn creating_the_folder_again_isnt_busy_for_good_after_a_crash() {
     assert_eq!(m.engine.recreate_folder(), FolderRecreateResult::Existing);
     m.cycles(1);
     assert_eq!(state(&m.engine), SyncState::Updated);
+}
+
+#[test]
+fn a_refused_claim_leaves_the_mark_of_the_one_that_runs() {
+    let flag = AtomicBool::new(false);
+    let running = Claimed::of(&flag);
+    assert!(running.is_some());
+    for _ in 0..2 {
+        assert!(Claimed::of(&flag).is_none(), "one is still running");
+    }
+    drop(running);
+    assert!(Claimed::of(&flag).is_some());
 }
 
 #[test]

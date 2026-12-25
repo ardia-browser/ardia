@@ -58,6 +58,9 @@ impl SuggestionIndex {
             }
             let slash = saved.slash();
             let at = self.by_key.get(&key).copied();
+            if at.is_none() && has_mark_suffix {
+                return None;
+            }
             let mut c = Candidate::from_saved(&saved, row.last_visit, key);
             if let Some(i) = at {
                 let old = self.pages.get(i)?;
@@ -135,6 +138,11 @@ impl SuggestionIndex {
             *key_counts.entry(super::page_key(row.url)).or_insert(0) += 1;
         }
         let mut pending = Vec::with_capacity(changed.len());
+        let has_mark_suffix = self
+            .suffix
+            .iter()
+            .flat_map(|r| r.clone())
+            .any(|i| !self.redirect_keys.contains(self.pages[i].key.as_ref()));
         for row in changed {
             let saved = SavedRow::of(row);
             let key = saved.key();

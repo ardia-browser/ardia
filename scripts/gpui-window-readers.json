@@ -102,7 +102,7 @@
     "crates/ardia-app/src/new_tab_pages.rs": ["home_window_profile"],
     "crates/ardia-app/src/page_actions.rs": ["choose_files_to_open", "files_window", "report_webkit_save_page_failure", "show_page_command_toast"],
     "crates/ardia-app/src/pin_handoff.rs": ["open_interrupted_link"],
-    "crates/ardia-app/src/plugins/v3/host/browser.rs": ["active_tab", "browser_module", "capture", "changes", "focused_layout_window", "focused_window", "prepare_browser_call_for", "restore_layout", "tabs_module_with_watch", "visible_positions", "visible_tabs"],
+    "crates/ardia-app/src/plugins/v3/host/browser.rs": ["active_tab", "browser_module", "capture", "changes", "focused_layout_window", "focused_window", "prepare_browser_call_for", "restore_layout", "tabs_module", "visible_positions", "visible_tabs"],
     "crates/ardia-app/src/policy.rs": ["focused_page_full_screen", "popups_open_as_tabs", "windows_for_new_tabs"],
     "crates/ardia-app/src/scripting.rs": ["focus_tab", "resolve_window", "scripted_windows"],
     "crates/ardia-app/src/shell/dock.rs": ["reopen_from_dock"],

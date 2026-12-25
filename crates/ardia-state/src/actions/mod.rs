@@ -40,7 +40,9 @@ mod move_tabs;
 mod new_tab_command;
 mod peek;
 mod pin_homes;
+mod pin_keys;
 mod pin_mirror;
+mod pinning;
 mod placement;
 mod profile_moves;
 mod profile_ops;
@@ -134,6 +136,7 @@ pub struct Tx<'a> {
     sidebar_moves: HashSet<TabId>,
     window_restore: Option<WindowRestore>,
     batch_tail: Option<(TabId, usize)>,
+    order_held: bool,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
     noted_groups: HashSet<GroupId>,
@@ -211,6 +214,7 @@ impl<'a> Tx<'a> {
             sidebar_moves: HashSet::new(),
             window_restore: None,
             batch_tail: None,
+            order_held: false,
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
             noted_groups: HashSet::new(),

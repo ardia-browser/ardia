@@ -60,7 +60,8 @@ impl MenuBar {
                         }
                     }
                     MenuItem::Submenu(menu) => {
-                        walk(&menu.items, &[at, &[menu.title.clone()]].concat(), out);
+                        let inside = [at, std::slice::from_ref(&menu.title)].concat();
+                        walk(&menu.items, &inside, out);
                     }
                     _ => {}
                 }

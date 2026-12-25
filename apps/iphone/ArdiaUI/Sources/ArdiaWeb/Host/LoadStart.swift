@@ -11,6 +11,7 @@ struct LoadStart {
   private var requestedBeforeAsk = 0
   private var pageLoad = PageLoad.none
   private var stopsPageLoad = false
+  private var traversalReplacesStopped = false
 
   var isWaiting: Bool { !requested.isEmpty || pageLoad != .none }
   var holdsStop: Bool { !stopped.isEmpty || stopsPageLoad }
@@ -26,10 +27,12 @@ struct LoadStart {
 
   mutating func requested(_ navigation: WKNavigation, keepsStop: Bool) {
     if !keepsStop { dropStop() }
+    traversalReplacesStopped = false
     requested.append(navigation)
   }
 
-  mutating func asked() {
+  mutating func asked(isTraversal: Bool) {
+    if isTraversal, let newest = requested.last, !stopped.contains(where: { $0 === newest }) { traversalReplacesStopped = true }
     if pageLoad != .expected {
       stopsPageLoad = false
       requestedBeforeAsk = requested.count
@@ -49,7 +52,7 @@ struct LoadStart {
 
   mutating func startsStopped(_ started: WKNavigation?) -> Bool {
     let own = requested.firstIndex { $0 === started }
-    let isStopped = own == nil ? stopsPageLoad : stopped.contains { $0 === started }
+    let isStopped = own == nil ? stopsPageLoad : !traversalReplacesStopped && stopped.contains { $0 === started }
     let settled = requested.prefix(own.map { $0 + 1 } ?? requestedBeforeAsk)
     requested.removeFirst(settled.count)
     stopped.removeAll { stop in settled.contains { $0 === stop } }

@@ -1082,7 +1082,9 @@ extension WebTab: WKNavigationDelegate {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
         let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
         let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
-        if !isJump, !request.isRedirect || loadStart.isWaiting { loadStart.asked() }
+        if !isJump, !request.isRedirect || loadStart.isWaiting {
+          loadStart.asked(isTraversal: navigationAction.navigationType == .backForward && !request.isRedirect)
+        }
         if navigationAction.navigationType == .backForward, !request.isRedirect { approvedTraversal = request.url }
         let isRedirect = request.isRedirect && request.url == webView.url
         if navigationAction.targetFrame != nil, !isRedirect, !isMoveInPage(to: request.url, in: webView) { hasAllowedPage = true }

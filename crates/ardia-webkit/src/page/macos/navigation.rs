@@ -422,18 +422,9 @@ pub(super) fn opens_beside(
         return false;
     };
     let main_frame = unsafe { action.sourceFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
-    let keys = held_keys(action);
-    let beside = user_initiated(action)
+    user_initiated(action)
         && crate::host::coordinator()
-            .is_some_and(|app| app.link_opens_beside(&tab, url, keys, main_frame));
-    if beside {
-        delegate.emit(WebKitEvent::OpenLink {
-            url: url.to_owned(),
-            keys,
-            main_frame,
-        });
-    }
-    beside
+            .is_some_and(|app| app.open_link_beside(&tab, url, held_keys(action), main_frame))
 }
 
 pub(super) fn user_initiated(action: &WKNavigationAction) -> bool {

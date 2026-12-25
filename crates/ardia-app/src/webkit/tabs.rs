@@ -925,11 +925,6 @@ impl AppCoordinator {
                 background,
                 click,
             } => self.adopt_webkit_popup(&listed, &held, url, background, click),
-            WebKitEvent::OpenLink {
-                url,
-                keys,
-                main_frame,
-            } => self.open_webkit_link(&tab, url, super::links::LinkClick { keys, main_frame }),
             WebKitEvent::WindowClose => {
                 let _ = self.dispatch_action(Action::CloseTabs {
                     tabs: vec![tab],

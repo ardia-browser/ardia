@@ -1,26 +1,28 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ardia_state::model::PageEngine;
+use ardia_state::splits::{SplitSide, SplitView};
 use ardia_state::tabs::Tab;
-use ardia_state::windows::WindowKind;
+use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, TabId};
 use ardia_ui::{HostCommand, UiHost};
 
 use crate::coordinator::AppCoordinator;
+use crate::link_clicks::since_input;
 use crate::new_tab_links::{LinkRoute, click_keys, leaves_site, route};
 use crate::peek_links::{
     KEY_OPTION, KEY_SHIFT, LinkAction, MouseUp, last_mouse_up, link_action, link_keys,
-    peeks_other_sites, web_url,
+    peek_test_hooks, peeks_other_sites, spend_mouse_up, web_url,
 };
 use crate::webkit::page;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LinkClick {
+pub struct LinkClick {
     pub keys: u8,
     pub main_frame: bool,
 }
 
-pub(crate) fn action_for(
+fn action_for(
     state: &BrowserState,
     tab: &TabId,
     url: &str,
@@ -33,18 +35,39 @@ pub(crate) fn action_for(
     }
     let (peek, split) = link_keys(state);
     const BOTH: u8 = KEY_OPTION | KEY_SHIFT;
-    match click.keys {
+    let action = match click.keys {
         0 => (click.main_frame && peeks_other_sites(state, tab) && leaves_site(url, &source.url))
             .then_some(LinkAction::Peek),
         KEY_SHIFT => link_action("shift", peek, split),
         KEY_OPTION => link_action("alt", peek, split),
         BOTH => link_action("altShift", peek, split),
         _ => None,
-    }
+    };
+    action.filter(|action| *action != LinkAction::Split || split_has_room(state, window))
 }
 
-fn with_mouse_keys(click: Option<u8>, mouse: &MouseUp, now: Instant) -> Option<u8> {
-    click.map(|keys| keys | click_keys(mouse, now, false).unwrap_or(0))
+fn split_has_room(state: &BrowserState, window: &BrowserWindow) -> bool {
+    window.active_tab().is_some_and(|anchor| {
+        let split = state.split_of(anchor.as_str()).map(|split| &**split);
+        SplitView::can_insert(split, anchor.as_str(), SplitSide::Right)
+    })
+}
+
+fn mouse_click(
+    click: Option<u8>,
+    mouse: &MouseUp,
+    since_input: Option<Duration>,
+    now: Instant,
+    test_hooks: bool,
+) -> Option<u8> {
+    let held = click?;
+    let since_click = mouse.at.map(|at| now.saturating_duration_since(at));
+    let pressed_since = since_input < since_click;
+    let mouse = MouseUp {
+        pressed_since: mouse.pressed_since || pressed_since,
+        ..*mouse
+    };
+    click_keys(&mouse, now, test_hooks).map(|keys| keys | held)
 }
 
 fn popup_route(
@@ -70,10 +93,14 @@ fn popup_route(
 }
 
 impl AppCoordinator {
-    pub(crate) fn open_webkit_link(&self, tab: &TabId, url: String, click: LinkClick) {
-        if let Some(action) = action_for(&self.store().snapshot(), tab, &url, click) {
-            self.open_link(tab.clone(), action, url, None);
-        }
+    pub fn open_webkit_link(&self, tab: &TabId, url: &str, click: LinkClick) -> bool {
+        let Some(action) = action_for(&self.store().snapshot(), tab, url, click) else {
+            return false;
+        };
+        spend_mouse_up();
+        let (tab, url) = (tab.clone(), url.to_owned());
+        self.post(move |app| app.open_link(tab, action, url, None));
+        true
     }
 
     pub(crate) fn adopt_webkit_popup(
@@ -84,7 +111,14 @@ impl AppCoordinator {
         background: bool,
         click: Option<u8>,
     ) {
-        let click = with_mouse_keys(click, &last_mouse_up(), self.clock_now());
+        let now = self.clock_now();
+        let click = mouse_click(
+            click,
+            &last_mouse_up(),
+            since_input(now),
+            now,
+            peek_test_hooks(),
+        );
         let route = popup_route(&self.store().snapshot(), opener, &url, background, click);
         match route {
             LinkRoute::Peek if page::holds(held) => self.peek_webkit_popup(opener, held, url),
@@ -117,6 +151,7 @@ impl AppCoordinator {
             page::drop_held(held);
             return;
         };
+        spend_mouse_up();
         self.bridge.lock().set_link_peek(&peek, Instant::now());
         self.note_page_made_tab(&peek, PageEngine::Webkit);
         self.give_held_page(&peek, held, &url);
@@ -243,25 +278,66 @@ mod tests {
     }
 
     #[test]
-    fn a_window_a_webkit_script_opens_counts_the_keys_of_the_click() {
+    fn a_webkit_new_tab_link_counts_the_mouse_click_that_opened_it_and_no_other() {
         let page = Page::in_window(WindowKind::Main);
         let now = Instant::now();
-        let mouse = |keys| MouseUp {
-            at: Some(now),
-            keys,
-            seq: 1,
-            ..MouseUp::default()
+        let ago = |ms| now - Duration::from_millis(ms);
+        let opened = |held, keys, clicked, pressed| {
+            let mouse = MouseUp {
+                at: clicked,
+                keys,
+                seq: 1,
+                ..MouseUp::default()
+            };
+            let since_input = Some(now.saturating_duration_since(pressed));
+            page.popup(false, mouse_click(held, &mouse, since_input, now, false))
         };
-        let opened = |click, keys| page.popup(false, with_mouse_keys(click, &mouse(keys), now));
-        assert_eq!(opened(Some(0), 0), LinkRoute::Peek);
-        assert_eq!(opened(Some(0), KEY_OPTION), LinkRoute::Tab);
-        assert_eq!(opened(Some(0), KEY_COMMAND), LinkRoute::Tab);
-        assert_eq!(opened(None, 0), LinkRoute::Tab, "no click, no peek");
-        let long_ago = now + std::time::Duration::from_secs(60);
+        let click = ago(20);
+        assert_eq!(opened(Some(0), 0, Some(click), click), LinkRoute::Peek);
+        for keys in [KEY_OPTION, KEY_COMMAND] {
+            assert_eq!(opened(Some(0), keys, Some(click), click), LinkRoute::Tab);
+        }
+        assert_eq!(opened(None, 0, Some(click), click), LinkRoute::Tab);
+        let shifted = Some(ago(900));
         assert_eq!(
-            with_mouse_keys(Some(0), &mouse(KEY_OPTION), long_ago),
-            Some(0)
+            opened(Some(0), KEY_SHIFT, shifted, ago(10)),
+            LinkRoute::Tab,
+            "Enter soon after a shift-click"
         );
+        assert_eq!(
+            opened(Some(0), 0, None, ago(10)),
+            LinkRoute::Tab,
+            "a click that already opened a peek"
+        );
+        assert_eq!(
+            opened(Some(0), 0, Some(ago(60_000)), ago(60_000)),
+            LinkRoute::Tab
+        );
+    }
+
+    #[test]
+    fn a_webkit_split_link_follows_the_link_once_the_split_is_full() {
+        let mut page = Page::in_window(WindowKind::Main);
+        let keys = KEY_OPTION | KEY_SHIFT;
+        let window = page.listed().window_id.clone();
+        let mut panes = 1;
+        while page.beside(OTHER, keys) == Some(LinkAction::Split) {
+            page.act(Action::OpenSplitPane {
+                window: window.clone(),
+                side: SplitSide::Right,
+                url: Some(OTHER.into()),
+            });
+            panes += 1;
+            assert!(panes <= ardia_state::splits::MAX_SPLIT_PANES);
+            page.tab = page
+                .state
+                .active_tab(window.as_str())
+                .expect("a pane")
+                .id
+                .clone();
+        }
+        assert_eq!(panes, ardia_state::splits::MAX_SPLIT_PANES);
+        assert_eq!(page.beside(OTHER, KEY_SHIFT), Some(LinkAction::Peek));
     }
 
     #[test]

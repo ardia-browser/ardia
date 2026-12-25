@@ -107,10 +107,6 @@ pub fn run(context: &ActionContext, action: SyncAction) -> SyncAnswer {
                 Err(error) => SyncAnswer::Failed(error),
             }
         }
-        SyncAction::SetFolder(path) => {
-            engine.set_folder(&path);
-            SyncAnswer::Done
-        }
         SyncAction::FolderInfo(path) => SyncAnswer::Folder(engine.folder_answer(path)),
         SyncAction::AddRemoteProfile(sync_id) => {
             SyncAnswer::Flag(engine.add_remote_profile(&sync_id).is_some())

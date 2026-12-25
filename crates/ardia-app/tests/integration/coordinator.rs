@@ -1613,7 +1613,10 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     h.pump();
     assert_eq!(h.state().downloads.get("d1").unwrap().progress(), Some(0.1));
     assert!(h.state().tab(media.as_str()).unwrap().live.audible);
-    h.app.send(HostCommand::SetMuted(media.clone(), true));
+    h.app.dispatch(Action::SetMuted {
+        tab: media.clone(),
+        muted: true,
+    });
     h.pump();
     assert!(h.calls().contains(&MockCall::Tab(
         media_et,

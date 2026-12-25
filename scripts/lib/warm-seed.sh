@@ -48,7 +48,6 @@ ardia_tidy_target() {
   [[ "${target##*/}" != agent-run-* ]] || return 0
   [[ -z "$warm" || "$target/" != "$warm/"* ]] || return 0
   stamp=$target/.ardia-tidied
-  [[ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]] || return 0
   [[ -e "$target/CACHEDIR.TAG" || -e "$target/.rustc_info.json" ]] || return 0
   find "$stamp" -maxdepth 0 ! -type d -mmin +1439 -delete 2>/dev/null
   (set -C && : >"$stamp") 2>/dev/null || return 0

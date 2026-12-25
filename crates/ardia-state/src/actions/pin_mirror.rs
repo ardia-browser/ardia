@@ -1,7 +1,7 @@
 use super::*;
 use crate::omnibox::url::same_page;
 use crate::{
-    split_origins::{PaneOrigins, map_slot_ids, mirror_split},
+    split_origins::{PaneOrigins, map_slot_ids, mirror_split, remove_splits_keeping_origins},
     splits::SplitSlot,
 };
 use std::collections::BTreeSet;
@@ -1153,11 +1153,8 @@ impl Tx<'_> {
             .collect();
         let mut carried_local = PaneOrigins::new();
         if !stale.is_empty() {
-            crate::split_origins::remove_splits_keeping_origins(
-                self.splits_mut(),
-                &stale,
-                &mut carried_local,
-            );
+            remove_splits_keeping_origins(self.splits_mut(), &stale, &mut carried_local);
+            carried_local.retain(|id, _| !left(id));
         }
         for x in &wanted {
             if !self.s.splits.values().any(|v| same(v, x)) {

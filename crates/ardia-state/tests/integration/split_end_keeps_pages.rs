@@ -435,13 +435,16 @@ fn a_split_with_a_dragged_tab_ends_in_every_window_and_loses_no_page() {
                 if loaded_in_window_one {
                     p.load_split_of(&mine);
                 }
+                p.focus(&two);
                 p.end(&half, how);
                 assert_eq!(p.splits_in(&p.one), 0, "{why}");
                 assert_eq!(p.splits_in(&p.two), 0, "{why}");
                 for url in [A, B, LEAVE] {
                     assert!(p.is_open(url) || p.listed().contains(&url), "{why}: {url}");
                 }
-                assert!(p.is_open(A) || p.is_open(B), "{why}");
+                assert!(p.is_open(B), "{why}: the page where it ended stays");
+                assert!(!p.is_open(A), "{why}: one page for each pinned tab");
+                assert_eq!(p.listed(), [A], "{why}");
             }
         }
     }

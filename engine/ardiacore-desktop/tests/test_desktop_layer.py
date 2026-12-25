@@ -3509,6 +3509,15 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    def test_a_popup_is_never_opened_in_a_window_that_was_not_asked_for(self):
+        start = self.patch.index('ActionOpenPopupFunction::Run() {')
+        popup = self.patch[start:self.patch.index('\ndiff --git ', start)]
+        self.assertRegex(
+            popup,
+            r'GetWindowIdOfTab\(\s*\+?\s*active_tab->GetContents\(\)\) != window_id\) \{\n'
+            r'\+      return RespondNow\(Error\(kOpenPopupInactiveWindow\)\);',
+        )
+
     def test_the_first_tab_of_an_empty_window_gets_its_own_page(self):
         create = patch_function(self.patch, 'ExtensionFunction::ResponseAction TabsCreateFunction::Run() {')
         self.assertRegex(create, r'if \(!browser\) \{\n\+    browser = ardia_app_windows::OpenEmptyWindowAnchor\(')

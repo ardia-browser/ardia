@@ -15,6 +15,25 @@ index a2b1ee5..4346112 100644
    if (enable_spellcheck) {
      deps += [ "//chrome/browser/spellchecker" ]
    }
+diff --git a/chrome/browser/extensions/api/extension_action/extension_action_api.cc b/chrome/browser/extensions/api/extension_action/extension_action_api.cc
+index 46fc48e..5f5ba47 100644
+--- a/chrome/browser/extensions/api/extension_action/extension_action_api.cc
++++ b/chrome/browser/extensions/api/extension_action/extension_action_api.cc
+@@ -578,6 +578,14 @@ ExtensionFunction::ResponseAction ActionOpenPopupFunction::Run() {
+       // does not support this operation.
+       return RespondNow(Error(kNoActiveWindowFound));
+     }
++#if BUILDFLAG(IS_LINUX)
++    tabs::TabInterface* active_tab =
++        TabListInterface::From(browser)->GetActiveTab();
++    if (active_tab && ExtensionTabUtil::GetWindowIdOfTab(
++                          active_tab->GetContents()) != window_id) {
++      return RespondNow(Error(kOpenPopupInactiveWindow));
++    }
++#endif
+   }
+ 
+   if (!browser->GetWindow()->IsActive()) {
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
 index a62d1e8..7839556 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc

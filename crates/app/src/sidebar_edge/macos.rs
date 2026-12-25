@@ -574,7 +574,7 @@ impl Watcher {
                 frame,
                 screen,
                 hold: watch_hold(&watch),
-                strip: f64::from(theme::layout::PEEK_EDGE_STRIP * ui::scale::current()),
+                strip: f64::from(watch.strip),
                 trailing: watch.trailing,
             };
             let probe = LiveProbe { window: &window };
@@ -917,6 +917,7 @@ mod tests {
                 ..Watcher::default()
             };
             let watch = SidebarEdgeWatch {
+                strip: 3.,
                 hold: 3.,
                 trailing: false,
                 while_pressed: false,

@@ -69,7 +69,7 @@ pub(super) async fn end_silent_pages(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
     pages: &mut Vec<SilentPage>,
-    still_wanted: impl Fn(&AppCoordinator) -> bool,
+    closes_with_them: impl Fn(&AppCoordinator) -> Option<Vec<TabId>>,
 ) -> Option<TabId> {
     let tasks = loop {
         let tasks = engine.call_service("ac_tasks_list", "", "{}").await;
@@ -91,7 +91,8 @@ pub(super) async fn end_silent_pages(
             break tasks;
         }
     };
-    let app = me.upgrade().filter(|app| still_wanted(app))?;
+    let app = me.upgrade()?;
+    let close_together = closes_with_them(&app)?;
     let pages = std::mem::take(pages);
     let session = |page: EngineTabId| {
         engine
@@ -103,8 +104,19 @@ pub(super) async fn end_silent_pages(
         .iter()
         .filter_map(|silent| session(silent.page))
         .collect();
-    let closed = app.bridge.lock().closing_tabs.clone();
-    let going: Vec<i64> = closed
+    let leaving: Vec<EngineTabId> = {
+        let bridge = app.bridge.lock();
+        let together = close_together
+            .iter()
+            .filter_map(|tab| bridge.tabs.by_left(tab));
+        bridge
+            .closing_tabs
+            .iter()
+            .chain(together)
+            .copied()
+            .collect()
+    };
+    let going: Vec<i64> = leaving
         .into_iter()
         .filter_map(session)
         .chain(closing.iter().copied())

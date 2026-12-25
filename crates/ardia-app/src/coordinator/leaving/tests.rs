@@ -199,6 +199,7 @@ fn a_process_another_open_tab_uses_is_kept_until_that_tab_closes_too() {
     closing.take(Step::TimePasses);
     assert!(!closing.open(), "the tab closes without a second wait");
     assert_eq!(ended(), Vec::<u32>::new(), "the other tab keeps its page");
+    let first = closing.page;
     closing.tab = closing.world.hidden[1].clone();
     closing.page = closing.world.engine_tab(&closing.tab);
     let engine = &closing.world.engine;
@@ -206,6 +207,12 @@ fn a_process_another_open_tab_uses_is_kept_until_that_tab_closes_too() {
     closing.take(Step::CloseAgain);
     closing.take(Step::TimePasses);
     assert_eq!(ended(), [PAGE_PROCESS]);
+    for page in [first, closing.page] {
+        let engine = &closing.world.engine;
+        assert!(engine.live_tabs().contains(&page), "its close waits");
+        assert!(engine.answer_leave_prompt(page, true));
+        assert!(!engine.live_tabs().contains(&page));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,12 +289,25 @@ impl Sharing {
             tabs,
             pages,
         };
-        let _ = sharing.world.app.dispatch_action(Action::ShareProfileData {
-            profile: sharing.work.clone(),
-            with: sharing.personal.clone(),
-        });
-        sharing.settle();
+        sharing.share();
         sharing
+    }
+
+    fn share(&self) {
+        let _ = self.world.app.dispatch_action(Action::ShareProfileData {
+            profile: self.work.clone(),
+            with: self.personal.clone(),
+        });
+        self.settle();
+    }
+
+    fn put_both_pages_in_one_process(&self) {
+        let engine = &self.world.engine;
+        let sessions = self.pages.map(|page| engine.tab_info(page).unwrap().tab_id);
+        engine.set_service_handler("ac_tasks_list", move |_, _| {
+            let page = json!({ "type": "renderer", "pid": PAGE_PROCESS, "tabIds": sessions });
+            Ok(json!({ "tasks": [page] }))
+        });
     }
 
     fn settle(&self) {
@@ -435,6 +455,92 @@ fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
             sharing.answer(0, true);
             assert!(!open(), "{shows:?}");
         }
+    }
+}
+
+#[test]
+fn a_process_ends_when_all_its_pages_close_together() {
+    for [first, second] in [
+        [Page::Leaves, Page::Silent],
+        [Page::Silent, Page::Leaves],
+        [Page::Silent, Page::Silent],
+    ] {
+        let sharing = Sharing::new();
+        sharing.put_both_pages_in_one_process();
+        sharing.first_answer(0, first);
+        assert_eq!(ended(), Vec::<u32>::new(), "{first:?}, {second:?}");
+        sharing.first_answer(1, second);
+        assert!(sharing.shared(), "{first:?}, {second:?}");
+        assert_eq!(ended(), [PAGE_PROCESS], "{first:?}, {second:?}");
+    }
+}
+
+#[test]
+fn a_process_ends_when_its_other_page_closes_without_asking() {
+    let sharing = Sharing::new();
+    sharing.put_both_pages_in_one_process();
+    sharing.answer(0, false);
+    let engine = &sharing.world.engine;
+    engine
+        .set_asks_before_leaving(sharing.pages[1], false)
+        .unwrap();
+    sharing.share();
+    sharing.time_passes();
+    assert!(sharing.shared());
+    assert_eq!(ended(), [PAGE_PROCESS]);
+
+    let closing = Closing::new(Some(1));
+    closing.take(Step::Stay);
+    let _ = closing.world.app.dispatch_action(Action::CloseTabs {
+        tabs: vec![closing.tab.clone(), closing.world.hidden[1].clone()],
+        last_closes_window: false,
+    });
+    closing.settle();
+    closing.take(Step::TimePasses);
+    assert!(!closing.open());
+    assert_eq!(ended(), [PAGE_PROCESS]);
+}
+
+#[test]
+fn a_page_that_never_asked_keeps_its_process_if_the_action_changes_meanwhile() {
+    for changes in [false, true] {
+        let closing = Closing::new(None);
+        closing.take(Step::Stay);
+        let (app, engine) = (&closing.world.app, &closing.world.engine);
+        let state = app.store().snapshot();
+        let profile = state.profile_order[0].clone();
+        let container = state.profiles[&profile].containers[1].id.clone();
+        engine.set_asks_before_leaving(closing.page, false).unwrap();
+        let move_in = |tab: &TabId| {
+            let moved = Action::MoveTabToContainer {
+                tab: tab.clone(),
+                container: Some(container.clone()),
+            };
+            app.dispatch_action(moved).unwrap();
+            closing.settle();
+        };
+        let tabs = closing.world.hidden.clone();
+        tabs.iter().for_each(&move_in);
+        let pages = [0, 1].map(|index| closing.world.engine_tab(&tabs[index]));
+        let sessions = pages.map(|page| engine.tab_info(page).unwrap().tab_id);
+        engine.set_service_handler("ac_tasks_list", move |_, _| {
+            let page = json!({ "type": "renderer", "pid": PAGE_PROCESS, "tabIds": sessions });
+            Ok(json!({ "tasks": [page] }))
+        });
+        engine.set_asks_before_leaving(pages[0], true).unwrap();
+        let _ = app.dispatch_action(Action::DeleteContainer {
+            profile,
+            container: container.clone(),
+        });
+        closing.settle();
+        assert_eq!(engine.leave_prompts(), [pages[0]]);
+        if changes {
+            move_in(&closing.world.front);
+        }
+        closing.take(Step::TimePasses);
+        let processes = vec![PAGE_PROCESS; usize::from(!changes)];
+        assert_eq!(ended(), processes, "changes: {changes}");
+        assert_eq!(engine.live_tabs().contains(&pages[1]), changes);
     }
 }
 

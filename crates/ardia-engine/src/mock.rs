@@ -74,7 +74,7 @@ pub enum MockCall {
 }
 
 enum LeaveAsker {
-    Tab(Responder<bool>),
+    Tab(leaving::AskedTab),
     Window(EngineWindowId),
 }
 
@@ -2061,7 +2061,7 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
-                TabCommand::Close | TabCommand::CloseNow if state.asks_for_tab(tab) => {}
+                TabCommand::Close | TabCommand::CloseNow if state.closes_after_answer(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
                     let entry = state.tab(tab)?;
@@ -2482,7 +2482,7 @@ impl BrowserEngine for MockBrowserEngine {
             Ok(_) if asks_already => Reply::ok(false),
             Ok(entry) if entry.info.asks_before_leaving => {
                 let (responder, reply) = Reply::channel();
-                state.leave_prompts.insert(tab, LeaveAsker::Tab(responder));
+                state.leave_prompts.insert(tab, LeaveAsker::tab(responder));
                 reply
             }
             Ok(_) => Reply::ok(true),
@@ -3477,6 +3477,15 @@ mod tests {
         let mut leave = engine.ask_before_leaving(tab);
         assert!(engine.answer_leave_prompt(tab, true));
         assert_eq!(leave.try_take(), Some(Ok(true)));
+        for (close, leaves) in [(false, true), (true, false), (true, true)] {
+            let _asked = engine.ask_before_leaving(tab);
+            if close {
+                engine.close_now(tab).unwrap();
+            }
+            assert!(engine.live_tabs().contains(&tab), "a page that asks stays");
+            assert!(engine.answer_leave_prompt(tab, leaves));
+            assert_eq!(engine.live_tabs().contains(&tab), !(close && leaves));
+        }
         assert!(!engine.answer_leave_prompt(tab, true));
         assert!(
             engine

@@ -2,11 +2,30 @@ use super::{LeaveAsker, MockBrowserEngine, MockState};
 use crate::BrowserEngine as _;
 use crate::commands::WindowCommand;
 use crate::events::EngineEvent;
+use crate::reply::Responder;
 use crate::types::EngineTabId;
 
+pub(super) struct AskedTab {
+    responder: Responder<bool>,
+    close_waits: bool,
+}
+
+impl LeaveAsker {
+    pub(super) fn tab(responder: Responder<bool>) -> Self {
+        Self::Tab(AskedTab {
+            responder,
+            close_waits: false,
+        })
+    }
+}
+
 impl MockState {
-    pub(super) fn asks_for_tab(&self, tab: EngineTabId) -> bool {
-        matches!(self.leave_prompts.get(&tab), Some(LeaveAsker::Tab(_)))
+    pub(super) fn closes_after_answer(&mut self, tab: EngineTabId) -> bool {
+        let Some(LeaveAsker::Tab(asked)) = self.leave_prompts.get_mut(&tab) else {
+            return false;
+        };
+        asked.close_waits = true;
+        true
     }
 }
 
@@ -19,8 +38,11 @@ impl MockBrowserEngine {
         let asker = self.state.lock().leave_prompts.remove(&tab);
         match asker {
             None => false,
-            Some(LeaveAsker::Tab(responder)) => {
-                responder.send(Ok(leave));
+            Some(LeaveAsker::Tab(asked)) => {
+                asked.responder.send(Ok(leave));
+                if asked.close_waits && leave {
+                    let _ = self.close_now(tab);
+                }
                 true
             }
             Some(LeaveAsker::Window(window)) if leave => {

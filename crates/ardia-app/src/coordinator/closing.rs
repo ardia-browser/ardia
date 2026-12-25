@@ -217,6 +217,10 @@ impl AppCoordinator {
             let mut leaving = Vec::new();
             let mut silent = Vec::new();
             let mut asking = asking.into_iter();
+            let all_close = |app: &AppCoordinator| {
+                app.still_closes_the_same_pages(&action, &all)
+                    .then(|| all.clone())
+            };
             while let Some((tab, engine_tab)) = asking.next() {
                 if me.upgrade().is_none() {
                     return;
@@ -231,7 +235,11 @@ impl AppCoordinator {
                         continue;
                     }
                     Answer::Silent(page) => {
-                        end_silent_pages(&me, &engine, &mut vec![page], |_| true)
+                        let last = staying.is_empty() && asking.as_slice().is_empty();
+                        let with_it = |app: &AppCoordinator| {
+                            Some(all_close(app).filter(|_| last).unwrap_or_default())
+                        };
+                        end_silent_pages(&me, &engine, &mut vec![page], with_it)
                             .await
                             .is_none()
                     }
@@ -269,8 +277,7 @@ impl AppCoordinator {
                 }
             }
             if staying.is_empty() && !silent.is_empty() {
-                let same = |app: &AppCoordinator| app.still_closes_the_same_pages(&action, &all);
-                staying.extend(end_silent_pages(&me, &engine, &mut silent, same).await);
+                staying.extend(end_silent_pages(&me, &engine, &mut silent, all_close).await);
             }
             let Some(coordinator) = me.upgrade() else {
                 return;

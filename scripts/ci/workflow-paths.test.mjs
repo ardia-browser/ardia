@@ -56,10 +56,10 @@ test("a re-run resolves draft and labels from one pull request read, and a first
     };
   };
   const cases = [
-    ["false []", { macos: "true", full_ci: "false", land: "true" }, { heavy: "true", force_native: "false" }],
-    ["true []", { macos: "false", full_ci: "false", land: "false" }, { heavy: "false", force_native: "false" }],
-    ['true ["needs review","full-ci"]', { macos: "true", full_ci: "true", land: "false" }, { heavy: "true", force_native: "true" }],
-    ['true ["two words","land"]', { macos: "true", full_ci: "false", land: "true" }, { heavy: "true", force_native: "true" }],
+    ["false []", { macos: "true", full_ci: "false", land: "true", bundle_ok: "false" }, { heavy: "true", force_native: "false" }],
+    ["true []", { macos: "false", full_ci: "false", land: "false", bundle_ok: "false" }, { heavy: "false", force_native: "false" }],
+    ['true ["needs review","full-ci"]', { macos: "true", full_ci: "true", land: "false", bundle_ok: "true" }, { heavy: "true", force_native: "true" }],
+    ['true ["two words","land"]', { macos: "true", full_ci: "false", land: "true", bundle_ok: "true" }, { heavy: "true", force_native: "true" }],
   ];
   for (const [live, gpui, mobile] of cases) {
     for (const [file, job, outputs] of [["gpui.yml", "plan", gpui], ["mobile-core.yml", "changes", mobile]]) {
@@ -356,13 +356,55 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
 
 test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   const text = workflow("gpui.yml");
-  assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]$/m);
-  for (const [name, runner, output] of [["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos"], ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle"], ["GPUI lint \\(macOS\\)", "blacksmith-6vcpu-macos-27", "run_macos_lint"]]) {
+  assert.match(text, /^  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]$/m);
+  for (const [name, runner, output, expr] of [
+    ["GPUI macOS \\(native\\)", "blacksmith-12vcpu-macos-27", "run_macos", "steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true'"],
+    ["GPUI macOS bundle", "blacksmith-6vcpu-macos-27", "run_macos_bundle", "steps.draft.outputs.macos == 'true' && steps.draft.outputs.bundle_ok == 'true' && steps.scope.outputs.run_macos_bundle == 'true'"],
+    ["GPUI lint \\(macOS\\)", "blacksmith-6vcpu-macos-27", "run_macos_lint", "steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos_lint == 'true'"],
+  ]) {
     assert.match(text, new RegExp('name: ' + name + '\\n    needs: plan\\n    if: [^\\n]*outputs\\.' + output + " == 'true' [^\\n]*\\n    runs-on: " + runner));
-    assert.ok(text.includes(output + ": $" + "{{ steps.draft.outputs.macos == 'true' && steps.scope.outputs." + output + " == 'true' }}"));
+    assert.ok(text.includes(`${output}: \${{ ${expr} }}`));
   }
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
   assert.match(text, /if \[ "\$draft" != true \]; then\n              land=true\n/, "a ready pull request plans the full scope before it gets the land label");
+  assert.match(text, /bundle_ok=false/);
+  assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) bundle_ok=true ;; esac/);
+});
+
+test("desktop packaging workflows gate routine Windows builds and PR Linux distro matrices", async () => {
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const winDepth = YAML.parse(workflow("windows.yml")).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+  const runWin = async (labels, planResult) => {
+    const outputs = {};
+    const execFileSync = (cmd) => (cmd === "git" ? "deadbeef" : JSON.stringify(planResult));
+    await new AsyncFunction("require", "context", "core", "process", "github", winDepth)(
+      () => ({ execFileSync }),
+      { eventName: "pull_request", payload: { pull_request: { draft: false, labels: labels.map((name) => ({ name })), head: { sha: "deadbeef" } } } },
+      { setOutput: (key, value) => { outputs[key] = value; }, info: () => {}, warning: () => {} },
+      { env: { GITHUB_RUN_ATTEMPT: "1", BASE: "a".repeat(40) } },
+      {},
+    );
+    return outputs;
+  };
+  assert.equal((await runWin([], { full: false, build: true })).package_build, "false");
+  assert.equal((await runWin(["land"], { full: false, build: true })).package_build, "true");
+  assert.equal((await runWin([], { full: true, build: true })).package_build, "true");
+  const linuxDepth = YAML.parse(workflow("linux.yml")).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+  const runLinux = async (eventName, labels = []) => {
+    const outputs = {};
+    const execFileSync = (cmd, args) => (cmd === "git" && args[0] === "rev-parse" ? "deadbeef" : cmd === "python3" ? JSON.stringify({ full: true, build: true, arm64: false }) : "");
+    await new AsyncFunction("require", "context", "core", "process", "github", linuxDepth)(
+      () => ({ execFileSync }),
+      { eventName, payload: eventName === "pull_request" ? { pull_request: { draft: false, labels: labels.map((name) => ({ name })), head: { sha: "deadbeef" } } } : { before: "a".repeat(40) } },
+      { setOutput: (key, value) => { outputs[key] = value; }, info: () => {}, warning: () => {} },
+      { env: { GITHUB_RUN_ATTEMPT: "1", BASE_SHA: "a".repeat(40) } },
+      {},
+    );
+    return JSON.parse(outputs.install_suites);
+  };
+  assert.deepEqual(await runLinux("pull_request", []), ["deb", "flatpak-ubuntu"]);
+  assert.deepEqual(await runLinux("pull_request", ["full-ci"]), ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"]);
+  assert.deepEqual(await runLinux("push"), ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"]);
 });
 
 test("macOS film tools promote a working prior week without bundling the launchers as binaries", (t) => {

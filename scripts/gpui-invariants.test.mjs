@@ -6520,9 +6520,15 @@ test("a video in Picture in Picture never pulls the browser past a Little Ardia 
   assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
 });
 
-test("a summoned Little Ardia is brought to the Space being looked at before Ardia takes the front", () => {
-  const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
-  assert.match(summon, /bring_little_window_here\([^]*?activateIgnoringOtherApps/);
+test("every new Little Ardia, from a link too, is brought to the Space being looked at before anything else", () => {
+  const comesHereFirst = /\bif visible\b[^{]*\{\s*here::bring\(&window\);\s*if summoned \{\s*activate_summoned\(&window\);\s*\} else \{\s*shown_from_link\(&window\);/;
+  const opened = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "little_opened");
+  assert.match(opened, comesHereFirst);
+  const bring = "here::bring(&window);";
+  assert.doesNotMatch(opened.replace(bring, ""), comesHereFirst);
+  assert.doesNotMatch(opened.replace(bring, "").replace("activate_summoned(", `${bring} activate_summoned(`), comesHereFirst);
+  const here = production(read(`${app}/link_activation/mac/here.rs`));
+  assert.match(functionBody(here, "bring"), /bring_little_window_here\(/);
 });
 
 test("a summoned Little Ardia takes the keyboard when macOS gives it to a window on another display", () => {

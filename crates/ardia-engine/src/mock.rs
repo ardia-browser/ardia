@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 mod capture_fixtures;
 mod extension_tabs;
+mod leaving;
 pub mod navigation;
 mod page_chrome;
 mod services;
@@ -847,33 +848,6 @@ impl MockBrowserEngine {
             state.held_window_closes.insert(window);
         } else {
             state.held_window_closes.remove(&window);
-        }
-    }
-
-    pub fn leave_prompts(&self) -> Vec<EngineTabId> {
-        self.state.lock().leave_prompts.keys().copied().collect()
-    }
-
-    pub fn answer_leave_prompt(&self, tab: EngineTabId, leave: bool) -> bool {
-        let asker = self.state.lock().leave_prompts.remove(&tab);
-        match asker {
-            None => false,
-            Some(LeaveAsker::Tab(responder)) => {
-                responder.send(Ok(leave));
-                true
-            }
-            Some(LeaveAsker::Window(window)) if leave => {
-                if let Ok(entry) = self.state.lock().tab(tab) {
-                    entry.info.asks_before_leaving = false;
-                }
-                let _ = self.window_command(window, WindowCommand::Close);
-                true
-            }
-            Some(LeaveAsker::Window(window)) => {
-                self.bus
-                    .publish(EngineEvent::WindowCloseCancelled { window });
-                true
-            }
         }
     }
 
@@ -2087,8 +2061,7 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
-                TabCommand::Close | TabCommand::CloseNow
-                    if matches!(state.leave_prompts.get(&tab), Some(LeaveAsker::Tab(_))) => {}
+                TabCommand::Close | TabCommand::CloseNow if state.asks_for_tab(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
                     let entry = state.tab(tab)?;
@@ -2504,10 +2477,9 @@ impl BrowserEngine for MockBrowserEngine {
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {
         let mut state = self.state.lock();
-        if state.leave_prompts.contains_key(&tab) {
-            return Reply::ok(false);
-        }
+        let asks_already = state.leave_prompts.contains_key(&tab);
         match state.tab(tab) {
+            Ok(_) if asks_already => Reply::ok(false),
             Ok(entry) if entry.info.asks_before_leaving => {
                 let (responder, reply) = Reply::channel();
                 state.leave_prompts.insert(tab, LeaveAsker::Tab(responder));

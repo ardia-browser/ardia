@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
@@ -16,7 +16,7 @@ use url::Url;
 use crate::vault::{BlobRead, Vault};
 
 pub const CACHE_FOLDER: &str = "SyncedFiles";
-const NOTED_EVERY: Duration = Duration::from_secs(3600);
+const UNUSED: &str = "unused";
 const KEPT_UNUSED: Duration = Duration::from_secs(86_400);
 
 pub struct LocalFiles<'a> {
@@ -212,19 +212,6 @@ pub fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
         .collect()
 }
 
-fn note_in_use(copy: &Path) {
-    let noted = std::fs::File::options()
-        .write(true)
-        .open(copy)
-        .and_then(|file| file.set_modified(SystemTime::now()));
-    if let Err(problem) = noted {
-        log::warn!(
-            "[sync] a synced file couldn't be kept fresh: {:?}",
-            problem.kind()
-        );
-    }
-}
-
 pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
     let Ok(folders) = std::fs::read_dir(data_dir.join(CACHE_FOLDER)) else {
         return;
@@ -233,21 +220,29 @@ pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
     for folder in folders.flatten() {
         let files = std::fs::read_dir(folder.path());
         for file in files.into_iter().flatten().flatten() {
-            let name = file.file_name();
-            let used = name
-                .to_str()
-                .and_then(|name| name.split('.').next())
+            let copy = file.path();
+            if copy.extension().is_some_and(|kind| kind == UNUSED) {
+                continue;
+            }
+            let unused = copy.with_extension(UNUSED);
+            let used = copy
+                .file_stem()
+                .and_then(|blob| blob.to_str())
                 .is_some_and(|blob| wanted.contains(blob));
-            let idle = file
-                .metadata()
-                .and_then(|meta| meta.modified())
-                .ok()
-                .and_then(|at| at.elapsed().ok())
-                .unwrap_or_default();
-            if used && idle > NOTED_EVERY {
-                note_in_use(&file.path());
-            } else if !used && idle > KEPT_UNUSED {
-                let _ = std::fs::remove_file(file.path());
+            if used {
+                let _ = std::fs::remove_file(&unused);
+                continue;
+            }
+            match std::fs::metadata(&unused).and_then(|seen| seen.modified()) {
+                Ok(since) if since.elapsed().unwrap_or_default() > KEPT_UNUSED => {
+                    if std::fs::remove_file(&copy).is_ok() {
+                        let _ = std::fs::remove_file(&unused);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    let _ = std::fs::File::create_new(&unused);
+                }
             }
         }
         let _ = std::fs::remove_dir(folder.path());

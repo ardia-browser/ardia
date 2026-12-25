@@ -194,8 +194,8 @@ execution environment.
   about 15 seconds faster (#16548).
 - Pull requests restore the Windows test cache that `main` saved, so a push to `main` that changes shared or Windows code
   runs every Windows test when the last `GPUI Windows (x64)` run on `main` is 30 minutes old or more (`windows-cache` in
-  `gpui.yml`, `--refresh-windows` in `gpui-plan.py`). Before that, most pushes skipped Windows and pull requests with no
-  Rust edits spent 124 to 176 seconds rebuilding what `main` had changed, against 55 to 67 soon after a save (#16548).
+  `gpui.yml`, `--refresh-windows` in `gpui-plan.py`). Before that, most pushes skipped Windows. Pull request builds took
+  a median of 144 seconds after 30 minutes or more without a Windows run on `main`, and 95 before that (#16548).
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.

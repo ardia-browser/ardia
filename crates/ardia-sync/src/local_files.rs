@@ -99,7 +99,10 @@ impl LocalFiles<'_> {
         match std::fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => return Err(Refusal::NotShareable),
-            Err(_) => return Err(Refusal::TryLater),
+            Err(_) => {
+                self.vault.request_download(&path);
+                return Err(Refusal::TryLater);
+            }
         }
         if self.vault.still_downloading(&path) {
             return Err(Refusal::TryLater);

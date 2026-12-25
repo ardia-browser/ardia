@@ -143,7 +143,7 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
         dragHandle = null,
     ) {
         BackHandler(enabled = pane == PageMenuPane.Site) { pane = PageMenuPane.Main }
-        AnimatedContent(targetState = pane, transitionSpec = { paneTransition(targetState == PageMenuPane.Site, reduceMotion) }, label = "page-menu-pane") { shown ->
+        AnimatedContent(targetState = pane, modifier = Modifier.solidNavigationStrip(scheme.surfaceContainerLow), transitionSpec = { paneTransition(targetState == PageMenuPane.Site, reduceMotion) }, label = "page-menu-pane") { shown ->
             if (shown == PageMenuPane.Site) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
                     PageSiteSettingsPane(browser, tab, page, state, back = { pane = PageMenuPane.Main }, dismiss = dismiss, note = feedback) { feedback = it }
@@ -432,7 +432,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
     val privately = menu.isPrivate
     val peekable = LinkPeek.peekableLink(target, menu.inPeek)
     ModalBottomSheet(onDismissRequest = browser::dismissLinkMenu, containerColor = scheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().solidNavigationStrip(scheme.surfaceContainerLow).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 (target as? PressTarget.Link)?.text?.takeIf { it.isNotBlank() } ?: link ?: target.url,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

@@ -91,18 +91,19 @@ pub(crate) fn measured_widths() -> usize {
 fn measure_probe(window: &WindowId, texts: Vec<(String, f32)>) -> AnyElement {
     let keys = texts.iter().map(|(t, s)| width_key(t, *s)).collect();
     MEASURED.with(|m| m.borrow_mut().show(window, keys));
-    let missing: Vec<(String, f32)> = texts
-        .into_iter()
-        .filter(|(t, s)| measured(t, *s).is_none())
-        .collect();
-    if missing.is_empty() {
+    if texts.is_empty() {
         return div().into_any_element();
     }
     canvas(
         move |_, window, _| {
             let mut font = window.text_style().font();
             font.weight = FontWeight::SEMIBOLD;
-            for (text, size) in &missing {
+            let font_id = window.text_system().resolve_font(&font);
+            let missing = MEASURED.with(|m| m.borrow_mut().missing_in(font_id, &texts));
+            if missing.is_empty() {
+                return;
+            }
+            for (text, size) in missing {
                 let run = TextRun {
                     len: text.len(),
                     font: font.clone(),
@@ -113,10 +114,10 @@ fn measure_probe(window: &WindowId, texts: Vec<(String, f32)>) -> AnyElement {
                 };
                 let width = window
                     .text_system()
-                    .shape_line(SharedString::from(text.clone()), px(*size), &[run], None)
+                    .shape_line(SharedString::from(text.clone()), px(size), &[run], None)
                     .width;
                 let width = (crate::scale::points(width) * 2.0).ceil() / 2.0;
-                note_measured(text.clone(), *size, width);
+                note_measured(text, size, width);
             }
             window.request_animation_frame();
         },
@@ -4027,9 +4028,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
     let index = super::paging_index(c);
-    super::pager::with_pager(window_id, |pager| {
-        pager.sync(&c.window.profile_id, index, now)
-    });
+    super::library::sync(c, index, now);
     let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
         c,
         page_width + flare * 2.0,
@@ -4435,6 +4434,8 @@ mod tests {
         assert!(measured_widths() <= STALE_STRIP_WIDTHS_KEPT);
         let last = format!("Group {}", 10 * STALE_STRIP_WIDTHS_KEPT - 1);
         assert_eq!(measured(&last, 12.0), Some(40.0));
+        MEASURED.with(|m| m.borrow_mut().measure_in(gpui::FontId(1)));
+        assert_eq!((measured(&last, 12.0), measured_widths()), (None, 0));
     }
 
     fn many_labels(count: usize) -> Vec<WidthKey> {

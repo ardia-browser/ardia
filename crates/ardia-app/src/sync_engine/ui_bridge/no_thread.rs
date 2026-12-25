@@ -244,25 +244,27 @@ mod tests {
             }
         }
 
-        fn finish_starting(&mut self) {
+        fn pump_until<T>(&self, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
             let until = Instant::now() + GIVE_UP;
-            while running(&self.app).is_none() {
-                assert!(Instant::now() < until, "sync never starts");
+            loop {
                 self.app.pump();
+                if let Some(ready) = ready() {
+                    return ready;
+                }
+                assert!(Instant::now() < until, "{what}");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            for told in self.settings.drain(..) {
-                assert_eq!(told.recv_timeout(GIVE_UP), Ok(true));
+        }
+
+        fn finish_starting(&mut self) {
+            self.pump_until("sync never starts", || running(&self.app));
+            for told in std::mem::take(&mut self.settings) {
+                assert!(self.pump_until("a setting is never answered", || told.try_recv().ok()));
             }
-            for mut stop in self.stops.drain(..) {
-                let answer = loop {
-                    assert!(Instant::now() < until, "the stop is never answered");
-                    match stop.try_recv() {
-                        Ok(Some(answer)) => break answer,
-                        Ok(None) => std::thread::sleep(Duration::from_millis(1)),
-                        Err(_) => panic!("the stop was dropped"),
-                    }
-                };
+            for mut stop in std::mem::take(&mut self.stops) {
+                let answer = self.pump_until("the stop is never answered", || {
+                    stop.try_recv().expect("the stop was dropped")
+                });
                 assert!(matches!(answer, SyncAnswer::Done), "{answer:?}");
             }
         }

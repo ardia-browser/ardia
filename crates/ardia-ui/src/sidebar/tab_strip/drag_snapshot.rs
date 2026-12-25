@@ -1,5 +1,19 @@
-use super::{Entry, Member, Slot, strip_group_width, top_key};
-use crate::sidebar::strip_drag::{SlotKind, StripSlot, StripSnapshot};
+use std::collections::HashMap;
+
+use super::{Entry, GroupLayout, MEMBERS_INSET, Member, Slot, strip_group_width, top_key};
+use ardia_state::GroupId;
+
+use crate::sidebar::strip_drag::{MemberSlot, SlotKind, StripSlot, StripSnapshot};
+
+pub(super) type OpenGroups = HashMap<GroupId, (Vec<f32>, GroupLayout)>;
+
+pub(super) fn member_key(member: &Member) -> String {
+    match member {
+        Member::Tab(id) => id.to_string(),
+        Member::Split { id, .. } => id.clone(),
+        Member::Folder { id, .. } => id.to_string(),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct DragGeometry {
@@ -15,6 +29,7 @@ impl DragGeometry {
         state: &ardia_state::BrowserState,
         entries: &[Entry],
         slots: &[Slot],
+        open_groups: &OpenGroups,
     ) -> StripSnapshot {
         let strip_slots: Vec<StripSlot> = entries
             .iter()
@@ -40,11 +55,33 @@ impl DragGeometry {
                             stacked,
                         }
                     }
-                    Entry::Group { id, collapsed, .. } => SlotKind::Group {
-                        id: id.clone(),
-                        chip_width: strip_group_width(state, id),
-                        collapsed: *collapsed,
-                    },
+                    Entry::Group {
+                        id,
+                        collapsed,
+                        members,
+                    } => {
+                        let chip_width = strip_group_width(state, id);
+                        let start = slot.left + chip_width + MEMBERS_INSET;
+                        SlotKind::Group {
+                            id: id.clone(),
+                            chip_width,
+                            collapsed: *collapsed,
+                            is_pinned: state.group(id.as_str()).is_some_and(|g| g.pinned),
+                            members: open_groups
+                                .get(id)
+                                .into_iter()
+                                .flat_map(|(widths, layout)| {
+                                    members.iter().zip(widths).zip(&layout.offsets)
+                                })
+                                .map(|((member, width), offset)| MemberSlot {
+                                    key: member_key(member),
+                                    left: start + offset,
+                                    width: *width,
+                                    tabs: member.tabs(),
+                                })
+                                .collect(),
+                        }
+                    }
                     _ => return None,
                 };
                 Some(StripSlot {

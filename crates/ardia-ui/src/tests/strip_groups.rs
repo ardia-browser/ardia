@@ -594,34 +594,47 @@ fn a_member_dropped_on_a_nested_folder_lands_before_it_in_the_outer_group(cx: &m
 }
 
 #[gpui::test]
-fn a_tab_from_outside_dropped_on_a_group_lands_beside_it_without_joining(cx: &mut TestAppContext) {
+fn a_tab_from_outside_joins_an_open_group_where_it_is_dropped(cx: &mut TestAppContext) {
     let d = drops(cx);
     mouse_drag(
         &d.browser,
         cx,
         id_selector("strip-tab", d.g[4].as_str()),
-        id_selector("strip-tab", d.g[0].as_str()),
+        id_selector("strip-tab", d.g[3].as_str()),
     );
-    assert_eq!(
-        innermost(&d.browser, &d.g[4]),
-        None,
-        "it never joins the group"
-    );
+    assert_eq!(innermost(&d.browser, &d.g[4]), Some(d.outer.clone()));
     assert!(
-        before(&d.browser, &d.g[4], &d.g[0]),
-        "the left half puts it before the group: {:?}",
+        before(&d.browser, &d.g[2], &d.g[4]) && before(&d.browser, &d.g[4], &d.g[3]),
+        "it lands in the place it was dropped on: {:?}",
         order(&d.browser)
     );
     mouse_drag(
         &d.browser,
         cx,
         id_selector("strip-tab", d.lead.as_str()),
-        id_selector("strip-tab", d.g[3].as_str()),
+        id_selector("strip-group", d.outer.as_str()),
     );
-    assert_eq!(innermost(&d.browser, &d.lead), None);
+    assert_eq!(innermost(&d.browser, &d.lead), Some(d.outer.clone()));
     assert!(
-        before(&d.browser, &d.g[3], &d.lead),
-        "the right half puts it after the group: {:?}",
+        before(&d.browser, &d.lead, &d.g[0]),
+        "the group's name puts it first: {:?}",
+        order(&d.browser)
+    );
+}
+
+#[gpui::test]
+fn a_member_dragged_past_the_end_of_its_group_leaves_it(cx: &mut TestAppContext) {
+    let d = drops(cx);
+    mouse_drag(
+        &d.browser,
+        cx,
+        id_selector("strip-tab", d.g[0].as_str()),
+        id_selector("strip-tab", d.g[4].as_str()),
+    );
+    assert_eq!(innermost(&d.browser, &d.g[0]), None);
+    assert!(
+        before(&d.browser, &d.g[3], &d.g[0]),
+        "it lands after the group: {:?}",
         order(&d.browser)
     );
 }
@@ -892,6 +905,41 @@ fn a_reorder_that_also_changes_widths_moves_each_chip_one_way(cx: &mut TestAppCo
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui::test]
+fn dragging_a_tab_to_the_end_of_a_crowded_strip_never_scrolls_it(cx: &mut TestAppContext) {
+    let w = crowded(cx);
+    let still = id_selector("strip-tab", w.tabs[3].as_str());
+    let start = w
+        .browser
+        .drawn(cx, id_selector("strip-tab", w.tabs[4].as_str()));
+    let end = w
+        .browser
+        .drawn(cx, id_selector("strip-tab", w.tabs[7].as_str()));
+    let rest = left(&w.browser, cx, still);
+    cx.executor().advance_clock(super::support::CLICK_REACH);
+    let mut visual = w.browser.visual(cx);
+    visual.simulate_mouse_down(start.center(), MouseButton::Left, Modifiers::none());
+    let mut seen = Vec::new();
+    for step in 1..=12 {
+        let along = (end.center() - start.center()) * (step as f32 / 12.0);
+        w.browser.visual(cx).simulate_mouse_move(
+            start.center() + along,
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        frame(&w.browser, cx);
+        seen.push(left(&w.browser, cx, still));
+    }
+    w.browser
+        .visual(cx)
+        .simulate_mouse_up(end.center(), MouseButton::Left, Modifiers::none());
+    motion_clock::run_freely();
+    assert!(
+        seen.iter().all(|x| (x - rest).abs() < 1.0),
+        "a tab before the drag moved from {rest}: {seen:?}"
+    );
 }
 
 fn rename_from_menu(browser: &Browser, cx: &mut TestAppContext, group: &GroupId) {

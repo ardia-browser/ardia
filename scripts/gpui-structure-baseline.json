@@ -119,7 +119,7 @@
     "crates/ardia-sync/src/adapters/tabs.rs": 671,
     "crates/ardia-sync/src/commits.rs": 728,
     "crates/ardia-sync/src/drive.rs": 708,
-    "crates/ardia-sync/src/lib.rs": 2862,
+    "crates/ardia-sync/src/lib.rs": 2742,
     "crates/ardia-sync/src/links.rs": 1010,
     "crates/ardia-sync/src/store/migrate.rs": 1988,
     "crates/ardia-sync/src/store/writer.rs": 1292,

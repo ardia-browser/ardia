@@ -12,6 +12,7 @@ use crate::coordinator::AppCoordinator;
 use crate::shared_folders::SharedFolders;
 
 mod folders;
+mod no_thread;
 pub(crate) use folders::start_shared_folders;
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
@@ -67,6 +68,7 @@ pub struct SyncInit {
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
+    no_thread: no_thread::NoThread,
     pub(crate) folder_watch: super::folder_watch::SyncFolderWatch,
 }
 
@@ -291,6 +293,10 @@ fn warm(coordinator: &AppCoordinator) {
     let me = coordinator.weak();
     let consent = ardia_telemetry::counts::consent_in_scope();
     let finish = FinishColdStart(cold_start);
+    #[cfg(test)]
+    if no_thread::is_refused(coordinator) {
+        return no_thread::gave_up(coordinator, &std::io::Error::other("no thread"));
+    }
     let spawned = std::thread::Builder::new()
         .name("ardia-sync-init".into())
         .spawn(move || {
@@ -322,14 +328,7 @@ fn warm(coordinator: &AppCoordinator) {
             }
         });
     if let Err(problem) = spawned {
-        log::warn!("[sync] sync couldn't start in the background: {problem}");
-        let mut bridge = coordinator.bridge.lock();
-        bridge.sync_init.building = false;
-        bridge.sync_init.cold_start = None;
-        drop(bridge);
-        let held = take_choices(coordinator);
-        save_choices(coordinator, held);
-        answer_waiters(coordinator, None);
+        no_thread::gave_up(coordinator, &problem);
     }
 }
 

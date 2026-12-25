@@ -69,6 +69,8 @@ impl Loaded {
     fn settle_decisions(&mut self) {
         if std::mem::take(&mut self.decisions_outdated) {
             crate::control_decide::cancel_all();
+        } else {
+            crate::control_decide::cancel_unapproved(&self.hooks, &self.approvals);
         }
     }
 
@@ -605,9 +607,9 @@ impl AppCoordinator {
             let mut guard = slot.loaded.lock();
             let loaded = guard.get_or_insert_with(Loaded::default);
             refresh(loaded, &config, &data);
-            loaded.settle_decisions();
             let offered = self.offered_rules(loaded);
             change(&mut loaded.approvals, &offered);
+            loaded.settle_decisions();
             loaded.generation += 1;
             match serde_json::to_vec(&loaded.approvals.to_value()) {
                 Ok(bytes) => ardia_fs::durable::save_later(
@@ -977,6 +979,59 @@ pub(crate) mod tests {
             slot.lock().as_ref().map(|loaded| loaded.problems.clone()),
             Some(vec!["saved meanwhile".to_owned()])
         );
+    }
+
+    #[test]
+    fn a_rule_that_loses_its_approval_closes_only_its_own_open_questions() {
+        use crate::control_decide::{answer, tests::open_decision};
+        use futures::FutureExt as _;
+        for way in [
+            "in Settings",
+            "in the file",
+            "in the file, read in the background",
+        ] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let ask = |connection: u64| json!({"name": format!("Ask {connection}"), "on": "tab.opening", "run": ["/bin/cat"]});
+            let hooks = json!({"hooks": [ask(9501), ask(9502)]});
+            let (dir, app) = coordinator_with_hooks(&hooks.to_string());
+            let rules = app.automation_rules_view().pending;
+            for rule in &rules {
+                app.approve_rule(&rule.key);
+            }
+            let path = dir.path().join(APPROVALS_DOC);
+            let saved = || ardia_fs::durable::flush_path(&path, Duration::from_secs(10));
+            assert!(saved());
+            let (removed, kept) = (open_decision(9501), open_decision(9502));
+            let rule = rules.iter().find(|rule| rule.name == "Ask 9501");
+            let key = &rule.expect("the rule asks for approval").key;
+            if way == "in Settings" {
+                app.revoke_approved_rule(key);
+                assert!(saved());
+            } else {
+                let mut approvals = read_approvals(&path);
+                approvals.remove(key);
+                std::fs::write(&path, approvals.to_value().to_string()).expect("write");
+            }
+            if way == "in the file" {
+                app.loaded_hooks();
+            } else if way != "in Settings" {
+                let (config, data) = app.rule_dirs().expect("folders");
+                assert!(refresh_detached(
+                    &slot_for(&config, &data).loaded,
+                    &config,
+                    &data
+                ));
+            }
+            let reply = |connection: u64, id: &str| {
+                answer(connection, &json!({"decide": id, "answer": {"open": true}}))
+            };
+            assert!(reply(9501, &removed.id).is_err(), "{way}");
+            assert_eq!(removed.answer.now_or_never(), Some(Ok(None)), "{way}");
+            assert!(reply(9502, &kept.id).is_ok(), "{way}");
+            for connection in [9501, 9502] {
+                crate::control_events::closed(connection);
+            }
+        }
     }
 
     #[test]

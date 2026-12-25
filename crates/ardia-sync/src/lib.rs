@@ -17,6 +17,7 @@ pub mod pin_choices;
 mod platform;
 pub mod policy;
 pub mod profile_sync;
+mod quit;
 pub mod remote_tab;
 pub mod session_marks;
 mod setting_edits;
@@ -151,6 +152,7 @@ pub struct SyncEngine {
     published: Mutex<summary::Published>,
     setting_edits: Mutex<SettingEdits>,
     setting_edits_settled: Condvar,
+    saved_at_quit: Mutex<Option<SyncDoc>>,
     sink: Mutex<Option<StatusSink>>,
     device_name: String,
     details: DeviceDetails,
@@ -465,6 +467,7 @@ impl SyncEngine {
             published: Mutex::new(summary::Published::default()),
             setting_edits: Mutex::new(SettingEdits::default()),
             setting_edits_settled: Condvar::new(),
+            saved_at_quit: Mutex::default(),
             sink: Mutex::new(None),
             device_name,
             details,
@@ -775,70 +778,6 @@ impl SyncEngine {
         }
     }
 
-    pub fn shutdown(&self) -> bool {
-        self.shutdown_within(QUIT_WAIT)
-    }
-
-    pub fn shutdown_within(&self, wait: Duration) -> bool {
-        self.shutdown_by(Instant::now() + wait).succeeded
-    }
-
-    pub fn shutdown_by(&self, deadline: Instant) -> ardia_state::settled::Settled {
-        self.folder_patience.quit_by(deadline);
-        self.quitting.store(true, Ordering::Release);
-        let mut settled = true;
-        let mut committed = true;
-        {
-            let mut schedule = self.schedule.lock();
-            schedule.stop = true;
-            self.wake.notify_all();
-            while schedule.running && Instant::now() < deadline {
-                self.wake.wait_until(&mut schedule, deadline);
-            }
-            settled &= !schedule.running;
-        }
-        while (self.setting_edits_underway() || self.stopping.load(Ordering::Acquire))
-            && Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        settled &= self.setting_edits_ended() && !self.stopping.load(Ordering::Acquire);
-        let inner = self
-            .inner
-            .try_lock_for(deadline.saturating_duration_since(Instant::now()));
-        let inner_taken = inner.is_some();
-        if let Some(mut inner) = inner {
-            let Inner {
-                doc,
-                scopes,
-                writer,
-                clock,
-                ..
-            } = &mut *inner;
-            note_session_writes(&mut doc.lock(), scopes, writer);
-            let step = Step {
-                deltas: scopes.keys().cloned().collect(),
-                clock: clock.as_ref().map(Clock::last),
-                ..Step::default()
-            };
-            if let Err(problem) = writer.commit(doc, scopes, Live::None, step) {
-                log::warn!("[sync] couldn't save sync's state at quit: {problem}");
-                committed = false;
-            }
-        }
-        settled &= inner_taken;
-        if let Some(store) = &self.store {
-            match store.try_lock_for(deadline.saturating_duration_since(Instant::now())) {
-                Some(mut store) => store.close(),
-                None => {
-                    log::warn!("[sync] sync's state was busy at quit, so it wasn't closed");
-                    settled = false;
-                }
-            }
-        }
-        ardia_state::settled::Settled::of(settled, committed)
-    }
-
     fn unlock(&self, device: &str) -> bool {
         match self.key_store.load(device) {
             Some(entropy) if entropy.len() == keys::ENTROPY_BYTES => {
@@ -1031,7 +970,7 @@ impl SyncEngine {
 
     pub fn schedule(&self, delay: Duration) {
         let mut schedule = self.schedule.lock();
-        let due = Instant::now() + delay;
+        let due = schedule.now() + delay;
         schedule.due = Some(schedule.due.map_or(due, |known| known.min(due)));
         self.wake.notify_all();
     }
@@ -1063,11 +1002,9 @@ impl SyncEngine {
         {
             return;
         }
-        if self
-            .schedule
-            .lock()
-            .note_folder_changed(Instant::now(), paths)
-        {
+        let mut schedule = self.schedule.lock();
+        let now = schedule.now();
+        if schedule.note_folder_changed(now, paths) {
             self.wake.notify_all();
         }
     }
@@ -1107,7 +1044,8 @@ impl SyncEngine {
         let result = catch_unwind(AssertUnwindSafe(work));
         let enabled = self.enabled();
         let mut schedule = self.schedule.lock();
-        schedule.finish_run(enabled, Instant::now(), false);
+        let now = schedule.now();
+        schedule.finish_run(enabled, now, false);
         self.wake.notify_all();
         drop(schedule);
         Some(result.unwrap_or_else(|crash| resume_unwind(crash)))
@@ -1222,7 +1160,7 @@ impl SyncEngine {
         if schedule.running {
             schedule.next_wake = NextWake::Immediate;
         }
-        schedule.due = Some(Instant::now());
+        schedule.due = Some(schedule.now());
         self.wake.notify_all();
         true
     }

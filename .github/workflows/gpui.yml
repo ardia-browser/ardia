@@ -455,7 +455,7 @@ jobs:
           set -euo pipefail
           logs=$(mktemp -d "$RUNNER_TEMP/gpui-lint.XXXXXX")
           (
-            scripts/gpui-checks.sh fmt
+            nice -n 19 scripts/gpui-checks.sh fmt
           ) >"$logs/fmt.log" 2>&1 &
           fmt_pid=$!
           (
@@ -464,7 +464,7 @@ jobs:
               mkdir -p "$ast_grep_dir"
               npm install --no-save --no-package-lock --prefix "$ast_grep_dir" @ast-grep/cli@0.51.3
             fi
-            PATH="$ast_grep_dir/node_modules/.bin:$PATH" scripts/gpui-checks.sh lint
+            PATH="$ast_grep_dir/node_modules/.bin:$PATH" nice -n 19 scripts/gpui-checks.sh lint
           ) >"$logs/lint.log" 2>&1 &
           lint_pid=$!
           clippy_rc=0
@@ -1183,7 +1183,7 @@ jobs:
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never
-      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+      CARGO_INCREMENTAL: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       GPUI_CRATES: >-
@@ -1199,7 +1199,7 @@ jobs:
       - id: env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: gpui-macos-clippy-v2
+          cache_prefix: gpui-macos-clippy-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
           metal: "if-needed"
@@ -1213,7 +1213,6 @@ jobs:
       - name: macOS Clippy
         env:
           GPUI_CRATES: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.matched_key != '' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}
-          GPUI_MACOS_CLIPPY_INCREMENTAL: "1"
         run: |
           if [[ -d target/clippy-incremental ]]; then
             rm -rf target/debug/incremental && mkdir -p target/debug && mv target/clippy-incremental target/debug/incremental

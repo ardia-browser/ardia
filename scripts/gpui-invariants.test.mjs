@@ -244,6 +244,18 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
 });
 
+test("a Windows window the app dropped reports no hover, exit, popup input or hit test while its HWND waits for destruction (#16380)", () => {
+  const src = "third_party/gpui/gpui_windows/src";
+  const guarded = [["events.rs", "report_hovered"], ["events.rs", "send_mouse_exit"], ["events.rs", "handle_hit_test_msg"], ["fast/popup_host/panel.rs", "dispatch"]];
+  for (const [path, name] of guarded) {
+    const body = rustFns(production(read(`${src}/${path}`))).find((fn) => fn.name === name)?.body ?? "";
+    const guard = body.indexOf("fast_teardown.dropped()");
+    assert.ok(guard >= 0 && guard < body.indexOf(".take()"), `${src}/${path}: ${name} checks for a dropped window before it takes a callback`);
+  }
+  const takes = rust(src).flatMap((path) => [...production(read(path)).matchAll(/hovered_status_change\s*\.take\(\)/g)].map(() => path));
+  assert.deepEqual(takes, [`${src}/events.rs`], "hover is reported only through report_hovered");
+});
+
 test("every app update asks again for a frame a window still owes, so scrolls and pinches wake a window whose request was lost (#12020)", () => {
   const app = "third_party/gpui/gpui/src/app.rs";
   const flush = rustFns(withoutComments(read(app))).find((fn) => fn.name === "flush_effects")?.body ?? "";

@@ -2959,7 +2959,30 @@ mod linux_host {
         platform: &Rc<dyn Platform>,
         engine: &RustConnection,
     ) {
-        let (window, xid) = open_window(platform, 47);
+        for display in platform.displays() {
+            a_file_drag_on_a_screen_lands_where_its_source_reported_it(
+                host,
+                platform,
+                engine,
+                display.id(),
+            );
+        }
+    }
+
+    fn a_file_drag_on_a_screen_lands_where_its_source_reported_it(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+        display: gpui::DisplayId,
+    ) {
+        let (window, xid) = open_window_with(
+            platform,
+            47,
+            WindowParams {
+                display_id: Some(display),
+                ..window_params()
+            },
+        );
         host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
         let start = [100, 100, 400, 300];
         place(engine, xid, start);

@@ -591,6 +591,9 @@ pub(super) fn exited(inner: &WindowsWindowInner, window: HWND, mut at: POINT) {
 /// Hands `input` to the GPUI window's input, as its own window procedure
 /// does.
 pub(super) fn dispatch(inner: &WindowsWindowInner, input: PlatformInput) -> Option<LRESULT> {
+    if inner.state.fast_teardown.dropped() {
+        return None;
+    }
     let Some(mut callback) = inner.state.callbacks.input.take() else {
         log::debug!("popup input dropped, the window's input is busy: {input:?}");
         return None;

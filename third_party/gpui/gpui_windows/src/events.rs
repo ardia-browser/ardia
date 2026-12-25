@@ -908,40 +908,39 @@ impl WindowsWindowInner {
             })?;
             Some(0)
         } else {
-            if lparam & GCS_RESULTSTR.0 > 0 {
-                let comp_result = parse_ime_composition_string(ctx, GCS_RESULTSTR)?;
-                self.with_input_handler(|input_handler| {
-                    input_handler
-                        .replace_text_in_range(None, &String::from_utf16_lossy(&comp_result));
-                })?;
-            }
-            if lparam & GCS_COMPSTR.0 > 0 {
-                let comp_string = parse_ime_composition_string(ctx, GCS_COMPSTR)?;
-                let caret_pos =
-                    (!comp_string.is_empty() && lparam & GCS_CURSORPOS.0 > 0).then(|| {
-                        let cursor_pos = retrieve_composition_cursor_position(ctx);
-                        let pos = if should_use_ime_cursor_position(ctx, cursor_pos) {
-                            cursor_pos
-                        } else {
-                            comp_string.len()
-                        };
-                        pos..pos
-                    });
-                self.with_input_handler(|input_handler| {
-                    input_handler.replace_and_mark_text_in_range(
-                        None,
-                        &String::from_utf16_lossy(&comp_string),
-                        caret_pos,
-                    );
-                })?;
-            }
-            if lparam & (GCS_RESULTSTR.0 | GCS_COMPSTR.0) > 0 {
-                return Some(0);
-            }
-
-            // currently, we don't care other stuff
-            None
+            apply_ime_composition(
+                lparam,
+                || self.commit_ime_result(ctx),
+                || self.mark_ime_composition(ctx, lparam),
+            )
         }
+    }
+
+    fn commit_ime_result(&self, ctx: HIMC) -> Option<()> {
+        let comp_result = parse_ime_composition_string(ctx, GCS_RESULTSTR)?;
+        self.with_input_handler(|input_handler| {
+            input_handler.replace_text_in_range(None, &String::from_utf16_lossy(&comp_result));
+        })
+    }
+
+    fn mark_ime_composition(&self, ctx: HIMC, lparam: u32) -> Option<()> {
+        let comp_string = parse_ime_composition_string(ctx, GCS_COMPSTR)?;
+        let caret_pos = (!comp_string.is_empty() && lparam & GCS_CURSORPOS.0 > 0).then(|| {
+            let cursor_pos = retrieve_composition_cursor_position(ctx);
+            let pos = if should_use_ime_cursor_position(ctx, cursor_pos) {
+                cursor_pos
+            } else {
+                comp_string.len()
+            };
+            pos..pos
+        });
+        self.with_input_handler(|input_handler| {
+            input_handler.replace_and_mark_text_in_range(
+                None,
+                &String::from_utf16_lossy(&comp_string),
+                caret_pos,
+            );
+        })
     }
 
     fn handle_calc_client_size(
@@ -1955,6 +1954,22 @@ fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
     )
 }
 
+fn apply_ime_composition(
+    lparam: u32,
+    commit: impl FnOnce() -> Option<()>,
+    mark: impl FnOnce() -> Option<()>,
+) -> Option<isize> {
+    let commits = lparam & GCS_RESULTSTR.0 > 0;
+    let marks = lparam & GCS_COMPSTR.0 > 0;
+    if commits {
+        commit()?;
+    }
+    if marks && mark().is_none() && !commits {
+        return None;
+    }
+    (commits || marks).then_some(0)
+}
+
 fn parse_ime_composition_string(ctx: HIMC, comp_type: IME_COMPOSITION_STRING) -> Option<Vec<u16>> {
     let bytes = read_ime_composition(ctx, comp_type)?;
     Some(utf16_from_bytes(&bytes))
@@ -2140,14 +2155,16 @@ fn notify_frame_changed(handle: HWND) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Leave, arms_leave_tracking, key_down_keystroke, leave_exits_window, leave_outcome,
-        message_time_since_boot, read_sized, should_suppress_syschar, should_suppress_syscommand,
-        should_suppress_syskeyup_menu, utf16_from_bytes,
+        Leave, apply_ime_composition, arms_leave_tracking, key_down_keystroke, leave_exits_window,
+        leave_outcome, message_time_since_boot, read_sized, should_suppress_syschar,
+        should_suppress_syscommand, should_suppress_syskeyup_menu, utf16_from_bytes,
     };
     use std::time::Duration;
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::{
-        Input::Ime::{IMM_ERROR_GENERAL, IMM_ERROR_NODATA},
+        Input::Ime::{
+            GCS_COMPSTR, GCS_CURSORPOS, GCS_RESULTSTR, IMM_ERROR_GENERAL, IMM_ERROR_NODATA,
+        },
         Input::KeyboardAndMouse::{
             ACTIVATE_KEYBOARD_LAYOUT_FLAGS, ActivateKeyboardLayout, GetKeyboardState, HKL,
             KLF_NOTELLSHELL, LoadKeyboardLayoutW, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL,
@@ -2157,6 +2174,27 @@ mod tests {
         WindowsAndMessaging::{SC_CLOSE, SC_KEYMENU, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN},
     };
     use windows::core::PCWSTR;
+
+    #[test]
+    fn a_committed_ime_result_is_never_left_for_windows_to_type_again() {
+        let (result, comp) = (GCS_RESULTSTR.0, GCS_COMPSTR.0);
+        for (lparam, committed, marked, answer) in [
+            (result | comp, Some(()), Some(()), Some(0)),
+            (result | comp, Some(()), None, Some(0)),
+            (result | comp, None, Some(()), None),
+            (result, Some(()), None, Some(0)),
+            (result, None, None, None),
+            (comp, None, Some(()), Some(0)),
+            (comp, None, None, None),
+            (GCS_CURSORPOS.0, Some(()), Some(()), None),
+        ] {
+            assert_eq!(
+                apply_ime_composition(lparam, || committed, || marked),
+                answer,
+                "{lparam:#x} {committed:?} {marked:?}"
+            );
+        }
+    }
 
     #[test]
     fn an_ime_composition_error_is_not_a_size() {

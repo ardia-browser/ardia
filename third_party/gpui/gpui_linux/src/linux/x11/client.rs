@@ -1240,7 +1240,7 @@ impl X11Client {
                     window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
                     self.0.borrow_mut().xdnd_state = Xdnd::default();
                 } else if event.type_ == state.atoms.XdndPosition {
-                    let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                    let root = window.state.borrow().x_root_window;
                     let (root_x, root_y) = xdnd_root_position(arg2);
                     if let Ok(pos) = get_reply(
                         || "Failed to translate XDnD position",
@@ -1250,7 +1250,8 @@ impl X11Client {
                             root_x,
                             root_y,
                         ),
-                    ) {
+                    ) && pos.same_screen
+                    {
                         state.xdnd_state.position = Point::new(
                             px(pos.dst_x as f32 / state.scale_factor),
                             px(pos.dst_y as f32 / state.scale_factor),

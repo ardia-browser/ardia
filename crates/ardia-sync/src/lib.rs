@@ -9,6 +9,7 @@ mod folder_news;
 pub mod host;
 pub mod keys;
 pub mod links;
+pub mod local_files;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;

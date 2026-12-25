@@ -64,6 +64,7 @@ fn drop_offer_if(drops: impl FnOnce(UpdateChannel, u64) -> bool) {
         .is_some_and(|(channel, build)| drops(channel, build))
     {
         drop_offer::<WindowsDriver>();
+        super::progress::retire_desktop_ready();
     }
 }
 
@@ -236,7 +237,7 @@ impl DesktopUpdateDriver for WindowsDriver {
         ready: updates::Ready,
         channel: UpdateChannel,
     ) {
-        let after = backend.clone();
+        let (after, app) = (backend.clone(), coordinator.clone());
         if INSTALLING.with(|installing| installing.replace(true)) {
             return;
         }
@@ -254,6 +255,9 @@ impl DesktopUpdateDriver for WindowsDriver {
         if let Err(problem) = started {
             INSTALLING.with(|installing| installing.set(false));
             log::warn!("[updater] couldn't check the Windows update before installing: {problem}");
+            if let Some(app) = app.upgrade() {
+                app.show_update_notice(updates::install_failure_notice());
+            }
         }
     }
 }

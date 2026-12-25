@@ -233,6 +233,10 @@ pub fn open_envelope(envelope: &[u8]) -> Result<(&[u8], &[u8]), Failure> {
     Ok((manifest, signature))
 }
 
+fn is_newer(offered: (&str, u64), than: (&str, u64)) -> Result<bool, UpdateError> {
+    Ok(Version::parse(offered.0)? > Version::parse(than.0)? && offered.1 > than.1)
+}
+
 pub fn verify_offer(
     feed: &Feed,
     manifest: &[u8],
@@ -253,9 +257,8 @@ pub fn verify_offer(
         Err(UpdateError::NotNewer) => return Ok(UP_TO_DATE),
         Err(error) => return Err(Failure::Refused(error)),
     };
-    let offered = Version::parse(update.version).map_err(Failure::Refused)?;
-    let installed = Version::parse(&install.version).map_err(Failure::Refused)?;
-    if offered <= installed {
+    let offered = (update.version, update.build);
+    if !is_newer(offered, (&install.version, install.build)).map_err(Failure::Refused)? {
         return Err(Failure::Refused(UpdateError::NotNewer));
     }
     Ok(Checked::Offer(Offer {
@@ -727,8 +730,10 @@ impl UpdateInstaller for WindowsInstaller {
         &ready.offer
     }
 
-    fn compare(staged: &Offer, offered: &Offer) -> std::cmp::Ordering {
-        staged.build.cmp(&offered.build)
+    fn replaces(offered: &Offer, staged: &Offer) -> bool {
+        let offered = (offered.version.as_str(), offered.build);
+        let staged = (staged.version.as_str(), staged.build);
+        offered == staged || is_newer(offered, staged).unwrap_or(false)
     }
 }
 
@@ -1271,6 +1276,26 @@ pub(crate) mod tests {
         channel: UpdateChannel,
         fetch_installer: bool,
     ) -> Session {
+        run_session_over(
+            None,
+            transport,
+            feed,
+            install,
+            downloads,
+            channel,
+            fetch_installer,
+        )
+    }
+
+    fn run_session_over(
+        staged: Option<&Ready>,
+        transport: &dyn Transport,
+        feed: &Feed,
+        install: &Install,
+        downloads: &Path,
+        channel: UpdateChannel,
+        fetch_installer: bool,
+    ) -> Session {
         let installer = WindowsInstaller {
             install: install.clone(),
             feed: feed.clone(),
@@ -1279,7 +1304,7 @@ pub(crate) mod tests {
             &installer,
             transport,
             installer.check(transport, install, channel),
-            None,
+            staged,
             downloads,
             fetch_installer,
             &mut |_, _, _| {},
@@ -1299,6 +1324,37 @@ pub(crate) mod tests {
             panic!("the session downloads the offer");
         };
         ready
+    }
+
+    #[test]
+    fn an_offer_replaces_a_staged_installer_only_with_a_newer_build_and_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let staged = ready_in(folder.path());
+        let running = installed_at("0.2.51-nightly.1", 7100);
+        for (version, build, replaces) in [
+            ("0.2.51-nightly.3", 7500, false),
+            ("0.2.51-nightly.4", 7500, false),
+            ("0.2.51-nightly.5", 7300, false),
+            ("0.2.51-nightly.3", 7300, false),
+            ("0.2.51-nightly.4", 7400, true),
+            ("0.2.51-nightly.5", 7500, true),
+        ] {
+            let session = run_session_over(
+                Some(&staged),
+                &*serving(release(version, build, b"installer")),
+                &test_feed(),
+                &running,
+                tempfile::tempdir().unwrap().path(),
+                UpdateChannel::Nightly,
+                true,
+            );
+            let replaced = match session {
+                Session::Ready(ready) => ready.offer.build == build,
+                Session::Found(_) => false,
+                other => panic!("{version} ({build}): {other:?}"),
+            };
+            assert_eq!(replaced, replaces, "{version} ({build})");
+        }
     }
 
     #[test]

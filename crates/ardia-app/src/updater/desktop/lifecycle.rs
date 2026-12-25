@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::Instant;
@@ -61,9 +60,9 @@ pub trait UpdateInstaller: Clone + Send + Sync + 'static {
 
     fn staged_offer(ready: &Self::Ready) -> &Self::Offer;
 
-    fn compare(staged: &Self::Offer, offered: &Self::Offer) -> Ordering {
+    fn replaces(offered: &Self::Offer, staged: &Self::Offer) -> bool {
         let version = |offer| Version::parse(Self::version(offer)).ok();
-        version(staged).cmp(&version(offered))
+        version(offered) >= version(staged)
     }
 }
 
@@ -120,12 +119,12 @@ pub(crate) fn run_session<A: UpdateInstaller>(
     let Plan::Stage(total) = plan(fetch_package, A::package_bytes(&offer)) else {
         return Session::Found(offer);
     };
-    let staged = staged.map(|ready| A::compare(A::staged_offer(ready), &offer));
-    if staged == Some(Ordering::Greater) {
+    let staged = staged.map(A::staged_offer);
+    if staged.is_some_and(|staged| !A::replaces(&offer, staged)) {
         return Session::Found(offer);
     }
     let mut meter = ProgressMeter::start(total);
-    if staged != Some(Ordering::Equal) {
+    if staged.map(A::version) != Some(A::version(&offer)) {
         progress(&offer, 0, total);
     }
     let staged = installer.stage(transport, &offer, downloads, &mut |received, _| {
@@ -239,7 +238,7 @@ pub trait SessionBackend: Clone + Send + 'static {
 
     fn ready_offer(ready: &Self::Ready) -> &Self::Offer;
 
-    fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64>;
+    fn join_click(&self, read_until: Option<Instant>) -> Option<u64>;
 
     fn delivers(&self, session: u64) -> bool;
 
@@ -348,8 +347,8 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
         A::staged_offer(ready)
     }
 
-    fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
-        let session = self.worker.join(channel, read_until)?;
+    fn join_click(&self, read_until: Option<Instant>) -> Option<u64> {
+        let session = self.worker.join(read_until)?;
         if let Some(answer) = self.reading.lock().upgrade() {
             answer.send(None).ok();
         }

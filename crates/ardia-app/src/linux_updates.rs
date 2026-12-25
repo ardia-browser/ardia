@@ -735,4 +735,4 @@ impl DesktopBackend<LinuxInstaller> {
 
 #[cfg(test)]
 #[path = "linux_updates_tests.rs"]
-mod tests;
+pub(crate) mod tests;

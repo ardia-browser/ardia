@@ -11,7 +11,7 @@ fn signer() -> SigningKey {
     SigningKey::from_bytes(&SEED)
 }
 
-fn feed() -> Feed {
+pub(crate) fn feed() -> Feed {
     Feed::release().signed_by(signer().verifying_key().to_bytes())
 }
 
@@ -64,7 +64,7 @@ fn appcast(items: &[(&str, bool)]) -> Vec<u8> {
     format!("<rss><channel>{items}</channel></rss>").into_bytes()
 }
 
-fn release(version: &str, packages: &[(PackageKind, &[u8])]) -> Vec<(String, Reply)> {
+pub(crate) fn release(version: &str, packages: &[(PackageKind, &[u8])]) -> Vec<(String, Reply)> {
     let feed = feed();
     let manifest = manifest(version, packages);
     let mut files = vec![
@@ -97,7 +97,10 @@ fn serving(files: Vec<(String, Reply)>) -> Arc<StubTransport> {
     }))
 }
 
-fn with_appcast(items: &[(&str, bool)], mut files: Vec<(String, Reply)>) -> Arc<StubTransport> {
+pub(crate) fn with_appcast(
+    items: &[(&str, bool)],
+    mut files: Vec<(String, Reply)>,
+) -> Arc<StubTransport> {
     files.push((
         feed().appcast_url().to_owned(),
         moved(&format!("{ASSET_HOST}appcast")),
@@ -434,7 +437,7 @@ fn a_package_that_doesnt_match_its_manifest_is_thrown_away() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-fn helper_script(dir: &Path, body: &str) -> PathBuf {
+pub(crate) fn helper_script(dir: &Path, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(HELPER_NAME);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();

@@ -179,15 +179,11 @@ impl<R> UpdateWorker<R> {
             .take_if(|(channel, ready)| forget(*channel, ready));
     }
 
-    pub(crate) fn join(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
-        let state = &mut *self.0.lock();
-        let staged = state
-            .ready
-            .as_ref()
-            .is_some_and(|(from, _)| *from == channel);
+    pub(crate) fn join(&self, read_until: Option<Instant>) -> Option<u64> {
+        let mut state = self.0.lock();
         if state.gate.checking_session().is_some() {
             state.check.wanted = true;
-            state.check.read_until = state.check.read_until.or(read_until.filter(|_| staged));
+            state.check.read_until = state.check.read_until.or(read_until);
         } else if !state.check.undelivered {
             return None;
         }
@@ -343,7 +339,7 @@ mod tests {
         let check = worker.settled(
             false,
             move |fetch| {
-                assert!(clicking.join(UpdateChannel::Stable, None).is_some());
+                assert!(clicking.join(None).is_some());
                 fetch
             },
             |fetched, slot| *slot = Some((UpdateChannel::Stable, *fetched)),
@@ -351,9 +347,9 @@ mod tests {
         );
         let session = worker.start_session_with("check", check, run_here);
         assert_eq!(worker.ready(UpdateChannel::Stable), Some(true));
-        assert_eq!(worker.join(UpdateChannel::Stable, None), session);
+        assert_eq!(worker.join(None), session);
         assert!(worker.delivers(session.unwrap()));
-        assert_eq!(worker.join(UpdateChannel::Stable, None), None);
+        assert_eq!(worker.join(None), None);
     }
 
     #[test]

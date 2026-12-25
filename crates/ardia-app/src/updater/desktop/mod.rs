@@ -265,7 +265,7 @@ pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String
 pub(super) fn drop_offer<D: DesktopUpdateDriver>() {
     D::clear_offer();
     set_pending(None);
-    self::progress::retire_desktop_ready();
+    note_later(SwitchEvent::RetireReady);
 }
 
 fn drop_offer_from_another_channel<D: DesktopUpdateDriver>(current: UpdateChannel) {
@@ -371,11 +371,11 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
             }
         }
     }
-    settle_now();
-    notify_updates();
     if let Some(ready) = ready_to_install {
         D::install_ready(attached_coordinator(), backend, ready, channel);
     }
+    settle_now();
+    notify_updates();
 }
 
 fn finish_check<D: DesktopUpdateDriver>(
@@ -471,8 +471,10 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             return true;
         }
         let channel = current_channel();
-        let read_until = Some(Instant::now() + CLICK_READ_LIMIT);
-        let joined = self.backend.join_click(channel, read_until);
+        let read_until = updater::pending_update()
+            .filter(|pending| pending.downloaded)
+            .map(|_| Instant::now() + CLICK_READ_LIMIT);
+        let joined = self.backend.join_click(read_until);
         if joined.is_none() {
             updater::clear_install_when_ready();
             drop_offer_from_another_channel::<D>(channel);
@@ -482,7 +484,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
         }
         let session = joined.or_else(|| {
             let started = self.begin(true)?;
-            self.backend.join_click(channel, read_until);
+            self.backend.join_click(read_until);
             Some(started)
         });
         if session.is_some() {
@@ -502,7 +504,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
         let channel = current_channel();
         let previous = self.backend.current_session();
         let clicked = updater::install_when_ready_for(Some(previous));
-        if (clicked && self.backend.join_click(channel, None).is_some()) || self.backend.busy() {
+        if (clicked && self.backend.join_click(None).is_some()) || self.backend.busy() {
             log::info!(
                 "[updater] a {} update check is already running",
                 D::LABELS.platform
@@ -535,7 +537,7 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::VecDeque;
 
     use ardia_ui::host::{PendingUpdate, SwitchPhase};
@@ -666,8 +668,8 @@ mod tests {
             &ready.offer
         }
 
-        fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
-            self.1.join(channel, read_until)
+        fn join_click(&self, read_until: Option<Instant>) -> Option<u64> {
+            self.1.join(read_until)
         }
 
         fn delivers(&self, session: u64) -> bool {
@@ -1031,7 +1033,7 @@ mod tests {
         }
     }
 
-    fn test_coordinator(data_dir: PathBuf) -> Arc<AppCoordinator> {
+    pub(crate) fn test_coordinator(data_dir: PathBuf) -> Arc<AppCoordinator> {
         let store = Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("updater-desktop-test"),
         ));

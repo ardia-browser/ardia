@@ -682,4 +682,200 @@ mod tests {
         updater::clear_install_when_ready();
         set_pending(None);
     }
+
+    struct Running {
+        app: Arc<AppCoordinator>,
+        backend: Backend,
+        lib: tempfile::TempDir,
+        _data: tempfile::TempDir,
+    }
+
+    impl Running {
+        fn start(
+            staged: Option<&str>,
+            answer: impl Fn(&str) -> crate::net::Reply + Send + Sync + 'static,
+        ) -> Self {
+            let lib = tempfile::tempdir().unwrap();
+            let data = tempfile::tempdir().unwrap();
+            updates::tests::helper_script(
+                lib.path(),
+                &format!(
+                    "[ \"$1\" = kind ] && echo appimage && exit\nbasename \"$2\" > '{0}.new'\nmv '{0}.new' '{0}'\necho 'failed busy'",
+                    lib.path().join("installed").display()
+                ),
+            );
+            let app = super::super::tests::test_coordinator(data.path().to_path_buf());
+            app.set_waker(|| {});
+            app.start();
+            super::super::attach_desktop(&app);
+            let downloads = data.path().join(updates::DOWNLOADS_FOLDER);
+            let backend = Backend::new(
+                updates::tests::feed(),
+                Some(lib.path().to_path_buf()),
+                updates::helper_env(|_| None),
+                downloads.clone(),
+                crate::net::stub::StubTransport::new(Box::new(move |_, url, _| answer(url))),
+            );
+            updater::CHANNEL.with(|channel| channel.set(UpdateChannel::Stable));
+            set_default_string(updater::CHANNEL_DEFAULTS_KEY, "stable");
+            if let Some(version) = staged {
+                let mut ready = ready_in(&downloads);
+                ready.kind = ardia_update_core::PackageKind::AppImage;
+                ready.offer.version = version.to_owned();
+                ready.folder = downloads.join(version);
+                backend.worker.0.lock().ready = Some((UpdateChannel::Stable, ready));
+                set_pending(Some(ardia_ui::host::PendingUpdate::ready(version)));
+            }
+            let mut running = updater::Updater::new(true, true);
+            running.sparkle = Some(Sparkle::from_backend(backend.clone()));
+            updater::UPDATER.with(|slot| *slot.borrow_mut() = Some(running));
+            Self {
+                app,
+                backend,
+                lib,
+                _data: data,
+            }
+        }
+
+        fn ask(&self, command: ardia_ui::host::UpdateCommand) {
+            updater::command(true, true, command);
+        }
+
+        fn installed(&self) -> Option<String> {
+            let version = std::fs::read_to_string(self.lib.path().join("installed")).ok()?;
+            Some(version.trim().to_owned())
+        }
+
+        fn reaches(&self, done: impl Fn() -> bool) -> bool {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done() && std::time::Instant::now() < deadline {
+                self.app.pump();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done()
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            updater::UPDATER.with(|slot| *slot.borrow_mut() = None);
+            updater::NOTED.with(|noted| noted.borrow_mut().clear());
+            updater::clear_install_when_ready();
+            kind::clear_found();
+            set_pending(None);
+            ATTACHED.with(|attached| *attached.borrow_mut() = None);
+            PREFS.with(|prefs| *prefs.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn a_click_after_a_switch_away_and_back_installs_before_the_waiting_check() {
+        use ardia_ui::host::UpdateCommand::{Install, SetChannel};
+        let _serial = RELAUNCH_TESTS.lock();
+        for (package, installs) in [("intact", "9.9.9"), ("broken", "0.2.99")] {
+            let appimage = ardia_update_core::PackageKind::AppImage;
+            let mut files = updates::tests::release("9.9.9", &[(appimage, b"intact")]);
+            files.last_mut().unwrap().1.body = package.into();
+            let release = updates::tests::with_appcast(&[("9.9.9", false)], files);
+            let download: Arc<parking_lot::Mutex<()>> = Arc::default();
+            let held = download.clone();
+            let run = Running::start(Some("0.2.99"), move |url| {
+                let _arrives = url.ends_with(appimage.name()).then(|| held.lock());
+                (release.handler)("GET", url, None)
+            });
+            let downloading = || updater::pending_update().is_some_and(|it| it.in_progress());
+            let arrives = download.lock();
+            updater::with(true, true, |updater| {
+                updater.sparkle.as_ref().unwrap().check()
+            });
+            assert!(run.reaches(downloading));
+            run.ask(SetChannel(UpdateChannel::Nightly));
+            run.ask(SetChannel(UpdateChannel::Stable));
+            assert!(!downloading());
+            super::super::progress::deliver_desktop_progress(
+                run.backend.active_session(),
+                1,
+                UpdateChannel::Stable,
+                "9.9.9".to_owned(),
+                1,
+                6,
+            );
+            assert!(downloading());
+            run.ask(Install);
+            drop(arrives);
+            assert!(run.reaches(|| run.installed().is_some()), "{package}");
+            assert_eq!(run.installed().as_deref(), Some(installs));
+            let checked = run.reaches(|| {
+                updater::retry_switch();
+                run.backend.current_session() == 2
+            });
+            assert!(checked, "the switch still gets its own check");
+        }
+    }
+
+    #[test]
+    fn an_install_that_cant_start_is_told() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let _started = crate::telemetry::test_client::start_isolated(true);
+        let run = Running::start(Some("0.2.99"), |_| crate::net::Reply::default());
+        let ready = run.backend.ready(UpdateChannel::Stable).unwrap();
+        assert!(
+            run.backend
+                .worker
+                .start_install_with("held", || {}, |_| Ok(()))
+        );
+        kind::install_ready(
+            Arc::downgrade(&run.app),
+            &run.backend,
+            ready,
+            UpdateChannel::Stable,
+        );
+        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
+        assert_eq!(
+            counts
+                .get("linux_update_install_failures")
+                .and_then(serde_json::Value::as_u64),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_ready_button_ends_in_time_even_when_its_package_was_just_dropped() {
+        use ardia_ui::host::{PendingUpdate, UpdateCommand};
+        let _serial = RELAUNCH_TESTS.lock();
+        let silence: Arc<parking_lot::Mutex<()>> = Arc::default();
+        let _never_answers = silence.lock();
+        let held = silence.clone();
+        let nothing_newer = updates::tests::with_appcast(&[], Vec::new());
+        let feeds = std::sync::atomic::AtomicU32::new(0);
+        let appcast = updates::tests::feed().appcast_url().to_owned();
+        let run = Running::start(Some("0.2.99"), move |url| {
+            if url == appcast && feeds.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                drop(held.lock());
+            }
+            (nothing_newer.handler)("GET", url, None)
+        });
+        super::super::set_default_bool(AUTOMATIC_DOWNLOADS_KEY, false);
+        updater::with(true, true, |updater| {
+            updater.sparkle.as_ref().unwrap().check_in_background()
+        });
+        while run.backend.busy() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(run.backend.ready(UpdateChannel::Stable).is_none());
+        assert_eq!(pending_downloaded(), Some(true));
+        run.ask(UpdateCommand::Install);
+        assert_eq!(run.backend.active_session(), Some(2));
+        assert!(run.reaches(|| updater::pending_update().is_none()));
+        assert!(!run.backend.busy() && !updater::install_when_ready());
+
+        set_pending(Some(PendingUpdate::available("0.2.99")));
+        run.ask(UpdateCommand::Install);
+        assert_eq!(run.backend.active_session(), Some(3));
+        assert_eq!(
+            run.backend.worker.read_until(),
+            None,
+            "with nothing downloaded there is no package to fall back to"
+        );
+    }
 }

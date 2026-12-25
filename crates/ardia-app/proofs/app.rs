@@ -133,7 +133,7 @@ pub(crate) mod desktop_update_worker {
             unreachable!()
         }
 
-        pub fn join(&self, _: UpdateChannel, _: Option<Instant>) -> Option<u64> {
+        pub fn join(&self, _: Option<Instant>) -> Option<u64> {
             unreachable!()
         }
 

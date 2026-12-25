@@ -376,7 +376,8 @@ pub(crate) fn install_ready(
 ) {
     let after = backend.clone();
     let shown = ready.clone();
-    backend.install_ready(ready, move |installed| {
+    let version = ready.offer.version.clone();
+    let started = backend.install_ready(ready, move |installed| {
         let released = after.clone();
         if !crate::updater::platform::later_on(&coordinator, std::time::Duration::ZERO, move || {
             finish_install(&after, shown, channel, installed)
@@ -384,6 +385,15 @@ pub(crate) fn install_ready(
             released.install_handled();
         }
     });
+    if !started {
+        ardia_telemetry::counts::count("linux_update_install_failures");
+        log::warn!("[updater] the install of Ardia {version} didn't start");
+        show(install_failed(
+            &version,
+            &crate::updater::display_version(&version),
+            "install",
+        ));
+    }
 }
 
 pub(crate) fn show(notice: UpdateNotice) {

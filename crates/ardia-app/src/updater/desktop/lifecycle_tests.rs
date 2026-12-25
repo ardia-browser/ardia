@@ -132,16 +132,12 @@ impl UpdateInstaller for Scripted {
         self.staged.clone()
     }
 
-    fn version(_offer: &u8) -> &str {
-        "0.2.99"
+    fn version(offer: &u8) -> &str {
+        ["0.2.3", "0.2.4", "0.2.5"][usize::from(offer - UNSIZED)]
     }
 
     fn staged_offer(ready: &u8) -> &u8 {
         ready
-    }
-
-    fn compare(staged: &u8, offered: &u8) -> std::cmp::Ordering {
-        staged.cmp(offered)
     }
 }
 
@@ -303,7 +299,7 @@ fn a_click_ends_a_slow_read_and_makes_a_plain_check_download() {
     let limit = std::time::Duration::from_secs(20);
     let held = slow.feed.lock();
     let session = start(false);
-    let click = |until| backend.join_click(UpdateChannel::Stable, until);
+    let click = |until| backend.join_click(until);
     assert_eq!(click(Some(Instant::now())), Some(session));
     assert_eq!(
         wait.recv_timeout(limit).unwrap(),

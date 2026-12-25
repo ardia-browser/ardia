@@ -220,10 +220,8 @@ impl AppCoordinator {
                     return;
                 }
                 log::info!("{tab} asks before it closes");
-                let reply = engine.ask_before_leaving(engine_tab);
-                let answer = reply.await;
-                log::info!("{tab} answered {answer:?}");
-                let leave = answer.unwrap_or(true);
+                let leave = super::leaving::page_leaves(&me, &engine, &tab, engine_tab).await;
+                log::info!("{tab} {}", if leave { "leaves" } else { "stays" });
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };

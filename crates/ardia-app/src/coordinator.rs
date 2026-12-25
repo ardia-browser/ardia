@@ -32,6 +32,7 @@ mod effects;
 mod home;
 mod host_commands;
 mod launch;
+mod leaving;
 mod links;
 mod new_tab;
 mod profile_waits;

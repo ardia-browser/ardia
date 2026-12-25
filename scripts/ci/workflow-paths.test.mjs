@@ -6502,4 +6502,39 @@ test("Tier 3 low-catch workflows gate routine PRs to land/full-ci while keeping 
   assert.match(rustDoc.jobs.changes.outputs.core_boringssl, /crypto_or_boringssl/);
   assert.match(rustDoc.jobs.changes.outputs.core_macos, /apple_ffi/);
   assert.match(rustDoc.jobs["core-linux-boringssl"].if, /needs\.changes\.outputs\.core_boringssl == 'true'/);
+
+  const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
+  for (const file of ["linux-engine-fixtures.yml", "kani.yml", "rust.yml"]) {
+    const doc = YAML.parse(workflow(file));
+    const evalGroup = (action, labelName, id) => {
+      const github = {
+        ref: "refs/pull/42/merge",
+        event_name: "pull_request",
+        run_id: id,
+        event: { action, label: labelName ? { name: labelName } : undefined },
+      };
+      return String(doc.concurrency.group).replace(/\$\{\{(.*?)\}\}/g, (_, expr) => new Function("github", `return ${expr}`)(github));
+    };
+    const active = evalGroup("synchronize", null, 100);
+    assert.notEqual(evalGroup("labeled", "bug", 200), active, `${file} isolates unrelated labels from PR concurrency`);
+    assert.equal(evalGroup("labeled", "land", 300), active, `${file} keeps land label in PR concurrency`);
+    const verdict = gate.evaluate({
+      labels: ["vouch:trusted", gate.LAND],
+      issue: { state: "linked", numbers: [1] },
+      visual: { state: "unneeded" },
+      uiSurface: { state: "unneeded" },
+      codex: { head: "a", complete: true, review: { commit_sha: "a", status: "completed", has_any_findings: false } },
+      contexts: [
+        { kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow: gate.ANCHOR_WORKFLOW, event: "pull_request", name: "conventions", status: "COMPLETED", conclusion: "SUCCESS" },
+        { kind: "check", id: 101, suiteId: 10, app: "github-actions", workflow: doc.name, event: "pull_request", name: "job", status: "COMPLETED", conclusion: "FAILURE" },
+        { kind: "check", id: 201, suiteId: 20, app: "github-actions", workflow: doc.name, event: "pull_request", name: "gate", status: "COMPLETED", conclusion: "SKIPPED" },
+      ],
+      suites: [
+        { id: 1, app: "github-actions", workflow: gate.ANCHOR_WORKFLOW, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SUCCESS" },
+        { id: 10, app: "github-actions", workflow: doc.name, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "FAILURE" },
+        { id: 20, app: "github-actions", workflow: doc.name, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SKIPPED" },
+      ],
+    });
+    assert.equal(verdict.state, "failure", `${file} preserves failed suite past ignored-label skip`);
+  }
 });

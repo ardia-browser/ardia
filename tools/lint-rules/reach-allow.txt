@@ -39,11 +39,7 @@ crates/ardia-app/src/context_menu_share/unix.rs::copy_staged from crates/ardia-a
 crates/ardia-app/src/context_menu_share/unix.rs::private_dir from crates/ardia-app/src/context_menu_share.rs::move_into symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
 crates/ardia-app/src/context_menu_share/unix.rs::private_dir from crates/ardia-app/src/context_menu_share.rs::own_folder symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
 crates/ardia-app/src/context_menu_share/unix.rs::staged_image from crates/ardia-app/src/context_menu_share.rs::share_from_tab_menu symlink_metadata*2 copies the image and cleans up old copies when the person shares it (#13501)
-crates/ardia-app/src/control_approvals.rs::load from add open+read_limited settle_control_ask_off_main does this on its own thread; the main thread only when no thread can start
 crates/ardia-app/src/control_approvals.rs::load from crates/ardia-app/src/control_doorbell/coordinator.rs::control_still_approved open+read_limited the program approvals, read again once a timed approval has run out (#13501)
-crates/ardia-app/src/control_approvals.rs::load from revoke open+read_limited settle_control_ask_off_main does this on its own thread; the main thread only when no thread can start
-crates/ardia-app/src/control_approvals.rs::save from add open+remove_file+rename+sync_all+write_all settle_control_ask_off_main does this on its own thread; the main thread only when no thread can start
-crates/ardia-app/src/control_approvals.rs::save from revoke open+remove_file+rename+sync_all+write_all settle_control_ask_off_main does this on its own thread; the main thread only when no thread can start
 crates/ardia-app/src/control_peer/linux.rs::named_path from resolve_self read_link /proc answers from memory, not from a disk
 crates/ardia-app/src/control_peer/linux.rs::start_time from alive read_lossy /proc answers from memory, not from a disk
 crates/ardia-app/src/control_peer/macos.rs::guest from alive SecCodeCopyGuestWithAttributes asks macOS whether the program still runs; settle_with runs on its own thread unless none can start

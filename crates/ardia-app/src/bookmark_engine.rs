@@ -12,6 +12,10 @@ use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
 
+use off_main::run_off_main;
+
+mod off_main;
+
 const MAX_APPLY_RETRIES: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1076,6 +1080,8 @@ pub struct BookmarkSync {
     before_push_install: Option<Box<dyn FnOnce() + Send>>,
     #[cfg(test)]
     fail_next_offload: bool,
+    #[cfg(test)]
+    refuse_threads: usize,
 }
 
 impl BookmarkSync {
@@ -1968,49 +1974,6 @@ fn prune_rejected_urls(rejected_urls: &mut HashMap<String, RejectedUrl>, tree: &
             Some(BookmarkNode::Url { url, .. }) if url == &rejected.desired
         )
     });
-}
-
-async fn run_off_main<T: Send + 'static>(
-    coordinator: &AppCoordinator,
-    job: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    #[cfg(test)]
-    {
-        let mut bridge = coordinator.bridge.lock();
-        if std::mem::take(&mut bridge.bookmark_sync.fail_next_offload) {
-            return None;
-        }
-    }
-    if !coordinator.has_spawner() {
-        return Some(job());
-    }
-    let (tx, rx) = futures::channel::oneshot::channel();
-    let wake = coordinator.weak();
-    let slot = Arc::new(Mutex::new(Some(job)));
-    let worker_slot = Arc::clone(&slot);
-    let started =
-        crate::counted::utility_under("ardia-bookmarks", crate::counted::token(), move || {
-            if let Some(work) = worker_slot.lock().take() {
-                let out = work();
-                let _ = tx.send(out);
-                if let Some(coordinator) = wake.upgrade() {
-                    coordinator.wake();
-                }
-            }
-        });
-    if started.is_err() {
-        return slot.lock().take().map(|work| work());
-    }
-    match rx.await {
-        Ok(out) => Some(out),
-        Err(_) => {
-            if let Some(work) = slot.lock().take() {
-                return Some(work());
-            }
-            log::warn!("[bookmarks] off-main-thread bookmark worker ended without a result");
-            None
-        }
-    }
 }
 
 enum SettledBookmarkWrite {
@@ -4546,10 +4509,12 @@ mod tests {
             bridge.bookmark_sync.engines.clear();
             bridge.bookmark_sync.prep_threads.clear();
             bridge.bookmark_sync.prep_count = 0;
+            bridge.bookmark_sync.refuse_threads = 3;
         }
         drain_manual(app, "", &tasks, &waker, &|| app.engine_bookmarks_read(""));
         assert_eq!((chrome.reads(), chrome.applies()), (1, 0));
 
+        app.bridge.lock().bookmark_sync.refuse_threads = 3;
         let added = add_at(
             app,
             &bar_id(),
@@ -4571,6 +4536,7 @@ mod tests {
         };
         assert!(prep_threads.len() >= 2);
         assert!(prep_threads.iter().all(|tid| *tid != main_tid));
+        assert_eq!(app.bridge.lock().bookmark_sync.refuse_threads, 0);
 
         for _ in 0..20 {
             app.push_engine_bookmarks();

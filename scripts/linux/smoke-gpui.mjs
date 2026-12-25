@@ -2219,14 +2219,11 @@ export async function verifyX11CommandBar({ display, server, outRoot, page, scal
       await waitTick(200);
     }
     if (left > whole) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) left the command bar open: ${left} of the page's pixels are still covered (${X11_COMMAND_BAR_SHOTS.pageClick}, #8942)`);
-    const reachedPage = () => server.events("click").length - clicksBefore;
-    const receiptDeadline = Date.now() + stageMs;
-    while (reachedPage() < 1 && Date.now() < receiptDeadline) await waitTick(100);
     await waitTick(300);
-    const reached = reachedPage();
-    if (reached !== 1) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) closed the command bar but reached the page ${reached} times, not once`);
+    const reached = server.events("click").length - clicksBefore;
+    if (reached !== 0) throw new Error(`command bar: a click on the page at (${press.x},${press.y}) closed the command bar, but the page took it too (${reached} more page clicks), so it would press whatever lay under the bar (${X11_COMMAND_BAR_SHOTS.pageClick}, #16743)`);
     if (server.events("input").length !== inputsBefore) throw new Error(`command bar: Ctrl+T and the click reached the page's field`);
-    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again, and the page took that click once (${X11_COMMAND_BAR_SHOTS.pageClick})`);
+    results.push(`PASS  command bar: a click on the page at (${press.x},${press.y}) closed it and the page shows whole again without taking that click (${X11_COMMAND_BAR_SHOTS.pageClick})`);
   } finally {
     rmSync(framePath, { force: true });
   }

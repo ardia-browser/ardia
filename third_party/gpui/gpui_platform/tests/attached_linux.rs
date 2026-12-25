@@ -1340,18 +1340,23 @@ mod linux_host {
             NativeViewInputStep::ScrollThrough(whole_window),
         ]);
         host.pump_for(Duration::from_millis(20));
-        engine_events(engine);
-        inputs.borrow_mut().clear();
-        click_at(engine, xid, inside[0] as i16, inside[1] as i16);
-        let mut page_heard = false;
-        host.pump_until(
-            || {
-                page_heard |= page_pressed(&engine_events(engine));
-                page_heard && gpui_pressed(inputs)
-            },
-            "the page and GPUI both to hear a click on the page under a scroll-through catcher",
-        );
-        host.pump_for(Duration::from_millis(20));
+        for button in [3, 2, 1] {
+            engine_events(engine);
+            inputs.borrow_mut().clear();
+            click_button_at(engine, xid, inside[0] as i16, inside[1] as i16, button);
+            host.pump_until(
+                || gpui_pressed(inputs),
+                "GPUI to hear a click on the page under a scroll-through catcher",
+            );
+            host.pump_for(Duration::from_millis(20));
+            assert!(
+                !engine_events(engine).iter().any(|event| matches!(
+                    event,
+                    Event::ButtonPress(press) | Event::ButtonRelease(press) if press.event == page
+                )),
+                "button {button} on a scroll-through catcher presses nothing on the page under it"
+            );
+        }
         let presses: Vec<(MouseButton, Point<Pixels>)> = inputs
             .borrow()
             .iter()

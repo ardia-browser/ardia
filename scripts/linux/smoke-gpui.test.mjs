@@ -1166,7 +1166,7 @@ test("the X11 menu check fails when the click that closes the menu also reaches 
   assert.equal(results.length, 1);
 });
 
-function x11CommandBarRun(t, { pageClickClosesBar, pageClicks = 1, chordReachesField = false, keyReachesField = false }) {
+function x11CommandBarRun(t, { pageClickClosesBar, pageClicks = 0, chordReachesField = false, keyReachesField = false }) {
   const outRoot = makeTempDir(t);
   const presses = [];
   const chords = [];
@@ -1209,7 +1209,7 @@ test("the X11 command bar check opens the bar with Ctrl+T and passes once a clic
   assert.deepEqual(chords, ["ctrl+t", "z"]);
   assert.deepEqual(presses, [{ ...fieldPress(PAGE_RECT, 1), button: 1 }, { ...pagePressAway(PAGE_RECT), button: 1 }]);
   assert.match(results[0], /^PASS {2}command bar: Ctrl\+T over the page opened the command bar over it on X11, covering 40000 of the page's pixels/);
-  assert.match(results[1], /^PASS {2}command bar: a click on the page at \(990,775\) closed it and the page shows whole again, and the page took that click once/);
+  assert.match(results[1], /^PASS {2}command bar: a click on the page at \(990,775\) closed it and the page shows whole again without taking that click/);
   assert.ok(existsSync(join(outRoot, X11_COMMAND_BAR_SHOTS.open)) && existsSync(join(outRoot, X11_COMMAND_BAR_SHOTS.pageClick)));
   assert.equal(existsSync(join(outRoot, "x11-frame.ppm")), false, "the raw frame is cleaned up");
 });
@@ -1220,14 +1220,12 @@ test("the X11 command bar check fails when a click on the page leaves the comman
   assert.equal(results.length, 1);
 });
 
-test("the X11 command bar check fails when the click reaches the page other than once or a key reaches its field", async (t) => {
-  const twice = x11CommandBarRun(t, { pageClickClosesBar: true, pageClicks: 2 });
-  const never = x11CommandBarRun(t, { pageClickClosesBar: true, pageClicks: 0 });
+test("the X11 command bar check fails when the click also reaches the page (#16743) or a key reaches its field", async (t) => {
+  const pressed = x11CommandBarRun(t, { pageClickClosesBar: true, pageClicks: 1 });
   const typed = x11CommandBarRun(t, { pageClickClosesBar: true, chordReachesField: true });
   const leaked = x11CommandBarRun(t, { pageClickClosesBar: true, keyReachesField: true });
   await Promise.all([
-    assert.rejects(twice.run, /command bar: a click on the page at \(990,775\) closed the command bar but reached the page 2 times, not once/),
-    assert.rejects(never.run, /command bar: a click on the page at \(990,775\) closed the command bar but reached the page 0 times, not once/),
+    assert.rejects(pressed.run, /command bar: a click on the page at \(990,775\) closed the command bar, but the page took it too \(1 more page clicks\), so it would press whatever lay under the bar \(x11-command-bar-page-click\.png, #16743\)/),
     assert.rejects(typed.run, /command bar: a key typed in the open command bar/),
     assert.rejects(leaked.run, /command bar: a key typed in the open command bar .* reached that field \(#13230\)/),
   ]);

@@ -532,7 +532,7 @@ void ShowStartFailureAndQuit(const std::wstring& reason,
 
 void FailStart(const std::wstring& reason,
                const std::wstring& advice = start_failure::kInstallAgain) {
-  MarkStartSettled();
+  MarkStartSettledBeforeQuit();
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -674,7 +674,7 @@ class MainParts : public ChromeBrowserMainExtraParts {
       return;
     }
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(&MarkStartSettled),
+        FROM_HERE, base::BindOnce(&MarkStartSettledOnWorker),
         base::Seconds(kStartSettlesAfterSeconds));
     const std::wstring recovered = GuardFacts().recovered_to;
     if (!recovered.empty()) {
@@ -1119,7 +1119,7 @@ void WatchQuitCancelled() {
 
 void QuitApp() {
   MarkExiting();
-  MarkStartSettled();
+  MarkStartSettledBeforeQuit();
   WatchQuitCancelled();
   KeepAlive().reset();
   ChromeDevToolsManagerDelegate::AllowBrowserToClose();

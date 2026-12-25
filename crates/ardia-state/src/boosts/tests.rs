@@ -1,6 +1,6 @@
 use super::*;
 use crate::actions::Action;
-use crate::ids::ProfileId;
+use crate::ids::{ProfileId, WindowId};
 use crate::persistence::DataDir;
 use crate::persistence::session::LoadOptions;
 use crate::store::BrowserStore;
@@ -140,7 +140,7 @@ fn boost_store_persists_per_profile_and_skips_incognito_and_internal_origins() {
     let dir = DataDir::new(temp.path().to_path_buf());
     let (store, _) = BrowserStore::open(dir.clone(), LoadOptions::default()).unwrap();
     let profile = store.snapshot().profile_order[0].clone();
-    let incognito = ProfileId::new("incognito");
+    let incognito = ProfileId::incognito(&WindowId::new("w-incog"), &profile);
 
     let mut boost = SiteBoost {
         enabled: true,

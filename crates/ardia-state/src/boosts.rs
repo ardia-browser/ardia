@@ -305,10 +305,7 @@ fn entry_payload_bytes(origin: &str, boost: &SiteBoost) -> usize {
         .zapped
         .iter()
         .map(|g| {
-            g.id.len()
-                + g.label.len()
-                + g.selectors.iter().map(String::len).sum::<usize>()
-                + 32
+            g.id.len() + g.label.len() + g.selectors.iter().map(String::len).sum::<usize>() + 32
         })
         .sum();
     origin.len() + boost.css.len() + boost.js.len() + zapped_bytes + 512
@@ -360,15 +357,11 @@ impl BoostStore {
             .get(profile)
             .and_then(|o| o.get(&origin))
             .map(|b| entry_payload_bytes(&origin, b));
-        if self
-            .profiles
-            .get(profile)
-            .and_then(|o| o.get(&origin))
-            == Some(&clean)
-        {
+        if self.profiles.get(profile).and_then(|o| o.get(&origin)) == Some(&clean) {
             return false;
         }
-        let adding_profile = usize::from(!self.profiles.contains_key(profile)) * (profile.len() + 16);
+        let adding_profile =
+            usize::from(!self.profiles.contains_key(profile)) * (profile.len() + 16);
         let evicted = self
             .profiles
             .get(profile)

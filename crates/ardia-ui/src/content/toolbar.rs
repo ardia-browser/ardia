@@ -1077,6 +1077,7 @@ fn action_button(
     action: &ToolbarAction,
     slot: (usize, usize),
     reorderable: bool,
+    front: bool,
 ) -> AnyElement {
     let c = bar.c;
     let row = bar.row;
@@ -1161,6 +1162,7 @@ fn action_button(
         &c.window.id,
         &action.id,
     ))
+    .children(front.then(|| crate::content::toolbar_extensions::button_probe(&c.window.id)))
     .on_click({
         let send = c.emit.click(if action.open {
             Msg::CloseExtensionPopup

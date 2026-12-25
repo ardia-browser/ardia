@@ -58,6 +58,34 @@ pub fn badge_ink(color: Option<&str>, fill: Hsla) -> Hsla {
     })
 }
 
+crate::window::forget::window_state! {
+    static BUTTONS: std::collections::HashMap<WindowId, Vec<gpui::Bounds<gpui::Pixels>>>;
+}
+
+pub(crate) fn draw_buttons_anew(window: &WindowId) {
+    BUTTONS.with_borrow_mut(|buttons| buttons.remove(window));
+}
+
+pub(crate) fn button_probe(window: &WindowId) -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    let window = window.clone();
+    gpui::canvas(
+        move |bounds, _, _| {
+            BUTTONS.with_borrow_mut(|buttons| buttons.entry(window).or_default().push(bounds));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+pub(crate) fn take_drawn_buttons(window: &WindowId) -> Vec<gpui::Bounds<gpui::Pixels>> {
+    BUTTONS
+        .with_borrow_mut(|buttons| buttons.remove(window))
+        .unwrap_or_default()
+}
+
 pub fn feed_from_host(host: &dyn UiHost, window: &WindowId, active: Option<&TabId>) -> ToolbarFeed {
     let list = host.extensions(window);
     let popup = host.extension_popup(window);

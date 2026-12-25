@@ -62,6 +62,7 @@ pub enum MockCall {
     RefuseOffer(String),
     AppWindowClosed(u64),
     PagesPeekingOtherSites(Vec<EngineTabId>),
+    OfferPage(EngineWindowId, Option<(String, String)>),
     LinkKeys {
         peek: String,
         split: String,
@@ -1280,6 +1281,12 @@ impl BrowserEngine for MockBrowserEngine {
             EngineQuery::NativeDisplayPicker => json!(state.native_display_picker),
             EngineQuery::TestExternalLaunches | EngineQuery::TestChooserEvents => json!([]),
         })
+    }
+
+    fn offer_page(&self, window: EngineWindowId, page: Option<(&str, &str)>) -> EngineResult<()> {
+        let page = page.map(|(url, title)| (url.to_owned(), title.to_owned()));
+        self.record(MockCall::OfferPage(window, page));
+        Ok(())
     }
 
     fn set_pages_peeking_other_sites(&self, pages: &[EngineTabId]) -> EngineResult<()> {

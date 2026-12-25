@@ -116,6 +116,27 @@ test("no build script asks to rerun when a file it writes itself changes, which 
   assert.deepEqual(scripts.flatMap((path) => generatedPathsWatched(read(path)).map((line) => `${path}: ${line}`)), []);
 });
 
+const uncalledFunctions = (source, callers) => {
+  const code = [source, ...callers].map((text) => maskLiterals(production(text)));
+  return matches(code[0], /^pub fn (\w+)/gm).filter((name) => !code.some((text) => new RegExp(`(?<!\\bfn )\\b${name}\\b`).test(text)));
+};
+
+test("the app calls every macOS platform helper the engine crate offers, so a port can't leave one behind like Handoff", () => {
+  const source = "pub fn offered() {}\npub fn forgotten() {}\n#[cfg(test)]\nmod tests {\n    fn covers() { forgotten(); }\n}\n";
+  assert.deepEqual(uncalledFunctions(source, ["fn main() { platform::offered(); }"]), ["forgotten"]);
+  const platform = "crates/ardia-engine/src/macos/platform.rs";
+  const uncalledOnPurpose = {
+    answer_terminate: "the app answers a quit through the engine's answerTerminate op",
+    background_guard_installed: "AppKit tests read it",
+    close_foreign_window: "native window tests reach the bridge's own Close Tab path through it",
+    open_external_url: "the app opens links through native_ui/shell/links.rs",
+    set_terminate_check_interval: "AppKit tests shorten the quit check",
+    window_levels: "AppKit tests read it",
+  };
+  const callers = rust("crates").filter((path) => path !== platform).map(read);
+  assert.deepEqual(uncalledFunctions(read(platform), callers).sort(), Object.keys(uncalledOnPurpose).sort());
+});
+
 const testsThatLeaveFrames = (source) =>
   [...source.matchAll(/#\[test\]\n(?:[ \t]*#\[[^\n]*\]\n)*([ \t]*)fn (\w+)\([\s\S]*?\n\1\}/g)]
     .filter(([body]) => /\brenderer\s*\.draw\(/.test(body) && !/\b(?:finished|wait_until_rendered|waitUntilCompleted)\(/.test(body))

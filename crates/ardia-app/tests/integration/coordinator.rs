@@ -4242,3 +4242,81 @@ fn a_page_on_another_site_drops_the_old_icon_theme() {
         Some(IconTheme::Blur { .. })
     ));
 }
+
+fn offers(h: &Harness, window: &WindowId) -> Vec<Option<(String, String)>> {
+    let engine_window = h.app.engine_window(window).unwrap();
+    h.calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::OfferPage(to, page) if to == engine_window => Some(page),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_window_offers_its_active_page_to_other_devices_until_it_leaves_the_web() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::new();
+    let window = h.window();
+    let first = h.open(&window, "https://one.example/");
+    let engine_tab = h.live(&first);
+    let page = |url: &str, title: &str| Some((url.to_owned(), title.to_owned()));
+
+    h.engine.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: "https://reader:hunter2@one.example/read".into(),
+    });
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: engine_tab,
+        title: "One".into(),
+    });
+    h.pump();
+    assert_eq!(
+        offers(&h, &window).last(),
+        Some(&page("https://one.example/read", "One")),
+        "a page that navigates by itself is offered under its new address, without the sign-in in it"
+    );
+
+    let settled = offers(&h, &window).len();
+    h.engine.emit(EngineEvent::LoadingChanged {
+        tab: engine_tab,
+        loading: true,
+    });
+    h.pump();
+    assert_eq!(
+        offers(&h, &window).len(),
+        settled,
+        "an unchanged page is offered once"
+    );
+
+    h.open(&window, "https://two.example/");
+    assert_eq!(
+        offers(&h, &window).last().unwrap().as_ref().unwrap().0,
+        "https://two.example/"
+    );
+    h.activate(&first);
+    assert_eq!(
+        offers(&h, &window).last(),
+        Some(&page("https://one.example/read", "One"))
+    );
+    h.open(&window, "ardia://settings");
+    assert_eq!(offers(&h, &window).last(), Some(&None));
+}
+
+#[test]
+fn a_private_window_never_offers_its_page_to_other_devices() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let (h, private, engine_tab) = private_harness();
+    h.engine.emit(EngineEvent::UrlChanged {
+        tab: engine_tab,
+        url: "https://secret.example/".into(),
+    });
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: engine_tab,
+        title: "Secret".into(),
+    });
+    h.pump();
+    assert!(h.has_tab("https://secret.example/"));
+    assert_eq!(offers(&h, &private), [None]);
+}

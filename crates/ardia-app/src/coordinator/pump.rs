@@ -402,6 +402,9 @@ impl AppCoordinator {
             self.wake();
         }
         let touched = std::mem::take(&mut *self.touched.lock());
+        if self.is_started() && (report.rounds > 0 || !touched.is_empty()) {
+            self.offer_pages_to_other_devices();
+        }
         report.repaint = touched
             .iter()
             .filter(|(_, repaint)| **repaint)

@@ -2960,6 +2960,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         )))
     }
 
+    fn offer_page(&self, _: EngineWindowId, _: Option<(&str, &str)>) -> EngineResult<()> {
+        Err(EngineError::Unsupported("offer a page to other devices"))
+    }
+
     fn window_host_view(&self, window: EngineWindowId) -> EngineResult<NativeView> {
         let native = self.shared.state.lock().window(window)?.native;
         Ok(NativeView::borrowed(NativeViewHandle(

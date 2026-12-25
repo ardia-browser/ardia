@@ -274,8 +274,21 @@ inline bool IsHexDigit(char c) {
          (c >= 'A' && c <= 'F');
 }
 
+class TimeDelta {
+ public:
+  explicit TimeDelta(int64_t ms) : ms(ms) {}
+  int64_t ms;
+};
+inline TimeDelta Seconds(int64_t count) {
+  return TimeDelta(count * 1000);
+}
+inline TimeDelta Minutes(int64_t count) {
+  return Seconds(count * 60);
+}
+
 class Time {
  public:
+  static Time Now() { return Time(1'766'600'000'000); }
   static Time Max() { return Time(std::numeric_limits<int64_t>::max()); }
   static Time FromMillisecondsSinceUnixEpoch(double ms) {
     return Time(static_cast<int64_t>(ms));
@@ -283,6 +296,9 @@ class Time {
   Time() = default;
   bool operator>(const Time& other) const { return ms_ > other.ms_; }
   bool operator==(const Time& other) const { return ms_ == other.ms_; }
+  bool operator<(const Time& other) const { return ms_ < other.ms_; }
+  Time operator+(TimeDelta delta) const { return Time(ms_ + delta.ms); }
+  Time operator-(TimeDelta delta) const { return Time(ms_ - delta.ms); }
 
  private:
   explicit Time(int64_t ms) : ms_(ms) {}
@@ -423,8 +439,39 @@ using CookieDeletionFilterPtr = std::unique_ptr<CookieDeletionFilter>;
 struct ClearDataFilter {};
 using ClearDataFilterPtr = std::unique_ptr<ClearDataFilter>;
 
+using HstsEntries = std::map<std::string, base::Time>;
+
+inline std::map<std::string, HstsEntries>& HstsFiles() {
+  static std::map<std::string, HstsEntries> files;
+  return files;
+}
+
+struct ClearCall {
+  std::string kind;
+  base::Time begin;
+  base::Time end;
+  bool one_site = false;
+};
+
 class NetworkContext {
  public:
+  void StartReadingHsts(const std::string& folder) {
+    folder_ = folder;
+    hsts_being_read_ = HstsFiles()[folder];
+  }
+  void FinishReadingHsts() {
+    if (hsts_being_read_ && !hsts_being_read_->empty()) {
+      hsts = *hsts_being_read_;
+    }
+    hsts_being_read_.reset();
+  }
+  void AddHSTS(const std::string& host,
+               base::Time,
+               bool,
+               base::OnceClosure done) {
+    hsts[host] = base::Time::Now();
+    std::move(done).Run();
+  }
   void FillWithData() {
     held = {"networking history", "HTTP sign-ins",   "preflight answers",
             "reports",            "report clients",  "error logging",
@@ -451,55 +498,71 @@ class NetworkContext {
                           base::Time end,
                           ClearDataFilterPtr filter,
                           base::OnceClosure done) {
-    Clear("HTTP sign-ins", IsAllTime(begin, end) && !filter, std::move(done));
+    Clear({"HTTP sign-ins", begin, end, filter != nullptr}, std::move(done));
   }
   void ClearCorsPreflightCache(ClearDataFilterPtr filter,
                                base::OnceClosure done) {
-    Clear("preflight answers", !filter, std::move(done));
+    ClearAnyTime("preflight answers", filter, std::move(done));
   }
   void ClearReportingCacheReports(ClearDataFilterPtr filter,
                                   base::OnceClosure done) {
-    Clear("reports", !filter, std::move(done));
+    ClearAnyTime("reports", filter, std::move(done));
   }
   void ClearReportingCacheClients(ClearDataFilterPtr filter,
                                   base::OnceClosure done) {
-    Clear("report clients", !filter, std::move(done));
+    ClearAnyTime("report clients", filter, std::move(done));
   }
   void ClearNetworkErrorLogging(ClearDataFilterPtr filter,
                                 base::OnceClosure done) {
-    Clear("error logging", !filter, std::move(done));
+    ClearAnyTime("error logging", filter, std::move(done));
   }
   void ClearTrustTokenData(ClearDataFilterPtr filter, base::OnceClosure done) {
-    Clear("trust tokens", !filter, std::move(done));
+    ClearAnyTime("trust tokens", filter, std::move(done));
   }
   void ClearSharedDictionaryCache(base::Time begin,
                                   base::Time end,
                                   ClearDataFilterPtr filter,
                                   base::OnceClosure done) {
-    Clear("shared dictionaries", IsAllTime(begin, end) && !filter,
+    Clear({"shared dictionaries", begin, end, filter != nullptr},
           std::move(done));
   }
   void ClearNetworkingHistoryBetween(base::Time begin,
                                      base::Time end,
                                      base::OnceClosure done) {
-    Clear("networking history", IsAllTime(begin, end), std::move(done));
+    AnswerAfter(
+        [this, begin, end] {
+          Take({"networking history", begin, end, false});
+          if (std::erase_if(hsts, [begin, end](const auto& entry) {
+                return !(entry.second < begin) && entry.second < end;
+              })) {
+            HstsFiles()[folder_] = hsts;
+            FinishReadingHsts();
+          }
+        },
+        std::move(done));
   }
 
+  std::vector<ClearCall> clears;
+  HstsEntries hsts;
   std::set<std::string> held;
   bool has_open_connections = false;
 
  private:
-  static bool IsAllTime(base::Time begin, base::Time end) {
-    return begin == base::Time() && end == base::Time::Max();
+  void Take(const ClearCall& call) {
+    clears.push_back(call);
+    if (call.begin == base::Time() && call.end == base::Time::Max() &&
+        !call.one_site) {
+      held.erase(call.kind);
+    }
   }
-  void Clear(const std::string& kind, bool everything, base::OnceClosure done) {
-    AnswerAfter(
-        [this, kind, everything] {
-          if (everything) {
-            held.erase(kind);
-          }
-        },
-        std::move(done));
+  void Clear(const ClearCall& call, base::OnceClosure done) {
+    AnswerAfter([this, call] { Take(call); }, std::move(done));
+  }
+  void ClearAnyTime(const std::string& kind,
+                    const ClearDataFilterPtr& filter,
+                    base::OnceClosure done) {
+    Clear({kind, base::Time(), base::Time::Max(), filter != nullptr},
+          std::move(done));
   }
   void AnswerAfter(const std::function<void()>& work, base::OnceClosure done) {
     if (!fake::NetworkServiceAnswers()) {
@@ -508,6 +571,9 @@ class NetworkContext {
     work();
     std::move(done).Run();
   }
+
+  std::string folder_;
+  std::optional<HstsEntries> hsts_being_read_;
 };
 
 }
@@ -831,6 +897,7 @@ class Profile : public content::BrowserContext {
     if (!config.is_default() && !raw->unsaved) {
       fake::ContainerFoldersOnDisk().insert(config.partition_domain());
     }
+    raw->GetNetworkContext()->StartReadingHsts(config.partition_domain());
     return raw;
   }
   content::StoragePartition* GetStoragePartition(content::SiteInstance* site,

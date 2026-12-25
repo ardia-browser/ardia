@@ -961,7 +961,7 @@ def is_gpui_input(packages, path):
     return matches(path, GPUI_INPUTS) or any(path.startswith(pkg + "/") for pkg in packages)
 
 
-def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
+def plan(packages, paths, full=False, changes=None, land=False, file_only=None, refresh_windows=False):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
@@ -1033,6 +1033,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         if (full or land)
         else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
+    windows_refresh = refresh_windows and any(only[path] in (None, "windows") for path in build_paths)
+    windows_tests_run = windows_tests_run or windows_refresh
     windows_any = windows_lint or windows_tests_run
     run_linux_clippy = linux or clippy_only or checks_script
     run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script
@@ -1069,7 +1071,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
 
     macos_scope = macos_scope_for(macos_inputs)
     macos_lint_scope = macos_scope_for(macos_native_inputs)
-    windows_scope = set(packages) if rustdoc else (affected(
+    windows_scope = set(packages) if (rustdoc or windows_refresh) else (affected(
         path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
     ) if (windows_tests_run or (windows_native_lint and not clippy_only)) else set())
     linux_names = names_for("linux", linux_scope)
@@ -1216,6 +1218,7 @@ def main():
     group.add_argument("--full", action="store_true")
     parser.add_argument("--land", action="store_true")
     parser.add_argument("--push", action="store_true")
+    parser.add_argument("--refresh-windows", action="store_true")
     parser.add_argument("--package", choices=("linux", "windows"))
     args = parser.parse_args()
     use_full = args.full or (args.base is not None and not base_commit_exists(args.base))
@@ -1245,6 +1248,7 @@ def main():
         changes,
         land=args.land,
         file_only=file_only,
+        refresh_windows=args.refresh_windows,
     )
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

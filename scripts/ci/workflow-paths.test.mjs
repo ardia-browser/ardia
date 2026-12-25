@@ -1094,6 +1094,44 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   }
 });
 
+test("a main push rebuilds the Windows test cache once it is half an hour old", (t) => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.plan;
+  const age = steps.find((step) => step.id === "windows-cache");
+  const scope = steps.find((step) => step.id === "scope");
+  assert.ok(steps.indexOf(age) < steps.indexOf(scope));
+  assert.equal(age.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(age.env.MAX_AGE_MINUTES, "30");
+  assert.equal(scope.env.WINDOWS_CACHE_STALE, "${{ steps.windows-cache.outputs.stale }}");
+  const upload = YAML.parse(workflow("gpui.yml")).jobs["windows-build"].steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.ok(age.run.includes(`artifacts?name=${upload.with.name}&`), "the age comes from an artifact the Windows job uploads");
+  const dir = mkdtempSync(join(tmpdir(), "windows-cache-age-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const now = 1_800_000_000;
+  for (const [answer, status, stale] of [
+    [now - 29 * 60, 0, false], [now - 30 * 60, 0, true], [0, 0, true], ["", 1, false], ["{}", 0, false],
+  ]) {
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", `gh() { echo "$ANSWER"; return "$STATUS"; }\ndate() { echo ${now}; }\n${age.run}`], {
+      encoding: "utf8", env: { ANSWER: String(answer), STATUS: String(status), MAX_AGE_MINUTES: age.env.MAX_AGE_MINUTES, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), `stale=${stale}\n`, `${answer} ${status}`);
+  }
+  for (const [event, stale, expected] of [
+    ["push", "true", "--base HEAD~ --land --push --refresh-windows"],
+    ["push", "false", "--base HEAD~ --land --push"],
+    ["pull_request", "", "--base HEAD^1"],
+  ]) {
+    const base = "a".repeat(40);
+    const result = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", `git() { return 0; }\npython3() { echo "$*"; }\n${scope.run}`], {
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: event, GITHUB_REF: "refs/heads/main", BASE: base, WINDOWS_CACHE_STALE: stale, GITHUB_OUTPUT: join(dir, "scope") },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${expected.replace("HEAD~", base)}`);
+  }
+});
+
 test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails when any one fails", () => {
   const step = workflow("gpui.yml").split("\n      - name: Rustfmt, pattern lint, and Clippy\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
   const harness = [

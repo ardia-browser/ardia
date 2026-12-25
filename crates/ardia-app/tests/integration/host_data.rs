@@ -433,6 +433,84 @@ fn extensions_list_icons_pin_settings_and_snapshot_caching() {
 }
 
 #[test]
+fn an_extension_run_over_a_peek_gets_the_peek_and_not_the_page_underneath() {
+    #[derive(Clone, Copy, Debug)]
+    enum Way {
+        Click,
+        ClickOnThePeek,
+        Shortcut,
+        EnginePopup,
+    }
+    for way in [
+        Way::Click,
+        Way::ClickOnThePeek,
+        Way::Shortcut,
+        Way::EnginePopup,
+    ] {
+        let h = Harness::new(CoordinatorConfig::default(), |engine| {
+            extensions_engine(engine);
+            engine.set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+        });
+        let window = h.window();
+        let underneath = h.active();
+        h.loaded_extensions(&window);
+        let peek = h
+            .app
+            .dispatch_action(ardia_state::Action::OpenPeek {
+                window: window.clone(),
+                url: "https://peek.example/".into(),
+                source: Some(underneath.clone()),
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        h.app.pump();
+        let under_engine = h.app.engine_tab(&underneath).expect("the page underneath");
+        let peek_engine = h.app.engine_tab(&peek).expect("the peek's page");
+        h.engine.take_calls();
+        let click = |tab: &ardia_state::TabId| {
+            h.app
+                .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                    tab: tab.clone(),
+                    extension_id: "alpha".into(),
+                    anchor: None,
+                });
+        };
+        match way {
+            Way::Click => click(&underneath),
+            Way::ClickOnThePeek => click(&peek),
+            Way::Shortcut => h.engine.emit(EngineEvent::ExtensionActionShortcut {
+                tab: Some(under_engine),
+                shortcut: json!({ "extensionId": "alpha" }),
+            }),
+            Way::EnginePopup => h.engine.emit(EngineEvent::ExtensionActionPopup {
+                tab: Some(peek_engine),
+                popup: json!({ "extensionId": "alpha" }),
+            }),
+        }
+        h.app.pump();
+        assert!(
+            h.app.extension_popup(&window).is_some(),
+            "{way:?} opens the popup over the peek"
+        );
+        let asked: Vec<_> = h
+            .engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::ExtensionActionStates(tab) => Some(tab),
+                _ => None,
+            })
+            .collect();
+        assert!(asked.contains(&peek_engine), "{way:?} asks about the peek");
+        assert!(
+            !asked.contains(&under_engine),
+            "{way:?} never reaches the page underneath"
+        );
+    }
+}
+
+#[test]
 fn incognito_popup_reorder_and_side_panel_extensions() {
     let h = Harness::new(CoordinatorConfig::default(), |engine| {
         engine.set_service_handler("ac_extensions_list", |_, _| {

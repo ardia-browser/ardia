@@ -105,6 +105,8 @@ pub enum HostCall {
     },
     BarLoad(TabId),
     Back(TabId),
+    NewTabBehind(TabId),
+    GoToOffset(TabId, i32),
     Forward(TabId),
     Reload {
         tab: TabId,
@@ -1811,11 +1813,9 @@ impl UiHost for MockUiHost {
             HostCommand::SleepTabsFromMenu(tabs) => self.dispatch(Action::SleepTabs { tabs }),
             HostCommand::Navigate(window, tab, input) => self.navigate(window, tab, input),
             HostCommand::GoBack(tab) => self.record(HostCall::Back(tab)),
+            HostCommand::ShowNewTabBehind(tab) => self.record(HostCall::NewTabBehind(tab)),
             HostCommand::GoForward(tab) => self.record(HostCall::Forward(tab)),
-            HostCommand::Reload(tab, ignore_cache) => self.record(HostCall::Reload {
-                tab,
-                hard: ignore_cache,
-            }),
+            HostCommand::Reload(tab, hard) => self.record(HostCall::Reload { tab, hard }),
             HostCommand::StopLoading(tab) => self.record(HostCall::Stop(tab)),
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
@@ -1912,8 +1912,8 @@ impl UiHost for MockUiHost {
             HostCommand::ToggleReader(tab) => self.record(HostCall::ToggleReader(tab)),
             HostCommand::ClearSiteData(_)
             | HostCommand::ExitPageFullScreen(_)
-            | HostCommand::RunBookmarklet(..)
-            | HostCommand::GoToOffset(..) => {}
+            | HostCommand::RunBookmarklet(..) => {}
+            HostCommand::GoToOffset(tab, offset) => self.record(HostCall::GoToOffset(tab, offset)),
             HostCommand::ResolveUnresponsive(tab, exit) => {
                 self.record(HostCall::ResolveUnresponsive(tab, exit))
             }

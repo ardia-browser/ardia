@@ -2894,6 +2894,7 @@ impl AppCoordinator {
         update: PageUpdate,
     ) -> Option<Option<(TabId, PageUpdate)>> {
         let mut bridge = self.bridge.lock();
+        self.forget_stale_new_tab(&mut bridge, tab);
         if let Some(kept) = bridge
             .tab_runtime
             .get_mut(tab)

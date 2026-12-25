@@ -166,7 +166,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn new_tab_shown(&self, tab_id: &TabId) -> bool {
-        self.bridge.lock().runtime(tab_id).new_tab_shown.is_some()
+        self.new_tab_covers(tab_id)
     }
 
     fn replace_note(&self, tab: &TabId) -> Option<ardia_ui::host::ReplaceNote> {

@@ -5,6 +5,7 @@ use ardia_state::TabId;
 use ardia_state::actions::{Action, ActionError, PageUpdate};
 use ardia_state::air_traffic::OpenAs;
 use ardia_state::windows::WindowKind;
+use ardia_ui::UiHost;
 
 use super::{AppCoordinator, ShellEffect};
 use crate::links::{
@@ -560,6 +561,16 @@ impl AppCoordinator {
         runtime.back_to_new_tab |= from_new_tab || shown;
     }
 
+    pub(super) fn new_tab_covers(&self, tab: &TabId) -> bool {
+        let marked = self.bridge.lock().runtime(tab).new_tab_shown.is_some();
+        marked
+            && self.store.read(|state| {
+                state
+                    .tab(tab.as_str())
+                    .is_some_and(|listed| listed.url.is_empty())
+            })
+    }
+
     pub(super) fn show_new_tab_behind(&self, tab: &TabId) -> bool {
         let state = self.store.snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
@@ -569,11 +580,7 @@ impl AppCoordinator {
         let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
             return false;
         };
-        if listed.live.can_go_back
-            || listed.url.is_empty()
-            || runtime.new_tab_shown.is_some()
-            || !runtime.back_to_new_tab
-        {
+        if listed.url.is_empty() || !runtime.back_to_new_tab {
             return false;
         }
         runtime.new_tab_shown = Some((
@@ -595,6 +602,9 @@ impl AppCoordinator {
     }
 
     pub(super) fn hide_new_tab(&self, tab: &TabId) -> bool {
+        if !self.new_tab_shown(tab) {
+            return false;
+        }
         let Some((url, title, favicon)) = self
             .bridge
             .lock()

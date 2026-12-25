@@ -203,12 +203,24 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn go_to_offset_in(&self, tab: &TabId, offset: i32) {
+    pub(crate) fn can_go_forward_in(
+        &self,
+        state: &ardia_state::BrowserState,
+        tab: &ardia_state::tabs::Tab,
+    ) -> bool {
+        ardia_ui::content::nav_buttons::history_of(state, tab, self).forward
+    }
+
+    pub(crate) fn go_to_offset_in(&self, tab: &TabId, offset: i32) -> bool {
         let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            return;
+            return false;
         };
-        if let Err(problem) = engine.go_to_offset(engine_tab, offset) {
-            log::warn!("{tab} couldn't go {offset} in its history: {problem}");
+        match engine.go_to_offset(engine_tab, offset) {
+            Ok(()) => true,
+            Err(problem) => {
+                log::warn!("{tab} couldn't go {offset} in its history: {problem}");
+                false
+            }
         }
     }
 

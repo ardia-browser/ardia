@@ -7,6 +7,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import "./lib/scratch-git.mjs";
 
+const setForAnotherRepository = execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split("\n");
+for (const name of [...setForAnotherRepository, "ARDIA_DESIGN_BASE"]) delete process.env[name];
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const notWindows = { skip: process.platform === "win32" && "drives a bash script" };
 
@@ -31,8 +34,7 @@ fi
 `,
   );
   chmodSync(join(tree, "bin/ast-grep"), 0o755);
-  const { ARDIA_DESIGN_BASE: _, ...inherited } = process.env;
-  const result = spawnSync("bash", [join(tree, "scripts/lint-patterns.sh"), ...args, "crates"], { encoding: "utf8", env: { ...inherited, PATH: `${join(tree, "bin")}:${process.env.PATH}` } });
+  const result = spawnSync("bash", [join(tree, "scripts/lint-patterns.sh"), ...args, "crates"], { encoding: "utf8", env: { ...process.env, PATH: `${join(tree, "bin")}:${process.env.PATH}` } });
   const calls = join(tree, "calls");
   return { ...result, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
 }

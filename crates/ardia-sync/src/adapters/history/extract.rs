@@ -18,6 +18,10 @@ use crate::adapters::AdapterMemory;
 #[derive(Default)]
 struct HistoryExtractAnchor {
     state: Option<AnchorState>,
+    #[cfg(test)]
+    incremental_hits: usize,
+    #[cfg(test)]
+    full_fallbacks: usize,
 }
 
 #[derive(Clone)]
@@ -169,12 +173,25 @@ pub(super) fn extract_for_adapter(
     } else {
         None
     };
+    let mut used_incremental = false;
     let extraction = prev
         .as_ref()
-        .and_then(|anchor| try_incremental(anchor, &history, now, day, cx))
+        .and_then(|anchor| {
+            let res = try_incremental(anchor, &history, now, day, cx)?;
+            used_incremental = true;
+            Some(res)
+        })
         .unwrap_or_else(|| extract_full(&history, now, cx));
     let mut guard = memory.lock();
     let slot = guard.slot::<HistoryExtractAnchor>(&slot_key);
+    #[cfg(test)]
+    if used_incremental {
+        slot.incremental_hits += 1;
+    } else if prev.is_some() {
+        slot.full_fallbacks += 1;
+    }
+    #[cfg(not(test))]
+    let _ = used_incremental;
     slot.state = can_anchor.then_some(AnchorState {
         history,
         day,
@@ -492,6 +509,10 @@ mod tests {
         ]);
 
         let mut total_steps = 0usize;
+        let mut published_local = 0usize;
+        let mut incremental_hits = 0usize;
+        let mut full_fallbacks = 0usize;
+        let slot_key = format!("history_extract:{}", profile.as_str());
         for &op0 in &OPS {
             for &op1 in &OPS {
                 for &op2 in &OPS {
@@ -504,29 +525,30 @@ mod tests {
                     let mut now = base_now;
 
                     let sync_step = |s_inc: &mut ScopeState, s_full: &mut ScopeState, at: i64| {
-                        let clock = move || at;
+                        let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || at);
+                        let clock_ref = clock.clone();
                         cx_full.memory.lock().clear();
                         run_cycle_with_clock(
                             &t_inc,
                             "p:x",
                             s_inc,
                             "AAAA",
-                            vec![Box::new(HistoryAdapter::new(
-                                cx_inc.clone(),
-                                profile.clone(),
-                            ))],
-                            &clock,
+                            vec![Box::new(
+                                HistoryAdapter::new(cx_inc.clone(), profile.clone())
+                                    .with_clock(clock.clone()),
+                            )],
+                            &*clock_ref,
                         );
                         run_cycle_with_clock(
                             &t_full,
                             "p:x",
                             s_full,
                             "AAAA",
-                            vec![Box::new(HistoryAdapter::new(
-                                cx_full.clone(),
-                                profile.clone(),
-                            ))],
-                            &clock,
+                            vec![Box::new(
+                                HistoryAdapter::new(cx_full.clone(), profile.clone())
+                                    .with_clock(clock),
+                            )],
+                            &*clock_ref,
                         );
                         assert_eq!(
                             s_inc.base, s_full.base,
@@ -547,6 +569,9 @@ mod tests {
                     };
 
                     sync_step(&mut s_inc, &mut s_full, now);
+                    if s_inc.records.contains_key("h:https://a.example/") {
+                        published_local += 1;
+                    }
 
                     for (step, op) in [op0, op1, op2].into_iter().enumerate() {
                         total_steps += 1;
@@ -657,11 +682,9 @@ mod tests {
                             ExhaustiveOp::RemoteWriteB => {
                                 now += 100;
                                 let val = serde_json::json!({
-                                    "url": "https://b.example/",
-                                    "title": tag,
-                                    "lastVisit": now,
-                                    "visits": 1,
-                                    "visitTimes": [now],
+                                    "t": tag,
+                                    "n": 1,
+                                    "vt": [now],
                                 });
                                 t_inc.inject_at(
                                     "p:x",
@@ -684,9 +707,16 @@ mod tests {
                         }
                         sync_step(&mut s_inc, &mut s_full, now);
                     }
+                    let mut guard = cx_inc.memory.lock();
+                    let slot = guard.slot::<HistoryExtractAnchor>(&slot_key);
+                    incremental_hits += slot.incremental_hits;
+                    full_fallbacks += slot.full_fallbacks;
                 }
             }
         }
         assert_eq!(total_steps, 9 * 9 * 9 * 3);
+        assert_eq!(published_local, 9 * 9 * 9);
+        assert!(incremental_hits > 0);
+        assert!(full_fallbacks > 0);
     }
 }

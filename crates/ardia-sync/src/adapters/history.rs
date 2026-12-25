@@ -91,11 +91,32 @@ fn merged_visit(local: HistoryValue, known: Option<HistoryValue>) -> HistoryValu
 pub struct HistoryAdapter {
     cx: CycleContext,
     profile: ProfileId,
+    #[cfg(test)]
+    clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
 }
 
 impl HistoryAdapter {
     pub(crate) fn new(cx: CycleContext, profile: ProfileId) -> Self {
-        Self { cx, profile }
+        Self {
+            cx,
+            profile,
+            #[cfg(test)]
+            clock: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    fn now(&self) -> i64 {
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return clock();
+        }
+        ardia_state::store::now_ms()
     }
 }
 
@@ -158,7 +179,7 @@ impl Adapter for HistoryAdapter {
 
     fn extracts_only_from(&self) -> Option<u64> {
         let state = self.cx.view.profile_view(&self.profile)?;
-        let day = ardia_state::store::now_ms() / 86_400_000;
+        let day = self.now() / 86_400_000;
         state
             .history_of(&self.profile)
             .map(|h| extract::source_of(h, day))
@@ -174,7 +195,7 @@ impl Adapter for HistoryAdapter {
         }
         let state = self.cx.view.profile_view(&self.profile)?;
         let history = state.history_of(&self.profile)?.clone();
-        let now = ardia_state::store::now_ms();
+        let now = self.now();
         Some(extract::extract_for_adapter(
             &self.cx.memory,
             &self.profile,
@@ -201,8 +222,7 @@ impl Adapter for HistoryAdapter {
         let Some(history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
-        let Some(plan) = plan_apply(&history, visible, changed, ardia_state::store::now_ms())
-        else {
+        let Some(plan) = plan_apply(&history, visible, changed, self.now()) else {
             return false;
         };
         if plan.updates.is_empty() {
@@ -461,10 +481,7 @@ mod tests {
             };
             cx.doc.lock().profiles.insert(id.into(), link);
         }
-        let mut history = HistoryAdapter {
-            cx,
-            profile: ProfileId::default_profile(),
-        };
+        let mut history = HistoryAdapter::new(cx, ProfileId::default_profile());
         let changed = [format!("{HISTORY}{gone}")].into_iter().collect();
         let scope = ScopeState::default();
         let records = ApplyRecords::new(&scope, now, 0, false, &|| false);
@@ -478,10 +495,7 @@ mod tests {
     fn history_writes_bound_both_engine_calls_without_dropping_the_tail() {
         let now = ardia_state::store::now_ms();
         let (cx, engine) = fake::context(state_with(vec![]), "AAAA");
-        let mut history = HistoryAdapter {
-            cx,
-            profile: ProfileId::default_profile(),
-        };
+        let mut history = HistoryAdapter::new(cx, ProfileId::default_profile());
         let visible: IndexMap<_, _> = (0..257)
             .map(|i| {
                 (

@@ -434,6 +434,7 @@ pub struct DownloadList {
     pub(crate) loaded_at: Option<f64>,
     pub(crate) engine_removals: BTreeMap<String, String>,
     restored_unheard: HashSet<DownloadId>,
+    cleared_ranges: Vec<addresses::ClearedRange>,
 }
 
 pub fn is_engine_download_id(id: &str) -> bool {

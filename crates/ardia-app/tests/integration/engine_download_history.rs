@@ -705,3 +705,45 @@ fn a_running_download_loses_its_address_at_once_and_its_engine_record_when_it_en
     assert_eq!(addresses(&h), [(guid(0), false)], "the row stays");
     assert!(h.state().downloads.engine_removals().is_empty());
 }
+
+#[test]
+fn a_download_that_ends_while_the_engine_clears_keeps_its_row_without_its_address() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new(vec![row(0)]));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| listed(h).len() == 1, "the download never came");
+    let (engine, records) = (Arc::downgrade(&h.engine), history.clone());
+    h.engine
+        .set_service_handler("ac_downloads_list", move |_, _| {
+            if records.lock().len() == 1 {
+                records.lock().push(row(7));
+                let engine = engine.upgrade().expect("the engine");
+                engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+                    profile: Some("/mock/Default".into()),
+                    item: Box::new(serde_json::from_value(row(7)).expect("an item")),
+                }));
+            }
+            Ok(json!({ "downloads": *records.lock(), "historyLoaded": true }))
+        });
+    clear_history_since(&h, None);
+    assert!(history.lock().is_empty());
+    assert_eq!(addresses(&h), [(guid(7), false), (guid(0), false)]);
+}
+
+#[test]
+fn a_list_asked_before_the_clear_brings_no_address_back_after_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new(vec![row(0)]));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| listed(h).len() == 1, "the download never came");
+    history.lock().push(row(7));
+    h.engine.gate().hold_services(&["ac_downloads_list"]);
+    relist_after_lost_events(&h);
+    assert_eq!(h.engine.gate().held().len(), 1);
+    clear_history_since(&h, None);
+    h.engine.gate().stop_holding();
+    h.engine.gate().release_all();
+    settle(&h, |h| listed(h).len() == 2, "the held list never came");
+    assert_eq!(addresses(&h), [(guid(7), false), (guid(0), false)]);
+    assert!(history.lock().is_empty());
+}

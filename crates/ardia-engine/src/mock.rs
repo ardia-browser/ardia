@@ -1528,8 +1528,9 @@ impl BrowserEngine for MockBrowserEngine {
                 tab.info.can_go_forward = false;
             }
         }
+        let dir = state.profile(profile).map(|p| p.info.path.clone());
         drop(state);
-        self.clear_ended_downloads(kinds, since_ms);
+        self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
         Reply::ok(())
     }
 

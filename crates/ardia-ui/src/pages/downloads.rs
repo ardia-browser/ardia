@@ -381,8 +381,11 @@ impl Ctx {
                 .host
                 .send(HostCommand::RevealPath(download.path.clone())),
             DownloadMenuItem::CopyLink => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(download.url.clone()));
-                ardia_telemetry::counts::count("url_copies_uncleaned");
+                let state = self.host.store().snapshot();
+                if let Some(row) = state.downloads.get(id).filter(|d| !d.address_cleared()) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(row.url.clone()));
+                    ardia_telemetry::counts::count("url_copies_uncleaned");
+                }
             }
             DownloadMenuItem::Remove => self.remove(id),
         }
@@ -779,20 +782,16 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
 
 fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
     let ctx = ctx.clone();
-    let shown = download.clone();
+    let id = download.id.clone();
     after_file_probe(download, MenuScope::Page, cx, move |cx| {
-        let still_here = ctx
-            .host
-            .store()
-            .snapshot()
-            .active_tab(ctx.window.as_str())
-            .is_some_and(|tab| {
-                tab.id == ctx.tab
-                    && super::InternalPage::of(&tab.url)
-                        .is_some_and(|page| page.kind() == super::PageKind::Downloads)
-            });
-        if still_here {
-            show_download_menu(&ctx, &shown, at, cx)
+        let state = ctx.host.store().snapshot();
+        let still_here = state.active_tab(ctx.window.as_str()).is_some_and(|tab| {
+            tab.id == ctx.tab
+                && super::InternalPage::of(&tab.url)
+                    .is_some_and(|page| page.kind() == super::PageKind::Downloads)
+        });
+        if still_here && let Some(shown) = state.downloads.get(id.as_str()) {
+            show_download_menu(&ctx, shown, at, cx)
         }
     });
 }
@@ -990,6 +989,74 @@ mod tests {
             kept.last().unwrap().title,
             crate::platform_copy::MOVE_TO_TRASH
         );
+    }
+
+    #[gpui::test]
+    fn a_download_menu_never_copies_an_address_cleared_while_it_was_opening(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let ui = cx.new(|cx| DownloadsUi {
+            search: cx.new(|cx| TextInput::new("Search downloads", cx)),
+            menu: None,
+            filtered: None,
+        });
+        browser.host.hold_menus();
+        for clears_before_the_menu in [true, false] {
+            let mut item = download(DownloadState::Finished);
+            item.id = DownloadId::new(format!("{clears_before_the_menu}.zip"));
+            browser.upsert_download(cx, item.clone());
+            browser.new_tab(cx, "ardia://downloads");
+            let theme = ardia_theme::Theme::preset(
+                ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Plum),
+                false,
+            );
+            let ctx = Ctx {
+                tab: browser.active(),
+                window: browser.window.clone(),
+                host: browser.host.clone(),
+                ui: ui.clone(),
+                p: Palette::new(&theme, &theme.treatment(), theme.roles.text_primary),
+            };
+            let clear = |until| {
+                browser.host.dispatch(Action::ClearDownloadAddresses {
+                    engine_profile: String::new(),
+                    since: None,
+                    until,
+                });
+            };
+            cx.update(|cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("untouched".into()));
+                open_download_menu(&ctx, &item, Point::default(), cx);
+            });
+            if clears_before_the_menu {
+                clear(None);
+            }
+            cx.run_until_parked();
+            let menu = browser
+                .host
+                .calls()
+                .into_iter()
+                .rev()
+                .find_map(|call| match call {
+                    crate::mock::HostCall::ShowMenu(items) => Some(items),
+                    _ => None,
+                });
+            let menu = menu.expect("the menu opens");
+            let copy = menu
+                .iter()
+                .find(|item| item.id == "copy")
+                .expect("Copy Link");
+            assert_eq!(copy.enabled, !clears_before_the_menu);
+            if !clears_before_the_menu {
+                clear(None);
+            }
+            assert!(browser.host.resolve_menu(Some("copy".into())));
+            cx.run_until_parked();
+            let held = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(held.as_deref(), Some("untouched"));
+            clear(Some(0));
+        }
     }
 
     #[gpui::test]

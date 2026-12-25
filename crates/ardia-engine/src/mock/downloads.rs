@@ -5,7 +5,12 @@ use crate::events::EngineEvent;
 use crate::types::{BrowsingDataKind, DownloadEvent};
 
 impl MockBrowserEngine {
-    pub(super) fn clear_ended_downloads(&self, kinds: &[BrowsingDataKind], since_ms: Option<f64>) {
+    pub(super) fn clear_ended_downloads(
+        &self,
+        dir: &str,
+        kinds: &[BrowsingDataKind],
+        since_ms: Option<f64>,
+    ) {
         if !kinds.contains(&BrowsingDataKind::Downloads) {
             return;
         }
@@ -16,16 +21,18 @@ impl MockBrowserEngine {
         ) else {
             return;
         };
-        let listed = list("", &json!({})).unwrap_or_default();
+        let listed = list(dir, &json!({})).unwrap_or_default();
         for row in listed["downloads"].as_array().into_iter().flatten() {
             let started = row["startTime"].as_f64().unwrap_or_default();
-            let kept = row["state"] == "downloading" || since_ms.is_some_and(|at| started < at);
+            let kept = row["state"] == "downloading"
+                || row["offTheRecord"] == true
+                || since_ms.is_some_and(|at| started < at);
             let Some(id) = row["id"].as_str().filter(|_| !kept) else {
                 continue;
             };
-            if command("", &json!({ "command": "remove", "id": id })).is_ok() {
+            if command(dir, &json!({ "command": "remove", "id": id })).is_ok() {
                 self.emit(EngineEvent::Download(DownloadEvent::Removed {
-                    profile: None,
+                    profile: Some(dir.to_owned()),
                     id: id.to_owned(),
                     off_the_record: false,
                 }));

@@ -114,12 +114,21 @@ impl AppCoordinator {
         }
     }
 
-    fn forget_download_addresses(&self, profile: &ProfileId, since: Option<ardia_state::Millis>) {
-        self.dispatch_quietly(Action::ClearDownloadAddresses {
-            profile: profile.clone(),
-            since,
-        });
-        self.store().flush_soon();
+    fn forget_download_addresses(
+        &self,
+        profile: &ProfileId,
+        engine_profile: &str,
+        request: &ClearBrowsingData,
+        until: Option<ardia_state::Millis>,
+    ) {
+        if request.history && !profile.is_incognito() {
+            self.dispatch_quietly(Action::ClearDownloadAddresses {
+                engine_profile: engine_profile.to_owned(),
+                since: request.since,
+                until,
+            });
+            self.store().flush_soon();
+        }
     }
 
     pub fn clear_browsing_data_for(
@@ -187,10 +196,8 @@ impl AppCoordinator {
                 Some(settled) => settled.await,
                 None => true,
             };
-            if request.history
-                && let Some(me) = me.upgrade()
-            {
-                me.forget_download_addresses(&profile, request.since);
+            if let Some(me) = me.upgrade() {
+                me.forget_download_addresses(&profile, &carry_profile, &request, None);
             }
             let cleared = engine_side.map(|(engine, engine_profile)| {
                 engine.clear_browsing_data(engine_profile, &kinds, since)
@@ -233,6 +240,10 @@ impl AppCoordinator {
                 ),
                 None => None,
             };
+            if let Some(me) = me.upgrade() {
+                let ended = ardia_state::store::now_ms();
+                me.forget_download_addresses(&profile, &carry_profile, &request, Some(ended));
+            }
             if let Some(guard) = clear_guard.as_mut() {
                 guard.finish(request.site_data, request.history);
             }

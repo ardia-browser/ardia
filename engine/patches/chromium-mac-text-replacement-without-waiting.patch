@@ -1,0 +1,168 @@
+Typing into a page no longer waits for macOS's spelling checks (#16822). After every typed character,
+`-[RenderWidgetHostViewCocoa requestTextSubstitutions]` asked `NSSpellChecker` whether a text replacement applies and
+waited. macOS's checks share one lock, and a page's own spelling check holds it in the background, so typing stopped.
+When only text replacement is on, which is the default for pages:
+- The question is asked only if the text before the cursor ends with an entry of the person's replacement list, in any
+  case, width or accents. Reading that list doesn't wait. macOS replaces nothing that isn't in it.
+  Comparing a long list takes longer than asking, so with more than 100 entries every character asks.
+- It is asked with `requestCheckingOfString:`, which returns at once. If the cursor is still right behind the word when
+  the answer comes, the replacement is offered as before. If the person typed on and the word is unchanged, it is
+  accepted, as typing on accepts one that is already offered. Deleting, moving the cursor or leaving the field drops it.
+With smart quotes or dashes on, everything works as before, because those replace text right away.
+
+--- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
++++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
+@@ -418,6 +418,7 @@ @implementation RenderWidgetHostViewCocoa {
+   NSTextCheckingResult* __strong _pendingCorrectionResult;
+   NSUInteger _pendingCorrectionChangeNumber;
+   std::u16string _pendingCorrectionText;
++  NSUInteger _textReplacementCancellations;
+   bool _sonomaAccessibilityRefinementsAreActive;
+   std::unique_ptr<content::ScopedAccessibilityMode> _basic_accessibility_mode;
+ }
+@@ -507,6 +508,13 @@ - (void)requestTextSubstitutions {
+   if (!availableText)
+     return;
+ 
++  if (textCheckingTypes == NSTextCheckingTypeReplacement) {
++    if ([self textBeforeCursorMayBeReplaced]) {
++      [self requestTextReplacement:availableText];
++    }
++    return;
++  }
++
+   auto* textCheckingResults =
+       [self.spellChecker checkString:availableText
+                                range:NSMakeRange(0, availableText.length)
+@@ -539,6 +547,113 @@ - (void)requestTextSubstitutions {
+     return;
+   }
+ 
++  [self offerCorrection:candidateResult];
++}
++
++- (BOOL)textBeforeCursorMayBeReplaced {
++  NSDictionary<NSString*, NSString*>* replacements =
++      self.spellChecker.userReplacementsDictionary;
++  constexpr NSUInteger kMostEntriesWorthComparing = 100;
++  if (replacements.count > kMostEntriesWorthComparing) {
++    return YES;
++  }
++  size_t longest = 0;
++  for (NSString* replaced in replacements) {
++    longest = std::max<size_t>(longest, replaced.length);
++  }
++  if (!longest) {
++    return NO;
++  }
++  const size_t cursor = _textSelectionRange.start();
++  if (cursor < _availableTextOffset ||
++      cursor - _availableTextOffset > _availableText.length()) {
++    return YES;
++  }
++  const size_t before = cursor - _availableTextOffset;
++  constexpr size_t kMostUnitsPerCharacter = 4;
++  const size_t length = std::min(before, longest * kMostUnitsPerCharacter + 1);
++  NSString* textBeforeCursor = base::SysUTF16ToNSString(
++      _availableText.substr(before - length, length));
++  if (!textBeforeCursor) {
++    return YES;
++  }
++  constexpr NSStringCompareOptions endsWithAnyVariant =
++      NSAnchoredSearch | NSBackwardsSearch | NSCaseInsensitiveSearch |
++      NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch;
++  for (NSString* replaced in replacements) {
++    if ([textBeforeCursor rangeOfString:replaced options:endsWithAnyVariant]
++            .location != NSNotFound) {
++      return YES;
++    }
++  }
++  return NO;
++}
++
++- (void)requestTextReplacement:(NSString*)availableText {
++  const size_t offset = _availableTextOffset;
++  const NSUInteger cursor = _textSelectionRange.start();
++  const NSUInteger changeNumber = _availableTextChangeCounter;
++  const NSUInteger cancellations = _textReplacementCancellations;
++  RenderWidgetHostViewCocoa* __weak weakSelf = self;
++  [self.spellChecker
++      requestCheckingOfString:availableText
++                        range:NSMakeRange(0, availableText.length)
++                        types:NSTextCheckingTypeReplacement
++                      options:nil
++       inSpellDocumentWithTag:0
++            completionHandler:^(NSInteger,
++                                NSArray<NSTextCheckingResult*>* results,
++                                NSOrthography*, NSInteger) {
++              NSTextCheckingResult* correction;
++              for (NSTextCheckingResult* result in results) {
++                if (result.resultType == NSTextCheckingTypeReplacement &&
++                    NSMaxRange(result.range) + offset == cursor) {
++                  correction = result;
++                }
++              }
++              if (!correction) {
++                return;
++              }
++              NSString* replacedText =
++                  [availableText substringWithRange:correction.range];
++              correction =
++                  [correction resultByAdjustingRangesWithOffset:offset];
++              dispatch_async(dispatch_get_main_queue(), ^{
++                [weakSelf didFindCorrection:correction
++                                    forText:replacedText
++                           withChangeNumber:changeNumber
++                              cancellations:cancellations];
++              });
++            }];
++}
++
++- (void)didFindCorrection:(NSTextCheckingResult*)correction
++                  forText:(NSString*)replacedText
++         withChangeNumber:(NSUInteger)changeNumber
++            cancellations:(NSUInteger)cancellations {
++  if (cancellations != _textReplacementCancellations || _hasMarkedText ||
++      !(self.allowedTextCheckingTypes & NSTextCheckingTypeReplacement)) {
++    return;
++  }
++  const NSUInteger cursor = _textSelectionRange.start();
++  const NSUInteger end = NSMaxRange(correction.range);
++  if (_pendingCorrectionResult || cursor < end) {
++    return;
++  }
++  _pendingCorrectionResult = correction;
++  _pendingCorrectionText = base::SysNSStringToUTF16(replacedText);
++  const BOOL isTextUnchanged = [self isPendingCorrectionTextUnchanged];
++  _pendingCorrectionResult = nil;
++  if (isTextUnchanged && cursor == end) {
++    [self offerCorrection:correction];
++  } else if (isTextUnchanged) {
++    [self didAcceptReplacementString:correction.replacementString
++               forTextCheckingResult:correction
++                    withChangeNumber:changeNumber];
++  }
++}
++
++- (void)offerCorrection:(NSTextCheckingResult*)candidateResult {
+   const size_t candidateStart =
+       candidateResult.range.location - _availableTextOffset;
+   _pendingCorrectionResult = candidateResult;
+@@ -2886,6 +3001,9 @@ - (void)doCommandBySelector:(SEL)selector {
+   // wish to accept a pending correcting following the insertion of a character.
+   const bool isInsertCommand =
+       base::StartsWith(command, "insert", base::CompareCase::INSENSITIVE_ASCII);
++  if (!isInsertCommand) {
++    _textReplacementCancellations++;
++  }
+   if (_pendingCorrectionResult && !isInsertCommand) {
+     _pendingCorrectionResult = nil;
+     [self.spellChecker dismissCorrectionIndicatorForView:self];
+@@ -3099,6 +3217,7 @@ - (void)cancelComposition {
+   // Don't show an indicator for a pending correction once the input session is
+   // cancelled, e.g. because focus moved.
+   _pendingCorrectionResult = nil;
++  _textReplacementCancellations++;
+ 
+   if (!_hasMarkedText)
+     return;

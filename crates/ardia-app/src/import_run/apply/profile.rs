@@ -128,20 +128,25 @@ impl AppCoordinator {
                 Ok(found) => {
                     if !found.is_empty() {
                         let state = self.store.snapshot();
+                        let reported = std::rc::Rc::new(std::cell::Cell::new(false));
                         let mut stores = HashSet::from([state.engine_profile(&destination)]);
                         for home in &heads {
                             if !stores.insert(state.engine_profile(home)) {
                                 continue;
                             }
-                            let (into, stop, copy) =
-                                (home.clone(), Arc::clone(cancel), found.clone());
+                            let (into, stop, copy, told) = (
+                                home.clone(),
+                                Arc::clone(cancel),
+                                found.clone(),
+                                std::rc::Rc::clone(&reported),
+                            );
                             elsewhere.push(Later {
                                 kind: Some("passwords"),
                                 count_done: false,
                                 profile: home.clone(),
                                 bookmarks: false,
                                 work: Box::new(move |coordinator| {
-                                    coordinator.import_passwords(&into, copy, &stop)
+                                    coordinator.import_passwords(&into, copy, &stop, told)
                                 }),
                             });
                         }
@@ -150,7 +155,7 @@ impl AppCoordinator {
                             "passwords",
                             false,
                             Box::new(move |coordinator| {
-                                coordinator.import_passwords(&into, found, &stop)
+                                coordinator.import_passwords(&into, found, &stop, reported)
                             }),
                         );
                     }

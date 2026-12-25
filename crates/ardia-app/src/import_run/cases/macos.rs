@@ -505,3 +505,82 @@ fn zen_without_spaces_kind_keeps_only_uncontained_cookies() {
         "{notes:?}"
     );
 }
+
+#[test]
+fn every_choice_of_zen_spaces_brings_only_the_cookies_of_their_containers() {
+    let count = crate::import_readers::zen::load(
+        std::path::Path::new(&zen_containers_profile().path),
+        "containers",
+    )
+    .unwrap()
+    .spaces
+    .len();
+    for pick in 0..1usize << count {
+        let mut chosen_spaces: Vec<(String, i64)> = Vec::new();
+        let got = zen_containers_import(|spaces| {
+            let picked: Vec<_> = spaces
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| pick >> n & 1 == 1)
+                .map(|(_, space)| space)
+                .collect();
+            chosen_spaces = picked
+                .iter()
+                .map(|space| (space.name.clone(), space.container.unwrap_or(0)))
+                .collect();
+            Some(picked.into_iter().map(|space| space.id.clone()).collect())
+        });
+        let mut owner_of: std::collections::BTreeMap<i64, String> =
+            std::collections::BTreeMap::new();
+        for (name, container) in &chosen_spaces {
+            owner_of.entry(*container).or_insert_with(|| name.clone());
+        }
+        let mut expected_cookies = std::collections::BTreeMap::new();
+        let mut expected_passwords = std::collections::BTreeMap::new();
+        for (&container, owner) in &owner_of {
+            let cookies = match container {
+                0 => vec!["home".to_owned()],
+                2 => vec!["chips".to_owned(), "sso".to_owned(), "work".to_owned()],
+                3 => vec!["bank".to_owned()],
+                other => panic!("unexpected container {other}"),
+            };
+            expected_cookies.insert(owner.clone(), cookies);
+            expected_passwords.insert(owner.clone(), 4usize);
+        }
+        let landed: std::collections::BTreeMap<String, Vec<String>> = got
+            .cookies
+            .into_iter()
+            .map(|(owner, mut names)| {
+                names.sort_unstable();
+                (owner, names)
+            })
+            .collect();
+        assert_eq!(landed, expected_cookies, "choice {pick:04b}");
+        assert_eq!(got.passwords, expected_passwords, "choice {pick:04b}");
+        for (name, container) in &chosen_spaces {
+            let owner = &owner_of[container];
+            assert_eq!(got.dirs[name], got.dirs[owner], "choice {pick:04b}");
+        }
+        let distinct_dirs: std::collections::HashSet<&str> = owner_of
+            .values()
+            .map(|owner| got.dirs[owner].as_str())
+            .collect();
+        assert_eq!(distinct_dirs.len(), owner_of.len(), "choice {pick:04b}");
+        let expected_state = if owner_of.is_empty() {
+            StageState::Waiting
+        } else {
+            StageState::Done
+        };
+        let expected_cookie_count: usize = expected_cookies.values().map(Vec::len).sum();
+        assert_eq!(
+            (got.cookies_stage.done, got.cookies_stage.state),
+            (expected_cookie_count, expected_state.clone()),
+            "choice {pick:04b}"
+        );
+        assert_eq!(
+            (got.passwords_stage.done, got.passwords_stage.state),
+            (if owner_of.is_empty() { 0 } else { 4 }, expected_state),
+            "choice {pick:04b}"
+        );
+    }
+}

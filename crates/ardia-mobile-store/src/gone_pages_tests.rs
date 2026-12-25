@@ -141,27 +141,24 @@ fn deletions_add_up_until_everything_is_gone() {
 }
 
 #[test]
-fn a_page_visited_again_is_back_until_it_is_deleted_again() {
-    let page = "https://a.example/page";
+fn only_pages_without_a_visit_stay_gone() {
+    let page = PAGES[0];
     let one = || GonePages {
         everywhere: HashSet::from([page.to_owned()]),
         ..GonePages::default()
     };
-    for (first, again) in [
-        (one(), one()),
-        (GonePages::everything(), one()),
-        (one(), GonePages::everything()),
-        (GonePages::everything(), GonePages::everything()),
-    ] {
-        let mut gone = GonePages::default();
-        gone.visited(page, None);
-        assert!(gone.is_empty(), "nothing is noted before a deletion");
-        gone.add(first);
-        assert!(gone.covers(page, None));
-        gone.visited(&format!("{page}/#part"), None);
-        assert!(!gone.covers(page, None));
-        assert!(gone.covers(page, Some("work")));
-        gone.add(again);
-        assert!(gone.covers(page, None));
+    for kept in 0..1usize << (PAGES.len() * SPACES.len()) {
+        for mut gone in [one(), GonePages::everything()] {
+            let conn = store_of(kept);
+            gone.keep_visited(&conn).unwrap();
+            for url in [page, "https://a.example/page/#part"] {
+                for space in SPACES {
+                    let is_left = visits(&conn)
+                        .iter()
+                        .any(|(of, at)| page_key(of) == page_key(url) && at.as_deref() == space);
+                    assert_eq!(gone.covers(url, space), !is_left, "{url} in {space:?}");
+                }
+            }
+        }
     }
 }

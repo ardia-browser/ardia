@@ -178,10 +178,14 @@ impl History {
             .await
     }
 
-    #[must_use]
-    pub fn take_gone_pages(&self) -> Option<Arc<GonePages>> {
-        let pages = self.inner.store.take_gone_pages();
-        (!pages.is_empty()).then(|| Arc::new(GonePages { pages }))
+    pub async fn take_gone_pages(&self) -> CoreResult<Option<Arc<GonePages>>> {
+        let store = Arc::clone(&self.inner.store);
+        let pages = self
+            .inner
+            .worker
+            .run(move || Ok(store.take_gone_pages()?))
+            .await?;
+        Ok((!pages.is_empty()).then(|| Arc::new(GonePages { pages })))
     }
 }
 

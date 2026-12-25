@@ -1,18 +1,37 @@
 use std::collections::{HashMap, HashSet};
 
 use ardia_omnibox::suggest::{document_key, page_key};
-use rusqlite::{Params, Transaction};
+use rusqlite::{Connection, Params, Transaction};
 
 use crate::error::StoreResult;
 
 type Space = Option<String>;
+
+const VISITS_TO_DOCUMENT: &str = "SELECT DISTINCT url, space_id FROM visits \
+     WHERE url IN (?1, ?1 || '/') \
+     OR (url >= ?1 || '#' AND url < ?1 || '$') \
+     OR (url >= ?1 || '/#' AND url < ?1 || '/$')";
+
+fn visits_left(
+    conn: &Connection,
+    sql: &str,
+    values: impl Params,
+) -> StoreResult<Vec<(String, Space)>> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let mut rows = statement.query(values)?;
+    let mut visits = Vec::new();
+    while let Some(row) = rows.next()? {
+        visits.push((page_key(&row.get::<_, String>(0)?), row.get(1)?));
+    }
+    Ok(visits)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GonePages {
     everything: bool,
     everywhere: HashSet<String>,
     by_space: HashMap<Space, HashSet<String>>,
-    visited_since: HashMap<Space, HashSet<String>>,
+    visited: HashMap<Space, HashSet<String>>,
 }
 
 impl GonePages {
@@ -40,24 +59,40 @@ impl GonePages {
                 .any(|(of, pages)| of.as_deref() == space && pages.contains(page))
         };
         let is_gone = self.everything || self.everywhere.contains(page) || is_in(&self.by_space);
-        is_gone && !is_in(&self.visited_since)
+        is_gone && !is_in(&self.visited)
     }
 
-    pub(crate) fn visited(&mut self, url: &str, space: Option<&str>) {
-        let page = page_key(url);
-        if self.covers_page(&page, space) {
-            let pages = self.visited_since.entry(space.map(str::to_owned));
-            pages.or_default().insert(page);
+    pub(crate) fn keep_visited(&mut self, conn: &Connection) -> StoreResult<()> {
+        let visits = if self.everything {
+            visits_left(conn, "SELECT DISTINCT url, space_id FROM visits", [])?
+        } else {
+            let pages = self
+                .everywhere
+                .iter()
+                .chain(self.by_space.values().flatten());
+            let documents: HashSet<&str> = pages.map(|page| document_key(page)).collect();
+            let mut visits = Vec::new();
+            for document in documents {
+                visits.extend(visits_left(conn, VISITS_TO_DOCUMENT, [document])?);
+            }
+            visits
+        };
+        for (page, space) in visits {
+            if let Some(pages) = self.by_space.get_mut(&space) {
+                pages.remove(&page);
+            }
+            if self.covers_page(&page, space.as_deref()) {
+                self.visited.entry(space).or_default().insert(page);
+            }
         }
+        self.by_space.retain(|_, pages| !pages.is_empty());
+        Ok(())
     }
 
     pub(crate) fn add(&mut self, more: Self) {
         if more.everything {
             *self = more;
             return;
-        }
-        for (space, pages) in &mut self.visited_since {
-            pages.retain(|page| !more.covers_page(page, space.as_deref()));
         }
         if self.everything {
             return;
@@ -108,17 +143,10 @@ impl Deleted {
 
     pub(crate) fn without_visits_left(self, tx: &Transaction<'_>) -> StoreResult<GonePages> {
         let mut gone = GonePages::default();
-        let mut statement = tx.prepare(
-            "SELECT DISTINCT url, space_id FROM visits WHERE url IN (?1, ?1 || '/') \
-             OR (url >= ?1 || '#' AND url < ?1 || '$') \
-             OR (url >= ?1 || '/#' AND url < ?1 || '/$')",
-        )?;
         for (document, pages) in self.documents {
             let mut left: HashMap<String, HashSet<Space>> = HashMap::new();
-            let mut rows = statement.query([document])?;
-            while let Some(row) = rows.next()? {
-                let page = page_key(&row.get::<_, String>(0)?);
-                left.entry(page).or_default().insert(row.get(1)?);
+            for (page, space) in visits_left(tx, VISITS_TO_DOCUMENT, [document])? {
+                left.entry(page).or_default().insert(space);
             }
             for (page, spaces) in pages {
                 let Some(left) = left.get(&page) else {

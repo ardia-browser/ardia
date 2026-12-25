@@ -372,7 +372,6 @@ version = "0.3.0"
 dependencies = [
  "ardia-omnibox",
  "ardia-theme",
- "icu_normalizer",
  "icu_properties",
  "serde_json",
  "url",
@@ -623,7 +622,6 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "zeroize",
@@ -685,7 +683,6 @@ dependencies = [
 name = "ardia-shell"
 version = "0.3.0"
 dependencies = [
- "anyhow",
  "ardia-theme",
  "futures",
  "gpui",
@@ -730,7 +727,6 @@ dependencies = [
  "ardia-update-core",
  "foldhash",
  "hashbrown 0.17.2",
- "idna",
  "indexmap",
  "libc",
  "memchr",
@@ -745,11 +741,9 @@ dependencies = [
  "stateright",
  "tempfile",
  "thiserror 2.0.21",
- "unicode-script",
  "unicode-segmentation",
  "url",
  "winapi-util",
- "zeroize",
 ]
 
 [[package]]
@@ -823,10 +817,8 @@ dependencies = [
  "ardia-sync-core",
  "indexmap",
  "parking_lot",
- "proptest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "vstd",
 ]

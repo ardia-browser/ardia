@@ -1731,6 +1731,16 @@ mod tests {
                     assert_eq!(steps[0].toolbar, 0.0);
                     assert!(steps[4].toolbar > 0.0);
                 }
+                let corners: Vec<f32> = steps
+                    .iter()
+                    .filter_map(|frame| frame.caption_corner.map(|c| c[1]))
+                    .collect();
+                if corners.len() >= 2 {
+                    assert!(
+                        corners.windows(2).all(|w| (w[1] - w[0]).abs() <= 5.0),
+                        "caption_corner jumped vertically: {corners:?}"
+                    );
+                }
                 assert!(steps[2].sidebar.is_some() && steps[2].strip.is_some());
                 assert_eq!(steps[0].strip, None);
                 assert_eq!(steps[4].sidebar, None);

@@ -206,12 +206,11 @@ pub(crate) fn morph_docked_layout(
     out.strip = strip;
     out.lights = (!input.full_screen && dock > 0.0).then_some(light_pos);
     out.controls = (dock > 0.0).then_some(light_pos);
-    out.caption_corner = wants_corner(platform(), spot, out.window_frame)
-        .then(|| match strip.filter(|_| t >= 0.5 && !input.full_screen) {
-            Some(rect) => Some([card.right(), t_lights[1] + rect.y]),
-            None => (!input.full_screen).then(|| [card.right(), card.y + row_center]),
-        })
-        .flatten();
+    let corner_from = if arc { s_lights[1] } else { inset + row_center };
+    let corner_to = t_lights[1] + strip_rect(width).y;
+    let corner_y = corner_from + (corner_to - corner_from) * strip_share;
+    out.caption_corner = (!input.full_screen && wants_corner(platform(), spot, out.window_frame))
+        .then_some([card.right(), corner_y]);
     out.sidebar_clip = sidebar_clip;
     out.morph = LayoutMorphPose::at(t, slice.sidebar_layout, trailing);
     out

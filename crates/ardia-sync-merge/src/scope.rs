@@ -140,7 +140,7 @@ pub struct ScopeRuntime {
     stamps_refused: u64,
     retry_at: HashMap<String, Millis>,
     replaced: Option<interrupted::Replaced>,
-    lost: HashMap<String, Millis>,
+    lost: HashMap<String, interrupted::Lost>,
     interruptions: u32,
 }
 
@@ -1563,7 +1563,7 @@ pub fn pull(
         pending,
         present,
     } = interrupted::merge_or_undo(state, clock, transport, scope, overview, now)?;
-    state.forget_found_files(&pending, &unreadable, now, options.damaged_give_up);
+    state.forget_found_files(&read, now, options.damaged_give_up);
     state.files.retain(|id, _| present.contains(id));
     state.runtime.retry_at.retain(|id, _| present.contains(id));
     note_file_health(

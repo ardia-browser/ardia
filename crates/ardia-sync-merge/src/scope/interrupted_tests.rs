@@ -12,35 +12,71 @@ fn joined() -> Device {
     device
 }
 
-fn without_interruption(files: &[(String, String)], away: &[bool], id: &str) -> Device {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Now {
+    Here,
+    Downloading,
+    Gone,
+}
+
+const ALL: [Now; 3] = [Now::Here, Now::Downloading, Now::Gone];
+
+impl Shelf {
+    fn put(&self, id: &str, now: Now) {
+        let only = |wanted| (now == wanted).then(|| id.to_owned()).into_iter().collect();
+        self.away.replace(only(Now::Downloading));
+        self.gone.replace(only(Now::Gone));
+    }
+}
+
+fn without_interruption(
+    files: &[(String, String)],
+    rounds: &[Now],
+    id: &str,
+) -> Vec<(ScopeState, Vec<Apply>)> {
     let mut device = joined();
     let shelf = Shelf::whole(files);
-    for is_away in away {
-        shelf
-            .away
-            .replace(is_away.then(|| id.to_owned()).into_iter().collect());
+    let round = |now: &Now| {
+        shelf.put(id, *now);
+        let (done, applied) = round_at(&mut device, &shelf, NOW);
+        assert!(done);
+        (device.state.clone(), applied)
+    };
+    rounds.iter().map(round).collect()
+}
+
+fn only_here(files: &[(String, String)]) -> Vec<String> {
+    let nobody_else_has_it = |id: &String| {
+        let mut device = joined();
+        let shelf = Shelf::whole(files);
+        shelf.put(id, Now::Gone);
         assert!(round_at(&mut device, &shelf, NOW).0);
-    }
-    device
+        let payload = &files.iter().find(|(name, _)| name == id).unwrap().1;
+        let file = Outline::of(id.clone(), payload);
+        !file.place().unwrap().is_merged(&device.state)
+    };
+    let ids = files.iter().map(|(id, _)| id.clone());
+    ids.filter(nobody_else_has_it).collect()
 }
 
 #[test]
 fn a_file_the_cloud_takes_back_between_the_two_reads_holds_back_every_change() {
     let files = files();
     let order = order_of(&Device::new(), &files);
-    let whole = round_at(&mut joined(), &Shelf::whole(&files), NOW).1;
-    let [(wanted, wanted_keys)] = whole.as_slice() else {
-        panic!("{whole:?}")
-    };
+    let needed = only_here(&files);
+    assert_eq!(
+        needed,
+        ["file-3", "file-5"],
+        "an older value and a deletion"
+    );
     let mut tried = 0;
     for id in &order {
-        for later in 0..8_u32 {
-            let away = [0, 1, 2].map(|round| later >> round & 1 == 1);
-            let mut rounds = away.to_vec();
-            rounds.push(false);
+        for code in 0..27 {
+            let later = [0, 1, 2].map(|round| ALL[code / 3_usize.pow(round) % 3]);
+            let rounds = [later.as_slice(), &[Now::Here]].concat();
             let control = without_interruption(&files, &rounds, id);
             for parts in splits(&order) {
-                let case = format!("{id} away {away:?} of {parts:?}");
+                let case = format!("{id} {later:?} of {parts:?}");
                 let shelf = split_into(&files, &parts);
                 shelf.leaves.set(Some(id.clone()));
                 let mut device = joined();
@@ -51,57 +87,89 @@ fn a_file_the_cloud_takes_back_between_the_two_reads_holds_back_every_change() {
                 );
                 assert!(device.state.records.is_empty(), "{case}");
 
-                let mut applied: Vec<Apply> = Vec::new();
-                let mut back = false;
-                for (n, is_away) in rounds.iter().enumerate() {
-                    shelf
-                        .away
-                        .replace(is_away.then(|| id.clone()).into_iter().collect());
+                let mut complete = false;
+                for (n, now) in rounds.iter().enumerate() {
+                    shelf.put(id, *now);
                     let at = NOW + ROUND * (n as Millis + 1);
-                    let (done, new) = round_at(&mut device, &shelf, at);
+                    let (done, applied) = round_at(&mut device, &shelf, at);
                     assert!(done, "{case}");
-                    back |= !is_away;
-                    assert_eq!(new.is_empty(), !back || !applied.is_empty(), "{case}");
-                    assert_eq!(device.state.waits_for_lost_files(), !back, "{case}");
-                    applied.extend(new);
+                    let (state, as_usual) = &control[n];
+                    let merged = |state: &ScopeState| {
+                        let (records, vv) = (state.records.clone(), state.vv.clone());
+                        (records, vv, state.extra.clone())
+                    };
+                    assert_eq!(merged(&device.state), merged(state), "{case}");
+                    assert_eq!(device.state.files, state.files, "{case}");
+                    let was_complete = complete;
+                    complete |= *now == Now::Here || !needed.contains(id);
+                    assert_eq!(device.state.waits_for_lost_files(), !complete, "{case}");
+                    if complete {
+                        assert_eq!(device.state, *state, "{case}");
+                    }
+                    if !complete {
+                        assert!(applied.is_empty(), "{case}: {applied:?}");
+                    } else if was_complete {
+                        assert_eq!(applied, *as_usual, "{case}");
+                    } else {
+                        let [(visible, keys)] = applied.as_slice() else {
+                            panic!("{case}: {applied:?}")
+                        };
+                        assert_eq!(*visible, state.visible("kv:"), "{case}");
+                        let before = control[..=n].iter().flat_map(|(_, applied)| applied);
+                        let mut usual = before.flat_map(|(_, keys)| keys);
+                        assert!(usual.all(|key| keys.contains(key)), "{case}");
+                    }
                 }
-                let [(visible, keys)] = applied.as_slice() else {
-                    panic!("{case}: {applied:?}")
-                };
-                assert_eq!(device.state, control.state, "{case}");
-                assert_eq!(device.state.files, control.state.files, "{case}");
                 assert!(device.state.unapplied.is_empty(), "{case}");
-                if !away[0] {
-                    assert_eq!((visible, keys), (wanted, wanted_keys), "{case}");
-                }
                 tried += 1;
             }
         }
     }
-    assert_eq!(tried, 7 * 8 * 64);
+    assert_eq!(tried, 7 * 27 * 64);
 }
 
-#[test]
-fn a_lost_file_holds_back_changes_for_a_day_at_most_and_other_waiting_files_never_do() {
+fn with_a_lost_deletion() -> (Device, Shelf, String) {
     let files = files();
+    let id = only_here(&files).pop().unwrap();
     let order = order_of(&Device::new(), &files);
-    let id = &order[3];
     let shelf = split_into(&files, &splits(&order)[63]);
     shelf.leaves.set(Some(id.clone()));
     let mut device = joined();
     assert!(!round_at(&mut device, &shelf, NOW).0);
-    for at in [ROUND, DAY / 2, DAY] {
-        assert_eq!(round_at(&mut device, &shelf, NOW + at), (true, vec![]));
-    }
-    assert!(!device.state.unapplied.is_empty());
-    let (done, applied) = round_at(&mut device, &shelf, NOW + DAY + 1);
-    assert_eq!((done, applied.len()), (true, 1));
-    assert!(device.state.unapplied.is_empty());
+    (device, shelf, id)
+}
 
-    let ordinary = Shelf::whole(&files);
-    ordinary.away.borrow_mut().insert(id.clone());
-    let (done, applied) = round_at(&mut joined(), &ordinary, NOW);
+#[test]
+fn a_lost_file_holds_back_changes_for_a_day_at_most_and_other_waiting_files_never_do() {
+    for now in [Now::Downloading, Now::Gone] {
+        let (mut device, shelf, id) = with_a_lost_deletion();
+        shelf.put(&id, now);
+        for at in [ROUND, DAY / 2, DAY] {
+            assert_eq!(round_at(&mut device, &shelf, NOW + at), (true, vec![]));
+        }
+        assert!(!device.state.unapplied.is_empty());
+        let (done, applied) = round_at(&mut device, &shelf, NOW + DAY + 1);
+        assert_eq!((done, applied.len()), (true, 1), "{now:?}");
+        assert!(device.state.unapplied.is_empty());
+
+        let ordinary = Shelf::whole(&files());
+        ordinary.put(&id, now);
+        let (done, applied) = round_at(&mut joined(), &ordinary, NOW);
+        assert_eq!((done, applied.len()), (true, 1), "{now:?}");
+    }
+}
+
+#[test]
+fn a_clock_set_back_keeps_the_hold_and_it_still_ends_after_a_day() {
+    let (mut device, shelf, _) = with_a_lost_deletion();
+    let back = NOW - 5 * DAY;
+    for at in [back, back + ROUND, back + DAY] {
+        assert_eq!(round_at(&mut device, &shelf, at), (true, vec![]));
+        assert!(device.state.waits_for_lost_files());
+    }
+    let (done, applied) = round_at(&mut device, &shelf, back + DAY + 1);
     assert_eq!((done, applied.len()), (true, 1));
+    assert!(!device.state.waits_for_lost_files());
 }
 
 #[test]

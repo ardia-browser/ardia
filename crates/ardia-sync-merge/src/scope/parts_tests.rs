@@ -33,14 +33,27 @@ fn log(device: &str, seq: u64, key: &str, value: Value, second: i64) -> SyncFile
     })
 }
 
+fn with(file: SyncFile, key: &str, value: Value) -> SyncFile {
+    let SyncFile::Log(mut log) = file else {
+        unreachable!()
+    };
+    log.ops.push(Op {
+        k: key.into(),
+        h: log.ops[0].h.clone(),
+        v: value,
+    });
+    SyncFile::Log(log)
+}
+
 fn snapshot(device: &str, vv: &[(&str, u64)], of: &[(&SyncFile, &str)]) -> SyncFile {
     let records = of.iter().map(|(file, key)| {
         let SyncFile::Log(log) = file else {
             unreachable!()
         };
+        let op = log.ops.iter().find(|op| op.k == *key).unwrap();
         let record = SyncRecord {
-            h: log.ops[0].h.clone(),
-            v: log.ops[0].v.clone(),
+            h: op.h.clone(),
+            v: op.v.clone(),
             o: (log.device.clone(), log.seq),
         };
         ((*key).to_owned(), record)
@@ -59,14 +72,22 @@ fn snapshot(device: &str, vv: &[(&str, u64)], of: &[(&SyncFile, &str)]) -> SyncF
 pub(in crate::scope) fn files() -> Vec<(String, String)> {
     let older = log("C", 1, "kv:gone", json!("older"), 1);
     let set = log("A", 1, "kv:gone", json!("set, then deleted"), 2);
-    let first = log("A", 2, "kv:one", json!("first"), 3);
-    let removed = log("A", 3, "kv:two", Value::Null, 4);
-    let newer = log("B", 1, "kv:one", json!("again"), 5);
+    let first = with(
+        log("A", 2, "kv:one", json!("first"), 3),
+        "kv:gone",
+        Value::Null,
+    );
+    let newer = with(
+        log("B", 1, "kv:one", json!("again"), 5),
+        "kv:two",
+        json!("on"),
+    );
+    let removed = log("A", 3, "kv:two", Value::Null, 6);
     let early = snapshot("A", &[("A", 1)], &[(&set, "kv:gone")]);
     let late = snapshot(
         "B",
-        &[("A", 3), ("B", 1)],
-        &[(&newer, "kv:one"), (&removed, "kv:two")],
+        &[("A", 2), ("B", 1)],
+        &[(&newer, "kv:one"), (&newer, "kv:two")],
     );
     [newer, late, set, older, early, removed, first]
         .iter()
@@ -93,6 +114,7 @@ pub(in crate::scope) struct Shelf {
     sizes: Option<HashMap<String, u64>>,
     trouble: Cell<Option<(usize, Trouble)>>,
     pub(in crate::scope) away: RefCell<HashSet<String>>,
+    pub(in crate::scope) gone: RefCell<HashSet<String>>,
     pub(in crate::scope) leaves: Cell<Option<String>>,
     pub(in crate::scope) never_twice: Cell<bool>,
     reads: RefCell<Vec<Vec<String>>>,
@@ -105,6 +127,7 @@ impl Shelf {
             sizes: None,
             trouble: Cell::new(None),
             away: RefCell::default(),
+            gone: RefCell::default(),
             leaves: Cell::new(None),
             never_twice: Cell::new(false),
             reads: RefCell::default(),
@@ -129,13 +152,15 @@ impl Transport for Shelf {
     }
 
     fn read(&self, _: &str, known: &[String]) -> Result<Listing, TransportError> {
-        let new = self.files.iter().filter(|(id, _)| !known.contains(id));
+        let gone = self.gone.borrow();
+        let listed = self.files.iter().filter(|(id, _)| !gone.contains(id));
+        let new = listed.clone().filter(|(id, _)| !known.contains(id));
         let away = self.away.borrow();
         let (away, here): (Vec<_>, Vec<_>) = new.cloned().partition(|(id, _)| away.contains(id));
         Ok(Listing {
             files: here,
             pending: away.into_iter().map(|(id, _)| id).collect(),
-            present: self.files.iter().map(|(id, _)| id.clone()).collect(),
+            present: listed.map(|(id, _)| id.clone()).collect(),
             ..Listing::default()
         })
     }
@@ -462,7 +487,10 @@ fn nothing_is_applied_before_every_part_is_merged() {
 
 #[test]
 fn parts_stay_within_their_size_and_a_bigger_file_goes_alone() {
-    let place = Place::Log;
+    let place = Place::Log {
+        device: "A".into(),
+        seq: 1,
+    };
     for code in 0..6_usize.pow(5) {
         let sizes: Vec<u64> = (0..5)
             .map(|n| [1, 2, 40, 60, 100, 250][code / 6_usize.pow(n) % 6])

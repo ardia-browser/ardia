@@ -1,9 +1,14 @@
-use super::parts::{Merged, merge_all};
+use super::parts::{Merged, Place, merge_all};
 use super::*;
 
 pub(super) type Replaced = HashMap<String, Option<SyncRecord>>;
 
 const MOST_INTERRUPTIONS: u32 = 3;
+
+pub(super) struct Lost {
+    since: Millis,
+    place: Place,
+}
 
 struct Before {
     skipped_oversized: IndexMap<String, String>,
@@ -96,14 +101,17 @@ pub(super) fn merge_or_undo(
         return Ok(merged);
     }
     let backlog = overview.too_much_at_once.iter();
-    let backlog: Vec<String> = backlog.map(|file| file.id().to_owned()).collect();
+    let backlog: Vec<(String, Place)> = backlog
+        .filter_map(|file| Some((file.id().to_owned(), file.place()?.clone())))
+        .collect();
     let before = Before::of(state);
     let merged = merge_all(state, clock, transport, scope, overview);
     if merged.is_err() {
         before.put_back(state);
         state.runtime.interruptions += 1;
-        for id in backlog {
-            state.runtime.lost.entry(id).or_insert(now);
+        for (id, place) in backlog {
+            let lost = Lost { since: now, place };
+            state.runtime.lost.entry(id).or_insert(lost);
         }
     } else {
         state.runtime.replaced = None;
@@ -117,20 +125,18 @@ impl ScopeState {
         !self.runtime.lost.is_empty()
     }
 
-    pub(super) fn forget_found_files(
-        &mut self,
-        pending: &[String],
-        unreadable: &[String],
-        now: Millis,
-        give_up: Millis,
-    ) {
-        if self.runtime.lost.is_empty() {
+    pub(super) fn forget_found_files(&mut self, read: &[String], now: Millis, give_up: Millis) {
+        let mut lost = std::mem::take(&mut self.runtime.lost);
+        if lost.is_empty() {
             return;
         }
-        let missing: HashSet<&String> = pending.iter().chain(unreadable).collect();
-        self.runtime.lost.retain(|id, since| {
-            missing.contains(id) && (0..=give_up).contains(&now.saturating_sub(*since))
+        let read: HashSet<&String> = read.iter().collect();
+        lost.retain(|id, file| {
+            file.since = file.since.min(now);
+            let found = read.contains(id) || file.place.is_merged(self);
+            !found && now.saturating_sub(file.since) <= give_up
         });
+        self.runtime.lost = lost;
     }
 }
 

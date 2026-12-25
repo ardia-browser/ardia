@@ -103,7 +103,7 @@ pub(super) async fn end_silent_pages(
         .iter()
         .filter_map(|silent| session(silent.page))
         .collect();
-    let closed: Vec<EngineTabId> = app.bridge.lock().closing_tabs.iter().copied().collect();
+    let closed = app.bridge.lock().closing_tabs.clone();
     let going: Vec<i64> = closed
         .into_iter()
         .filter_map(session)

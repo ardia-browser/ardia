@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use ardia_browsing_core::history_index::{
@@ -23,7 +22,6 @@ pub use worker::{BoundedQueue, DEFAULT_QUEUE_CAPACITY, FullTextWorker, OwnedInde
 pub const FULL_TEXT_SCHEMA_VERSION: i64 = 1;
 const TAG_BYTES: usize = 16;
 const SALT_BYTES: usize = 32;
-const CANDIDATE_LIMIT: i64 = 128;
 const ENVELOPE_VERSION: u8 = 1;
 const KEY_CHECK_SENTINEL: &[u8] = b"ardia.history-index.v1";
 
@@ -334,13 +332,12 @@ impl FullTextStore {
                 }
             }
         }
-        let mut sql =
-            String::from("SELECT d.doc_id, d.url_tag, d.visited_ms, d.nonce, d.ciphertext FROM ");
-        let mut base_args: Vec<SqlValue> = Vec::new();
+        let mut sql = String::from("SELECT d.url_tag, d.visited_ms, d.nonce, d.ciphertext FROM ");
+        let mut args: Vec<SqlValue> = Vec::new();
         let mut conds: Vec<String> = Vec::new();
         let mut push_blob = |bytes: &[u8]| -> usize {
-            base_args.push(SqlValue::Blob(bytes.to_vec()));
-            base_args.len()
+            args.push(SqlValue::Blob(bytes.to_vec()));
+            args.len()
         };
         let p_idx = push_blob(&profile_tag);
         match &query.scope {
@@ -381,74 +378,44 @@ impl FullTextStore {
                 "EXISTS (SELECT 1 FROM postings p WHERE p.profile_tag = ?{p_idx} AND p.token_tag = ?{t_idx} AND p.doc_id = d.doc_id)"
             ));
         }
-        let cursor_ms_idx = base_args.len() + 1;
-        let cursor_id_idx = base_args.len() + 2;
-        let limit_idx = base_args.len() + 3;
-        conds.push(format!(
-            "(d.visited_ms < ?{cursor_ms_idx} OR (d.visited_ms = ?{cursor_ms_idx} AND d.doc_id < ?{cursor_id_idx}))"
-        ));
         sql.push_str(" WHERE ");
         sql.push_str(&conds.join(" AND "));
-        let _ = write!(
-            sql,
-            " ORDER BY d.visited_ms DESC, d.doc_id DESC LIMIT ?{limit_idx}"
-        );
+        sql.push_str(" ORDER BY d.visited_ms DESC, d.doc_id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(args.iter()))?;
         let mut hits = Vec::new();
-        let mut cursor_ms = i64::MAX;
-        let mut cursor_id = i64::MAX;
-        loop {
-            let mut args = base_args.clone();
-            args.push(SqlValue::Integer(cursor_ms));
-            args.push(SqlValue::Integer(cursor_id));
-            args.push(SqlValue::Integer(CANDIDATE_LIMIT));
-            let rows = stmt
-                .query_map(params_from_iter(args.iter()), |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, Vec<u8>>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, Vec<u8>>(3)?,
-                        row.get::<_, Vec<u8>>(4)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let fetched = rows.len();
-            for (doc_id, url_tag_vec, visited_ms, nonce, ciphertext) in rows {
-                cursor_ms = visited_ms;
-                cursor_id = doc_id;
-                let url_tag: [u8; TAG_BYTES] =
-                    url_tag_vec.try_into().map_err(|_| StorageError::Crypto)?;
-                let aad = build_aad(&profile_tag, &url_tag);
-                let plain = open_bytes(&self.keys.enc, &nonce, &aad, &ciphertext)?;
-                let parsed: Value =
-                    serde_json::from_slice(&plain).map_err(|_| StorageError::Crypto)?;
-                let url = parsed
-                    .get("u")
-                    .and_then(Value::as_str)
-                    .ok_or(StorageError::Crypto)?;
-                let title = parsed.get("t").and_then(Value::as_str).unwrap_or_default();
-                let body = parsed.get("b").and_then(Value::as_str).unwrap_or_default();
-                if !text_matches_terms(title, body, &query.terms) {
-                    continue;
-                }
-                let body_snippet = extract_snippet(body, &query.terms, MAX_SNIPPET_CHARS);
-                let snippet = if body_snippet.iter().any(|p| p.matched) || query.terms.is_empty() {
-                    body_snippet
-                } else {
-                    extract_snippet(title, &query.terms, MAX_SNIPPET_CHARS)
-                };
-                hits.push(FullTextHit {
-                    url: url.to_owned(),
-                    title: title.to_owned(),
-                    visited_ms,
-                    snippet,
-                });
-                if hits.len() >= limit {
-                    return Ok(hits);
-                }
+        while let Some(row) = rows.next()? {
+            let url_tag_vec: Vec<u8> = row.get(0)?;
+            let visited_ms: i64 = row.get(1)?;
+            let nonce: Vec<u8> = row.get(2)?;
+            let ciphertext: Vec<u8> = row.get(3)?;
+            let url_tag: [u8; TAG_BYTES] =
+                url_tag_vec.try_into().map_err(|_| StorageError::Crypto)?;
+            let aad = build_aad(&profile_tag, &url_tag);
+            let plain = open_bytes(&self.keys.enc, &nonce, &aad, &ciphertext)?;
+            let parsed: Value = serde_json::from_slice(&plain).map_err(|_| StorageError::Crypto)?;
+            let url = parsed
+                .get("u")
+                .and_then(Value::as_str)
+                .ok_or(StorageError::Crypto)?;
+            let title = parsed.get("t").and_then(Value::as_str).unwrap_or_default();
+            let body = parsed.get("b").and_then(Value::as_str).unwrap_or_default();
+            if !text_matches_terms(title, body, &query.terms) {
+                continue;
             }
-            if i64::try_from(fetched).unwrap_or(0) < CANDIDATE_LIMIT {
+            let body_snippet = extract_snippet(body, &query.terms, MAX_SNIPPET_CHARS);
+            let snippet = if body_snippet.iter().any(|p| p.matched) || query.terms.is_empty() {
+                body_snippet
+            } else {
+                extract_snippet(title, &query.terms, MAX_SNIPPET_CHARS)
+            };
+            hits.push(FullTextHit {
+                url: url.to_owned(),
+                title: title.to_owned(),
+                visited_ms,
+                snippet,
+            });
+            if hits.len() >= limit {
                 break;
             }
         }

@@ -1,5 +1,3 @@
-use std::sync::mpsc;
-
 use ardia_browsing_core::history::DAY_MS;
 use ardia_browsing_core::history_index::parse_full_text_query;
 use ardia_storage::full_text::{
@@ -231,25 +229,18 @@ fn worker_handles_backpressure_search_and_full_wipe() {
     assert_eq!(worker.dropped_count(), 0);
     worker.flush();
 
-    let (tx, rx) = mpsc::sync_channel(1);
-    worker.search(
+    let rx = worker.search(
         "p1".to_owned(),
         parse_full_text_query("site:ardia.dev encrypted"),
         5,
-        tx,
     );
     let hits = rx.recv().unwrap().unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].url, "https://ardia.dev/docs");
 
-    let (zero_tx, _zero_rx) = mpsc::sync_channel(0);
-    worker.search(
-        "p1".to_owned(),
-        parse_full_text_query("encrypted"),
-        5,
-        zero_tx,
-    );
+    let delayed_rx = worker.search("p1".to_owned(), parse_full_text_query("encrypted"), 5);
     worker.flush();
+    assert_eq!(delayed_rx.recv().unwrap().unwrap().len(), 1);
 
     assert_eq!(
         worker
@@ -351,11 +342,14 @@ fn worker_invalidates_pending_index_jobs_on_purge() {
             now_ms: now,
         }));
     }
-    let _ = worker.purge_site("bank.example".to_owned()).recv().unwrap();
+    let _ = worker
+        .purge_site("bank.example".to_owned())
+        .recv()
+        .unwrap()
+        .unwrap();
     worker.flush();
 
-    let (tx, rx) = mpsc::sync_channel(1);
-    worker.search("p1".to_owned(), parse_full_text_query("banking"), 10, tx);
+    let rx = worker.search("p1".to_owned(), parse_full_text_query("banking"), 10);
     assert!(rx.recv().unwrap().unwrap().is_empty());
     worker.wipe_and_stop().unwrap();
 }

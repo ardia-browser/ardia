@@ -190,14 +190,15 @@ impl FullTextWorker {
         profile: String,
         query: ParsedQuery,
         limit: usize,
-        reply: SyncSender<Result<Vec<FullTextHit>>>,
-    ) {
+    ) -> Receiver<Result<Vec<FullTextHit>>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.push_control(ControlOp::Search {
             profile,
             query,
             limit,
-            reply,
+            reply: tx,
         });
+        rx
     }
 
     pub fn purge_site(&self, domain: String) -> Receiver<Result<usize>> {

@@ -244,6 +244,15 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
 });
 
+test("every desktop window draws the scroll edge blur, as a group or over the painted frame (#16498, #16520)", () => {
+  const windows = rust("third_party/gpui").filter((path) => /impl PlatformWindow for/.test(production(read(path))) && !/headless|platform\/test/.test(path));
+  assert.equal(windows.length, 4, windows.join(", "));
+  for (const path of windows) {
+    const bodies = rustFns(withoutComments(production(read(path)))).filter((fn) => ["blurs_painted_frame", "composites_opacity_groups"].includes(fn.name)).map((fn) => fn.body);
+    assert.ok(bodies.some((body) => !/^\{?\s*false\s*\}?$/.test(body)), `${path}: with_scroll_blur would paint no blur here and say nothing`);
+  }
+});
+
 test("a Windows window the app dropped reports no hover, exit, popup input or hit test while its HWND waits for destruction (#16380)", () => {
   const src = "third_party/gpui/gpui_windows/src";
   const guarded = [["events.rs", "report_hovered"], ["events.rs", "send_mouse_exit"], ["events.rs", "handle_hit_test_msg"], ["fast/popup_host/panel.rs", "dispatch"]];

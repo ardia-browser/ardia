@@ -1305,6 +1305,10 @@ impl PlatformWindow for WindowsWindow {
         ))
     }
 
+    fn blurs_painted_frame(&self) -> bool {
+        true
+    }
+
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
         self.state.renderer.borrow().sprite_atlas()
     }

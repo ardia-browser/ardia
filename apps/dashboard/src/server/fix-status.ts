@@ -2,7 +2,7 @@ import { compareVersions } from "../lib/versions.ts";
 import type { Release } from "./github.ts";
 
 const DAY = 86_400_000;
-const APP_VERSION = /^\d+\.\d+\.\d+(-nightly\.\d+)?$/;
+export const APP_VERSION = /^\d+\.\d+\.\d+(-nightly\.\d+)?$/;
 
 export type Issue = { number: number; state: "open" | "closed"; reason: string; closedAt: number | null; title: string; url: string };
 

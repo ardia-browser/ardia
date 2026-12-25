@@ -763,7 +763,7 @@ impl WaylandWindowState {
             size: self.bounds.size,
             radii: self.client_corner_radii,
             scale: self.scale,
-            focused: self.active,
+            focused: self.fast_shadow.activated,
         }
     }
 
@@ -1866,6 +1866,8 @@ impl WaylandWindowStatePtr {
                     Some(size(px(width as f32), px(height as f32)))
                 };
 
+                self.state.borrow_mut().fast_shadow.activated =
+                    crate::fast::window_shadow::is_activated(&states);
                 let states = extract_states::<xdg_toplevel::State>(&states);
 
                 let mut tiling = Tiling::default();
@@ -2271,9 +2273,6 @@ impl WaylandWindowStatePtr {
     pub fn set_focused(&self, focus: bool) {
         crate::fast::popup_host::wayland::activated(self, focus);
         self.state.borrow_mut().active = focus;
-        if self.state.borrow().fast_shadow.wanted {
-            self.request_redraw();
-        }
         if focus && self.frame_callbacks.borrow().requested.is_some() {
             self.arm_frame_timeout();
         }

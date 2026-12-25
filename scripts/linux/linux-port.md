@@ -1498,8 +1498,8 @@ longer reached from the GPUI app.
     On a tiling desktop (`XDG_CURRENT_DESKTOP`, the list in `client_frame.rs`) the outer corners stay square even in
     Ardia's own frame: niri grants the client frame Ardia asks for and then doesn't report the window as tiled. The
     desktop's own border radius then clips the window.
-  - **Window shadow.** On Wayland a floating window in Ardia's own frame gets libadwaita's shadow, softer when it isn't
-    focused, and its faint inner line (`fast/window_shadow.rs` in `gpui_linux`, `client_frame::decorate`). The shadow
+  - **Window shadow.** On Wayland a floating window in Ardia's own frame gets libadwaita's shadow, softer when the
+    desktop doesn't call it activated, and its faint inner line (`fast/window_shadow.rs` in `gpui_linux`, `client_frame::decorate`). The shadow
     is eight click-through subsurfaces around the window, cut from one shared image, so the window keeps its size and
     a resize only moves and stretches them. Don't use `set_client_inset` for it: that makes the window itself bigger
     and moves every page. There is no shadow in a maximized or full-screen window, in a frame the desktop draws, on a

@@ -62,6 +62,21 @@ fn a_shadow_needs_a_floating_window_in_its_own_frame() {
 }
 
 #[test]
+fn focus_follows_what_the_desktop_calls_the_active_window() {
+    use xdg_toplevel::State;
+    let states = |states: &[State]| -> Vec<u8> {
+        states
+            .iter()
+            .flat_map(|state| u32::from(*state).to_ne_bytes())
+            .collect()
+    };
+    assert!(is_activated(&states(&[State::Activated])));
+    assert!(is_activated(&states(&[State::Resizing, State::Activated])));
+    assert!(!is_activated(&states(&[])));
+    assert!(!is_activated(&states(&[State::Resizing, State::TiledLeft])));
+}
+
+#[test]
 fn the_pieces_surround_the_window_once_and_leave_tiled_edges_bare() {
     let (width, height) = (300, 200);
     for bits in 0..16 {

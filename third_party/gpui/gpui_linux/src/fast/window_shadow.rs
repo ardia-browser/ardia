@@ -6,7 +6,10 @@ use wayland_client::{
     QueueHandle,
     protocol::{wl_buffer, wl_compositor, wl_shm, wl_subcompositor, wl_subsurface, wl_surface},
 };
-use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::{
+    wp::viewporter::client::{wp_viewport, wp_viewporter},
+    xdg::shell::client::xdg_toplevel,
+};
 
 use crate::linux::WaylandClientStatePtr;
 
@@ -124,6 +127,11 @@ impl ShadowFrame {
             pieces: pieces(width, height, self.tiling),
         })
     }
+}
+
+pub(crate) fn is_activated(states: &[u8]) -> bool {
+    let activated = u32::from(xdg_toplevel::State::Activated).to_ne_bytes();
+    states.as_chunks::<4>().0.contains(&activated)
 }
 
 fn pieces(width: i32, height: i32, tiling: Tiling) -> [Option<Piece>; PIECES] {
@@ -318,6 +326,7 @@ impl ShadowSurface {
 #[derive(Default)]
 pub(crate) struct WindowShadow {
     pub(crate) wanted: bool,
+    pub(crate) activated: bool,
     surfaces: Vec<ShadowSurface>,
     images: Vec<(Image, wl_buffer::WlBuffer)>,
     shown: Option<Shown>,

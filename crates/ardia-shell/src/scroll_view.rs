@@ -1,8 +1,10 @@
 use std::cell::Cell;
+use std::rc::Rc;
 
-use gpui::{AnyElement, App, Bounds, Pixels, Point, Window, div, point, prelude::*, px};
+use gpui::{AnyElement, App, Bounds, Context, Pixels, Point, Window, div, point, prelude::*, px};
 use serde_json::json;
 
+use crate::live_zoom::{ANSWER_TIMEOUT, LiveZoom, ZoomAnswer, ZoomGesture, ZoomLimits, magnified};
 use crate::materialize::{gesture_phase, pinch_payload, scroll_payload};
 use crate::{Coalesce, NativeWidget, WidgetContext, WidgetEmitter};
 
@@ -36,9 +38,21 @@ struct ScrollState {
     handle: gpui::ScrollHandle,
     nonce: Cell<Option<f64>>,
     last: Cell<Option<Viewport>>,
+    zoom: Rc<LiveZoom>,
 }
 
 impl ScrollState {
+    fn give_up_unanswered(&self, gesture: ZoomGesture, cx: &Context<Self>) {
+        let zoom = self.zoom.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ANSWER_TIMEOUT).await;
+            if zoom.give_up(gesture) {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+
     fn scroll_to(&self, nonce: Option<f64>, left: Option<f64>, top: Option<f64>) {
         if self.nonce.replace(nonce) == nonce || nonce.is_none() {
             return;
@@ -76,11 +90,17 @@ fn localize(payload: &mut serde_json::Value, position: Point<Pixels>, handle: &g
 
 impl NativeWidget for ScrollViewWidget {
     fn props_type(&self) -> &str {
-        r#"{ direction?: "vertical" | "horizontal" | "both"; scrollTop?: number; scrollLeft?: number; scrollNonce?: number }"#
+        r#"{ direction?: "vertical" | "horizontal" | "both"; scrollTop?: number; scrollLeft?: number; scrollNonce?: number; zoomGesture?: number; zoomScale?: number; zoomMin?: number; zoomMax?: number; zoomFits?: boolean }"#
     }
 
     fn accepts_children(&self) -> bool {
         true
+    }
+
+    fn doc(&self) -> Option<&str> {
+        Some(
+            "A scrolling area. With onZoom it magnifies its own content while the user pinches: each zoom event has the gesture and its scale so far, and the view answers by drawing at that scale with zoomGesture and zoomScale set to the ones it drew. zoomMin and zoomMax bound the scale from the current size, and zoomFits says the content is centered.",
+        )
     }
 
     fn events(&self) -> &[(&'static str, &'static str)] {
@@ -91,13 +111,17 @@ impl NativeWidget for ScrollViewWidget {
             ),
             ("pinch", "PinchPayload & { localX: number; localY: number }"),
             (
+                "zoom",
+                "{ gesture: number; scale: number; localX: number; localY: number; phase: GesturePhase }",
+            ),
+            (
                 "wheel",
                 "ScrollPayload & { x: number; y: number; localX: number; localY: number; phase: GesturePhase }",
             ),
         ]
     }
 
-    fn render(&self, cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
+    fn render(&self, mut cx: WidgetContext<'_>, window: &mut Window, app: &mut App) -> AnyElement {
         let state = window.use_keyed_state(cx.id.clone(), app, |_, _| ScrollState::default());
         let memory = state.read(app);
         memory.scroll_to(
@@ -106,9 +130,14 @@ impl NativeWidget for ScrollViewWidget {
             cx.prop_f64("scrollTop"),
         );
         let handle = memory.handle.clone();
+        let zoom = cx.emitter.listens("zoom").then(|| memory.zoom.clone());
+        if zoom.is_none() {
+            memory.zoom.forget();
+        }
         let mut viewport = div().size_full().overflow_hidden();
         if cx.emitter.listens("viewport") {
             let emitter = cx.emitter.clone();
+            let state = state.clone();
             viewport = viewport.on_children_prepainted(move |_, window, app| {
                 state.read(app).report(window.scale_factor(), &emitter);
             });
@@ -124,14 +153,52 @@ impl NativeWidget for ScrollViewWidget {
                 emitter.emit("pinch", &payload);
             });
         }
+        let mut children = std::mem::take(&mut cx.children);
+        if let Some(zoom) = zoom {
+            let answer = ZoomAnswer::new(cx.prop_f64("zoomGesture"), cx.prop_f64("zoomScale"));
+            let pinched = zoom.drawn(answer).unwrap_or((Point::default(), 1.0));
+            let fits = cx.props.get("zoomFits");
+            let centered = fits.and_then(serde_json::Value::as_bool) == Some(true);
+            let still = Rc::default();
+            children = children
+                .into_iter()
+                .map(|child| {
+                    magnified(child, &handle, pinched, centered, &still).into_any_element()
+                })
+                .collect();
+            let limits = ZoomLimits::new(cx.prop_f64("zoomMin"), cx.prop_f64("zoomMax"));
+            let emitter = cx.emitter.clone();
+            let handle = handle.clone();
+            viewport = viewport.on_pinch(move |event, _, app| {
+                let at = event.position - handle.bounds().origin;
+                let Some(gesture) = zoom.pinch(event.delta, event.phase, at, limits) else {
+                    return;
+                };
+                let mode = if gesture.ended {
+                    Coalesce::Never
+                } else {
+                    Coalesce::Latest
+                };
+                let heard = emitter
+                    .post("zoom", &gesture.payload(event.phase), mode)
+                    .is_some();
+                state.update(app, |state, cx| {
+                    if gesture.ended {
+                        if heard {
+                            state.give_up_unanswered(gesture, cx);
+                        } else {
+                            zoom.give_up(gesture);
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        }
         let direction = cx
             .props
             .get("direction")
             .and_then(serde_json::Value::as_str);
-        let viewport = viewport
-            .id(cx.id)
-            .track_scroll(&handle)
-            .children(cx.children);
+        let viewport = viewport.id(cx.id).track_scroll(&handle).children(children);
         let viewport = match direction {
             Some("horizontal") => viewport.overflow_x_scroll(),
             Some("both") => {

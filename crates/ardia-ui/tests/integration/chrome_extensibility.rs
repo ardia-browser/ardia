@@ -29,6 +29,8 @@ use gpui::{
 };
 use serde_json::json;
 
+#[path = "chrome_extensibility/scroll_zoom.rs"]
+mod scroll_zoom;
 #[path = "chrome_extensibility/sidebar.rs"]
 mod sidebar_slots;
 #[path = "chrome_extensibility/surfaces.rs"]

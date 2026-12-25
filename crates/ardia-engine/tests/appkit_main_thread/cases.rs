@@ -1207,7 +1207,8 @@ mod appkit {
             bookmarks: MenuBookmarks {
                 bar: vec![link("first"), folder],
                 ..MenuBookmarks::default()
-            },
+            }
+            .into(),
             ..context()
         });
         bar.install().map_err(|e| e.to_string())?;

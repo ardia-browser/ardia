@@ -896,6 +896,19 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
+test("a macOS window shows a renewed layer only together with its first frame, and never under the window lock", () => {
+  const folder = "third_party/gpui/gpui_macos/src/window";
+  const fns = rustFns(maskLiterals(production(read(`${folder}.rs`))));
+  const body = (name, has) => fns.find((fn) => fn.name === name && has.test(fn.body)).body;
+  assert.match(body("recover_frame_source", /needs_new_layer/), /^[^;]*show_renewed_layer\(&self\.0\);[^]*release_chrome_surfaces\(\)[^]*lock\.stop_display_link\(\);\s*if lock\s*\.silent_links\s*\.needs_new_layer\([^]*?lock\.renew_layer\(\);\s*\}\s*lock\.start_display_link\(&self\.0\);/);
+  assert.match(body("show_renewed_layer", /setLayer/), /layer\.retain\(\)\)\s*\};\s*liquid_glass::with_disabled_actions\([^]*addSublayer\([^]*setLayer: &\*renewed\]/, "setLayer: can call back into the view, which takes the window lock");
+  assert.match(body("renew_layer", /forget_layer/), /self\.present_mode\.is_direct\(\)\s*&& self\.renderer\.renew_layer\(\)/, "without direct drawing nothing could draw the first frame while no link may start");
+  assert.match(body("draw_scene", /chrome_transaction/), /let material_changes = needs_full_layout\s*\|\| this\.renewed_layer_unseen\b/, "the first frame of a renewed layer presents with the transaction that shows the layer, also when nothing in the scene changed");
+  assert.match(body("present_and_place", /show_renewed_layer/), /drop\(this\);\s*show_renewed_layer\(&self\.0\);\s*native_views::apply_layout\(/);
+  assert.match(maskLiterals(production(read(`${folder}/deferred_presents.rs`))), /let renewed = super::show_renewed_layer\(window_state\);\s*super::liquid_glass::with_disabled_actions\(\|\| \{\s*present\.present\(\);[^]*?set_presents_with_transaction\(keep_transactional\);\s*if renewed && !in_gesture && lock\.frame_demand\.pending\(\) \{\s*lock\.start_display_link\(window_state\);/, "no link could start while the new layer waited for its frame");
+  assert.match(body("attach_display_link", /MetalFrameSource/), /\|\| self\.renewed_layer_unseen\b/, "macOS never calls a link made for a layer that isn't on screen");
+});
+
 test("macOS screen rates are read in one place, whose worker never asks for the display mode, since macOS can answer late after a wake (#14361)", () => {
   const dir = "third_party/gpui/gpui_macos/src";
   const rates = `${dir}/screen_rates.rs`;

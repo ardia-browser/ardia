@@ -11,6 +11,7 @@ mod macos {
     mod layout_cycle;
     mod native_hits;
     mod parked_window;
+    mod renewed_layer;
 
     use gpui::{
         BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Bounds,
@@ -141,6 +142,8 @@ mod macos {
         hosted_window_can_be_replaced_at_once,
         hosted_window_will_close_stops_display_link_immediately,
         recovery_draws_the_owed_frame_without_a_display_link,
+        a_link_whose_drawables_never_come_back_draws_again =
+            renewed_layer::a_link_whose_drawables_never_come_back_draws_again,
         a_hidden_first_frame_stays_quiet_after_its_drawable_lands,
         own_window_tears_down_with_its_glass,
         own_window_presents_material_changes_with_the_transaction,

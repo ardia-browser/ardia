@@ -2096,6 +2096,8 @@ def windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
 
 
 def uses_platform_test_inputs(text, platform, filesystem=False):
+    if 'env!("CARGO_MANIFEST_DIR")' in text and '.join("src")' in text:
+        return True
     if filesystem and FILESYSTEM_CALL.search(text):
         return True
     if platform == "macos":

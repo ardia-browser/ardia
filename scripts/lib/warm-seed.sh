@@ -50,10 +50,11 @@ ardia_tidy_target() {
   stamp=$target/.ardia-tidied
   [[ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]] || return 0
   [[ -e "$target/CACHEDIR.TAG" || -e "$target/.rustc_info.json" ]] || return 0
-  : >"$stamp" 2>/dev/null || return 0
+  find "$stamp" -mmin +1439 -delete 2>/dev/null
+  (set -C && : >"$stamp") 2>/dev/null || return 0
   lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
   said=$(node "$lib/../agent/build-folders" --tidy "$target" 2>&1 >/dev/null) || status=$?
-  if [[ $status == 75 ]]; then /usr/bin/touch -A -230000 "$stamp" 2>/dev/null || true
+  if [[ $status == 75 ]]; then /usr/bin/touch -h -A -230000 "$stamp" 2>/dev/null || true
   elif [[ -n "$said" ]]; then printf '%s\n' "$said" >&2; fi
   return 0
 }

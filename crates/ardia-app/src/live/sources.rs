@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use ardia_state::live::documents::{
-    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive, map_drive_reply,
-    map_notion, notion_search_body,
+    CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive_reply, map_notion,
+    notion_search_body,
 };
 use ardia_state::live::github::{
     self as gh, DETAILS_PAGE, Listing, SEARCH_AUTHORED, SEARCH_DIRECT, SEARCH_REVIEW,
@@ -1820,7 +1820,7 @@ mod tests {
             google_tokens_of(&secrets.get("mock:gdrive").unwrap_or_default()).expect("saved");
         assert_eq!(saved.access_token, "new");
         assert_eq!(saved.expires_at, 61_000);
-        let recency_items = map_drive(&json!({
+        let recency_items = ardia_state::live::documents::map_drive(&json!({
             "files": [
                 {"id": "older-mod-recent-view", "name": "Viewed", "mimeType": "application/pdf", "webViewLink": "https://d/1", "modifiedTime": "2026-01-01T00:00:00Z", "viewedByMeTime": "2026-06-01T00:00:00Z"},
                 {"id": "newer-mod", "name": "Modified", "mimeType": "application/pdf", "webViewLink": "https://d/2", "modifiedTime": "2026-02-01T00:00:00Z"}

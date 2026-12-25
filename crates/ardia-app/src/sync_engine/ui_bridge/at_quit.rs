@@ -160,6 +160,34 @@ mod tests {
     }
 
     #[test]
+    fn a_quit_that_stops_sync_twice_reports_no_failed_save() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+                "stops-twice",
+            ))),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig {
+                data_dir: Some(data.path().to_owned()),
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(60);
+        super::super::engine(&app);
+        while super::super::running(&app).is_none() {
+            assert!(Instant::now() < deadline, "sync never starts");
+            app.pump();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.begin_shutdown());
+        let stopped = stop_before_returned_choices_by(&app, deadline);
+        assert_eq!(stopped, Settled::DONE);
+        assert_eq!(save_returned_choices_by(&app, deadline), Settled::DONE);
+    }
+
+    #[test]
     fn a_second_try_behind_a_stuck_save_gives_up_at_the_deadline() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let data = tempfile::tempdir().unwrap();

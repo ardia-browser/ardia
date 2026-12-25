@@ -19,10 +19,10 @@ mod macos {
     use ardia_engine::{ArmedPanel, Rgba};
     use ardia_state::TabId;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObjectProtocol};
-    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Imp, Method, NSObjectProtocol, Sel};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
     use objc2_app_kit::NSView;
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString};
     use objc2_web_kit::{
         WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
         WKWebViewConfiguration, WKWebpagePreferences,
@@ -54,6 +54,7 @@ mod macos {
 <script>for (const field of document.querySelectorAll("input")) field.addEventListener("change", () => { document.body.dataset[field.id] = [...field.files].map((f) => f.name).join(","); });</script>"#;
     const THEME: &str = r##"<!doctype html><html><head><title>Theme removal</title><meta name="theme-color" content="#2E86DE"></head><body style="margin:0;background:#1E5A3C;min-height:1000px">Theme removal</body></html>"##;
     const LONG_PROMPT: &str = r#"<!doctype html><title>long-prompt</title><script>addEventListener("load", () => setTimeout(() => { const value = "https://example.com/" + "reading-list/".repeat(12) + "end"; const kept = prompt("Edit Pinned Page", value) === value; const cancelled = prompt("Edit Pinned Page", value) === null; document.title = kept && cancelled ? "prompt-kept-then-cancelled" : "prompt-mismatch"; }, 0));</script>"#;
+    const EDITORS: &str = r#"<!doctype html><title>editors</title><p id="reading" tabindex="0">reading</p><canvas id="canvas" tabindex="0"></canvas><input id="readonly" readonly value="fixed"><input id="field"><input id="secret" type="password"><textarea id="area"></textarea><div id="rich" contenteditable></div><iframe id="framed" srcdoc="<body contenteditable></body>"></iframe>"#;
     const PICKER: &str = include_str!("../../assets/content_blocker/element_picker.js");
 
     fn picker_page() -> String {
@@ -180,6 +181,7 @@ mod macos {
             ),
             "/upload" | "/upload?again" => ("200 OK", "text/html", "", UPLOAD.as_bytes().to_vec()),
             "/theme" => ("200 OK", "text/html", "", THEME.as_bytes().to_vec()),
+            "/editors" => ("200 OK", "text/html", "", EDITORS.as_bytes().to_vec()),
             "/picker" => ("200 OK", "text/html", "", picker_page().into_bytes()),
             "/popup" | "/allowed-popup" => ("200 OK", "text/html", "", b"<title>popup</title>".to_vec()),
             "/cookie-popper" => (
@@ -586,6 +588,185 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             unsafe {
                 let _: () = msg_send![&*window, close];
             }
+        }
+    }
+
+    static ACTING_KEY_WINDOW: std::sync::atomic::AtomicPtr<AnyObject> =
+        std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C-unwind" fn acting_key_window(_: &AnyObject, _: Sel) -> *mut AnyObject {
+        ACTING_KEY_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    struct ActingKeyWindow {
+        method: &'static Method,
+        previous: Imp,
+    }
+
+    impl ActingKeyWindow {
+        fn install(window: &AnyObject) -> Self {
+            let window = std::ptr::from_ref(window).cast_mut();
+            ACTING_KEY_WINDOW.store(window, std::sync::atomic::Ordering::SeqCst);
+            let method = class!(NSApplication)
+                .instance_method(sel!(keyWindow))
+                .expect("NSApplication answers keyWindow");
+            let acting =
+                acting_key_window as extern "C-unwind" fn(&AnyObject, Sel) -> *mut AnyObject;
+            let previous = unsafe {
+                method.set_implementation(std::mem::transmute::<
+                    extern "C-unwind" fn(&AnyObject, Sel) -> *mut AnyObject,
+                    Imp,
+                >(acting))
+            };
+            Self { method, previous }
+        }
+    }
+
+    impl Drop for ActingKeyWindow {
+        fn drop(&mut self) {
+            unsafe { self.method.set_implementation(self.previous) };
+            ACTING_KEY_WINDOW.store(std::ptr::null_mut(), std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn undo_in_a_webkit_page_reopens_a_tab_only_outside_its_editors(run: &mut Run, base: &str) {
+        use ardia_app::coordinator::{AppCoordinator, CoordinatorConfig};
+        use ardia_app::undo_reopen::key_responder_edits_text;
+        use ardia_state::actions::{Action, NewTab};
+        use ardia_state::windows::WindowKind;
+        use ardia_state::{
+            BrowserState, BrowserStore, ids::IdGen, persistence::session::SessionData,
+        };
+
+        const CLOSED: &str = "https://closed.example/";
+        let _scope = ardia_app::control_scope::ControlScope::isolated();
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::from_session(SessionData::fresh(Default::default()), 0),
+            IdGen::with_launch("webkit-undo"),
+        ));
+        let app = AppCoordinator::new(
+            store,
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let act = |action| app.dispatch_action(action).expect("action");
+        act(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: None,
+            url: Some("https://kept.example/".into()),
+            frame: None,
+        });
+        let browser_window = app.store().snapshot().window_order[0].clone();
+        let closing = act(Action::NewTab {
+            window: browser_window.clone(),
+            tab: NewTab {
+                url: Some(CLOSED.into()),
+                ..NewTab::default()
+            },
+        })
+        .tab
+        .expect("a tab to close");
+        act(Action::CloseTabs {
+            tabs: vec![closing],
+            last_closes_window: false,
+        });
+        let reopened = || {
+            app.store()
+                .snapshot()
+                .view_tabs(browser_window.as_str(), None)
+                .iter()
+                .any(|tab| tab.url == CLOSED)
+        };
+
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let tab = TabId::new("webkit-undo");
+        page::open(spec(&tab, format!("{base}/editors"), &seen));
+        let loaded = wait(10, titled(&seen, "editors"));
+        let (Some(window), Some(web)) = (host_in_window(&tab), page::web_of(&tab)) else {
+            page::close(&tab);
+            run.check("the WebKit undo test page mounts in a window", false);
+            return;
+        };
+        let focused: bool = unsafe { msg_send![&*window, makeFirstResponder: &*web] };
+        run.check(
+            "the WebKit undo test page loads and takes the keyboard",
+            loaded && focused,
+        );
+        let acting = ActingKeyWindow::install(&window);
+        let focus = |id: &str| {
+            let _ = evaluated_on(
+                &tab,
+                &format!(
+                    "const chosen = document.getElementById(\"{id}\"); chosen.focus(); chosen.contentDocument?.body.focus(); post(\"result\", \"1\")"
+                ),
+            );
+        };
+        for (id, edits) in [
+            ("field", true),
+            ("readonly", false),
+            ("secret", true),
+            ("canvas", false),
+            ("rich", true),
+            ("reading", false),
+            ("framed", true),
+            ("reading", false),
+        ] {
+            focus(id);
+            let owner = if edits { "the page" } else { "Ardia" };
+            run.check(
+                &format!("with #{id} focused in a WebKit page, undo belongs to {owner}"),
+                wait(5, || key_responder_edits_text() == edits),
+            );
+        }
+
+        focus("area");
+        let text = || {
+            evaluated_on(
+                &tab,
+                "post(\"result\", document.getElementById(\"area\").value)",
+            )
+        };
+        wait(2, key_responder_edits_text);
+        unsafe {
+            let _: () = msg_send![
+                &*web,
+                insertText: &*NSString::from_str("typed"),
+                replacementRange: NSRange::new(NSNotFound as usize, 0)
+            ];
+        }
+        let typed = wait(5, || text().as_deref() == Some("typed"));
+        let _ = app.run_command("std:undo:", None);
+        let undone = typed && wait(5, || text().as_deref() == Some(""));
+        run.check(
+            "undo while typing in a WebKit page takes back the typing",
+            undone,
+        );
+        let stayed_closed = !reopened();
+        run.check(
+            "undo while typing in a WebKit page leaves the closed tab closed",
+            stayed_closed,
+        );
+        let _ = app.run_command("std:redo:", None);
+        run.check(
+            "redo while typing in a WebKit page brings the typing back",
+            undone && wait(5, || text().as_deref() == Some("typed")),
+        );
+        focus("reading");
+        wait(5, || !key_responder_edits_text());
+        let _ = app.run_command("std:undo:", None);
+        run.check(
+            "undo outside a WebKit page's editors reopens the closed tab",
+            stayed_closed && reopened() && text().as_deref() == Some("typed"),
+        );
+
+        drop(acting);
+        page::close(&tab);
+        web.removeFromSuperview();
+        unsafe {
+            let _: () = msg_send![&*window, close];
         }
     }
 
@@ -2306,6 +2487,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(base, server),
         webkit_switch_frame_follows_native_visibility(base),
         worker_opener_follows_native_visibility(base),
+        undo_in_a_webkit_page_reopens_a_tab_only_outside_its_editors(base),
     ];
 
     fn run_only(wanted: &str, run: &mut Run, base: &str, server: &Server) -> Result<(), String> {

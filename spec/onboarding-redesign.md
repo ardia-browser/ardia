@@ -64,7 +64,8 @@ Each heading and option label stands on its own. Keep status, errors and permiss
 | Windows (`shareTabsAcrossWindows`) | shared | separate | separate | separate | separate | separate | separate | separate | separate |
 | Top Apps grow (`balancedTopApps`) | on | off | on | off | off | off | off | off | off |
 | Peek (`peekModifier`) | ⇧-click | ⇧-click | ⌥-click | ⌥-click | ⌥-click | ⌥-click | ⌥-click | ⌥-click | ⇧-click |
-| ⌘Z reopens tab (`undoReopensClosedTab`) | on | off | off | off | off | off | off | off | off |
+| ⌘Z reopens tab (`undoReopensClosedTab`), Mac | on | default (on) | default (on) | default (on) | default (on) | default (on) | default (on) | default (on) | default (on) |
+| Ctrl+Z reopens tab (`undoReopensClosedTab`), Windows and Linux | on | off | off | off | off | off | off | off | default (off) |
 | ⌘-click makes a group (`cmdClickCreatesTabGroup`) | off | on | off | off | off | off | off | off | on |
 | Appearance (`appearance`) | auto | auto | auto | auto | auto | auto | auto | auto | auto |
 | Site color in tab bar (`extendWebsiteColor`) | off | on | off | off | off | on | off | off | on |

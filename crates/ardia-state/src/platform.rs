@@ -72,6 +72,10 @@ impl PlatformCapabilities {
         !self.0.is_mac()
     }
 
+    pub const fn sees_page_text_focus(self) -> bool {
+        self.0.is_mac()
+    }
+
     pub const fn native_onboarding_desktop(self) -> bool {
         self.0.is_mac()
     }
@@ -163,6 +167,7 @@ mod tests {
     fn platform_profiles_capture_each_os_contract() {
         let mac = PlatformProfile::for_os(Platform::Mac);
         assert!(!mac.capabilities.app_saves_frames());
+        assert!(mac.capabilities.sees_page_text_focus());
         assert!(mac.capabilities.tab_containers());
         assert!(mac.capabilities.webkit_engine_option());
         assert!(mac.capabilities.copy_screenshot());
@@ -189,6 +194,7 @@ mod tests {
         assert!(windows.capabilities.async_import_refresh());
         assert!(!windows.capabilities.updater_explains_not_set_up());
         assert!(windows.capabilities.app_saves_frames());
+        assert!(!windows.capabilities.sees_page_text_focus());
         assert_eq!(windows.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(windows.chrome.floating_kind, FloatingWindowKind::Normal);
         assert!(!windows.chrome.inline_delete_profile_dialog);
@@ -208,6 +214,7 @@ mod tests {
         assert!(linux.capabilities.async_import_refresh());
         assert!(!linux.capabilities.updater_explains_not_set_up());
         assert!(linux.capabilities.app_saves_frames());
+        assert!(!linux.capabilities.sees_page_text_focus());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(linux.chrome.floating_kind, FloatingWindowKind::Floating);
         assert!(linux.chrome.inline_delete_profile_dialog);

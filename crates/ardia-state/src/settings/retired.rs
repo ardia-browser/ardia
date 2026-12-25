@@ -37,7 +37,7 @@ pub struct RetiredDefault {
     pub waits_for_sync: bool,
 }
 
-pub const RETIRED_DEFAULTS: [RetiredDefault; 5] = [
+pub const RETIRED_DEFAULTS: [RetiredDefault; 6] = [
     RetiredDefault {
         key: "hideToolbarWhileScrolling",
         old: RetiredValue::Bool(true),
@@ -67,6 +67,12 @@ pub const RETIRED_DEFAULTS: [RetiredDefault; 5] = [
         old: RetiredValue::Str("system"),
         applied: "pageScrollBars:thinByDefault",
         waits_for_sync: false,
+    },
+    RetiredDefault {
+        key: "undoReopensClosedTab",
+        old: RetiredValue::Bool(false),
+        applied: "undoReopensClosedTab:onByDefaultOnMac",
+        waits_for_sync: true,
     },
 ];
 

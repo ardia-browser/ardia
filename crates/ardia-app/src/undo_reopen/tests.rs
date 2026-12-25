@@ -77,18 +77,24 @@ fn an_open_find_bar_in_a_peek_keeps_undo_and_redo_off_the_tabs() {
 }
 
 #[test]
-fn undo_reopens_a_tab_only_when_asked_and_nothing_edits_text() {
+fn undo_reopens_a_tab_only_while_the_setting_is_on_and_nothing_edits_text() {
     let (mut state, ids) = browser();
-    assert!(!history_key_acts_on_tabs(&state, false, false, true));
-    act(
-        &mut state,
-        &ids,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("undoReopensClosedTab", true),
-            from_sync: false,
-        },
+    assert_eq!(
+        history_key_acts_on_tabs(&state, false, false, true),
+        ardia_state::platform::Platform::current().is_mac()
     );
-    assert!(history_key_acts_on_tabs(&state, false, false, true));
+    assert!(!history_key_acts_on_tabs(&state, true, false, true));
+    for on in [false, true] {
+        act(
+            &mut state,
+            &ids,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("undoReopensClosedTab", on),
+                from_sync: false,
+            },
+        );
+        assert_eq!(history_key_acts_on_tabs(&state, false, false, true), on);
+    }
     assert!(!history_key_acts_on_tabs(&state, true, false, true));
     assert!(!history_key_acts_on_tabs(&state, false, false, false));
     let window = state.window_order[0].clone();

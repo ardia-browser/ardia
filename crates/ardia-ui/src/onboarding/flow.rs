@@ -264,7 +264,6 @@ impl Source {
                 "shareTabsAcrossWindows": false,
                 "balancedTopApps": false,
                 "peekModifier": "shift",
-                "undoReopensClosedTab": false,
                 "appearance": "auto",
                 "extendWebsiteColor": true,
                 "hideToolbarWhileScrolling": true,
@@ -313,7 +312,6 @@ impl Source {
                 "shareTabsAcrossWindows": false,
                 "balancedTopApps": true,
                 "peekModifier": "alt",
-                "undoReopensClosedTab": false,
                 "cmdClickCreatesTabGroup": false,
                 "appearance": "auto",
                 "extendWebsiteColor": false,
@@ -360,6 +358,9 @@ impl Source {
             }
             _ => {}
         }
+        if self != Source::Fresh && !Settings::default().undo_reopens_closed_tab {
+            values.entry("undoReopensClosedTab").or_insert(json!(false));
+        }
         values
     }
 }
@@ -384,7 +385,6 @@ fn classic_tabs() -> Map<String, Value> {
         "shareTabsAcrossWindows": false,
         "balancedTopApps": false,
         "peekModifier": "alt",
-        "undoReopensClosedTab": false,
         "cmdClickCreatesTabGroup": false,
         "appearance": "auto",
         "extendWebsiteColor": false,

@@ -342,15 +342,25 @@ export function needsMac(testFile, source) {
   return COMPARES_WITH_MAC.test(source) && !SAME_ON_LINUX.has(testFile);
 }
 
+const macNames = new Map();
+
+function macNamedPaths(testFile, source) {
+  const known = macNames.get(testFile);
+  if (known?.source === source) return known.named;
+  const named = namedPaths(testFile, source.replaceAll(".claude/skills/", ".agents/skills/"));
+  macNames.set(testFile, { source, named });
+  return named;
+}
+
 export function macTestFiles({ changedFiles, sources }) {
   const tests = [...sources].filter(([testFile, source]) => needsMac(testFile, source) && !RUN_BY_PERF_GATE.has(testFile));
   const all = !changedFiles || changedFiles.includes(MAC_WORKFLOW);
   const read = (changedFiles ?? []).filter((file) => MAC_SOURCE_PATTERN.test(file) && !TEST_FILE_PATTERN.test(file));
   return tests.filter(([testFile, source]) => {
     if (all || changedFiles.includes(testFile)) return true;
-    if (!read.length) return false;
+    const named = macNamedPaths(testFile, source);
+    if (changedFiles.some((file) => named.has(file))) return true;
     const script = testFile.replace(/\.test\.[cm]?[jt]s$/, "");
-    const named = namedPaths(testFile, source.replaceAll(".claude/skills/", ".agents/skills/"));
     return read.some((file) => file === script || file.startsWith(`${script}.`) || file.startsWith(`${script}-`) || namesFile(named, file, 3));
   }).map(([testFile]) => testFile).sort();
 }

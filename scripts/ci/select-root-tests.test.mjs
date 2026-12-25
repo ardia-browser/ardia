@@ -505,6 +505,8 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   }
   assert.ok(picked(".agents/skills/release/scripts/feed.sh").includes("scripts/release/feed-sh.test.mjs"));
   assert.ok(picked("scripts/dev-hot").includes("scripts/dev-hot.test.mjs"));
+  assert.ok(picked("packages/core-rs/scripts/build-xcframework.sh").includes("scripts/lib/cargo-path.test.mjs"), "a file named outside the script folders counts too");
+  assert.ok(picked("packages/ardiacore/prebuilt-engines.tsv").includes("packages/ardiacore/tests/engine-match.test.mjs"));
   assert.ok(picked("engine/ardiacore/src/ardia/core/ac_video_upscaling.mm").includes("packages/ardiacore/tests/video-upscaling.test.mjs"));
   for (const file of ["scripts/release/README.md", "crates/ardia-ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
   const all = picked(".github/workflows/macos-scripts.yml");

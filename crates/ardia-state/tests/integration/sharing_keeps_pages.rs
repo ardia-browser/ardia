@@ -124,17 +124,19 @@ fn unpinning_keeps_the_page_a_split_in_another_window_shows() {
                 w.set_pin(&mine, None);
                 check_invariants(&w.state);
                 let split = w.state.split_of(half.as_str()).map(|s| s.id.clone());
-                w.act(match last {
-                    "close one" => Action::CloseWindow {
+                assert_eq!(split.is_some(), pin == TabPin::TILE, "{case}");
+                let last_step = match last {
+                    "close one" => Some(Action::CloseWindow {
                         window: one.clone(),
-                    },
-                    "close two" => Action::CloseWindow {
+                    }),
+                    "close two" => Some(Action::CloseWindow {
                         window: two.clone(),
-                    },
-                    _ => Action::Unsplit {
-                        split: split.expect("the split stays"),
-                    },
-                });
+                    }),
+                    _ => split.map(|split| Action::Unsplit { split }),
+                };
+                if let Some(step) = last_step {
+                    w.act(step);
+                }
                 check_invariants(&w.state);
                 let closed = &w.state.closed;
                 for url in [FIRST, SECOND] {

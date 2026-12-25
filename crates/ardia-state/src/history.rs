@@ -175,6 +175,10 @@ impl History {
         self.entries.changed_since(&old.entries)
     }
 
+    pub fn oldest_visit(&self) -> Option<Millis> {
+        self.entries.oldest_visit()
+    }
+
     pub fn upsert(&mut self, entry: HistoryEntry) {
         self.entries.insert(entry);
         self.trim();

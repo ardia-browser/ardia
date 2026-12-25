@@ -207,6 +207,13 @@ impl Rows {
         self.len -= 1;
     }
 
+    pub fn oldest_visit(&self) -> Option<Millis> {
+        self.blocks
+            .iter()
+            .filter_map(|block| block.oldest().map(|(last_visit, _)| last_visit))
+            .min()
+    }
+
     pub fn remove_oldest(&mut self) {
         let victim = self
             .blocks

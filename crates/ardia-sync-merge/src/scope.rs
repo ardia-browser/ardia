@@ -117,10 +117,20 @@ impl BaseIndex {
     }
 }
 
+pub type Basis = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
+struct Extracted {
+    source: u64,
+    writes: u64,
+    joined: bool,
+    steady: bool,
+    basis: Option<Basis>,
+}
+
 #[derive(Default)]
 pub struct ScopeRuntime {
     base_index: Option<OnceLock<BaseIndex>>,
-    extracted: HashMap<String, (u64, u64, bool)>,
+    extracted: HashMap<String, Extracted>,
     base_writes: HashMap<String, u64>,
     touched: Option<(HashSet<String>, HashSet<String>)>,
     settling: parking_lot::Mutex<Vec<Box<dyn FnOnce() + Send>>>,
@@ -666,6 +676,8 @@ pub struct Extraction {
     pub keep_local: Option<KeyTest>,
     pub published: Option<Settle>,
     pub json: Option<JsonOf>,
+    pub basis: Option<Basis>,
+    pub only_gone: Option<IndexSet<String>>,
 }
 
 impl Extraction {
@@ -677,6 +689,8 @@ impl Extraction {
             keep_local: None,
             published: None,
             json: None,
+            basis: None,
+            only_gone: None,
         }
     }
 
@@ -708,6 +722,7 @@ pub struct ExtractContext<'a> {
     state: &'a ScopeState,
     overrides: Option<&'a super::apply_batches::Overrides>,
     queued: std::cell::OnceCell<HashSet<String>>,
+    settled: Option<Basis>,
     pub now: Millis,
 }
 
@@ -717,8 +732,13 @@ impl<'a> ExtractContext<'a> {
             state,
             overrides: None,
             queued: std::cell::OnceCell::new(),
+            settled: None,
             now,
         }
+    }
+
+    pub fn settled<T: std::any::Any>(&self) -> Option<&T> {
+        self.settled.as_deref()?.downcast_ref()
     }
 
     pub fn with_overrides(
@@ -1136,6 +1156,8 @@ struct Found {
     changes: Vec<Change>,
     settle: Option<Settle>,
     source: Option<u64>,
+    steady: bool,
+    basis: Option<Basis>,
 }
 
 #[derive(Clone, Copy)]
@@ -1160,22 +1182,35 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             changes: Vec::new(),
             settle: None,
             source: None,
+            steady: false,
+            basis: None,
         });
     }
+    let steady = !adopting && state.applying.is_none();
+    let mut settled = None;
     let prefix = adapter.prefix().to_owned();
     let source = adapter.extracts_only_from();
     if let Some(source) = source {
         let writes = state.base_writes_under(&prefix);
-        if state.runtime.extracted.get(&prefix) == Some(&(source, writes, state.joined)) {
-            return Some(Found {
-                changes: Vec::new(),
-                settle: None,
-                source: None,
-            });
+        if let Some(last) = state.runtime.extracted.get(&prefix)
+            && last.writes == writes
+            && last.joined == state.joined
+        {
+            if last.source == source {
+                return Some(Found {
+                    changes: Vec::new(),
+                    settle: None,
+                    source: None,
+                    steady: false,
+                    basis: None,
+                });
+            }
+            settled = last.basis.clone().filter(|_| steady && last.steady);
         }
     }
     let first = {
-        let cx = ExtractContext::new(state, now);
+        let mut cx = ExtractContext::new(state, now);
+        cx.settled = settled;
         adapter.extract(&cx)?
     };
     let extraction = if state.applying.is_some() {
@@ -1205,11 +1240,21 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         keep_local,
         published,
         json,
+        basis,
+        only_gone,
     } = extraction;
     let kept = |key: &str| keep_local.as_ref().is_some_and(|k| k(key));
     let mut changes = Vec::new();
     let deletable = if adopting {
         Vec::new()
+    } else if let Some(gone) = only_gone {
+        let mut gone: Vec<(usize, String)> = gone
+            .into_iter()
+            .filter(|key| !values.contains_key(key))
+            .filter_map(|key| Some((state.base.get_index_of(&key)?, key)))
+            .collect();
+        gone.sort_unstable();
+        gone.into_iter().map(|(_, key)| key).collect()
     } else {
         state.matching_base_keys(&prefix, |key| !values.contains_key(key))
     };
@@ -1260,6 +1305,8 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         changes,
         settle: published,
         source,
+        steady,
+        basis,
     })
 }
 
@@ -1339,11 +1386,14 @@ fn publish_adapter(
     if let Some(source) = found.source {
         let prefix = adapter.prefix().to_owned();
         let writes = state.base_writes_under(&prefix);
-        let joined = state.joined;
-        state
-            .runtime
-            .extracted
-            .insert(prefix, (source, writes, joined));
+        let extracted = Extracted {
+            source,
+            writes,
+            joined: state.joined,
+            steady: found.steady,
+            basis: found.basis,
+        };
+        state.runtime.extracted.insert(prefix, extracted);
     }
     if let Some(settle) = found.settle
         && !published.is_empty()

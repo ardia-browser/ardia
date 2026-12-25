@@ -1196,11 +1196,6 @@ async function gateHead(github, repo, sha, known, core, caches = {}) {
   return writeGate(github, repo, sha, reread.contexts.filter((context) => !isGateRun(context)), reread.verdict, core, reread.label);
 }
 
-async function gatePull(github, repo, pull, core) {
-  if (!pull || pull.state !== "OPEN") return null;
-  return gateHead(github, repo, pull.head, [pull.number], core);
-}
-
 function listedNumbers(listed, sha) {
   return (listed || []).filter((item) => item && item.head && item.head.sha === sha).map((item) => item.number);
 }
@@ -1469,7 +1464,6 @@ module.exports = {
   readPullContexts,
   openPullsAtHead,
   gateHead,
-  gatePull,
   sweep,
   serve,
   labels,

@@ -2354,12 +2354,6 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
     }
 
 
-def binary_filter_expr(data, allowed_binaries):
-    if len(allowed_binaries) == len(data["rust-suites"]):
-        return None
-    return " | ".join(f"binary_id(={bid})" for bid in allowed_binaries)
-
-
 def report(expected=(), ignored=(), passed=(), doctests=0, ignored_doctests=0):
     return {
         "expected": sorted(expected),

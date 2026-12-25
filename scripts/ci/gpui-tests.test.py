@@ -1258,7 +1258,7 @@ class DiscoveryTest(unittest.TestCase):
             },
         }
         with patch.object(gpui, "capture", return_value=json.dumps(fake)):
-            data, expected, ignored, _, allowed = gpui.list_nextest(
+            _, expected, ignored, _, allowed = gpui.list_nextest(
                 ["--locked"],
                 allowed_packages={"ardia-app"},
                 custom_harnesses=[("ardia-app", "refusal_dialog_attached")],
@@ -1266,7 +1266,6 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(expected, {"ardia-app/ardia_app/a"})
         self.assertEqual(ignored, set())
         self.assertEqual(allowed, ["ardia-app"])
-        self.assertEqual(gpui.binary_filter_expr(data, allowed), "binary_id(=ardia-app)")
         flt = gpui.standard_nextest_filter(["ardia-app", "ardia-engine"])
         self.assertIn("package(=ardia-app)", flt)
         self.assertIn("package(=ardia-engine)", flt)

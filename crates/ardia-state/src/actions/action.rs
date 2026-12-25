@@ -54,11 +54,16 @@ pub enum Action {
     CloseWindow {
         window: WindowId,
     },
+    ForgetWindow {
+        window: WindowId,
+    },
     TearOffTabs {
         tabs: Vec<TabId>,
         frame: Option<Frame>,
     },
     OpenLastWindowOrNew,
+    /// Restore the closed last window without reusing an existing window.
+    RestoreLastWindow,
     FocusWindow {
         window: WindowId,
     },

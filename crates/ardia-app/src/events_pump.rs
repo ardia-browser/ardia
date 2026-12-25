@@ -2560,6 +2560,20 @@ impl AppCoordinator {
     ) {
         let state_tab = state_tab.clone();
         let engine_new_tab = is_chromium_new_tab_page(&info.url);
+        let state = self.store.snapshot();
+        let unshown_window = self
+            .bridge
+            .lock()
+            .engine_made_unshown
+            .contains(state_window);
+        let hidden = unshown_window
+            || state.window(state_window.as_str()).is_none_or(|window| {
+                !crate::reconcile::shown_tabs(&state, window).contains(&state_tab)
+            });
+        let first = hidden
+            && state.tab(state_tab.as_str()).is_some_and(|listed| {
+                self.strip_is_empty(&state, state_window, &listed.profile_id)
+            });
         let page = if engine_new_tab {
             PageUpdate::default()
         } else {
@@ -2572,6 +2586,14 @@ impl AppCoordinator {
         };
         self.bind_tab_seen(&state_tab, tab, state_window, &info, page);
         self.forget_new_tab_offer(tab);
+        if hidden {
+            if let Some(engine) = self.engine() {
+                let _ = engine.note_shown(tab, false);
+            }
+            if let Some(engine_window) = self.engine_window(state_window) {
+                self.park_hidden_page(engine_window, tab, first);
+            }
+        }
         if engine_new_tab {
             self.arrive_on_engine_new_tab(&state_tab, tab, &info, NewTabHome::Opening);
         } else {

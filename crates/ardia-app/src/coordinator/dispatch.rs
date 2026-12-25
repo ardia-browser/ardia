@@ -40,6 +40,7 @@ impl AppCoordinator {
             | Action::RestoreClosed { .. }
             | Action::DeleteContainer { .. }
             | Action::OpenLastWindowOrNew
+            | Action::RestoreLastWindow
             | Action::ShareProfileData { .. } => Intent::of(&action, self),
             _ => Intent::None,
         };
@@ -156,6 +157,11 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("recently_closed_clears");
                     ardia_telemetry::counts::add("recently_closed_entries_cleared", gone);
                 }
+            }
+            Action::FocusWindow { window }
+                if self.bridge.lock().engine_made_unshown.remove(window) =>
+            {
+                self.mark_dirty();
             }
             _ => {}
         }
@@ -469,7 +475,8 @@ impl Intent {
             | Action::OpenBackgroundWindow { .. } => Intent::ShowsProfile,
             Action::ReopenClosed { .. }
             | Action::RestoreClosed { .. }
-            | Action::OpenLastWindowOrNew => Intent::MayRevealProfile(
+            | Action::OpenLastWindowOrNew
+            | Action::RestoreLastWindow => Intent::MayRevealProfile(
                 coordinator
                     .store
                     .read(crate::password_app_pairing::shown_profiles),

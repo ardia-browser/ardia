@@ -7,6 +7,9 @@ use crate::platform::window_present::{flush_ca_transaction, order_window_inactiv
 
 impl AppCoordinator {
     pub(crate) fn window_presentation(&self, window: &WindowId) -> Presentation {
+        if self.bridge.lock().engine_made_unshown.contains(window) {
+            return Presentation::KeepHidden;
+        }
         let focused = self.store().snapshot().focus_order.first() == Some(window);
         if focused && !self.config().background {
             Presentation::Activate
@@ -55,7 +58,11 @@ fn present_browser_with(
     order_inactive: impl FnOnce(&mut gpui::Window) -> bool,
     cx: &mut App,
 ) {
-    if coordinator.window_presentation(window) == Presentation::ShowInactive {
+    let presentation = coordinator.window_presentation(window);
+    if presentation == Presentation::KeepHidden {
+        return;
+    }
+    if presentation == Presentation::ShowInactive {
         let ordered = presented_browser
             && handle
                 .update(cx, |_, native_window, _| order_inactive(native_window))

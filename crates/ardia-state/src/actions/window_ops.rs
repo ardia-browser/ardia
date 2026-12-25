@@ -331,6 +331,15 @@ impl Tx<'_> {
     }
 
     pub(crate) fn close_window(&mut self, window: &WindowId, keeps_last: bool) -> usize {
+        self.close_window_recording(window, keeps_last, true)
+    }
+
+    pub(crate) fn close_window_recording(
+        &mut self,
+        window: &WindowId,
+        keeps_last: bool,
+        record: bool,
+    ) -> usize {
         let mut handed_over = 0;
         let mut pins_heir: Option<PinsHeir> = None;
         let mut left = Vec::new();
@@ -348,22 +357,24 @@ impl Tx<'_> {
         let focused = self.s.focus_order.first() == Some(window);
         match w.kind {
             WindowKind::Main => {
-                let last = self.is_last_main_window(window);
-                let entry = self.closed_window_entry(&w, last && keeps_last);
-                if last && self.s.closed.windows.iter().any(|c| c.last_window) {
-                    self.closed_mut().drop_last_window_marks();
-                }
-                if let Some(entry) = entry {
-                    self.closed_mut().push_window(entry);
-                }
-                if last {
-                    self.remember_last_window_placement(&w);
+                if record {
+                    let last = self.is_last_main_window(window);
+                    let entry = self.closed_window_entry(&w, last && keeps_last);
+                    if last && self.s.closed.windows.iter().any(|c| c.last_window) {
+                        self.closed_mut().drop_last_window_marks();
+                    }
+                    if let Some(entry) = entry {
+                        self.closed_mut().push_window(entry);
+                    }
+                    if last {
+                        self.remember_last_window_placement(&w);
+                    }
                 }
                 self.park_pins(&w);
             }
             WindowKind::LittleArdia => {
                 let tabs = w.tab_ids.clone();
-                self.remove_tabs(&tabs, true);
+                self.remove_tabs(&tabs, record);
             }
             WindowKind::Incognito if self.s.closed.tabs.iter().any(|c| c.window_id == *window) => {
                 self.closed_mut().tabs.retain(|c| c.window_id != *window);
@@ -500,17 +511,21 @@ impl Tx<'_> {
             self.out.window = Some(open.clone());
             return Ok(open);
         }
-        match self
+        if self.s.closed.last_session_window().is_some() {
+            self.restore_last_window()
+        } else {
+            self.open_window(WindowKind::Main, None, None, None)
+        }
+    }
+
+    pub(super) fn restore_last_window(&mut self) -> Result<WindowId, ActionError> {
+        let entry = self
             .s
             .closed
-            .windows
-            .last()
-            .filter(|c| c.last_window)
+            .last_session_window()
             .cloned()
-        {
-            Some(entry) => self.restore_window(&entry, WindowRestore::Session),
-            None => self.open_window(WindowKind::Main, None, None, None),
-        }
+            .ok_or(ActionError::Invalid("there is no last window to restore"))?;
+        self.restore_window(&entry, WindowRestore::Session)
     }
 
     pub(super) fn park_pins(&mut self, w: &BrowserWindow) {

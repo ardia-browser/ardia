@@ -1,3 +1,4 @@
+use ardia_state::closed::ClosedWindow;
 use ardia_state::{Action, BrowserState};
 use serde_json::{Map, Value, json};
 
@@ -24,17 +25,13 @@ impl LastWindowSource {
     }
 }
 
-pub fn restore_properties(
-    state: &BrowserState,
+fn restore_properties(
+    entry: &ClosedWindow,
     now: i64,
     source: LastWindowSource,
-) -> Option<Map<String, Value>> {
-    if state.main_window_for(None).is_some() {
-        return None;
-    }
-    let entry = state.closed.windows.last().filter(|c| c.last_window)?;
+) -> Map<String, Value> {
     let tabs = i64::try_from(entry.tabs.len()).unwrap_or(i64::MAX);
-    Some(Map::from_iter([
+    Map::from_iter([
         ("source".to_owned(), json!(source.as_str())),
         (
             "tabs".to_owned(),
@@ -46,17 +43,11 @@ pub fn restore_properties(
         ),
         ("pinned_shown".to_owned(), json!(entry.active_pin.is_some())),
         ("closed_for".to_owned(), json!(ago(now - entry.closed_at))),
-    ]))
-}
-
-pub fn opens_a_fresh_window(state: &BrowserState) -> bool {
-    state.main_window_for(None).is_none()
-        && !state.closed.windows.last().is_some_and(|c| c.last_window)
+    ])
 }
 
 pub fn closed_window_waits(state: &BrowserState) -> bool {
-    state.main_window_for(None).is_none()
-        && state.closed.windows.last().is_some_and(|c| c.last_window)
+    state.main_window_for(None).is_none() && state.closed.last_session_window().is_some()
 }
 
 pub fn quits_without_windows(state: &BrowserState, background: bool, downloading: u32) -> bool {
@@ -65,18 +56,20 @@ pub fn quits_without_windows(state: &BrowserState, background: bool, downloading
 
 impl AppCoordinator {
     pub(crate) fn open_last_window_or_new(&self, source: LastWindowSource) {
-        if opens_a_fresh_window(&self.store().snapshot()) {
-            self.open_home_window_now(None);
+        let state = self.store().snapshot();
+        // The Dock already tried every user-facing window, including minimized ones.
+        // Launch may still reuse an existing main window.
+        if source == LastWindowSource::Launch && state.main_window_for(None).is_some() {
+            self.dispatch_quietly(Action::OpenLastWindowOrNew);
             return;
         }
-        let restoring = restore_properties(
-            &self.store().snapshot(),
-            ardia_state::store::now_ms(),
-            source,
-        );
+        let Some(entry) = state.closed.last_session_window() else {
+            self.open_home_window_now(None);
+            return;
+        };
+        let props = restore_properties(entry, ardia_state::store::now_ms(), source);
         let consent = crate::counted::token();
-        self.dispatch_quietly(Action::OpenLastWindowOrNew);
-        if let Some(props) = restoring {
+        if self.dispatch_quietly(Action::RestoreLastWindow).is_some() {
             ardia_telemetry::capture_for(LAST_WINDOW_RESTORED_EVENT, props, consent.as_ref());
         }
     }
@@ -123,9 +116,12 @@ mod tests {
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
-        assert_eq!(
-            restore_properties(&app.store().snapshot(), now, LastWindowSource::Launch),
-            None
+        assert!(
+            app.store()
+                .snapshot()
+                .closed
+                .last_session_window()
+                .is_none()
         );
         app.open_last_window_or_new(LastWindowSource::Launch);
         let window = app.store().snapshot().window_order[0].clone();
@@ -139,16 +135,18 @@ mod tests {
             tab,
             input: "https://kept.example/".into(),
         });
+        app.open_last_window_or_new(LastWindowSource::Launch);
         assert_eq!(
-            restore_properties(&app.store().snapshot(), now, LastWindowSource::Dock),
-            None,
-            "an open window is only focused"
+            app.store().snapshot().window_order.as_slice(),
+            std::slice::from_ref(&window)
         );
         app.dispatch_quietly(Action::CloseWindow { window });
         let state = app.store().snapshot();
-        let closed_at = state.closed.windows.last().expect("closed").closed_at;
-        let props = restore_properties(&state, closed_at + 2 * 60_000, LastWindowSource::Dock)
+        let entry = state
+            .closed
+            .last_session_window()
             .expect("the last window comes back");
+        let props = restore_properties(entry, entry.closed_at + 2 * 60_000, LastWindowSource::Dock);
         assert_eq!(props["source"], json!("dock"));
         assert_eq!(props["tabs"], json!("1"));
         assert_eq!(props["pinned_shown"], json!(false));

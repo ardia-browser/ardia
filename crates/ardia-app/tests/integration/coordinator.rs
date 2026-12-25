@@ -1103,6 +1103,120 @@ fn a_dock_click_reaches_the_shell_and_brings_back_a_minimized_browser_window() {
 }
 
 #[test]
+fn a_dock_click_reuses_a_browser_window_that_has_never_been_focused() {
+    let h = Harness::new();
+    h.app
+        .dispatch_action(Action::ForgetWindow { window: h.window() })
+        .unwrap();
+    let background = h
+        .app
+        .dispatch_action(Action::OpenBackgroundWindow {
+            kind: WindowKind::Main,
+            profile: ProfileId::default_profile(),
+            url: "https://background.example/".into(),
+        })
+        .unwrap()
+        .window
+        .unwrap();
+    h.pump();
+    assert!(!h.state().focus_order.contains(&background));
+    h.effects();
+    h.app.dock_clicked(false, || false);
+    assert!(
+        h.effects()
+            .contains(&ShellEffect::FocusWindow { window: background })
+    );
+    assert_eq!(h.windows(WindowKind::Main).len(), 1);
+}
+
+#[test]
+fn a_dock_click_restores_the_last_window_without_showing_the_cli_window() {
+    check_dock_with_only_a_cli_window(true);
+}
+
+#[test]
+fn a_dock_click_opens_a_new_window_without_showing_the_cli_window() {
+    check_dock_with_only_a_cli_window(false);
+}
+
+fn check_dock_with_only_a_cli_window(keep_history: bool) {
+    use ardia_app::Presentation::{Activate, KeepHidden};
+
+    let h = Harness::new();
+    let window = h.window();
+    let previous_url = "https://before-dock.example/";
+    let home_url = "https://dock-home.example/";
+    h.patch_settings(
+        SettingsPatch::new()
+            .set("newTabOpens", "page")
+            .set("newTabUrl", home_url),
+    );
+    let profile = h.app.engine_profile(&ProfileId::default_profile()).unwrap();
+    h.open(&window, previous_url);
+    h.app
+        .dispatch_action(if keep_history {
+            Action::CloseWindow { window }
+        } else {
+            Action::ForgetWindow { window }
+        })
+        .unwrap();
+    h.pump();
+    assert!(h.state().windows.is_empty());
+
+    let made = h
+        .engine
+        .simulate_new_browser(Some(profile), NewBrowserKind::Normal)
+        .unwrap();
+    h.pump();
+    let cli_page = h
+        .engine
+        .open_tab(
+            made,
+            ardia_engine::OpenTab {
+                url: "https://cli.example/".into(),
+                profile,
+                foreground: true,
+                container: None,
+            },
+        )
+        .unwrap();
+    h.pump();
+    let hidden = h.window();
+    assert_eq!(h.app.engine_window(&hidden), Some(made));
+    assert_eq!(h.app.present_window(&hidden), KeepHidden);
+    assert_eq!(
+        h.state()
+            .closed
+            .windows
+            .last()
+            .is_some_and(|w| w.last_window),
+        keep_history
+    );
+
+    h.app.dock_clicked(false, || false);
+    h.pump();
+
+    let windows = h.windows(WindowKind::Main);
+    assert_eq!(
+        windows.len(),
+        2,
+        "the Dock must open a window the user can see"
+    );
+    let shown = windows.iter().find(|id| *id != &hidden).unwrap();
+    assert_eq!(h.app.present_window(shown), Activate);
+    let state = h.state();
+    let active = state
+        .active_tab(shown.as_str())
+        .expect("visible window has a tab");
+    assert_eq!(
+        active.url,
+        if keep_history { previous_url } else { home_url }
+    );
+    assert_eq!(h.app.present_window(&hidden), KeepHidden);
+    assert_eq!(h.live(&h.active(&hidden)), cli_page);
+}
+
+#[test]
 fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     let h = Harness::new();
     let work = h.create_profile("Work");

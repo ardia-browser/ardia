@@ -366,7 +366,7 @@ impl AppCoordinator {
 
     pub fn tab_views(&self, tab: &TabId) -> Option<HostTabView> {
         let state = self.store.snapshot();
-        state.tab(tab.as_str())?;
+        let listed = state.tab(tab.as_str())?;
         if let Some(views) = self.webkit_views(tab) {
             return Some(views);
         }
@@ -375,7 +375,13 @@ impl AppCoordinator {
             page_view: None,
             devtools_view: None,
         };
-        if !self.hands_out_page_views() {
+        if !self.hands_out_page_views()
+            || self
+                .bridge
+                .lock()
+                .engine_made_unshown
+                .contains(&listed.window_id)
+        {
             return Some(empty);
         }
         let engine_tab = self.engine_tab(tab)?;

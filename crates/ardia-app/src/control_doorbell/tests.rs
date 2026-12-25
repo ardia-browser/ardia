@@ -1,5 +1,6 @@
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as Stream;
+use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::control_peer::Signer;
@@ -1130,7 +1131,7 @@ fn windows_devtools_requires_both_engine_services_before_returning_a_grant() {
 #[cfg(windows)]
 fn an_abandoned_revoker_probe_never_issues_a_devtools_grant() {
     use crate::control_methods::{DEVTOOLS_ENDPOINT_CALL, DEVTOOLS_REVOKE_CALL};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     let (app, engine) = coordinator_with_control(true);
     let pipe = std::os::windows::io::OwnedHandle::from(tempfile::tempfile().unwrap());

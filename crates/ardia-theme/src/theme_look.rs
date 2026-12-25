@@ -632,8 +632,8 @@ mod tests {
             vec![
                 "t.json: type.sizes.huge isn't a text size key (badge, tiny, caption, small, body, title, large)",
                 "t.json: type.weights.bold must be a weight from \"100\" to \"900\" in steps of 100",
-                "t.json: metrics.pinnedToList must be a number from 0 to 48",
                 "t.json: metrics.rowGap must be a number from 0 to 12",
+                "t.json: metrics.pinnedToList must be a number from 0 to 48",
                 "t.json: metrics.radius.panel must be a number from 0 to 28",
                 "t.json: layout.hide has \"toolbar\", which isn't a part (pinned, newTab, addressField, navButtons, sidebarButton, downloads, profile)",
                 "t.json: layout.newTab must be one of top, bottom",

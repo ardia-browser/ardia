@@ -94,6 +94,10 @@ fn a_theme_spaces_the_top_apps_and_the_list_under_them(cx: &mut TestAppContext) 
     };
     let stock = gaps(cx);
     let _look = wear(serde_json::json!({"metrics": {"pinnedGap": 10, "pinnedToList": 28}}));
+    assert!(
+        cx.update(|cx| crate::scale::sync(&browser.state(), cx)),
+        "the theme's gaps count as a change of metrics"
+    );
     browser.redraw(cx);
     browser.settle_rows(cx);
     let themed = gaps(cx);

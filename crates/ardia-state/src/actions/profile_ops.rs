@@ -95,8 +95,14 @@ impl Tx<'_> {
         if let Some(collapsed) = patch.pinned_collapsed {
             profile.pinned_collapsed = Some(collapsed);
         }
-        if let Some(share) = patch.share_top_apps {
-            profile.share_top_apps = share;
+        if let Some(on) = patch.share_top_apps {
+            profile.share_top_apps = on;
+            if on {
+                profile.set_global_top_apps(false);
+            }
+        }
+        if let Some(on) = patch.global_top_apps {
+            profile.set_global_top_apps(on);
         }
         if let Some(sync_tabs) = patch.sync_tabs {
             profile.sync_tabs = sync_tabs;
@@ -112,6 +118,9 @@ impl Tx<'_> {
     pub(super) fn delete_profile(&mut self, id: &ProfileId) -> Result<(), ActionError> {
         if !self.s.profiles.contains_key(id) {
             return Err(ActionError::NoProfile(id.to_string()));
+        }
+        if self.s.settings.spaces_enabled && crate::profile_circles::owns_shared_data(self.s, id) {
+            return Err(ActionError::Invalid("Other Spaces still use this profile"));
         }
         let order: Vec<ProfileId> = self
             .s
@@ -199,6 +208,7 @@ impl Tx<'_> {
         self.note_data_to_delete(id);
         Arc::make_mut(&mut self.s.profiles).shift_remove(id);
         self.s.profile_order = Arc::new(order);
+        self.prune_profile_config();
         let stale: Vec<WindowId> = self
             .s
             .windows
@@ -362,7 +372,11 @@ impl Tx<'_> {
                 ));
             }
             let (was_zoom, page_zoom) = (self.s.settings.page_zoom(), settings.page_zoom());
+            let enabling = settings.spaces_enabled && !self.s.settings.spaces_enabled;
             self.s.settings = Arc::new(settings);
+            if enabling {
+                self.prepare_spaces();
+            }
             self.s.settings_meta = Arc::new(meta);
             self.out.changes.note(Topics::SETTINGS, false);
             if was_zoom.to_bits() != page_zoom.to_bits() {
@@ -450,34 +464,6 @@ impl Tx<'_> {
                 }
             }
         }
-    }
-
-    pub(super) fn share_profile_data(
-        &mut self,
-        id: &ProfileId,
-        with: &ProfileId,
-    ) -> Result<(), ActionError> {
-        let source = self
-            .s
-            .profiles
-            .get(with)
-            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
-        let data_id = source
-            .data_id
-            .clone()
-            .unwrap_or_else(|| source.id.as_str().to_owned());
-        if id == with {
-            return Ok(());
-        }
-        let profiles = Arc::make_mut(&mut self.s.profiles);
-        let profile = profiles
-            .get_mut(id)
-            .map(Arc::make_mut)
-            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
-        profile.data_id = Some(data_id);
-        self.out.changes.note(Topics::PROFILES, false);
-        push_unique(&mut self.out.changes.profiles, id);
-        Ok(())
     }
 
     pub(super) fn reorder_profiles(&mut self, order: Vec<ProfileId>) -> Result<(), ActionError> {

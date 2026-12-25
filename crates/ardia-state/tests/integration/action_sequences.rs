@@ -1494,7 +1494,7 @@ classify_actions! {
     }
     layout_without_an_op {
         OpenBackgroundWindow CancelFreshTab UnloadTopApp PopOutTopApp SelectTabs RemoveClosedPin
-        RenameTileFolder CreateProfileAs OpenInContainer MoveTabToContainer ReorderProfiles
+        RenameTileFolder CreateProfileAs MoveSpace OpenInContainer MoveTabToContainer ReorderProfiles
         OpenPeekAt
     }
     not_layout {

@@ -62,7 +62,7 @@ fn container_items(
 }
 
 pub fn container_entries(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
-    if tab.profile_id.is_incognito() {
+    if !state.settings.containers_enabled || tab.profile_id.is_incognito() {
         return Vec::new();
     }
     let Some(profile) = state.profile(tab.profile_id.as_str()) else {
@@ -91,7 +91,7 @@ pub fn new_tab_container_entries(
     window: &ardia_state::WindowId,
     profile_id: &ProfileId,
 ) -> Vec<MenuEntry> {
-    if profile_id.is_incognito() {
+    if !state.settings.containers_enabled || profile_id.is_incognito() {
         return Vec::new();
     }
     let Some(profile) = state.profile(profile_id.as_str()) else {

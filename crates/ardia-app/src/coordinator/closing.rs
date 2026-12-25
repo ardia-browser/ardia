@@ -33,6 +33,7 @@ fn needs_every_page(action: &Action) -> bool {
         action,
         Action::SwitchProfile { .. }
             | Action::ShareProfileData { .. }
+            | Action::MoveSpace(..)
             | Action::MoveTabToContainer { .. }
             | Action::DeleteContainer { .. }
     )
@@ -40,12 +41,23 @@ fn needs_every_page(action: &Action) -> bool {
 
 impl AppCoordinator {
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
-        if let Action::ShareProfileData { profile, with } = action {
+        use ardia_state::profile_circles::Destination;
+        let moving = match action {
+            Action::ShareProfileData { profile, with }
+            | Action::MoveSpace(profile, Destination::Existing(with)) => {
+                Some((profile, Some(with)))
+            }
+            Action::MoveSpace(profile, Destination::New(_)) => Some((profile, None)),
+            _ => None,
+        };
+        if let Some((profile, with)) = moving {
             let state = self.store.snapshot();
             if state.profiles.contains_key(profile)
-                && state.profiles.contains_key(with)
-                && crate::reconcile::canonical_profile_folder(&state, profile)
-                    != crate::reconcile::canonical_profile_folder(&state, with)
+                && with.is_none_or(|with| {
+                    state.profiles.contains_key(with)
+                        && crate::reconcile::canonical_profile_folder(&state, profile)
+                            != crate::reconcile::canonical_profile_folder(&state, with)
+                })
             {
                 let mut unloaded: Vec<TabId> = state
                     .tabs
@@ -84,7 +96,10 @@ impl AppCoordinator {
                 s.tabs
                     .values()
                     .filter(|listed| {
-                        listed.profile_id == *profile
+                        (listed.profile_id == *profile
+                            || (s.settings.spaces_enabled
+                                && s.engine_profile(&listed.profile_id)
+                                    == s.engine_profile(profile)))
                             && listed.container_id.as_ref() == Some(container)
                     })
                     .map(|listed| listed.id.clone())

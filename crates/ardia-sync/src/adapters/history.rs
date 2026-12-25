@@ -219,7 +219,10 @@ impl Adapter for HistoryAdapter {
         if !data_engine::history_ready(&self.cx, &self.profile) {
             return false;
         }
-        let state = self.cx.host.state();
+        let Some(state) = self.cx.view.profile_view(&self.profile) else {
+            return false;
+        };
+        let engine = state.engine_profile(&self.profile);
         let Some(history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
@@ -260,14 +263,17 @@ impl Adapter for HistoryAdapter {
         self.cx
             .host
             .update_state(|state| {
+                if state.engine_profile(&self.profile) != engine {
+                    return (None, false);
+                }
                 let syncs = |profile: &ProfileId| {
                     let doc = self.cx.doc.lock();
                     let linked = doc.profiles.get(profile.as_str());
                     linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
                 };
-                (applied_state(state, &self.profile, &plan, &syncs), ())
+                (applied_state(state, &self.profile, &plan, &syncs), true)
             })
-            .is_some()
+            .unwrap_or(false)
     }
 }
 

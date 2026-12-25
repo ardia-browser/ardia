@@ -61,6 +61,10 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
             ("pipCaptionWeight", json!("medium")),
             ("pipCaptionPosition", json!("bottom")),
             ("pipCaptionLines", json!(2)),
+            ("spacesEnabled", json!(false)),
+            ("containersEnabled", json!(true)),
+            ("localProfileNames", json!({})),
+            ("localProfileIcons", json!({})),
         ] {
             settings.entry(key).or_insert(value);
         }
@@ -107,6 +111,8 @@ fn a_real_shaped_session_loads_whole_and_saves_back_unchanged() {
     assert_eq!(state.tabs.len(), doc["tabs"].as_array().unwrap().len());
     assert_eq!(state.groups.len(), 9);
     assert_eq!(state.profiles.len(), 4);
+    assert!(state.settings.containers_enabled);
+    assert!(!state.settings.spaces_enabled);
     assert!(
         state
             .groups

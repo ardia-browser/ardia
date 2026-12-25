@@ -27,6 +27,7 @@ use crate::profiles::create::{
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
 
+mod create_space;
 mod filter;
 
 use filter::FilterSheet;
@@ -175,42 +176,6 @@ impl PeopleLayer {
         cx.notify();
     }
 
-    fn open_create(
-        &mut self,
-        moving: Vec<ardia_state::TabId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let state = self.host.store().snapshot();
-        let p = self.look(window).p;
-        let input = cx.new(|cx| TextInput::new("Profile name", cx));
-        input.update(cx, |input, cx| {
-            input.set_style(crate::primitives::text_input::InputStyle::palette(&p), cx)
-        });
-        let subscription =
-            cx.subscribe_in(&input, window, |layer, _, event, window, cx| match event {
-                InputEvent::Submit(_) => layer.submit_create(window, cx),
-                InputEvent::Cancel => layer.close(cx),
-                _ => {}
-            });
-        self.remember_opener(window, cx);
-        focus_input(&input, window, cx);
-        let current = state
-            .window(self.window_id.as_str())
-            .map(|w| w.profile_id.clone())
-            .or_else(|| Some(ProfileId::from(state.settings.default_profile_id.clone())));
-        self.create = Some(CreateSheet {
-            input,
-            form: CreateForm {
-                color: unused_profile_color(&state),
-                share: false,
-                share_with: current,
-            },
-            moving,
-            _input: subscription,
-        });
-    }
-
     pub fn set_share(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(sheet) = self.create.as_mut() {
             sheet.form.share = on;
@@ -224,7 +189,11 @@ impl PeopleLayer {
         };
         let typed = sheet.input.read(cx).text().to_owned();
         let state = self.host.store().snapshot();
-        let name = chosen_name(&typed, state.profile_order.len());
+        let name = if state.settings.spaces_enabled && typed.trim().is_empty() {
+            format!("Space {}", state.profile_order.len() + 1)
+        } else {
+            chosen_name(&typed, state.profile_order.len())
+        };
         self.host.dispatch(Action::CreateProfile {
             name,
             color: Some(sheet.form.color),
@@ -488,6 +457,7 @@ impl PeopleLayer {
     ) -> AnyElement {
         let state = self.host.store().snapshot();
         let groups = create::groups(&state);
+        let spaces = state.settings.spaces_enabled;
         let single = groups.len() == 1;
         let form = sheet.form.clone();
         let selected = selected_group(&groups, form.share_with.as_ref()).map(|g| g.data_id.clone());
@@ -516,7 +486,7 @@ impl PeopleLayer {
             .title(share_title(single))
             .when(form.share, |row| row.description(share_description(single)))
             .child(toggle);
-        let group_list = (form.share && !single).then(|| {
+        let group_list = (spaces || (form.share && !single)).then(|| {
             div()
                 .flex()
                 .flex_col()
@@ -524,7 +494,7 @@ impl PeopleLayer {
                 .pb(px(space::XS))
                 .children(groups.iter().map(|group| {
                     let first = group.profile_ids.first().cloned();
-                    let on = selected.as_deref() == Some(group.data_id.as_str());
+                    let on = form.share && selected.as_deref() == Some(group.data_id.as_str());
                     let label = create::group_label(&state, group);
                     ListRow::new(
                         SharedString::from(format!("create-share:{}", group.data_id)),
@@ -535,6 +505,7 @@ impl PeopleLayer {
                     .height(tokens::SHARE_ROW_HEIGHT)
                     .on_click(cx.listener(move |layer, _, _, cx| {
                         if let Some(sheet) = layer.create.as_mut() {
+                            sheet.form.share = true;
                             sheet.form.share_with = first.clone();
                             cx.notify();
                         }
@@ -554,9 +525,20 @@ impl PeopleLayer {
                             .child(label),
                     )
                 }))
+                .when(spaces, |list| {
+                    list.child(
+                        ListRow::new("space-new-profile", p)
+                            .label("New profile")
+                            .selected(!form.share)
+                            .height(tokens::SHARE_ROW_HEIGHT)
+                            .on_click(cx.listener(|layer, _, _, cx| layer.set_share(false, cx)))
+                            .child(radio(!form.share, RadioLook::Compact, p))
+                            .child("New profile"),
+                    )
+                })
         });
         let group = group_frame(p, true, true)
-            .child(share_row)
+            .when(!spaces, |group| group.child(share_row))
             .children(group_list);
         sheet_frame(
             "create-profile",
@@ -567,7 +549,7 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::XL))
-                    .child(dialog_title(TITLE, Some(SUBTITLE.into()), None, p))
+                    .child(dialog_title(if spaces {"Create a Space"} else {TITLE}, Some(if spaces {"Choose a profile for this Space. A new profile starts with separate logins."} else {SUBTITLE}.into()), None, p))
                     .child(
                         div()
                             .flex()
@@ -581,7 +563,7 @@ impl PeopleLayer {
                 actions(
                     p,
                     ("create-cancel", "Cancel"),
-                    ("create-confirm", "Create Profile"),
+                    ("create-confirm", if spaces {"Create Space"} else {"Create Profile"}),
                     cx.listener(|layer, _, _, cx| layer.close(cx)),
                     cx.listener(|layer, _, window, cx| layer.submit_create(window, cx)),
                 ),
@@ -607,6 +589,8 @@ impl PeopleLayer {
                     .child(dialog_title(
                         if sheet.live_folder.is_some() {
                             "Rename Live Folder"
+                        } else if self.host.store().snapshot().settings.spaces_enabled {
+                            "Rename Space"
                         } else {
                             "Rename Profile"
                         },

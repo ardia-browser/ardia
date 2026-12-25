@@ -541,6 +541,7 @@ fn clear(p: &Pair) {
         let forget = Action::ClearRecentlyClosed { window: None };
         mac.store.dispatch(forget).unwrap();
     }
+    cycle(&[&p.b]);
     two_days_pass(p.b.data.path());
     cycle(&[&p.a, &p.b]);
     p.blobs()
@@ -623,10 +624,42 @@ fn a_cached_copy_stays_while_any_place_still_points_at_it() {
                 .parked_pins
                 .insert(ProfileId::new("default"), pins);
         }
+        two_days_pass(data.path());
         super::local_files::remove_unused_copies(data.path(), &state);
-        assert!(copy.exists(), "{places:05b}");
+        assert!(copy.exists(), "a day starts when it is first unused");
         two_days_pass(data.path());
         super::local_files::remove_unused_copies(data.path(), &state);
         assert_eq!(copy.exists(), places != 0, "{places:05b}");
     }
+}
+
+#[test]
+fn a_copy_used_again_gets_a_new_day() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    let tab = copies(&p.b).remove(0);
+    let copy = Url::parse(&tab.url).unwrap().to_file_path().unwrap();
+    let show = |url: &str| {
+        let mut state = (*p.b.store.snapshot()).clone();
+        let mut moved = tab.clone();
+        url.clone_into(&mut moved.url);
+        std::sync::Arc::make_mut(&mut state.tabs)
+            .insert(moved.id.clone(), std::sync::Arc::new(moved));
+        p.b.store.replace(state);
+    };
+    for _ in 0..2 {
+        show("https://example.com/next");
+        cycle(&[&p.b]);
+        show(&tab.url);
+        two_days_pass(p.b.data.path());
+        cycle(&[&p.b]);
+        assert!(copy.exists());
+    }
+    show("https://example.com/next");
+    cycle(&[&p.b]);
+    assert!(copy.exists());
+    two_days_pass(p.b.data.path());
+    cycle(&[&p.b]);
+    assert!(!copy.exists());
 }

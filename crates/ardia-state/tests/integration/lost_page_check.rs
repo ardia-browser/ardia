@@ -1076,3 +1076,53 @@ fn a_page_that_goes_on_or_is_followed_is_not_lost() {
         assert_eq!(step.explained(), [], "{kind:?}");
     }
 }
+
+#[test]
+fn closing_a_pin_with_many_other_tabs_keeps_its_page_in_the_list() {
+    for kind in KINDS {
+        for others in [49, 50, 60] {
+            for pin_last in [false, true] {
+                let why = format!("{kind:?}, {others} others, the pin closes last: {pin_last}");
+                let mut w = World::new();
+                let window = w.open();
+                let pin = w.open_tab(&window, HOME);
+                match kind {
+                    Kind::Row => drop(w.set_pin(&pin, Some(TabPin::Row))),
+                    Kind::TopApp => drop(w.set_pin(&pin, Some(TabPin::TILE))),
+                    Kind::FolderTab => drop(w.act(Action::GroupTabs {
+                        tabs: vec![pin.clone()],
+                        name: "Docs".into(),
+                        pinned: true,
+                    })),
+                }
+                w.open_tab(&window, FRONT);
+                go_to(&mut w, &pin, PAGE);
+                let mut tabs: Vec<TabId> = (0..others)
+                    .map(|i| w.open_tab(&window, &format!("https://other{i}.example/")))
+                    .collect();
+                tabs.insert(if pin_last { others } else { 0 }, pin);
+                let step = Step::take(w, close(tabs));
+                assert_eq!(step.explained(), [], "{why}");
+                assert!(step.holds(PAGE), "{why}");
+                let kept = listed(&step.w.state);
+                assert!(kept.len() > others, "{why}: {}", kept.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn separate_closes_still_push_the_oldest_page_off_the_list() {
+    let mut w = World::new();
+    let window = w.open();
+    let first = w.open_tab(&window, PAGE);
+    let others: Vec<TabId> = (0..50)
+        .map(|i| w.open_tab(&window, &format!("https://other{i}.example/")))
+        .collect();
+    for tab in std::iter::once(first).chain(others) {
+        w.act(close(vec![tab]));
+    }
+    let kept = listed(&w.state);
+    assert_eq!(kept.len(), 50);
+    assert!(!kept.contains(&PAGE));
+}

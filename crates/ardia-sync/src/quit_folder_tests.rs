@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use ardia_state::sync_api::SyncState;
 use parking_lot::Mutex;
 
+use super::QUIT_WAIT;
 use super::adapters::pinned::PIN_TAB;
 use super::choices::ChoiceAck;
 use super::rebase_tests::{default_profile, pin_urls, pinned_set};
-use super::sync_folder::FOLDER_WAIT_AT_QUIT;
+use super::sync_folder::{FOLDER_WAIT_AT_QUIT, TIME_TO_SAVE_AT_QUIT, latest_wait};
 use super::tests::{Mac, mac, open_engine, tmp};
 
 const GIVE_UP: Duration = Duration::from_secs(60);
@@ -146,6 +147,38 @@ fn a_quit_leaves_any_stuck_folder_access_and_loses_nothing() {
             }
         }
     }
+}
+
+#[test]
+fn a_quit_with_its_usual_time_saves_everything_while_the_folder_is_stuck() {
+    let folder = tmp();
+    let m = with_a_new_pin(folder.path());
+    let held = hold_access(&m, 1);
+    assert!(m.engine.sync_now());
+    m.engine.start_loop();
+    held.reached.recv_timeout(GIVE_UP).unwrap();
+    m.engine.queue_type_synced("bookmarks", false);
+    assert!(m.engine.shutdown(), "the quit ran out of its own time");
+    assert_eq!(m.engine.folder_patience.accesses.load(Ordering::SeqCst), 1);
+    held.release.send(()).unwrap();
+    let again = open_engine(m.data.path(), m.store.clone(), "Quits");
+    assert_eq!(again.doc.lock().types.get("bookmarks"), Some(&false));
+    again.run_cycle_now(false, false);
+    assert_eq!(again.published().status.state, SyncState::Updated);
+}
+
+#[test]
+fn waiting_for_the_folder_always_leaves_a_quit_time_to_save() {
+    let now = Instant::now();
+    for millis in (0..=10_000).step_by(10) {
+        let deadline = now + Duration::from_millis(millis);
+        let saving = deadline - latest_wait(now, deadline);
+        let wanted = TIME_TO_SAVE_AT_QUIT.min(Duration::from_millis(millis) / 2);
+        assert_eq!(saving, wanted, "{millis} ms to quit");
+    }
+    let usual = latest_wait(now, now + QUIT_WAIT);
+    assert_eq!(now + QUIT_WAIT - usual, TIME_TO_SAVE_AT_QUIT);
+    assert_eq!(latest_wait(now + QUIT_WAIT, now), now + QUIT_WAIT);
 }
 
 #[test]

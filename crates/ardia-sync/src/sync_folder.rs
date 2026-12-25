@@ -14,6 +14,12 @@ use crate::host::QUIT_CHECK;
 use crate::vault::{ChainStatus, Vault};
 
 pub(crate) const FOLDER_WAIT_AT_QUIT: Duration = Duration::from_secs(3);
+pub(crate) const TIME_TO_SAVE_AT_QUIT: Duration = Duration::from_secs(1);
+
+pub(crate) fn latest_wait(now: Instant, deadline: Instant) -> Instant {
+    let left = deadline.saturating_duration_since(now);
+    now + (left - TIME_TO_SAVE_AT_QUIT.min(left / 2))
+}
 
 #[cfg(test)]
 pub(crate) type FolderHook = Arc<dyn Fn() + Send + Sync>;
@@ -21,6 +27,7 @@ pub(crate) type FolderHook = Arc<dyn Fn() + Send + Sync>;
 pub(crate) struct FolderPatience {
     quitting: Arc<AtomicBool>,
     quit_seen: OnceLock<Instant>,
+    at_the_latest: Mutex<Option<Instant>>,
     wait: Mutex<Duration>,
     #[cfg(test)]
     pub(crate) before_access: Mutex<Option<FolderHook>>,
@@ -33,6 +40,7 @@ impl FolderPatience {
         Arc::new(Self {
             quitting,
             quit_seen: OnceLock::new(),
+            at_the_latest: Mutex::default(),
             wait: Mutex::new(FOLDER_WAIT_AT_QUIT),
             #[cfg(test)]
             before_access: Mutex::default(),
@@ -46,9 +54,19 @@ impl FolderPatience {
         *self.wait.lock() = wait;
     }
 
+    pub(crate) fn quit_by(&self, deadline: Instant) {
+        let latest = latest_wait(Instant::now(), deadline);
+        let mut known = self.at_the_latest.lock();
+        *known = Some(known.map_or(latest, |known| known.min(latest)));
+    }
+
     fn is_over(&self) -> bool {
-        self.quitting.load(Ordering::Acquire)
-            && self.quit_seen.get_or_init(Instant::now).elapsed() >= *self.wait.lock()
+        if !self.quitting.load(Ordering::Acquire) {
+            return false;
+        }
+        let now = Instant::now();
+        let waited = now.saturating_duration_since(*self.quit_seen.get_or_init(|| now));
+        waited >= *self.wait.lock() || self.at_the_latest.lock().is_some_and(|at| now >= at)
     }
 }
 

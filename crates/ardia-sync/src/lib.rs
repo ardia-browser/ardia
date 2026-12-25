@@ -784,6 +784,7 @@ impl SyncEngine {
     }
 
     pub fn shutdown_by(&self, deadline: Instant) -> ardia_state::settled::Settled {
+        self.folder_patience.quit_by(deadline);
         self.quitting.store(true, Ordering::Release);
         let mut settled = true;
         let mut committed = true;

@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ardia_browsing_core::history_index::{
-    FullTextHit, canonical_url, clamp_indexed_text, host_matches_domain, is_url_indexable,
-    parse_full_text_query, retention_cutoff_ms, url_host,
+    FullTextHit, canonical_url, host_matches_domain, is_url_indexable, parse_full_text_query,
+    retention_cutoff_ms, url_host,
 };
 use ardia_state::settings::Settings;
 use ardia_state::{ProfileId, TabId};
@@ -12,65 +12,19 @@ use ardia_storage::full_text::{
 };
 use futures::channel::oneshot;
 use parking_lot::Mutex;
-use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
 use crate::page_world::evaluate_in_world;
 
 mod support;
 pub use support::{
-    CAPTURE_DEADLINE, CAPTURE_IDLE_DELAY, DB_FILE_NAME, HistoryIndexHost, KEY_ACCOUNT,
-    chromium_extract_script, db_path, load_or_create_master_key, webkit_extract_script,
+    CAPTURE_DEADLINE, CAPTURE_IDLE_DELAY, DB_FILE_NAME, ExtractedPage, HistoryIndexHost,
+    KEY_ACCOUNT, chromium_extract_script, db_path, load_or_create_master_key, parse_extracted_page,
+    webkit_extract_script,
 };
 use support::{
     DeferredPurge, HISTORY_INDEX_WORLD, MAX_OPENING_DOCS, finish_wipe_worker, replay_purges,
 };
-
-const MAX_RAW_PAYLOAD_BYTES: usize = 256 * 1024;
-const MAX_TITLE_CHARS: usize = 512;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExtractedPage {
-    pub title: String,
-    pub text: String,
-}
-
-pub fn parse_extracted_page(value: &Value) -> Option<ExtractedPage> {
-    let raw = match value {
-        Value::String(text) => {
-            if text.len() > MAX_RAW_PAYLOAD_BYTES {
-                return None;
-            }
-            serde_json::from_str::<Value>(text).ok()?
-        }
-        Value::Object(_) => value.clone(),
-        _ => return None,
-    };
-    let object = raw.as_object()?;
-    if object.get("skip").and_then(Value::as_bool) != Some(false) {
-        return None;
-    }
-    let title: String = object
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_TITLE_CHARS)
-        .collect();
-    let text_raw = object.get("text").and_then(Value::as_str)?;
-    if text_raw.len() > MAX_RAW_PAYLOAD_BYTES {
-        return None;
-    }
-    let text = clamp_indexed_text(text_raw);
-    if text.is_empty() && title.trim().is_empty() {
-        return None;
-    }
-    Some(ExtractedPage {
-        title: title.trim().to_owned(),
-        text,
-    })
-}
 
 impl AppCoordinator {
     fn history_namespace(&self, profile: &ProfileId) -> String {
@@ -103,17 +57,19 @@ impl AppCoordinator {
                 let was_on = host.enabled || host.worker.is_some() || host.opening;
                 host.enabled = false;
                 host.opening = false;
-                host.epoch = host.epoch.wrapping_add(1);
-                let wipe_epoch = host.epoch;
                 host.capture_generations.clear();
                 host.opening_docs.clear();
                 host.opening_purges.clear();
                 host.retention_days = retention;
                 host.excluded_sites = excluded;
-                if let Some(worker) = host.worker.take() {
-                    wipe_worker = Some((worker, wipe_epoch));
-                } else if was_on {
-                    wipe_disk = Some(wipe_epoch);
+                if was_on {
+                    host.epoch = host.epoch.wrapping_add(1);
+                    let wipe_epoch = host.epoch;
+                    if let Some(worker) = host.worker.take() {
+                        wipe_worker = Some((worker, wipe_epoch));
+                    } else {
+                        wipe_disk = Some(wipe_epoch);
+                    }
                 }
             } else {
                 let retention_tightened = host.enabled && retention < host.retention_days;
@@ -268,23 +224,33 @@ impl AppCoordinator {
                 let _ = worker.try_index(doc);
             }
         }
-        let tail = {
-            let mut host = self.history_index.lock();
-            if host.epoch != epoch || !host.enabled {
-                return;
-            }
-            let purges = std::mem::take(&mut host.opening_purges);
-            let docs = std::mem::take(&mut host.opening_docs);
-            let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
-            host.opening = false;
-            host.worker = Some(Arc::clone(&worker));
-            (excluded, purges, docs)
-        };
-        replay_purges(&worker, tail.1);
-        for doc in tail.2 {
-            if is_url_indexable(&doc.url, false, &tail.0) {
+        let mut host = self.history_index.lock();
+        if host.epoch != epoch || !host.enabled {
+            return;
+        }
+        let purges = std::mem::take(&mut host.opening_purges);
+        let docs = std::mem::take(&mut host.opening_docs);
+        let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
+        for site in &excluded {
+            let _ = worker.purge_site(site.clone());
+        }
+        replay_purges(&worker, purges);
+        for doc in docs {
+            if is_url_indexable(&doc.url, false, &excluded) {
                 let _ = worker.try_index(doc);
             }
+        }
+        host.opening = false;
+        host.worker = Some(Arc::clone(&worker));
+    }
+
+    pub(crate) fn cancel_history_index_captures(&self, tabs: &[TabId]) {
+        if tabs.is_empty() {
+            return;
+        }
+        let mut host = self.history_index.lock();
+        for tab in tabs {
+            host.capture_generations.remove(tab);
         }
     }
 
@@ -303,6 +269,7 @@ impl AppCoordinator {
         ) {
             return;
         }
+        let expected_profile = listed.profile_id.clone();
         let expected_url = listed.url.clone();
         let generation = {
             let mut host = self.history_index.lock();
@@ -320,12 +287,18 @@ impl AppCoordinator {
             let Some(me) = me.upgrade() else {
                 return;
             };
-            me.run_history_index_capture(tab, expected_url, generation)
+            me.run_history_index_capture(tab, expected_profile, expected_url, generation)
                 .await;
         });
     }
 
-    async fn run_history_index_capture(&self, tab: TabId, expected_url: String, generation: u64) {
+    async fn run_history_index_capture(
+        &self,
+        tab: TabId,
+        expected_profile: ProfileId,
+        expected_url: String,
+        generation: u64,
+    ) {
         let still_current = {
             let host = self.history_index.lock();
             host.enabled && host.capture_generations.get(&tab).copied() == Some(generation)
@@ -338,6 +311,7 @@ impl AppCoordinator {
             return;
         };
         if !state.settings.history_full_text_enabled
+            || listed.profile_id != expected_profile
             || listed.url != expected_url
             || !is_url_indexable(
                 &listed.url,
@@ -372,6 +346,7 @@ impl AppCoordinator {
             return;
         };
         if !fresh_state.settings.history_full_text_enabled
+            || fresh_tab.profile_id != expected_profile
             || fresh_tab.url != expected_url
             || !is_url_indexable(
                 &fresh_tab.url,
@@ -530,12 +505,11 @@ impl AppCoordinator {
         reply
     }
 
-    pub(crate) fn purge_history_index_profile(&self, profile: &ProfileId) {
+    pub(crate) fn purge_history_index_profile(&self, profile: &ProfileId, ns: String) {
         if profile.is_incognito() {
             return;
         }
         let state = self.store.snapshot();
-        let ns = state.engine_profile(profile);
         let shared = state
             .profiles
             .keys()
@@ -603,6 +577,7 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
+    use super::support::MAX_RAW_PAYLOAD_BYTES;
     use super::*;
     use ardia_browsing_core::history_index::MAX_INDEXED_TEXT_BYTES;
     use serde_json::json;
@@ -722,6 +697,7 @@ mod tests {
 
         drop(worker);
         settings.history_full_text_enabled = false;
+        app.sync_history_index_settings(&settings);
         app.sync_history_index_settings(&settings);
         let db = db_path(dir.path());
         let wipe_deadline = std::time::Instant::now() + Duration::from_secs(5);

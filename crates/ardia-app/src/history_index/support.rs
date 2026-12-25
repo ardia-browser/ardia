@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ardia_browsing_core::history_index::DEFAULT_RETENTION_DAYS;
+use ardia_browsing_core::history_index::{DEFAULT_RETENTION_DAYS, clamp_indexed_text};
 use ardia_crypto::{Backend, Crypto, KEY_BYTES};
 use ardia_state::TabId;
 use ardia_storage::full_text::{FullTextWorker, OwnedIndexDocument};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use parking_lot::Mutex;
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::page_world::PageWorld;
@@ -189,4 +190,50 @@ pub(super) fn finish_wipe_worker(mut worker: Arc<FullTextWorker>, data_dir: Opti
     if let Some(dir) = data_dir {
         let _ = ardia_storage::full_text::FullTextStore::wipe(&db_path(dir));
     }
+}
+
+pub(super) const MAX_RAW_PAYLOAD_BYTES: usize = 256 * 1024;
+const MAX_TITLE_CHARS: usize = 512;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedPage {
+    pub title: String,
+    pub text: String,
+}
+
+pub fn parse_extracted_page(value: &Value) -> Option<ExtractedPage> {
+    let raw = match value {
+        Value::String(text) => {
+            if text.len() > MAX_RAW_PAYLOAD_BYTES {
+                return None;
+            }
+            serde_json::from_str::<Value>(text).ok()?
+        }
+        Value::Object(_) => value.clone(),
+        _ => return None,
+    };
+    let object = raw.as_object()?;
+    if object.get("skip").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let title: String = object
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE_CHARS)
+        .collect();
+    let text_raw = object.get("text").and_then(Value::as_str)?;
+    if text_raw.len() > MAX_RAW_PAYLOAD_BYTES {
+        return None;
+    }
+    let text = clamp_indexed_text(text_raw);
+    if text.is_empty() && title.trim().is_empty() {
+        return None;
+    }
+    Some(ExtractedPage {
+        title: title.trim().to_owned(),
+        text,
+    })
 }

@@ -271,7 +271,7 @@ impl AppCoordinator {
                 deleted,
             } => {
                 let profile = &deleted.note.profile;
-                self.purge_history_index_profile(profile);
+                self.purge_history_index_profile(profile, deleted.note.data.clone());
                 self.advance_webkit_profile_binding_epoch(profile);
                 self.forget_webkit_cookie_profile(&webkit_store);
                 self.forget_profile_binding(profile);

@@ -1,13 +1,13 @@
 mod documents;
+mod split;
 
 use crate::plugins::v3::host::state::window_visible;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use ardia_shell::{HostModule, Signature};
-use ardia_state::model::TabPin;
-use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, NewTab, ProfileId, TabId, WindowId};
+use ardia_state::{model::TabPin, windows::WindowKind};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -612,7 +612,7 @@ pub fn tabs_module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
     let navigate_ctx = Arc::clone(ctx);
     let restore_ctx = Arc::clone(ctx);
     let layout_ctx = Arc::clone(ctx);
-    HostModule::new(TABS)
+    split::register(HostModule::new(TABS), ctx)
         .doc("The active tab, full tab layout metadata, and live tab events.")
         .sync_fn(
             "active",

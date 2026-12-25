@@ -117,7 +117,7 @@ a lost file never undoes your Off.
 | `ardia/worker` | `start(module)`, `post`, `terminate`; event `message`. Workers run with a 512 MB heap, 10 s turn budget, and 16 MB messages, and can import `ardia/worker/self`, `ardia/storage`, `ardia/process`, `ardia/fs`, `ardia/net`, `ardia/secrets`, `ardia/clipboard`, `ardia/tabs`, `ardia/browser`, `ardia/state`, and `ardia/engine` (each gated by the plugin's declared capabilities; `ardia/cdp`, `ardia/theme`, `ardia/shortcuts`, and `ardia/chrome` run on the main plugin VM). |
 | `ardia/state` | `snapshot({ include })`, `windowLayout(windowId?)`, `eventsSince(cursor?, { limit, types })`, `latestCursor()`, `apiVersion()`; events `changed`, `historyDeleted`, `profileDeleted`. Exposes full browser state (windows, tabs, groups, folders, splits, profiles, settings, bookmarks, history, downloads, closed tabs) filtered by the Private Windows grant, plus a durable host-maintained event journal (`<data>/PluginsV3/event-journal.jsonl`, non-private windows only) for catch-up across plugin restarts, crashes, hot reloads, and Safe Mode. Clearing a profile's history or deleting a profile purges prior `navigation` entries for that profile from the journal. |
 | `ardia/engine` | `call(service, args, { profile })`, `profiles()`. Calls any Chromium or WebKit engine service in a loaded regular profile when the Engine Services grant is on, except `ac_profile_data_delete`, which is refused: `profiles.delete` asks the person and deletes a profile. Services that handle secrets, such as revealing or exporting passwords, are refused too: see `SECRET_SERVICES` and `DESKTOP_SECRET_SERVICES` in `crates/ardia-engine/src/services.rs`. |
-| `ardia/tabs` | `contentType`, `saveDocument`, `active`, `list`, `layout`, `open`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
+| `ardia/tabs` | `contentType`, `saveDocument`, `active`, `list`, `layout`, `open`, `openInSplit`, `searchUrl`, `activate`, `close`, `navigate`, `restoreLayout` (see › Saving and restoring a tab layout); events `activeChanged`, `opened`, `updated`, `closed`, with full tab metadata (pin kind, home URL, group, split, order, favicon, audio, mute, discard, back/forward, unread count). |
 | `ardia/browser` | `call(method, params)` across Ardia's control catalog, `methods()`, `windows()`. Page-reading/driving methods (`tabs.snapshot`, `tabs.pageDelta`, `tabs.networkDelta`, `tabs.act`, `tabs.waitSettled`, `tabs.hitTest`, `tabs.click`, `tabs.screenshot`, `tabs.diagnostics`, `tabs.input`, `tabs.setInterceptors`, `tabs.getInterceptors`, `tabs.answerDialog`, `offscreen`) require `cdp`, `extensions.*` requires `extensions`, `downloads.open`/`downloads.reveal` require `process`, and `files.*`, `passwords.*`, `autofill.*`, `permissions.*`, `sites.set`/`sites.reset`, `downloads.setSettings`/`downloads.keep`, `devtools.*` (use `ardia/cdp`), and `test.*` are excluded. |
 | `ardia/cdp` | `attach(tabId)`, `send`, `detach`; events `event`, `detached`. |
 | `ardia/theme` | `current`, `isDark`; event `changed`. |
@@ -144,6 +144,20 @@ a lost file never undoes your Off.
   are copied atomically. HTTP(S) tabs (`source: "network"`) require a destination and use
   a fresh request without Chromium cookies. Copies and downloads are capped at 256 MiB.
   Both methods require the private windows grant to access private tabs.
+
+## Opening beside a tab
+
+`tabs.openInSplit(url, { beside? })` opens `url` in Split View to the right of tab `beside` (the
+active tab without it) and returns `{ tabId, split }`. The active tab doesn't change, so a
+split beside a background tab shows once the user goes to that tab. Beside a Peek it opens next to
+the page the Peek came from, and the Peek closes. A pane already to the right of that tab gives up
+its place and stays in the tab list. Beside the last pane the new tab becomes one more, and when the
+split is full it opens as a normal tab in front. Where Split View isn't available, such as a Little Ardia window, it opens as a normal
+tab in front and `split` is false. `tabs.searchUrl(query)` returns the search address for `query` in
+the user's default search engine. It turns line breaks and runs of spaces into single spaces, keeps the
+first 600 characters and refuses an empty query. Both are missing up to 0.2.53. A named import of a missing export
+fails to load, so a plugin that supports older versions imports the module as a namespace and checks:
+`import * as tabs from "ardia/tabs"; if (typeof tabs.openInSplit === "function") …`.
 
 ## Saving and restoring a tab layout
 

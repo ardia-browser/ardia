@@ -101,8 +101,10 @@ impl Restoring {
             Step::Quit => app.quit_now(),
             Step::Cancel => engine.emit(EngineEvent::QuitCancelled),
         }
-        self.world.pump();
-        self.world.pump();
+        for _ in 0..3 {
+            app.poll_parked();
+            self.world.pump();
+        }
     }
 
     fn check(&self, taken: &str) {

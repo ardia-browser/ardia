@@ -544,7 +544,7 @@ test("locked cargo seeds a fresh CARGO_TARGET_DIR before the command runs", { sk
   assert.equal(readMeta(target).sha, SHA);
 });
 
-test("locked cargo tidies a worktree's own target before the command, at most every ARDIA_TARGET_TIDY_HOURS, and never in CI", { skip: (!onMac && "needs lsof") || (!canLock && "needs lockf or flock") }, () => {
+test("locked cargo tidies a worktree's own target before the command, at most every ARDIA_TARGET_TIDY_HOURS, and never in CI", { skip: (!onMac && "needs lsof and lockf") || (!canLock && "needs lockf or flock") }, () => {
   const base = fresh("locked-tidy");
   const env = { ...envFor(base), AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_CARGO_CAP_FILE: path.join(base, "no-cap"), AC_OWNER_MAC_MARKER: path.join(base, "no-owner"), ARDIA_WARM_SEED: "0" };
   for (const name of ["CI", "CARGO_TARGET_DIR", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "ARDIA_TARGET_TIDY_HOURS"]) delete env[name];

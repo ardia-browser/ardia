@@ -202,6 +202,7 @@ impl Recorded {
             subcompositor: registry.bind(2, 1, &qh, ()),
             viewporter: registry.bind(3, 1, &qh, ()),
             shm: registry.bind(4, 1, &qh, ()),
+            shm_file: crate::linux::shm_file,
             qh,
         };
         let window = globals.compositor.create_surface(&globals.qh, ());
@@ -352,6 +353,34 @@ fn a_new_image_is_damaged_whole_so_no_old_pixel_blends_in_beside_a_piece() {
         assert_eq!(requests[1], (DAMAGE_BUFFER, vec![0, 0, whole, whole]));
         assert_eq!(requests.len(), 3, "attach, damage, commit: {requests:?}");
     }
+}
+
+#[test]
+fn a_shadow_that_could_not_be_made_is_hidden_and_tried_again() {
+    let mut recorded = Recorded::new();
+    let works = recorded.globals.shm_file;
+    let fails = |_: &[u8]| anyhow::bail!("no shared memory");
+    let mut shadow = WindowShadow::default();
+    recorded.globals.shm_file = fails;
+    assert_eq!(recorded.sync(&mut shadow, floating()), []);
+    recorded.globals.shm_file = works;
+    assert!(!recorded.sync(&mut shadow, floating()).is_empty());
+    assert_eq!(shadow.shown, floating().shown());
+
+    let unfocused = ShadowFrame {
+        focused: false,
+        ..floating()
+    };
+    recorded.globals.shm_file = fails;
+    let hidden = recorded.sync(&mut shadow, unfocused);
+    for piece in &shadow.surfaces {
+        let surface = piece.surface.id().protocol_id();
+        assert!(hidden.contains(&(surface, ATTACH, vec![0, 0, 0])));
+    }
+    assert_eq!(recorded.sync(&mut shadow, unfocused), []);
+    recorded.globals.shm_file = works;
+    assert!(!recorded.sync(&mut shadow, unfocused).is_empty());
+    assert_eq!(shadow.shown, unfocused.shown());
 }
 
 #[test]

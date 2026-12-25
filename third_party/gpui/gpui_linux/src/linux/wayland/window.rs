@@ -750,6 +750,7 @@ impl WaylandWindowState {
             subcompositor: self.globals.subcompositor.clone()?,
             viewporter: self.globals.viewporter.clone()?,
             shm: self.globals.shm.clone(),
+            shm_file: crate::linux::shm_file,
             qh: self.globals.qh.clone(),
         })
     }

@@ -1,4 +1,4 @@
-use std::os::fd::AsFd as _;
+use std::os::fd::{AsFd as _, OwnedFd};
 
 use gpui::{Corners, Pixels, Size, Tiling};
 use gpui_util::ResultExt as _;
@@ -53,6 +53,7 @@ pub(crate) struct ShadowGlobals {
     pub(crate) subcompositor: wl_subcompositor::WlSubcompositor,
     pub(crate) viewporter: wp_viewporter::WpViewporter,
     pub(crate) shm: wl_shm::WlShm,
+    pub(crate) shm_file: fn(&[u8]) -> anyhow::Result<OwnedFd>,
     pub(crate) qh: QueueHandle<WaylandClientStatePtr>,
 }
 
@@ -347,12 +348,13 @@ impl WindowShadow {
         let Some(globals) = globals.filter(|_| shown != self.shown) else {
             return;
         };
-        if self.surfaces.is_empty() {
+        let buffer = shown.and_then(|shown| self.buffer(&globals, shown.image));
+        let shown = shown.filter(|_| buffer.is_some());
+        if self.surfaces.is_empty() && shown.is_some() {
             self.surfaces = (0..PIECES)
                 .map(|_| ShadowSurface::new(&globals, window))
                 .collect();
         }
-        let buffer = shown.and_then(|shown| self.buffer(&globals, shown.image));
         for (index, surface) in self.surfaces.iter().enumerate() {
             let piece = |shown: Option<Shown>| {
                 shown.and_then(|shown| shown.pieces[index].map(|piece| (shown.image, piece)))
@@ -372,7 +374,7 @@ impl WindowShadow {
             return self.images.last().map(|(_, buffer)| buffer.clone());
         }
         let contents = draw(&image);
-        let file = crate::linux::shm_file(&contents).log_err()?;
+        let file = (globals.shm_file)(&contents).log_err()?;
         let qh = &globals.qh;
         let pool = globals
             .shm

@@ -63,8 +63,10 @@ test("the demo compiles in a worker and gives up on one that breaks or never sta
 
 test("a click waiting on the demo outlasts the demo's own time limit", () => {
   const gaveUp = readDemoSpec().html.match(/Timed out initializing.*?\}, (\d+)\)/s)?.[1];
-  const stillLimit = readFileSync(new URL("src/scripts/demo.ts", site), "utf8").match(/STILL_LIMIT_MS = (\d+)/)?.[1];
+  const script = readFileSync(new URL("src/scripts/demo.ts", site), "utf8");
+  const stillLimit = script.match(/STILL_LIMIT_MS = (\d+)/)?.[1];
   assert.ok(Number(stillLimit) > Number(gaveUp));
+  assert.match(script, /addEventListener\("load", \(\) => \{\s*onLoad\(\);\s*setTimeout\([^;]*STILL_LIMIT_MS\);/);
 });
 
 function clickLight(light: string, { embedded = false, canGoBack = false, navigationApi = true } = {}) {

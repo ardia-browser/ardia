@@ -143,9 +143,11 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     cleanup();
     if (canRest() && framed() && onScreen()) showStill(rootEl, frameEl);
     delete frameEl.dataset.src;
-    frameEl.addEventListener("load", onLoad, { once: true });
+    frameEl.addEventListener("load", () => {
+      onLoad();
+      setTimeout(() => delete rootEl.dataset.still, STILL_LIMIT_MS);
+    }, { once: true });
     frameEl.src = deferredSrc;
-    setTimeout(() => delete rootEl.dataset.still, STILL_LIMIT_MS);
   };
 
   const warm = () => {

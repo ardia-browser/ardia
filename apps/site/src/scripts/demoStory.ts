@@ -577,10 +577,14 @@ function wake() {
     const settle = (live: boolean) => {
       started.disconnect();
       for (const type of ["pointerdown", "focusin"]) document.removeEventListener(type, leave);
-      resolve(live && demo.getBoundingClientRect().bottom > 0);
+      document.removeEventListener("scroll", pass);
+      resolve(live);
     };
     const leave = ({ target }: Event) => {
       if (!demo.contains(target as Node)) settle(false);
+    };
+    const pass = () => {
+      if (demo.getBoundingClientRect().bottom <= 0) settle(false);
     };
     const started = new MutationObserver(() => {
       const live = demo.hasAttribute("data-live");
@@ -588,6 +592,7 @@ function wake() {
     });
     started.observe(demo, { attributeFilter: ["data-live", "data-still"] });
     for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, leave);
+    document.addEventListener("scroll", pass, { passive: true });
     demo.dispatchEvent(new CustomEvent("ardia-demo:wake"));
   });
 }

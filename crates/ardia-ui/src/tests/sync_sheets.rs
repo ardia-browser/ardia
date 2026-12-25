@@ -11,8 +11,10 @@ use crate::host_data::{SyncDevice, SyncStatus, SyncedProfile};
 use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
 use crate::settings::SettingsWindowView;
+use crate::settings::sync_sheets::advanced_menu_items_on;
 use crate::sync_api::{
-    DeviceKind, FolderInfo, PhraseProblem, RemoteProfile, SyncAction, SyncAnswer, SyncEngineView,
+    DeviceKind, FolderInfo, KEPT_WHILE_LOCKED, KEPT_WHILE_PAUSED, PAUSED_AFTER_CRASHES,
+    PAUSED_UNTIL_ITS_TRY, PhraseProblem, RemoteProfile, SyncAction, SyncAnswer, SyncEngineView,
     SyncState, SyncedDevice,
 };
 use crate::{UiHost, bind_global_keybindings};
@@ -525,7 +527,21 @@ fn click(
     handle: WindowHandle<SettingsWindowView>,
     selector: &'static str,
 ) {
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let center = visual.debug_bounds(selector).expect(selector).center();
+    let window = visual.update(|window, _| window.viewport_size());
+    assert!(
+        Bounds::new(Point::default(), window).contains(&center),
+        "{selector} is outside the window, so a click can't reach it"
+    );
     super::support::click_selector(cx, handle.into(), selector);
+}
+
+fn show_the_whole_section(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
+    let visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(850.), px(1600.)));
+    visual.run_until_parked();
 }
 
 #[gpui::test]
@@ -1145,4 +1161,107 @@ fn a_long_stall_reason_wraps_inside_the_section_instead_of_running_off_the_windo
         text.size.height > gpui::px(crate::primitives::tokens::line_height::caption() * 1.5),
         "the reason wraps onto more lines: {text:?}"
     );
+}
+
+#[gpui::test]
+fn a_pause_after_crashes_says_why_and_keeps_every_row(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let handle = open(cx, &host);
+    show_the_whole_section(cx, handle);
+    host.set_sync_status(on(SyncState::Updated));
+    cx.run_until_parked();
+    click(cx, handle, "sync-connect");
+    assert_eq!(sheet(cx, handle), Some("connect"));
+    run(cx, handle, "close");
+    run(cx, handle, "stop");
+    click(cx, handle, "sync-stop-kit");
+    assert_eq!(sheet(cx, handle), Some("recoveryKit"));
+    run(cx, handle, "close");
+    let mut status = on(SyncState::Paused);
+    status.engine.error = Some(PAUSED_AFTER_CRASHES.into());
+    status.data_types = [("history".to_owned(), true)].into();
+    host.set_sync_status(status);
+    cx.run_until_parked();
+    for kept in [
+        "sync-error-text",
+        "sync-connect",
+        "sync-advanced",
+        "sync-type:history",
+    ] {
+        assert!(shown(cx, handle, kept), "{kept}");
+    }
+    click(cx, handle, "sync-connect");
+    assert_eq!(sheet(cx, handle), None, "connecting needs the sync key");
+    run(cx, handle, "stop");
+    click(cx, handle, "sync-stop-kit");
+    assert_eq!(
+        sheet(cx, handle),
+        Some("stop"),
+        "the kit needs the sync key"
+    );
+    run(cx, handle, "stopConfirm");
+    run(cx, handle, "understood");
+    click(cx, handle, "sync-delete-data");
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|action| matches!(action, SyncAction::Stop { delete_data: true }))
+    );
+    assert_eq!(sheet(cx, handle), None);
+    assert!(!shown(cx, handle, "sync-failure"), "the reason shows once");
+    run(cx, handle, "menu:now");
+    assert!(
+        host.sync_actions()
+            .iter()
+            .any(|action| matches!(action, SyncAction::SyncNow))
+    );
+}
+
+#[test]
+fn the_messages_name_sync_now_as_the_menu_does() {
+    use ardia_state::platform_copy::Platform;
+
+    for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+        for locked in [false, true] {
+            let items = advanced_menu_items_on(platform, locked, true);
+            let now = items.iter().find(|item| item.id == "now").unwrap();
+            assert!(now.enabled);
+            for (message, named) in [
+                (KEPT_WHILE_PAUSED, format!("Choose {},", now.title)),
+                (PAUSED_AFTER_CRASHES, format!("choose {} under", now.title)),
+                (PAUSED_UNTIL_ITS_TRY, format!("with {} under", now.title)),
+            ] {
+                assert!(message.contains(&named), "{named:?} isn't in {message:?}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_refused_delete_leads_to_the_phrase_and_a_later_one_clears_the_message(
+    cx: &mut TestAppContext,
+) {
+    let host = MockUiHost::fresh();
+    let handle = open(cx, &host);
+    show_the_whole_section(cx, handle);
+    let delete = |cx: &mut TestAppContext, answer| {
+        for step in ["stop", "stopConfirm", "understood"] {
+            run(cx, handle, step);
+        }
+        host.queue_sync_answer(answer);
+        run(cx, handle, "deleteData");
+        assert_eq!(sheet(cx, handle), None);
+    };
+    host.set_sync_status(on(SyncState::Locked));
+    cx.run_until_parked();
+    delete(cx, SyncAnswer::Failed(KEPT_WHILE_LOCKED.into()));
+    assert!(shown(cx, handle, "sync-failure"));
+    click(cx, handle, "sync-phrase");
+    assert_eq!(sheet(cx, handle), Some("phrase"));
+    assert!(shown(cx, handle, "sync-phrase-field"));
+    run(cx, handle, "close");
+    host.set_sync_status(on(SyncState::Updated));
+    cx.run_until_parked();
+    delete(cx, SyncAnswer::Done);
+    assert!(!shown(cx, handle, "sync-failure"), "the old message stays");
 }

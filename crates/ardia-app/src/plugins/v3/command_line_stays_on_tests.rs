@@ -234,7 +234,18 @@ impl Machine {
         bench.manager = idle_manager(&bench.scratch, &bench.data, &bench.config);
     }
 
+    fn wait_until_sync_has_loaded(&self) {
+        self.pump_main_thread();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.run().app.bridge.lock().sync_init.building() {
+            assert!(Instant::now() < deadline, "sync never finished loading");
+            self.pump_main_thread();
+            std::thread::yield_now();
+        }
+    }
+
     fn crash(&mut self) {
+        self.wait_until_sync_has_loaded();
         assert!(self.run().app.store().flush(Duration::from_secs(10)));
         let as_killed = self.bench.scratch.root.join("as-killed");
         copy_folder(&self.bench.data, &as_killed);

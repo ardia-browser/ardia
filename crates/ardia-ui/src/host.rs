@@ -138,6 +138,7 @@ pub enum ScreenShareCommand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncCommand {
     Refresh,
+    FirstRefresh,
     SetType { data_type: String, on: bool },
     SetOpenTabs(bool),
     SetProfile { profile: ProfileId, on: bool },

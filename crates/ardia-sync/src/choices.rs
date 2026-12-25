@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ardia_state::ProfileId;
+use ardia_state::sync_api::{KEPT_WHILE_LOCKED, KEPT_WITHOUT_ITS_KEY, SyncState};
 
 pub struct ChoiceAck(Option<Box<dyn FnOnce(bool) + Send>>);
 
@@ -30,14 +31,56 @@ pub enum SyncChoice {
     Type(String, bool),
     Profile(ProfileId, bool),
     OpenTabs(ProfileId, bool),
-    Stop,
+    Stop { delete_data: bool },
 }
 
+#[derive(Default)]
 pub struct WriteChoices {
     pub landed: Vec<bool>,
     pub ok: bool,
     pub unretried_error: bool,
     pub processed: usize,
+    pub drive_cleanup_pending: bool,
+}
+
+pub const DRIVE_CLEANUP_PENDING: &str =
+    "Sync is off. Google Drive cleanup is pending. Retry it in Settings.";
+
+pub fn has_its_key(key_store: &dyn super::keys::KeyStore, data_dir: &Path) -> bool {
+    super::store::migrate::current_doc(&super::store::RealFs, data_dir)
+        .ok()
+        .flatten()
+        .is_some_and(|doc| key_is_stored(key_store, doc.device_id))
+}
+
+fn key_is_stored(key_store: &dyn super::keys::KeyStore, device: Option<String>) -> bool {
+    device
+        .and_then(|device| key_store.load(&device))
+        .is_some_and(|key| key.len() == super::keys::ENTROPY_BYTES)
+}
+
+impl super::SyncEngine {
+    pub fn stop_checked(&self, delete_data: bool) -> Result<(), String> {
+        let device = self.doc.lock().device_id.clone();
+        if delete_data && self.enabled() && !key_is_stored(self.key_store.as_ref(), device) {
+            log::warn!("[sync] the sync data can't be deleted without its key, so nothing changed");
+            let why = match self.status().state {
+                SyncState::Locked => KEPT_WHILE_LOCKED,
+                _ => KEPT_WITHOUT_ITS_KEY,
+            };
+            return Err(why.to_owned());
+        }
+        self.turn_off(delete_data)
+    }
+}
+
+fn turned_off(doc: &mut ardia_state::sync::SyncDoc) -> ardia_state::sync::SyncDoc {
+    let drive = |folder: &String| ardia_state::sync_api::google_drive_account(folder).is_some();
+    ardia_state::sync::SyncDoc {
+        folder: doc.folder.take().filter(|folder| !drive(folder)),
+        types: std::mem::take(&mut doc.types),
+        ..ardia_state::sync::SyncDoc::default()
+    }
 }
 
 #[cfg(test)]
@@ -76,9 +119,7 @@ pub fn write_choices_each(
             log::warn!("[sync] a sync choice wasn't saved: {problem}");
             return WriteChoices {
                 landed,
-                ok: false,
-                unretried_error: false,
-                processed: 0,
+                ..WriteChoices::default()
             };
         }
     };
@@ -97,9 +138,13 @@ pub fn write_choices_each(
         };
         if waiting {
             let written = match choice {
-                SyncChoice::Stop => {
+                SyncChoice::Stop { delete_data } => {
                     drop(held);
-                    write_unmigrated(&handle, data_dir, fs.as_ref(), choice)
+                    let written = write_unmigrated(&handle, data_dir, fs.as_ref(), choice);
+                    if *delete_data && written.is_ok() {
+                        handle.lock().run_effects(&outside, false);
+                    }
+                    written
                 }
                 _ => write_unmigrated(&handle, data_dir, fs.as_ref(), choice),
             };
@@ -169,15 +214,12 @@ pub fn write_choices_each(
                     },
                 )
             }
-            SyncChoice::Stop if !doc.enabled => Ok(base),
-            SyncChoice::Stop => {
-                let mut off = ardia_state::sync::SyncDoc {
-                    folder: doc.folder.take(),
-                    types: std::mem::take(&mut doc.types),
-                    ..ardia_state::sync::SyncDoc::default()
-                };
+            SyncChoice::Stop { .. } if !doc.enabled => Ok(base),
+            SyncChoice::Stop { delete_data } => {
+                let chain = doc.folder.clone().filter(|_| *delete_data);
+                let mut off = turned_off(&mut doc);
                 super::commits::carry_legacy_markers(&doc, &mut off);
-                sync.stop(base, off, None)
+                sync.stop(base, off, chain)
             }
         };
         {
@@ -208,6 +250,7 @@ pub fn write_choices_each(
             saved = Err(problem.to_string());
         }
     }
+    let drive_cleanup_pending = handle.lock().pending_drive_cleanup().is_some();
     if closing {
         handle.lock().close();
     }
@@ -223,6 +266,7 @@ pub fn write_choices_each(
         ok: saved.is_ok(),
         unretried_error,
         processed,
+        drive_cleanup_pending,
     }
 }
 
@@ -256,13 +300,10 @@ fn write_unmigrated(
         SyncChoice::OpenTabs(profile, on) => {
             crate::profile_sync::mark_open_tabs_synced(&mut doc, profile, *on);
         }
-        SyncChoice::Stop => {
-            let off = ardia_state::sync::SyncDoc {
-                folder: doc.folder.take(),
-                types: std::mem::take(&mut doc.types),
-                ..ardia_state::sync::SyncDoc::default()
-            };
-            return match super::store::migrate::stop_unmigrated(handle, data_dir, fs, off, None) {
+        SyncChoice::Stop { delete_data } => {
+            let chain = doc.folder.clone().filter(|_| *delete_data);
+            let off = turned_off(&mut doc);
+            return match super::store::migrate::stop_unmigrated(handle, data_dir, fs, off, chain) {
                 Ok(_) => Ok(Unmigrated::Saved),
                 Err(super::store::CommitError::Unsynced(problem)) => {
                     Ok(Unmigrated::Unconfirmed(problem))
@@ -272,4 +313,32 @@ fn write_unmigrated(
         }
     }
     super::store::migrate::patch_legacy_doc(fs, data_dir, &before, &doc).map(|_| Unmigrated::Saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_sync_off_keeps_a_folder_but_not_a_drive() {
+        for (location, kept) in [
+            ("/shared/Ardia Sync".to_owned(), true),
+            (
+                ardia_state::sync_api::google_drive_location("someone"),
+                false,
+            ),
+        ] {
+            let mut doc = ardia_state::sync::SyncDoc {
+                enabled: true,
+                folder: Some(location.clone()),
+                device_id: Some("dev".into()),
+                ..ardia_state::sync::SyncDoc::default()
+            };
+            doc.types.insert("history".into(), false);
+            let off = turned_off(&mut doc);
+            assert_eq!(off.folder, kept.then_some(location));
+            assert!(!off.enabled && off.device_id.is_none());
+            assert_eq!(off.types.get("history"), Some(&false));
+        }
+    }
 }

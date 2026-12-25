@@ -10,6 +10,7 @@ pub enum SyncState {
     Updating,
     Updated,
     Stalled,
+    Paused,
     Offline,
     Locked,
     Unavailable,
@@ -227,6 +228,19 @@ pub fn chain_missing_text(computer: &str) -> String {
     )
 }
 
+pub const NOT_SYNCING: &str = "Not syncing";
+
+pub const PAUSED_AFTER_CRASHES: &str = "Sync is paused because Ardia closed unexpectedly twice while sync was starting. To start it again, choose Sync Now under Advanced.";
+
+pub const PAUSED_UNTIL_ITS_TRY: &str = "Sync is paused because Ardia closed unexpectedly twice while sync was starting. It starts again by itself within two minutes, or right away with Sync Now under Advanced.";
+
+pub const KEPT_WITHOUT_ITS_KEY: &str =
+    "The synced data wasn't deleted, because Ardia couldn't find its sync key.";
+
+pub const KEPT_WHILE_LOCKED: &str = "The synced data wasn't deleted, because Ardia couldn't find its sync key. Enter your recovery phrase, then try again.";
+
+pub const KEPT_WHILE_PAUSED: &str = "The synced data wasn't deleted, because Ardia couldn't find its sync key. Choose Sync Now, enter your recovery phrase, then try again.";
+
 pub const WORDS: usize = 24;
 
 pub fn phrase_word_count(text: &str) -> usize {
@@ -412,9 +426,9 @@ pub fn status_line(
             Some(since) => format!("Sync folder unavailable · last synced {since}"),
             None => "Sync folder unavailable".to_owned(),
         },
-        SyncState::Stalled | SyncState::Locked => match since {
+        SyncState::Stalled | SyncState::Paused | SyncState::Locked => match since {
             Some(since) => format!("Not syncing · last synced {since}"),
-            None => "Not syncing".to_owned(),
+            None => NOT_SYNCING.to_owned(),
         },
         _ => match since {
             Some(since) if since != "just now" => format!("Updated {since}"),
@@ -429,6 +443,10 @@ pub fn status_line(
 }
 
 impl SyncEngineView {
+    pub fn is_paused(&self) -> bool {
+        self.state == SyncState::Paused
+    }
+
     pub fn status_line(
         &self,
         last_synced_at: Option<Millis>,

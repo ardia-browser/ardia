@@ -67,3 +67,4 @@ mod socket_methods;
 mod sync_init;
 #[cfg(unix)]
 mod sync_init_consent;
+mod sync_pause;

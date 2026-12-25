@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::{fs, io, thread};
 
 use ardia_state::sync::{ProfileLink, SyncDoc};
-use ardia_state::sync_api::{PhraseProblem, SyncState};
+use ardia_state::sync_api::{KEPT_WHILE_LOCKED, KEPT_WITHOUT_ITS_KEY, PhraseProblem, SyncState};
 use ardia_state::{BrowserState, BrowserStore, ProfileId};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -191,47 +191,91 @@ impl KeyStore for LockableKeys {
     }
 }
 
+struct BehindAKeyring {
+    folder: TempDir,
+    dir: TempDir,
+    locked: Arc<AtomicBool>,
+}
+
+impl BehindAKeyring {
+    fn new() -> Self {
+        let locked = Arc::new(AtomicBool::new(false));
+        let (folder, dir) = (tmp(), tmp());
+        Self {
+            folder,
+            dir,
+            locked,
+        }
+    }
+
+    fn open(&self, tag: &str) -> Arc<SyncEngine> {
+        let keys = Box::new(LockableKeys {
+            keys: FileKeyStore::new(self.dir.path()),
+            locked: self.locked.clone(),
+            says_nothing: false,
+            prompts: Arc::default(),
+        });
+        engine_on(
+            self.dir.path(),
+            fresh_store(tag),
+            Arc::new(RealFs),
+            keys,
+            "Mac A",
+        )
+    }
+
+    fn synced(&self) -> (Arc<SyncEngine>, PathBuf, PathBuf) {
+        let engine = self.open("locked-1");
+        engine.turn_on(&pstr(self.folder.path())).unwrap();
+        cycles(&engine, 2);
+        let key = key_path(self.dir.path(), &engine);
+        let keys = engine.keys.keys().unwrap();
+        let vault = super::vault::Vault::new(self.folder.path(), keys, Arc::new(PlainFolders));
+        let chain = vault.chain_path();
+        assert!(key.exists() && chain.exists());
+        (engine, key, chain)
+    }
+
+    fn lock(&self, locked: bool) {
+        self.locked.store(locked, Ordering::Release);
+    }
+}
+
 #[test]
 fn removing_sync_waits_for_a_locked_keyring() {
-    for delete_data in [false, true] {
-        let (folder, dir) = (tmp(), tmp());
-        let locked = Arc::new(AtomicBool::new(false));
-        let open = |tag: &str| {
-            let keys = Box::new(LockableKeys {
-                keys: FileKeyStore::new(dir.path()),
-                locked: locked.clone(),
-                says_nothing: false,
-                prompts: Arc::default(),
-            });
-            engine_on(
-                dir.path(),
-                fresh_store(tag),
-                Arc::new(RealFs),
-                keys,
-                "Mac A",
-            )
-        };
-        let engine = open("locked-1");
-        engine.turn_on(&pstr(folder.path())).unwrap();
-        cycles(&engine, 2);
-        let key = key_path(dir.path(), &engine);
-        let keys = engine.keys.keys().unwrap();
-        let chain =
-            super::vault::Vault::new(folder.path(), keys, Arc::new(PlainFolders)).chain_path();
-        assert!(key.exists() && chain.exists());
+    let rig = BehindAKeyring::new();
+    let (engine, key, chain) = rig.synced();
+    rig.lock(true);
+    engine.stop(false);
+    assert!(!engine.enabled() && key.exists() && chain.exists());
+    engine.shutdown();
+    let still_locked = rig.open("locked-2");
+    assert!(!still_locked.enabled() && key.exists() && chain.exists());
+    still_locked.shutdown();
 
-        locked.store(true, Ordering::Release);
-        engine.stop(delete_data);
-        assert!(!engine.enabled() && key.exists() && chain.exists());
-        engine.shutdown();
-        let still_locked = open("locked-2");
-        assert!(!still_locked.enabled() && key.exists() && chain.exists());
-        still_locked.shutdown();
+    rig.lock(false);
+    assert!(!rig.open("locked-3").enabled());
+    assert!(!key.exists(), "the key goes once the keyring opens");
+    assert!(chain.exists());
+}
 
-        locked.store(false, Ordering::Release);
-        assert!(!open("locked-3").enabled());
-        assert!(!key.exists(), "the key goes once the keyring opens");
-        assert_eq!(chain.exists(), !delete_data);
+#[test]
+fn deleting_the_data_behind_a_locked_keyring_changes_nothing_until_it_opens() {
+    for restarts in [false, true] {
+        let rig = BehindAKeyring::new();
+        let (mut engine, key, chain) = rig.synced();
+        rig.lock(true);
+        if restarts {
+            engine.shutdown();
+            engine = rig.open("locked-2");
+        }
+        assert!(engine.stop_checked(true).is_err());
+        assert!(engine.enabled() && key.exists() && chain.exists());
+
+        rig.lock(false);
+        assert_eq!(engine.stop_checked(true), Ok(()));
+        assert!(!engine.enabled());
+        assert!(!key.exists() && !chain.exists(), "restarts: {restarts}");
     }
 }
 
@@ -882,7 +926,7 @@ fn stop_races_unconfirmed_flushes_and_stubborn_keys() {
     assert!(doc["types"]["history"] == Value::Bool(false) && head_of(e).setup.is_none());
 
     let rig = Rig::started("cold-stop");
-    let (key, stop) = (rig.key(), [SyncChoice::Stop]);
+    let (key, stop) = (rig.key(), [SyncChoice::Stop { delete_data: false }]);
     rig.m.engine.shutdown();
     rig.disk.fail(true);
     rig.write_choices(rig.disk.clone(), &stop, false);
@@ -944,6 +988,58 @@ fn stop_races_unconfirmed_flushes_and_stubborn_keys() {
     let second = second.lock().take().unwrap().join().unwrap();
     rig.disk.fail(false);
     assert!(first.is_err() && e.enabled() && second.is_err());
+}
+
+fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(contents(&path));
+        } else if entry.file_name() != store::codec::LOCK {
+            files.insert(path.clone(), fs::read(path).unwrap());
+        }
+    }
+    files
+}
+
+#[test]
+fn deleting_without_the_key_changes_nothing_until_the_phrase_brings_it_back() {
+    let rig = Rig::started("keyless-delete");
+    let (chain, words) = (rig.chain_in(rig.folder.path()), rig.m.words());
+    fs::remove_file(rig.key()).unwrap();
+    assert_eq!(
+        rig.m.engine.stop_checked(true),
+        Err(KEPT_WITHOUT_ITS_KEY.to_owned()),
+        "Settings has no phrase field while sync runs"
+    );
+    assert!(rig.m.engine.enabled() && chain.exists());
+    rig.m.engine.shutdown();
+
+    let locked = rig.reopen(fresh_store("keyless-delete-2"));
+    assert_eq!(locked.status().state, SyncState::Locked);
+    let before = [rig.folder.path(), rig.dir()].map(contents);
+    assert_eq!(locked.stop_checked(true), Err(KEPT_WHILE_LOCKED.to_owned()));
+    assert!(locked.enabled() && locked.status().state == SyncState::Locked);
+    assert_eq!([rig.folder.path(), rig.dir()].map(contents), before);
+
+    locked
+        .enter_phrase(&pstr(rig.folder.path()), &words)
+        .unwrap();
+    assert_eq!(locked.stop_checked(true), Ok(()));
+    assert!(!locked.enabled() && !chain.exists());
+}
+
+#[test]
+fn stopping_without_deleting_needs_no_key() {
+    let rig = Rig::started("keyless-stop");
+    let chain = rig.chain_in(rig.folder.path());
+    fs::remove_file(rig.key()).unwrap();
+    rig.m.engine.shutdown();
+    let locked = rig.reopen(fresh_store("keyless-stop-2"));
+    assert_eq!(locked.status().state, SyncState::Locked);
+    assert_eq!(locked.stop_checked(false), Ok(()));
+    assert!(!locked.enabled() && chain.exists());
 }
 
 #[test]

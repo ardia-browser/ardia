@@ -75,6 +75,21 @@ pub fn save_returned_choices_by(coordinator: &AppCoordinator, deadline: Instant)
     Settled::of(true, saved.ok)
 }
 
+const COLD_STARTS_PENDING_AT_QUIT: &str = "sync_cold_inits_pending_at_quit";
+
+pub fn note_cold_start_at_quit(coordinator: &AppCoordinator) {
+    let still_building = coordinator
+        .bridge
+        .lock()
+        .sync_init
+        .cold_start
+        .as_ref()
+        .is_some_and(|cold_start| !cold_start.is_done());
+    if still_building {
+        ardia_telemetry::counts::count(COLD_STARTS_PENDING_AT_QUIT);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -119,6 +134,7 @@ mod tests {
     fn a_save_error_nobody_retries_counts_whichever_try_met_it() {
         let saves = |ok, unretried_error| SaveChoices {
             ok,
+            drive_cleanup_pending: false,
             unretried_error,
             remaining: Vec::new(),
         };

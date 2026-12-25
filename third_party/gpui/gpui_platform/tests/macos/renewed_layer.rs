@@ -1,0 +1,125 @@
+use super::*;
+
+const DRAWABLES: usize = 3;
+const HEALTHY_FRAMES: usize = 90;
+
+fn layer_of(view: *mut AnyObject) -> *mut AnyObject {
+    unsafe { msg_send![view, layer] }
+}
+
+fn looks(layer: *mut AnyObject) -> String {
+    unsafe {
+        let size: Size2 = msg_send![layer, drawableSize];
+        let scale: f64 = msg_send![layer, contentsScale];
+        let format: usize = msg_send![layer, pixelFormat];
+        let opaque: Bool = msg_send![layer, isOpaque];
+        let count: usize = msg_send![layer, maximumDrawableCount];
+        let mask: u32 = msg_send![layer, autoresizingMask];
+        format!("{size:?} {scale} {format} {opaque:?} {count} {mask}")
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Size2 {
+    width: f64,
+    height: f64,
+}
+
+unsafe impl objc2::Encode for Size2 {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+
+fn page_beneath(view: *mut AnyObject) -> Retained<AnyObject> {
+    unsafe {
+        let page: Retained<AnyObject> = msg_send![class!(NSView), new];
+        let _: () = msg_send![&*page, setWantsLayer: Bool::YES];
+        let _: () = msg_send![view, addSubview: &*page];
+        page
+    }
+}
+
+pub fn a_link_whose_drawables_never_come_back_draws_again() {
+    let platform = MacPlatform::new_attached();
+    let host = display_link_host();
+    let _: () = unsafe { msg_send![&*host, orderFrontRegardless] };
+    let (window, view) = open_hosted(&platform, 152, &host, None);
+    let window: Rc<dyn PlatformWindow> = window.into();
+    set_host_visible(&host, true);
+    if window.debug_state()["frame_source"]["kind"] != "CAMetalDisplayLink" {
+        return;
+    }
+    let pages = [page_beneath(view), page_beneath(view)];
+    let link_frames = Rc::new(Cell::new(0usize));
+    window.on_request_frame(Box::new({
+        let (weak, wake) = (Rc::downgrade(&window), window.frame_waker().unwrap());
+        let link_frames = link_frames.clone();
+        move |options| {
+            weak.upgrade().unwrap().draw(&first_frame_scene());
+            if options.target_presented_at.is_some() {
+                link_frames.set(link_frames.get() + 1);
+            }
+            wake();
+        }
+    }));
+    let keeps_drawing = || {
+        let from = link_frames.get();
+        run_main_queue_until(|| link_frames.get() >= from + HEALTHY_FRAMES)
+    };
+    window.schedule_frame();
+    run_main_queue(1.);
+    let link_delivers = link_frames.get() > 0;
+    if link_delivers {
+        assert!(keeps_drawing(), "a healthy link: {}", window.debug_state());
+    }
+
+    let (layer, looked) = (layer_of(view), looks(layer_of(view)));
+    if link_delivers {
+        gpui_macos::keep_link_drawables(&*window, DRAWABLES).expect("keep the drawables");
+        assert!(run_main_queue_until(|| {
+            gpui_macos::kept_link_drawables(&*window).unwrap() == DRAWABLES
+        }));
+        run_main_queue(0.1);
+        let silent_at = link_frames.get();
+        run_main_queue(0.4);
+        let state = window.debug_state();
+        assert_eq!(
+            link_frames.get(),
+            silent_at,
+            "the link goes silent: {state}"
+        );
+        assert_eq!(state["frame_source"]["attached"], true, "{state}");
+        assert_eq!(state["frame_source"]["paused"], false, "{state}");
+    }
+
+    for _ in 0..3 {
+        assert!(window.recover_frame_source());
+        run_main_queue(0.4);
+    }
+    let revived_from = link_frames.get();
+    assert!(
+        !link_delivers || keeps_drawing(),
+        "the link draws again after three recoveries, not {} frames in 30 s: {}",
+        link_frames.get() - revived_from,
+        window.debug_state()
+    );
+    assert_ne!(layer_of(view), layer, "the window draws into a new layer");
+    assert_eq!(looks(layer_of(view)), looked);
+    let positions = pages.each_ref().map(|page| unsafe {
+        let page = layer_of(Retained::as_ptr(page).cast_mut());
+        let above: *mut AnyObject = msg_send![page, superlayer];
+        assert_eq!(above, layer_of(view), "a page moves into the new layer");
+        let all: *mut AnyObject = msg_send![above, sublayers];
+        let position: usize = msg_send![all, indexOfObjectIdenticalTo: page];
+        position
+    });
+    assert!(
+        positions.is_sorted(),
+        "pages keep their order: {positions:?}"
+    );
+    gpui_macos::wait_for_last_frame(&*window).expect("the last frame renders");
+    println!("attached_macos: a new layer, link delivers here: {link_delivers}");
+    set_host_visible(&host, false);
+    let _: () = unsafe { msg_send![&*host, orderOut: ptr::null_mut::<AnyObject>()] };
+}

@@ -103,6 +103,7 @@ mod liquid_glass;
 pub(crate) mod native_views;
 mod present_mode;
 mod renderer_health;
+mod silent_links;
 mod snapshot;
 mod traffic_lights;
 mod underlay;
@@ -856,6 +857,8 @@ pub(crate) struct MacWindowState {
     #[cfg(feature = "test-support")]
     refuses_display_links: bool,
     #[cfg(feature = "test-support")]
+    kept_link_drawables: (usize, Vec<frame_drawable::Drawable>),
+    #[cfg(feature = "test-support")]
     frame_fallback_off: bool,
     #[cfg(feature = "test-support")]
     frame_fallback_served: u32,
@@ -866,6 +869,7 @@ pub(crate) struct MacWindowState {
     zoom_drawable_size: Option<Size<DevicePixels>>,
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
+    silent_links: silent_links::SilentLinks,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -1630,6 +1634,14 @@ impl MacWindowState {
         }
     }
 
+    fn renew_layer(&mut self) -> Option<*mut AnyObject> {
+        if !matches!(self.frame_source, FrameSource::Metal(_)) || !self.renderer.renew_layer() {
+            return None;
+        }
+        self.drawable_acquisition.forget_layer();
+        Some(self.renderer.layer_ptr().cast())
+    }
+
     fn is_fullscreen(&self) -> bool {
         self.native_window()
             .styleMask()
@@ -2060,6 +2072,8 @@ impl MacWindow {
                 #[cfg(feature = "test-support")]
                 refuses_display_links: false,
                 #[cfg(feature = "test-support")]
+                kept_link_drawables: (0, Vec::new()),
+                #[cfg(feature = "test-support")]
                 frame_fallback_off: false,
                 #[cfg(feature = "test-support")]
                 frame_fallback_served: 0,
@@ -2070,6 +2084,7 @@ impl MacWindow {
                 zoom_drawable_size: None,
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
+                silent_links: silent_links::SilentLinks::default(),
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -3737,6 +3752,16 @@ impl PlatformWindow for MacWindow {
             lock.present_mode.detached();
         }
         lock.stop_display_link();
+        if lock
+            .silent_links
+            .needs_new_layer(std::time::Instant::now())
+            && let Some(layer) = lock.renew_layer()
+        {
+            let view = lock.native_view;
+            drop(lock);
+            let _: () = unsafe { msg_send![view.as_ptr(), setLayer: layer] };
+            lock = self.0.lock();
+        }
         lock.start_display_link(&self.0);
         let armed = lock.frame_source_running() || lock.commit_request.is_pending();
         if armed {
@@ -4809,6 +4834,17 @@ pub(crate) fn refuse_display_links(window: &dyn PlatformWindow) -> Result<()> {
     lock.refuses_display_links = true;
     lock.stop_display_link();
     Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn keep_link_drawables(window: &dyn PlatformWindow, count: usize) -> Result<()> {
+    test_window_state(window)?.lock().kept_link_drawables.0 = count;
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn kept_link_drawables(window: &dyn PlatformWindow) -> Result<usize> {
+    Ok(test_window_state(window)?.lock().kept_link_drawables.1.len())
 }
 
 #[cfg(feature = "test-support")]
@@ -6666,6 +6702,13 @@ fn metal_frame(
         return;
     };
     let metal_frames = metal_frames.clone();
+    #[cfg(feature = "test-support")]
+    if lock.kept_link_drawables.1.len() < lock.kept_link_drawables.0 {
+        lock.kept_link_drawables.1.push(update.drawable());
+        drop(lock);
+        metal_frames.retry_update();
+        return;
+    }
     if layout_writes::in_layout_or_display_callback() || !lock.update_can_draw(&update.drawable()) {
         drop(lock);
         metal_frames.retry_update();
@@ -6704,6 +6747,7 @@ fn metal_frame(
     let used_drawable = !discarded && lock.renderer.set_frame_drawable(None).is_none();
     let paused = metal_frames.end_update(used_drawable, requested || discarded);
     lock.present_mode.note_link_frame(std::time::Instant::now());
+    lock.silent_links.link_frame();
     if paused {
         schedule_link_detach(&mut lock, window_state);
     }

@@ -886,6 +886,14 @@ test("macOS display notifications cannot interrupt a pending Metal frame", () =>
   assert.doesNotMatch(commit, /has_follow_up/, "a missed link deadline must reach the direct presenter");
 });
 
+test("a macOS recovery hands AppKit a renewed layer without the window lock and before the next link", () => {
+  const fns = rustFns(maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs"))));
+  const recover = fns.find((fn) => fn.name === "recover_frame_source" && /needs_new_layer/.test(fn.body)).body;
+  assert.match(recover, /release_chrome_surfaces\(\)[^]*lock\.stop_display_link\(\);\s*if lock\s*\.silent_links\s*\.needs_new_layer\([^]*?drop\(lock\);\s*let _: \(\) = unsafe \{ msg_send!\[view\.as_ptr\(\), setLayer: layer\] \};\s*lock = self\.0\.lock\(\);\s*\}\s*lock\.start_display_link\(&self\.0\);/,
+    "setLayer: can call back into the view, which takes the window lock, and a link belongs to the layer it was made for");
+  assert.equal(fns.filter((fn) => /\brenew_layer\(\)/.test(fn.body)).length, 2, "only a recovery renews the layer");
+});
+
 test("macOS cancels drawable prefetch before attaching a Metal display link", () => {
   let callers = 0;
   for (const path of rust("third_party/gpui/gpui_macos/src")) {

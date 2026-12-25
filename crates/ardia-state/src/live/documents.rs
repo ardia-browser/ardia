@@ -8,12 +8,15 @@ use super::{
 
 pub const CONFLUENCE_CQL: &str = "type=page AND (contributor=currentUser() OR creator=currentUser() OR watcher=currentUser()) ORDER BY lastmodified DESC";
 
-pub const DRIVE_QUERY: [(&str, &str); 4] = [
+pub const DRIVE_QUERY: [(&str, &str); 7] = [
     (
         "q",
         "trashed = false and mimeType != 'application/vnd.google-apps.folder' and (viewedByMeTime > '1970-01-01T00:00:00Z' or 'me' in owners)",
     ),
-    ("orderBy", "modifiedTime desc"),
+    ("orderBy", "recency desc"),
+    ("corpora", "allDrives"),
+    ("includeItemsFromAllDrives", "true"),
+    ("supportsAllDrives", "true"),
     ("pageSize", "30"),
     (
         "fields",

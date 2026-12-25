@@ -1772,7 +1772,10 @@ mod tests {
             client_secret: "s".into(),
         });
         secrets.set("mock:gdrive", &stored);
-        let transport = StubTransport::new(Box::new(|_, url, _| {
+        let seen_urls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen_in_stub = seen_urls.clone();
+        let transport = StubTransport::new(Box::new(move |_, url, _| {
+            seen_in_stub.lock().push(url.to_owned());
             if url.ends_with("/google/token") {
                 reply(200, json!({"access_token": "new", "expires_in": 60}))
             } else {
@@ -1787,6 +1790,27 @@ mod tests {
         state.config.google_client_id = "cid".into();
         let items = fetch_drive(&net, &state, 1000).expect("drive");
         assert_eq!(items[0].subtitle, "PDF");
+        let files_url = seen_urls
+            .lock()
+            .iter()
+            .find(|u| u.contains("/google/drive/v3/files?"))
+            .cloned()
+            .expect("drive files request");
+        let parsed = Url::parse(&files_url).expect("valid url");
+        let params: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(
+            params.get("orderBy").map(String::as_str),
+            Some("recency desc")
+        );
+        assert_eq!(params.get("corpora").map(String::as_str), Some("allDrives"));
+        assert_eq!(
+            params.get("includeItemsFromAllDrives").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            params.get("supportsAllDrives").map(String::as_str),
+            Some("true")
+        );
         let saved =
             google_tokens_of(&secrets.get("mock:gdrive").unwrap_or_default()).expect("saved");
         assert_eq!(saved.access_token, "new");

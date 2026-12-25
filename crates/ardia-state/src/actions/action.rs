@@ -1,40 +1,16 @@
 use super::*;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PageUpdate {
-    pub url: Option<String>,
-    pub title: Option<String>,
-    pub favicon: Option<Option<String>>,
-    pub loading: Option<bool>,
-    pub progress: Option<f32>,
-    pub can_go_back: Option<bool>,
-    pub can_go_forward: Option<bool>,
-    pub audible: Option<bool>,
-    pub discarded: Option<bool>,
-    pub theme_color: Option<Option<RgbaColor>>,
-    pub icon_theme: Option<Option<IconTheme>>,
-    pub security: Option<SecurityState>,
-    pub unread_count: Option<u32>,
-    pub blocked_requests: Option<u32>,
-    pub engine_tab_id: Option<Option<String>>,
-    pub fullscreen: Option<bool>,
-    pub requested: Option<String>,
-}
-
 mod group_patch;
 pub use group_patch::GroupPatch;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProfilePatch {
-    pub name: Option<String>,
-    pub color: Option<ProfileColor>,
-    pub icon: Option<Option<String>>,
-    pub theme: Option<Option<Arc<ProfileTheme>>>,
-    pub pinned_collapsed: Option<bool>,
-    pub share_top_apps: Option<bool>,
-    pub sync_tabs: Option<bool>,
-    pub password_manager: Option<Option<String>>,
-}
+mod group_place;
+pub use group_place::GroupPlace;
+
+mod page_update;
+pub use page_update::PageUpdate;
+
+mod profile_patch;
+pub use profile_patch::ProfilePatch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewTab {
@@ -45,12 +21,14 @@ pub struct NewTab {
     pub index: Option<usize>,
     pub after: Option<TabId>,
     pub pin: Option<TabPin>,
+    pub group: Option<GroupId>,
     pub pinned_url: Option<String>,
     pub snapshot: Option<Box<TabSnapshot>>,
     pub require_profile: Option<ProfileId>,
     pub opens_split: bool,
     pub container: Option<ContainerId>,
     pub by_page: bool,
+    pub source: NewTabSource,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,13 +38,6 @@ pub enum ProfileLane {
     Tile,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupPlace {
-    pub before: Option<TabId>,
-    pub pinned: bool,
-    pub parent: Option<GroupId>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     OpenWindow {
@@ -74,6 +45,11 @@ pub enum Action {
         profile: Option<ProfileId>,
         url: Option<String>,
         frame: Option<Frame>,
+    },
+    OpenBackgroundWindow {
+        kind: WindowKind,
+        profile: ProfileId,
+        url: String,
     },
     CloseWindow {
         window: WindowId,
@@ -381,6 +357,10 @@ pub enum Action {
         side: SplitSide,
         url: Option<String>,
     },
+    SplitBeside {
+        tab: TabId,
+        side: SplitSide,
+    },
     RemoveFromSplit {
         tab: TabId,
     },
@@ -522,6 +502,10 @@ pub enum Action {
         patch: SettingsPatch,
         from_sync: bool,
     },
+    ApplySyncedSettings {
+        patch: SettingsPatch,
+        choice_revisions: Vec<(String, u64)>,
+    },
     InferSettings {
         patch: SettingsPatch,
     },
@@ -578,6 +562,10 @@ pub enum Action {
     RemoveDownload {
         id: String,
     },
+    NoteEngineDownloadsListed(crate::downloads::EngineListing),
+    ForgetEngineRemovals {
+        ids: Vec<String>,
+    },
     ClearDownloads {
         window: Option<WindowId>,
     },
@@ -598,6 +586,10 @@ pub enum Action {
         url: String,
     },
     RemoveHistoryPages {
+        profile: ProfileId,
+        urls: Vec<String>,
+    },
+    DropHistoryPages {
         profile: ProfileId,
         urls: Vec<String>,
     },

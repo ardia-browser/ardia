@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     hash::{Hash, Hasher},
     iter, mem,
     ops::Range,
@@ -11,7 +12,6 @@ use crate::{
     PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun, Window, black, phi,
     point, px, quad, rems, size,
 };
-use collections::HashSet;
 use refineable::Refineable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,13 @@ impl ObjectFit {
         bounds: Bounds<Pixels>,
         image_size: Size<DevicePixels>,
     ) -> Bounds<Pixels> {
-        let image_size = image_size.map(|dimension| Pixels::from(u32::from(dimension)));
+        self.fit(
+            bounds,
+            image_size.map(|dimension| Pixels::from(u32::from(dimension))),
+        )
+    }
+
+    pub(crate) fn fit(&self, bounds: Bounds<Pixels>, image_size: Size<Pixels>) -> Bounds<Pixels> {
         let image_ratio = image_size.width / image_size.height;
         let bounds_ratio = bounds.size.width / bounds.size.height;
 
@@ -174,6 +180,13 @@ pub struct GridTemplate {
     pub min_size: GridTemplateMinSize,
 }
 
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GlassSurfaceStyle {
+    pub tint: Option<Hsla>,
+    pub style: crate::LiquidGlassStyle,
+}
+
 /// The CSS styling that can be applied to an element via the `Styled` trait
 #[derive(Clone, Debug)]
 pub struct Style {
@@ -291,6 +304,9 @@ pub struct Style {
 
     #[allow(missing_docs)]
     pub opacity_group: bool,
+
+    #[allow(missing_docs)]
+    pub glass_surface: Option<GlassSurfaceStyle>,
 
     #[allow(missing_docs)]
     pub shadow_outside_only: bool,
@@ -1003,6 +1019,8 @@ pub struct StyleRefinement {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f32>,
     #[allow(missing_docs)]
+    pub glass_surface: Option<GlassSurfaceStyle>,
+    #[allow(missing_docs)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opacity_group: Option<bool>,
     #[allow(missing_docs)]
@@ -1081,6 +1099,7 @@ impl StyleRefinement {
             text: Default::default(),
             mouse_cursor: None,
             opacity: None,
+            glass_surface: None,
             opacity_group: None,
             shadow_outside_only: None,
             scale: None,
@@ -1172,6 +1191,7 @@ impl StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             self.opacity = None;
+            self.glass_surface = None;
             self.opacity_group = None;
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -1301,6 +1321,7 @@ impl Clone for StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             out.opacity = self.opacity;
+            out.glass_surface = self.glass_surface;
             out.opacity_group = self.opacity_group;
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -1410,7 +1431,9 @@ impl PartialEq for StyleRefinement {
             return false;
         }
         if mask & STYLE_BIT_OPACITY != 0
-            && (self.opacity != other.opacity || self.opacity_group != other.opacity_group)
+            && (self.glass_surface != other.glass_surface
+                || self.opacity != other.opacity
+                || self.opacity_group != other.opacity_group)
         {
             return false;
         }
@@ -1484,6 +1507,7 @@ impl std::fmt::Debug for StyleRefinement {
         dbg_field!(text);
         dbg_field!(mouse_cursor);
         dbg_field!(opacity);
+        dbg_field!(glass_surface);
         dbg_field!(opacity_group);
         dbg_field!(shadow_outside_only);
         dbg_field!(scale);
@@ -1589,7 +1613,10 @@ impl refineable::IsEmpty for StyleRefinement {
         if mask & STYLE_BIT_CURSOR != 0 && self.mouse_cursor.is_some() {
             return false;
         }
-        if mask & STYLE_BIT_OPACITY != 0 && (self.opacity.is_some() || self.opacity_group.is_some())
+        if mask & STYLE_BIT_OPACITY != 0
+            && (self.glass_surface.is_some()
+                || self.opacity.is_some()
+                || self.opacity_group.is_some())
         {
             return false;
         }
@@ -1736,6 +1763,9 @@ impl Refineable for Style {
         if mask & STYLE_BIT_OPACITY != 0 {
             if let Some(v) = refinement.opacity {
                 self.opacity = Some(v);
+            }
+            if let Some(v) = refinement.glass_surface {
+                self.glass_surface = Some(v);
             }
             if let Some(v) = refinement.opacity_group {
                 self.opacity_group = v;
@@ -1942,6 +1972,10 @@ impl Refineable for Style {
             if refinement.opacity.is_some() && self.opacity != refinement.opacity {
                 return false;
             }
+            if refinement.glass_surface.is_some() && self.glass_surface != refinement.glass_surface
+            {
+                return false;
+            }
             if let Some(v) = &refinement.opacity_group
                 && &self.opacity_group != v
             {
@@ -2044,6 +2078,7 @@ impl Refineable for Style {
             text: self.text.subtract(&refinement.text),
             mouse_cursor: sub_opt!(mouse_cursor),
             opacity: sub_opt!(opacity),
+            glass_surface: sub_opt!(glass_surface),
             opacity_group: sub_val!(opacity_group),
             shadow_outside_only: sub_val!(shadow_outside_only),
             scale: sub_opt!(scale),
@@ -2186,6 +2221,9 @@ impl Refineable for StyleRefinement {
             if let Some(v) = refinement.opacity {
                 self.opacity = Some(v);
             }
+            if let Some(v) = refinement.glass_surface {
+                self.glass_surface = Some(v);
+            }
             if let Some(v) = refinement.opacity_group {
                 self.opacity_group = Some(v);
             }
@@ -2321,6 +2359,7 @@ impl Refineable for StyleRefinement {
         }
         if mask & STYLE_BIT_OPACITY != 0 {
             sup_opt!(opacity);
+            sup_opt!(glass_surface);
             sup_opt!(opacity_group);
         }
         if mask & STYLE_BIT_TRANSFORM != 0 {
@@ -2385,6 +2424,7 @@ impl Refineable for StyleRefinement {
             text: self.text.subtract(&refinement.text),
             mouse_cursor: sub_opt!(mouse_cursor),
             opacity: sub_opt!(opacity),
+            glass_surface: sub_opt!(glass_surface),
             opacity_group: sub_opt!(opacity_group),
             shadow_outside_only: sub_opt!(shadow_outside_only),
             scale: sub_opt!(scale),
@@ -2438,6 +2478,7 @@ impl From<StyleRefinement> for Style {
             text: value.text,
             mouse_cursor: value.mouse_cursor,
             opacity: value.opacity,
+            glass_surface: value.glass_surface,
             opacity_group: value.opacity_group.unwrap_or_default(),
             shadow_outside_only: value.shadow_outside_only.unwrap_or_default(),
             scale: value.scale,
@@ -3084,7 +3125,8 @@ impl Style {
                 Some(color) => match color.tag {
                     BackgroundTag::Solid
                     | BackgroundTag::PatternSlash
-                    | BackgroundTag::Checkerboard => color.solid,
+                    | BackgroundTag::Checkerboard
+                    | BackgroundTag::FrameBlur => color.solid,
 
                     BackgroundTag::LinearGradient => color
                         .colors
@@ -3180,6 +3222,7 @@ impl Default for Style {
             mouse_cursor: None,
             opacity: None,
             opacity_group: false,
+            glass_surface: None,
             shadow_outside_only: false,
             scale: None,
             scale_xy: None,
@@ -3379,7 +3422,7 @@ pub fn combine_highlights(
     endpoints.sort_unstable_by_key(|(position, _, _)| *position);
     let mut endpoints = endpoints.into_iter().peekable();
 
-    let mut active_styles = HashSet::default();
+    let mut active_styles = BTreeSet::new();
     let mut ix = 0;
     iter::from_fn(move || {
         while let Some((endpoint_ix, highlight_id, is_start)) = endpoints.peek() {
@@ -3794,6 +3837,23 @@ mod tests {
             style_c, expected_style,
             "Blending styles should blend properties where possible and override all others"
         );
+    }
+
+    #[test]
+    fn combine_highlights_applies_later_highlights_last() {
+        let colors = [red(), green(), blue(), yellow()];
+        for first in colors {
+            for second in colors {
+                for third in colors {
+                    let combined = combine_highlights(
+                        [(0..4, first.into()), (0..4, second.into())],
+                        [(0..4, third.into())],
+                    )
+                    .collect::<Vec<_>>();
+                    assert_eq!(combined, [(0..4, third.into())]);
+                }
+            }
+        }
     }
 
     #[perf]

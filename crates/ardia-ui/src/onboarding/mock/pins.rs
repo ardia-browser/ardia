@@ -75,7 +75,7 @@ impl PinFrame {
         let count = pins.urls().count();
         let placeholders = if top { 1 } else { PLACEHOLDERS };
         let cells = if count == 0 { placeholders } else { count };
-        let gap = sidebar::PINNED_TILE_GAP;
+        let gap = sidebar::pinned_tile_gap();
         let pitch = sidebar::pinned_tile_height() + gap;
         let (columns, width) = pin_grid(cells, ROW_W, pins.balanced);
         frame.space = if top {
@@ -256,11 +256,7 @@ impl PinMotion {
 }
 
 fn dock(k: Kit, x: f32, y: f32, width: f32, height: f32) -> Div {
-    at(k.g, x, y, width, height)
-        .rounded(px(sidebar::PINNED_TILE_RADIUS * k.g.s))
-        .border(px(sidebar::PINNED_RESTING_HAIRLINE))
-        .border_color(c(k.look.t.pinned_resting_stroke))
-        .bg(c(k.look.t.pinned_resting))
+    k.paint_surface(at(k.g, x, y, width, height), sidebar::PINNED_TILE_RADIUS)
         .flex()
         .items_center()
         .justify_center()

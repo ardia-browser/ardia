@@ -39,23 +39,8 @@
 #include "ardia/core/ac_extension_view.h"
 #import "ardia/core/ardiacore_internal.h"
 
-@interface BridgedContentView (ArdiaEmbedded)
-- (NSView*)ardiaEmbeddedSubview;
-@end
-
 @implementation ArdiaCoreWindow {
   std::unique_ptr<ardiacore::WindowHost> _host;
-}
-
-+ (NSView*)embeddedRootOfWindow:(NSWindow*)window {
-  NSView* content = window.contentView;
-  return [content isKindOfClass:[BridgedContentView class]]
-             ? [static_cast<BridgedContentView*>(content) ardiaEmbeddedSubview]
-             : nil;
-}
-
-+ (Class)contentViewClass {
-  return [BridgedContentView class];
 }
 
 + (BOOL)isChromeFramelessWindow:(NSWindow*)window {
@@ -419,9 +404,9 @@
       Profile::FromBrowserContext(contents->GetBrowserContext()) != chrome_profile) {
     return nil;
   }
-  if (!ardia::IsInRequestedPartition(chrome_profile,
-                                    base::SysNSStringToUTF8(container),
-                                    contents)) {
+  if (!ardia::ClaimPageForContainer(chrome_profile,
+                                   base::SysNSStringToUTF8(container),
+                                   contents)) {
     return nil;
   }
   Browser* browser = _host->BrowserFor(chrome_profile);

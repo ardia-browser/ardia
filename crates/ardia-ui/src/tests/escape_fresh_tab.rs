@@ -20,13 +20,7 @@ fn open_in(cx: &mut TestAppContext, layout: Layout) -> Browser {
         Layout::Toolbar => "toolbar",
         Layout::AddressInSidebar => "sidebar",
     };
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", address_bar),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", address_bar));
     browser.redraw(cx);
     let expected = match layout {
         Layout::Toolbar => EffectiveLayout::Sidebar,
@@ -90,6 +84,48 @@ fn escape_right_after_new_tab_returns_to_the_previous_tab(cx: &mut TestAppContex
                 .any(|closed| closed.tab_id.as_ref() == Some(&opened)),
             "{layout:?}: a cancelled blank tab is not a Recently Closed entry"
         );
+    }
+}
+
+#[gpui::test]
+fn escape_right_after_new_tab_in_a_folder_returns_to_the_previous_tab(cx: &mut TestAppContext) {
+    for layout in LAYOUTS {
+        for moved in [false, true] {
+            let browser = open_in(cx, layout);
+            browser.patch(
+                cx,
+                SettingsPatch::new().set("newTabPosition", "nextToCurrent"),
+            );
+            let previous = browser.new_tab(cx, "https://a.example/");
+            let below = browser.new_tab(cx, "https://b.example/");
+            browser.group_tabs(cx, vec![previous.clone(), below], "Reading", false);
+            browser.activate_tab(cx, &previous);
+            let opened = press_new_tab(&browser, cx);
+            let folder = browser
+                .state()
+                .group_of(opened.as_str())
+                .map(|g| g.id.clone())
+                .expect("the new tab opens in the folder");
+            if moved {
+                let tabs = vec![opened.clone()];
+                browser.act(cx, Action::RemoveFromGroups { tabs: tabs.clone() });
+                browser.act(
+                    cx,
+                    Action::DropIntoGroup {
+                        group: folder,
+                        tabs,
+                    },
+                );
+            }
+            browser.keys(cx, "escape");
+            assert_eq!(
+                exists(&browser, &opened),
+                moved,
+                "{layout:?}, moved: {moved}"
+            );
+            let front = if moved { &opened } else { &previous };
+            assert_eq!(&browser.active(), front, "{layout:?}, moved: {moved}");
+        }
     }
 }
 
@@ -179,13 +215,8 @@ fn escape_on_a_blank_tab_not_just_opened_by_new_tab_keeps_it(cx: &mut TestAppCon
         let browser = open_in(cx, layout);
         let previous = browser.active();
         let opened = press_new_tab(&browser, cx);
-        browser.act(cx, Action::ActivateTab { tab: previous });
-        browser.act(
-            cx,
-            Action::ActivateTab {
-                tab: opened.clone(),
-            },
-        );
+        browser.activate_tab(cx, &previous);
+        browser.activate_tab(cx, &opened);
         browser.redraw(cx);
         browser.keys(cx, "escape");
         assert!(
@@ -201,12 +232,10 @@ fn escape_on_a_pinned_blank_tab_keeps_it(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         let browser = open_in(cx, layout);
         let opened = press_new_tab(&browser, cx);
-        browser.act(
+        browser.pin_tabs(
             cx,
-            Action::PinTabs {
-                tabs: vec![opened.clone()],
-                pin: Some(ardia_state::model::TabPin::Row),
-            },
+            vec![opened.clone()],
+            Some(ardia_state::model::TabPin::Row),
         );
         browser.redraw(cx);
         browser.keys(cx, "escape");
@@ -244,13 +273,7 @@ fn escape_back_to_a_top_app_opens_no_replacement_tab(cx: &mut TestAppContext) {
     for layout in LAYOUTS {
         let browser = open_in(cx, layout);
         let top_app = browser.active();
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: top_app.clone(),
-                pin: Some(ardia_state::model::TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &top_app, Some(ardia_state::model::TabPin::TILE));
         browser.redraw(cx);
         let tabs_before = browser.state().tabs.len();
         let opened = press_new_tab(&browser, cx);

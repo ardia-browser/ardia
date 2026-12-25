@@ -10,6 +10,7 @@ use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNav
 use ardia_mobile_store::outbox::OutboxAction;
 use ardia_mobile_store::reading_list::ReadingItem;
 use ardia_mobile_store::rows::ArchiveCursor;
+use ardia_mobile_store::tab_groups::{TabGroup, TidyOutcome};
 use ardia_mobile_store::tabs::Received;
 use ardia_mobile_store::{
     AutoArchiveInterval, OpenRequest, SettingKey, SettingValue, Tab, TabAction, TabOrigin,
@@ -122,6 +123,7 @@ pub enum TabAction {
     ReopenLastClosed,
     RestoreArchived {
         id: String,
+        selecting: bool,
     },
     DeleteArchived {
         ids: Vec<String>,
@@ -141,6 +143,7 @@ pub enum TabAction {
     },
     RunAutoArchive {
         interval: AutoArchiveInterval,
+        in_use: Vec<String>,
     },
 }
 
@@ -159,10 +162,27 @@ pub struct TabsSnapshot {
 pub struct TabsDeck {
     pub revision: u64,
     pub order: Vec<Tab>,
+    pub stack: Vec<String>,
     pub selected_id: Option<String>,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
     pub archived_count: u64,
+}
+
+#[uniffi::remote(Record)]
+pub struct TabGroup {
+    pub id: String,
+    pub name: String,
+    pub collapsed: bool,
+    pub is_private: bool,
+    pub tab_ids: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct TidyOutcome {
+    pub group_ids: Vec<String>,
+    pub created: u32,
+    pub tabs: u32,
 }
 
 #[uniffi::remote(Record)]
@@ -179,6 +199,7 @@ pub enum SettingKey {
     SwipeNavigation,
     AppLinks,
     SearchSuggestions,
+    SwitchToOpenTab,
     SearchEngine,
     CustomSiteSearches,
     CollapseBottomBar,
@@ -395,6 +416,7 @@ pub struct DownloadCursor {
 pub enum DownloadsChange {
     Put { record: DownloadRecord },
     Removed { ids: Vec<String> },
+    Reset,
 }
 
 #[uniffi::remote(Enum)]

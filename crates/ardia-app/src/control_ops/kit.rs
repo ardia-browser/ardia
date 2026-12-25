@@ -1,10 +1,15 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use ardia_state::BrowserState;
+use ardia_state::WindowId;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
+use ardia_ui::Confirmation;
+use futures::future::{Either, select};
 use serde_json::Value;
 
+use super::targets::{Serving, timer};
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -29,10 +34,10 @@ pub fn tab_of(state: &BrowserState, id: Option<&Value>) -> Result<Arc<Tab>, Cont
         .filter(|id| eligible_tab(state, id))
         .and_then(|id| state.tab(id).cloned())
         .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no tab {} the ardia command can use.", shown(id)),
-            )
+            no_window(format!(
+                "There's no tab {} the ardia command can use.",
+                shown(id)
+            ))
         })
 }
 
@@ -45,10 +50,10 @@ pub fn window_of(
         .filter(|id| eligible_kind(state, id).is_some_and(|k| kinds.contains(&k)))
         .and_then(|id| state.window(id).cloned())
         .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no window {} the ardia command can use.", shown(id)),
-            )
+            no_window(format!(
+                "There's no window {} the ardia command can use.",
+                shown(id)
+            ))
         })
 }
 
@@ -71,9 +76,7 @@ pub fn window_or_focused(
                 .cloned()
         })
         .and_then(|w| state.window(w.as_str()).cloned())
-        .ok_or_else(|| {
-            ControlError::new("no_window", "No window the ardia command can use is open.")
-        })
+        .ok_or_else(|| no_window("No window the ardia command can use is open."))
 }
 
 pub fn expect(ok: bool, message: impl AsRef<str>) -> Result<(), ControlError> {
@@ -101,6 +104,10 @@ pub fn unseen(outcome: impl std::fmt::Display) -> ControlError {
     ))
 }
 
+pub fn no_window(message: impl Into<String>) -> ControlError {
+    ControlError::new("no_window", message)
+}
+
 pub fn failed(message: impl Into<String>) -> ControlError {
     ControlError::new("failed", message)
 }
@@ -117,12 +124,7 @@ pub fn profile_arg(
     id.as_str()
         .map(ardia_state::ProfileId::new)
         .filter(|p| state.profiles.contains_key(p) && !p.is_incognito())
-        .ok_or_else(|| {
-            ControlError::new(
-                "no_window",
-                format!("There's no profile {}.", shown(Some(id))),
-            )
-        })
+        .ok_or_else(|| no_window(format!("There's no profile {}.", shown(Some(id)))))
 }
 
 pub const PAGE_BYTE_BUDGET: usize = 512 * 1024;
@@ -177,6 +179,53 @@ pub fn later(
     c.spawn(async move { done(work.await) });
 }
 
+pub fn act(c: &AppCoordinator, action: ardia_state::Action) -> Result<(), ControlError> {
+    c.dispatch_action(action)
+        .map(|_| ())
+        .map_err(|e| didnt(e.to_string()))
+}
+
 pub fn engine_failed(error: impl std::fmt::Display) -> ControlError {
     failed(error.to_string())
 }
+
+const CALLER_POLL: Duration = Duration::from_millis(50);
+
+fn still_asking(serving: &Serving) -> Result<Arc<AppCoordinator>, ControlError> {
+    let _in_time = crate::request_ticket::admit_write()?;
+    serving.still()
+}
+
+pub async fn ask_for_caller(
+    serving: &Serving,
+    window: &WindowId,
+    question: Confirmation,
+    unseen_outcome: String,
+) -> Result<(Arc<AppCoordinator>, bool), ControlError> {
+    let mut reply = still_asking(serving)?.ask_in_window_seen(window, question);
+    let answer = loop {
+        match select(&mut reply, timer(CALLER_POLL)).await {
+            Either::Left((answer, _)) => break answer,
+            Either::Right((Err(_), _)) => break (&mut reply).await,
+            Either::Right((Ok(()), _)) => {
+                still_asking(serving)?;
+            }
+        }
+    };
+    let coordinator = still_asking(serving)?;
+    match answer.ok().flatten() {
+        Some(yes) => Ok((coordinator, yes)),
+        None => Err(unseen(unseen_outcome)),
+    }
+}
+
+macro_rules! or_done {
+    ($result:expr, $done:ident) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => return $done(Err(error)),
+        }
+    };
+}
+
+pub(crate) use or_done;

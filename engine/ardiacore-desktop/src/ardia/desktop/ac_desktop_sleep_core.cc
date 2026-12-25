@@ -1,5 +1,6 @@
 #include "ardia/desktop/ac_desktop_sleep_core.h"
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -49,6 +50,16 @@ bool IsSoftKeep(policies::CannotDiscardReason reason) {
          reason == policies::CannotDiscardReason::kBackgroundActivity;
 }
 
+std::vector<int> WithLiveWebRTC(const std::vector<int>& kept_awake,
+                                const performance_manager::PageNode* page) {
+  std::vector<int> codes = kept_awake;
+  if (page->UsesWebRTC() &&
+      std::ranges::find(codes, kDesktopKeptByLiveWebRTC) == codes.end()) {
+    codes.push_back(kDesktopKeptByLiveWebRTC);
+  }
+  return codes;
+}
+
 base::ListValue CodesList(const std::vector<int>& codes) {
   base::ListValue result;
   for (int code : codes) {
@@ -60,8 +71,7 @@ base::ListValue CodesList(const std::vector<int>& codes) {
 base::ListValue SleepDesktopTab(content::WebContents* contents,
                                 double seconds,
                                 const std::vector<int>& kept_awake,
-                                bool pass_soft_keeps,
-                                bool short_circuit_kept_awake) {
+                                bool pass_soft_keeps) {
   if (!contents || contents->WasDiscarded()) {
     return CodesList({kDesktopSleepUnavailable});
   }
@@ -69,9 +79,8 @@ base::ListValue SleepDesktopTab(content::WebContents* contents,
   if (!target) {
     return CodesList({kDesktopSleepUnavailable});
   }
-  if (short_circuit_kept_awake && !kept_awake.empty()) {
-    return CodesList(kept_awake);
-  }
+  const std::vector<int> platform_codes =
+      WithLiveWebRTC(kept_awake, target->page.get());
   const auto reason =
       policies::DiscardEligibilityPolicy::DiscardReason::PROACTIVE;
   std::vector<policies::CannotDiscardReason> blocked;
@@ -83,8 +92,8 @@ base::ListValue SleepDesktopTab(content::WebContents* contents,
   for (policies::CannotDiscardReason keep : blocked) {
     browser_codes.push_back(static_cast<int>(keep));
   }
-  std::vector<int> codes = KeptAwakeCodes(kept_awake, browser_codes);
-  bool only_soft = kept_awake.empty() && !blocked.empty();
+  std::vector<int> codes = KeptAwakeCodes(platform_codes, browser_codes);
+  bool only_soft = platform_codes.empty() && !blocked.empty();
   for (policies::CannotDiscardReason keep : blocked) {
     only_soft = only_soft && IsSoftKeep(keep);
   }
@@ -120,16 +129,14 @@ std::vector<int> KeptAwakeCodes(const std::vector<int>& platform_codes,
 
 base::ListValue SleepDesktopTabIfHidden(content::WebContents* contents,
                                         double seconds,
-                                        const std::vector<int>& kept_awake,
-                                        bool short_circuit_kept_awake) {
-  return SleepDesktopTab(contents, seconds, kept_awake, false,
-                         short_circuit_kept_awake);
+                                        const std::vector<int>& kept_awake) {
+  return SleepDesktopTab(contents, seconds, kept_awake, false);
 }
 
 base::ListValue SleepDesktopTabIfUnused(content::WebContents* contents,
                                         double seconds,
                                         const std::vector<int>& kept_awake) {
-  return SleepDesktopTab(contents, seconds, kept_awake, true, false);
+  return SleepDesktopTab(contents, seconds, kept_awake, true);
 }
 
 }

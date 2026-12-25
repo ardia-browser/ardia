@@ -1,3 +1,4 @@
+use crate::window::swipe_overlay::{DetentWeight, PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 
 use ardia_engine::{
@@ -11,6 +12,15 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use dispatched_new_tab::DispatchedNewTab;
+pub use extension_command::ExtensionCommand;
+pub use window_corner::WindowCorner;
+
+mod dispatched_new_tab;
+mod extension_command;
+mod window_corner;
+
+pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
 
@@ -26,21 +36,6 @@ pub struct HostTabView {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WindowCorner {
-    pub current: f32,
-    pub windowed: f32,
-}
-
-impl WindowCorner {
-    pub const fn same(radius: f32) -> Self {
-        WindowCorner {
-            current: radius,
-            windowed: radius,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RetiringPage {
     pub view: NativeViewHandle,
     pub above: bool,
@@ -51,6 +46,7 @@ pub struct OpenWindowTarget {
     pub window_id: WindowId,
     pub host_window: Option<ExternalWindowHandle>,
     pub background: bool,
+    pub first_opening: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +71,7 @@ pub enum UpdateCommand {
     SetAutomatic(bool),
     SetChannel(UpdateChannel),
     Check,
+    PrepareInstall,
     Install,
 }
 
@@ -105,46 +102,6 @@ pub enum ImportCommand {
         urls: Vec<String>,
     },
     NoteStorePagesOpened,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ExtensionCommand {
-    ExecuteAction {
-        tab: TabId,
-        extension_id: String,
-    },
-    SetPinned {
-        window: WindowId,
-        extension_id: String,
-        pinned: bool,
-    },
-    ClosePopup(WindowId),
-    Remove {
-        window: WindowId,
-        extension_id: String,
-    },
-    Move {
-        window: WindowId,
-        extension_id: String,
-        to: usize,
-    },
-    ToggleSidePanel {
-        window: WindowId,
-        extension_id: String,
-    },
-    CloseSidePanel(WindowId),
-    ResolveInstall {
-        request_id: String,
-        accepted: bool,
-    },
-    SetPinDialog {
-        window: WindowId,
-        open: bool,
-    },
-    InstallCrx {
-        window: WindowId,
-        path: String,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,12 +223,33 @@ pub enum HostCommand {
     ToggleReader(TabId),
 }
 
-pub trait UiHost: Send + Sync + 'static {
+pub type ConditionalDispatch =
+    Box<dyn FnOnce(Action, Box<dyn FnOnce(&ardia_state::BrowserState) -> bool>) -> bool>;
+
+pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
+        tabs
+    }
+    fn conditional_dispatch(&self) -> ConditionalDispatch {
+        let store = Arc::clone(self.store());
+        Box::new(move |action, commits| matches!(store.dispatch_if(action, commits), Ok(Some(_))))
+    }
+    fn dispatch_new_tab(
+        &self,
+        window: WindowId,
+        tab: ardia_state::NewTab,
+    ) -> Option<DispatchedNewTab> {
+        self.dispatch(Action::NewTab { window, tab });
+        None
+    }
     fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
+    fn opens_as_child_popup(&self, _window: &WindowId) -> bool {
+        false
+    }
     fn note_bar_load(&self, _tab_id: &TabId) {}
     fn is_launch_card(&self, _tab_id: &TabId) -> bool {
         false
@@ -281,6 +259,9 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
     fn tracks_page_slots(&self) -> bool {
+        false
+    }
+    fn page_views_never_attach(&self) -> bool {
         false
     }
     fn set_mounted_viewports(&self, _window: WindowId, _tabs: Vec<TabId>) {}
@@ -312,9 +293,8 @@ pub trait UiHost: Send + Sync + 'static {
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
-    fn open_onboarding_picker(&self) {
-        self.open_utility_window(UtilityWindowKind::Onboarding);
-    }
+    fn open_onboarding_picker(&self);
+    fn intro_closed(&self, was_active: bool);
     fn request_window_close(&self, window_id: WindowId);
     fn note_usable_window(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
@@ -438,6 +418,8 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn media_pip_tabs(&self) -> PipTabs;
+
     fn media_pip_open(&self, _tab_id: &TabId) -> bool {
         false
     }
@@ -540,6 +522,10 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn favicon_revision(&self) -> u64 {
+        0
+    }
+
     fn pinned_backdrop(
         &self,
         icon: &crate::primitives::favicon::Favicon,
@@ -584,21 +570,27 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn page_full_screen_takes_window(&self, _tab_id: &TabId) -> bool {
         true
     }
 
-    fn act_window_full_screen(&self, window_id: WindowId, on: bool) {
-        let _ = (window_id, on);
-    }
+    fn act_window_full_screen(&self, _window_id: WindowId, _on: bool) {}
 
     fn move_window_to_display(&self, window_id: WindowId, display: String) {
         let _ = (window_id, display);
     }
 
-    fn window_transitions(&self, window_id: &WindowId) -> u64 {
-        let _ = window_id;
+    fn can_exit_page_full_screen(&self, _window: &gpui::Window) -> bool {
+        true
+    }
+
+    fn will_exit_page_full_screen(&self) {}
+
+    fn window_sight(&self, _window: &gpui::Window) -> crate::window::lost_screen::Sighting {
+        Default::default()
+    }
+
+    fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0
     }
 
@@ -664,9 +656,9 @@ pub trait UiHost: Send + Sync + 'static {
     fn search_suggestions(
         &self,
         profile_id: ProfileId,
-        url: String,
+        request: ardia_state::omnibox::SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        let _ = (profile_id, url);
+        let _ = (profile_id, request);
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(None);
         reply
@@ -676,13 +668,13 @@ pub trait UiHost: Send + Sync + 'static {
         ardia_state::ntp_extras::NtpExtras::default()
     }
 
-    fn change_ntp_extras(&self, change: ardia_state::ntp_extras::NtpExtrasChange) {
-        let _ = change;
-    }
+    fn change_ntp_extras(&self, _change: ardia_state::ntp_extras::NtpExtrasChange) {}
 
     fn export_bookmarks(&self, window_id: WindowId, profile_id: ProfileId) {
         let _ = (window_id, profile_id);
     }
+
+    fn data_deleted_with(&self, profile: &ProfileId) -> crate::settings::DeletedReply;
 
     fn confirm_attached(
         &self,
@@ -734,12 +726,24 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
+    fn show_popup_menu(
+        &self,
+        items: Vec<NativeMenuItem>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
+        self.show_menu(items)
+    }
+
     fn native_menus(&self) -> bool {
         false
     }
 
     fn native_popovers(&self) -> bool {
         false
+    }
+
+    fn prepare_native_popovers(&self) -> bool {
+        self.native_popovers()
     }
 
     fn show_popover(
@@ -759,10 +763,12 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: TextPrompt,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        let _ = (window, prompt);
+        let _ = (window_id, prompt, window, cx);
         None
     }
 
@@ -913,14 +919,13 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn take_page_swipes(
-        &self,
-        _window_id: &WindowId,
-    ) -> Vec<crate::window::swipe_overlay::PageSwipe> {
+    fn take_page_swipes(&self, _window_id: &WindowId) -> Vec<PageSwipe> {
         Vec::new()
     }
 
-    fn note_swipe_list(&self, _window_id: &WindowId, _open: bool) {}
+    fn cancel_pending_page_swipes(&self, _: &WindowId) {}
+
+    fn note_swipe_list(&self, _: &WindowId, _: SwipeList) {}
 
     fn take_user_zooms(&self, _window_id: &WindowId) -> Vec<TabId> {
         Vec::new()
@@ -935,7 +940,9 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
-    fn swipe_haptic(&self, _haptic: crate::window::swipe_overlay::SwipeHaptic) {}
+    fn swipe_haptic(&self, _haptic: SwipeHaptic) {}
+
+    fn detent_haptic(&self, _fallback: SwipeHaptic, _weight: DetentWeight) {}
 
     fn frozen_picture(&self, _window_id: &WindowId) -> Option<Arc<Image>> {
         None
@@ -1046,14 +1053,17 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn answer_handoff(&self, tab: TabId, id: String, done: bool);
 
-    fn take_over_handoff(&self, tab: TabId, id: String) {
-        let _ = (tab, id);
+    fn take_over_handoff(&self, _tab: TabId, _id: String) {}
+
+    fn agent_holds_in(&self, _state: &ardia_state::BrowserState, tab_id: &TabId) -> bool {
+        self.agent_holds(tab_id)
     }
 
-    fn agent_holds(&self, tab_id: &TabId) -> bool {
-        let _ = tab_id;
+    fn agent_holds(&self, _tab_id: &TabId) -> bool {
         false
     }
+
+    fn take_keyboard_from_page(&self, _window: AnyWindowHandle) {}
 
     fn focus_page(&self, tab_id: TabId) -> Option<bool> {
         let _ = tab_id;
@@ -1069,15 +1079,15 @@ pub trait UiHost: Send + Sync + 'static {
         Vec::new()
     }
 
-    fn set_meadow_alpha(&self, alpha: f64) {
-        let _ = alpha;
-    }
+    fn set_meadow_alpha(&self, _alpha: f64) {}
 
     fn close_meadow(&self) {}
 
     fn app_active(&self) -> bool {
         true
     }
+
+    fn window_activation_changed(&self) {}
 
     fn watch_sidebar_edge(
         &self,
@@ -1111,9 +1121,7 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
 
-    fn update_command(&self, command: UpdateCommand) {
-        let _ = command;
-    }
+    fn update_command(&self, _command: UpdateCommand) {}
 
     fn pending_update(&self) -> Option<PendingUpdate> {
         None
@@ -1806,37 +1814,9 @@ pub struct PinnedBackdrop {
     pub scale: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    Nightly,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchPhase {
-    Waiting,
-    Checking,
-    Found,
-    UpToDate,
-    NewerThanLatest,
-    Failed,
-    Downloading,
-    Installing,
-    Ready,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdaterReport {
-    pub phase: SwitchPhase,
-    pub channel: UpdateChannel,
-    pub version: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingUpdate {
-    pub version: String,
-    pub downloaded: bool,
-}
+pub use crate::updater_types::{
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {

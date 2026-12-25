@@ -1183,6 +1183,102 @@ impl Scene {
         self.liquid_glass_regions.push(region);
     }
 
+    pub(crate) fn can_isolate_rounded_clip(&self) -> bool {
+        !self.effects_active() && self.layer_stack.is_empty()
+    }
+
+    pub(crate) fn attach_isolated_rounded_clip(
+        &mut self,
+        shape: crate::fast::rounded_clip::Shape,
+        visible_mask: Bounds<ScaledPixels>,
+        mut child: Scene,
+    ) {
+        child.finish();
+        if child.is_empty()
+            && child.liquid_glass_regions.is_empty()
+            && child.visual_effect_regions.is_empty()
+            && child.native_views.is_empty()
+            && child.adopted_native_views.is_empty()
+        {
+            return;
+        }
+        let glass = std::mem::take(&mut child.liquid_glass_regions);
+        let effects = std::mem::take(&mut child.visual_effect_regions);
+        let attached: Vec<PaintNativeView> = child.attached_native_views().copied().collect();
+        let holes = std::mem::take(&mut child.native_holes);
+        let lifted_backings = std::mem::take(&mut child.lifted_glass_backings);
+        let lifted = std::mem::take(&mut child.lifted_glass);
+        self.liquid_glass_paints += child.liquid_glass_paints;
+        self.glass_surface_paints += child.glass_surface_paints;
+        child
+            .layers
+            .frames
+            .push(crate::fast::rounded_clip_scene::geometry_frame(shape));
+        let offset = self.layers.frames.len() as u32;
+        let key = crate::LayerKey(0x0100_0000 + offset);
+        self.layers.frames.push(crate::LayerFrame {
+            key,
+            generation: 0,
+            background: crate::Rgba::default(),
+            tile_size: 0,
+            content: crate::LayerContent::from(child),
+            dirty_tiles: Vec::new(),
+        });
+        self.insert_primitive(PolychromeSprite {
+            order: 0,
+            pad: 0,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds: shape.bounds,
+            content_mask: ContentMask {
+                bounds: visible_mask,
+            },
+            corner_radii: shape.radii.map(|radius| radius.width),
+            tile: AtlasTile {
+                texture_id: AtlasTextureId {
+                    index: 0xF100_0000 + offset,
+                    kind: crate::AtlasTextureKind::Polychrome,
+                },
+                tile_id: crate::TileId(0),
+                padding: 0,
+                bounds: Default::default(),
+            },
+        });
+        let order = self
+            .polychrome_sprites
+            .last()
+            .map_or(0, |sprite| sprite.order);
+        for mut region in glass {
+            region.order = order;
+            region.content_mask = region.content_mask.intersect(&visible_mask);
+            if !region.visible_bounds().is_empty() {
+                self.liquid_glass_regions.push(region);
+            }
+        }
+        for mut region in effects {
+            region.order = order;
+            region.content_mask = region.content_mask.intersect(&visible_mask);
+            if !region.visible_bounds().is_empty() {
+                self.visual_effect_regions.push(region);
+            }
+        }
+        for mut view in attached {
+            view.order = order;
+            view.content_mask.bounds = view.content_mask.bounds.intersect(&visible_mask);
+            if !view.content_mask.bounds.is_empty() {
+                self.adopted_native_views.push(view);
+            }
+        }
+        for (_, hole) in holes {
+            let clipped = hole.intersect(&visible_mask);
+            if !clipped.is_empty() {
+                self.native_holes.push((order, clipped));
+            }
+        }
+        self.lifted_glass_backings.extend(lifted_backings);
+        self.lifted_glass.extend(lifted);
+    }
+
     pub fn attached_native_views(&self) -> impl DoubleEndedIterator<Item = &PaintNativeView> {
         let unordered = self.attached_in_order.is_empty();
         self.native_views

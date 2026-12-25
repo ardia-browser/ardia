@@ -1283,6 +1283,32 @@ impl BrowserWindowView {
                     self.dispatch(Action::ToggleSidebar { window: window_id }, window, cx)
                 }
             }
+            Command::ToggleSidePanel => {
+                if let Some(browser) = self
+                    .state
+                    .window(window_id.as_str())
+                    .filter(|w| w.kind != WindowKind::LittleArdia)
+                {
+                    let private = browser.kind == WindowKind::Incognito;
+                    if let Some(edge) =
+                        crate::window::dock_rails::primary_edge(&browser.docks, private)
+                    {
+                        self.dispatch(
+                            Action::Dock {
+                                window: window_id,
+                                op: ardia_state::docks::DockOp::Toggle { edge },
+                            },
+                            window,
+                            cx,
+                        );
+                    } else if self.host.side_panel(&window_id).is_some() {
+                        self.host
+                            .extension_command(crate::host::ExtensionCommand::CloseSidePanel(
+                                window_id,
+                            ));
+                    }
+                }
+            }
             Command::ToggleTabLayout => {
                 let layout = match self.state.tab_layout(window_id.as_str()) {
                     TabLayout::Sidebar => TabLayout::Top,

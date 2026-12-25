@@ -1238,7 +1238,9 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
+    menu || trailing::dock_panel_edge(c).is_some()
+        || feed.casting.contains(&tab.id)
+        || !feed.actions_of(&c.window.profile_id).is_empty()
 }
 
 pub fn sidebar_field_accessories(
@@ -1263,10 +1265,14 @@ pub fn sidebar_field_accessories(
         .as_ref()
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
+    let has_dock = trailing::dock_panel_edge(c).is_some();
     let row = &sidebar_field_row();
-    let room = room(items_width(row, actions.len() + usize::from(casting)));
+    let room = room(items_width(
+        row,
+        actions.len() + usize::from(casting) + usize::from(has_dock),
+    ));
     let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0).map(|tab| {
+    tab.filter(|_| items.count() > 0 || has_dock).map(|tab| {
         let bar = Bar {
             c,
             ink: ink_for(c, None),

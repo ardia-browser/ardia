@@ -44,8 +44,7 @@ pub(crate) fn compile(scene: &mut Scene) {
         .take()
         .unwrap_or_else(|| mem::take(&mut scene.animations));
     let popups = mem::take(&mut scene.fast_popups);
-    let mut layers = mem::take(&mut scene.layers.frames);
-    layers.retain(|layer| layer.tile_size != 0);
+    let layers = mem::take(&mut scene.layers.frames);
     mem::swap(&mut scene.primitive_bounds, &mut trees.root);
     scene.clear_paint();
     scene.layers.frames = layers;
@@ -243,6 +242,10 @@ pub(crate) fn native_batches(scene: &Scene) -> (&[crate::PaintNativeView], Optio
         Some(batches) => (&batches.direct, Some(&batches.indices)),
         None => (&scene.native_views, None),
     }
+}
+
+pub(crate) fn geometry_frame(shape: Shape) -> LayerFrame {
+    geometry(shape, LayerContent::from(Scene::default()))
 }
 
 fn geometry(shape: Shape, content: LayerContent) -> LayerFrame {

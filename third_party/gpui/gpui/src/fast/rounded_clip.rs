@@ -64,6 +64,33 @@ impl ClipOperation {
 }
 
 impl Shape {
+    pub(crate) fn from_corners(
+        bounds: Bounds<Pixels>,
+        radii: Corners<Pixels>,
+        scale: f32,
+    ) -> Option<Self> {
+        let clamped = radii.clamp_radii_for_quad_size(bounds.size);
+        if clamped.max() <= Pixels::ZERO
+            || bounds.size.width <= Pixels::ZERO
+            || bounds.size.height <= Pixels::ZERO
+        {
+            return None;
+        }
+        let corner = |radius: Pixels| {
+            let scaled = ScaledPixels(f32::from(radius.max(Pixels::ZERO)) * scale);
+            size(scaled, scaled)
+        };
+        Some(Self {
+            bounds: bounds.scale(scale),
+            radii: Corners {
+                top_left: corner(clamped.top_left),
+                top_right: corner(clamped.top_right),
+                bottom_right: corner(clamped.bottom_right),
+                bottom_left: corner(clamped.bottom_left),
+            },
+        })
+    }
+
     fn for_style(style: &Style, bounds: Bounds<Pixels>, rem: Pixels, scale: f32) -> Option<Self> {
         // CSS curves overflow's padding edge only when both axes clip.
         if style.overflow.x == Overflow::Visible || style.overflow.y == Overflow::Visible {
@@ -264,6 +291,39 @@ pub(crate) fn paint_children(
 /// Explicit operation markers distinguish scope ownership even when a parent
 /// and its only child paint exactly the same primitive range. Markers change
 /// neither the bounds tree nor the primitive draw orders.
+pub(crate) fn paint_isolated<R>(
+    bounds: Bounds<Pixels>,
+    corner_radii: Corners<Pixels>,
+    window: &mut Window,
+    paint: impl FnOnce(&mut Window) -> R,
+) -> R {
+    let mask = Some(crate::ContentMask { bounds });
+    let scale = window.scale_factor();
+    if !window.next_frame.scene.can_isolate_rounded_clip() {
+        return window.with_content_mask(mask, paint);
+    }
+    let Some(shape) = Shape::from_corners(bounds, corner_radii, scale) else {
+        return window.with_content_mask(mask, paint);
+    };
+    let visible_mask = shape
+        .bounds
+        .intersect(&window.content_mask().bounds.scale(scale));
+    if visible_mask.is_empty() {
+        return window.with_content_mask(mask, paint);
+    }
+    let purpose = window.next_frame.scene.fast_purpose;
+    let mut fresh = Scene::default();
+    fresh.fast_purpose = purpose;
+    let parent = std::mem::replace(&mut window.next_frame.scene, fresh);
+    let result = window.with_content_mask(mask, paint);
+    let child = std::mem::replace(&mut window.next_frame.scene, parent);
+    window
+        .next_frame
+        .scene
+        .attach_isolated_rounded_clip(shape, visible_mask, child);
+    result
+}
+
 pub(crate) fn record(scene: &mut Scene, operation: ClipOperation) {
     scene.fast_rounded_clip.compiled = false;
     let index = scene.len();
@@ -639,5 +699,48 @@ mod tests {
         assert_eq!(target.fast_rounded_clip.scopes.capacity(), 0);
         assert_eq!(target.fast_rounded_clip.active.capacity(), 0);
         assert_eq!(SceneClips::default().scopes.capacity(), 0);
+    }
+
+    #[test]
+    fn isolated_rounded_clip_preserves_clip_group_with_liquid_glass_in_parent_scene() {
+        let mut parent = Scene::default();
+        parent.liquid_glass_regions.push(crate::LiquidGlassRegion {
+            id: 42,
+            order: 0,
+            bounds: shape().bounds,
+            content_mask: shape().bounds,
+            corner_radius: ScaledPixels(12.),
+            continuous: false,
+            alpha: 1.0,
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            group_id: None,
+            triangle: None,
+        });
+        let mut child = Scene::default();
+        child.insert_primitive(quad());
+        parent.attach_isolated_rounded_clip(shape(), shape().bounds, child);
+        let clip_order = parent
+            .polychrome_sprites
+            .iter()
+            .find(|sprite| sprite.tile.texture_id.index >= 0xF100_0000)
+            .expect("isolated clip sprite")
+            .order;
+        parent.insert_primitive(quad());
+        let border_order = parent.quads.last().expect("border quad").order;
+        parent.finish();
+
+        assert_eq!(parent.liquid_glass_regions.len(), 1);
+        assert!(
+            parent
+                .polychrome_sprites
+                .iter()
+                .any(|sprite| sprite.tile.texture_id.index >= 0xF100_0000),
+            "rounded clip sprite survives finish alongside liquid glass"
+        );
+        assert!(
+            border_order > clip_order,
+            "border painted after clip group stays above clipped children"
+        );
     }
 }

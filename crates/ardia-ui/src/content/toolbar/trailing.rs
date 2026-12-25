@@ -9,10 +9,20 @@ use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
+use ardia_state::Action;
+use ardia_state::docks::{DockEdge, DockOp};
 use ardia_state::tabs::Tab;
-use ardia_state::windows::Popover;
+use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::toolbar;
 use gpui::{AnyElement, MouseButton, div, prelude::*};
+
+pub(super) fn dock_panel_edge(c: &Chrome) -> Option<DockEdge> {
+    if c.window.kind == WindowKind::LittleArdia {
+        return None;
+    }
+    let private = c.window.kind == WindowKind::Incognito;
+    crate::window::dock_rails::primary_edge(&c.window.docks, private)
+}
 
 pub(super) fn slot_needed(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     chrome_slots::shown_for(slot, window, key)
@@ -54,7 +64,9 @@ impl ToolbarPlan {
         let leading = leading_width(c, tab);
         let inline = |slot| chrome_slots::inline_count(slot, window, key);
         if tab.is_some() {
-            let mut extra = inline(SlotId::ToolbarExtensions) + inline(SlotId::ToolbarTrailing);
+            let mut extra = inline(SlotId::ToolbarExtensions)
+                + inline(SlotId::ToolbarTrailing)
+                + usize::from(dock_panel_edge(c).is_some());
             if extra == 0
                 && self.items.count() == 0
                 && [SlotId::ToolbarTrailing, SlotId::ToolbarExtensions]
@@ -281,6 +293,43 @@ pub(super) fn trailing_row(
                 append(target)
             }
         })
+        .when_some(dock_panel_edge(c), |this, edge| {
+            this.child(dock_panel_button(bar, edge))
+        })
+}
+
+fn dock_panel_button(bar: &Bar, edge: DockEdge) -> AnyElement {
+    let c = bar.c;
+    let row = bar.row;
+    let ink = bar.ink;
+    let open = !c.window.docks.rail(edge).collapsed;
+    let private = c.window.kind == WindowKind::Incognito;
+    let title = crate::window::dock_rails::primary_panel_title(&c.window.docks, edge, private);
+    let label = match (open, title) {
+        (true, Some(name)) => format!("Hide {name}"),
+        (false, Some(name)) => format!("Show {name}"),
+        (true, None) => "Hide Side Panel".to_owned(),
+        (false, None) => "Show Side Panel".to_owned(),
+    };
+    let tip = crate::content::find_bar::with_shortcut(
+        &label,
+        crate::keybindings::hint(c.state, "toggleSidePanel"),
+    );
+    let window = c.window.id.clone();
+    IconButton::new("toolbar-dock-panel", Icon::SidebarRight, c.p)
+        .selector("toolbar-dock-panel")
+        .square(row.extension_button, row.button_radius)
+        .glyph(EXTENSION_GLYPH)
+        .color(if open { c.p.accent } else { ink.icon })
+        .fills(ink.hover, ink.pressed)
+        .toggled(open.then_some(ink.pressed))
+        .tooltip(tip, c.p)
+        .label(label)
+        .on_click(c.emit.click(Msg::Store(Action::Dock {
+            window,
+            op: DockOp::Toggle { edge },
+        })))
+        .into_any_element()
 }
 
 fn bookmarks_button(bar: &Bar) -> AnyElement {

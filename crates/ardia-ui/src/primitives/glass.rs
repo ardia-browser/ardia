@@ -537,13 +537,35 @@ pub fn surface_rim(dark: bool, radius: f32, rim: [f32; 2]) -> Vec<gpui::AnyEleme
     }
 }
 
-pub fn widget_glass(fill: RgbaColor, dark: bool, radius: f32, available: bool) -> Div {
+pub fn widget_glass(
+    id: ElementId,
+    fill: RgbaColor,
+    p: &crate::look::Palette,
+    radius: f32,
+    available: bool,
+) -> Div {
     if !available {
-        return surface_glass(fill, dark, radius);
+        let mut base = div()
+            .absolute()
+            .inset_0()
+            .rounded(px(radius))
+            .overflow_hidden()
+            .border_1()
+            .border_color(p.popover_border);
+        if crate::look::glass_permitted() {
+            base = base
+                .bg(p.theme_panel)
+                .child(crate::primitives::controls::theme_backdrop_layer(
+                    radius, 1.0, p,
+                ));
+        } else {
+            base = base.bg(gpui::Hsla::from(rgba(fill)));
+        }
+        return base;
     }
     div().absolute().inset_0().rounded(px(radius)).child(
         liquid_glass()
-            .id("widget-glass")
+            .id(id)
             .absolute()
             .inset_0()
             .corner_radius(px(radius))

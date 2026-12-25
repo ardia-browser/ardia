@@ -202,7 +202,7 @@ test("the macOS attached and dialogs harnesses get the features too", () => {
   assert.equal(onlyCall(run(["dialogs"]), "cargo test"), "cargo test --locked -p ardia-app --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --test macos_harnesses -- quit_question_attached");
 });
 
-test("a Mac with a Metal compiler runs exactly the commands it ran before", () => {
+test("a Mac with a Metal compiler passes no shader feature", () => {
   const expected = {
     "--crates ardia-ui clippy": "cargo clippy --locked --no-deps -p ardia-ui -p ardia-test-features --all-targets -- -D warnings",
     check: "cargo check --locked --workspace --all-targets",

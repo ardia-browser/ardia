@@ -679,6 +679,9 @@ impl Tx<'_> {
             }
             let discarded = !self.s.in_pinned_container(id.as_str());
             if let Some(t) = self.tab_mut(id) {
+                if t.engine.is_none() && t.page.adopted_from() == Some(PageEngine::Webkit) {
+                    t.engine = Some(PageEngine::Webkit);
+                }
                 t.page = TabPage {
                     kind: PageKind::Asleep,
                     wake: t.page.wake.clone(),

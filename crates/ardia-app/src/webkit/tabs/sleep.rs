@@ -122,6 +122,37 @@ mod tests {
     }
 
     #[test]
+    fn a_webkit_popup_without_its_opener_keeps_typed_text_and_can_sleep_otherwise() {
+        use ardia_state::engines::tab_engine;
+        use ardia_state::model::PageEngine;
+
+        let world = World::new(3);
+        let [opener, written, read] = [&world.hidden[0], &world.hidden[1], &world.hidden[2]];
+        for popup in [written, read] {
+            world.app.dispatch_quietly(Action::MarkPageMade {
+                tab: popup.clone(),
+                engine: Some(PageEngine::Webkit),
+            });
+        }
+        world.app.dispatch_quietly(Action::CloseTabs {
+            tabs: vec![opener.clone()],
+            last_closes_window: false,
+        });
+        typed(&world, written);
+        assert!(!rests_after_menu_sleep(&world, written));
+        assert!(rests_after_menu_sleep(&world, read));
+        let state = world.app.store().snapshot();
+        for popup in [written, read] {
+            assert_eq!(
+                tab_engine(&state, popup.as_str()),
+                PageEngine::Webkit,
+                "a tab that turns to Chromium closes its page before it is asked"
+            );
+        }
+        assert!(state.tabs[written].page.has_page());
+    }
+
+    #[test]
     fn a_webkit_page_using_the_camera_or_microphone_stays_awake() {
         assert_eq!(kept_by_page(true, true), Some(KeptAwake::Capturing));
         assert_eq!(kept_by_page(false, true), Some(KeptAwake::TypedInput));

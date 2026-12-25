@@ -674,6 +674,7 @@ impl Tx<'_> {
             t.chrome_opened = false;
             t.live.new_tab_home = None;
             t.live.navigation = Some(url);
+            t.live.placeholder_in = None;
             t.live.progress = 0.0;
         }
         self.out.tab = Some(id.clone());
@@ -777,6 +778,7 @@ impl Tx<'_> {
                 }
                 t.url = url;
                 t.live.navigation = None;
+                t.live.placeholder_in = None;
             }
             if let Some(title) = update.title {
                 t.title = title;

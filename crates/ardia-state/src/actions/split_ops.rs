@@ -147,6 +147,7 @@ impl Tx<'_> {
             None => SplitView::paired(self.ids.split(), window.clone(), &anchor, &tab, side),
         };
         self.out.split = Some(view.id.clone());
+        self.mark_placeholder(&tab, Some(&view.id));
         self.splits_mut().insert(view.id.clone(), Arc::new(view));
         self.reorder_window(window);
         self.activate(&tab);

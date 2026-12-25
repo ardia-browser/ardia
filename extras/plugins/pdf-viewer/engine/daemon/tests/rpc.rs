@@ -1127,6 +1127,56 @@ fn a_shape_can_be_filled_recolored_and_deleted_like_any_markup() {
 }
 
 #[test]
+fn a_new_pdf_opens_takes_marks_and_saves_somewhere_else() {
+    for (paper, width, height) in [("letter", 612.0, 792.0), ("a4", 595.28, 841.89)] {
+        let mut open = Open::sample(&format!("new-{paper}"));
+        let path = open.dir.join("Untitled.pdf");
+        let params = json!({ "destPath": path, "pageSize": paper });
+        assert_eq!(open.daemon.call("newPdf", params.clone())["pageCount"], 1);
+        open.daemon.call_err("newPdf", params);
+        let made = open.daemon.call("open", json!({ "path": path }));
+        assert_eq!(made["pageCount"], 1);
+        let near = |value: &Value, to: f64| (value.as_f64().unwrap() - to).abs() < 0.1;
+        assert!(near(&made["pages"][0]["width"], width), "{made}");
+        assert!(near(&made["pages"][0]["height"], height), "{made}");
+        open.doc = made["docId"].as_str().unwrap().to_string();
+        assert_eq!(open.text(0), "");
+        open.edit(json!({
+            "type": "shape", "kind": "rect", "page": 0, "rect": [100, 100, 200, 200],
+            "color": "#dc1414", "fillColor": "#dc1414"
+        }));
+        let kept = open.dir.join("Kept.pdf");
+        open.call("save", json!({ "path": kept }));
+        let again = open.daemon.call("open", json!({ "path": kept }));
+        assert_eq!(again["pageCount"], 1);
+        open.doc = again["docId"].as_str().unwrap().to_string();
+        assert_eq!(
+            open.call("annots", json!({ "page": 0 }))["annots"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_blank_page_goes_anywhere_and_undo_takes_it_out() {
+    let mut open = Open::sample("blank-anywhere");
+    let texts = |open: &mut Open, count: usize| -> Vec<bool> {
+        (0..count).map(|page| open.text(page).is_empty()).collect()
+    };
+    for at in 0..=3 {
+        let made = open.edit(json!({ "type": "insertBlank", "afterPage": at as i64 - 1 }));
+        assert_eq!(made["pageCount"], 4);
+        let wanted: Vec<bool> = (0..4).map(|page| page == at).collect();
+        assert_eq!(texts(&mut open, 4), wanted);
+        open.call("undo", json!({}));
+        assert_eq!(texts(&mut open, 3), [false; 3]);
+    }
+}
+
+#[test]
 fn undo_keeps_page_order_after_pages_came_from_somewhere_else() {
     let mut open = Open::sample("page-order");
     let other = open.dir.join("photo.pdf");

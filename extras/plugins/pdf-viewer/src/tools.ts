@@ -9,7 +9,7 @@ export type ToolTarget =
   | { modal: "convert"; tab: ConvertTab; section: ConvertSectionId }
   | { modal: "layout"; tab: LayoutTab }
   | { modal: "compare" }
-  | { action: "sign" | "redact" | "draw" };
+  | { action: "sign" | "redact" | "draw" | "blank-page" | "new-pdf" };
 
 export type ToolEntry = {
   id: string;
@@ -30,10 +30,12 @@ export const PDF_TOOL_GROUPS: ToolGroup[] = [
     id: "organize",
     title: "Organize",
     tools: [
+      { id: "new-pdf", label: "New Blank PDF", detail: "Start an empty PDF in a new tab", icon: "doc", target: { action: "new-pdf" } },
       { id: "merge", label: "Merge PDFs", detail: "Combine multiple PDFs in order", icon: "doc.on.doc", target: { modal: "organize", tab: "merge" } },
       { id: "split", label: "Split PDF", detail: "Split by ranges or every N pages", icon: "rectangle.split.2x1", target: { modal: "organize", tab: "split" } },
       { id: "extract", label: "Extract Pages", detail: "Pull selected pages into a new PDF", icon: "doc.badge.plus", target: { modal: "organize", tab: "extract" } },
       { id: "organize", label: "Organize Pages", detail: "Reorder, duplicate, blank or delete pages", icon: "square.grid.2x2", target: { modal: "organize", tab: "organize" } },
+      { id: "blank-page", label: "Insert Blank Page", detail: "Add an empty page after the one you're on", icon: "doc.badge.plus", target: { action: "blank-page" } },
     ],
   },
   {

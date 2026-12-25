@@ -33,6 +33,10 @@
         "title": "Open PDF…"
       },
       {
+        "id": "pdf-viewer.newBlank",
+        "title": "New Blank PDF"
+      },
+      {
         "id": "pdf-viewer.toggleOriginal",
         "title": "Toggle Original PDF Viewer"
       },
@@ -79,6 +83,10 @@
       {
         "id": "pdf-viewer.fitPage",
         "title": "Fit PDF to Page"
+      },
+      {
+        "id": "pdf-viewer.insertBlank",
+        "title": "Insert Blank PDF Page"
       },
       {
         "id": "pdf-viewer.runOcr",

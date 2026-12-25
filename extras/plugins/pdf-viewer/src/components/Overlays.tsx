@@ -213,7 +213,7 @@ export function SignatureSheet(props: { doc: DocumentStore; registry: Registry; 
   );
 }
 
-export function EmptyState(props: { pane: ReturnType<typeof paneLook>; onOpen: () => void }) {
+export function EmptyState(props: { pane: ReturnType<typeof paneLook>; onOpen: () => void; onNew: () => void }) {
   return (
     <div class={`flex flex-col items-center justify-center size-full px-6 text-foreground ${props.pane.corners} ${props.pane.ground}`}>
       <div class="flex flex-row items-center justify-center size-16 rounded-2xl border border-border bg-subtle">
@@ -221,7 +221,10 @@ export function EmptyState(props: { pane: ReturnType<typeof paneLook>; onOpen: (
       </div>
       <div class={`pt-5 ${TEXT.display}`}>Open a PDF</div>
       <div class="max-w-[360px] pt-1.5 pb-5 text-center text-[13px] leading-normal text-muted">Read, search, mark up, convert and sign. Everything runs on this computer and nothing is uploaded.</div>
-      <Button id="empty-open" label="Open PDF…" kind="primary" onClick={() => props.onOpen()} />
+      <div class="flex flex-row items-center gap-2">
+        <Button id="empty-new" label="New Blank PDF" onClick={() => props.onNew()} />
+        <Button id="empty-open" label="Open PDF…" kind="primary" onClick={() => props.onOpen()} />
+      </div>
       <div class={`pt-4 ${TEXT.caption}`}>PDF links you open in Ardia show up here too.</div>
     </div>
   );

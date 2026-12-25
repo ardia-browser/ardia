@@ -59,12 +59,12 @@ export function counterWidth(pages: number): number {
 
 const MENU = { row: 28, rule: 13, label: 28, papers: 46, zoom: 32, rows: 34, edges: 12 };
 
-export function menuHeight(density: Density, reading: boolean): number {
+export function menuHeight(density: Density, reading: boolean, creates = true): number {
   const tools = reading ? 0 : hiddenTools(density).length;
   const mini = density === "mini" ? 3 * MENU.row + MENU.rule : 0;
   const history = density === "roomy" ? 0 : 2 * MENU.row + MENU.rule;
-  const layout = reading ? 0 : (hasScale(density) ? 0 : MENU.zoom) + MENU.label + MENU.rows + 2 * MENU.row + MENU.rule;
-  return mini + tools * MENU.row + (tools ? MENU.rule : 0) + history + 3 * MENU.row + MENU.rule + layout + MENU.label + MENU.papers + MENU.rule + 4 * MENU.row + MENU.edges;
+  const layout = reading ? 0 : (hasScale(density) ? 0 : MENU.zoom) + MENU.label + MENU.rows + 3 * MENU.row + MENU.rule;
+  return mini + tools * MENU.row + (tools ? MENU.rule : 0) + history + (creates ? 4 : 3) * MENU.row + MENU.rule + layout + MENU.label + MENU.papers + MENU.rule + 4 * MENU.row + MENU.edges;
 }
 
 export function hasScale(density: Density): boolean {

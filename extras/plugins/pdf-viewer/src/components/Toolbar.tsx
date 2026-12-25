@@ -18,7 +18,7 @@ import type { SubProps } from "./Draw.tsx";
 import { MoreMenu, PAPERS, PAPER_NAME, PaperDot } from "./MoreMenu.tsx";
 import { ToolsHub } from "./ToolsHub.tsx";
 
-type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi; mac: boolean; covered: boolean; onOriginal: () => void; onOpen: () => void; onShortcuts: () => void; onToolTarget: (target: ToolTarget) => void };
+type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi; mac: boolean; covered: boolean; onOriginal: () => void; onOpen: () => void; onNew: () => void; onShortcuts: () => void; onToolTarget: (target: ToolTarget) => void };
 type Bar = Props & { density: Density; layout: BarLayout; hint: (id: string, text: string) => (hovered: boolean) => void; act: (run: () => void) => () => void; choose: (tool: Tool) => void };
 
 const HINT_COLD_MS = 450;
@@ -289,7 +289,7 @@ export function Toolbar(props: Props) {
         </Presence>
         <Presence id="drop-menu" open={ui.menu} {...drop} class="absolute right-0">
           {guarded(
-            <MoreMenu doc={doc} density={density} mac={mac} onTools={() => setUi({ ...NO_POPOVERS, toolsHub: true })} onOpen={props.onOpen} onOriginal={props.onOriginal} onShortcuts={props.onShortcuts} onTool={choose} onClose={() => setUi(NO_POPOVERS)} room={doc.viewport.height > 0 ? Math.max(160, doc.viewport.height - BAR.top - below - BAR.drop - BAR.top) : Infinity} />,
+            <MoreMenu doc={doc} density={density} mac={mac} onTools={() => setUi({ ...NO_POPOVERS, toolsHub: true })} onOpen={props.onOpen} onNew={props.onNew} onOriginal={props.onOriginal} onShortcuts={props.onShortcuts} onTool={choose} onClose={() => setUi(NO_POPOVERS)} room={doc.viewport.height > 0 ? Math.max(160, doc.viewport.height - BAR.top - below - BAR.drop - BAR.top) : Infinity} />,
           )}
         </Presence>
         <Presence id="drop-style" open={styling} at={{ y: below + BAR.drop }} away={{ y: below + BAR.drop - 8 }} class="absolute left-0">

@@ -7,6 +7,7 @@ import { ERROR_BAD_PASSWORD, ERROR_PASSWORD, RpcError } from "../src/client.ts";
 import type { FindProgress, TileEvent } from "../src/client.ts";
 import { SIDEBAR_COVER, DEFAULT_PREFS, HIGHLIGHT_COLORS, Registry, TOP_INSET, buildSignature, emptyFind, hashText, mergePrefs, mergeSignatures, sharedRegistry } from "../src/store.ts";
 import { MAX_SPAN, pageRect, toPage } from "../src/layout.ts";
+import { pageGaps } from "../src/gaps.ts";
 import type { DocumentStore, Engine, Services } from "../src/store.ts";
 import type { Tool } from "../src/types.ts";
 import { BAR } from "../src/ui/tokens.ts";
@@ -650,6 +651,74 @@ test("page operations rebuild the layout from the engine's new pages", async () 
   assert.equal(opOf(fake.named("edit").at(-1)).delta, 90);
   await doc.movePage(0, 1);
   assert.deepEqual(opOf(fake.named("edit").at(-1)), { type: "reorderPages", order: [1, 0] });
+});
+
+test("a blank page goes before the first page, between any two and after the last", async () => {
+  let count = 3;
+  const { fake, env, doc } = await opened("file:///x/a.pdf", { edit: () => ({ pages: Array.from({ length: ++count }, () => LETTER), dirty: true, canUndo: true }) });
+  view(doc);
+  await env.flush();
+  const layout = doc.layout();
+  const gaps = pageGaps(layout, 0, 3);
+  assert.deepEqual(gaps.map((gap) => gap.at), [0, 1, 2, 3]);
+  gaps.slice(1, 3).forEach((gap) => {
+    const above = pageRect(layout, gap.at - 1);
+    const middle = (above.y + above.h + pageRect(layout, gap.at).y) / 2;
+    assert.ok(Math.abs(gap.zone.y + gap.zone.h / 2 - middle) <= 1, `${gap.at} is off the middle of its gap`);
+  });
+  for (const at of [0, 2, 5]) {
+    await doc.insertBlank(at - 1);
+    assert.equal(opOf(fake.named("edit").at(-1)).afterPage, at - 1);
+    assert.equal(doc.page, at);
+  }
+  assert.equal(await doc.run("pdf-viewer.insertBlank"), true);
+  assert.equal(opOf(fake.named("edit").at(-1)).afterPage, 5);
+});
+
+test("a gap shows its button once the pointer rests there, and only while pages can be added", async () => {
+  const { env, doc } = await opened("file:///x/a.pdf");
+  view(doc);
+  await env.flush();
+  doc.hoverGap("page-gap-1", true);
+  doc.hoverGap("page-gap-1", false);
+  await env.flush();
+  assert.equal(doc.gap, null, "passing over it shows nothing");
+  doc.hoverGap("page-gap-1", true);
+  assert.equal(doc.gap, null);
+  await env.flush();
+  assert.equal(doc.gap, "page-gap-1");
+  doc.hoverGap("page-gap-2", false);
+  assert.equal(doc.gap, "page-gap-1");
+  doc.hoverGap("page-gap-1", false);
+  assert.equal(doc.gap, null);
+  assert.equal(doc.takesPages(), true);
+  doc.setTool("highlight");
+  assert.equal(doc.takesPages(), false);
+});
+
+test("the first save of a new PDF asks where, and the tab moves to that file", async () => {
+  const prepared: string[] = [];
+  const moved: string[][] = [];
+  const url = "file:///storage/documents/new-1/Untitled.pdf";
+  const { fake, env, registry, doc } = await opened(url, {}, {
+    blank: { owns: (path) => path.startsWith("/storage/documents/new-"), prepare: async (path) => void prepared.push(path) },
+    moveTab: async (tabId, to) => void moved.push([tabId, to]),
+  });
+  assert.deepEqual([doc.status, doc.name, doc.localPath()], ["ready", "Untitled.pdf", null]);
+  assert.deepEqual(prepared, ["/storage/documents/new-1/Untitled.pdf"]);
+  assert.equal(await doc.save(false), false, "leaving the save panel saves nothing");
+  assert.equal(fake.named("save").length, 0);
+  env.savePaths.push("/Users/me/My plan.pdf");
+  assert.equal(await doc.save(false), true);
+  assert.equal(fake.named("save").at(-1)?.params.path, "/Users/me/My plan.pdf");
+  assert.deepEqual(moved, [["tab-1", "file:///Users/me/My%20plan.pdf"]]);
+  assert.equal(doc.name, "My plan.pdf");
+  const opens = fake.named("open").length;
+  assert.equal(registry.open("tab-1", moved[0][1]), doc);
+  await settle();
+  assert.equal(fake.named("open").length, opens, "the document stays open while its tab moves");
+  assert.equal(await doc.save(false), true);
+  assert.equal(moved.length, 1);
 });
 
 test("forms toggle checkboxes and edit text fields in place", async () => {

@@ -2,7 +2,7 @@ import { active, activeChanged, closed, list, opened, updated } from "ardia/tabs
 import { command, notify } from "ardia/chrome";
 import { commandOf } from "./claims.ts";
 import { looksLikePdfUrl } from "./detect.ts";
-import { claimKeys, clearLeftovers, openPicked, registry, watcher } from "./host.ts";
+import { claimKeys, clearLeftovers, openPicked, registry, watcher, openBlank } from "./host.ts";
 
 type TabEvent = { id: string; url?: string | null; loading?: boolean } | null;
 
@@ -56,6 +56,10 @@ function wire(): void {
     if (!name.startsWith("pdf-viewer.")) return;
     if (name === "pdf-viewer.openFile") {
       void openFiles();
+      return;
+    }
+    if (name === "pdf-viewer.newBlank") {
+      void openBlank();
       return;
     }
     if (name === "pdf-viewer.toggleOriginal") {

@@ -1,4 +1,4 @@
-use crate::image::write_atomic;
+use crate::image::{write_atomic, write_staged};
 use crate::rpc::{self, Params, RpcError, RpcResult};
 use crate::{DocState, Engine, check_page};
 use reader_core::{CancelToken, Document};
@@ -9,6 +9,7 @@ use reader_export::{Block, Format, Options, Report, TableMethod, plain};
 use reader_ops::edit::pdfa;
 use reader_ops::edit::{EditDoc, ImageInput, PageSize, SaveMode, SaveOptions};
 use reader_ops::inspect::Inspector;
+use reader_ops::pdf::durable::publish_new;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -206,6 +207,37 @@ fn report_json(report: &Report, words: usize) -> Value {
         "failedPages": report.failed_pages,
         "ms": report.ms,
     })
+}
+
+pub fn new_pdf(p: &Params<'_>) -> RpcResult {
+    let (dest, _) = dest_path(p)?;
+    let size = match p.opt_str("pageSize").unwrap_or("letter") {
+        "letter" => [612.0, 792.0],
+        "a4" => [595.28, 841.89],
+        other => {
+            return Err(RpcError::params(format!(
+                "unknown pageSize `{other}` (letter or a4)"
+            )));
+        }
+    };
+    let taken = || RpcError::params("a file is already there");
+    if dest.exists() {
+        return Err(taken());
+    }
+    let bytes = reader_ops::edit::new_blank(1, size)?.to_bytes(&SaveOptions {
+        mode: SaveMode::Rewrite,
+        new_file: true,
+        ..SaveOptions::default()
+    })?;
+    let staged = write_staged(&dest, &bytes)?;
+    if let Err(e) = publish_new(&staged, &dest) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(match e.kind() {
+            std::io::ErrorKind::AlreadyExists => taken(),
+            _ => e.into(),
+        });
+    }
+    Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len(), "pageCount": 1 }))
 }
 
 pub fn images_to_pdf(_engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {

@@ -220,7 +220,7 @@ function OrganizePane(props: OrganizeModalProps) {
           <IconButton id="organize-later" icon="arrow.right" disabled={!some} onClick={change((cards, chosen) => moveSelectedCards(cards, chosen, 1))} />
           {action("organize-rotate", "rotate.right", "Rotate", !some, change((cards, chosen) => rotateSelectedCards(cards, chosen, 90)))}
           {action("organize-duplicate", "plus.square.on.square", "Duplicate", !some, duplicate)}
-          {action("organize-blank", "plus", "Blank Page", false, insert)}
+          {action("organize-blank", "plus", "Insert Blank Page", false, insert)}
           {action("organize-remove", "trash", "Remove", !some || every, remove, "danger")}
         </div>
       </div>

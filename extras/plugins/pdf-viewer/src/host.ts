@@ -5,11 +5,12 @@ import * as tabs from "ardia/tabs";
 import { activate, contentType, list, navigate, open } from "ardia/tabs";
 import { call } from "ardia/browser";
 import * as widgets from "ardia/widgets";
-import { registerSlot, unregister } from "ardia/chrome";
+import { notify, registerSlot, unregister } from "ardia/chrome";
 import { readText, writeText } from "ardia/clipboard";
 import { get, set } from "ardia/storage";
 import { register, unregister as release } from "ardia/shortcuts";
 import { changed as themeChanged, current as currentTheme, isDark as themeIsDark } from "ardia/theme";
+import { BlankPdfs } from "./blank.ts";
 import { DarklineClient, isWindowsPath, joinPath, resolveLaunch } from "./client.ts";
 import { fileUrlOf } from "./detect.ts";
 import { GlassWatch } from "./glass.ts";
@@ -55,6 +56,23 @@ export function clearLeftovers(): Promise<void> {
   const holder = globalThis as unknown as { __darklinePdfCleared?: Promise<void> };
   holder.__darklinePdfCleared ??= removeLeftovers(paths().storageDir, downloads.removeAll);
   return holder.__darklinePdfCleared;
+}
+
+const blanks = new BlankPdfs({
+  storageDir: () => paths().storageDir,
+  exists: async (path) => (await exists(path)) === true,
+  mkdir: (path) => mkdir(path, { recursive: true }),
+  create: (path, pageSize) => registry().services.engine.request("newPdf", { destPath: path, pageSize }),
+  westOfGreenwich: (month) => new Date(new Date().getFullYear(), month, 1).getTimezoneOffset(),
+});
+
+export async function openBlank(): Promise<void> {
+  try {
+    await clearLeftovers();
+    await open(fileUrlOf(await blanks.start(Date.now().toString(36))), {});
+  } catch {
+    await Promise.resolve(notify("Darkline PDF", "Couldn't create a PDF.")).catch(() => {});
+  }
 }
 
 let staging: Promise<string> | null = null;
@@ -138,6 +156,14 @@ function services(engine: DarklineClient): Services {
     },
     isMac: () => isMac(),
     stillness: () => stillWatch().look(),
+    blank: {
+      owns: (path) => blanks.owns(path),
+      prepare: async (path) => {
+        await clearLeftovers();
+        await blanks.prepare(path);
+      },
+    },
+    moveTab: (tabId, url) => navigate(tabId, url),
     themePane: () => {
       try {
         const pane = (currentTheme() as { tokens?: Record<string, unknown> } | null)?.tokens?.pane;

@@ -16,6 +16,7 @@ export const wheelImage = () => "/wheel.png";
 export const pastedText = async () => "";
 export const openFile = picked("openFile", undefined);
 export const openPicked = picked("openPicked", 0);
+export const openBlank = picked("openBlank", undefined);
 export const pickImages = picked("pickImages", [] as string[]);
 export const pickPdfs = picked("pickPdfs", [] as string[]);
 export const pickSinglePdf = picked("pickSinglePdf", null);

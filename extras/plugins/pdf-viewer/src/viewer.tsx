@@ -17,7 +17,7 @@ import { SecurityModal } from "./components/SecurityModal.tsx";
 import { SIDEBAR_WIDTH, Sidebar } from "./components/Sidebar.tsx";
 import { NO_POPOVERS, Toolbar, openSubBar } from "./components/Toolbar.tsx";
 import { initialConvertState, suggestedExportName } from "./convert.ts";
-import { chooseOutputDir, chooseSaveFile, isMac, openFile, openPicked, pickImages, pickPdfs, pickSinglePdf, registry, watcher, pastedText, claimKeys, followGlass } from "./host.ts";
+import { chooseOutputDir, chooseSaveFile, isMac, openFile, openPicked, pickImages, pickPdfs, pickSinglePdf, registry, watcher, pastedText, claimKeys, followGlass, openBlank } from "./host.ts";
 import { keyAction } from "./keys.ts";
 import { pickTool } from "./pick.ts";
 import { chordOf, commandFor, normalizeKey, validChord } from "./shortcuts.ts";
@@ -262,7 +262,10 @@ export default function PdfViewer(props: Props, cx: ViewContext<Props>) {
   const onOpen = () => {
     void openPicked(tabId ?? active()?.id ?? null);
   };
-  if (!tabId) return <EmptyState pane={pane} onOpen={onOpen} />;
+  const onNew = () => {
+    void openBlank();
+  };
+  if (!tabId) return <EmptyState pane={pane} onOpen={onOpen} onNew={onNew} />;
   if (!doc) {
     if (waits.current < MAX_WAITS) {
       waits.current++;
@@ -306,10 +309,15 @@ export default function PdfViewer(props: Props, cx: ViewContext<Props>) {
   };
   const onToolTarget = (target: ToolTarget) => {
     if ("action" in target) {
+      if (target.action === "new-pdf") {
+        onNew();
+        return;
+      }
       if (doc.mode === "read") void doc.setMode("page");
       if (target.action === "draw") {
         if (!doc.sketching) doc.toggleSketching();
-      } else if (target.action === "sign") doc.openSignatureTool();
+      } else if (target.action === "blank-page") void doc.insertBlank(doc.page);
+      else if (target.action === "sign") doc.openSignatureTool();
       else if (doc.tool !== "redact") doc.setTool("redact");
       return;
     }
@@ -474,7 +482,7 @@ export default function PdfViewer(props: Props, cx: ViewContext<Props>) {
           }}
         />
       ) : null}
-      {shown ? <Toolbar key="toolbar" covered={covered} doc={doc} ui={ui} setUi={setUi} mac={isMac()} onOriginal={onOriginal} onOpen={onOpen} onShortcuts={openShortcuts} onToolTarget={onToolTarget} /> : null}
+      {shown ? <Toolbar key="toolbar" covered={covered} doc={doc} ui={ui} setUi={setUi} mac={isMac()} onOriginal={onOriginal} onOpen={onOpen} onNew={onNew} onShortcuts={openShortcuts} onToolTarget={onToolTarget} /> : null}
       <Presence id="draw-panel" open={!!panel} at={{ x: 0 }} away={{ x: -8 }} class="absolute top-0">
         {panel ? (
           <div class={`absolute top-[${px(panel.y)}] left-[${px(panel.x)}]`}>

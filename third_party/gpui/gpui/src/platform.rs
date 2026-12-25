@@ -701,6 +701,10 @@ pub trait Platform: 'static {
     fn compositor_name(&self) -> &'static str {
         ""
     }
+    #[allow(missing_docs)]
+    fn portal_parent(&self) -> futures::future::BoxFuture<'static, Option<Arc<dyn std::any::Any + Send + Sync>>> {
+        Box::pin(std::future::ready(None))
+    }
     /// The environment of the display server a platform that can switch windowing modes is
     /// connected to. See [`App::graphical_environment`].
     fn graphical_environment(&self) -> Option<GraphicalEnvironment> {

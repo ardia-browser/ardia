@@ -8,6 +8,7 @@
     "Shell::observe_browser": "desktop-only:windows-reads-geometry-when-asked",
     "Shell::observe_utility": "desktop-only:macos-key-window",
     "Shell::restore_minimized": "desktop-only:gpui-activation-restores-the-window",
-    "Shell::utility_placement": "tracked:#13548"
+    "Shell::utility_placement": "tracked:#13548",
+    "Shell::window_came_to_front": "desktop-only:windows-asks-nobody-about-a-global-shortcut"
   }
 }

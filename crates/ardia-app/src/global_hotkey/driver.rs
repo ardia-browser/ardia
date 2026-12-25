@@ -22,6 +22,9 @@ impl<A: GlobalShortcut> Driver<A> {
     }
 
     pub fn sync(&mut self, coordinator: &AppCoordinator, codes: &mut impl KeyCodes) {
+        for role in coordinator.shortcuts_picked.lock().drain(..) {
+            self.registry.forget_refusal(role);
+        }
         let keys = self.keys(coordinator, codes);
         let claims = self
             .registry

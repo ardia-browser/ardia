@@ -2,12 +2,16 @@ use std::cell::RefCell;
 use std::sync::Weak;
 
 use ardia_state::shortcuts::{Key, ShiftLayer};
+use futures::FutureExt;
+use futures::future::BoxFuture;
 
 use crate::coordinator::AppCoordinator;
 use crate::global_hotkey::driver::Driver;
 use crate::global_hotkey::search::HotKeyRole;
 use crate::global_hotkey::{self, Chord, KeyCodes};
 
+#[path = "linux/answers.rs"]
+mod answers;
 #[path = "linux/portal.rs"]
 mod portal;
 #[path = "linux/x11.rs"]
@@ -48,8 +52,17 @@ impl Backend {
     fn start(coordinator: &AppCoordinator) -> Self {
         let weak = coordinator.weak();
         let started = match session() {
-            Some(Session::Wayland) => portal::Portal::start(weak)
-                .map(|portal| Backend::Portal(Driver::new(portal, false))),
+            Some(Session::Wayland) => {
+                let answers = answers::Answers::read(coordinator.data_dir());
+                portal::Portal::start(weak, answers).map(|portal| {
+                    QUESTION_WINDOW.with(|cell| {
+                        if let Some(front) = cell.borrow().as_ref() {
+                            portal.question_window(front);
+                        }
+                    });
+                    Backend::Portal(Driver::new(portal, false))
+                })
+            }
             Some(Session::X11) => {
                 x11::X11::start(weak).map(|x11| Backend::X11(Driver::new(x11, true)))
             }
@@ -81,6 +94,7 @@ impl Backend {
 
 thread_local! {
     static BACKEND: RefCell<Option<Backend>> = const { RefCell::new(None) };
+    static QUESTION_WINDOW: RefCell<Option<portal::QuestionWindow>> = const { RefCell::new(None) };
 }
 
 pub struct Keysyms;
@@ -145,7 +159,10 @@ pub(crate) fn sync(coordinator: &AppCoordinator) {
         let backend = backend.get_or_insert_with(|| Backend::start(coordinator));
         match backend {
             Backend::X11(driver) => driver.sync(coordinator, &mut Keysyms),
-            Backend::Portal(driver) => driver.sync(coordinator, &mut Keysyms),
+            Backend::Portal(driver) => {
+                driver.adapter.picked = coordinator.shortcuts_picked.lock().clone();
+                driver.sync(coordinator, &mut Keysyms);
+            }
             Backend::Missing => {}
         }
     });
@@ -171,6 +188,16 @@ fn pressed(
     if held {
         coordinator.global_shortcut_pressed(role, activation);
     }
+}
+
+pub(crate) fn question_window(front: BoxFuture<'static, portal::Parent>) {
+    let front = front.shared();
+    QUESTION_WINDOW.with(|cell| cell.replace(Some(front.clone())));
+    BACKEND.with(|cell| {
+        if let Some(Backend::Portal(driver)) = cell.borrow().as_ref() {
+            driver.adapter.question_window(&front);
+        }
+    });
 }
 
 fn keyboard_remapped(coordinator: &AppCoordinator) {

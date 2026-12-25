@@ -570,6 +570,9 @@ fn prewarm_ui_fonts(cx: &App, coordinator: &AppCoordinator) {
 fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {
     let active = cx.active_window();
     Shell::note_app_active(coordinator, active.is_some());
+    if active.is_some() {
+        Shell::window_came_to_front(cx);
+    }
     let browser = active.and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
     coordinator.follow_platform_focus(browser.as_ref());
 }

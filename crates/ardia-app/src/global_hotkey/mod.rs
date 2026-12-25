@@ -184,6 +184,24 @@ pub fn app_active_noted() -> bool {
     APP_ACTIVE.load(Ordering::Acquire)
 }
 
+fn role_of(command: &str) -> Option<search::HotKeyRole> {
+    match command {
+        COMMAND => Some(search::HotKeyRole::Little),
+        SEARCH_COMMAND => Some(search::HotKeyRole::Search),
+        _ => None,
+    }
+}
+
+pub fn picked_role(action: &Action) -> Option<search::HotKeyRole> {
+    match action {
+        Action::SetShortcut { id, .. } | Action::ResetShortcut { id } => role_of(id),
+        Action::UpdateSettings { patch, .. } if patch.contains("littleArdiaShortcutFromAnyApp") => {
+            role_of(COMMAND)
+        }
+        _ => None,
+    }
+}
+
 pub fn note_app_active(coordinator: &AppCoordinator, active: bool) {
     if APP_ACTIVE.swap(active, Ordering::AcqRel) != active {
         coordinator.sync_global_hotkey();
@@ -274,6 +292,25 @@ mod tests {
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::settings::SettingsPatch;
     use ardia_state::shortcuts::Modifiers;
+
+    #[test]
+    fn a_choice_in_settings_names_the_shortcut_it_is_about() {
+        use super::search::HotKeyRole::{Little, Search};
+        let reset = |id: &str| Action::ResetShortcut { id: id.into() };
+        let toggled = |key: &str| Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, true),
+            from_sync: false,
+        };
+        for (action, role) in [
+            (reset("newLittleArdia"), Some(Little)),
+            (reset("searchWithLittleArdia"), Some(Search)),
+            (reset("newTab"), None),
+            (toggled("littleArdiaShortcutFromAnyApp"), Some(Little)),
+            (toggled("autoHideTabs"), None),
+        ] {
+            assert_eq!(super::picked_role(&action), role);
+        }
+    }
 
     const US_KEYS: [(u16, char); 47] = [
         (0x00, 'a'),

@@ -28,7 +28,7 @@ impl Drop for MutationPass<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Worker {
     #[default]
     Gone,

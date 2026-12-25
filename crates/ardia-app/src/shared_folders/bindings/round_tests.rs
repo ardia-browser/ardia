@@ -280,3 +280,79 @@ fn a_quit_still_waits_for_a_change_that_is_being_saved() {
     assert!(bind.join().unwrap());
     assert_eq!(load_folders(data.path()).len(), 1);
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Event {
+    AChangeBegins,
+    AChangeEnds,
+    TheWorkerSyncs,
+    TheWorkerGoesToTheWatcher,
+    TheWorkerEnds,
+    TheQuitAsks,
+}
+
+const EVENTS: [Event; 6] = [
+    Event::AChangeBegins,
+    Event::AChangeEnds,
+    Event::TheWorkerSyncs,
+    Event::TheWorkerGoesToTheWatcher,
+    Event::TheWorkerEnds,
+    Event::TheQuitAsks,
+];
+
+type State = (bool, u32, bool, Worker, bool);
+
+fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> State {
+    let folders = SharedFolders::new(data, true, store.clone(), Weak::new());
+    let mut changes = Vec::new();
+    let mut settled = false;
+    for event in events {
+        match event {
+            Event::AChangeBegins => {
+                let closed = folders.mutations.lock().closed;
+                let admitted = folders.admit();
+                assert_eq!(admitted.is_none(), closed, "{events:?}");
+                assert!(!(settled && admitted.is_some()), "a late save: {events:?}");
+                changes.extend(admitted);
+            }
+            Event::AChangeEnds => drop(changes.pop()),
+            Event::TheWorkerSyncs => folders.plan.lock().worker = Worker::Syncing,
+            Event::TheWorkerGoesToTheWatcher => {
+                folders.plan.lock().worker = Worker::AtTheWatcher;
+            }
+            Event::TheWorkerEnds => folders.plan.lock().worker = Worker::Gone,
+            Event::TheQuitAsks => {
+                let syncing = folders.plan.lock().worker == Worker::Syncing;
+                let finished = folders.stop_by(Instant::now()).finished;
+                assert_eq!(finished, changes.is_empty() && !syncing, "{events:?}");
+                settled |= finished;
+            }
+        }
+        let in_flight = folders.mutations.lock().in_flight;
+        assert_eq!(in_flight as usize, changes.len(), "{events:?}");
+        assert!(!settled || in_flight == 0, "unsaved: {events:?}");
+    }
+    let mutations = folders.mutations.lock();
+    let plan = folders.plan.lock();
+    let (closed, in_flight) = (mutations.closed, mutations.in_flight);
+    (closed, in_flight, plan.stop, plan.worker, settled)
+}
+
+#[test]
+fn no_change_begins_after_a_quit_was_told_that_everything_is_saved() {
+    let data = tempfile::tempdir().unwrap();
+    let (store, _) = mac("w");
+    let mut seen = HashSet::from([state_after(&[], &store, data.path())]);
+    let mut paths: Vec<Vec<Event>> = vec![Vec::new()];
+    while let Some(path) = paths.pop() {
+        for event in EVENTS {
+            let next = [path.as_slice(), &[event]].concat();
+            let state = state_after(&next, &store, data.path());
+            if state.1 <= 2 && seen.insert(state) {
+                paths.push(next);
+            }
+        }
+    }
+    let quits = seen.iter().filter(|state| state.2).count();
+    assert_eq!((seen.len(), quits), (21, 12), "{seen:?}");
+}

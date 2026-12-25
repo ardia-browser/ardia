@@ -13,18 +13,22 @@ use crate::coordinator::AppCoordinator;
 use crate::shared_folders::SharedFolders;
 
 mod folders;
+mod open_tabs;
 mod own_try;
 mod paused;
 #[cfg(test)]
 mod stop_tests;
 pub(crate) use folders::start_shared_folders;
+pub(crate) use open_tabs::open_tabs_sync;
 use paused::Load;
 pub use paused::{first_refresh, refresh};
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
 mod at_quit;
-pub use at_quit::{save_returned_choices_by, shutdown_by, stop_before_returned_choices_by};
+pub use at_quit::{
+    note_cold_start_at_quit, save_returned_choices_by, shutdown_by, stop_before_returned_choices_by,
+};
 
 pub struct HeldChoice {
     choice: SyncChoice,
@@ -460,21 +464,6 @@ pub fn shutdown_saving_choices_by(
         .and(engine)
 }
 
-pub const COLD_STARTS_PENDING_AT_QUIT: &str = "sync_cold_inits_pending_at_quit";
-
-pub fn note_cold_start_at_quit(coordinator: &AppCoordinator) {
-    let still_building = coordinator
-        .bridge
-        .lock()
-        .sync_init
-        .cold_start
-        .as_ref()
-        .is_some_and(|cold_start| !cold_start.is_done());
-    if still_building {
-        ardia_telemetry::counts::count(COLD_STARTS_PENDING_AT_QUIT);
-    }
-}
-
 fn cold_start_finished_by(
     cold_start: Option<&ColdStart>,
     deadline: std::time::Instant,
@@ -539,20 +528,6 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
                 }
             });
     std::mem::forget(subscription);
-}
-
-pub(crate) fn open_tabs_sync(coordinator: &AppCoordinator) -> impl Fn(&ProfileId) -> bool {
-    let status = status(coordinator);
-    let runs = running(coordinator).is_some();
-    let unread = !runs && (!status.loaded || !status.enabled && !status.errors.is_empty());
-    let failed = !status.enabled && status.engine.state != ardia_ui::sync_api::SyncState::Off;
-    let chosen = status.data_types.get("tabs").copied();
-    let tabs = status.enabled && chosen.unwrap_or(status.joining);
-    move |profile| {
-        let mut links = status.profiles.iter();
-        let link = links.find(|link| link.profile_id == *profile);
-        unread || failed || tabs && link.map_or(status.joining, |link| link.enabled)
-    }
 }
 
 pub fn status(coordinator: &AppCoordinator) -> SyncStatus {

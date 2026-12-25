@@ -615,7 +615,7 @@ public final class WebTab: NSObject {
   }
 
   func applySwipeNavigation(_ mode: SwipeNavigationMode) {
-    webView?.allowsBackForwardNavigationGestures = mode == .screenEdges
+    webView?.allowsBackForwardNavigationGestures = mode != .disabled
     edgeSwipe?.apply(mode)
   }
 
@@ -642,7 +642,7 @@ public final class WebTab: NSObject {
     view.overrideUserInterfaceStyle = session.pageStyle
     view.navigationDelegate = self
     view.uiDelegate = self
-    view.allowsBackForwardNavigationGestures = swipeMode == .screenEdges
+    view.allowsBackForwardNavigationGestures = swipeMode != .disabled
     view.allowsLinkPreview = true
     view.isFindInteractionEnabled = true
     view.scrollView.delegate = self

@@ -27,7 +27,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     self.mode = mode
     super.init()
     recognizer.edges = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
-    recognizer.isEnabled = mode == .screenEdges
+    recognizer.isEnabled = mode != .disabled
     recognizer.delegate = self
     recognizer.addTarget(self, action: #selector(moved(_:)))
     view.addGestureRecognizer(recognizer)
@@ -49,7 +49,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     guard self.mode != mode else { return }
     self.mode = mode
     cancel()
-    recognizer.isEnabled = mode == .screenEdges
+    recognizer.isEnabled = mode != .disabled
     anywhereRecognizer.isEnabled = mode == .anywhere
   }
 
@@ -61,7 +61,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     catcher.isEnabled = false
     if recognizer.state == .began || recognizer.state == .changed {
       recognizer.isEnabled = false
-      recognizer.isEnabled = mode == .screenEdges
+      recognizer.isEnabled = mode != .disabled
     }
     if anywhereRecognizer.state == .began || anywhereRecognizer.state == .changed {
       anywhereRecognizer.isEnabled = false
@@ -114,7 +114,6 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     let width = Double(view.bounds.width)
     if pan === recognizer {
-      guard mode == .screenEdges else { return false }
       return PastHistorySwipeRules.action(
         mode: .screenEdges,
         dx: Double(travel.x),
@@ -128,7 +127,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       ) != nil
     }
     if pan === anywhereRecognizer {
-      guard mode == .anywhere else { return false }
+      guard mode == .anywhere, !catcher.isEnabled else { return false }
       let velocity = pan.velocity(in: view)
       guard let action = PastHistorySwipeRules.action(
         mode: .anywhere,
@@ -160,8 +159,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     guard let view else { return }
     touchSerial += 1
     touchDown = touch.location(in: view)
-    pageClaimsTouch = !PastHistorySwipeRules.startsAtSide(x: Double(touchDown.x), width: Double(view.bounds.width))
-    guard pageClaimsTouch else { return }
+    pageClaimsTouch = true
     let serial = touchSerial
     let point = touch.location(in: view.scrollView)
     let scale = max(view.scrollView.zoomScale, 0.01)
@@ -174,6 +172,10 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
     gestureRecognizer === anywhereRecognizer && other === view?.scrollView.panGestureRecognizer
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+    gestureRecognizer === anywhereRecognizer && other is UIScreenEdgePanGestureRecognizer
   }
 
   @objc private func moved(_ pan: UIPanGestureRecognizer) {

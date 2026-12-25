@@ -34,15 +34,6 @@ import Testing
     #expect(PastHistorySwipeRules.action(mode: .anywhere, dx: 0, dy: 0, velocityX: -150, velocityY: 100, startX: 180, canGoBack: false, canGoForward: true, canClosePastHistory: true) == nil)
   }
 
-  @Test func `a swipe that lands at either side of the screen belongs to history`() {
-    #expect(PastHistorySwipeRules.startsAtSide(x: 0, width: 390))
-    #expect(PastHistorySwipeRules.startsAtSide(x: 24, width: 390))
-    #expect(!PastHistorySwipeRules.startsAtSide(x: 25, width: 390))
-    #expect(!PastHistorySwipeRules.startsAtSide(x: 365, width: 390))
-    #expect(PastHistorySwipeRules.startsAtSide(x: 366, width: 390))
-    #expect(PastHistorySwipeRules.startsAtSide(x: 390, width: 390))
-  }
-
   @Test func `RTL mirrors back, forward, and leading-edge close rules`() {
     #expect(PastHistorySwipeRules.action(mode: .anywhere, dx: -24, dy: 2, startX: 180, width: 390, isRTL: true, canGoBack: true, canGoForward: false, canClosePastHistory: true) == .goBack)
     #expect(PastHistorySwipeRules.action(mode: .anywhere, dx: 24, dy: 2, startX: 180, width: 390, isRTL: true, canGoBack: false, canGoForward: true, canClosePastHistory: true) == .goForward)
@@ -141,11 +132,11 @@ import WebKit
     let peekSwipe = try #require(peekTab.edgeSwipe)
 
     session.swipeNavigation = .anywhere
-    #expect(view.allowsBackForwardNavigationGestures == false)
+    #expect(view.allowsBackForwardNavigationGestures == true)
     #expect(swipe.mode == .anywhere)
-    #expect(swipe.recognizer.isEnabled == false)
+    #expect(swipe.recognizer.isEnabled == true)
     #expect(swipe.anywhereRecognizer.isEnabled == true)
-    #expect(peekView.allowsBackForwardNavigationGestures == false)
+    #expect(peekView.allowsBackForwardNavigationGestures == true)
     #expect(peekSwipe.mode == .anywhere)
     #expect(peekSwipe.anywhereRecognizer.isEnabled == true)
 
@@ -217,6 +208,8 @@ import WebKit
 
     #expect(swipe.gestureRecognizer(swipe.anywhereRecognizer, shouldRecognizeSimultaneouslyWith: scrollPan) == true)
     #expect(swipe.gestureRecognizer(swipe.anywhereRecognizer, shouldRecognizeSimultaneouslyWith: unrelated) == false)
+    #expect(swipe.gestureRecognizer(swipe.anywhereRecognizer, shouldRequireFailureOf: swipe.recognizer) == true)
+    #expect(swipe.gestureRecognizer(swipe.anywhereRecognizer, shouldRequireFailureOf: unrelated) == false)
     #expect(swipe.gestureRecognizer(swipe.recognizer, shouldRecognizeSimultaneouslyWith: scrollPan) == false)
     #expect(swipe.gestureRecognizer(swipe.catcher, shouldRecognizeSimultaneouslyWith: scrollPan) == false)
   }

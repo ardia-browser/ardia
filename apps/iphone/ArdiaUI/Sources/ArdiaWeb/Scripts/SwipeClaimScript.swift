@@ -14,7 +14,7 @@ nonisolated enum SwipeClaimScript {
       element = inner;
     }
     while (element) {
-      if (element.matches('iframe, input[type="range"]')) { return true; }
+      if (element.matches('iframe, input[type="range"], video[controls], audio[controls]')) { return true; }
       const action = getComputedStyle(element).touchAction || 'auto';
       if (!/auto|manipulation|pan-x/.test(action)) { return true; }
       element = element.assignedSlot || element.parentElement || element.getRootNode().host;

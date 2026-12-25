@@ -32,8 +32,8 @@ import Testing
     #expect(try !claims(leaf: action))
   }
 
-  @Test(arguments: ["iframe", "input[type=\"range\"]"])
-  func `embedded pages and range sliders keep their swipes`(tag: String) throws {
+  @Test(arguments: ["iframe", "input[type=\"range\"]", "video[controls]", "audio[controls]"])
+  func `embedded pages, range sliders and media controls keep their swipes`(tag: String) throws {
     #expect(try claims(leaf: "auto", tag: tag))
   }
 }

@@ -115,9 +115,9 @@ class HostedPointerLockTests(unittest.TestCase):
         self.assertIn('host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(', cc)
         self.assertIn('self->host_locked_pointer_.reset();', cc)
         self.assertIn('self->locked_pointer_.reset();', cc)
-        self.assertIn('void WaylandZwpPointerConstraints::UnlockSurface(wl_surface* surface)', cc)
+        self.assertIn('void WaylandZwpPointerConstraints::UnlockOwner(WaylandSurface* owner)', cc)
         hosted_cc = ''.join(hunk.text('after') for hunk in self.files[HOSTED_WINDOW])
-        self.assertIn('pointer_constraints->UnlockSurface(host_surface_);', hosted_cc)
+        self.assertEqual(hosted_cc.count('pointer_constraints->UnlockOwner(root_surface());'), 3)
 
     def test_hosted_pages_keep_the_lock_they_inherit(self):
         hosted = HOSTED.read_text()

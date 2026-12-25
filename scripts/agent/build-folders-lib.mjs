@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import { LockUnavailableError, withKernelLock } from "../lib/worktree-deps.mjs";
 
 export const DEFAULT_IDLE_HOURS = 6;
+export const KEPT_CACHES = 6;
 const HOUR_MS = 3_600_000;
 const MEASURE_TIMEOUT_MS = 120_000;
+export const TIDY_LSOF_TIMEOUT_MS = 20_000;
 const GIB = 1024 ** 3;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UNIQUE_BLOCKS = path.join(here, "..", "lib", "unique-blocks.py");
@@ -169,8 +171,8 @@ export function lastUsedMs(dir, { statOf = lstatOrNull } = {}) {
   return newest;
 }
 
-export function openPaths() {
-  const result = spawnSync("lsof", ["-w", "-n", "-P", "-FpRn"], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
+export function openPaths({ timeoutMs } = {}) {
+  const result = spawnSync("lsof", ["-w", "-n", "-P", "-FpRn"], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
   if (result.error || !result.stdout.includes(`\np${process.pid}\n`)) return null;
   const files = [];
   let ownLockHolder = false;
@@ -210,6 +212,36 @@ export function pruneIncremental(target, { now = Date.now(), measure = measureBl
   const unique = measure(idle)?.together.unique ?? null;
   for (const unit of idle) fs.rmSync(unit, { recursive: true, force: true });
   return { folders: idle.length, unique };
+}
+
+function cacheUsedMs(cache, statOf) {
+  const sessions = entriesOf(cache).filter((entry) => entry.isDirectory()).map((entry) => path.join(cache, entry.name));
+  return Math.max(0, ...[cache, ...sessions].map((dir) => statOf(dir)).filter(Boolean).flatMap((stat) => [stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs]));
+}
+
+export function supersededCaches(profile, { statOf = lstatOrNull } = {}) {
+  const incremental = path.join(profile, "incremental");
+  if (!lstatOrNull(incremental)?.isDirectory()) return [];
+  const caches = entriesOf(incremental)
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => ({ dir: path.join(incremental, name), crate: name.replace(/-[^-]*$/, ""), usedMs: cacheUsedMs(path.join(incremental, name), statOf) }))
+    .sort((a, b) => b.usedMs - a.usedMs);
+  const before = (caches[0]?.usedMs ?? 0) - DEFAULT_IDLE_HOURS * HOUR_MS;
+  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => same.slice(KEPT_CACHES).filter((cache) => cache.usedMs < before).map((cache) => cache.dir));
+}
+
+function ownProfiles(target) {
+  const inNestedTarget = (dir) => path.dirname(dir) !== target && lstatOrNull(path.join(path.dirname(dir), ".rustc_info.json"));
+  return [...new Set(cargoLocks(target).map((lock) => path.dirname(lock)))].filter((dir) => dir !== target && !inNestedTarget(dir));
+}
+
+export function tidyTarget(target, { statOf = lstatOrNull } = {}) {
+  const profiles = ownProfiles(target);
+  const caches = profiles.flatMap((profile) => supersededCaches(profile, { statOf }));
+  const objects = profiles.flatMap(staleObjects);
+  for (const file of objects) fs.rmSync(file, { force: true });
+  for (const cache of caches) fs.rmSync(cache, { recursive: true, force: true });
+  return { objects: objects.length, caches: caches.length };
 }
 
 export function withIdleTarget(target, action, { open = openPaths } = {}) {

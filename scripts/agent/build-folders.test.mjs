@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { withKernelLock } from "../lib/worktree-deps.mjs";
-import { BusyTargetError, lastUsedMs, listFolders, measureBlocks, openPaths, pruneIncremental, pruneStaleObjects, staleObjects, usablePython, withIdleTarget } from "./build-folders-lib.mjs";
+import { BusyTargetError, lastUsedMs, listFolders, measureBlocks, openPaths, pruneIncremental, pruneStaleObjects, staleObjects, supersededCaches, tidyTarget, usablePython, withIdleTarget } from "./build-folders-lib.mjs";
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "build-folders");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "build-folders-")));
@@ -70,6 +70,14 @@ test("incremental caches nothing used for 6 h go, for every profile, and nothing
   assert.equal(pruneIncremental(target, { measure: () => null }).folders, 0, "a clone of an old snapshot counts from when it was made, whatever its times say");
   assert.deepEqual(pruneIncremental(target, { now: Date.now() + 7 * HOUR, measure: () => null }), { folders: 2, unique: null });
   assert.deepEqual([...idle, ...kept].map((dir) => fs.existsSync(path.join(dir, "s-1", "dep-graph.bin"))), [false, false, true, true, true]);
+  const versions = (profile) => Array.from({ length: 8 }, (_, age) => unitIn(...profile, "incremental", `ui-${age}`));
+  const own = versions(["debug"]);
+  const nested = versions(["other", "debug"]);
+  for (const name of [".rustc_info.json", "debug/.cargo-lock"]) write(path.join(target, "other", name), "");
+  const usedAt = (hoursOf) => (dir) => ({ mtimeMs: hoursOf(Number(/ui-(\d)/.exec(dir)?.[1] ?? 0)) * HOUR, ctimeMs: 0, birthtimeMs: 0 });
+  assert.deepEqual(supersededCaches(path.join(target, "debug"), { statOf: usedAt((age) => 100 - age / 2) }), [], "eight variants in use on one day all stay");
+  assert.equal(tidyTarget(target, { statOf: usedAt((age) => 100 - age * 4) }).caches, 2, "a night's rest alone removes nothing; a seventh older version goes");
+  assert.deepEqual([...own, ...nested, ...kept].filter((dir) => !fs.existsSync(dir)), own.slice(6));
 });
 
 test("--prune drops old incremental caches and says so, and leaves them while cargo holds the folder", { skip: !onMac && "needs lsof and lockf" }, () => {
@@ -179,7 +187,7 @@ function stale(dir) {
   write(path.join(out, unit), `/t/${object("new")}\0`);
   return path.join(out, object("old"));
 }
-const prune = (dir) => spawnSync(process.execPath, [cli, "--prune", dir], { encoding: "utf8" });
+const prune = (dir, how = "--prune") => spawnSync(process.execPath, [cli, how, dir], { encoding: "utf8" });
 
 test("--prune deletes nothing while cargo holds the folder's lock, and holds that lock itself while it deletes", { skip: !onMac && "needs lsof and flock" }, () => {
   const dir = folder(fresh(), "ardia-remote/target/wt");
@@ -187,7 +195,7 @@ test("--prune deletes nothing while cargo holds the folder's lock, and holds tha
   const lock = path.join(dir, "debug", ".cargo-lock");
   write(lock, "");
   const taken = () => spawnSync("perl", ["-e", 'use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', lock]).status === 1;
-  withKernelLock(lock, () => assert.equal(prune(dir).status, 75));
+  for (const how of ["--prune", "--tidy"]) withKernelLock(lock, () => assert.equal(prune(dir, how).status, 75));
   assert.equal(fs.existsSync(old), true);
   assert.equal(withIdleTarget(dir, taken), true, "the lock is held while the action runs, and its own holder doesn't count as use");
   assert.throws(() => withIdleTarget(dir, () => assert.fail("ran"), { open: () => [path.join(dir, "debug", "ui-test")] }), BusyTargetError);

@@ -297,6 +297,47 @@ fn sidebar(mut section: Section) -> Section {
     section
 }
 
+fn merge_restored_split_pins(
+    prev: &BrowserState,
+    current: &BrowserState,
+    rows: &Section,
+    spec: &mut Section,
+) {
+    for (index, item) in rows.items.iter().enumerate().rev() {
+        let id = &item.tab.id;
+        let Some(origin) = prev
+            .split_of(id.as_str())
+            .and_then(|split| split.origins.get(id))
+        else {
+            continue;
+        };
+        if current.split_of(id.as_str()).is_some()
+            || prev.in_pinned_container(id.as_str())
+            || spec
+                .items
+                .iter()
+                .any(|other| other.tab.pin_key() == item.tab.pin_key())
+            || !(origin.pin == Some(TabPin::Row) || origin.groups.iter().any(|g| g.pinned))
+        {
+            continue;
+        }
+        for key in chain_of(rows, item.group.as_deref()) {
+            spec.groups
+                .entry(key.clone())
+                .or_insert_with(|| rows.groups[&key].clone());
+        }
+        let insert_at = rows.items[index + 1..]
+            .iter()
+            .find_map(|next| {
+                spec.items
+                    .iter()
+                    .position(|other| other.tab.pin_key() == next.tab.pin_key())
+            })
+            .unwrap_or(spec.items.len());
+        spec.items.insert(insert_at, item.clone());
+    }
+}
+
 fn split_sig(v: &SplitView) -> String {
     let keys: Vec<String> = v.tab_ids().iter().map(|k| k.to_string()).collect();
     format!(
@@ -1279,6 +1320,16 @@ impl Tx<'_> {
                     let parts: Vec<_> = ordered.iter().map(|i| sidebars[*i].clone()).collect();
                     union(&parts, true)
                 });
+            if let Some((source_index, _)) = source
+                && !Arc::ptr_eq(&prev.splits, &self.s.splits)
+            {
+                for (i, rows) in sidebars.iter().enumerate() {
+                    if i == *source_index {
+                        continue;
+                    }
+                    merge_restored_split_pins(prev, self.s, rows, &mut spec);
+                }
+            }
             let blocked = source
                 .map(|(i, was)| edited_sidebar_keys(&sidebar(was.clone()), &sections[*i].1, moved))
                 .unwrap_or_default();

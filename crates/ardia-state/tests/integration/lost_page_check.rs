@@ -306,6 +306,8 @@ impl Pins {
     }
 
     fn visit(&mut self, at: usize, url: &str) {
+        let window = self.windows[at].clone();
+        self.w.act(Action::FocusWindow { window });
         let tab = self.copy(at);
         self.w.act(Action::ActivateTab { tab });
         let tab = self.copy(at);
@@ -469,6 +471,7 @@ fn a_folder_moved_out_of_the_pins_where_its_tab_is_blank_still_loses_the_page() 
 fn split_in_window_two(p: &mut Pins, url: &str) -> (TabId, Action) {
     let window = p.windows[1].clone();
     let beside = p.w.open_tab(&window, "https://beside.example/");
+    p.w.act(Action::FocusWindow { window });
     p.w.act(Action::DropIntoSplit {
         tab: beside,
         anchor: p.copy(1),

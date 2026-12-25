@@ -240,8 +240,8 @@ test("platform builds that are out of scope may be skipped, but not when the sco
 });
 
 test("scoped desktop checks accept planned skips but every aggregate must pass", () => {
-  const aggregates = ["GPUI crates", "GPUI Linux shards", "GPUI Windows shards"];
-  const skipped = ["GPUI macOS bundle", "GPUI macOS (native)", "GPUI Windows (x64) shard 1", "GPUI lint (Windows)"];
+  const aggregates = ["GPUI crates", "GPUI Linux shards"];
+  const skipped = ["GPUI macOS bundle", "GPUI macOS (native)", "GPUI Windows (x64)", "GPUI lint (Windows)"];
   const contexts = [
     ...green(),
     ...aggregates.map((name) => run("GPUI", name, { suiteId: 50 })),

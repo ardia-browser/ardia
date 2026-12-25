@@ -6,6 +6,7 @@ use ardia_state::model::{Millis, PageKind, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::state::BrowserState;
+use ardia_state::tab_use;
 use ardia_state::tabs::{Tab, is_blank_address, is_new_tab_url};
 use ardia_state::windows::WindowKind;
 use std::collections::{HashMap, HashSet};
@@ -460,6 +461,23 @@ pub fn lost_pages(
         .map(|tab| (tab.id.clone(), known_fault(before, action, after, tab)))
         .chain(replaced_pages(before, action, after, now))
         .collect()
+}
+
+pub fn pages_taken_from_the_front(before: &BrowserState, after: &BrowserState) -> Vec<TabId> {
+    let Some(front) = before.focus_order.first() else {
+        return Vec::new();
+    };
+    let mut taken = tab_use::shown_in(before, &before.windows[front]);
+    taken.retain(|id| {
+        let now = after.tabs.get(id.as_str());
+        let now = now.filter(|now| now.window_id == *front);
+        let Some(PageKind::Frozen { holder }) = now.map(|now| &now.page.kind) else {
+            return false;
+        };
+        let went_to = after.tabs.get(holder.as_str()).map(|page| &page.window_id);
+        before.tabs[id].page.has_page() && went_to != after.focus_order.first()
+    });
+    taken
 }
 
 pub fn check_invariants(state: &BrowserState) {

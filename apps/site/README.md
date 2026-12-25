@@ -28,7 +28,7 @@ The first sidebar interaction reveals the selected GPUI page. The same WebAssemb
 keeps its active tab and profile when you scroll back to the hero and return to the demo.
 The browser then scrolls away and all later sections keep their normal layout.
 With a mouse, the demo stays a still picture with its first note until the visitor
-reaches for the sidebar, clicks, or presses a key. Its files download on scroll, and
+stays on it for 2.5 seconds, reaches for the sidebar, clicks, or presses a key. Its files download on scroll, and
 a click made while it starts is replayed. Selecting Demo starts it right away, and
 touch devices start it on scroll.
 

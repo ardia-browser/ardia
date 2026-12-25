@@ -148,8 +148,10 @@ PY
     --jq '[.artifacts[] | select(.expired | not)] | max_by(.created_at) // empty | "\(.id) \(.size_in_bytes) \(.digest // "" | ltrimstr("sha256:"))"' 2>/dev/null) || true
   if [[ "$id" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] && [ "$size" -ge "$parallel_from" ]; then
     got=0
-    ranges "/repos/$ci_repo/actions/artifacts/$id/zip" --out "$work/artifact.zip" --unzip "$work/files" ${sha:+--sha256 "$sha"} || got=$?
+    ranges "/repos/$ci_repo/actions/artifacts/$id/zip" --out "$work/artifact.zip" ${sha:+--sha256 "$sha"} || got=$?
     [ "$got" != 4 ] || die "the engine-dev-$platform artifact doesn't match the SHA-256 GitHub lists for it"
+    [ "$got" != 0 ] || python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$work/artifact.zip" "$work/files" || got=1
+    rm -f "$work/artifact.zip"
   fi
   if [ "$got" != 0 ]; then
     rm -rf "$work/files" && mkdir "$work/files"

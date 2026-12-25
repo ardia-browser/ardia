@@ -492,20 +492,16 @@ test("a second download to the same name that fails leaves the first one alone",
   assert.deepEqual(readdirSync(dir), ["engine"]);
 });
 
-test("--unzip fills its folder in one step, and never mixes with what is there", async (t) => {
-  const zipped = (names) => spawnSync("python3", ["-I", "-c", "import io, sys, zipfile\nb = io.BytesIO()\nz = zipfile.ZipFile(b, 'w')\nfor n in sys.argv[1:]: z.writestr(n, n)\nz.close()\nsys.stdout.buffer.write(b.getvalue())", ...names]).stdout;
-  const into = async (body, prepare = () => {}) => {
-    const dir = folder(t);
-    prepare(join(dir, "files"));
-    const { status } = await run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/actions/artifacts/7/zip", "--out", join(dir, "zip"), "--unzip", join(dir, "files"), "--api", (await storage(t, body)).api_url], { GH_TOKEN: "secret-token" }).done;
-    return [status, readdirSync(dir), existsSync(join(dir, "files")) ? readdirSync(join(dir, "files")) : null];
-  };
-  assert.deepEqual(await into(zipped(["a", "b"])), [0, ["files"], ["a", "b"]]);
-  assert.deepEqual(await into(zipped(["a"]), (at) => mkdirSync(at)), [0, ["files"], ["a"]]);
-  assert.deepEqual(await into(zipped(["a"]), (at) => { mkdirSync(at); writeFileSync(join(at, "old"), ""); }), [1, ["files"], ["old"]]);
-  const broken = zipped(["a", "b"]);
-  broken[broken.lastIndexOf("b", broken.indexOf("PK\x01\x02"))] ^= 1;
-  assert.deepEqual(await into(broken), [1, [], null]);
+test("--run falls back to gh when the artifact it got can't be unpacked", async (t) => {
+  const { l, body, out, list, start, calls } = engineOnStorage(t);
+  const broken = Buffer.from(body);
+  broken.fill(0, body.length - 100);
+  list(createHash("sha256").update(broken).digest("hex"));
+  const { status, stderr } = await start(await storage(t, broken), "--run", String(RUN)).done;
+  assert.equal(status, 0, stderr);
+  assert.match(calls(), /run download/);
+  assert.ok(existsSync(join(out, "Chromium Framework.framework/Resources/Info.plist")));
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
 });
 
 test("--pr takes a large release asset in ranges and still checks it against the manifest", async (t) => {

@@ -136,8 +136,7 @@ class FullscreenHoldTest {
         assertEquals(12, web.scrollX)
         assertEquals(900, web.scrollY)
         web.scrollTo(0, 0)
-        val cancelRestore = WebViewPage::class.java.getDeclaredMethod("cancelFullscreenScrollRestore").apply { isAccessible = true }
-        cancelRestore.invoke(page)
+        page.cancelFullscreenScrollRestore()
         shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
         assertEquals(0, web.scrollY)
         web.scrollTo(0, 800)

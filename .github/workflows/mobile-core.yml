@@ -374,7 +374,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.xcframework == 'true' }}
     name: XCFramework and Swift package
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: blacksmith-12vcpu-macos-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SCRATCH: ${{ github.workspace }}/.ci
@@ -444,17 +444,10 @@ jobs:
           xcode="$(sed -n 's/^build=//p' "$xcode_out")"
           read -r day hour <<< "$(date -u '+%Y%m%d %H')"
           window="$(printf '%02d' "$((10#$hour / 4 * 4))")"
-          ardia_ui_oid="$(git rev-parse --verify -q "HEAD:apps/iphone/ArdiaUI" 2>/dev/null || true)"
-          if [ -n "$ardia_ui_oid" ]; then
-            ardia_ui_hash="${ardia_ui_oid:0:12}"
-          else
-            ardia_ui_hash="${GITHUB_SHA:0:12}"
-          fi
           {
             echo "xcode=$xcode"
             echo "prefix=xcode-cas-mobile-core-$xcode-$day-"
             echo "window=$window"
-            echo "ardia_ui_hash=$ardia_ui_hash"
           } >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -471,14 +464,6 @@ jobs:
           key: mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.resolved') }}
           restore-keys: |
             mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-
-      - id: ardia-ui
-        if: needs.changes.outputs.ardia_ui == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .ci/ardia-ui
-          key: mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}
-          restore-keys: |
-            mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-
       - name: Checkout Rust workspace for XCFramework build
         if: steps.prebuilt.outputs.cache-hit != 'true'
         run: git -c core.sparseCheckoutCone=false sparse-checkout add /crates/ /third_party/
@@ -504,14 +489,10 @@ jobs:
       - name: The build leaves tracked files unchanged
         run: |
           git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
-      - name: Restore ArdiaUI source timestamps
-        if: needs.changes.outputs.ardia_ui == 'true'
-        run: python3 -I scripts/ci/gpui-cache-times.py restore "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json
-      - name: Simulator tests, iPhone UI tests, and app build
+      - name: Simulator tests and app build
         env:
           ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
           SPM_CACHE_HIT: ${{ steps.spm.outputs.cache-hit == 'true' && '1' || '0' }}
-          RUN_ARDIA_UI_TESTS: ${{ needs.changes.outputs.ardia_ui }}
           RUN_MOBILE_CORE_TESTS: ${{ needs.changes.outputs.mobile_core_changed }}
         run: |
           set -euo pipefail
@@ -526,7 +507,6 @@ jobs:
           cp -cR "$SCRATCH/spm/." "$RUNNER_TEMP/spm-runtime" 2>/dev/null || cp -R "$SCRATCH/spm/." "$RUNNER_TEMP/spm-runtime"
           sim_log="$RUNNER_TEMP/sim-tests.log"
           app_log="$RUNNER_TEMP/app-build.log"
-          ui_log="$RUNNER_TEMP/ui-tests.log"
           (
             set -euo pipefail
             trap 'xcrun simctl shutdown "$SIM_DEVICE" >/dev/null 2>&1 || true' EXIT
@@ -552,10 +532,6 @@ jobs:
           wait "$pid_sim" || rc_sim=$?
           rc_app=0
           wait "$pid_app" || rc_app=$?
-          rc_ui=0
-          if [ "${RUN_ARDIA_UI_TESTS:-true}" = true ]; then
-            swift test --disable-index-store -j "$ncpu" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui" >"$ui_log" 2>&1 || rc_ui=$?
-          fi
           echo "::group::Swift package tests on a simulator (exit $rc_sim)"
           if [ "$rc_sim" = 0 ]; then
             tail -80 "$sim_log"
@@ -567,12 +543,7 @@ jobs:
           echo "::group::iPhone app build (exit $rc_app)"
           cat "$app_log"
           echo "::endgroup::"
-          if [ "${RUN_ARDIA_UI_TESTS:-true}" = true ]; then
-            echo "::group::iPhone UI tests (exit $rc_ui)"
-            cat "$ui_log"
-            echo "::endgroup::"
-          fi
-          if [ "$rc_sim" != 0 ] || [ "$rc_app" != 0 ] || [ "$rc_ui" != 0 ]; then
+          if [ "$rc_sim" != 0 ] || [ "$rc_app" != 0 ]; then
             exit 1
           fi
       - if: steps.prebuilt.outputs.cache-hit != 'true'
@@ -592,15 +563,72 @@ jobs:
         with:
           path: .ci/spm
           key: ${{ steps.spm.outputs.cache-primary-key }}
+
+  ardia-ui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.xcframework == 'true' && needs.changes.outputs.ardia_ui == 'true' }}
+    name: iPhone UI tests
+    runs-on: blacksmith-12vcpu-macos-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /apps/iphone/
+            /packages/phone/research-addresses.json
+            /crates/ardia-ui/assets/site-icons/
+            /scripts/ci/
+            /scripts/lib/
+      - uses: ./.github/actions/tune-runner
+      - id: ui-key
+        run: |
+          set -euo pipefail
+          xcode_out="$(mktemp)"
+          trap 'rm -f "$xcode_out"' EXIT
+          GITHUB_OUTPUT="$xcode_out" bash scripts/ci/xcode-cache-build.sh
+          xcode="$(sed -n 's/^build=//p' "$xcode_out")"
+          ardia_ui_oid="$(git rev-parse --verify -q "HEAD:apps/iphone/ArdiaUI" 2>/dev/null || true)"
+          if [ -n "$ardia_ui_oid" ]; then
+            ardia_ui_hash="${ardia_ui_oid:0:12}"
+          else
+            ardia_ui_hash="${GITHUB_SHA:0:12}"
+          fi
+          {
+            echo "xcode=$xcode"
+            echo "ardia_ui_hash=$ardia_ui_hash"
+          } >> "$GITHUB_OUTPUT"
+      - id: ardia-ui
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/ardia-ui
+          key: mobile-core-ardia-ui-v1-noindex-${{ steps.ui-key.outputs.xcode }}-${{ steps.ui-key.outputs.ardia_ui_hash }}
+          restore-keys: |
+            mobile-core-ardia-ui-v1-noindex-${{ steps.ui-key.outputs.xcode }}-
+      - name: Restore ArdiaUI source timestamps
+        run: python3 -I scripts/ci/gpui-cache-times.py restore "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json
+      - name: Test ArdiaUI on macOS
+        run: swift test --disable-index-store -j "$(sysctl -n hw.ncpu)" --package-path apps/iphone/ArdiaUI --scratch-path .ci/ardia-ui
       - name: Prune ArdiaUI cache and record source timestamps
-        if: ${{ needs.changes.outputs.ardia_ui == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
         run: |
           rm -rf .ci/ardia-ui/repositories
           if [ -d .ci/ardia-ui ]; then
             find .ci/ardia-ui -type d -name index -prune -exec rm -rf {} +
           fi
           python3 -I scripts/ci/gpui-cache-times.py record "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json
-      - if: ${{ needs.changes.outputs.ardia_ui == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
+      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/ardia-ui

@@ -4703,7 +4703,6 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(!casKey.run.includes("xcodebuild -version"));
   assert.ok(casKey.run.includes("date -u '+%Y%m%d %H'"));
   assert.ok(casKey.run.includes("window="));
-  assert.ok(casKey.run.includes("ardia_ui_hash="));
   assert.ok(!casKey.run.includes("date -u +%Y-%m"));
   assert.ok(!casKey.run.includes("date -u +%d"));
   assert.ok(!casKey.run.includes("%G-W%V"));
@@ -4718,31 +4717,36 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.equal(spmRestore.with.path.trim(), ".ci/spm");
   const spmSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.spm.outputs.cache-primary-key }}");
   assert.equal(spmSave.with.path.trim(), ".ci/spm");
-  const uiRestore = xcSteps.find((step) => step.id === "ardia-ui");
-  assert.equal(uiRestore.if, "needs.changes.outputs.ardia_ui == 'true'");
-  assert.equal(uiRestore.with.key, "mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}");
+  const uiJob = doc.jobs["ardia-ui"];
+  const uiSteps = uiJob.steps;
+  assert.equal(uiJob.needs, "changes");
+  assert.equal(uiJob.if, doc.jobs.xcframework.if.replace(" }}", " && needs.changes.outputs.ardia_ui == 'true' }}"));
+  assert.ok(!xcSteps.some((step) => /swift test|ardia-ui/.test(`${step.run} ${step.with?.path} ${step.with?.key}`)));
+  const uiSparse = uiSteps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"].trim().split("\n");
+  for (const path of ["/apps/iphone/", "/packages/phone/research-addresses.json", "/crates/ardia-ui/assets/site-icons/", "/scripts/ci/"]) assert.ok(uiSparse.includes(path), path);
+  const uiRestore = uiSteps.find((step) => step.id === "ardia-ui");
+  assert.equal(uiRestore.if, undefined);
+  assert.equal(uiRestore.with.key, "mobile-core-ardia-ui-v1-noindex-${{ steps.ui-key.outputs.xcode }}-${{ steps.ui-key.outputs.ardia_ui_hash }}");
   assert.equal(uiRestore.with.path.trim(), ".ci/ardia-ui");
-  const uiSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.ardia-ui.outputs.cache-primary-key }}");
+  const uiSave = uiSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.ardia-ui.outputs.cache-primary-key }}");
   assert.equal(uiSave.with.path.trim(), ".ci/ardia-ui");
-  assert.ok(uiSave.if.includes("needs.changes.outputs.ardia_ui == 'true'"));
-  const restoreTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py restore "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json'));
-  const simTestIdx = xcSteps.findIndex((step) => step.name === "Simulator tests, iPhone UI tests, and app build");
+  assert.ok(uiSave.if.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+  const restoreTimesIdx = uiSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py restore "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json'));
+  const simTestIdx = xcSteps.findIndex((step) => step.name === "Simulator tests and app build");
+  const uiTestIdx = uiSteps.findIndex((step) => step.run?.startsWith("swift test "));
   const rustSaveIdx = xcSteps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
-  const recordTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py record "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json'));
-  assert.equal(xcSteps[restoreTimesIdx].if, "needs.changes.outputs.ardia_ui == 'true'");
-  assert.ok(xcSteps[recordTimesIdx].if.includes("needs.changes.outputs.ardia_ui == 'true'"));
-  assert.ok(xcSteps[recordTimesIdx].run.includes("rm -rf .ci/ardia-ui/repositories"));
-  assert.ok(xcSteps[recordTimesIdx].run.includes("find .ci/ardia-ui -type d -name index -prune -exec rm -rf {} +"));
-  assert.ok(restoreTimesIdx >= 0 && restoreTimesIdx < simTestIdx);
-  assert.ok(simTestIdx < rustSaveIdx);
-  assert.ok(simTestIdx < recordTimesIdx && recordTimesIdx < xcSteps.indexOf(uiSave));
+  const recordTimesIdx = uiSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py record "$(git rev-parse HEAD)" .ci/ardia-ui/source-times.json'));
+  assert.ok(uiSteps[recordTimesIdx].run.includes("rm -rf .ci/ardia-ui/repositories"));
+  assert.ok(uiSteps[recordTimesIdx].run.includes("find .ci/ardia-ui -type d -name index -prune -exec rm -rf {} +"));
+  assert.ok(uiSteps.indexOf(uiRestore) < restoreTimesIdx && restoreTimesIdx < uiTestIdx);
+  assert.ok(simTestIdx >= 0 && simTestIdx < rustSaveIdx);
+  assert.ok(uiTestIdx < recordTimesIdx && recordTimesIdx < uiSteps.indexOf(uiSave));
+  assert.equal(uiSteps[uiTestIdx].run, 'swift test --disable-index-store -j "$(sysctl -n hw.ncpu)" --package-path apps/iphone/ArdiaUI --scratch-path .ci/ardia-ui');
   const simStep = xcSteps[simTestIdx];
-  assert.equal(simStep.env.RUN_ARDIA_UI_TESTS, "${{ needs.changes.outputs.ardia_ui }}");
   assert.equal(simStep.env.RUN_MOBILE_CORE_TESTS, "${{ needs.changes.outputs.mobile_core_changed }}");
   assert.ok(simStep.run.includes("ARDIA_SKIP_CONTENT_RULES=1 xcodebuild build"));
   assert.ok(simStep.run.includes('xcrun simctl bootstatus "$SIM_DEVICE" -b'));
   assert.ok(simStep.run.includes('xcrun simctl shutdown "$SIM_DEVICE"'));
-  assert.ok(simStep.run.includes('swift test --disable-index-store -j "$ncpu"'));
   assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=512/g) ?? []).length, 3);
   assert.ok(repoFile("apps/iphone/scripts/release-ios").includes("COMPILATION_CACHE_LIMIT_SIZE=2048"));
   const cargoToml = repoFile("Cargo.toml");
@@ -5393,7 +5397,9 @@ test("ios-release exports the signed IPA on 6-vCPU Blacksmith, uploads on free m
 });
 
 test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC window via xcode-cache-build.sh", (t) => {
-  const casKey = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps.find((step) => step.id === "cas-key");
+  const { xcframework, "ardia-ui": ui } = YAML.parse(workflow("mobile-core.yml")).jobs;
+  const casKey = xcframework.steps.find((step) => step.id === "cas-key");
+  const uiKey = ui.steps.find((step) => step.id === "ui-key");
   const dir = mkdtempSync(join(tmpdir(), "mobile-cas-key-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -5414,14 +5420,14 @@ test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC windo
     join(fakeXcode, "version.plist"),
     '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>ProductBuildVersion</key><string>27B123</string></dict></plist>\n',
   );
-  const runCase = (stamp) => {
-    const out = join(dir, `out-${stamp.replace(/\s+/g, "_")}`);
+  const runCase = (stamp, step = casKey) => {
+    const out = join(dir, `out-${step.id}-${stamp.replace(/\s+/g, "_")}`);
     writeFileSync(out, "");
     const stub = [
       `date() { echo "${stamp}"; }`,
       'git() { echo "abcdef0123456789"; }',
     ].join("\n");
-    const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${casKey.run}`], {
+    const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${step.run}`], {
       cwd: REPO,
       encoding: "utf8",
       env: {
@@ -5438,7 +5444,7 @@ test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC windo
   assert.equal(morning.xcode, "27B123");
   assert.equal(morning.prefix, "xcode-cas-mobile-core-27B123-20261221-");
   assert.equal(morning.window, "00");
-  assert.equal(morning.ardia_ui_hash, "abcdef012345");
+  assert.deepEqual(runCase("20261221 03", uiKey), { xcode: "27B123", ardia_ui_hash: "abcdef012345" });
   const midday = runCase("20261221 09");
   assert.equal(midday.window, "08");
   const night = runCase("20261221 23");
@@ -5448,9 +5454,9 @@ test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC windo
   assert.equal(nextDay.window, "00");
 });
 
-test("mobile-core simulator and app build finish phase 1 before ArdiaUI swift test uses all CPUs and boots/shuts down the simulator", (t) => {
+test("mobile-core runs the simulator tests beside the app build, boots and shuts down the simulator, and fails when either fails", (t) => {
   const simStep = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps.find(
-    (step) => step.name === "Simulator tests, iPhone UI tests, and app build",
+    (step) => step.name === "Simulator tests and app build",
   );
   const dir = mkdtempSync(join(tmpdir(), "mobile-sim-lanes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -5479,16 +5485,6 @@ test("mobile-core simulator and app build finish phase 1 before ArdiaUI swift te
       '  printf "end:%s\\n" "$scheme" >> "$EVENTS"',
       '  if [ "${FAIL_SCHEME:-}" = "$scheme" ]; then echo "failed $scheme"; return 1; fi',
       '}',
-      'swift() {',
-      '  local jobs="" prev=""',
-      '  for arg in "$@"; do',
-      '    if [ "$prev" = -j ]; then jobs="$arg"; fi',
-      '    prev="$arg"',
-      '  done',
-      '  printf "start:ArdiaUI:j=%s\\n" "$jobs" >> "$EVENTS"',
-      '  printf "end:ArdiaUI\\n" >> "$EVENTS"',
-      '  if [ "${FAIL_UI:-0}" = 1 ]; then echo "failed ArdiaUI"; return 1; fi',
-      '}',
     ].join("\n");
     const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${simStep.run}`], {
       cwd: dir,
@@ -5500,7 +5496,6 @@ test("mobile-core simulator and app build finish phase 1 before ArdiaUI swift te
         SIM_DEVICE: "SIM-1",
         SPM_CACHE_HIT: "1",
         RUN_MOBILE_CORE_TESTS: "true",
-        RUN_ARDIA_UI_TESTS: "true",
         EVENTS: events,
         ...env,
       },
@@ -5518,28 +5513,21 @@ test("mobile-core simulator and app build finish phase 1 before ArdiaUI swift te
   assert.ok(full.events.includes("start:ArdiaMobileCore:j=3:skip=0"));
   assert.ok(full.events.includes("start:ArdiaRuntime:j=3:skip=0"));
   assert.ok(full.events.includes("start:Ardia:j=3:skip=1"));
-  assert.ok(full.events.includes("start:ArdiaUI:j=6"));
   assert.ok(full.events.indexOf("xcrun:simctl bootstatus SIM-1 -b") < full.events.indexOf("start:ArdiaMobileCore:j=3:skip=0"));
   assert.ok(full.events.indexOf("end:ArdiaRuntime") < full.events.indexOf("xcrun:simctl shutdown SIM-1"));
-  const uiStart = full.events.indexOf("start:ArdiaUI:j=6");
-  assert.ok(full.events.indexOf("end:ArdiaRuntime") < uiStart);
-  assert.ok(full.events.indexOf("end:Ardia") < uiStart);
 
-  const noUi = runCase({ RUN_ARDIA_UI_TESTS: "false", RUN_MOBILE_CORE_TESTS: "false" });
-  assert.equal(noUi.res.status, 0, noUi.res.stdout + noUi.res.stderr);
-  assert.ok(!noUi.events.some((line) => line.includes("ArdiaUI")));
-  assert.ok(!noUi.events.some((line) => line.includes("ArdiaMobileCore")));
+  const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
+  assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);
+  assert.ok(!swiftOnly.events.some((line) => line.includes("ArdiaMobileCore")));
+  assert.ok(swiftOnly.events.includes("end:ArdiaRuntime") && swiftOnly.events.includes("end:Ardia"));
 
   const failSim = runCase({ FAIL_SCHEME: "ArdiaRuntime" });
   assert.notEqual(failSim.res.status, 0);
   assert.ok(failSim.events.includes("xcrun:simctl shutdown SIM-1"));
-  assert.ok(failSim.events.includes("start:ArdiaUI:j=6"));
+  assert.ok(failSim.events.includes("end:Ardia"));
 
   const failApp = runCase({ FAIL_SCHEME: "Ardia" });
   assert.notEqual(failApp.res.status, 0);
-
-  const failUi = runCase({ FAIL_UI: "1" });
-  assert.notEqual(failUi.res.status, 0);
 });
 
 test("mobile-core gradle-bc-check detects whether restored cache contains build-cache entries", (t) => {

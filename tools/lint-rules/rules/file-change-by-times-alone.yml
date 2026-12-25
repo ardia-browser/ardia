@@ -27,7 +27,19 @@ rule:
           - kind: macro_invocation
             regex: '\.(len|file_size)\(\)'
     - not:
-        regex: 'file_id|FileId|file_identity|sees_every_|\.ino\(\)|\binode\b'
+        has:
+          stopBy: end
+          any:
+            - kind: call_expression
+              has:
+                field: function
+                regex: '((^|::)(file_id::entry|FileId::of|file_identity)|\.(ino|sees_every_\w+))$'
+            - kind: macro_invocation
+              regex: '\.ino\(\)'
+            - kind: parameter
+              has:
+                field: type
+                regex: '\bFileId\b'
     - not:
         inside:
           stopBy: end

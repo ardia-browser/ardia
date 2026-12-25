@@ -243,12 +243,6 @@ impl KvStore {
             if self.revoked.load(Ordering::Acquire) {
                 return Err("profile storage was deleted".into());
             }
-            if !loaded.missing_on_disk
-                && !loaded.damaged_on_disk
-                && loaded.entries.get(key) == Some(&value)
-            {
-                return Ok(());
-            }
             let previous = loaded.entries.insert(key.to_owned(), value);
             let saved = self.save(loaded);
             if saved.is_err() {

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::super::fs;
 use super::{
-    DEFAULT_TIMEOUT, Handle, MAX_TIMEOUT, PluginCtx, STOPPED, checked_url, connections,
-    fetch::describe, header_list, shared_client, text_arg,
+    DEFAULT_TIMEOUT, Handle, MAX_TIMEOUT, PluginCtx, STOPPED, checked_url, client_builder,
+    connections, fetch::describe, header_list, text_arg,
 };
 
 pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -147,9 +147,9 @@ fn request(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let client = shared_client()?;
+    let client = client_builder(timeout).build().map_err(|e| describe(&e))?;
     ctx.audit.record("net", &format!("{method} {url}"));
-    let mut request = client.request(method, url).timeout(timeout);
+    let mut request = client.request(method, url);
     for (name, value) in headers {
         request = request.header(name, value);
     }

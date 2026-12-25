@@ -41,6 +41,9 @@ const ENGINE_ENV_READS = {
 
 const APP_SRC = "apps/browser/src/";
 const BASELINE_PATH = `${APP_SRC}conventions-baseline.json`;
+const tiedToOneRepository = spawnSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).stdout.trim().split("\n");
+for (const name of tiedToOneRepository) if (!name.startsWith("GIT_CONFIG_")) delete process.env[name];
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const ONLY_AT = process.argv.indexOf("--only");
 const ARGS = ONLY_AT >= 0 ? process.argv.slice(0, ONLY_AT) : process.argv;

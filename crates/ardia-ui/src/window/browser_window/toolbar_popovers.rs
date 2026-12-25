@@ -76,7 +76,11 @@ impl BrowserWindowView {
     pub(super) fn cast_layer(&self, c: &Chrome, page: Rect, tab: &TabId) -> Option<AnyElement> {
         let column = self.column_over(c, page, tab, cast::WIDTH + cast::SIDE_ROOM);
         let picker = cast::cast_popover(c, tab, column, self.host.cast_panel(tab).as_ref())?;
-        Some(deferred(picker).with_priority(2).into_any_element())
+        Some(
+            deferred(picker)
+                .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn extension_popup_layer(
@@ -94,7 +98,9 @@ impl BrowserWindowView {
             self.column_over(c, page, &tab.id, own_width)
         });
         let popup = extensions::extension_popup(c, popup, column, width, scale, body);
-        deferred(popup).with_priority(2).into_any_element()
+        deferred(popup)
+            .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY)
+            .into_any_element()
     }
 
     pub(super) fn note_zoom_owner(&mut self) {

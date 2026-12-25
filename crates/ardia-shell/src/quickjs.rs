@@ -243,7 +243,7 @@ impl Loader for ShellLoader {
             "ardia/ui/jsx-runtime" => jsx_runtime_source().to_owned(),
             "ardia/widgets" => widgets_module_source(&self.widget_names),
             _ => match self.host.get(name) {
-                Some(module) => module.js_source(),
+                Some(module) => module.load(),
                 None => {
                     let (path, _) = split_revision(name);
                     let raw = self.sources.read(path).ok_or_else(|| {

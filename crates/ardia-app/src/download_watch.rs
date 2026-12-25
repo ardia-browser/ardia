@@ -452,9 +452,10 @@ impl AppCoordinator {
             .filter(|(_, profile)| ardia_state::downloads::profile_folder_of(profile) == folder)
             .map(|(id, profile)| (id.clone(), profile.clone()))
             .partition(|(id, _)| listed.contains(id));
-        for (id, profile) in held {
-            self.remove_from_engine(&profile, &id);
-        }
+        self.remove_from_engine(
+            held.iter()
+                .map(|(id, profile)| (profile.as_str(), id.as_str())),
+        );
         let gone: Vec<_> = gone
             .into_iter()
             .filter(|(id, profile)| asked.engine_removals().get(id) == Some(profile))

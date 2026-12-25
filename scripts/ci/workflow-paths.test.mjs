@@ -1019,12 +1019,14 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     if (name !== "coverage") assert.ok(![job.needs].flat().includes("planner-tests"), `${name} must not wait for planner tests`);
   }
   assert.equal(plan.outputs.run_planner_tests, "${{ steps.scope.outputs.run_planner_tests }}");
+  assert.equal(plan.outputs.planner_tests_full, "${{ steps.scope.outputs.planner_tests_full }}");
   assert.equal(tests.needs, "plan");
   assert.equal(tests.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_planner_tests == 'true' }}");
   assert.equal(tests["runs-on"], "ubuntu-24.04");
-  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-tests.test.py --repo-invariants" && step.if === "needs.plan.outputs.planner_tests_full != 'true'"));
   assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/gpui-plan.test.py"));
-  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/metal-inputs.test.py"));
+  assert.ok(tests.steps.some((step) => step.run === "python3 -IB scripts/ci/metal-inputs.test.py" && step.if === "needs.plan.outputs.planner_tests_full == 'true'"));
   assert.equal(coverage.steps[0].env.PLANNER_TESTS_RESULT, "${{ needs.planner-tests.result }}");
   assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
@@ -1072,16 +1074,19 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     'python3() { echo "$*"; }',
     scope,
   ].join("\n");
-  for (const [event, changed, run, override = "", expected = "--base HEAD^1"] of [
-    ["push", "", true, "", "--full"],
-    ["pull_request", "crates/example", true, "LAND", "--base HEAD^1 --land"],
-    ["pull_request", "crates/example", true, "FULL_CI", "--full"],
-    ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true],
-    ["pull_request", "scripts/ci/gpui-plan.py", true],
-    ["pull_request", "scripts/ci/metal-inputs.py", true],
-    ["pull_request", "third_party/gpui/gpui_apple/build.rs", true],
-    ["pull_request", ".github/workflows/gpui.yml", true],
-    ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false],
+  for (const [event, changed, run, fullPlanner, override = "", expected = "--base HEAD^1"] of [
+    ["push", "", true, true, "", "--full"],
+    ["pull_request", "crates/example", true, false, "LAND", "--base HEAD^1 --land"],
+    ["pull_request", "crates/example", true, true, "FULL_CI", "--full"],
+    ["pull_request", "crates/example\nscripts/gpui-checks.sh", true, true],
+    ["pull_request", "crates/example\nscripts/ci/metal-fallback/xcrun", true, true],
+    ["pull_request", "crates/ardia-ui/Cargo.toml", true, true],
+    ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true, true],
+    ["pull_request", "scripts/ci/gpui-plan.py", true, true],
+    ["pull_request", "scripts/ci/metal-inputs.py", true, true],
+    ["pull_request", "third_party/gpui/gpui_apple/build.rs", true, true],
+    ["pull_request", ".github/workflows/gpui.yml", true, true],
+    ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false, false],
   ]) {
     const output = join(dir, "output");
     writeFileSync(output, "");
@@ -1090,7 +1095,7 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${expected}`);
-    assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}`, changed);
+    assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}\nplanner_tests_full=${fullPlanner}`, changed);
   }
 });
 
@@ -4350,7 +4355,7 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
   const inputs = {
     gate: [".github/vouch/vouch.cjs", ".github/TEAM.td", ".github/VOUCHED.td"],
     changes: [".github/workflows/rust.yml"],
-    "core-linux": [...keys, ...imports, "scripts/ci/linux-node24.sh", logo, ".github/workflows/release.yml", "scripts/windows/sign-update.test.mjs",
+    "core-linux": [...keys, ...imports, "scripts/ci/linux-node24.sh", logo, ".github/workflows/release.yml",
       "scripts/windows/sign-update.mjs", "scripts/linux/package.py", "scripts/linux/update-verify.sh", "engine/ardiacore-linux/copies.tsv",
       "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.cc", "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.h",
       "engine/ardiacore-linux/src/ardia/linux/ac_linux_self_update_policy.h", "packages/sync/tests/fixtures/sync-vectors/expected.json",
@@ -4549,8 +4554,7 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
     'if [[ $1 == -I && $2 == - ]]; then PATH="$ORIGINAL_PATH" exec python3 "$@"; fi',
     'echo "suite=$(basename "$TMPDIR") $*"', body,
   ].join("\n"), { mode: 0o755 });
-  stub("node", "exit 23");
-  stub("python3", 'if [[ $2 == tests/import-* ]]; then echo "$ARDIA_REQUIRE_IMPORT_CROSSCHECK"; fi');
+  stub("python3", 'if [[ $2 == tests/windows-update/* ]]; then exit 23; fi\nif [[ $2 == tests/import-* ]]; then echo "$ARDIA_REQUIRE_IMPORT_CROSSCHECK"; fi');
   for (const compiler of ["cc", "c++"]) stub(compiler, 'if [[ $TMPDIR == */apple-core ]]; then exit 17; fi\nln -s /usr/bin/true "$TMPDIR/smoke"');
   for (const platform of ["linux", "macos"]) {
     const step = jobs["core-" + platform].steps.find((step) => step.run?.includes("core-smoke.sh"));
@@ -4568,7 +4572,7 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
       assert.match(result.stdout, /::group::import-bookmarks-RustChromiumBookmarksThroughTheCAbi /);
       assert.match(result.stdout, /::group::import-bookmarks-HostileInputsThroughTheCAbi /);
       assert.doesNotMatch(result.stdout, /Swift(?:Netscape|Chromium)Bookmarks/);
-      assert.match(result.stdout, /::error::windows-sign failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
+      assert.match(result.stdout, /::error::windows-update failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
       assert.match(result.stdout, /^rust,linux$/m);
       assert.match(result.stdout, /^rust$/m);
     } else {
@@ -4583,17 +4587,18 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
 
 test("Rust isolates the export builds and restores the same BoringSSL inputs main saves", () => {
   const jobs = YAML.parse(workflow("rust.yml")).jobs;
+  const linuxStep = jobs["core-linux"].steps.find((step) => step.run?.includes("tests/check_exports.py"));
+  assert.ok(linuxStep, "core-linux checks FFI exports alongside its release library build");
+  assert.match(linuxStep.run, /cargo build --locked --release -p ardia-ffi/);
+  assert.match(linuxStep.run, /--profile release-fast --all-targets -p ardia-ffi/);
+  assert.match(linuxStep.run, /tests\/check_exports\.py --profile release-fast/);
   const exports = jobs["core-linux-exports"];
-  assert.deepEqual(exports.strategy.matrix.suite, ["ffi", "workspace"]);
-  assert.equal(exports.strategy["fail-fast"], false);
+  assert.equal(exports.strategy, undefined);
   const checks = exports.steps.filter((step) => step.run?.includes("tests/check_exports.py"));
-  assert.deepEqual(checks.map((step) => step.if), ["matrix.suite == 'ffi'", "matrix.suite == 'ffi'", "matrix.suite == 'workspace'"]);
-  assert.match(checks[0].run, /cargo build --locked --release -p ardia-ffi/);
-  assert.match(checks[1].run, /--profile release-fast --all-targets -p ardia-ffi/);
-  assert.match(checks[1].run, /tests\/check_exports\.py --profile release-fast/);
-  assert.match(checks[2].run, /--profile release-fast --workspace --all-targets --all-features/);
-  assert.match(checks[2].run, /tests\/check_exports\.py --profile release-fast/);
-  assert.match(exports.steps.find((step) => step.id === "cache").with.key, /matrix.suite/);
+  assert.equal(checks.length, 1);
+  assert.match(checks[0].run, /--profile release-fast --workspace --all-targets --all-features/);
+  assert.match(checks[0].run, /tests\/check_exports\.py --profile release-fast/);
+  assert.match(exports.steps.find((step) => step.id === "cache").with.key, /^core-rs-exports-workspace-v3-/);
   const checkExportsUnit = spawnSync("python3", ["-I", "packages/core-rs/tests/test_check_exports.py"], { cwd: REPO, encoding: "utf8" });
   assert.equal(checkExportsUnit.status, 0, checkExportsUnit.stdout + checkExportsUnit.stderr);
   const { steps } = jobs["core-linux-boringssl"];

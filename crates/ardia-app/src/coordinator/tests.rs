@@ -880,7 +880,6 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
             },
             &[source.clone(), other.clone()],
             std::slice::from_ref(&peek),
-            false,
         )
         .expect("other tab can close");
     let closes = app.pages_closed_by(&chosen).all();
@@ -903,7 +902,6 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
             },
             std::slice::from_ref(&first),
             std::slice::from_ref(&second),
-            false,
         )
         .expect("rest of group closes");
     assert_eq!(chosen, Action::CloseGroup { group });
@@ -928,7 +926,7 @@ fn switching_to_a_tab_in_another_window_and_closing_after_asking() {
         profile: ProfileId::new("deleted-while-asking"),
     };
     assert_eq!(
-        app.closing_after_asking(gone, std::slice::from_ref(&page), &[], false),
+        app.closing_after_asking(gone, std::slice::from_ref(&page), &[]),
         None
     );
 }
@@ -962,13 +960,12 @@ fn a_page_that_stays_cancels_a_container_change_instead_of_closing_its_siblings(
         app.closing_after_asking(
             delete.clone(),
             std::slice::from_ref(&quiet),
-            std::slice::from_ref(&asks),
-            false
+            std::slice::from_ref(&asks)
         ),
         None
     );
     assert_eq!(
-        app.closing_after_asking(delete.clone(), &both, &[], false),
+        app.closing_after_asking(delete.clone(), &both, &[]),
         Some(delete.clone())
     );
     app.finish_closing(

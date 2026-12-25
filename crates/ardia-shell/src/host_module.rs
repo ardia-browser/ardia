@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde_json::Value as JsonValue;
 
 use crate::engine::{CallId, Epoch, ErrorKind, ScriptError};
@@ -66,6 +67,7 @@ pub struct HostModule {
     pub name: String,
     pub doc: Option<String>,
     pub exports: Vec<HostExport>,
+    on_load: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl HostModule {
@@ -74,7 +76,26 @@ impl HostModule {
             name: name.into(),
             doc: None,
             exports: Vec::new(),
+            on_load: None,
         }
+    }
+
+    pub fn on_first_load(mut self, start: impl FnOnce() + Send + 'static) -> Self {
+        let start = Mutex::new(Some(start));
+        self.on_load = Some(Arc::new(move || {
+            let start = start.lock().take();
+            if let Some(start) = start {
+                start();
+            }
+        }));
+        self
+    }
+
+    pub(crate) fn load(&self) -> String {
+        if let Some(on_load) = &self.on_load {
+            on_load();
+        }
+        self.js_source()
     }
 
     pub fn doc(mut self, text: impl Into<String>) -> Self {

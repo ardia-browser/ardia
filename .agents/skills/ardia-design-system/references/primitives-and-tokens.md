@@ -133,6 +133,6 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
 
 ## 4. Structural Consistency Guards
 
-- `scripts/lint-patterns.sh --test` runs the examples and scans source. Check `tools/lint-rules/design-system.cjs` and `tools/lint-rules/rules/` for the current rules and severity.
+- `scripts/lint-patterns.sh` runs the examples and scans source. Check `tools/lint-rules/design-system.cjs` and `tools/lint-rules/rules/` for the current rules and severity.
 - `scripts/gpui-invariants.test.mjs` checks shared control gallery coverage and design conventions.
 - Use `visual_invariants.rs` and `a11y_labels.rs` in `crates/ardia-ui/src/tests/` for contrast and accessibility coverage. Add a focused interaction test for changed behavior.

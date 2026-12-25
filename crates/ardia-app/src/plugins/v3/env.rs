@@ -88,6 +88,8 @@ pub trait V3Env: Send + Sync {
         Err("Command Line control is unavailable".into())
     }
 
+    fn turn_off_control(&self) {}
+
     fn theme_stale(&self) {}
 
     fn official_updated(&self, _name: &str) {}
@@ -458,6 +460,21 @@ impl V3Env for CoordinatorV3Env {
             c.restore_migrated_control()
         })
         .unwrap_or_else(|| Err("Ardia is closing".into()))
+    }
+
+    fn turn_off_control(&self) {
+        self.with(|c| {
+            let off = ardia_state::settings::SettingsPatch::new()
+                .set(crate::program_control::CONTROL_KEY, false);
+            let saved = c.store().dispatch(Action::UpdateSettings {
+                patch: off,
+                from_sync: false,
+            });
+            if let Err(problem) = saved {
+                log::warn!(target: "ardia_app::plugins::v3", "Command Line: couldn't turn off control: {problem}");
+            }
+            c.sync_control_server();
+        });
     }
 
     fn changed(&self) {

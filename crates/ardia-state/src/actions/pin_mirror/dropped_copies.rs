@@ -88,7 +88,7 @@ impl BrowserState {
     }
 }
 
-fn is_untouched(tab: &Tab) -> bool {
+pub(in crate::actions) fn is_untouched(tab: &Tab) -> bool {
     !was_opened(tab) && is_at_home(tab)
 }
 

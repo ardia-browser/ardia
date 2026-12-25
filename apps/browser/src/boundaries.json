@@ -654,6 +654,19 @@
       ]
     },
     {
+      "id": "gpui-webkit-bookmarklet:page-world",
+      "source": "sync",
+      "guard": "A bookmarklet's script, which may have come from an import or another device, runs in a WebKit page's own world only when the person opens it from the bookmarks bar, a bookmarks menu, the command bar or Little Ardia, or when AppleScript loads a javascript: address with Allow JavaScript from Apple Events on. The control socket refuses javascript: addresses and commands that need a bookmark. bookmarklet_script takes only a javascript: address, the tab must list an http, https or about:blank page, and takes_bookmarklets asks the page itself for the same before anything runs. Its result is thrown away: nothing the page returns reaches Ardia, and its world has none of Ardia's message handlers.",
+      "detected": false,
+      "checks": [
+        "crates/ardia-app/src/bookmark_actions.rs#pub fn bookmarklet_script",
+        "crates/ardia-app/src/scripting.rs#pub fn refuses_url",
+        "crates/ardia-app/src/page_script.rs#fn only_a_bookmarklet_the_person_starts_reaches_a_webkit_pages_own_world",
+        "crates/ardia-webkit/src/page/mod.rs#pub fn takes_bookmarklets",
+        "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
+      ]
+    },
+    {
       "id": "gpui-webkit-menu:saveVideoFrame",
       "source": "page",
       "guard": "Save Video Frame As… takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",

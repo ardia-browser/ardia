@@ -635,8 +635,7 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             Some(crate::settings::engines::mode_footer(view))
         }
         "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => Some(
-            crate::platform_copy::PlatformCopy::current()
-                .open_at_login_approval
+            crate::platform_copy::open_at_login_approval(crate::platform_copy::PLATFORM)
                 .to_owned(),
         ),
         "profiles.icon"

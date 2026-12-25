@@ -4026,9 +4026,9 @@ test("Windows main push narrows arm64 builds to ARM64-impacting paths", async ()
     const fn = new AsyncFunction("require", "context", "core", "process", "github", depth);
     await fn(
       (mod) => (mod === "child_process" ? { execFileSync } : {}),
-      { eventName: "push", payload: { forced: false } },
+      { eventName: "push", payload: {} },
       { setOutput: (k, v) => { outputs[k] = v; }, info: () => {}, warning: () => {} },
-      { env: { BEFORE: "1".repeat(40) } },
+      { env: { BASE_SHA: "1".repeat(40) } },
       {},
     );
     return outputs;
@@ -4087,15 +4087,15 @@ test("main-thread waits are recorded on pushes to main and when the recorder cha
   assert.deepEqual(await decide("pull_request", app, { broken: true }), ["true", "true"]);
 });
 
-test("linux.yml scopes a main push from main's last green run and builds everything without one", async (t) => {
-  const { identity } = YAML.parse(workflow("linux.yml")).jobs;
+for (const name of ["linux.yml", "windows.yml"]) test(`${name} scopes a main push from main's last green run and builds everything without one`, async (t) => {
+  const { identity } = YAML.parse(workflow(name)).jobs;
   const green = identity.steps.find((step) => step.id === "green");
   const depth = identity.steps.find((step) => step.id === "depth");
   assert.ok(identity.steps.indexOf(green) < identity.steps.indexOf(depth));
   assert.equal(identity.permissions.actions, "read");
   assert.equal(green.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.equal(depth.env.BASE_SHA, "${{ steps.green.outputs.sha }}");
-  const dir = mkdtempSync(join(tmpdir(), "linux-green-"));
+  const dir = mkdtempSync(join(tmpdir(), "main-green-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const sha = "b".repeat(40);
   for (const [answer, status, local, fetch, expected] of [
@@ -4118,7 +4118,7 @@ test("linux.yml scopes a main push from main's last green run and builds everyth
       encoding: "utf8", env: { PATH: process.env.PATH, ANSWER: answer, STATUS: String(status), LOCAL: String(local), FETCH: String(fetch), GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
     });
     assert.equal(looked.status, 0, looked.stderr);
-    assert.match(looked.stderr, /linux\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.ok(looked.stderr.includes(`/${name}/runs?branch=main&event=push&status=success&per_page=5`));
     assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
     assert.equal(readFileSync(output, "utf8"), `sha=${expected}\n`);
   }

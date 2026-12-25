@@ -553,6 +553,7 @@ mod macos {
 
     fn drawn(window: &dyn PlatformWindow, scene: &Scene) -> bool {
         gpui_macos::wait_for_drawable(window).expect("a drawable to draw into");
+        gpui_macos::wait_for_group_drawables(window, scene).expect("a drawable for each group");
         window.draw(scene)
     }
 
@@ -4563,6 +4564,11 @@ mod macos {
                 );
             }
         }
+        let pool_has_room = || {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .is_some_and(|pending| pending < 2)
+        };
         let fade_frames = |grouped: bool| {
             let mut times = (1..=18)
                 .map(|step| {
@@ -4572,7 +4578,10 @@ mod macos {
                     } else {
                         Look::PerElement(alpha)
                     });
+                    assert!(run_main_queue_until(pool_has_room));
                     gpui_macos::wait_for_drawable(&*window).expect("a drawable to draw into");
+                    gpui_macos::wait_for_group_drawables(&*window, &scene)
+                        .expect("a drawable for the fade");
                     let started = std::time::Instant::now();
                     assert!(
                         window.draw(&scene),

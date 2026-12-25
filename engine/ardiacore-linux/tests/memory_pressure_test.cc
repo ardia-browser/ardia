@@ -124,6 +124,15 @@ void Levels() {
     assert(triggers.Observe(*ParseLinuxPsi(Psi(0, step.some, 0, 0)), step.now_us, step.triggered) == step.level);
     assert(triggers.NextWaitMs(true) == step.wait_ms);
   }
+  for (const bool other_source_woke : {false, true}) {
+    LinuxMemoryPressureTracker follow_up;
+    assert(follow_up.Observe(*ParseLinuxPsi(Psi(0, 0, 0, 0)), 0, false) == normal);
+    assert(follow_up.Observe(*ParseLinuxPsi(Psi(0, 150000, 0, 0)), 400000, true) == warning);
+    if (other_source_woke) assert(follow_up.Observe(*ParseLinuxPsi(Psi(0, 150000, 0, 0)), 550000, false) == warning);
+    assert(follow_up.NextWaitMs(true) == 1000);
+    assert(follow_up.Observe(*ParseLinuxPsi(Psi(0, 270000, 0, 120000)), 1400000, false) == LinuxMemoryLevel::kCritical);
+    assert(follow_up.NextWaitMs(true) == 2000);
+  }
   LinuxMemoryPressureTracker partial;
   LinuxPsiTotals reading;
   uint64_t now_us = 0;

@@ -108,7 +108,7 @@ pub(super) struct PsiTracker {
     level: MemoryPressure,
     measured: Option<(PsiTotals, u64)>,
     samples: Vec<(PsiTotals, u64)>,
-    measuring: bool,
+    measuring: Option<(PsiTotals, u64)>,
 }
 
 impl PsiTracker {
@@ -121,31 +121,41 @@ impl PsiTracker {
         let went_back = self
             .measured
             .iter()
+            .chain(&self.measuring)
             .chain(self.samples.last())
             .any(|(last, last_us)| {
                 totals.some < last.some
                     || matches!((totals.full, last.full), (Some(now), Some(then)) if now < then)
                     || now_us < *last_us
             });
-        let Some((base, base_us)) = self.measured.filter(|_| !went_back) else {
+        let now = (totals, now_us);
+        let Some(base) = self.measured.filter(|_| !went_back) else {
             if self.samples.is_empty() {
                 self.level = classify_averages(totals, self.level);
             }
             self.samples.clear();
-            self.samples.push((totals, now_us));
-            self.measured = Some((totals, now_us));
-            self.measuring = triggered;
+            self.samples.push(now);
+            self.measured = Some(now);
+            self.measuring = triggered.then_some(now);
             return self.level;
         };
-        let window = now_us - base_us;
-        let measures = window >= SHORTEST_WINDOW_US;
-        if measures {
+        let current = self.level;
+        let level_since = |(then, then_us): (PsiTotals, u64)| {
+            let window = now_us - then_us;
+            if window < SHORTEST_WINDOW_US {
+                return None;
+            }
             let stall = |now: u64, then: u64| (now - then) as f64 / window as f64;
-            let full = match (totals.full, base.full) {
+            let full = match (totals.full, then.full) {
                 (Some(now), Some(then)) => stall(now, then),
                 _ => 0.0,
             };
-            self.level = classify(stall(totals.some, base.some), full, self.level);
+            Some(classify(stall(totals.some, then.some), full, current))
+        };
+        let since_base = level_since(base);
+        let since_trigger = self.measuring.and_then(level_since);
+        if let Some(level) = since_base.into_iter().chain(since_trigger).reduce(worse) {
+            self.level = level;
         }
         let horizon = now_us.saturating_sub(TRIGGER_WINDOW_US);
         let expired = self.samples[1..].partition_point(|&(_, at)| at <= horizon);
@@ -153,18 +163,18 @@ impl PsiTracker {
         if triggered && totals.some - self.samples[0].0.some >= TRIGGER_STALL_US {
             self.level = worse(self.level, MemoryPressure::Warning);
         }
-        self.samples.push((totals, now_us));
-        if measures {
-            self.measured = Some((totals, now_us));
+        self.samples.push(now);
+        if since_base.is_some() {
+            self.measured = Some(now);
         }
-        if measures || triggered {
-            self.measuring = triggered;
+        if triggered || since_trigger.is_some() {
+            self.measuring = triggered.then_some(now);
         }
         self.level
     }
 
     pub(super) fn wait_ms(&self, armed: bool) -> i32 {
-        if self.measuring {
+        if self.measuring.is_some() {
             MEASURE_WAIT_MS
         } else if self.level != MemoryPressure::Normal {
             ELEVATED_WAIT_MS
@@ -417,6 +427,38 @@ mod tests {
     }
 
     #[test]
+    fn the_second_after_a_trigger_is_rated_without_the_quiet_time_before_it() {
+        let (normal, warning) = (MemoryPressure::Normal, MemoryPressure::Warning);
+        let quiet = (0, 0, 0, false, normal, ARMED_WAIT_MS);
+        let trigger = (150_000, 0, 400_000, true, warning, MEASURE_WAIT_MS);
+        let other_source_woke = (150_000, 0, 550_000, false, warning, MEASURE_WAIT_MS);
+        let follow_up = (
+            270_000,
+            120_000,
+            1_400_000,
+            false,
+            MemoryPressure::Critical,
+            ELEVATED_WAIT_MS,
+        );
+        for steps in [
+            vec![quiet, trigger, follow_up],
+            vec![quiet, trigger, other_source_woke, follow_up],
+        ] {
+            let mut tracker = PsiTracker::default();
+            for (step, (some, full, now_us, triggered, level, wait)) in
+                steps.into_iter().enumerate()
+            {
+                assert_eq!(
+                    tracker.observe(totals(some, 0.0, full), now_us, triggered),
+                    level,
+                    "{step}"
+                );
+                assert_eq!(tracker.wait_ms(true), wait, "{step}");
+            }
+        }
+    }
+
+    #[test]
     fn a_counter_that_drops_behind_a_partial_reading_restarts_the_count() {
         let reading = |full| PsiTotals {
             full,
@@ -426,6 +468,14 @@ mod tests {
         for (step, full) in [Some(900), None, Some(5)].into_iter().enumerate() {
             assert_eq!(
                 tracker.observe(reading(full), step as u64 * 400_000, false),
+                MemoryPressure::Normal,
+                "{step}"
+            );
+        }
+        tracker = PsiTracker::default();
+        for (step, full) in [None, Some(900), None, Some(5)].into_iter().enumerate() {
+            assert_eq!(
+                tracker.observe(reading(full), step as u64 * 300_000, step == 1),
                 MemoryPressure::Normal,
                 "{step}"
             );

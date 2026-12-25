@@ -174,32 +174,38 @@ LinuxMemoryLevel LinuxMemoryPressureTracker::Observe(const LinuxPsiTotals& total
       return totals.some < last.some || (totals.full && last.full && *totals.full < *last.full) ||
              now_us < last_us;
     };
-    restarts = went_back(measured_) || went_back(samples_.back());
+    restarts = went_back(measured_) || (measuring_ && went_back(*measuring_)) || went_back(samples_.back());
   }
   if (restarts) {
     samples_.clear();
     samples_.emplace_back(totals, now_us);
-    measured_ = {totals, now_us};
-    measuring_ = triggered;
+    measured_ = samples_.back();
+    measuring_.reset();
+    if (triggered) measuring_ = samples_.back();
     return level_;
   }
-  const auto& [base, base_us] = measured_;
-  const uint64_t window = now_us - base_us;
-  const bool measures = window >= kShortestWindowUs;
-  if (measures) {
+  const auto level_since =
+      [&](const std::pair<LinuxPsiTotals, uint64_t>& sample) -> std::optional<LinuxMemoryLevel> {
+    const auto& [then, then_us] = sample;
+    const uint64_t window = now_us - then_us;
+    if (window < kShortestWindowUs) return std::nullopt;
     Stall stall;
-    stall.some = static_cast<double>(totals.some - base.some) / static_cast<double>(window);
-    if (totals.full && base.full)
-      stall.full = static_cast<double>(*totals.full - *base.full) / static_cast<double>(window);
-    level_ = Classify(stall, level_);
-  }
+    stall.some = static_cast<double>(totals.some - then.some) / static_cast<double>(window);
+    if (totals.full && then.full)
+      stall.full = static_cast<double>(*totals.full - *then.full) / static_cast<double>(window);
+    return Classify(stall, level_);
+  };
+  const auto since_base = level_since(measured_);
+  const auto since_trigger = measuring_ ? level_since(*measuring_) : std::nullopt;
+  level_ = std::max(since_base, since_trigger).value_or(level_);
   const uint64_t horizon = now_us - std::min(now_us, kTriggerWindowUs);
   while (samples_.size() > 1 && samples_[1].second <= horizon) samples_.pop_front();
   if (triggered && totals.some - samples_.front().first.some >= kTriggerStallUs)
     level_ = std::max(level_, LinuxMemoryLevel::kWarning);
   samples_.emplace_back(totals, now_us);
-  if (measures) measured_ = {totals, now_us};
-  if (measures || triggered) measuring_ = triggered;
+  if (since_base) measured_ = samples_.back();
+  if (since_trigger) measuring_.reset();
+  if (triggered) measuring_ = samples_.back();
   return level_;
 }
 

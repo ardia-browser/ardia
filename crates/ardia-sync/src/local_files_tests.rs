@@ -2,16 +2,17 @@ use std::path::{Path, PathBuf};
 
 use ardia_state::actions::{Action, ProfilePatch};
 use ardia_state::model::PageKind;
-use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::tabs::Tab;
-use ardia_state::{BrowserState, ProfileId, TabId};
+use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId};
 use ardia_sync_protocol::local_files::MAX_FILE_BYTES;
 use tempfile::TempDir;
 use url::Url;
 
 use super::local_files::{CACHE_FOLDER, cached_blob};
 use super::profile_scope;
-use super::tests::{Mac, add_tab, cycle, folder_files, paired, tmp};
+use super::tests::{
+    Mac, add_tab, cycle, folder_files, fresh_store, open_engine, open_win, paired, tmp,
+};
 use super::vault::{PlainFolders, Vault};
 
 const PDF: &[u8] = b"%PDF-1.7 the quarterly secret";
@@ -224,6 +225,39 @@ fn a_removed_device_leaves_no_file_records_behind() {
 }
 
 #[test]
+fn a_crash_before_the_session_is_saved_delivers_the_file_again() {
+    let mut p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a]);
+    let saved_session = (*p.b.store.snapshot()).clone();
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 1);
+    for _ in 0..2 {
+        p.b.engine.shutdown();
+        let ids = ardia_state::ids::IdGen::with_launch("after-crash");
+        let store = BrowserStore::in_memory(saved_session.clone(), ids);
+        p.b.store = std::sync::Arc::new(store);
+        p.b.engine = open_engine(p.b.data.path(), p.b.store.clone(), &p.b.name);
+        p.b.engine.hooks.lock().home = Some(p.home.path().to_path_buf());
+        cycle(&[&p.b, &p.b]);
+        assert_eq!(copies(&p.b).len(), 1);
+    }
+}
+
+#[test]
+fn turning_a_profiles_sync_off_brings_in_no_waiting_file() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a]);
+    assert!(
+        p.b.engine
+            .set_profile_synced(&ProfileId::new("default"), false)
+    );
+    cycle(&[&p.b, &p.b]);
+    assert!(copies(&p.b).is_empty());
+}
+
+#[test]
 fn turning_sync_off_takes_this_devices_files_back() {
     let p = pair();
     p.open(&p.file("a.pdf", PDF));
@@ -367,7 +401,7 @@ enum Step {
     SenderCloses,
     SenderOpens,
     ReceiverCloses,
-    ReceiverReads,
+    ReceiverReadsAndSleeps,
     FileGoesMissing,
     FileComesBack,
 }
@@ -378,7 +412,7 @@ const STEPS: [Step; 8] = [
     Step::SenderCloses,
     Step::SenderOpens,
     Step::ReceiverCloses,
-    Step::ReceiverReads,
+    Step::ReceiverReadsAndSleeps,
     Step::FileGoesMissing,
     Step::FileComesBack,
 ];
@@ -408,11 +442,12 @@ fn walk(p: &Pair, steps: &[Step]) {
                     closed_there = true;
                 }
             }
-            Step::ReceiverReads => {
+            Step::ReceiverReadsAndSleeps => {
                 let mut state = (*p.b.store.snapshot()).clone();
                 for tab in copies(&p.b) {
                     let mut read = tab.clone();
-                    read.page = ardia_state::model::TabPage::loaded_at(&tab.url);
+                    read.last_active_at += 1;
+                    read.page = ardia_state::model::TabPage::ASLEEP;
                     std::sync::Arc::make_mut(&mut state.tabs)
                         .insert(tab.id, std::sync::Arc::new(read));
                     read_there = true;
@@ -455,7 +490,7 @@ fn walk(p: &Pair, steps: &[Step]) {
     if !read_there {
         assert!(there.len() <= usize::from(shown), "{steps:?}");
     }
-    if shown && !closed_there {
+    if (shown || read_there) && !closed_there {
         assert!(!there.is_empty(), "{steps:?}");
     }
     for tab in &there {
@@ -509,13 +544,15 @@ fn a_cached_copy_stays_while_any_place_still_points_at_it() {
     for places in 0u32..32 {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&copy, PDF).unwrap();
-        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1);
+        let store = fresh_store("places");
+        let window = open_win(&store, &ProfileId::new("default"), None);
+        let mut state: BrowserState = (*store.snapshot()).clone();
         let has = |place: u32| places & (1 << place) != 0;
         for (place, pinned) in [(0, false), (1, true)] {
             if has(place) {
                 let id = TabId::new(format!("t{place}"));
-                let window = state.window_order[0].clone();
-                let mut tab = Tab::new(id.clone(), window, ProfileId::new("default"), "", 1);
+                let mut tab =
+                    Tab::new(id.clone(), window.clone(), ProfileId::new("default"), "", 1);
                 if pinned {
                     tab.pinned_url = Some(url.clone());
                 } else {

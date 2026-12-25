@@ -2,7 +2,7 @@ mod snapshot;
 
 pub use snapshot::TabSnapshot;
 
-use crate::ids::{ContainerId, ProfileId, SplitId, TabId, WindowId};
+use crate::ids::{ContainerId, ProfileId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::{LiveItem, Millis, PageEngine, TabPage, TabPin, page_from_disk, pin_from_disk};
@@ -70,6 +70,13 @@ pub enum SitePrompt {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitHalf {
+    #[default]
+    Kept,
+    Placeholder,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabLive {
     pub new_tab_home: Option<crate::new_tab_home::NewTabHome>,
@@ -96,7 +103,7 @@ pub struct TabLive {
     pub discarded: bool,
     pub opened_by_page: bool,
     pub opening_started_at: Option<Millis>,
-    pub placeholder_in: Option<SplitId>,
+    pub split_half: SplitHalf,
 }
 
 mod compare;

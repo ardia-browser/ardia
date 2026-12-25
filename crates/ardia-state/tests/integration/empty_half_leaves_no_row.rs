@@ -1,8 +1,9 @@
 use crate::common::{World, check_invariants, reloaded};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::ids::{TabId, WindowId};
-use ardia_state::model::{Orientation, TabPin};
+use ardia_state::model::{Orientation, TabPage, TabPin};
 use ardia_state::splits::SplitSide;
+use ardia_state::tabs::SplitHalf;
 use std::sync::Arc;
 
 const HOME: &str = "https://home.example/";
@@ -273,6 +274,101 @@ fn an_empty_tab_somebody_put_there_keeps_its_row() {
 }
 
 #[test]
+fn a_half_put_in_another_folder_in_one_window_keeps_its_row_in_both() {
+    for beside in SHARED {
+        for in_one in [false, true] {
+            for way in WAYS {
+                let why = format!("{beside:?}, moved in window one: {in_one}, {way:?}");
+                let mut p = Halves::open(beside);
+                let window = if in_one { &p.one } else { &p.two }.clone();
+                let tab = p.w.open_tab(&window, "https://other.example/");
+                let group = p.w.act(Action::GroupTabs {
+                    tabs: vec![tab],
+                    name: "Other".into(),
+                    pinned: true,
+                });
+                let group = group.group.expect("another folder");
+                let half = if in_one {
+                    p.copy_in_one()
+                } else {
+                    p.empty.clone()
+                };
+                let tabs = vec![half];
+                p.w.act(Action::AddToGroup { group, tabs });
+                assert!(p.w.state.split_of(p.empty.as_str()).is_some(), "{why}");
+                p.end(way);
+                assert!(p.keeps_its_row(), "{why}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_empty_half_leaves_no_row_after_its_split_was_turned_around() {
+    for beside in SHARED {
+        for in_one in [false, true] {
+            for flip in [false, true] {
+                for way in WAYS {
+                    let why = format!("{beside:?}, in window one: {in_one}, {flip}, {way:?}");
+                    let mut p = Halves::open(beside);
+                    let half = if in_one {
+                        p.copy_in_one()
+                    } else {
+                        p.empty.clone()
+                    };
+                    let split = p.w.state.split_of(half.as_str()).expect("a split");
+                    let split = split.id.clone();
+                    p.w.act(match flip {
+                        true => Action::FlipSplit { split },
+                        false => Action::ReverseSplit { split },
+                    });
+                    p.end(way);
+                    assert_eq!(p.blanks(), [0, 0], "{why}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_half_dragged_out_of_a_split_of_three_and_back_keeps_its_row() {
+    for in_one in [false, true] {
+        for way in WAYS {
+            let why = format!("in window one: {in_one}, {way:?}");
+            let mut p = Halves::open(Beside::TwoRows);
+            let window = if in_one { &p.one } else { &p.two }.clone();
+            let aside = p.w.open_tab(&window, "https://aside.example/");
+            let half = if in_one {
+                p.copy_in_one()
+            } else {
+                p.empty.clone()
+            };
+            let key = p.w.state.tabs[&p.lead].pin_key().to_owned();
+            let mut tabs = p.w.order(&window).into_iter();
+            let lead = tabs.find(|t| p.w.state.tabs[t].pin_key() == key);
+            for anchor in [aside, lead.expect("a pinned row")] {
+                p.w.act(Action::DropIntoSplit {
+                    tab: half.clone(),
+                    anchor,
+                    side: SplitSide::Right,
+                });
+            }
+            check_invariants(&p.w.state);
+            let split = p.w.state.split_of(half.as_str()).expect("a split");
+            assert_eq!(split.tab_ids().len(), 3, "{why}: back in the same split");
+            (p.empty, p.two) = (half, window.clone());
+            if in_one {
+                let mut tabs = p.w.order(&window).into_iter();
+                let front = tabs.find(|t| p.w.state.tabs[t].url == FRONT);
+                p.picked = front.expect("an ordinary tab in window one");
+            }
+            p.end(way);
+            assert!(p.keeps_its_row(), "{why}");
+        }
+    }
+}
+
+#[test]
 fn an_empty_half_somebody_pinned_keeps_its_row() {
     for way in WAYS {
         let mut p = Halves::open(Beside::Row);
@@ -299,10 +395,10 @@ fn a_half_with_an_address_is_closed_as_before() {
                 }
                 p.end(way);
                 assert!(p.keeps_its_row(), "{why}");
-                let open = p.w.state.tabs[&p.empty].page.has_page();
                 let mut closed = p.w.state.closed.tabs.iter();
                 let listed = closed.any(|c| c.tab.url == TYPED);
-                assert!(!arrived || open || listed, "{why}");
+                let kept = p.w.state.tabs[&p.empty].url == TYPED;
+                assert!(kept || listed, "{why}: the address is lost");
             }
         }
     }
@@ -386,19 +482,45 @@ fn closing_the_empty_half_closes_the_whole_pinned_split_as_before() {
 }
 
 #[test]
+fn a_half_is_kept_if_any_copy_has_a_page_even_with_the_mark_still_on() {
+    for beside in SHARED {
+        for in_one in [false, true] {
+            for way in WAYS {
+                let why = format!("{beside:?}, page in window one: {in_one}, {way:?}");
+                let mut p = Halves::open(beside);
+                let half = if in_one {
+                    p.copy_in_one()
+                } else {
+                    p.empty.clone()
+                };
+                let tabs = Arc::make_mut(&mut p.w.state.tabs);
+                let tab = Arc::make_mut(tabs.get_mut(&half).expect("the half"));
+                tab.url = TYPED.into();
+                tab.page = TabPage::LOADED;
+                p.end(way);
+                let open = p.w.state.tabs.values().any(|t| t.url == TYPED);
+                let mut closed = p.w.state.closed.tabs.iter();
+                let listed = closed.any(|c| c.tab.url == TYPED);
+                assert!(open || listed, "{why}");
+                assert!(p.keeps_its_row(), "{why}");
+            }
+        }
+    }
+}
+
+#[test]
 fn nothing_about_the_empty_half_is_saved() {
     for beside in ALL {
         let p = Halves::open(beside);
         let half = &p.w.state.tabs[&p.empty];
-        let split = p.w.state.split_of(p.empty.as_str()).expect("a split");
-        assert_eq!(half.live.placeholder_in.as_ref(), Some(&split.id));
+        assert_eq!(half.live.split_half, SplitHalf::Placeholder, "{beside:?}");
         let mut unmarked = p.w.state.clone();
         let tabs = Arc::make_mut(&mut unmarked.tabs);
         let tab = tabs.get_mut(&p.empty).expect("the half");
-        Arc::make_mut(tab).live.placeholder_in = None;
+        Arc::make_mut(tab).live.split_half = SplitHalf::Kept;
         let saved = p.w.state.session_json();
         assert_eq!(saved, unmarked.session_json(), "{beside:?}");
-        assert!(!saved.contains("placeholder"), "{beside:?}");
+        assert!(!saved.contains("splitHalf"), "{beside:?}");
     }
 }
 

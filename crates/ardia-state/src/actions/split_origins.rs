@@ -466,7 +466,6 @@ impl Tx<'_> {
         let rest = split.without_panes(&HashSet::from([tab.clone()]));
         let panes = rest.tab_ids();
         let dissolves = rest.pane_count() < 2;
-        self.mark_placeholder(&tab, None);
         self.replace_split(&split.id, Some(rest));
         let to_restore: Vec<(TabId, PaneOrigin)> = if dissolves {
             split
@@ -599,7 +598,7 @@ impl Tx<'_> {
             return;
         }
         for tab in tabs {
-            self.mark_placeholder(tab, None);
+            self.mark_placeholder(tab, false);
         }
         let target: HashSet<&TabId> = tabs.iter().collect();
         let touched: Vec<SplitId> = self

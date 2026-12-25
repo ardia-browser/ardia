@@ -384,7 +384,7 @@ always the replacement identity.
   App Review) and its test, `scripts/check-privacy-keys`, `Config/release-version`, `Config/first-iphone-only-build`,
   `Config/TestFlight-WhatToTest.txt` and `store/`.
 - `asc.mjs preflight`, `listing` and `app-store` take `--app native | expo` (default `native`, via `SHIPPING_APP`).
-  `expo` reads `apps/phone/ios`, which is gone, so it works only with `--ios-dir` pointing at an old checkout.
+  `expo` reads the old Expo project, which is gone, so it works only with `--ios-dir` pointing at an old checkout.
   `native` reads `Config/Ardia-Info.plist`, `App/PrivacyInfo.xcprivacy`, `Config/Ardia-DefaultBrowser.entitlements`
   and the app target's resolved `TARGETED_DEVICE_FAMILY`, and never an Expo file. The pins come from `Config/` for
   both apps.

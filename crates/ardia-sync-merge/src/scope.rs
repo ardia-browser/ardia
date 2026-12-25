@@ -12,7 +12,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod apply_records;
+mod drops;
+mod extraction;
 pub use apply_records::ApplyRecords;
+pub use drops::drop_keys;
 
 pub type Origin = (String, u64);
 
@@ -666,42 +669,7 @@ pub struct Extraction {
     pub keep_local: Option<KeyTest>,
     pub published: Option<Settle>,
     pub json: Option<JsonOf>,
-}
-
-impl Extraction {
-    pub fn of(values: IndexMap<String, Value>) -> Extraction {
-        Extraction {
-            values,
-            ignore: None,
-            republish: None,
-            keep_local: None,
-            published: None,
-            json: None,
-        }
-    }
-
-    pub fn keeping_local(mut self, keep_local: impl Fn(&str) -> bool + 'static) -> Extraction {
-        self.keep_local = Some(Box::new(keep_local));
-        self
-    }
-
-    pub fn ignoring(mut self, ignore: impl Fn(&str) -> bool + 'static) -> Extraction {
-        self.ignore = Some(Box::new(ignore));
-        self
-    }
-
-    pub fn republishing(mut self, republish: impl Fn(&str) -> bool + 'static) -> Extraction {
-        self.republish = Some(Box::new(republish));
-        self
-    }
-
-    pub fn on_published(
-        mut self,
-        published: impl FnOnce(&HashSet<String>) + Send + 'static,
-    ) -> Extraction {
-        self.published = Some(Box::new(published));
-        self
-    }
+    pub only_remove: Option<Vec<String>>,
 }
 
 pub struct ExtractContext<'a> {
@@ -780,6 +748,10 @@ impl<'a> ExtractContext<'a> {
 
     pub fn state(&self) -> &ScopeState {
         self.state
+    }
+
+    pub fn has_overrides(&self) -> bool {
+        self.overrides.is_some()
     }
 }
 
@@ -964,11 +936,9 @@ fn note_rebased(state: &mut ScopeState, adapter: &dyn Adapter) {
         return;
     }
     let prefix = adapter.prefix().to_owned();
-    for key in state.base_keys_with(&prefix) {
-        if !state.records.contains_key(&key) {
-            state.drop_base(&key);
-        }
-    }
+    let mut gone = state.base_keys_with(&prefix);
+    gone.retain(|key| !state.records.contains_key(key));
+    state.drop_bases(&gone);
     if let Some(done) = state.rebase.as_mut() {
         done.push(prefix);
     }
@@ -1115,10 +1085,8 @@ pub fn ingest_snapshot(
         })
         .map(|(key, _)| key.clone())
         .collect();
-    for key in gone {
-        state.drop_record(&key);
-        changed.insert(key);
-    }
+    state.drop_records(&gone);
+    changed.extend(gone);
     for (device, seq) in &file.vv {
         let seq = held_below.get(device).map_or(*seq, |cap| (*seq).min(*cap));
         raise_applied(state, device, seq);
@@ -1205,14 +1173,11 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         keep_local,
         published,
         json,
+        only_remove,
     } = extraction;
     let kept = |key: &str| keep_local.as_ref().is_some_and(|k| k(key));
     let mut changes = Vec::new();
-    let deletable = if adopting {
-        Vec::new()
-    } else {
-        state.matching_base_keys(&prefix, |key| !values.contains_key(key))
-    };
+    let deletable = state.deletable_keys(&prefix, adopting, &values, only_remove);
     for (key, value) in values {
         if value.is_null() {
             continue;
@@ -1310,9 +1275,10 @@ fn publish_adapter(
     let Some(found) = changes_of(state, adapter, at) else {
         return published;
     };
+    let mut unbased = Vec::new();
     for change in &found.changes {
         if change.value.is_null() {
-            state.drop_base(&change.key);
+            unbased.push(&change.key);
         } else {
             state.put_base(&change.key, change.json.clone());
         }
@@ -1336,6 +1302,7 @@ fn publish_adapter(
         });
         published.insert(change.key.clone());
     }
+    state.drop_bases(&unbased);
     if let Some(source) = found.source {
         let prefix = adapter.prefix().to_owned();
         let writes = state.base_writes_under(&prefix);
@@ -1782,11 +1749,9 @@ pub fn compact(
         return Ok(false);
     }
     let id = transport.write(scope, &payload)?;
-    for (key, h) in dropped {
-        if state.records.get(&key).is_some_and(|record| record.h == h) {
-            state.drop_record(&key);
-        }
-    }
+    dropped.retain(|(key, h)| state.records.get(key).is_some_and(|record| record.h == *h));
+    let dropped: Vec<String> = dropped.into_iter().map(|(key, _)| key).collect();
+    state.drop_records(&dropped);
     state.files.insert(
         id.clone(),
         FileMeta {
@@ -1869,10 +1834,6 @@ fn apply_adapter(
             deferred.insert(key);
         }
     }
-    let settle = |state: &mut ScopeState, key: &str| match view.get(key) {
-        Some(value) => state.put_base(key, canonical(value)),
-        None => state.drop_base(key),
-    };
     let changing: HashSet<String> = mine
         .iter()
         .filter(|key| {
@@ -1882,31 +1843,39 @@ fn apply_adapter(
         .cloned()
         .collect();
     if !ok || held() {
-        let mut settled = Vec::new();
-        for key in landed {
-            if !mine.contains(&key) {
-                continue;
+        let mut settled: Vec<String> = Vec::new();
+        settled.extend(landed.into_iter().filter(|key| mine.contains(key)));
+        let mut unbased = Vec::new();
+        for key in &settled {
+            match view.get(key) {
+                Some(value) => state.put_base(key, canonical(value)),
+                None => unbased.push(key),
             }
-            settle(state, &key);
-            keys.shift_remove(&key);
-            settled.push(key);
         }
+        state.drop_bases(&unbased);
+        let landed: HashSet<&String> = settled.iter().collect();
+        keys.retain(|key| !landed.contains(key));
         super::apply_batches::count_reapplied(state, &settled, deferred, &changing);
         return false;
     }
     if let Some(apply_as) = state.apply_as.as_mut() {
         apply_as.insert(prefix, "joined".into());
     }
+    let mut unbased = Vec::new();
     for key in &mine {
         if deferred.contains(key) {
             continue;
         }
-        match settled_as.get(key) {
-            Some(Some(local)) => state.put_base(key, canonical(local)),
-            Some(None) => state.drop_base(key),
-            None => settle(state, key),
+        let settled = match settled_as.get(key) {
+            Some(local) => local.as_ref(),
+            None => view.get(key),
+        };
+        match settled {
+            Some(value) => state.put_base(key, canonical(value)),
+            None => unbased.push(key),
         }
     }
+    state.drop_bases(&unbased);
     let all: Vec<String> = mine.iter().cloned().collect();
     super::apply_batches::count_reapplied(state, &all, deferred, &changing);
     true

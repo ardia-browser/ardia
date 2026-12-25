@@ -130,11 +130,15 @@ pub fn profile_arg(
 pub const PAGE_BYTE_BUDGET: usize = 512 * 1024;
 
 pub fn page(rows: Vec<Value>, params: &Value) -> Value {
+    page_of(rows, params, |row| row)
+}
+
+pub fn page_of<T>(rows: Vec<T>, params: &Value, row: impl Fn(T) -> Value) -> Value {
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
     let total = rows.len();
     let shown = crate::control_ops::targets::within_budget(
-        rows.into_iter().skip(offset).take(limit).collect(),
+        rows.into_iter().skip(offset).take(limit).map(row).collect(),
     );
     let next = offset + shown.len();
     serde_json::json!({

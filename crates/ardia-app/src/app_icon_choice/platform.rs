@@ -203,7 +203,7 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
     }
 }
 
-fn write(preferences: &DataDir, dir: &DataDir, writes: &Arc<Writes>) -> bool {
+fn write(preferences: &DataDir, _dir: &DataDir, _writes: &Arc<Writes>) -> bool {
     saved().is_none_or(|id| {
         let bytes = serde_json::json!({ "icon": id }).to_string();
         let persisted = preferences
@@ -215,7 +215,7 @@ fn write(preferences: &DataDir, dir: &DataDir, writes: &Arc<Writes>) -> bool {
             .is_ok();
         #[cfg(target_os = "linux")]
         if persisted {
-            backend::queue_launcher(writes, dir, &id);
+            backend::queue_launcher(_writes, _dir, &id);
         }
         persisted
     })

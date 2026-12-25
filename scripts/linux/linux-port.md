@@ -782,15 +782,20 @@ installing it to you.
 
 ## Packaging and installing
 
-If you downgrade to a build without Linux launcher icon support, remove the managed icon link to
-restore the packaged artwork. Leave any other file or link at that path in place.
+On a native install with the packaged launcher, selecting a custom icon creates an Ardia-managed
+desktop entry in the user data directory. It keeps the packaged launch command and points to the
+selected PNG in the profile. KDE refreshes its desktop-entry cache when `kbuildsycoca6` is available.
+A launcher or icon already supplied by the user keeps precedence.
+
+To undo the override or downgrade, remove the desktop entry only if it is the link to Ardia’s
+profile launcher. This restores the packaged desktop entry.
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 data="${data%/}"
-icon="$data/icons/hicolor/256x256/apps/ardia.png"
-if [ "$(readlink -- "$icon")" = "$data/ardia-gpui/launcher-icon.png" ]; then
-  unlink -- "$icon"
+entry="$data/applications/ardia.desktop"
+if [ "$(readlink -- "$entry")" = "$data/ardia-gpui/launcher.desktop" ]; then
+  unlink -- "$entry"
 fi
 ```
 

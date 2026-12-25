@@ -76,42 +76,131 @@ fn publish_pending(writes: &super::Writes) {
     }
 }
 
-fn publish(dir: &DataDir, installed: &Path, id: &str, flatpak: bool) -> std::io::Result<()> {
-    use std::fs;
-    use std::io::ErrorKind;
+const LAUNCHER: &str = "launcher.desktop";
+const DESKTOP_ENTRY: &str = "applications/ardia.desktop";
 
+fn publish(dir: &DataDir, installed: &Path, id: &str, flatpak: bool) -> std::io::Result<()> {
     if !installed.is_absolute() || !crate::cli::same_folder(dir.root(), installed) {
         return Ok(());
     }
     if flatpak {
-        return write_artwork(dir, id);
+        return write_artwork(dir, ARTWORK, id);
     }
-    let Some(data) = installed.parent() else {
-        return Ok(());
-    };
-    let theme = data.join("icons/hicolor");
-    let apps = theme.join("256x256/apps");
-    let icon = apps.join("ardia.png");
-    let target = installed.join(ARTWORK);
-    let owned = match fs::read_link(&icon) {
-        Ok(path) if path == target => true,
-        Ok(_) => return Ok(()),
-        Err(e) if e.kind() == ErrorKind::InvalidInput => return Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        Err(e) => return Err(e),
-    };
-    write_artwork(dir, id)?;
-    if !owned && id == "default" {
-        return Ok(());
+    let search = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|paths| !paths.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    for path in std::env::split_paths(&search).filter(|path| path.is_absolute()) {
+        match std::fs::read_to_string(path.join(DESKTOP_ENTRY)) {
+            Ok(template) => {
+                if publish_launcher(dir, installed, id, &template)? {
+                    refresh_kde();
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
     }
-    if !owned {
-        fs::create_dir_all(&apps)?;
-        std::os::unix::fs::symlink(target, icon)?;
-    }
-    fs::File::open(theme)?.set_modified(std::time::SystemTime::now())
+    Ok(())
 }
 
-fn write_artwork(dir: &DataDir, id: &str) -> std::io::Result<()> {
+fn publish_launcher(
+    dir: &DataDir,
+    installed: &Path,
+    id: &str,
+    template: &str,
+) -> std::io::Result<bool> {
+    use std::fs;
+    use std::io::{Error, ErrorKind};
+
+    let Some(data) = installed.parent() else {
+        return Ok(false);
+    };
+    let entry = data.join(DESKTOP_ENTRY);
+    let target = installed.join(LAUNCHER);
+    let owned = match fs::read_link(&entry) {
+        Ok(path) if path == target => true,
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::InvalidInput => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if !owned && id == "default" && !dir.exists(LAUNCHER) {
+        return Ok(false);
+    }
+    if fs::symlink_metadata(data.join("icons/hicolor/256x256/apps/ardia.png")).is_ok() {
+        return Ok(false);
+    }
+    let Some((before, after)) = template.split_once("\nIcon=ardia\n") else {
+        return Ok(false);
+    };
+    if !before.starts_with("[Desktop Entry]\n") || before.contains("\n[") {
+        return Ok(false);
+    }
+    let artwork = format!("launcher-icon-{id}.png");
+    let icon = installed.join(&artwork);
+    let icon = icon
+        .to_str()
+        .filter(|path| !path.chars().any(char::is_control))
+        .ok_or_else(|| Error::other("launcher icon path cannot be represented in a desktop entry"))?
+        .replace('\\', "\\\\");
+    let updated = format!("{before}\nIcon={icon}\n{after}");
+    write_artwork(dir, &artwork, id)?;
+    let unchanged = dir
+        .read(LAUNCHER, 64 * 1024)
+        .map_err(Error::other)?
+        .as_deref()
+        == Some(updated.as_bytes());
+    if unchanged && (owned || id == "default") {
+        return Ok(false);
+    }
+    if !unchanged {
+        dir.write_atomic(LAUNCHER, updated.as_bytes())
+            .map_err(Error::other)?;
+    }
+    if !owned && id == "default" {
+        return Ok(false);
+    }
+    let apps = data.join("applications");
+    if !owned {
+        fs::create_dir_all(&apps)?;
+        std::os::unix::fs::symlink(target, &entry)?;
+    }
+    touch_launcher_path(&entry)?;
+    touch_launcher_path(&apps)?;
+    Ok(true)
+}
+
+fn touch_launcher_path(path: &Path) -> std::io::Result<()> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+    if unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            std::ptr::null(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn refresh_kde() {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|value| value.split(':').any(|name| name == "KDE"));
+    if kde
+        && let Err(error) = std::process::Command::new("kbuildsycoca6")
+            .arg("--noincremental")
+            .stdout(std::process::Stdio::null())
+            .status()
+    {
+        log::warn!("[app-icon] couldn't refresh KDE launcher entries: {error}");
+    }
+}
+
+fn write_artwork(dir: &DataDir, filename: &str, id: &str) -> std::io::Result<()> {
     use std::io::Error;
     let variant = super::VARIANTS
         .iter()
@@ -127,12 +216,12 @@ fn write_artwork(dir: &DataDir, id: &str) -> std::io::Result<()> {
         }
     };
     if dir
-        .read(ARTWORK, 1024 * 1024)
+        .read(filename, 1024 * 1024)
         .map_err(Error::other)?
         .as_deref()
         != Some(artwork)
     {
-        dir.write_atomic(ARTWORK, artwork).map_err(Error::other)?;
+        dir.write_atomic(filename, artwork).map_err(Error::other)?;
     }
     Ok(())
 }
@@ -146,15 +235,35 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const ICON: &str = "icons/hicolor/256x256/apps/ardia.png";
+    const TEMPLATE: &str = "[Desktop Entry]\nName=Ardia\nExec=ardia %U\nIcon=ardia\n\n[Desktop Action Example]\nIcon=ardia\n";
+
+    fn publish_test(dir: &DataDir, installed: &Path, id: &str) -> std::io::Result<bool> {
+        if !crate::cli::same_folder(dir.root(), installed) {
+            return Ok(false);
+        }
+        publish_launcher(dir, installed, id, TEMPLATE)
+    }
+
+    fn current_artwork(entry: &Path) -> Vec<u8> {
+        let entry = fs::read_to_string(entry).unwrap();
+        let icon = entry
+            .lines()
+            .find_map(|line| line.strip_prefix("Icon="))
+            .unwrap();
+        fs::read(icon).unwrap()
+    }
 
     fn run_launcher_test(case: &str) {
         let data = tempfile::tempdir().unwrap();
+        let system = data.path().join("system");
+        fs::create_dir_all(system.join("applications")).unwrap();
+        fs::write(system.join(DESKTOP_ENTRY), TEMPLATE).unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("app_icon_choice::platform::backend::tests::{case}"),
-            ])
+            .args(["--exact", &format!("{module}::{case}")])
             .env("XDG_DATA_HOME", data.path())
+            .env("XDG_DATA_DIRS", system)
+            .env_remove("XDG_CURRENT_DESKTOP")
             .env("ARDIA_TEST_LAUNCHER_ROOT", data.path())
             .env_remove("FLATPAK_ID")
             .output()
@@ -183,11 +292,11 @@ mod tests {
             return;
         };
         let dir = DataDir::new(root.join("ardia-gpui"));
-        let icon = root.join(ICON);
+        let icon = root.join(DESKTOP_ENTRY);
         for saved in [None, Some("broken"), Some(r#"{"icon":"unknown"}"#)] {
             let _scope = crate::control_scope::ControlScope::isolated();
-            publish(&dir, dir.root(), "noir", false).unwrap();
-            assert_ne!(fs::read(&icon).unwrap(), DEFAULT_ICON);
+            publish_test(&dir, dir.root(), "noir").unwrap();
+            assert_ne!(current_artwork(&icon), DEFAULT_ICON);
             if let Some(saved) = saved {
                 dir.write_atomic(CHOICE_FILE, saved.as_bytes()).unwrap();
             }
@@ -201,7 +310,7 @@ mod tests {
             }
 
             assert!(
-                fs::read(&icon).unwrap() == DEFAULT_ICON,
+                current_artwork(&icon) == DEFAULT_ICON,
                 "launcher did not reset for {saved:?}"
             );
         }
@@ -260,10 +369,10 @@ mod tests {
         let (store, _) = ardia_state::BrowserStore::open(dir, Default::default()).unwrap();
         let dir = store.data_dir().unwrap().clone();
         let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.root());
-        let old = std::thread::spawn(move || write_artwork(&dir, "noir"));
+        let old = std::thread::spawn(move || write_artwork(&dir, ARTWORK, "noir"));
         reached.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(store.close_files_by(std::time::Instant::now() + Duration::from_secs(5)));
-        write_artwork(&DataDir::new(data.path()), "default").unwrap();
+        write_artwork(&DataDir::new(data.path()), ARTWORK, "default").unwrap();
         resume.send(()).unwrap();
         assert!(old.join().unwrap().is_err());
         assert_eq!(fs::read(data.path().join(ARTWORK)).unwrap(), DEFAULT_ICON);
@@ -273,34 +382,44 @@ mod tests {
     fn launcher_tracks_picks_and_returns_to_the_packaged_default() {
         let data = tempfile::tempdir().unwrap();
         let dir = DataDir::new(data.path().join("ardia-gpui"));
-        let icon = data.path().join(ICON);
-        publish(&dir, dir.root(), "default", false).unwrap();
+        let icon = data.path().join(DESKTOP_ENTRY);
+        publish_test(&dir, dir.root(), "default").unwrap();
         assert!(!icon.is_symlink());
-        publish(&dir, dir.root(), "noir", false).unwrap();
-        let first = fs::read(&icon).unwrap();
+        publish_test(&dir, dir.root(), "noir").unwrap();
+        let first = current_artwork(&icon);
         let decoded = image::load_from_memory(&first).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (256, 256));
-        publish(&dir, dir.root(), "plum-flat", false).unwrap();
-        assert_ne!(fs::read(&icon).unwrap(), first);
-        publish(&dir, dir.root(), "default", false).unwrap();
-        assert_eq!(fs::read(icon).unwrap(), DEFAULT_ICON);
+        publish_test(&dir, dir.root(), "plum-flat").unwrap();
+        assert_ne!(current_artwork(&icon), first);
+        publish_test(&dir, dir.root(), "default").unwrap();
+        assert_eq!(current_artwork(&icon), DEFAULT_ICON);
+        let entry = fs::read_to_string(icon).unwrap();
+        assert!(entry.contains("Exec=ardia %U"));
+        assert!(entry.ends_with("[Desktop Action Example]\nIcon=ardia\n"));
     }
 
     #[test]
     fn preserves_user_icons_and_ignores_other_profiles() {
         let data = tempfile::tempdir().unwrap();
         let dir = DataDir::new(data.path().join("ardia-gpui"));
-        let icon = data.path().join(ICON);
-        publish(&dir, &data.path().join("other"), "plum", false).unwrap();
+        let icon = data.path().join(DESKTOP_ENTRY);
+        publish_test(&dir, &data.path().join("other"), "plum").unwrap();
         assert!(!icon.exists());
         fs::create_dir_all(icon.parent().unwrap()).unwrap();
         fs::write(&icon, b"custom").unwrap();
-        publish(&dir, dir.root(), "plum", false).unwrap();
+        publish_test(&dir, dir.root(), "plum").unwrap();
         assert_eq!(fs::read(&icon).unwrap(), b"custom");
         fs::remove_file(&icon).unwrap();
         symlink("my-icon.png", &icon).unwrap();
-        publish(&dir, dir.root(), "plum", false).unwrap();
-        assert_eq!(fs::read_link(icon).unwrap(), PathBuf::from("my-icon.png"));
+        publish_test(&dir, dir.root(), "plum").unwrap();
+        assert_eq!(fs::read_link(&icon).unwrap(), PathBuf::from("my-icon.png"));
+        fs::remove_file(&icon).unwrap();
+        let custom = data.path().join(ICON);
+        fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        fs::write(&custom, b"custom icon").unwrap();
+        assert!(!publish_test(&dir, dir.root(), "noir").unwrap());
+        assert!(!icon.exists());
+        assert_eq!(fs::read(custom).unwrap(), b"custom icon");
     }
 
     #[test]
@@ -308,10 +427,10 @@ mod tests {
         for link in [false, true] {
             let data = tempfile::tempdir().unwrap();
             let dir = DataDir::new(data.path().join("ardia-gpui"));
-            let icon = data.path().join(ICON);
-            publish(&dir, dir.root(), "noir", false).unwrap();
+            let icon = data.path().join(DESKTOP_ENTRY);
+            publish_test(&dir, dir.root(), "noir").unwrap();
             let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.root());
-            let reset = std::thread::spawn(move || publish(&dir, dir.root(), "default", false));
+            let reset = std::thread::spawn(move || publish_test(&dir, dir.root(), "default"));
             reached.recv_timeout(Duration::from_secs(10)).unwrap();
             let replacement = data.path().join("replacement");
             if link {
@@ -339,15 +458,15 @@ mod tests {
         let alias = other.path().join("ardia-gpui");
         symlink(&installed, &alias).unwrap();
         let dir = DataDir::new(alias);
-        let blocked = data.path().join("icons");
+        let blocked = data.path().join("applications");
         fs::write(&blocked, b"blocked").unwrap();
-        assert!(publish(&dir, &installed, "plum", false).is_err());
+        assert!(publish_test(&dir, &installed, "plum").is_err());
         fs::remove_file(blocked).unwrap();
-        publish(&dir, &installed, "plum", false).unwrap();
-        let icon = data.path().join(ICON);
-        assert_eq!(fs::read_link(&icon).unwrap(), installed.join(ARTWORK));
-        assert!(!other.path().join("icons").exists());
-        publish(&dir, &installed, "default", false).unwrap();
-        assert_eq!(fs::read(icon).unwrap(), DEFAULT_ICON);
+        publish_test(&dir, &installed, "plum").unwrap();
+        let icon = data.path().join(DESKTOP_ENTRY);
+        assert_eq!(fs::read_link(&icon).unwrap(), installed.join(LAUNCHER));
+        assert!(!other.path().join("applications").exists());
+        publish_test(&dir, &installed, "default").unwrap();
+        assert_eq!(current_artwork(&icon), DEFAULT_ICON);
     }
 }

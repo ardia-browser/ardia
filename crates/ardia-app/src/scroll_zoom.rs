@@ -178,22 +178,25 @@ impl WheelZoom {
     }
 
     pub fn route(&self, tab: &TabId, now: Instant) -> Route {
-        let Some(armed) = self.armed.get(tab) else {
+        let told = self.armed.get(tab);
+        let Some(armed) = told.filter(|armed| armed.control == self.control) else {
             return Route::Unarmed;
         };
         if now.saturating_duration_since(armed.since) < ARM_SETTLE {
             return Route::Settling;
         }
         Route::Page {
-            rearm: armed.control != self.control
-                || now.saturating_duration_since(armed.pushed) > REARM_AFTER,
+            rearm: now.saturating_duration_since(armed.pushed) > REARM_AFTER,
         }
     }
 
-    fn told_control(&self, tab: &TabId) -> bool {
+    fn told_otherwise(&self) -> Vec<TabId> {
+        let stale = |armed: &Armed| armed.control != self.control;
         self.armed
-            .get(tab)
-            .is_some_and(|armed| armed.control == self.control)
+            .iter()
+            .filter(|(_, armed)| stale(armed))
+            .map(|(tab, _)| tab.clone())
+            .collect()
     }
 
     pub fn armed_now(&mut self, tab: TabId, now: Instant) {
@@ -210,7 +213,6 @@ impl WheelZoom {
     pub fn rearmed(&mut self, tab: &TabId, now: Instant) {
         if let Some(armed) = self.armed.get_mut(tab) {
             armed.pushed = now;
-            armed.control = self.control;
         }
     }
 
@@ -436,17 +438,19 @@ fn arm_on(me: &AppCoordinator, wheel: &mut WheelZoom, command_held: bool, pointe
         disarm_tabs(me, wheel);
         return;
     }
+    for tab in wheel.told_otherwise() {
+        if push_arm(me, &tab, wheel.control) {
+            wheel.armed_now(tab, Instant::now());
+        }
+    }
     let Some((tab, url)) = pointer_target(me, pointer.as_ref()) else {
         return;
     };
-    if !runs_page_script(&url) || wheel.told_control(&tab) || !push_arm(me, &tab, wheel.control) {
+    if !runs_page_script(&url) || wheel.route(&tab, Instant::now()) != Route::Unarmed {
         return;
     }
-    let now = Instant::now();
-    if wheel.route(&tab, now) == Route::Unarmed {
-        wheel.armed_now(tab, now);
-    } else {
-        wheel.rearmed(&tab, now);
+    if push_arm(me, &tab, wheel.control) {
+        wheel.armed_now(tab, Instant::now());
     }
 }
 
@@ -1040,15 +1044,15 @@ mod tests {
             ),
             "with no page under the pointer the wheel scrolls"
         );
-        let told = |engine: &MockBrowserEngine| -> Vec<Value> {
+        let told = |engine: &MockBrowserEngine| -> Vec<(bool, Value)> {
             engine
                 .take_calls()
                 .into_iter()
                 .filter_map(|call| match call {
                     MockCall::Tab(tab, TabCommand::CallPage { kind, json })
-                        if tab == right_engine && kind == "commandWheel" =>
+                        if kind == "commandWheel" =>
                     {
-                        serde_json::from_str(&json).ok()
+                        Some((tab == right_engine, serde_json::from_str(&json).ok()?))
                     }
                     _ => None,
                 })
@@ -1056,25 +1060,33 @@ mod tests {
         };
         let mut held = WheelZoom::default();
         told(&engine);
-        arm_on(&app, &mut held, true, Some(right.clone()));
-        arm_on(&app, &mut held, true, Some(right.clone()));
-        assert_eq!(told(&engine), [json!({"armed": true, "control": false})]);
+        for pointer in [&left, &right, &right] {
+            arm_on(&app, &mut held, true, Some(pointer.clone()));
+        }
+        let plain = json!({"armed": true, "control": false});
+        assert_eq!(told(&engine), [(false, plain.clone()), (true, plain)]);
+        let settled = Instant::now() + ARM_SETTLE;
+        assert_eq!(held.route(&right, settled), Route::Page { rearm: false });
         held.control = true;
-        assert!(matches!(
-            held.route(&right, Instant::now() + ARM_SETTLE),
-            Route::Page { rearm: true }
-        ));
-        arm_on(&app, &mut held, true, Some(right.clone()));
-        arm_on(&app, &mut held, true, Some(right.clone()));
         assert_eq!(
-            told(&engine),
-            [json!({"armed": true, "control": true})],
-            "the page learns that Control is really down, once"
+            held.route(&right, settled),
+            Route::Unarmed,
+            "a page that doesn't know about Control yet can't decide"
         );
+        for pointer in [None, Some(right.clone())] {
+            arm_on(&app, &mut held, true, pointer);
+        }
+        let mut heard = told(&engine);
+        heard.sort_by_key(|(on_right, _)| *on_right);
+        let with_control = json!({"armed": true, "control": true});
         assert_eq!(
-            held.route(&right, Instant::now() + ARM_SETTLE),
-            Route::Page { rearm: false }
+            heard,
+            [(false, with_control.clone()), (true, with_control)],
+            "every armed pane learns once that Control is really down"
         );
+        for pane in [&left, &right] {
+            assert_eq!(held.route(pane, Instant::now()), Route::Settling);
+        }
         let mut late = WheelZoom::default();
         late.armed.insert(
             right.clone(),

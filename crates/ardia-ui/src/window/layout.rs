@@ -464,9 +464,9 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             morph: LayoutMorphPose::default(),
         };
         return match morph.layout.filter(|_| input.has_sidebar) {
-            Some(slice) => {
-                crate::window::layout_morph::morph_docked_layout(out, input, slice, row.center)
-            }
+            Some(slice) => crate::window::layout_morph::morph_docked_layout(
+                out, input, slice, row.height, row.center,
+            ),
             None => out,
         };
     }
@@ -1699,6 +1699,7 @@ mod tests {
                                 layout: Some(crate::window::layout_morph::LayoutMorphSlice {
                                     t,
                                     sidebar_layout: sidebar_kind,
+                                    trailing,
                                 }),
                                 ..FloatMorph::default()
                             },
@@ -1724,6 +1725,11 @@ mod tests {
                     );
                 } else {
                     assert!(steps.windows(2).all(|w| w[1].card.x <= w[0].card.x));
+                }
+                if sidebar_kind == EffectiveLayout::ArcSidebar {
+                    assert!(steps.windows(2).all(|w| w[1].toolbar >= w[0].toolbar));
+                    assert_eq!(steps[0].toolbar, 0.0);
+                    assert!(steps[4].toolbar > 0.0);
                 }
                 assert!(steps[2].sidebar.is_some() && steps[2].strip.is_some());
                 assert_eq!(steps[0].strip, None);

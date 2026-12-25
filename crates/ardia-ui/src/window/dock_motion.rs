@@ -126,8 +126,10 @@ impl BrowserWindowView {
     ) {
         let shown = self.state.sidebar_shown(self.window_id.as_str());
         let next = self.state.effective_layout(self.window_id.as_str());
+        let trailing = self.state.sidebar_side(self.window_id.as_str())
+            == ardia_state::model::SidebarSide::Right;
         let instant = self.reduce_motion(cx) || (!shown && self.dock.value(now) <= 0.0);
-        let Some(end) = self.layout_morph.retarget(next, instant, now) else {
+        let Some(end) = self.layout_morph.retarget(next, trailing, instant, now) else {
             return;
         };
         crate::window::motion::begin_chrome_motion(window);
@@ -174,7 +176,9 @@ impl BrowserWindowView {
     #[cfg(test)]
     pub(crate) fn snap_layout_morph(&mut self) {
         let layout = self.state.effective_layout(self.window_id.as_str());
-        self.layout_morph.snap(layout);
+        let trailing = self.state.sidebar_side(self.window_id.as_str())
+            == ardia_state::model::SidebarSide::Right;
+        self.layout_morph.snap(layout, trailing);
     }
 
     pub(super) fn strip_peek_reveal(

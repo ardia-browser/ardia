@@ -19,6 +19,7 @@ const MORPH_SHIFT_Y: f32 = 8.0;
 pub struct LayoutMorphSlice {
     pub t: f32,
     pub sidebar_layout: EffectiveLayout,
+    pub trailing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,23 +67,29 @@ impl LayoutMorphPose {
 pub struct LayoutMorph {
     motion: Motion,
     sidebar_layout: EffectiveLayout,
+    trailing: bool,
 }
 
 impl LayoutMorph {
-    pub fn at(layout: EffectiveLayout) -> Self {
+    pub fn at(layout: EffectiveLayout, trailing: bool) -> Self {
         Self {
             motion: Motion::rest(target_of(layout)),
             sidebar_layout: sidebar_kind_of(layout, EffectiveLayout::Sidebar),
+            trailing,
         }
     }
 
     pub fn retarget(
         &mut self,
         next: EffectiveLayout,
+        trailing: bool,
         reduce_motion: bool,
         now: Instant,
     ) -> Option<Instant> {
         self.sidebar_layout = sidebar_kind_of(next, self.sidebar_layout);
+        if next != EffectiveLayout::TopStrip {
+            self.trailing = trailing;
+        }
         let target = target_of(next);
         if (self.motion.target() - target).abs() <= f32::EPSILON || reduce_motion {
             if reduce_motion {
@@ -94,8 +101,11 @@ impl LayoutMorph {
         self.motion.ends_at()
     }
 
-    pub fn snap(&mut self, layout: EffectiveLayout) {
+    pub fn snap(&mut self, layout: EffectiveLayout, trailing: bool) {
         self.sidebar_layout = sidebar_kind_of(layout, self.sidebar_layout);
+        if layout != EffectiveLayout::TopStrip {
+            self.trailing = trailing;
+        }
         self.motion.snap(target_of(layout));
     }
 
@@ -111,6 +121,7 @@ impl LayoutMorph {
         self.motion.running(now).then(|| LayoutMorphSlice {
             t: self.value(now),
             sidebar_layout: sidebar_kind_of(current, self.sidebar_layout),
+            trailing: self.trailing,
         })
     }
 }
@@ -119,16 +130,18 @@ pub(crate) fn morph_docked_layout(
     mut out: ChromeLayout,
     input: LayoutInput,
     slice: LayoutMorphSlice,
+    row_height: f32,
     row_center: f32,
 ) -> ChromeLayout {
     let (width, height, inset) = (out.width, out.height, out.frame.inset);
     let sidebar_width = out.sidebar_width;
     let arc = slice.sidebar_layout == EffectiveLayout::ArcSidebar;
+    let trailing = slice.trailing;
     let t = slice.t.clamp(0.0, 1.0);
     let dock = input.dock.clamp(0.0, 1.0);
     let (sidebar_share, strip_share) = ((1.0 - t) * dock, t * dock);
     let docked_left = out.frame.card_left_at(sidebar_share, sidebar_width);
-    let (card_x, card_right) = if input.trailing {
+    let (card_x, card_right) = if trailing {
         (inset, width - docked_left)
     } else {
         (docked_left, width - inset)
@@ -140,16 +153,12 @@ pub(crate) fn morph_docked_layout(
         (card_right - card_x).max(0.0),
         (height - top - inset).max(0.0),
     );
-    let docked_x = if input.trailing {
-        width - sidebar_width
-    } else {
-        0.0
-    };
+    let docked_x = if trailing { width - sidebar_width } else { 0.0 };
     let docked = Rect::new(docked_x, 0.0, sidebar_width, height);
     let sidebar = (sidebar_share > 0.0).then_some(docked);
     let sidebar_clip = sidebar.map(|rect| {
         let shown = (sidebar_width * sidebar_share).clamp(0.0, rect.w);
-        let x = if input.trailing {
+        let x = if trailing {
             rect.right() - shown
         } else {
             rect.x
@@ -173,23 +182,30 @@ pub(crate) fn morph_docked_layout(
     } else {
         Spot::DiaSidebar
     };
+    let light_pos = [
+        s_lights[0] + (t_lights[0] - s_lights[0]) * t,
+        s_lights[1] + (t_lights[1] - s_lights[1]) * t,
+    ];
+    if arc && input.address != crate::window::layout::AddressChrome::Bare {
+        let tb = (row_height * t).round();
+        out.toolbar = tb;
+        out.toolbar_row = tb;
+        out.toolbar_place = if tb > 0.0 {
+            crate::window::layout::ToolbarPlace::AbovePage
+        } else if input.address.field_hidden() {
+            crate::window::layout::ToolbarPlace::Nowhere
+        } else {
+            crate::window::layout::ToolbarPlace::InSidebar
+        };
+    }
     out.sidebar = sidebar;
-    out.trailing = input.trailing;
+    out.trailing = trailing;
     out.card = card;
     out.unreserved_card = card;
     out.held = HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0));
     out.strip = strip;
-    out.lights = (!input.full_screen && dock > 0.0).then(|| {
-        [
-            s_lights[0] + (t_lights[0] - s_lights[0]) * t,
-            s_lights[1] + (t_lights[1] - s_lights[1]) * t,
-        ]
-    });
-    out.controls = if t >= 0.5 {
-        strip.map(|rect| [t_lights[0], t_lights[1] + rect.y])
-    } else {
-        sidebar.map(|_| s_lights)
-    };
+    out.lights = (!input.full_screen && dock > 0.0).then_some(light_pos);
+    out.controls = (dock > 0.0).then_some(light_pos);
     out.caption_corner = wants_corner(platform(), spot, out.window_frame)
         .then(|| match strip.filter(|_| t >= 0.5 && !input.full_screen) {
             Some(rect) => Some([card.right(), t_lights[1] + rect.y]),
@@ -197,7 +213,7 @@ pub(crate) fn morph_docked_layout(
         })
         .flatten();
     out.sidebar_clip = sidebar_clip;
-    out.morph = LayoutMorphPose::at(t, slice.sidebar_layout, input.trailing);
+    out.morph = LayoutMorphPose::at(t, slice.sidebar_layout, trailing);
     out
 }
 
@@ -227,13 +243,13 @@ mod tests {
     fn morph_progresses_monotonically_without_overshoot_in_both_directions() {
         let start = Instant::now();
         let ms = |n: u64| start + Duration::from_millis(n);
-        let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar);
+        let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar, false);
         assert!(!morph.running(start));
         assert_eq!(morph.value(start), 0.0);
         assert!(morph.slice(EffectiveLayout::Sidebar, start).is_none());
 
         let end = morph
-            .retarget(EffectiveLayout::TopStrip, false, start)
+            .retarget(EffectiveLayout::TopStrip, false, false, start)
             .expect("spring settles");
         assert!(morph.running(start));
         assert_eq!(morph.value(start), 0.0);
@@ -247,7 +263,7 @@ mod tests {
         let back_start = end + Duration::from_millis(10);
         assert!(
             morph
-                .retarget(EffectiveLayout::Sidebar, false, back_start)
+                .retarget(EffectiveLayout::Sidebar, false, false, back_start)
                 .is_some()
         );
         let backward: Vec<f32> = (0..=400)
@@ -262,17 +278,17 @@ mod tests {
     fn mid_flight_reversal_is_continuous_at_every_step_and_settles_at_origin() {
         let start = Instant::now();
         for turn_ms in (10..=200).step_by(10) {
-            let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar);
+            let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar, false);
             assert!(
                 morph
-                    .retarget(EffectiveLayout::TopStrip, false, start)
+                    .retarget(EffectiveLayout::TopStrip, false, false, start)
                     .is_some()
             );
             let turn = start + Duration::from_millis(turn_ms);
             let at_turn = morph.value(turn);
             assert!(
                 morph
-                    .retarget(EffectiveLayout::Sidebar, false, turn)
+                    .retarget(EffectiveLayout::Sidebar, false, false, turn)
                     .is_some()
             );
             assert!(
@@ -299,23 +315,23 @@ mod tests {
     fn rapid_triple_toggle_stays_bounded_and_settles_on_latest_target() {
         let start = Instant::now();
         let ms = |n: u64| start + Duration::from_millis(n);
-        let mut morph = LayoutMorph::at(EffectiveLayout::ArcSidebar);
+        let mut morph = LayoutMorph::at(EffectiveLayout::ArcSidebar, true);
         assert!(
             morph
-                .retarget(EffectiveLayout::TopStrip, false, start)
+                .retarget(EffectiveLayout::TopStrip, false, false, start)
                 .is_some()
         );
         let p1 = morph.value(ms(40));
         assert!(
             morph
-                .retarget(EffectiveLayout::ArcSidebar, false, ms(40))
+                .retarget(EffectiveLayout::ArcSidebar, true, false, ms(40))
                 .is_some()
         );
         assert!((morph.value(ms(40)) - p1).abs() < 1e-6);
         let p2 = morph.value(ms(95));
         assert!(
             morph
-                .retarget(EffectiveLayout::TopStrip, false, ms(95))
+                .retarget(EffectiveLayout::TopStrip, false, false, ms(95))
                 .is_some()
         );
         assert!((morph.value(ms(95)) - p2).abs() < 1e-6);
@@ -323,6 +339,7 @@ mod tests {
             .slice(EffectiveLayout::TopStrip, ms(120))
             .expect("in flight");
         assert_eq!(slice.sidebar_layout, EffectiveLayout::ArcSidebar);
+        assert!(slice.trailing);
         assert!((0.0..=1.0).contains(&slice.t));
         assert_eq!(morph.value(ms(700)), 1.0);
         assert!(!morph.running(ms(700)));
@@ -331,10 +348,10 @@ mod tests {
     #[test]
     fn reduce_motion_jumps_immediately_and_same_family_switch_does_not_morph() {
         let start = Instant::now();
-        let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar);
+        let mut morph = LayoutMorph::at(EffectiveLayout::Sidebar, false);
         assert!(
             morph
-                .retarget(EffectiveLayout::ArcSidebar, false, start)
+                .retarget(EffectiveLayout::ArcSidebar, false, false, start)
                 .is_none()
         );
         assert!(!morph.running(start));
@@ -342,7 +359,7 @@ mod tests {
 
         assert!(
             morph
-                .retarget(EffectiveLayout::TopStrip, true, start)
+                .retarget(EffectiveLayout::TopStrip, false, true, start)
                 .is_none()
         );
         assert!(!morph.running(start));
@@ -350,7 +367,7 @@ mod tests {
 
         assert!(
             morph
-                .retarget(EffectiveLayout::Sidebar, true, start)
+                .retarget(EffectiveLayout::Sidebar, false, true, start)
                 .is_none()
         );
         assert!(!morph.running(start));

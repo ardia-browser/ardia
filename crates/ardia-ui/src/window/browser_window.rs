@@ -565,9 +565,10 @@ impl BrowserWindowView {
             cx,
             Self::on_host_data,
         );
-        let (shown, initial_layout) = (
+        let (shown, initial_layout, initial_trailing) = (
             state.sidebar_shown(window_id.as_str()),
             state.effective_layout(window_id.as_str()),
+            state.sidebar_side(window_id.as_str()) == ardia_state::model::SidebarSide::Right,
         );
         let profile = state
             .window(window_id.as_str())
@@ -610,7 +611,7 @@ impl BrowserWindowView {
             backdrop: BackdropDriver::default(),
             ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
-            layout_morph: LayoutMorph::at(initial_layout),
+            layout_morph: LayoutMorph::at(initial_layout, initial_trailing),
             dock_slide: None,
             slide_frames: None,
             peek: Motion::rest(0.0),

@@ -275,7 +275,7 @@ pub fn uncovered_above(
         return strip;
     }
     let alpha = if layout.morph.active {
-        layout.morph.strip_opacity
+        layout.morph.strip_opacity * layout.strip_alpha(cover)
     } else {
         layout.strip_alpha(cover)
     };

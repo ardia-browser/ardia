@@ -648,7 +648,7 @@ mod tests {
             .into();
 
         let mut watch = UtilityWatch {
-            path: path.clone(),
+            path,
             key,
             x11: true,
             last: Some(initial),

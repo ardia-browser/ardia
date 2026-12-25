@@ -824,7 +824,7 @@ export const SCENARIOS = Object.freeze({
   },
   "page-loading-bursts": {
     name: "page-loading-bursts",
-    description: "Open a page whose images arrive in uneven bursts with quiet gaps between them, so the address-field load fill gets progress reports the way a busy site sends them",
+    description: "Open a page whose stylesheets all start at once and then arrive in uneven bursts with quiet gaps between them (Chromium leaves images out of its load progress), so the address-field load fill gets progress reports the way a busy site sends them",
     route: "ardia://newtab",
     fixture: "bursty-page",
     fps: DEFAULT_FPS,
@@ -1070,23 +1070,35 @@ export function serveSlowPage({ headerDelayMs, chunks, chunkMs, schedule = setTi
 
 export const BURSTY_PAGE = Object.freeze([300, 360, 440, 520, 640, 700, 1500, 1580, 1640, 1760, 2500, 2560, 2640, 2700, 2820, 3400, 3460, 3540]);
 
+const BURSTY_SHEETS = 6;
+
 export function serveBurstyPage({ arrivals = BURSTY_PAGE, now = Date.now, schedule = setTimeout } = {}) {
   const { later, cancel } = delays(schedule);
+  const piece = 40_000;
+  const [head, tail] = ["/*", "*/"];
+  const shares = Array.from({ length: BURSTY_SHEETS }, (_, sheet) => arrivals.filter((_, n) => n % BURSTY_SHEETS === sheet));
   let opened = now();
   const server = createServer((request, response) => {
-    const image = request.url.match(/^\/image-(\d+)\.svg$/);
-    if (request.url !== "/" && !image) return response.writeHead(404).end();
-    if (!image) {
+    const sheet = request.url.match(/^\/sheet-(\d+)\.css$/);
+    const share = sheet && shares[Number(sheet[1])];
+    if (request.url === "/") {
       opened = now();
-      const images = arrivals.map((_, n) => `<img src="/image-${n}.svg" width="120" height="80">`).join("");
+      const sheets = shares.map((_, n) => `<link rel="stylesheet" href="/sheet-${n}.css">`).join("");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      return response.end(`<!doctype html><title>Bursty page</title><body style="font:16px system-ui;margin:32px"><h1>Bursty page</h1>${images}</body>`);
+      return response.end(`<!doctype html><title>Bursty page</title>${sheets}<body style="font:16px system-ui;margin:32px"><h1>Bursty page</h1></body>`);
     }
-    const due = opened + (arrivals[Number(image[1])] ?? 0);
-    later(Math.max(0, due - now()), () => {
-      response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
-      response.end(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#9bb"/><desc>${"x".repeat(20000)}</desc></svg>`);
+    if (!share) return response.writeHead(404).end();
+    response.writeHead(200, {
+      "Content-Type": "text/css",
+      "Content-Length": head.length + share.length * piece + tail.length,
+      "Cache-Control": "no-store",
     });
+    response.write(head);
+    if (!share.length) return response.end(tail);
+    share.forEach((arrival, n) => later(Math.max(0, opened + arrival - now()), () => {
+      response.write("x".repeat(piece));
+      if (n === share.length - 1) response.end(tail);
+    }));
   });
   return listenLocally(server, cancel);
 }

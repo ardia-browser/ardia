@@ -34,6 +34,12 @@ async fn spaces_take_their_names_from_sync_and_count_open_tabs() {
         Some(CoreEvent::SpacesChanged)
     );
     assert!(tabs.spaces_revision() > unnamed);
+    let learned = TabSpaces {
+        current: None,
+        default_id: Some(profile.clone()),
+        known: vec![profile.clone()],
+    };
+    assert_eq!(tabs.snapshot().spaces, learned);
     tabs.set_spaces(TabSpaces {
         current: Some(profile.clone()),
         default_id: Some(profile.clone()),

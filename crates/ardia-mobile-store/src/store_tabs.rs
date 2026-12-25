@@ -357,6 +357,29 @@ impl Store {
     }
 
     pub fn set_spaces(&self, spaces: TabSpaces, now: i64) -> StoreResult<u64> {
+        self.change_spaces(spaces, now, |_| true)
+    }
+
+    pub fn learn_spaces(
+        &self,
+        default_id: Option<String>,
+        known: Vec<String>,
+        now: i64,
+    ) -> StoreResult<u64> {
+        let spaces = TabSpaces {
+            current: None,
+            default_id,
+            known,
+        };
+        self.change_spaces(spaces, now, |shown| shown.current.is_none())
+    }
+
+    fn change_spaces(
+        &self,
+        spaces: TabSpaces,
+        now: i64,
+        replaces: impl FnOnce(&TabSpaces) -> bool,
+    ) -> StoreResult<u64> {
         if spaces.known.len() > tabs::MOST_SPACES {
             return Err(StoreError::Invalid("spaces"));
         }
@@ -371,7 +394,7 @@ impl Store {
         let revision = {
             let mut data = self.tabs.write();
             let mut delta = Delta::default();
-            if !data.set_spaces(spaces, now, &mut delta) {
+            if !replaces(&data.spaces) || !data.set_spaces(spaces, now, &mut delta) {
                 return Ok(self.revision.load(Ordering::Acquire));
             }
             self.persist(&delta)?;

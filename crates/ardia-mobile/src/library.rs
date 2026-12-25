@@ -32,7 +32,7 @@ pub(crate) struct SpaceBook {
 }
 
 impl SpaceBook {
-    pub(crate) fn learn(&self, view: &View, hub: &EventHub) {
+    pub(crate) fn learn(&self, view: &View, store: &Store, hub: &EventHub) {
         let names: Vec<SpaceName> = view
             .profiles
             .iter()
@@ -46,6 +46,12 @@ impl SpaceBook {
             .collect();
         let mut current = self.names.lock();
         if *current != names {
+            let default_id = names.iter().find(|n| n.is_default).or(names.first());
+            let _ = store.learn_spaces(
+                default_id.map(|n| n.id.clone()),
+                names.iter().map(|n| n.id.clone()).collect(),
+                now_ms(),
+            );
             *current = names;
             self.revision.fetch_add(1, Ordering::AcqRel);
             drop(current);

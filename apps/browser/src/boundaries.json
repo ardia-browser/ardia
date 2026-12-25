@@ -784,6 +784,18 @@
       "detected": false
     },
     {
+      "id": "auth-session:request",
+      "source": "other-app",
+      "guard": "macOS sign-in requests from other apps (ASWebAuthenticationSession): the engine opens only http and https pages with a host, refuses a request with no callback or, before macOS 14.4, one whose callback scheme is invalid or a web scheme, and keeps at most 16 waiting for a profile. The page opens in its own window with a read-only address, never as a tab. Chromium's AuthSessionRequest hands back only an address the request's callback matches, and only to that request; a private request uses a private profile. Hidden instances never register.",
+      "checks": [
+        "engine/ardiacore/src/ardia/core/ac_auth_session.mm#OpensAWebPage",
+        "engine/ardiacore/src/ardia/core/ac_auth_session.mm#WatchesAnAppScheme",
+        "crates/ardia-engine/src/macos/mod.rs#a_sign_in_page_for_another_app_stays_in_its_own_window",
+        "scripts/mac-sign-in-sessions.test.mjs#Ardia offers macOS sign-in windows only while the engine answers them"
+      ],
+      "detected": false
+    },
+    {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
       "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host. The desktop app can send only a SuggestRequest, which an engine or an approved provider builds from its own template with a host the typed text can't change",

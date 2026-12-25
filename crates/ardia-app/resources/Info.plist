@@ -45,6 +45,15 @@
 	<string>@VERSION@</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>ASWebAuthenticationSessionWebBrowserSupportCapabilities</key>
+	<dict>
+		<key>CallbackURLMatchingIsSupported</key>
+		<true/>
+		<key>EphemeralBrowserSessionIsSupported</key>
+		<true/>
+		<key>IsSupported</key>
+		<true/>
+	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

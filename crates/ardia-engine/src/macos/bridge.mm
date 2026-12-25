@@ -1183,6 +1183,7 @@ uint64_t gNextConfirm = 0;
 
 @interface ABPopupWindow : NSObject <ArdiaCoreWindowDelegate>
 + (BOOL)openTab:(ArdiaCoreTab *)tab home:(ArdiaCoreWindow *)home opener:(ArdiaCoreTab *)opener;
++ (ArdiaCoreWindow *)windowForSignIn;
 + (void)tabChanged:(ArdiaCoreTab *)tab;
 + (NSUInteger)openCount;
 + (NSArray<ArdiaCoreWindow *> *)coreWindows;
@@ -1441,6 +1442,7 @@ bool Listening() {
 }
 
 - (ArdiaCoreWindow *)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile *)profile type:(NSString *)type {
+  if ([type isEqualToString:@"auth"]) return [ABPopupWindow windowForSignIn];
   const uint64_t profileId = ProfileIdent(profile);
   const uint64_t answer = Hosted() && gHost.new_window ? gHost.new_window(gHost.context, profileId, type.UTF8String ?: "") : 0;
   if (!answer && [type isEqualToString:@"app"] && Hosted()) {
@@ -2183,6 +2185,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   NSMutableArray<NSDictionary<NSString *, id> *> *_pendingExternalAsks;
   id _closeObserver;
   BOOL _adopting;
+  BOOL _signIn;
   BOOL _showInactive;
   BOOL _shown;
 }
@@ -2197,6 +2200,17 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     [weakPopup takeTab];
   });
   return YES;
+}
+
++ (ArdiaCoreWindow *)windowForSignIn {
+  ABPopupWindow *popup = [[ABPopupWindow alloc] initWithTab:nil home:nil opener:nil];
+  if (!popup) return nil;
+  popup->_signIn = YES;
+  [PopupWindows() addObject:popup];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!popup->_tab) [popup->_coreWindow close];
+  });
+  return popup->_coreWindow;
 }
 
 + (void)tabChanged:(ArdiaCoreTab *)tab {
@@ -2420,6 +2434,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
     if (opener.visible && opener.level >= NSFloatingWindowLevel)
       [window orderWindow:NSWindowAbove relativeTo:opener.windowNumber];
   } else {
+    if (_signIn) [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
   }
   [_tab focus];
@@ -2461,6 +2476,19 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 - (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
   if (_adopting || tab == _tab) return;
+  if (_signIn) {
+    if (_tab) {
+      if (![ABPopupWindow openTab:tab home:_coreWindow opener:opener ?: _tab]) [tab closeNow];
+      return;
+    }
+    _tab = tab;
+    TabIdent(tab);
+    __weak ABPopupWindow *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf showTab];
+    });
+    return;
+  }
   ArdiaCoreWindow *home = _home;
   if ([disposition isEqualToString:@"popup"] && [ABPopupWindow openTab:tab home:home ?: _coreWindow opener:opener ?: _tab]) {
     if (home) [WindowDelegate() window:home didInsertTab:tab opener:opener ?: _tab disposition:@"popup_window"];
@@ -4888,9 +4916,14 @@ extern "C" uint64_t ardia_bridge_hosted_window_count(void) {
 @interface ABTestPopupTab : NSObject
 @property(nonatomic, weak) id delegate;
 @property(nonatomic) BOOL loading;
+@property(nonatomic) BOOL closed;
+- (void)closeNow;
 @end
 
 @implementation ABTestPopupTab
+- (void)closeNow {
+  _closed = YES;
+}
 @end
 
 @interface ABTestProfile : NSObject
@@ -5020,6 +5053,29 @@ extern "C" bool ardia_bridge_test_popup_external_ask_commit_cleanup(char **out_e
     g_popup_external_app_test_hooks = nullptr;
     g_popup_test_state = nullptr;
     return true;
+  }
+}
+
+extern "C" bool ardia_bridge_test_sign_in_window(char **out_error) {
+  @autoreleasepool {
+    ABTestPopupTab *page = [ABTestPopupTab new], *extra = [ABTestPopupTab new];
+    ABPopupWindow *popup = [ABPopupWindow new];
+    ABTestPopupCoreWindow *core = [ABTestPopupCoreWindow new];
+    [popup setValue:core forKey:@"_coreWindow"];
+    [popup setValue:@YES forKey:@"_signIn"];
+    const char *problem = nullptr;
+    [popup window:(ArdiaCoreWindow *)core didInsertTab:(ArdiaCoreTab *)page opener:nil disposition:@"foreground_tab"];
+    if ([popup valueForKey:@"_tab"] != page) problem = "the sign-in page wasn't kept in its own window";
+    else if (page.closed) problem = "the sign-in page was closed";
+    if (!problem) {
+      extra.closed = YES;
+      [popup window:(ArdiaCoreWindow *)core didInsertTab:(ArdiaCoreTab *)extra opener:(ArdiaCoreTab *)page disposition:@"foreground_tab"];
+      if ([popup valueForKey:@"_tab"] != page) problem = "a second page replaced the sign-in page";
+    }
+    page.closed = YES;
+    [popup setValue:nil forKey:@"_coreWindow"];
+    if (problem && out_error) *out_error = strdup(problem);
+    return !problem;
   }
 }
 

@@ -454,7 +454,8 @@ fn hoist_ordered_clip_overlays(
     items.sort_by_key(|(order, seq, _)| (*order, *seq));
 
     let mut inserted_glass = 0usize;
-    let mut order_map: Vec<(crate::DrawOrder, MappedOrder)> = Vec::new();
+    let mut order_map: Vec<(crate::DrawOrder, crate::Bounds<ScaledPixels>, MappedOrder)> =
+        Vec::new();
     for (old_order, _, item) in items {
         match item {
             HoistedClipItem::SurfaceGroup(mut group) => {
@@ -474,20 +475,25 @@ fn hoist_ordered_clip_overlays(
             }
             HoistedClipItem::LiquidGlass(mut region) => {
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
-                if !region.visible_bounds().is_empty() {
+                let visible = region.visible_bounds();
+                if !visible.is_empty() {
                     if parent.layer_stack.is_empty() {
                         let before = parent.liquid_glass_regions.len();
                         parent.insert_liquid_glass(region);
                         if parent.liquid_glass_regions.len() > before
                             && let Some(inserted) = parent.liquid_glass_regions.last()
                         {
-                            order_map.push((old_order, MappedOrder::Immediate(inserted.order)));
+                            order_map.push((
+                                old_order,
+                                visible,
+                                MappedOrder::Immediate(inserted.order),
+                            ));
                         }
                     } else {
                         let op_index = parent.paint_operations.len();
                         parent.insert_liquid_glass(region);
                         if parent.paint_operations.len() > op_index {
-                            order_map.push((old_order, MappedOrder::PendingOp(op_index)));
+                            order_map.push((old_order, visible, MappedOrder::PendingOp(op_index)));
                         }
                     }
                     inserted_glass += 1;
@@ -495,31 +501,37 @@ fn hoist_ordered_clip_overlays(
             }
             HoistedClipItem::VisualEffect(mut region) => {
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
-                if !region.visible_bounds().is_empty() {
+                let visible = region.visible_bounds();
+                if !visible.is_empty() {
                     if parent.layer_stack.is_empty() {
                         let before = parent.visual_effect_regions.len();
                         parent.insert_visual_effect(region);
                         if parent.visual_effect_regions.len() > before
                             && let Some(inserted) = parent.visual_effect_regions.last()
                         {
-                            order_map.push((old_order, MappedOrder::Immediate(inserted.order)));
+                            order_map.push((
+                                old_order,
+                                visible,
+                                MappedOrder::Immediate(inserted.order),
+                            ));
                         }
                     } else {
                         let op_index = parent.paint_operations.len();
                         parent.insert_visual_effect(region);
                         if parent.paint_operations.len() > op_index {
-                            order_map.push((old_order, MappedOrder::PendingOp(op_index)));
+                            order_map.push((old_order, visible, MappedOrder::PendingOp(op_index)));
                         }
                     }
                 }
             }
             HoistedClipItem::Adopted(mut view) => {
                 view.content_mask.bounds = view.content_mask.bounds.intersect(&shape.bounds);
-                if !view.content_mask.bounds.is_empty() {
+                let visible = view.bounds.intersect(&view.content_mask.bounds);
+                if !visible.is_empty() {
                     let new_order = banded_order(parent, view.content_mask.bounds, old_order);
                     view.order = new_order;
                     parent.adopted_native_views.push(view);
-                    order_map.push((old_order, MappedOrder::Immediate(new_order)));
+                    order_map.push((old_order, visible, MappedOrder::Immediate(new_order)));
                 }
             }
         }
@@ -529,20 +541,26 @@ fn hoist_ordered_clip_overlays(
         if clipped.is_empty() {
             continue;
         }
-        match order_map
-            .iter()
-            .rev()
-            .find(|(old, _)| *old == old_order)
-            .map(|(_, target)| *target)
-        {
-            Some(MappedOrder::Immediate(order)) => parent.native_holes.push((order, clipped)),
-            Some(MappedOrder::PendingOp(op_index)) => {
-                parent.pending_native_holes.push((op_index, clipped));
+        let mut matched = false;
+        for &(old, visible, target) in &order_map {
+            if old == old_order && visible.intersects(&clipped) {
+                matched = true;
+                let clipped_to_native = clipped.intersect(&visible);
+                match target {
+                    MappedOrder::Immediate(order) => {
+                        parent.native_holes.push((order, clipped_to_native));
+                    }
+                    MappedOrder::PendingOp(op_index) => {
+                        parent
+                            .pending_native_holes
+                            .push((op_index, clipped_to_native));
+                    }
+                }
             }
-            None => {
-                let order = banded_order(parent, clipped, old_order);
-                parent.native_holes.push((order, clipped));
-            }
+        }
+        if !matched {
+            let order = banded_order(parent, clipped, old_order);
+            parent.native_holes.push((order, clipped));
         }
     }
     parent.liquid_glass_paints += glass_paints.saturating_sub(inserted_glass);
@@ -1382,6 +1400,123 @@ mod tests {
                 .iter()
                 .any(|(order, hole)| *order == hoisted_effect.order && *hole == effect_cutout),
             "visual effect cutout must map to the deferred hoisted effect region order, not the earlier root region"
+        );
+    }
+
+    #[test]
+    fn forced_rounded_clip_hoist_maps_cutouts_across_disjoint_regions_sharing_child_order() {
+        let clip_bounds = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(300.), ScaledPixels(120.)),
+        };
+        let radius = size(ScaledPixels(12.), ScaledPixels(12.));
+        let shape = Shape {
+            bounds: clip_bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        let glass_a = Bounds {
+            origin: point(ScaledPixels(10.), ScaledPixels(10.)),
+            size: size(ScaledPixels(80.), ScaledPixels(60.)),
+        };
+        let cutout_a = Bounds {
+            origin: point(ScaledPixels(25.), ScaledPixels(20.)),
+            size: size(ScaledPixels(30.), ScaledPixels(30.)),
+        };
+        let glass_b = Bounds {
+            origin: point(ScaledPixels(120.), ScaledPixels(10.)),
+            size: size(ScaledPixels(80.), ScaledPixels(60.)),
+        };
+        let cutout_b = Bounds {
+            origin: point(ScaledPixels(135.), ScaledPixels(20.)),
+            size: size(ScaledPixels(30.), ScaledPixels(30.)),
+        };
+
+        let mut parent = Scene::default();
+        parent.insert_primitive(Quad {
+            bounds: glass_a,
+            content_mask: ContentMask { bounds: glass_a },
+            background: crate::blue().into(),
+            ..Default::default()
+        });
+        parent.insert_primitive(Quad {
+            bounds: glass_a,
+            content_mask: ContentMask { bounds: glass_a },
+            background: crate::blue().into(),
+            ..Default::default()
+        });
+        let shared_child_order = 1;
+        hoist_ordered_clip_overlays(
+            &mut parent,
+            shape,
+            Vec::new(),
+            vec![
+                crate::LiquidGlassRegion {
+                    id: 901,
+                    order: shared_child_order,
+                    bounds: glass_a,
+                    content_mask: glass_a,
+                    corner_radius: ScaledPixels(8.),
+                    style: crate::LiquidGlassStyle::Regular,
+                    tint: None,
+                    alpha: 1.,
+                    group_id: None,
+                    triangle: None,
+                },
+                crate::LiquidGlassRegion {
+                    id: 902,
+                    order: shared_child_order,
+                    bounds: glass_b,
+                    content_mask: glass_b,
+                    corner_radius: ScaledPixels(8.),
+                    style: crate::LiquidGlassStyle::Regular,
+                    tint: None,
+                    alpha: 1.,
+                    group_id: None,
+                    triangle: None,
+                },
+            ],
+            Vec::new(),
+            Vec::new(),
+            vec![
+                (shared_child_order, cutout_a),
+                (shared_child_order, cutout_b),
+            ],
+            2,
+        );
+
+        let hoisted_a = parent
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.id == 901)
+            .expect("first glass region");
+        let hoisted_b = parent
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.id == 902)
+            .expect("second glass region");
+        assert_ne!(
+            hoisted_a.order, hoisted_b.order,
+            "parent draws overlapping only the first region must give the two hoisted regions distinct parent orders"
+        );
+        assert!(
+            parent
+                .native_holes
+                .iter()
+                .any(|(order, hole)| *order == hoisted_a.order && *hole == cutout_a),
+            "first cutout must stay associated with the first glass region's order"
+        );
+        assert!(
+            parent
+                .native_holes
+                .iter()
+                .any(|(order, hole)| *order == hoisted_b.order && *hole == cutout_b),
+            "second cutout must stay associated with the second glass region's order"
         );
     }
 }

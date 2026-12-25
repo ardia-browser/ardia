@@ -1,4 +1,4 @@
-use std::{os::fd::RawFd, time::Duration};
+use std::{os::fd::RawFd, rc::Rc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FdInterest {
@@ -56,9 +56,7 @@ pub trait HostLoop {
 
     fn place_native_view(&self, _window: u64, _view: u64, _placement: NativeViewFrame, _seq: u64) {}
 
-    fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
-
-    fn settle_native_view_notices(&self) {}
+    fn watch_native_views(&self, _notice: Rc<dyn Fn(NativeViewNotice)>) {}
 
     fn window_closing(&self, _window: u64) {}
 
@@ -97,8 +95,3 @@ pub enum NativeViewNotice {
 
 pub const ATTACHED_NEEDS_X11: &str =
     "attached mode needs X11 or a host Wayland display: set DISPLAY (XWayland works)";
-
-pub fn settle_native_view_notices() {
-    #[cfg(feature = "wayland")]
-    super::wayland::settle_attached_host();
-}

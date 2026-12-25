@@ -352,7 +352,6 @@ impl AppCoordinator {
     }
 
     pub(crate) fn held_page_view(&self, tab: EngineTabId) -> Option<NativeViewHandle> {
-        gpui_platform::settle_native_view_notices();
         self.forget_gone_views();
         let held = self
             .side()?

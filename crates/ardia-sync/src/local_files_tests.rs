@@ -840,7 +840,7 @@ fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
     let cx = p.a.engine.context(&p.a.engine.inner.lock(), &device, None);
     let vault = p.vault();
     let files = p.a.engine.local_files(&vault);
-    let mut round = super::adapters::local_files::Round::new(files);
+    let mut round = super::file_exchange::Round::new(files);
     super::vault::FAIL_WRITES.with(|fails| fails.set(true));
     let profile = ProfileId::new("default");
     super::adapters::local_files::send(&cx, &profile, &scope(&p.a), &mut round, true);

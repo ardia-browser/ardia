@@ -232,6 +232,14 @@ pub fn run(context: &ActionContext, action: SyncAction) -> SyncAnswer {
         SyncAction::RevealSharedFolder { group } => {
             crate::shared_folders::reveal_group_folder(context, &group)
         }
+        SyncAction::CopyShareCode { window, group } => {
+            crate::shared_folders::copy_share_code(context, &window, &group)
+        }
+        SyncAction::UseShareCode {
+            window,
+            group,
+            code,
+        } => crate::shared_folders::use_share_code(context, &window, &group, &code.0),
         SyncAction::StopSyncingFolder { group } => {
             crate::shared_folders::stop_syncing_group(context, &group)
         }

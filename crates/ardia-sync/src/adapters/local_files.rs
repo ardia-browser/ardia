@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ardia_state::actions::Action;
-use ardia_state::model::{PageKind, TabPage};
+use ardia_state::model::TabPage;
 use ardia_state::sync_engine::scope::{
     Adapter, ApplyRecords, ExtractContext, Extraction, ScopeState,
 };
@@ -11,62 +10,19 @@ use ardia_state::sync_engine::{IndexMap, IndexSet};
 use ardia_state::tabs::Tab;
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{BrowserState, ProfileId, TabId};
-use ardia_sync_protocol::local_files::FileRecord;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
 use super::pinned::{home_window, new_tab_id, pinned_members};
 use super::{CycleContext, DEVICE};
+use crate::file_exchange::{
+    Ledger, OpenedThisLaunch, Receipt, Round, Shown, copies_in, device_of, sendable_file, unread,
+};
 use crate::host::MAIN_TIMEOUT;
-use crate::local_files::{LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
+use crate::local_files::LocalFiles;
 
 pub const LOCAL_FILE: &str = "lfile:";
 const LEDGER: &str = "localFiles";
-const MOST_FILES: usize = 20;
-const MOST_PER_CYCLE: usize = 4;
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Ledger {
-    sent: BTreeMap<String, Sent>,
-    withdrawn: BTreeSet<String>,
-    refused: BTreeSet<String>,
-    received: BTreeMap<String, Receipt>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Receipt {
-    saved: bool,
-}
-
-#[derive(Default)]
-struct OpenedThisLaunch(HashMap<String, Arc<AtomicBool>>);
-
-pub struct Round<'a> {
-    files: LocalFiles<'a>,
-    sends: usize,
-    copies: usize,
-    close_owed: bool,
-}
-
-impl<'a> Round<'a> {
-    pub fn new(files: LocalFiles<'a>) -> Round<'a> {
-        Round {
-            files,
-            sends: MOST_PER_CYCLE,
-            copies: MOST_PER_CYCLE,
-            close_owed: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Sent {
-    blob: String,
-    record: Value,
-}
 
 fn ledger_of(cx: &CycleContext, scope: &str) -> Ledger {
     cx.doc_extra(LEDGER)
@@ -76,18 +32,12 @@ fn ledger_of(cx: &CycleContext, scope: &str) -> Ledger {
 }
 
 fn keep_ledger(cx: &CycleContext, scope: &str, ledger: &Ledger) {
-    cx.edit_doc_extra(LEDGER, |all| {
-        let empty = ledger.sent.is_empty()
-            && ledger.withdrawn.is_empty()
-            && ledger.refused.is_empty()
-            && ledger.received.is_empty();
-        match serde_json::to_value(ledger) {
-            Ok(value) if !empty => {
-                all.insert(scope.to_owned(), value);
-            }
-            _ => {
-                all.shift_remove(scope);
-            }
+    cx.edit_doc_extra(LEDGER, |all| match serde_json::to_value(ledger) {
+        Ok(value) if !ledger.is_empty() => {
+            all.insert(scope.to_owned(), value);
+        }
+        _ => {
+            all.shift_remove(scope);
         }
     });
 }
@@ -96,37 +46,9 @@ pub fn retired(cx: &CycleContext, scope: &str, round: &Round) -> bool {
     if round.close_owed {
         return false;
     }
-    let owed = Ledger {
-        withdrawn: ledger_of(cx, scope).withdrawn,
-        ..Ledger::default()
-    };
+    let owed = ledger_of(cx, scope).only_withdrawn();
     keep_ledger(cx, scope, &owed);
-    owed.withdrawn.is_empty()
-}
-
-fn to_value(record: &FileRecord, device: &str) -> Value {
-    json!({
-        "n": record.name,
-        "k": record.kind.extension(),
-        "s": record.size,
-        "h": record.sha256,
-        "d": device,
-    })
-}
-
-fn device_of(value: &Value) -> Option<&str> {
-    value.get("d").and_then(Value::as_str)
-}
-
-fn file_record(key: &str, value: &Value) -> Option<FileRecord> {
-    let text = |field: &str| value.get(field).and_then(Value::as_str);
-    FileRecord::checked(
-        text("n")?,
-        text("k")?,
-        value.get("s")?.as_u64()?,
-        text("h")?,
-        key.strip_prefix(LOCAL_FILE)?,
-    )
+    owed.is_empty()
 }
 
 pub struct LocalFilesAdapter {
@@ -188,20 +110,7 @@ impl Adapter for LocalFilesAdapter {
     }
 }
 
-fn sendable_file(url: &str) -> Option<String> {
-    let mut parsed = url::Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
-    parsed.set_fragment(None);
-    parsed.set_query(None);
-    let plain = String::from(parsed);
-    cached_blob(&plain).is_none().then_some(plain)
-}
-
-struct Files {
-    shown: BTreeSet<String>,
-    held: HashSet<String>,
-}
-
-fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
+fn files_of(state: &BrowserState, profile: &ProfileId) -> Shown {
     let members = pinned_members(state);
     let mine = |tab: &&Arc<Tab>| tab.profile_id == *profile;
     let cleaned = state
@@ -210,7 +119,7 @@ fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
         .iter()
         .filter(|closed| closed.tab.profile_id == *profile)
         .map(|closed| closed.tab.url.as_str());
-    Files {
+    Shown {
         shown: state
             .tabs
             .values()
@@ -254,66 +163,19 @@ fn takes_part(cx: &CycleContext, profile: &ProfileId, files: &LocalFiles) -> boo
 }
 
 pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Round, on: bool) {
-    let Round { files, sends, .. } = round;
     let mut ledger = ledger_of(cx, scope);
-    let on = on && takes_part(cx, profile, files);
+    let on = on && takes_part(cx, profile, &round.files);
     let state = cx.host.state();
     if on && !holds_open_tabs(&state, profile) {
         return;
     }
-    let Files { shown, held } = if on {
+    let shown = if on {
         files_of(&state, profile)
     } else {
-        Files {
-            shown: BTreeSet::new(),
-            held: HashSet::new(),
-        }
+        Shown::default()
     };
-    let present = (!ledger.sent.is_empty())
-        .then(|| files.vault.blob_ids(scope))
-        .flatten();
-    let (kept, gone): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut ledger.sent)
-        .into_iter()
-        .partition(|(url, sent)| {
-            held.contains(url)
-                && present
-                    .as_ref()
-                    .is_none_or(|present| present.contains(&sent.blob))
-        });
-    ledger.sent = kept;
-    ledger
-        .withdrawn
-        .extend(gone.into_values().map(|sent| sent.blob));
-    ledger.refused.retain(|url| held.contains(url));
-    let waiting: Vec<String> = shown
-        .into_iter()
-        .filter(|url| !ledger.sent.contains_key(url) && !ledger.refused.contains(url))
-        .collect();
-    for url in waiting {
-        if *sends == 0 || ledger.sent.len() >= MOST_FILES {
-            break;
-        }
-        match files.send(scope, &url) {
-            Ok(record) => {
-                *sends -= 1;
-                ardia_telemetry::counts::count("sync_files_sent");
-                let sent = Sent {
-                    blob: record.blob.clone(),
-                    record: to_value(&record, &cx.device_id),
-                };
-                ledger.sent.insert(url, sent);
-            }
-            Err(Refusal::TryLater) => {}
-            Err(Refusal::NotWritten) => *sends -= 1,
-            Err(refusal) => {
-                *sends -= 1;
-                ardia_telemetry::counts::count("sync_files_kept_here");
-                if let Refusal::TooLarge(name) = refusal {
-                    say_too_large(cx, profile, &name);
-                }
-                ledger.refused.insert(url);
-            }
-        }
+    for name in ledger.send(round, scope, &cx.device_id, shown) {
+        say_too_large(cx, profile, &name);
     }
     keep_ledger(cx, scope, &ledger);
 }
@@ -341,35 +203,6 @@ fn open_copy(cx: &CycleContext, profile: &ProfileId, name: &str, url: &str, now:
         .unwrap_or(false)
 }
 
-fn redeliver_unsaved(cx: &CycleContext, ledger: &mut Ledger) {
-    let mut memory = cx.memory.lock();
-    let opened = &memory.slot::<OpenedThisLaunch>(LEDGER).0;
-    let kept = blobs_in_use(&cx.host.state());
-    ledger.received.retain(|blob, receipt| {
-        let in_use = kept.contains(blob);
-        let this_launch = opened.get(blob);
-        receipt.saved |= match this_launch {
-            Some(saved) => saved.load(Ordering::Acquire) || !in_use,
-            None => in_use,
-        };
-        receipt.saved || this_launch.is_some()
-    });
-}
-
-fn note_opened(cx: &CycleContext, blobs: Vec<String>) {
-    if blobs.is_empty() {
-        return;
-    }
-    let saved = Arc::new(AtomicBool::new(false));
-    let told = saved.clone();
-    cx.host.store().when_session_saved(move |landed| {
-        told.fetch_or(landed, Ordering::AcqRel);
-    });
-    let mut memory = cx.memory.lock();
-    let opened = &mut memory.slot::<OpenedThisLaunch>(LEDGER).0;
-    opened.extend(blobs.into_iter().map(|blob| (blob, saved.clone())));
-}
-
 fn unread_copies(
     state: &BrowserState,
     profile: &ProfileId,
@@ -381,10 +214,8 @@ fn unread_copies(
         .values()
         .filter(|tab| {
             tab.profile_id == *profile
-                && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
                 && regular_open_tab(state, tab, &members)
-                && tab.last_active_at == tab.created_at
-                && cached_blob(&tab.url).is_some_and(|blob| ended.contains_key(&blob))
+                && unread(tab, ended)
         })
         .map(|tab| tab.id.clone())
         .collect()
@@ -420,105 +251,54 @@ pub fn receive(
     synced: Option<&ScopeState>,
     on: bool,
 ) {
-    let Round {
-        files,
-        copies,
-        close_owed,
-        ..
-    } = round;
-    *close_owed = false;
+    round.close_owed = false;
     let Some(synced) = synced else {
         return;
     };
     let now = ardia_state::store::now_ms();
     let mut ledger = ledger_of(cx, scope);
-    redeliver_unsaved(cx, &mut ledger);
+    ledger.redeliver_unsaved(
+        cx.memory.lock().slot::<OpenedThisLaunch>(LEDGER),
+        &cx.host.state(),
+    );
     let records = synced.visible(LOCAL_FILE);
-    let live: HashSet<&str> = records
-        .keys()
-        .filter_map(|key| key.strip_prefix(LOCAL_FILE))
-        .collect();
+    let key_of = |blob: &str| format!("{LOCAL_FILE}{blob}");
     let queued = ExtractContext::new(synced, 0);
-    let settled: Vec<String> = ledger
-        .withdrawn
-        .iter()
-        .filter(|blob| {
-            !live.contains(blob.as_str()) && !queued.queued(&format!("{LOCAL_FILE}{blob}"))
-        })
-        .cloned()
-        .collect();
-    if !settled.is_empty() && files.vault.remove_blobs(scope, &settled).is_ok() {
-        ledger.withdrawn.retain(|blob| !settled.contains(blob));
-    }
-    let (kept, ended): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut ledger.received)
-        .into_iter()
-        .partition(|(blob, _)| live.contains(blob.as_str()));
-    ledger.received = kept;
+    ledger.remove_withdrawn(&round.files, scope, |blob| {
+        !records.contains_key(&key_of(blob)) && !queued.queued(&key_of(blob))
+    });
+    let ended = ledger.take_ended(|blob| records.contains_key(&key_of(blob)));
     if !ended.is_empty() && !close_unread_copies(cx, profile, &ended) {
-        *close_owed = true;
+        round.close_owed = true;
         ledger.received.extend(ended);
     }
     let state = cx.host.state();
     if on
         && synced.joined
-        && takes_part(cx, profile, files)
+        && takes_part(cx, profile, &round.files)
         && holds_open_tabs(&state, profile)
         && !cx.host.quitting()
     {
-        let open: HashSet<String> = state
-            .tabs
-            .values()
-            .filter_map(|tab| cached_blob(&tab.url))
-            .collect();
-        let arrived: Vec<FileRecord> = records
+        let open = copies_in(state.tabs.values());
+        let arrived = records
             .iter()
             .filter(|(_, value)| device_of(value) != Some(cx.device_id.as_str()))
-            .filter_map(|(key, value)| file_record(key, value))
-            .filter(|record| !ledger.received.contains_key(&record.blob))
-            .collect();
-        let mut settled = Vec::new();
-        for record in arrived {
-            if *copies == 0 {
-                break;
-            }
-            let sent_here = ledger
-                .sent
-                .values()
-                .any(|sent| sent.record.get("h").and_then(Value::as_str) == Some(&record.sha256));
-            let mut refused = sent_here;
-            let already_open = open.contains(&record.blob);
-            let done = sent_here
-                || already_open
-                || match files.receive(scope, &record) {
-                    Received::Here(url) => {
-                        let opened = open_copy(cx, profile, &record.name, &url, now);
-                        if opened {
-                            ardia_telemetry::counts::count("sync_files_opened");
-                        }
-                        opened
-                    }
-                    Received::Waiting => false,
-                    Received::Refused => {
-                        ardia_telemetry::counts::count("sync_files_refused");
-                        refused = true;
-                        true
-                    }
-                };
-            if done {
-                *copies -= 1;
-                settled.push(record.blob.clone());
-                let receipt = Receipt { saved: refused };
-                ledger.received.insert(record.blob, receipt);
-            }
-        }
-        note_opened(cx, settled);
+            .filter_map(|(key, value)| Some((key.strip_prefix(LOCAL_FILE)?, value)));
+        let settled = ledger.receive(round, scope, arrived, &open, |record, url| {
+            open_copy(cx, profile, &record.name, url, now)
+        });
+        cx.memory
+            .lock()
+            .slot::<OpenedThisLaunch>(LEDGER)
+            .note(settled, cx.host.store());
         if synced.pending == 0 && synced.damaged.is_empty() {
-            let wanted: HashSet<String> = live
-                .iter()
-                .map(|blob| (*blob).to_owned())
+            let wanted: HashSet<String> = records
+                .keys()
+                .filter_map(|key| key.strip_prefix(LOCAL_FILE))
+                .map(str::to_owned)
                 .chain(ledger.sent.values().map(|sent| sent.blob.clone()))
                 .collect();
-            files.vault.remove_orphans(scope, &wanted);
+            round.files.vault.remove_orphans(scope, &wanted);
         }
     }
     keep_ledger(cx, scope, &ledger);

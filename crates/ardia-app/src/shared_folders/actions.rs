@@ -1,5 +1,6 @@
 use super::*;
 use crate::sync_engine::actions::ActionContext;
+use ardia_sync::keys::share_code::ShareKey;
 use ardia_ui::sync_api::SyncAnswer;
 
 fn folders_of(engine: &ActionContext) -> Option<Arc<SharedFolders>> {
@@ -265,6 +266,82 @@ pub fn reveal_group_folder(engine: &ActionContext, group: &GroupId) -> SyncAnswe
         return SyncAnswer::Flag(false);
     };
     crate::sync_engine::actions::platform::reveal(&folder.path);
+    SyncAnswer::Done
+}
+
+fn code_failed(engine: &ActionContext, window: &ardia_state::WindowId, title: &str) -> SyncAnswer {
+    let icon = "exclamationmark.icloud";
+    toast(engine, window, title, Some(SAVE_FAILED), icon);
+    SyncAnswer::Failed(SAVE_FAILED.to_owned())
+}
+
+pub fn copy_share_code(
+    engine: &ActionContext,
+    window: &ardia_state::WindowId,
+    group: &GroupId,
+) -> SyncAnswer {
+    let Some(folders) = folders_of(engine) else {
+        return SyncAnswer::Flag(false);
+    };
+    let Some((profile, key, _)) = shared_group_of(&engine.host().state(), &folders, group) else {
+        return SyncAnswer::Flag(false);
+    };
+    let Some(share) = folders.share_key_or_new(&profile, &key) else {
+        return code_failed(engine, window, "Couldn’t Make a Share Code");
+    };
+    toast(
+        engine,
+        window,
+        "Share Code Copied",
+        Some(
+            "Send it to the people in this folder, not through the folder. Anyone with the code can open its files.",
+        ),
+        "person.2",
+    );
+    let code = share.code();
+    if crate::sync_engine::actions::platform::copy_concealed(engine, &code) {
+        SyncAnswer::Done
+    } else {
+        SyncAnswer::Copy(ardia_ui::sync_api::PhraseText(code.to_string()))
+    }
+}
+
+pub fn use_share_code(
+    engine: &ActionContext,
+    window: &ardia_state::WindowId,
+    group: &GroupId,
+    code: &str,
+) -> SyncAnswer {
+    let Some(folders) = folders_of(engine) else {
+        return SyncAnswer::Flag(false);
+    };
+    let state = engine.host().state();
+    let Some((profile, key, _)) = shared_group_of(&state, &folders, group) else {
+        return SyncAnswer::Flag(false);
+    };
+    let Some(share) = ShareKey::parse(code) else {
+        toast(
+            engine,
+            window,
+            "That Isn’t a Share Code",
+            Some("Copy the whole code you were sent, then try again."),
+            "exclamationmark.icloud",
+        );
+        return SyncAnswer::Flag(false);
+    };
+    if !folders.use_share_key(&profile, &key, &share) {
+        return code_failed(engine, window, "Couldn’t Use This Share Code");
+    }
+    toast(
+        engine,
+        window,
+        "Files Are Shared Too",
+        Some(&format!(
+            "Files in “{}” now open here.",
+            group_label(&state, group)
+        )),
+        "person.2",
+    );
     SyncAnswer::Done
 }
 

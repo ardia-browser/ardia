@@ -39,6 +39,11 @@ impl SharedFolders {
         self.wake.notify_all();
     }
 
+    pub(in crate::shared_folders) fn withdraw_soon(&self) {
+        self.plan.lock().withdraw = true;
+        self.wake.notify_all();
+    }
+
     fn check_local(&self) {
         let s = self.store.snapshot();
         let folders: Vec<(Ref, Folder)> = self
@@ -177,6 +182,7 @@ impl SharedFolders {
                         SharedFolderState::Synced
                     },
                 );
+                self.exchange_files(&r, &folder, &group);
             }
         }
     }
@@ -192,9 +198,7 @@ impl SharedFolders {
         let key = key.to_owned();
         let base = folder.base.clone();
         let remote = remote.clone();
-        let job = move |store: &BrowserStore,
-                        dispatch: &dyn Fn(Action)|
-              -> Option<(sf::TargetLevel, u32, GroupId)> {
+        let job = move |store: &BrowserStore, dispatch: &dyn Fn(Action)| {
             let s = store.snapshot();
             let Place::Shown(group) = folder_place(&s, &profile, &key) else {
                 return None;
@@ -224,6 +228,13 @@ impl SharedFolders {
             });
             Some((level, merged.waiting, group))
         };
+        self.with_store(job).flatten()
+    }
+
+    pub(in crate::shared_folders) fn with_store<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&BrowserStore, &dyn Fn(Action)) -> T + Send + 'static,
+    ) -> Option<T> {
         match self.main.upgrade() {
             Some(main) => {
                 if main.is_shutting_down() || self.plan.lock().stop {
@@ -248,14 +259,14 @@ impl SharedFolders {
                 if answer.is_none() {
                     given_up.store(true, std::sync::atomic::Ordering::Release);
                 }
-                answer.flatten()
+                answer
             }
             None => {
                 let store = self.store.clone();
                 let dispatch = |action: Action| {
                     let _ = store.dispatch(action);
                 };
-                job(&self.store, &dispatch)
+                Some(job(&self.store, &dispatch))
             }
         }
     }
@@ -264,8 +275,10 @@ impl SharedFolders {
 pub fn local_signature(s: &BrowserState, group: &GroupId, base: &[BaseEntry]) -> String {
     let mut names = HashMap::new();
     sf::known_names(base, &mut names);
-    sf::local_folder(s, group, &names)
-        .map_or_else(String::new, |f| LocalEntry::signature(&f.entries))
+    let links = sf::local_folder(s, group, &names)
+        .map_or_else(String::new, |f| LocalEntry::signature(&f.entries));
+    let files: Vec<String> = files::files_shown(s, group).shown.into_iter().collect();
+    format!("{links}{}", files.join("\n"))
 }
 
 pub(super) fn run(me: Weak<SharedFolders>) {
@@ -299,15 +312,20 @@ pub(super) fn keep_watching(me: Weak<SharedFolders>) {
 fn run_rounds(me: &Weak<SharedFolders>) {
     loop {
         let Some(folders) = me.upgrade() else { return };
-        let (due, check_local, poll) = {
+        let owes_withdrawals = folders.files.owes_withdrawals();
+        let (due, check_local, poll, withdraw) = {
             let folders_guard = folders.folders.lock();
-            let has_folders = !folders_guard.is_empty();
+            let has_folders = !folders_guard.is_empty() || owes_withdrawals;
             let mut plan = folders.plan.lock();
             drop(folders_guard);
             if plan.stop {
                 return;
             }
-            if !has_folders && plan.due.is_empty() && plan.check_local_at.is_none() {
+            if !has_folders
+                && plan.due.is_empty()
+                && plan.check_local_at.is_none()
+                && !plan.withdraw
+            {
                 plan.next_poll = None;
                 folders.wake.wait(&mut plan);
                 continue;
@@ -320,6 +338,7 @@ fn run_rounds(me: &Weak<SharedFolders>) {
                 .copied()
                 .chain(plan.check_local_at)
                 .chain(next_poll)
+                .chain(plan.withdraw.then_some(now))
                 .min();
             match soonest {
                 Some(at) if at > now => {
@@ -352,8 +371,12 @@ fn run_rounds(me: &Weak<SharedFolders>) {
             if poll {
                 plan.next_poll = Some(now + POLL);
             }
-            (due, check, poll)
+            let withdraw = std::mem::take(&mut plan.withdraw) || poll;
+            (due, check, poll, withdraw)
         };
+        if withdraw {
+            folders.files.withdraw_left();
+        }
         if poll {
             folders.sync_all(Duration::ZERO);
         }

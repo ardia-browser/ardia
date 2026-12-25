@@ -1,3 +1,5 @@
+pub mod share_code;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 

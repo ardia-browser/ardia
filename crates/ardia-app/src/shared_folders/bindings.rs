@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod group_tests;
 #[cfg(all(test, unix))]
 pub(crate) mod round_tests;
 mod rounds;
@@ -6,7 +8,7 @@ use super::*;
 pub use rounds::local_signature;
 use rounds::{keep_watching, run, watcher_for};
 
-type Ref = (String, String);
+pub(super) type Ref = (String, String);
 
 #[derive(Default)]
 struct Mutations {
@@ -41,18 +43,19 @@ pub(crate) struct Plan {
     check_local_at: Option<Instant>,
     next_poll: Option<Instant>,
     rewatch: bool,
+    withdraw: bool,
     stop: bool,
     syncing: Worker,
     watching: Worker,
 }
 
 pub struct SharedFolders {
-    data_dir: PathBuf,
+    pub(super) data_dir: PathBuf,
     location: PathBuf,
     icloud_available: bool,
-    store: Arc<BrowserStore>,
+    pub(super) store: Arc<BrowserStore>,
     main: Weak<AppCoordinator>,
-    folders: Mutex<HashMap<Ref, Folder>>,
+    pub(super) folders: Mutex<HashMap<Ref, Folder>>,
     sync: Mutex<HashMap<Ref, SharedFolderState>>,
     signatures: Mutex<HashMap<Ref, String>>,
     pub(crate) watcher: crate::folder_watch::FolderWatcher,
@@ -66,7 +69,8 @@ pub struct SharedFolders {
     #[cfg(test)]
     pub(crate) at_the_watcher: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
-    ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
+    pub(super) files: Arc<files::FileSharing>,
+    pub(super) ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
     confirmed_removals: Mutex<HashSet<GroupId>>,
 }
 
@@ -104,13 +108,15 @@ impl SharedFolders {
             }
         });
         let icloud_available = !real || crate::sync_engine::vault::is_dir(&icloud_drive());
+        let folders = load_folders(data_dir);
         Arc::new_cyclic(|me: &Weak<SharedFolders>| SharedFolders {
+            files: files::FileSharing::new(data_dir, scratch, store.clone(), &folders),
             data_dir: data_dir.to_path_buf(),
             location,
             icloud_available,
             store,
             main,
-            folders: Mutex::new(load_folders(data_dir)),
+            folders: Mutex::new(folders),
             sync: Mutex::new(HashMap::new()),
             signatures: Mutex::new(HashMap::new()),
             watcher: watcher_for(me.clone()),
@@ -171,6 +177,7 @@ impl SharedFolders {
             plan.syncing = Worker::Running;
             plan.watching = Worker::Running;
             plan.rewatch = true;
+            plan.withdraw = true;
         }
         let watched = Arc::downgrade(self);
         let watching = crate::counted::thread_under(
@@ -417,6 +424,7 @@ impl SharedFolders {
             return false;
         };
         let r = (profile.as_str().to_owned(), key.to_owned());
+        self.stop_sharing_files(&r);
         if self.folders.lock().remove(&r).is_none() {
             return true;
         }

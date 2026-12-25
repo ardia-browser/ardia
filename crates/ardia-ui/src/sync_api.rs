@@ -67,6 +67,15 @@ pub enum SyncAction {
     RevealSharedFolder {
         group: ardia_state::GroupId,
     },
+    CopyShareCode {
+        window: ardia_state::WindowId,
+        group: ardia_state::GroupId,
+    },
+    UseShareCode {
+        window: ardia_state::WindowId,
+        group: ardia_state::GroupId,
+        code: PhraseText,
+    },
     StopSyncingFolder {
         group: ardia_state::GroupId,
     },
@@ -76,6 +85,7 @@ pub enum SyncAction {
 #[derive(Clone, Debug)]
 pub enum SyncAnswer {
     Done,
+    Copy(PhraseText),
     Failed(String),
     Phrase(Result<(), PhraseProblem>),
     Path(Option<String>),

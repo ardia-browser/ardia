@@ -451,16 +451,15 @@ mod tests {
         }
 
         let dir = tempfile::tempdir().expect("dir");
-        write(
-            dir.path(),
-            r#"[{"key":"a","name":"n","signedBy":"x","added":1}]"#,
-        );
+        write(dir.path(), "[]");
         let path = dir.path().join(FILE_NAME);
-        assert_eq!(load(dir.path(), 50.0).entries.len(), 1);
         let meta = std::fs::metadata(&path).expect("meta");
-        assert!(cached_entries(&path, &meta).is_none(), "it just changed");
-        let opened_at = std::time::SystemTime::now() + FILE_TIME_STEP * 2;
-        remember_entries(&path, &meta, &[], opened_at);
-        assert!(cached_entries(&path, &meta).is_some(), "it is old enough");
+        let written = meta.modified().expect("a time");
+        let an_hour = Duration::from_secs(3_600);
+        for (opened_after, kept) in [(Duration::ZERO, false), (an_hour, true)] {
+            remember_entries(&path, &meta, &[], written + opened_after);
+            let remembered = cached_entries(&path, &meta).is_some();
+            assert_eq!(remembered, kept, "opened {opened_after:?} later");
+        }
     }
 }

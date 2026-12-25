@@ -147,7 +147,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   };
 
   const warm = () => {
-    if (warmed || started) return;
+    if (warmed || started || spareData()) return;
     warmed = true;
     warmCache(deferredSrc).catch(() => {});
   };

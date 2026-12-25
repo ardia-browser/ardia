@@ -1,4 +1,4 @@
-pub(crate) use super::test_groups::{mac, shared_group};
+pub(crate) use super::group_tests::{mac, shared_group};
 use super::*;
 
 fn links_in(store: &BrowserStore, group: &GroupId) -> Vec<(String, String)> {

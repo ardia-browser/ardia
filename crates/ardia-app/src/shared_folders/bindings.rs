@@ -1,8 +1,8 @@
+#[cfg(test)]
+pub(crate) mod group_tests;
 #[cfg(all(test, unix))]
 pub(crate) mod round_tests;
 mod rounds;
-#[cfg(test)]
-pub(crate) mod test_groups;
 
 use super::*;
 pub use rounds::local_signature;
@@ -68,7 +68,7 @@ pub struct SharedFolders {
     #[cfg(test)]
     pub(crate) at_the_watcher: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
-    pub(super) files: files::FileSharing,
+    pub(super) files: Arc<files::FileSharing>,
     pub(super) ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
     confirmed_removals: Mutex<HashSet<GroupId>>,
 }
@@ -111,7 +111,7 @@ impl SharedFolders {
             data_dir: data_dir.to_path_buf(),
             location,
             icloud_available,
-            store,
+            store: store.clone(),
             main,
             folders: Mutex::new(load_folders(data_dir)),
             sync: Mutex::new(HashMap::new()),
@@ -127,7 +127,7 @@ impl SharedFolders {
             #[cfg(test)]
             at_the_watcher: Mutex::new(None),
             wake: Condvar::new(),
-            files: files::FileSharing::new(data_dir, scratch),
+            files: files::FileSharing::new(data_dir, scratch, store),
             ubiquity: crate::sync_engine::vault::ubiquity(),
             confirmed_removals: Mutex::new(HashSet::new()),
         })

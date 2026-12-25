@@ -1,0 +1,227 @@
+package com.ardia.android.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.dp
+import java.io.File
+import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class SearchPullTest {
+    private class Host(override var keyboardRoom: Int = ROOM) : SearchPullHost {
+        override val density = 1f
+        override val height = 874f
+        var dismissed = 0
+        var wantsKeyboard = true
+        var settling: CompletableDeferred<Unit>? = null
+
+        override fun hideKeyboard() {
+            wantsKeyboard = false
+        }
+
+        override fun showKeyboard() {
+            wantsKeyboard = true
+        }
+
+        override fun dismiss() {
+            dismissed += 1
+        }
+
+        override suspend fun glide(from: Float, to: Float, move: (Float) -> Unit) = move(to)
+
+        override suspend fun keyboardBack(room: Int) = CompletableDeferred<Unit>().also { settling = it }.await()
+    }
+
+    private val host = Host()
+    private val pull = SearchPull(CoroutineScope(Dispatchers.Unconfined), host)
+    private val tops = mutableMapOf<String, Float>()
+    private lateinit var activity: ComponentActivity
+
+    @Test
+    fun theThresholdsAreTheIPhones() {
+        for ((translation, velocity, dismisses) in listOf(
+            Triple(10f, 900f, true),
+            Triple(300f, -300f, false),
+            Triple(100f, 200f, true),
+            Triple(40f, 0f, false),
+            Triple(120f, 0f, true),
+        )) assertEquals("$translation at $velocity", dismisses, SearchDismiss.shouldDismiss(translation, velocity, 874f))
+        val iphone = File("../../iphone/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift").readText()
+        val android = File("src/main/kotlin/com/ardia/android/ui/SearchPull.kt").readText()
+        for ((swift, kotlin) in mapOf("keyboardRelease" to "KEYBOARD_RELEASE", "flingVelocity" to "FLING_VELOCITY", "keepVelocity" to "KEEP_VELOCITY", "projection" to "PROJECTION")) {
+            val there = Regex("""let $swift: CGFloat = (-?[\d.]+)""").find(iphone)!!.groupValues[1].toFloat()
+            assertEquals(swift, there, Regex("""val $kotlin = (-?[\d.]+)f""").find(android)!!.groupValues[1].toFloat())
+        }
+    }
+
+    private fun show(): Float {
+        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.align(Alignment.BottomCenter).pullsDown(pull).fillMaxWidth().onGloballyPositioned { tops["panel"] = it.positionInRoot().y }) {
+                    Box(Modifier.fillMaxWidth().height(24.dp))
+                    SuggestionList("a", List(20) { "row $it" }, { it }, Modifier.height(200.dp)) { _, row ->
+                        Box(Modifier.fillMaxWidth().height(50.dp).onGloballyPositioned { tops[row] = it.positionInRoot().y })
+                    }
+                }
+            }
+        }
+        settle()
+        return tops.getValue("panel")
+    }
+
+    private fun settle() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        val screen = activity.window.decorView
+        screen.draw(Canvas(Bitmap.createBitmap(screen.width, screen.height, Bitmap.Config.ARGB_8888)))
+    }
+
+    private fun drag(fromY: Float, distance: Float, atItsEnd: () -> Unit = {}) {
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Float) {
+            val touch = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 100f, y, 0)
+            activity.window.decorView.dispatchTouchEvent(touch)
+            touch.recycle()
+            settle()
+        }
+        send(MotionEvent.ACTION_DOWN, fromY)
+        for (step in 1..STEPS) send(MotionEvent.ACTION_MOVE, fromY + distance * step / STEPS)
+        send(MotionEvent.ACTION_MOVE, fromY + distance)
+        atItsEnd()
+        send(MotionEvent.ACTION_UP, fromY + distance)
+    }
+
+    @Test
+    fun pullingTheHandleDownMovesThePanelAndClosesSearch() {
+        val rest = show()
+        drag(rest + 12f, 180f) {
+            assertFollowed(180f, rest)
+            assertFalse(host.wantsKeyboard)
+            assertEquals("the keyboard's room stays while it leaves", ROOM, pull.heldRoom)
+            assertEquals(0, host.dismissed)
+        }
+        assertEquals(1, host.dismissed)
+    }
+
+    private fun assertFollowed(finger: Float, rest: Float) {
+        val lost = finger - (tops.getValue("panel") - rest)
+        assertTrue("the panel fell $lost behind the finger", lost in 0f..TOUCH_SLOP)
+    }
+
+    @Test
+    fun aShortPullComesBackWithTheKeyboard() {
+        val rest = show()
+        drag(rest + 12f, 70f)
+        settle()
+        assertEquals(0, host.dismissed)
+        assertEquals(rest, tops.getValue("panel"))
+        assertTrue(host.wantsKeyboard)
+        assertEquals(ROOM, pull.heldRoom)
+        host.settling!!.complete(Unit)
+        assertEquals(0, pull.heldRoom)
+        drag(rest + 12f, -70f)
+        assertEquals(rest, tops.getValue("panel"))
+    }
+
+    @Test
+    fun theSuggestionsScrollFirstAndPullThePanelOnlyFromTheirTop() {
+        val rest = show()
+        val list = rest + 100f
+        drag(list, -90f)
+        assertEquals(rest, tops.getValue("panel"))
+        assertTrue(tops.getValue("row 1") < rest + 24f)
+        drag(list, 60f)
+        assertEquals("the list still had rows above", rest, tops.getValue("panel"))
+        assertTrue(host.wantsKeyboard)
+        drag(list, 300f)
+        assertEquals(1, host.dismissed)
+    }
+
+    @Test
+    fun aPullThatStartsOnTheSuggestionsFollowsTheFingerToo() {
+        val rest = show()
+        drag(rest + 100f, 100f) { assertFollowed(100f, rest) }
+    }
+
+    private enum class Step { Down, FarDown, Up, LetGo, Flick, KeyboardSettles, KeyboardIsGone, Closes }
+
+    @Test
+    fun noOrderOfEventsLeavesThePanelMovedOrTheKeyboardMissing() {
+        fun play(steps: List<Step>) {
+            val host = Host()
+            val pull = SearchPull(CoroutineScope(Dispatchers.Unconfined), host)
+            var closed = false
+            for (step in steps) {
+                val before = pull.offset to pull.heldRoom
+                when (step) {
+                    Step.Down -> pull.drag(20f)
+                    Step.FarDown -> pull.drag(200f)
+                    Step.Up -> pull.drag(-60f)
+                    Step.LetGo -> pull.release(0f)
+                    Step.Flick -> pull.release(1000f)
+                    Step.KeyboardSettles -> if (host.wantsKeyboard) { host.keyboardRoom = ROOM; host.settling?.complete(Unit) }
+                    Step.KeyboardIsGone -> if (!host.wantsKeyboard) host.keyboardRoom = 0
+                    Step.Closes -> { pull.close(); closed = true }
+                }
+                assertTrue("$steps", pull.offset >= 0f)
+                if (closed) assertEquals("$steps", before, pull.offset to pull.heldRoom)
+                if (host.dismissed > 0) return
+            }
+            if (closed) return
+            pull.release(0f)
+            if (host.dismissed > 0) return
+            assertTrue("$steps", host.wantsKeyboard)
+            assertEquals("$steps", 0f, pull.offset)
+            host.settling?.complete(Unit)
+            assertEquals("$steps", 0, pull.heldRoom)
+        }
+        var walks = listOf(emptyList<Step>())
+        repeat(LONGEST_WALK) {
+            walks = walks.flatMap { walk -> Step.entries.map { walk + it } }
+            walks.forEach(::play)
+        }
+    }
+
+    @Test
+    fun everyGrabHandleCanBeDragged() {
+        val handle = Regex("""size\(32\.dp, 4\.dp\)|width\(32\.dp\)\s*\.height\(4\.dp\)""")
+        val drawn = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }.associate { it.name to it.readText() }.filterValues(handle::containsMatchIn)
+        assertEquals(setOf("PeekLayer.kt", "SearchSheet.kt"), drawn.keys)
+        for ((name, source) in drawn) assertTrue("$name draws a grab handle that does nothing", Regex("""\.(draggable|pullsDown)\(""").containsMatchIn(source))
+    }
+
+    private companion object {
+        const val ROOM = 300
+        const val STEPS = 10
+        const val TOUCH_SLOP = 24f
+        const val LONGEST_WALK = 5
+    }
+}

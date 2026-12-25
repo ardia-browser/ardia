@@ -17,11 +17,15 @@ rule:
         any:
           - pattern: $FILE.modified()
           - pattern: $FILE.last_write_time()
+          - kind: macro_invocation
+            regex: '\.(modified|last_write_time)\(\)'
     - has:
         stopBy: end
         any:
           - pattern: $FILE.len()
           - pattern: $FILE.file_size()
+          - kind: macro_invocation
+            regex: '\.(len|file_size)\(\)'
     - not:
         regex: 'file_id|FileId|file_identity|sees_every_|\.ino\(\)|\binode\b'
     - not:

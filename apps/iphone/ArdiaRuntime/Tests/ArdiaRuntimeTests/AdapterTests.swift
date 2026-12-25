@@ -4,6 +4,7 @@ import ArdiaDesign
 import ArdiaLibrary
 import ArdiaSettings
 import ArdiaShell
+import ArdiaTestSupport
 @testable import ArdiaWeb
 import Foundation
 import Testing
@@ -355,9 +356,7 @@ struct AdapterTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let settings = try #require(runtime.client?.settings)
-    let suite = "ardia-talk-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = ScratchDefaults()
     let (on, voice, speed) = ("ArdiaTalkToMeOn", "ArdiaTalkToMeVoice", "ArdiaTalkToMeSpeed")
     let explicit = { Set(settings.all().filter(\.isExplicit).map(\.name)).intersection(["talkToMe.enabled", "talkToMe.voice", "talkToMe.speed"]) }
 
@@ -417,6 +416,20 @@ struct AdapterTests {
     let telemetry = try #require(keys[.telemetrySharing])
     try client.settings.set(key: telemetry, value: try #require(SettingsBridge.coreValue(.bool(true), for: .telemetrySharing)))
     #expect(SettingsBridge.appValue(client.settings.get(key: telemetry), for: .telemetrySharing) == .bool(true))
+    let tint = try #require(keys[.barTint])
+    #expect(SettingsBridge.unchosen(client.settings) == [.barTint])
+    try client.settings.set(key: tint, value: .text("none"))
+    #expect(SettingsBridge.unchosen(client.settings).isEmpty)
+    let collapse = try #require(keys[.collapseBottomBar])
+    #expect(SettingsBridge.appValue(client.settings.get(key: collapse), for: .collapseBottomBar) == .bool(true))
+    try client.settings.set(key: collapse, value: .bool(false))
+    #expect(SettingsBridge.appValue(client.settings.get(key: collapse), for: .collapseBottomBar) == .bool(false))
+    let swipe = try #require(keys[.swipeNavigation])
+    #expect(SettingsBridge.appValue(client.settings.get(key: swipe), for: .swipeNavigation) == .text("screenEdges"))
+    for value in ["anywhere", "disabled", "screenEdges"] {
+      try client.settings.set(key: swipe, value: .text(value))
+      #expect(SettingsBridge.appValue(client.settings.get(key: swipe), for: .swipeNavigation) == .text(value))
+    }
     await runtime.close()
   }
 
@@ -473,7 +486,7 @@ struct AdapterTests {
       downloadsDirectory: downloads,
       actions: LibraryActions(
         cancelDownload: { center.cancel(activityID: $0) },
-        retryDownload: { _ in },
+        retryDownload: { _ in false },
         retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, downloads: center) },
         spaces: { SpacesState(sync: .off) },
         privateDownloads: { LiveLibrarySource.privateItems(from: center, showingPrivate: model.isShowingPrivate) },
@@ -541,12 +554,14 @@ struct AdapterTests {
 
     #expect(model.selectTab(id: privateTabID))
     #expect(model.isShowingPrivate)
+    model.send(.present(.library(.downloads)))
     let listedWithFailed = try await library.downloads()
     #expect(listedWithFailed.first(where: { $0.id == failedID.uuidString.lowercased() })?.state == .failed)
     try await library.retryDownload(id: failedID.uuidString.lowercased())
     #expect(model.isIncognito)
     #expect(model.tabs.tabs.contains { $0.isPrivate && $0.url == remote.absoluteString })
     #expect(!model.tabs.tabs.contains { !$0.isPrivate && $0.url == remote.absoluteString })
+    #expect(model.shell.sheet == nil)
 
     _ = try runtime.applyMobile(.closeAllPrivate, nowMs: 3)
     model.isIncognito = false
@@ -561,6 +576,65 @@ struct AdapterTests {
     }
     await center.waitForCleanup()
     await runtime.close()
+  }
+
+  @Test("Retry opens a failed download's address in a normal tab, and refuses one saved without an address")
+  func retryNormalDownload() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let model = AppModel(core: runtime)
+    let library = LiveLibrarySource(
+      runtime: runtime, downloadsDirectory: nil,
+      actions: LibraryActions(
+        cancelDownload: { _ in }, retryDownload: { LiveLibrarySource.retryDownload($0, model: model) }, spaces: { SpacesState(sync: .off) }))
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    let remote = try #require(URL(string: "https://files.example/report.pdf?id=7"))
+    func fail(_ source: URL?) -> String {
+      let item = DownloadCenter.Item(
+        id: UUID(), name: "report.pdf", isPrivate: false, startedAt: 1, phase: .failed(.network), site: "files.example", sourceURL: source)
+      recorder.downloadChanged(item)
+      return item.id.uuidString.lowercased()
+    }
+    let addressed = fail(remote)
+    let unaddressed = fail(nil)
+    for _ in 0..<500 where try await library.downloads().count < 2 {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    model.isIncognito = true
+    model.send(.present(.library(.downloads)))
+    await #expect(throws: LibraryProblem.unavailable) { try await library.retryDownload(id: unaddressed) }
+    #expect(model.tabs.tabs.isEmpty)
+    #expect(model.shell.sheet == .library(.downloads))
+    try await library.retryDownload(id: addressed)
+    #expect(model.tabs.tabs.map(\.url) == [remote.absoluteString])
+    #expect(model.tabs.tabs.allSatisfy { !$0.isPrivate })
+    #expect(!model.isIncognito)
+    #expect(model.shell.sheet == nil)
+    await runtime.close()
+  }
+
+  @Test("A download the page asked for with a form keeps no address to retry")
+  func formDownloadsAreNotRetried() async throws {
+    #expect(DownloadCenter.isRepeatable(nil))
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let file = scratch.root.appending(path: "export.csv")
+    try Data(count: 16).write(to: file)
+    let answer = try #require(URL(string: "https://files.example/export"))
+    let response = URLResponse(url: answer, mimeType: "text/csv", expectedContentLength: 16, textEncodingName: nil)
+    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let cases: [(method: String, kept: URL?)] = [("GET", answer), ("POST", nil)]
+    for (method, kept) in cases {
+      let center = DownloadCenter(directory: scratch.root, privateRoot: nil)
+      var request = URLRequest(url: file)
+      request.httpMethod = method
+      #expect(DownloadCenter.isRepeatable(request) == (kept != nil))
+      let download = await webView.startDownload(using: request)
+      center.track(download, isPrivate: false)
+      _ = await center.download(download, decideDestinationUsing: response, suggestedFilename: "export.csv")
+      #expect(center.items.first?.sourceURL == kept)
+    }
   }
 }
 
@@ -709,7 +783,7 @@ struct AdapterRuleTests {
     let recorder = DownloadRecorder(runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime })
     let id = UUID()
     func record(isPrivate: Bool, phase: DownloadCenter.Item.Phase = .running) -> DownloadRecord? {
-      recorder.record(id: id, name: "../report.pdf", isPrivate: isPrivate, startedAt: 90, received: 10, expected: 100, phase: phase, site: "javascript:x")
+      recorder.record(id: id, name: "../report.pdf", isPrivate: isPrivate, startedAt: 90, received: 10, expected: 100, phase: phase, source: URL(string: "javascript:x"))
     }
     #expect(record(isPrivate: true) == nil)
     let first = record(isPrivate: false)
@@ -721,6 +795,21 @@ struct AdapterRuleTests {
     #expect(record(isPrivate: false, phase: .failed(.cancelled))?.state == .cancelled)
     uptime += 3
     #expect(record(isPrivate: false) == nil)
+  }
+
+  @Test("A download is saved with its web address, and never with an address that only its page can open")
+  func recordedAddress() {
+    func saved(_ address: String, isPrivate: Bool = false) -> String? {
+      let recorder = DownloadRecorder(runtime: CoreRuntime(), forwardingTo: nil)
+      return recorder.record(
+        for: DownloadCenter.Item(
+          id: UUID(), name: "report.pdf", isPrivate: isPrivate, startedAt: 1, phase: .failed(.network), site: "files.example",
+          sourceURL: URL(string: address)))?.sourceUrl
+    }
+    #expect(saved("https://files.example/report.pdf?id=7") == "https://files.example/report.pdf?id=7")
+    #expect(saved("https://files.example/report.pdf", isPrivate: true) == nil)
+    #expect(saved("blob:https://files.example/1f0c") == "")
+    #expect(saved("data:text/plain,hello") == "")
   }
 
   @Test("A late progress write never lands after the download finished")
@@ -818,9 +907,7 @@ struct AdapterRuleTests {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    let suite = "ardia-page-menu-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = ScratchDefaults()
     let model = AppModel(core: runtime)
     let sites = SiteStore(defaults: defaults)
     var copied: [(text: String, isPrivate: Bool)] = []

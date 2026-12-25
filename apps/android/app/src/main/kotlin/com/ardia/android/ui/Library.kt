@@ -593,6 +593,9 @@ private fun BookmarkList(browser: Browser, query: String, folder: BookmarkFolder
     }
 }
 
+internal fun failedDownloadDetail(record: DownloadRecord): String =
+    if (record.state == DownloadState.CANCELLED) "Cancelled" else shownHost(record.sourceUrl)
+
 @Composable
 private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirmed: () -> Unit) {
     val context = LocalContext.current
@@ -648,14 +651,18 @@ private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirme
                 ListItemRow(
                     leading = { Symbol(ArdiaSymbols.exclamationmarkTriangleFill, tint = scheme.error) },
                     headline = record.fileName,
-                    supporting = if (lacksItsForm) DownloadRules.FORM_NOT_SENT else shownHost(record.sourceUrl),
+                    supporting = if (lacksItsForm) DownloadRules.FORM_NOT_SENT else failedDownloadDetail(record),
                     supportingLines = if (lacksItsForm) Int.MAX_VALUE else 1,
                     onClick = { },
                     onLongClick = { scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } } },
                     trailingContent = {
                         if (!lacksItsForm) FilledTonalButton(onClick = {
-                            browser.openTab(record.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)
-                            scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } }
+                            if (record.sourceUrl.isEmpty()) {
+                                browser.notice("Ardia can’t retry this one. Download it again from its page.")
+                            } else {
+                                browser.openTab(record.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)
+                                scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } }
+                            }
                         }) { Text("Retry") }
                     },
                 )
@@ -667,7 +674,7 @@ private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirme
                 ListItemRow(
                     leading = { Symbol(ArdiaSymbols.docText, tint = scheme.onSurfaceVariant) },
                     headline = record.fileName,
-                    supporting = listOfNotNull(shownHost(record.sourceUrl), record.receivedBytes.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(context, it) }).joinToString(" · "),
+                    supporting = listOfNotNull(shownHost(record.sourceUrl).ifEmpty { null }, record.receivedBytes.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(context, it) }).joinToString(" · "),
                     trailing = record.finishedMs?.let { DateUtils.getRelativeTimeSpanString(it).toString() },
                     onClick = { opener.tap(record) },
                     onLongClick = { scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } } },

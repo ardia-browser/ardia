@@ -1,6 +1,8 @@
 import ArdiaCoreKit
 import CryptoKit
+import CryptoTokenKit
 import Foundation
+import LocalAuthentication
 import Synchronization
 import Testing
 @testable import ArdiaRuntime
@@ -218,6 +220,28 @@ struct SyncSecretsTests {
     #expect(try secrets.startSecret(deviceId: device) == (try derived(entropy)))
   }
 
+  @Test(
+    "Only a key or phrase that can never be used again reads as lost",
+    arguments: [
+      (CryptoKitError.authenticationFailure, .keyLost), (CryptoKitError.incorrectParameterSize, .keyLost),
+      (TKError(.corruptedData), .keyLost), (TKError(.objectNotFound), .keyLost), (KeychainProblem.missing, .keyLost),
+      (CryptoKitError.underlyingCoreCryptoError(error: -1), .failed), (TKError(.communicationError), .failed),
+      (TKError(.tokenNotFound), .failed), (KeychainProblem.failed(errSecNotAvailable), .failed), (CancellationError(), .failed),
+      (KeychainProblem.unavailable, .unavailable), (LAError(.notInteractive), .unavailable), (KeychainProblem.denied, .cancelled),
+      (TKError(.canceledByUser), .cancelled), (HPKE.Errors.ciphertextTooShort, .keyLost),
+    ] as [(any Error, VaultKeyProblem)])
+  func lostOnlyWhenPermanent(error: any Error, problem: VaultKeyProblem) {
+    #expect(EnclavePresenceKeys.problem(error) == problem)
+  }
+
+  @Test("The software key is tried only when the enclave key is missing")
+  func softwareKeyIsAFallback() throws {
+    #expect(try EnclavePresenceKeys.unlessMissing { () throws(KeychainProblem) -> Data in throw .missing } == nil)
+    #expect(throws: KeychainProblem.unavailable) {
+      try EnclavePresenceKeys.unlessMissing { () throws(KeychainProblem) -> Data in throw .unavailable }
+    }
+  }
+
   @Test("Cancelling Face ID changes nothing, even before the phrase has moved")
   func cancelled() async throws {
     try items.write(entropy, to: legacy)
@@ -399,19 +423,80 @@ struct SyncSecretsTests {
     await runtime.close()
   }
 
-  @Test("An Expo pairing whose key couldn't be read at launch carries over once it can be")
-  func unreadExpoKey() async throws {
-    let scratch = try Scratch()
-    defer { scratch.remove() }
-    let (runtime, _) = await scratch.openRuntime()
+  func writeExpo(_ scratch: Scratch) throws -> Data {
     let bookmark = try pair(scratch).folderBookmark
     SyncPairingStore(directory: scratch.paths.sync).remove()
     let expo: [String: Any] = [
       "deviceId": device, "enabled": true, "folder": ["bookmark": bookmark.base64EncodedString(), "name": "Ardia Sync"],
     ]
-    try JSONSerialization.data(withJSONObject: expo)
-      .write(to: scratch.paths.sync.appending(path: LegacySyncPairing.expoFile))
+    let data = try JSONSerialization.data(withJSONObject: expo)
+    try data.write(to: scratch.paths.sync.appending(path: LegacySyncPairing.expoFile))
     try items.write(entropy, to: .expoSyncEntropy(deviceId: device))
+    return data
+  }
+
+  func setReadable(_ readable: Bool, _ name: String, _ scratch: Scratch) throws {
+    try FileManager.default.setAttributes(
+      [.posixPermissions: readable ? 0o600 : 0], ofItemAtPath: scratch.paths.sync.appending(path: name).path(percentEncoded: false))
+  }
+
+  @Test("An Expo sync file that couldn't be read at launch is read again, and the pairing carries over")
+  func unreadExpoFile() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    _ = try writeExpo(scratch)
+    try setReadable(false, LegacySyncPairing.expoFile, scratch)
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.pairing == nil)
+    #expect(sync.health == .off)
+    try setReadable(true, LegacySyncPairing.expoFile, scratch)
+    await sync.cycleNow()
+    #expect(sync.pairing?.deviceId == device)
+    #expect(sync.session != nil)
+    await runtime.close()
+  }
+
+  @Test("An Expo pairing that was already handled isn't carried over again when its marker can't be read")
+  func unreadHandledMarker() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let expo = try writeExpo(scratch)
+    try Data(LegacySyncPairing.fingerprint(expo).utf8).write(to: scratch.paths.sync.appending(path: LegacySyncPairing.handledFile))
+    try setReadable(false, LegacySyncPairing.handledFile, scratch)
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.pairing == nil)
+    #expect(sync.health == .off)
+    await runtime.close()
+  }
+
+  @Test("A pairing isn't stamped as if the Expo sync file were missing when that file can't be read")
+  func unreadExpoStamp() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    _ = try writeExpo(scratch)
+    var pairing = try pair(scratch)
+    pairing.expoSeen = nil
+    try SyncPairingStore(directory: scratch.paths.sync).save(pairing)
+    try items.write(try derived(entropy), to: material)
+    try setReadable(false, LegacySyncPairing.expoFile, scratch)
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
+    await sync.start()
+    #expect(sync.pairing?.deviceId == device)
+    #expect(sync.pairing?.expoSeen == nil)
+    await runtime.close()
+  }
+
+  @Test("An Expo pairing whose key couldn't be read at launch carries over once it can be")
+  func unreadExpoKey() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    _ = try writeExpo(scratch)
     items.state.withLock { $0.readProblem = .unavailable }
     let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "iPhone", secrets: secrets)
     await sync.start()
@@ -489,6 +574,20 @@ struct SyncSecretsTests {
     }
     #expect(await sync.stop())
     #expect(items[material] == nil)
+    await runtime.close()
+  }
+
+  @Test("A sync status that arrives late doesn't replace the result of the last sync", .timeLimit(.minutes(1)))
+  func lateUnavailableStatus() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, sync) = try await syncing(scratch)
+    runtime.receive(.syncStatusChanged(status: .unavailable, chainSeen: true, pending: 0))
+    for _ in 0..<100 { await Task.yield() }
+    guard case .ok = sync.health else {
+      Issue.record("a late status left sync at \(sync.health)")
+      return
+    }
     await runtime.close()
   }
 

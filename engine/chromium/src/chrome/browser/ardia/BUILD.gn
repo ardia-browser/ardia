@@ -360,6 +360,7 @@ source_set("ardia") {
       "//ui/aura",
       "//ui/compositor",
       "//ui/events",
+      "//ui/linux:linux_ui",
       "//ui/ozone",
     ]
   }

@@ -2,6 +2,8 @@
 
 #include <unistd.h>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "ardia/core/ac_launch_switches.h"
@@ -34,6 +36,7 @@
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_observer.h"
+#include "ui/linux/linux_ui.h"
 #include "ui/ozone/public/ozone_platform.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -130,6 +133,20 @@ void ResizeFromNearestCorner(const std::string& socket,
                   window->address, {to.x(), to.y(), to.width(), to.height()}));
 }
 
+gfx::Size HyprlandSize(const gfx::Size& size) {
+  constexpr float kMinUiScale = 0.5f;
+  constexpr float kMaxUiScale = 3.0f;
+  float ui_scale = 1.0f;
+  if (display::Display::HasForceDeviceScaleFactor()) {
+    ui_scale = display::Display::GetForcedDeviceScaleFactor();
+  } else if (const auto* linux_ui = ui::LinuxUi::instance()) {
+    ui_scale = linux_ui->display_config().font_scale;
+  }
+  ui_scale = std::clamp(ui_scale, kMinUiScale, kMaxUiScale);
+  return gfx::Size(static_cast<int>(std::floor(size.width() * ui_scale)),
+                   static_cast<int>(std::floor(size.height() * ui_scale)));
+}
+
 constexpr char kPlacementKey[] = "ardia-picture-in-picture-placement";
 
 class HyprlandPlacement : public views::WidgetObserver,
@@ -150,7 +167,7 @@ class HyprlandPlacement : public views::WidgetObserver,
     resizes_->PostTask(
         FROM_HERE,
         base::BindOnce(&ResizeFromNearestCorner, socket_, identity_, getpid(),
-                       widget_->GetWindowBoundsInScreen().size(),
+                       HyprlandSize(widget_->GetWindowBoundsInScreen().size()),
                        display::Screen::Get()->GetAllDisplays()));
   }
 

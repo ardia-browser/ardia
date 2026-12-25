@@ -1917,6 +1917,9 @@ longer reached from the GPUI app.
   - one bounded Lua IPC request (`hl.dispatch(hl.dsp.window.move…)`) then moves an off-screen floating window into
     the monitor's work area with a 10-point inset. The correction allows for scale, rotation and reserved panels.
   - A visible window is left alone. Hiding, dragging, resizing or input cancels the attempt.
+  - Chromium divides a window's size by the desktop text scale. Display work areas and Hyprland's own sizes are not
+    divided, so a size is multiplied back before it goes to Hyprland. It is rounded down, because rounding to the
+    nearest pixel or up can make the window grow a little with each fit (#16688).
   - It writes no rules or config and changes no focus.
   - Without compatible IPC, the compositor keeps control. Other compositors, X11 and macOS are unchanged.
 

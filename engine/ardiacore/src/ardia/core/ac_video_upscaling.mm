@@ -201,6 +201,12 @@ void PowerAnswered(std::optional<bool> on_battery) {
   VideoUpscalingInputsChanged();
 }
 
+void ReadPowerIfUnsure() {
+  if (!State().power.known() || !State().power_source_token) {
+    ReadPower();
+  }
+}
+
 void Update() {
   Conditions& state = State();
   state.update_posted = false;
@@ -283,6 +289,10 @@ void StartVideoUpscaling() {
                                                      object:nil
                                                       queue:nil
                                                  usingBlock:^(NSNotification*) {
+                                                   if (State().stopped) {
+                                                     return;
+                                                   }
+                                                   ReadPowerIfUnsure();
                                                    VideoUpscalingInputsChanged();
                                                  }]];
   }

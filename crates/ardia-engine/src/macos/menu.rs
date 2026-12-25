@@ -118,7 +118,7 @@ pub struct MenuContext {
     pub recently_closed: Vec<MenuEntry>,
     pub recently_closed_groups: Vec<MenuEntry>,
     pub extensions: Vec<MenuEntry>,
-    pub bookmarks: MenuBookmarks,
+    pub bookmarks: std::sync::Arc<MenuBookmarks>,
     pub bookmarks_hidden: bool,
     pub show_onboarding: bool,
     pub video_tour: bool,

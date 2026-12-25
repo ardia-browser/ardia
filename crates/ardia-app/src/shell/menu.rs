@@ -149,6 +149,7 @@ pub(in crate::platform::app_shell) struct MenuState {
     sync_key: Option<MenuSyncKey>,
     pub(super) rebuilds: u64,
     pub(super) deferred: bool,
+    bookmarks: crate::menu_bridge::native::KeptBookmarkRows,
 }
 
 impl MenuState {
@@ -276,7 +277,12 @@ impl Shell {
         self.menus.pending = None;
         self.menus.deferred = false;
         self.menus.rebuilds = self.menus.rebuilds.wrapping_add(1);
-        let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
+        let bookmarks = self
+            .menus
+            .bookmarks
+            .rows(native::menu_bookmark_tree(&state));
+        let mut context =
+            native::menu_context_with(&state, &self.coordinator.recently_closed(), bookmarks.rows);
         context.extensions = self.coordinator.menu_extensions(&state);
         let marks = self.coordinator.menu_marks(&state);
         let coordinator = &self.coordinator;
@@ -298,7 +304,7 @@ impl Shell {
         let availability = initial_bar
             .as_ref()
             .map_or(0, |bar| native::availability_signature(bar, &available));
-        let signature = native::titled_signature(&context, &titles)
+        let signature = native::titled_signature(&context, bookmarks.hash, &titles)
             .wrapping_add(u64::from(on_top))
             .wrapping_add(native::marks_signature(&marks))
             .wrapping_add(availability)

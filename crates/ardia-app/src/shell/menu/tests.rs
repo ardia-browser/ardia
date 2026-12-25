@@ -454,6 +454,115 @@ fn sync_menu_skips_scroll_progress_ticks_and_updates_on_real_changes(
     assert_ne!(key_off, key_on);
 }
 
+#[gpui::test]
+fn menu_keeps_its_bookmark_rows_until_the_tree_space_or_setting_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use ardia_state::actions::{Action, PageUpdate};
+    use ardia_state::settings::SettingsPatch;
+    use ardia_state::windows::WindowKind;
+
+    fn check(shell: &mut super::Shell, cx: &mut gpui::TestAppContext, builds: usize, rows: usize) {
+        let syncs = shell.menu_rebuilds();
+        cx.update(|cx| shell.sync_menu(cx));
+        assert_eq!(shell.menu_rebuilds(), syncs + 1, "the menu was compared");
+        assert_eq!(shell.menus.bookmarks.builds, builds);
+        let state = shell.coordinator.shown_state();
+        let tree = crate::menu_bridge::native::menu_bookmark_tree(&state);
+        let kept = shell.menus.bookmarks.rows(tree);
+        assert_eq!(kept.rows.recent.len(), rows);
+        assert_eq!(
+            *kept.rows,
+            crate::menu_bridge::native::menu_bookmarks(&state)
+        );
+        assert_eq!(shell.menus.bookmarks.builds, builds, "a hit builds nothing");
+    }
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let profile = app.store().snapshot().profile_order[0].clone();
+    let add = |i: usize| {
+        app.dispatch_action(Action::AddBookmark {
+            profile: profile.clone(),
+            parent: None,
+            title: format!("Kept {i}"),
+            url: format!("https://kept-{i}.example/"),
+        })
+        .unwrap();
+    };
+    let show = |shown: bool| {
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("showBookmarks", shown),
+            from_sync: false,
+        })
+        .unwrap();
+    };
+    (0..3).for_each(add);
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    check(&mut shell, cx, 1, 3);
+    for i in 0..10 {
+        app.dispatch_action(Action::UpdatePage {
+            tab: world.front.clone(),
+            update: PageUpdate {
+                title: Some(format!("Page {i}")),
+                loading: Some(i % 2 == 0),
+                ..PageUpdate::default()
+            },
+        })
+        .unwrap();
+        check(&mut shell, cx, 1, 3);
+    }
+    let signature = shell.menus.signature;
+    add(3);
+    check(&mut shell, cx, 2, 4);
+    assert_ne!(shell.menus.signature, signature);
+    show(false);
+    check(&mut shell, cx, 2, 0);
+    show(true);
+    check(&mut shell, cx, 3, 4);
+    let work = app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    app.dispatch_action(Action::AddBookmark {
+        profile: work.clone(),
+        parent: None,
+        title: "Work".into(),
+        url: "https://work.example/".into(),
+    })
+    .unwrap();
+    check(&mut shell, cx, 3, 4);
+    let window = app.store().snapshot().window_order[0].clone();
+    for (space, builds, rows) in [(work, 4, 1), (profile.clone(), 5, 4)] {
+        app.dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: space,
+        })
+        .unwrap();
+        check(&mut shell, cx, builds, rows);
+    }
+    app.dispatch_action(Action::OpenWindow {
+        kind: WindowKind::Incognito,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap();
+    let state = app.shown_state();
+    let front = crate::menu_bridge::focused_window(&state).unwrap();
+    assert_eq!(
+        state.window(front.as_str()).unwrap().kind,
+        WindowKind::Incognito
+    );
+    check(&mut shell, cx, 5, 4);
+}
+
 #[test]
 fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
     use ardia_engine::macos::menu::{
@@ -522,7 +631,8 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
                     }]),
                 }],
                 other: Vec::new(),
-            },
+            }
+            .into(),
             ..MenuContext::default()
         };
         let mut bar = crate::menu_bridge::native::menu_bar(&context);

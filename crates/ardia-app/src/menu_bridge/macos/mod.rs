@@ -1,9 +1,11 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use ardia_engine::macos::menu::{
     MenuBar, MenuBookmark, MenuBookmarks, MenuContext, MenuEntry, ProfileEntry, dia_menu_bar,
 };
+use ardia_state::bookmarks::BookmarkTree;
 use ardia_state::{BrowserState, TabId};
 
 use crate::coordinator::AppCoordinator;
@@ -84,13 +86,65 @@ fn menu_bookmark_rows(
 
 pub const RECENT_BOOKMARKS_SHOWN: usize = 5;
 
-pub fn menu_bookmarks(state: &BrowserState) -> MenuBookmarks {
-    use ardia_state::bookmarks::BookmarkNode;
+pub fn menu_bookmark_tree(state: &BrowserState) -> Option<&Arc<BookmarkTree>> {
+    if !state.settings.show_bookmarks {
+        return None;
+    }
     let window = focused_window(state);
-    let profile = crate::menu_marks::bookmark_profile(state, window.as_ref());
-    let Some(tree) = state.bookmarks_of(&profile) else {
-        return MenuBookmarks::default();
-    };
+    state.bookmarks_of(&crate::menu_marks::bookmark_profile(state, window.as_ref()))
+}
+
+#[derive(Clone)]
+pub struct BookmarkRows {
+    pub rows: Arc<MenuBookmarks>,
+    pub hash: u64,
+}
+
+impl BookmarkRows {
+    fn new(rows: MenuBookmarks) -> Self {
+        let mut hasher = DefaultHasher::new();
+        rows.hash(&mut hasher);
+        Self {
+            rows: Arc::new(rows),
+            hash: hasher.finish(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct KeptBookmarkRows {
+    kept: Option<(Arc<BookmarkTree>, BookmarkRows)>,
+    #[cfg(test)]
+    pub(crate) builds: usize,
+}
+
+impl KeptBookmarkRows {
+    pub fn rows(&mut self, tree: Option<&Arc<BookmarkTree>>) -> BookmarkRows {
+        let Some(tree) = tree else {
+            self.kept = None;
+            return BookmarkRows::new(MenuBookmarks::default());
+        };
+        if let Some((kept, rows)) = &self.kept
+            && Arc::ptr_eq(kept, tree)
+        {
+            return rows.clone();
+        }
+        #[cfg(test)]
+        {
+            self.builds += 1;
+        }
+        let rows = BookmarkRows::new(tree_bookmarks(tree));
+        self.kept = Some((tree.clone(), rows.clone()));
+        rows
+    }
+}
+
+pub fn menu_bookmarks(state: &BrowserState) -> MenuBookmarks {
+    menu_bookmark_tree(state).map_or_else(MenuBookmarks::default, |tree| tree_bookmarks(tree))
+}
+
+fn tree_bookmarks(tree: &BookmarkTree) -> MenuBookmarks {
+    use ardia_state::bookmarks::BookmarkNode;
     let (bar, other) = (tree.bar(), tree.other());
     let mut recent: Vec<(ardia_state::Millis, MenuBookmark)> = tree
         .nodes()
@@ -130,6 +184,14 @@ pub fn menu_bookmarks(state: &BrowserState) -> MenuBookmarks {
 pub fn menu_context(
     state: &BrowserState,
     recently_closed: &[(ardia_state::EntryId, String)],
+) -> MenuContext {
+    menu_context_with(state, recently_closed, Arc::new(menu_bookmarks(state)))
+}
+
+pub fn menu_context_with(
+    state: &BrowserState,
+    recently_closed: &[(ardia_state::EntryId, String)],
+    bookmarks: Arc<MenuBookmarks>,
 ) -> MenuContext {
     use ardia_state::windows::WindowKind;
     let focused = focused_window(state);
@@ -178,25 +240,21 @@ pub fn menu_context(
             })
             .collect(),
         extensions: Vec::new(),
-        bookmarks: if state.settings.show_bookmarks {
-            menu_bookmarks(state)
-        } else {
-            MenuBookmarks::default()
-        },
+        bookmarks,
         bookmarks_hidden: !state.settings.show_bookmarks,
         show_onboarding: cfg!(debug_assertions),
         video_tour: ardia_state::commands::offers_video_tour(),
     }
 }
 
-pub fn signature(context: &MenuContext) -> u64 {
+pub fn signature(context: &MenuContext, bookmarks: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     context.profiles.hash(&mut hasher);
     context.windows.hash(&mut hasher);
     context.recently_closed.hash(&mut hasher);
     context.recently_closed_groups.hash(&mut hasher);
     context.extensions.hash(&mut hasher);
-    context.bookmarks.hash(&mut hasher);
+    bookmarks.hash(&mut hasher);
     context.bookmarks_hidden.hash(&mut hasher);
     hasher.finish()
 }
@@ -274,9 +332,9 @@ pub fn apply_availability(bar: &mut MenuBar, available: &dyn Fn(&str, Option<&st
     }
 }
 
-pub fn titled_signature(context: &MenuContext, titles: &[(&str, &str)]) -> u64 {
+pub fn titled_signature(context: &MenuContext, bookmarks: u64, titles: &[(&str, &str)]) -> u64 {
     let mut hasher = DefaultHasher::new();
-    signature(context).hash(&mut hasher);
+    signature(context, bookmarks).hash(&mut hasher);
     titles.hash(&mut hasher);
     hasher.finish()
 }

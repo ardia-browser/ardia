@@ -533,7 +533,7 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `openExtensionView` | `window.op` | `url, profile, kind, key` | `{tab}` | `open_extension_view` |
 | `restoreTab` | `window.op` | `state, profile, foreground, key, container?` | `{tab}` | `restore_tab` |
 | `duplicateTab` | `window.op` | `source` (key), `profile, foreground, key, container?` | `{tab}` | `duplicate_tab` |
-| `chromeWindowId` | `window.op` | `profile` | `{id}` | `chrome_window_id` |
+| `chromeWindowId` | `window.op` | `profile` | `{id}` | none; no Rust caller |
 | `executeChromeCommand` | `window.op` | `command, profile` | `{ok}` | `execute_chrome_command` |
 | every `TabCommand` not in `tab.call` (`setZoom`, `loadIfNeeded`, `closeDevTools`, `callPage`, `callFrame`, `grantUserActivation`, `deliverHeldPageMessages`, `exitPictureInPicture`, `exitFullscreen`, `exitExclusiveAccess`, `resolvePasswordPrompt`, `resolveAutofillPrompt`, `setPageColor`, `setContentsBackgroundColor`, `noteInShownSlot`, `setTemporary`, `setTemporarySource`, `setPopupMaxHeight` for extension popups, `executeJavaScript` with `frame`) | `tab.op` | the command's fields | `{ok}` | `tab_command` |
 | every `TabAction` (`discard`, `unloadKeepingHistory`, `showCastDialog`, `showAutofillSuggestions`, `stopCapture`, `hasLiveFrame`, `executeChromeCommand`, `shareThisTabInsteadFor`, `openPopupWindow`) | `tab.op` | the action's fields (`capturer`/`opener` as keys, `home` as a `windowHandle` string) | `true`/`false` | `tab_action` |
@@ -570,19 +570,19 @@ profile is already loaded (the prompt came from its page), so the profile-loadin
 
 ### Coverage
 
-`BrowserEngine` (`crates/ardia-engine/src/lib.rs`) has 122 methods. 62 of them are engine-facing primitives (the 51
+`BrowserEngine` (`crates/ardia-engine/src/lib.rs`) has 121 methods. 61 of them are engine-facing primitives (the 50
 without a default body, plus 11 defaulted ones an engine overrides: tracing, CLI holds, sleep/wake, cover/uncover,
 the DevTools layout, secret services, the file chooser and the terminate hook). The rest are provided wrappers over
 `global`, `tab_command`, `window_command` and `profile_command`, which follow whatever their primitive does.
 
-| Of the 61 primitives | Count | Methods |
+| Of the 60 primitives | Count | Methods |
 |---|---|---|
 | Served by v1 verbs or app state today | 25 (5 only in part) | `run_with_args`, `is_started`, `quit`, `query` (part), `default_profile`, `load_profile`, `profile_info`, `profile_command` (part), `window_info`, `native_window_handle`, `window_host_view`, `window_command` (part), `open_tab`, `adopt_tab`, `can_adopt_tab`, `tabs_for_profile`, `tab_info`, `navigation_entries`, `security_info`, `tab_command` (part), `tab_action` (part), `sleep_if_hidden`, `evaluate_js`, `call_service`, `call_service_secret` |
 | Served by an engine service on every OS | 2 | `begin_tracing`, `end_tracing` ([Adding an engine action](#adding-an-engine-action)) |
-| Served by the new `op` verbs | 29, and they complete the 5 partial ones | `set_page_script`, `global`, `hold_tabs_for_cli`, `off_the_record_profile`, `load_component_extension`, `sleep_idle_profile`, `unload_idle_profile`, `fetch_icon`, `clear_browsing_data`, `open_extension_view`, `restore_tab`, `duplicate_tab`, `chrome_window_id`, `execute_chrome_command`, `native_view_handle`, `devtools_view_handle`, `password_prompt`, `autofill_prompt`, `sleep_if_unused`, `wake_if_sleeping`, `execute_extension_action`, `extension_action_states`, `side_panel_url`, `ask_before_leaving`, `enter_pip`, `cover_page`, `uncover_page`, `devtools_call`, `devtools_layout` |
+| Served by the new `op` verbs | 28, and they complete the 5 partial ones | `set_page_script`, `global`, `hold_tabs_for_cli`, `off_the_record_profile`, `load_component_extension`, `sleep_idle_profile`, `unload_idle_profile`, `fetch_icon`, `clear_browsing_data`, `open_extension_view`, `restore_tab`, `duplicate_tab`, `execute_chrome_command`, `native_view_handle`, `devtools_view_handle`, `password_prompt`, `autofill_prompt`, `sleep_if_unused`, `wake_if_sleeping`, `execute_extension_action`, `extension_action_states`, `side_panel_url`, `ask_before_leaving`, `enter_pip`, `cover_page`, `uncover_page`, `devtools_call`, `devtools_layout` |
 | App-side, no verb | 2 | `create_window` (a hidden page window: on Windows the app makes an invisible `WS_POPUP` and attaches it; on Linux it asks the host's `window.hidden` verb for a hidden parent; a visible window is a GPUI window the app `attachWindow`s), `choose_files_to_open` (GPUI's platform dialog) |
 
-Outside the 61, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
+Outside the 60, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
 `op` verbs) answers every [question](#questions) from it, the way `answer_question` does on the Mac.
 | Mac only for now | 3 | `page_view` and `set_scroll_observer` (both name an `NSView`; see [Open questions](#open-questions)), `ask_before_terminating`'s AppKit hook (desktop uses the `askBeforeTerminating` op and the `holdsTerminate` question) |
 

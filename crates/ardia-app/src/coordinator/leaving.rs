@@ -68,67 +68,62 @@ pub(super) async fn ask_page(
 pub(super) async fn end_silent_pages(
     me: &Weak<AppCoordinator>,
     engine: &Arc<dyn BrowserEngine>,
-    pages: &mut Vec<SilentPage>,
-    closes_with_them: impl Fn(&AppCoordinator) -> Option<Vec<TabId>>,
-) -> Option<TabId> {
-    let tasks = loop {
+    silent: &mut Vec<SilentPage>,
+    staying: &mut Vec<TabId>,
+    closes: impl Fn(&AppCoordinator, &[TabId]) -> Vec<TabId>,
+) -> Vec<(TabId, EngineTabId)> {
+    let ends = |app: &AppCoordinator, closing: &[TabId], page: &SilentPage| {
+        closing.contains(&page.tab) || app.store().read(|s| s.tab(page.tab.as_str()).is_none())
+    };
+    let mut leaving = Vec::new();
+    while let Some(app) = me.upgrade() {
+        let closing = closes(&app, staying);
+        if !silent.iter().any(|page| ends(&app, &closing, page)) {
+            break;
+        }
+        drop(app);
         let tasks = engine.call_service("ac_tasks_list", "", "{}").await;
-        let mut waited = false;
-        let mut index = 0;
-        while let Some(silent) = pages.get_mut(index) {
-            let mut given = silent.reply.try_take();
-            if given.is_none() && question_shown(me, silent.page) {
-                given = Some((&mut silent.reply).await);
-                waited = true;
+        let answered = answered_late(me, silent).await;
+        let Some(app) = me.upgrade() else {
+            break;
+        };
+        if let Some((page, leaves)) = answered {
+            if leaves {
+                app.page_leaves(page.page);
+                leaving.push((page.tab, page.page));
+            } else {
+                app.page_stays(&page.tab, page.page);
+                staying.push(page.tab);
             }
-            match given.map(answer) {
-                None => index += 1,
-                Some(Answer::Stays) => return Some(pages.remove(index).tab),
-                Some(_) => drop(pages.remove(index)),
-            }
+            continue;
         }
-        if !waited {
-            break tasks;
+        let closing = closes(&app, staying);
+        let (ending, kept) = std::mem::take(silent)
+            .into_iter()
+            .partition(|page: &SilentPage| ends(&app, &closing, page));
+        *silent = kept;
+        if !ending.is_empty() {
+            app.end_processes(engine, &tasks.unwrap_or_default(), &ending, &closing);
         }
-    };
-    let app = me.upgrade()?;
-    let close_together = closes_with_them(&app)?;
-    let pages = std::mem::take(pages);
-    let session = |page: EngineTabId| {
-        engine
-            .tab_info(page)
-            .ok()
-            .map(|info| i64::from(info.tab_id))
-    };
-    let closing: Vec<i64> = pages
-        .iter()
-        .filter_map(|silent| session(silent.page))
-        .collect();
-    let leaving: Vec<EngineTabId> = {
-        let bridge = app.bridge.lock();
-        let together = close_together
-            .iter()
-            .filter_map(|tab| bridge.tabs.by_left(tab));
-        bridge
-            .closing_tabs
-            .iter()
-            .chain(together)
-            .copied()
-            .collect()
-    };
-    let going: Vec<i64> = leaving
-        .into_iter()
-        .filter_map(session)
-        .chain(closing.iter().copied())
-        .collect();
-    let own = tasks.map_or_else(
-        |_| Vec::new(),
-        |tasks| processes_of_only(&tasks, &closing, &going),
-    );
-    let tabs: Vec<&TabId> = pages.iter().map(|silent| &silent.tab).collect();
-    log::warn!("{tabs:?} don't answer, so their processes end: {own:?}");
-    for process in own {
-        end_process(process);
+        leaving.extend(ending.into_iter().map(|silent| (silent.tab, silent.page)));
+        break;
+    }
+    leaving
+}
+
+async fn answered_late(
+    me: &Weak<AppCoordinator>,
+    silent: &mut Vec<SilentPage>,
+) -> Option<(SilentPage, bool)> {
+    for index in 0..silent.len() {
+        let page = &mut silent[index];
+        let mut given = page.reply.try_take();
+        if given.is_none() && question_shown(me, page.page) {
+            given = Some((&mut page.reply).await);
+        }
+        if let Some(given) = given {
+            return Some((silent.remove(index), given.unwrap_or(true)));
+        }
     }
     None
 }
@@ -139,9 +134,52 @@ fn question_shown(me: &Weak<AppCoordinator>, page: EngineTabId) -> bool {
 }
 
 impl AppCoordinator {
+    fn end_processes(
+        &self,
+        engine: &Arc<dyn BrowserEngine>,
+        tasks: &Value,
+        ending: &[SilentPage],
+        closing: &[TabId],
+    ) {
+        let (closed, together) = {
+            let bridge = self.bridge.lock();
+            let together: Vec<(EngineTabId, bool)> = closing
+                .iter()
+                .filter_map(|tab| bridge.tabs.by_left(tab))
+                .map(|page| {
+                    let agreed = bridge.leave_states.get(page) == Some(&LeaveState::Confirmed);
+                    (*page, agreed)
+                })
+                .collect();
+            (bridge.closing_tabs.clone(), together)
+        };
+        let session = |page: EngineTabId| Some(i64::from(engine.tab_info(page).ok()?.tab_id));
+        let hung: Vec<i64> = ending
+            .iter()
+            .filter_map(|silent| session(silent.page))
+            .collect();
+        let sure_to_close = together.into_iter().filter_map(|(page, agreed)| {
+            let info = engine.tab_info(page).ok()?;
+            (agreed || !info.asks_before_leaving).then(|| i64::from(info.tab_id))
+        });
+        let going: Vec<i64> = closed
+            .into_iter()
+            .filter_map(session)
+            .chain(sure_to_close)
+            .chain(hung.iter().copied())
+            .collect();
+        let own = processes_of_only(tasks, &hung, &going);
+        let tabs: Vec<&TabId> = ending.iter().map(|silent| &silent.tab).collect();
+        log::warn!("{tabs:?} don't answer, so their processes end: {own:?}");
+        for process in own {
+            end_process(process);
+        }
+    }
+
     pub(super) fn keep_open_questions(&self, pages: Vec<SilentPage>) {
-        for SilentPage { page, reply, .. } in pages {
+        for SilentPage { tab, page, reply } in pages {
             let shown = self.leave_question_shown(page);
+            self.page_stays(&tab, page);
             let question = OpenQuestion { reply, shown };
             self.bridge.lock().open_questions.insert(page, question);
         }
@@ -169,7 +207,7 @@ impl AppCoordinator {
     }
 }
 
-fn processes_of_only(tasks: &Value, closing: &[i64], going: &[i64]) -> Vec<u32> {
+fn processes_of_only(tasks: &Value, hung: &[i64], going: &[i64]) -> Vec<u32> {
     let mut processes: HashMap<u32, (bool, bool)> = HashMap::new();
     for task in tasks["tasks"].as_array().into_iter().flatten() {
         let Some(process) = task["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) else {
@@ -180,7 +218,7 @@ fn processes_of_only(tasks: &Value, closing: &[i64], going: &[i64]) -> Vec<u32> 
             let Some(tab) = tab.as_i64() else {
                 continue;
             };
-            *own |= closing.contains(&tab) && task["type"] == "renderer";
+            *own |= hung.contains(&tab) && task["type"] == "renderer";
             *shared |= !going.contains(&tab);
         }
     }

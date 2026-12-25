@@ -1,6 +1,8 @@
 use crate::fast::deferred::Deferred;
 #[cfg(not(target_family = "wasm"))]
 use crate::fast::deferred::Warmup;
+#[cfg(not(target_family = "wasm"))]
+use crate::fast::device_recovery::{DeviceRecovery, RecoveryPace, with_pace};
 use crate::fast::pipelines::{
     DeferredPipeline, DeferredShader, Shaders, count_build, deferred_shader,
 };
@@ -138,6 +140,7 @@ pub(crate) struct WgpuPipelines {
     pub(crate) subpixel_sprites: Option<DeferredPipeline>,
     pub(crate) poly_sprites: DeferredPipeline,
     pub(crate) native_views: DeferredPipeline,
+    pub(crate) frame_blur: DeferredPipeline,
     #[allow(dead_code)]
     surfaces: DeferredPipeline,
     pub(crate) premultiplied_alpha: bool,
@@ -155,6 +158,7 @@ impl WgpuPipelines {
             self.subpixel_sprites.as_ref(),
             Some(&self.poly_sprites),
             Some(&self.native_views),
+            Some(&self.frame_blur),
             Some(&self.path_tiles),
             Some(&self.underlines),
         ]
@@ -291,6 +295,7 @@ pub struct WgpuRenderer {
     pub(crate) atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
+    transparent: bool,
     max_texture_size: u32,
     pub(crate) is_bgr: bool,
     failed_frame_count: u32,
@@ -500,7 +505,8 @@ impl WgpuRenderer {
         }
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -554,6 +560,7 @@ impl WgpuRenderer {
             atlas,
             transparent_alpha_mode,
             opaque_alpha_mode,
+            transparent: config.transparent,
             max_texture_size,
             is_bgr: false,
             failed_frame_count: 0,
@@ -918,6 +925,19 @@ impl WgpuRendererCore {
             &shaders.main,
         );
 
+        let frame_blur = create_pipeline(
+            "frame_blur",
+            "vs_quad",
+            "fs_frame_blur",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&layouts.texture),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            false,
+            &shaders.main,
+        );
+
         let opaque_quads = create_pipeline(
             "opaque_quads",
             "vs_opaque_quad",
@@ -1057,6 +1077,7 @@ impl WgpuRendererCore {
             subpixel_sprites,
             poly_sprites,
             native_views,
+            frame_blur,
             surfaces,
             premultiplied_alpha,
             shaders,
@@ -1116,6 +1137,7 @@ impl WgpuRenderer {
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
+        self.transparent = transparent;
         let new_alpha_mode = if transparent {
             self.transparent_alpha_mode
         } else {
@@ -1152,6 +1174,12 @@ impl WgpuRenderer {
 
     pub fn sprite_atlas(&self) -> &Arc<WgpuAtlas> {
         &self.atlas
+    }
+
+    pub fn blurs_painted_frame(&self) -> bool {
+        self.surface_config
+            .usage
+            .contains(wgpu::TextureUsages::COPY_SRC)
     }
 
     pub fn supports_dual_source_blending(&self) -> bool {
@@ -2234,6 +2262,7 @@ impl WgpuRenderer {
         let width = (config.size.width.0 as u32).max(1);
         let height = (config.size.height.0 as u32).max(1);
 
+        self.transparent = config.transparent;
         let alpha_mode = if config.transparent {
             self.transparent_alpha_mode
         } else {
@@ -2293,7 +2322,43 @@ impl WgpuRenderer {
     /// - The first window to call this will recreate the shared context
     /// - Subsequent windows will adopt the already-recovered context
     #[cfg(not(target_family = "wasm"))]
-    pub fn recover<W>(&mut self, window: &W) -> anyhow::Result<()>
+    pub fn recover<W>(&mut self, window: &W) -> DeviceRecovery
+    where
+        W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+    {
+        let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
+        let lost = gpu_context
+            .borrow()
+            .as_ref()
+            .filter(|context| context.device_lost())
+            .map(WgpuContext::draws_in_software);
+        if let Some(software) = lost {
+            log::warn!("GPU device lost, recreating context...");
+            *gpu_context.borrow_mut() = None;
+            crate::fast::dynamic_textures::release_lost_device();
+            with_pace(|pace| pace.lost(software, std::time::Instant::now()));
+        }
+        if gpu_context.borrow().is_none() {
+            self.state = RendererState::Released;
+            if let Some(wait) = with_pace(|pace| pace.wait(std::time::Instant::now())) {
+                return DeviceRecovery::RetryIn(wait);
+            }
+        }
+        match self.try_recover(window) {
+            Ok(()) => {
+                with_pace(RecoveryPace::recovered);
+                DeviceRecovery::Recovered
+            }
+            Err(error) => {
+                let wait = with_pace(|pace| pace.failed(std::time::Instant::now()));
+                log::warn!("GPU recovery failed, trying again in {wait:?}: {error}");
+                DeviceRecovery::RetryIn(wait)
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn try_recover<W>(&mut self, window: &W) -> anyhow::Result<()>
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
@@ -2314,31 +2379,20 @@ impl WgpuRenderer {
                 width: gpui::DevicePixels(self.surface_config.width as i32),
                 height: gpui::DevicePixels(self.surface_config.height as i32),
             },
-            transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
+            transparent: self.transparent,
             preferred_present_mode: Some(self.surface_config.present_mode),
         };
 
         let surface = if needs_new_context {
-            log::warn!("GPU device lost, recreating context...");
-
-            // Drop old resources to release Arc<Device>/Arc<Queue> and GPU resources
             self.state = RendererState::Released;
-            *gpu_context.borrow_mut() = None;
-            crate::fast::dynamic_textures::release_lost_device();
-
-            // Wait briefly for the GPU driver to stabilize, then try to
-            // recreate the context without software renderers. If this fails
-            // the caller should request another frame and retry — the real GPU
-            // may need more time to come back (e.g. after suspend/resume).
-            std::thread::sleep(std::time::Duration::from_millis(350));
-
             let instance = WgpuContext::instance(Some(Box::new(window.clone())));
             let surface = create_surface(&instance, window_handle.as_raw())?;
-            let new_context = WgpuContext::new_rejecting_software(
+            let new_context = WgpuContext::recreate(
                 instance,
                 &surface,
                 &config,
                 self.compositor_gpu,
+                with_pace(|pace| pace.rejects_software()),
             )?;
             *gpu_context.borrow_mut() = Some(new_context);
             surface
@@ -2628,6 +2682,12 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
         scene: &Scene,
         size: Size<DevicePixels>,
     ) -> anyhow::Result<image::RgbaImage> {
+        anyhow::ensure!(
+            !scene.holds_groups(),
+            "the image would miss what the window painted as groups, which this renderer doesn't \
+             draw: call set_window_composites_opacity_groups(window, false), then paint the \
+             window again before taking the image"
+        );
         self.render(scene, size)?;
         self.read_image()
     }

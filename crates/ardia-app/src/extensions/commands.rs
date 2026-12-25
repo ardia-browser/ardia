@@ -6,8 +6,12 @@ use crate::coordinator::AppCoordinator;
 impl AppCoordinator {
     pub(crate) fn run_extension_command(&self, command: ExtensionCommand) {
         match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
-                self.run_extension_action(&tab, &extension_id);
+            ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id,
+                anchor,
+            } => {
+                self.run_extension_action(&tab, &extension_id, anchor);
             }
             ExtensionCommand::SetPinned {
                 window,
@@ -15,6 +19,9 @@ impl AppCoordinator {
                 pinned,
             } => self.pin_extension(&window, &extension_id, pinned),
             ExtensionCommand::ClosePopup(window) => self.close_popup(&window),
+            ExtensionCommand::LimitPopupHeight { window, height } => {
+                self.limit_popup_height(&window, height);
+            }
             ExtensionCommand::FocusExtensionView(window, view) => {
                 self.focus_extension_view(&window, view);
             }

@@ -29,6 +29,7 @@
 #include "ardia/win/page_links.h"
 #include "ardia/win/profiles.h"
 #include "ardia/win/renderer_efficiency.h"
+#include "ardia/win/start_failure.h"
 #include "ardia/win/test_gate.h"
 #include "ardia/win/webui/webui_mode.h"
 #include "ardia/win/webui/webui_shell.h"
@@ -350,6 +351,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kRustParsers);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
@@ -508,15 +511,18 @@ bool PreTranslate(const MSG& msg) {
   return taken;
 }
 
-void ShowStartFailureAndQuit(const std::wstring& reason) {
+static_assert(start_failure::kFileMissing == ERROR_MOD_NOT_FOUND);
+static_assert(start_failure::kInvalidImageHash == ERROR_INVALID_IMAGE_HASH);
+static_assert(start_failure::kDisabledByPolicy ==
+              ERROR_ACCESS_DISABLED_BY_POLICY);
+static_assert(start_failure::kIntegrityPolicyViolation ==
+              ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION);
+
+void ShowStartFailureAndQuit(const std::wstring& reason,
+                             const std::wstring& advice) {
   if (!IsBackgroundLaunch()) {
-    const std::wstring log = LaunchLogPath();
-    std::wstring text = L"Ardia couldn't start.\n\n" + reason +
-                        L"\n\nInstalling Ardia again from ardia.dev usually "
-                        L"fixes this.";
-    if (!log.empty()) {
-      text += L" The details are in " + log + L".";
-    }
+    const std::wstring text =
+        start_failure::DialogText(reason, advice, LaunchLogPath());
     ::MessageBoxW(nullptr, text.c_str(), L"Ardia",
                   MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL |
                       MB_TOPMOST);
@@ -524,12 +530,13 @@ void ShowStartFailureAndQuit(const std::wstring& reason) {
   QuitApp();
 }
 
-void FailStart(const std::wstring& reason) {
+void FailStart(const std::wstring& reason,
+               const std::wstring& advice = start_failure::kInstallAgain) {
   MarkStartSettled();
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason));
+      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason, advice));
 }
 
 std::wstring AppRefusal(HMODULE module, int result) {
@@ -589,12 +596,8 @@ bool StartApp() {
                    : ::LoadLibraryExW(path.c_str(), nullptr, load_flags);
   if (!app.module) {
     const DWORD error = path.empty() ? ERROR_MOD_NOT_FOUND : ::GetLastError();
-    FailStart(error == ERROR_MOD_NOT_FOUND
-                  ? L"A file Ardia needs is missing from its folder "
-                    L"(Windows error 126)."
-                  : L"Ardia's app library could not be loaded (Windows "
-                    L"error " +
-                        std::to_wstring(error) + L").");
+    FailStart(start_failure::LibraryReason(error),
+              start_failure::LibraryAdvice(error));
     return false;
   }
   auto start = reinterpret_cast<ArdiaAppStartFunction>(
@@ -906,6 +909,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               ardia_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             ardia_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            ardia_win::launch_features::kRustParsers);
   ardia::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);

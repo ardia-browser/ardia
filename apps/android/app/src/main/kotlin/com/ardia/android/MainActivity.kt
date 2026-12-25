@@ -38,6 +38,7 @@ import com.ardia.mobile.validateExternalUrl
 import com.ardia.phone.HostTrips
 import com.ardia.phone.InsetHold
 import com.ardia.phone.NativePictureInPicture
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as ArdiaRustApp
     private var browser: Browser? = null
     private var choosing: PageRequest? = null
+    private val drawn = MutableStateFlow(false)
 
     @Volatile
     private var away = false
@@ -69,10 +71,10 @@ class MainActivity : ComponentActivity() {
         preferHighRefreshRate()
         if (savedInstanceState == null) app.pendingIntent.value = intent
         NativePictureInPicture.created(this)
-        AppUpdates.noteLaunchIntent(this, intent)
+        if (AppUpdates.noteLaunchIntent(this, intent)) app.launchSearchDecided = true
         setContent {
             Box(Modifier.fillMaxSize()) {
-                AppRoot(app, ::chooseFor)
+                AppRoot(app, ::chooseFor, onDrawn = { drawn.value = true })
                 ElementZapLayer(app)
             }
         }
@@ -102,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 launch { ready.externalLinks.collect(::openOutside) }
                 app.settled.first { it }
                 AppIcons.markTask(this@MainActivity)
+                if (app.opensSearchOnLaunch(ready, drawn)) ready.newTab()
                 app.pendingIntent.collect { next ->
                     if (next != null) {
                         app.pendingIntent.value = null
@@ -149,7 +152,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        AppUpdates.noteLaunchIntent(this, intent)
+        if (AppUpdates.noteLaunchIntent(this, intent)) app.launchSearchDecided = true
         app.pendingIntent.value = intent
     }
 
@@ -293,7 +296,7 @@ class MainActivity : ComponentActivity() {
         AppUpdates.cameToFront(this)
         browser?.let {
             it.engine.enterFront()
-            app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { it.runAutoArchive() }
+            it.runAutoArchive()
         }
     }
 

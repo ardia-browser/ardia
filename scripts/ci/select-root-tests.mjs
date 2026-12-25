@@ -498,7 +498,7 @@ function stopWithChildren(child) {
   const rows = table.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
   const family = [child.pid];
   for (const parent of family) family.push(...rows.filter(([, ppid]) => ppid === parent).map(([pid]) => pid));
-  for (const pid of family) {
+  for (const pid of [...family, -child.pid]) {
     try {
       process.kill(pid, "SIGKILL");
     } catch {}
@@ -518,11 +518,14 @@ function runTestFile(file) {
       file,
     ], {
       stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
     });
+    let timedOut = false;
     child.stdout.on("data", (chunk) => chunks.push(chunk));
     child.stderr.on("data", (chunk) => chunks.push(chunk));
     const limit = Number(process.env.ROOT_TEST_FILE_TIMEOUT_MS) || FILE_TIMEOUT_MS;
     const deadline = setTimeout(() => {
+      timedOut = true;
       chunks.push(Buffer.from(`\n${file} didn't finish within ${limit / 1000} s, so it was stopped\n`));
       stopWithChildren(child);
       child.stdout.destroy();
@@ -536,7 +539,7 @@ function runTestFile(file) {
       const surprises = process.env.CI ? skips.filter(({ reason }) => !skipExpected(reason) || macSkipLeftOut(file, readFileSync(file, "utf8"), reason)) : [];
       resolve({
         file,
-        code: (code ?? 1) || Number(surprises.length > 0),
+        code: (code ?? 1) || Number(timedOut || surprises.length > 0),
         signal,
         durationMs: Date.now() - started,
         output,

@@ -472,6 +472,19 @@ test("a test file that hangs is stopped and named", (t) => {
   assert.equal(isAlive(Number(readFileSync(join(cwd, "pid"), "utf8"))), false, "the hung test itself is stopped too");
 });
 
+test("a file whose test ends but leaves a process holding its output fails, and that process is stopped", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "checks-left-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
+  writeFileSync(join(cwd, "leaves.test.mjs"), 'import { spawnSync } from "node:child_process"; import { test } from "node:test"; test("leaves", () => { spawnSync("sh", ["-c", "sleep 60 & echo $! >pid"], { stdio: "inherit" }); });');
+  const { status, stderr } = spawnSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], { cwd, env: { PATH: process.env.PATH, ROOT_TEST_FILE_TIMEOUT_MS: "2500" }, encoding: "utf8", timeout: 30_000 });
+  const left = Number(readFileSync(join(cwd, "pid"), "utf8"));
+  t.after(() => isAlive(left) && process.kill(left, "SIGKILL"));
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /leaves\.test\.mjs didn't finish within 2\.5 s, so it was stopped/);
+  assert.equal(isAlive(left), false, "a process whose launcher has exited is stopped too");
+});
+
 test("a root test failure with an open issue names that issue", () => {
   const [notice, ...rest] = knownIssueNotices("Error: ci-status watchers still run in /tmp/x:\n1 python3");
   assert.match(notice, /^::notice::KNOWN ISSUE #15849: .*\/issues\/15849$/);
@@ -546,6 +559,10 @@ test("the Mac job starts on every file that selects a test, and plans from the s
   const sources = macSources();
   const missed = trackedFiles().filter((file) => !triggers.some((trigger) => trigger.test(file)) && macTestFiles({ changedFiles: [file], sources }).length);
   assert.deepEqual(missed, []);
+  for (const glob of allGlobs) {
+    const added = glob.replace("**/", "new/").replace("*", "new");
+    assert.ok(triggers.some((trigger) => trigger.test(added)), `a Mac-only test added at ${added} starts the workflow`);
+  }
   assert.equal(jobs.plan.steps[0].with["sparse-checkout"], read("checks.yml").jobs.changes.steps[0].with["sparse-checkout"]);
   assert.equal(jobs.plan["runs-on"], "ubuntu-24.04");
   assert.equal(jobs.test.if, "${{ !cancelled() && needs.plan.outputs.mac == 'true' }}");

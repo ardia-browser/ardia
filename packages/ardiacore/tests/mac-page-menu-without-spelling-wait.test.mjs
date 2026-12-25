@@ -45,7 +45,7 @@ template <class T> struct Once {
 struct Url { bool given = false; bool is_empty() const { return !given; } };
 namespace blink::mojom { enum class FormControlType { kInputPassword, kInputText }; }
 namespace content {
-struct RenderFrameHost { static RenderFrameHost* FromID(int); };
+struct RenderFrameHost { static RenderFrameHost* FromID(int); bool IsActive() const; };
 using GlobalRenderFrameHostId = int;
 struct ContextMenuParams {
   std::u16string selection_text, misspelled_word;
@@ -54,8 +54,9 @@ struct ContextMenuParams {
   std::map<std::string, std::string> properties;
 };
 }
-static bool frame_open = true;
-content::RenderFrameHost* content::RenderFrameHost::FromID(int) { static RenderFrameHost one; return frame_open ? &one : nullptr; }
+static bool frame_open = true, frame_kept = false;
+content::RenderFrameHost* content::RenderFrameHost::FromID(int) { static RenderFrameHost one; return frame_open || frame_kept ? &one : nullptr; }
+bool content::RenderFrameHost::IsActive() const { return frame_open; }
 struct RenderViewContextMenuBase { int page; bool learned; };
 struct RenderViewContextMenuMac {
   static constexpr char kUserAddedWordProperty[] = "ardia_user_added_word";
@@ -128,7 +129,8 @@ int main() {
   const int kinds = 6, length = 6;
   long total = 1, runs = 0, missing = 0, twice = 0, wrong = 0, late = 0;
   for (int i = 0; i < length; i++) total *= kinds;
-  for (long code = 0; code < total; code++) {
+  for (bool kept : {false, true}) for (long code = 0; code < total; code++) {
+    frame_kept = kept;
     ACViewDelegate view;
     answers.clear();
     shown.clear();
@@ -191,16 +193,18 @@ const without = (from, to) => {
 };
 
 test("a page's menu opens once for the last click, with the right answer or without one after the time limit", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
-  const [now, anyAnswer, noLimit] = await Promise.all([
+  const [now, anyAnswer, noLimit, anyPage] = await Promise.all([
     run(waiting),
     run(without("menu != last_menu_ || !waiting_menu_", "!waiting_menu_")),
     run(without("    learned_word_timer_.Start(", "    if (false) learned_word_timer_.Start(")),
+    run(without(" || !frame->IsActive()", "")),
   ]);
   const [runs, missing, twice, wrong, late, needless, atOnce, askedOnMain, ms] = now;
-  assert.equal(runs, 6 ** 6, "every order of six clicks, answers, time limits and closed pages");
+  assert.equal(runs, 2 * 6 ** 6, "every order of six clicks, answers, time limits and pages that close or stay in the back-forward cache");
   assert.deepEqual({ missing, twice, wrong, late, askedOnMain }, { missing: 0, twice: 0, wrong: 0, late: 0, askedOnMain: 0 });
   assert.deepEqual({ needless, atOnce }, { needless: 0, atOnce: 5 }, "a link, a misspelled word, a password field, spaces and no selection ask nothing and open at once");
   assert.ok(ms >= 600 && ms <= 1000, "the first question of a session takes up to about 500 ms, and the item must not go missing then");
   assert.ok(anyAnswer[3] > 0, "an answer for an earlier click must not count for the next one");
+  assert.ok(anyPage[3] > 0, "a page the person has left gets no menu");
   assert.equal(noLimit[1], 0, "without the limit the menu still opens once the answer comes");
 });

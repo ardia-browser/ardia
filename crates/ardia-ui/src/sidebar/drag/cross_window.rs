@@ -2,7 +2,7 @@ use super::*;
 use crate::sidebar::strip_drag::{self, Landing, Release};
 use ardia_state::WindowId;
 
-pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
+pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome, strip_cover: f32) -> E {
     let source = c.window.id.clone();
     let store = c.host.store().clone();
     let emit = c.emit.clone();
@@ -16,7 +16,7 @@ pub fn track_cross_window<E: InteractiveElement>(root: E, c: &Chrome) -> E {
             }
         }
     };
-    let page = carried_tab::PageAbove::of(c);
+    let page = carried_tab::PageAbove::of(c, strip_cover);
     root.on_drag_move::<TabDrag>(move |event, win, cx| {
         note_cross_move(&source, &store, &emit, page, event, win, cx);
     })

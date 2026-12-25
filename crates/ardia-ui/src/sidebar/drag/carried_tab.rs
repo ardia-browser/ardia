@@ -1,7 +1,7 @@
 use ardia_state::WindowId;
 
 use super::*;
-use crate::sidebar::strip_drag;
+use crate::sidebar::{dock_drag, strip_drag, tab_strip};
 use crate::window::layout::Rect;
 
 thread_local! {
@@ -15,17 +15,11 @@ pub struct PageAbove {
 }
 
 impl PageAbove {
-    pub fn of(c: &Chrome) -> Option<Self> {
-        let page = c.layout.page();
-        let toolbar = c.layout.toolbar.max(0.0);
+    pub fn of(c: &Chrome, strip_cover: f32) -> Option<Self> {
+        let card = tab_strip::peeked_card(c.layout.card, strip_cover);
         let frame = ardia_theme::layout::CARD_INSET;
         c.host.tracks_page_slots().then(|| Self {
-            card: Rect::new(
-                page.x - frame,
-                page.y - toolbar,
-                page.w + 2.0 * frame,
-                page.h + toolbar + frame,
-            ),
+            card: Rect::new(card.x - frame, card.y, card.w + 2.0 * frame, card.h + frame),
             floating: c.layout.floating_band(),
         })
     }
@@ -44,9 +38,12 @@ pub fn carried_out(window: &WindowId) -> Option<TabId> {
     strip_drag::with(|c| {
         let point = c.point.filter(|_| c.from.as_ref() == Some(window))?;
         let source = c.windows.get(window)?;
-        c.tab
-            .clone()
-            .filter(|_| BEHIND_PAGE.get() || !source.contains(point))
+        if source.contains(point)
+            && (!BEHIND_PAGE.get() || dock_drag::ghost_hidden(window.as_str()))
+        {
+            return None;
+        }
+        c.tab.clone()
     })
 }
 

@@ -1,6 +1,7 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px, size};
 
 use super::support::{Browser, SteppedClock, id_selector, tab_selector, top_strip};
+use crate::sidebar::dock_drag;
 
 const CARRIED: &str = "carried-tab";
 
@@ -22,6 +23,7 @@ fn off_center(tab: Bounds<Pixels>) -> Point<Pixels> {
 
 enum Source {
     Tab,
+    Dock,
     Selection,
     Pane(Point<Pixels>),
 }
@@ -46,8 +48,24 @@ fn carry(
     assert_eq!(
         browser.bounds(cx, CARRIED),
         None,
-        "inside its own window the usual ghost is enough"
+        "the strip or sidebar already draws the dragged tab"
     );
+    if matches!(source, Source::Dock) {
+        let x = start.x + px(dock_drag::DOCK_PITCH);
+        let lift = px(ardia_theme::layout::tab_strip::CARD_TOP + dock_drag::DOCK_LIFT_SLOP);
+        for y in [start.y, lift] {
+            step(cx, point(x, y));
+            assert!(dock_drag::ghost_hidden(browser.window.as_str()));
+            assert_eq!(
+                browser.bounds(cx, CARRIED),
+                None,
+                "pin still in the dock at {y:?}"
+            );
+        }
+        let lifted = point(x, lift + px(1.));
+        step(cx, lifted);
+        assert!(browser.drawn(cx, CARRIED).contains(&lifted));
+    }
     let grab = browser
         .handle
         .update(cx, |_, _, cx| cx.active_drag_cursor_offset())
@@ -121,6 +139,39 @@ fn page_and_outside(browser: &Browser, cx: &mut TestAppContext) -> [Point<Pixels
         })
         .expect("the window is open");
     [page, outside(browser, cx)[0]]
+}
+
+#[gpui::test]
+fn reordering_a_pin_or_tab_in_the_revealed_strip_keeps_one_preview(cx: &mut TestAppContext) {
+    use crate::sidebar::{motion_clock, tab_strip};
+    use ardia_state::{model::TabPin, settings::SettingsPatch};
+
+    let _clock = SteppedClock::start();
+    for pinned in [true, false] {
+        let browser = top_strip(cx);
+        browser.host.enable_page_slots();
+        let first = browser.new_tab(cx, "https://first.test/");
+        let second = browser.new_tab(cx, "https://second.test/");
+        let (kind, source) = if pinned {
+            browser.pin_tabs(cx, vec![first.clone(), second], Some(TabPin::TILE));
+            ("strip-pin", Source::Dock)
+        } else {
+            ("strip-tab", Source::Tab)
+        };
+        browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
+        browser.update(cx, |view, _, _| view.snap_dock(0.0));
+        browser.redraw(cx);
+        with_room(&browser, cx);
+        browser
+            .visual(cx)
+            .simulate_mouse_move(point(px(240.), px(2.)), None, Modifiers::none());
+        motion_clock::advance(tab_strip::PEEK_IN);
+        browser.redraw(cx);
+        let start = browser.drawn(cx, tab_selector(kind, &first)).center();
+        let stops = page_and_outside(&browser, cx);
+        carry(&browser, cx, start, stops, source);
+        tab_strip::reset_peek(&browser.window);
+    }
 }
 
 #[gpui::test]

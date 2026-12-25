@@ -2707,7 +2707,7 @@ mod tests {
 
     #[test]
     fn pointer_lock_raises_only_the_locking_page_above_the_window_and_restores_on_unlock() {
-        let mut window = RecordedWindow::new(2);
+        let mut window = RecordedWindow::with_host(2, None);
         let (page_a, surface_a) = window.pages[0];
         let (page_b, surface_b) = window.pages[1];
         let states = Rc::new(RefCell::new(Vec::new()));

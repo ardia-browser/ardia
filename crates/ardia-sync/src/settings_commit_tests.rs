@@ -304,6 +304,7 @@ fn queue_step(on: &Arc<SyncEngine>, steps: &Steps, at: usize, answers: &Answers)
     let Some(&(ends, next)) = steps.get(at) else {
         return;
     };
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let answered = Arc::clone(answers);
     let ack = choices::ChoiceAck::new(move |landed| answered.lock().push((at, landed)));
     let (me, later, kept) = (Arc::clone(on), Arc::clone(steps), Arc::clone(answers));

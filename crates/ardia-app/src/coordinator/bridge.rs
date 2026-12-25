@@ -379,6 +379,7 @@ pub struct Bridge {
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
+    pub open_questions: HashMap<EngineTabId, super::leaving::OpenQuestion>,
     pub strays: HashMap<WindowId, EngineTabId>,
     pub gpui: HashMap<WindowId, AnyWindowHandle>,
     pub(crate) gpui_geometry: crate::platform::host_window::GeometryCache,

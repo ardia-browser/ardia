@@ -42,14 +42,6 @@ impl ShellBackend for Shell {
             .detach();
     }
 
-    fn show_downloads(
-        question: &DownloadsQuestion,
-        window: &mut gpui::Window,
-        cx: &mut App,
-    ) -> futures::channel::oneshot::Receiver<usize> {
-        question.prompt(window, cx)
-    }
-
     fn observe_browser(
         &self,
         window: &WindowId,

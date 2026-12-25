@@ -2,12 +2,12 @@ use super::pin_keys::ByPinKey;
 use super::*;
 use crate::omnibox::url::same_page;
 use crate::{
-    split_origins::{PaneOrigins, map_slot_ids, mirror_split},
+    split_origins::{PaneOrigins, map_slot_ids, mirror_split, remove_splits_keeping_origins},
     splits::SplitSlot,
 };
 use std::collections::BTreeSet;
 
-mod dropped_copies;
+pub(super) mod dropped_copies;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
@@ -1091,7 +1091,7 @@ impl Tx<'_> {
                 .filter(|(i, _)| !is_tile(&i.tab))
                 .map(|(i, id)| (TabId::new(i.tab.pin_key()), id.clone()))
                 .collect();
-            (ids, restores) = self.conform_splits(window, want, &pane_of, ids);
+            (ids, restores) = self.conform_splits(window, want, &pane_of, &leaving, ids);
         }
         if let Some(win) = self.window_mut(window) {
             win.tab_ids = ids;
@@ -1109,9 +1109,11 @@ impl Tx<'_> {
         window: &WindowId,
         want: &[SplitView],
         pane_of: &HashMap<TabId, TabId>,
+        leaving: &[Arc<Tab>],
         mut ids: Vec<TabId>,
     ) -> (Vec<TabId>, PaneOrigins) {
         let panes: HashSet<&TabId> = pane_of.values().collect();
+        let left = |id: &TabId| leaving.iter().any(|t| t.id == *id && !is_tile(t));
         let blank = TabId::new("");
         let wanted: Vec<SplitView> = want
             .iter()
@@ -1140,19 +1142,18 @@ impl Tx<'_> {
             .splits
             .values()
             .filter(|v| {
+                let panes_of = v.tab_ids();
                 v.window_id == *window
-                    && v.tab_ids().iter().all(|id| panes.contains(id))
+                    && panes_of.iter().any(|id| panes.contains(id))
+                    && panes_of.iter().all(|id| panes.contains(id) || left(id))
                     && !wanted.iter().any(|x| same(v, x))
             })
             .map(|v| v.id.clone())
             .collect();
         let mut carried_local = PaneOrigins::new();
         if !stale.is_empty() {
-            crate::split_origins::remove_splits_keeping_origins(
-                self.splits_mut(),
-                &stale,
-                &mut carried_local,
-            );
+            remove_splits_keeping_origins(self.splits_mut(), &stale, &mut carried_local);
+            carried_local.retain(|id, _| !left(id));
         }
         for x in &wanted {
             if !self.s.splits.values().any(|v| same(v, x)) {

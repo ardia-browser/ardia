@@ -18,6 +18,10 @@ pub(super) mod freeze {
     include!("../freeze/mod.rs");
 }
 
+pub(super) mod raw_lock {
+    pub use parking_lot::RawMutex as RawLock;
+}
+
 #[path = "../record"]
 pub(super) mod record {
     mod cadence;

@@ -85,6 +85,7 @@ pub(crate) struct WindowRef {
     refresh_state: Option<RefreshState>,
     last_visibility: Visibility,
     is_mapped: bool,
+    fast_popup: bool,
 }
 
 impl WindowRef {
@@ -217,6 +218,7 @@ pub struct X11ClientState {
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
+    fast_front_window: crate::fast::x11_unfocused_open::FrontWindow,
     floating_windows: HashSet<xproto::Window>,
     lifted_family: HashSet<xproto::Window>,
     family_windows: HashMap<xproto::Window, bool>,
@@ -260,7 +262,20 @@ impl X11ClientState {
     fn note_active(&mut self, window: xproto::Window) {
         if !self.floating_windows.contains(&window) {
             self.last_active_window = Some(window);
+            if self
+                .windows
+                .get(&window)
+                .is_some_and(|open| !open.fast_popup)
+            {
+                self.fast_front_window.came_forward(window);
+            }
         }
+    }
+
+    fn is_shown(&self, window: xproto::Window) -> bool {
+        self.windows
+            .get(&window)
+            .is_some_and(|open| !open.window.is_minimized())
     }
 
     fn floating_parent(&self) -> Option<xproto::Window> {
@@ -593,6 +608,7 @@ impl X11Connection {
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
                 last_active_window: None,
+                fast_front_window: Default::default(),
                 floating_windows: HashSet::default(),
                 lifted_family: HashSet::default(),
                 family_windows: HashMap::default(),
@@ -1190,6 +1206,11 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
+                }
+                if let Some(window_ref) = state.windows.get(&event.window) {
+                    window_ref
+                        .window
+                        .finish_unfocused_open(|front| state.is_shown(front));
                 }
                 handle_visibility_changed(state, event.window);
             }
@@ -2134,6 +2155,11 @@ impl X11Client {
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
             .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
+        let opening = crate::fast::x11_unfocused_open::Opening {
+            focus: params.focus,
+            popup: params.kind == gpui::WindowKind::PopUp,
+            floating: state.floating_windows.contains(&x_window),
+        };
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
@@ -2171,8 +2197,13 @@ impl X11Client {
             refresh_state: None,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
+            fast_popup: opening.popup,
         };
 
+        let mut front = state.fast_front_window;
+        window.0.state.borrow_mut().fast_unfocused_open =
+            front.opening(x_window, opening, |window| state.is_shown(window));
+        state.fast_front_window = front;
         state.windows.insert(x_window, window_ref);
         Ok(Box::new(window))
     }

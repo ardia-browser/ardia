@@ -76,6 +76,7 @@
     "crates/ardia-app/src/translate/mod.rs": ["set_never_translate"],
     "crates/ardia-app/src/undo_reopen/mod.rs": ["front_window_edits_text", "history_key_acts_on_tabs", "redo_or_close_reopened_tab", "undo_or_reopen_closed_tab"],
     "crates/ardia-app/src/updater/menu_check.rs": ["answer"],
+    "crates/ardia-app/src/webkit/site_answers.rs": ["webkit_tabs_on"],
     "crates/ardia-app/src/webkit/site_data.rs": ["live_chromium_pages", "open_in"],
     "crates/ardia-app/src/webkit/tabs.rs": ["apply_engine_mode", "mode_moves", "private_sessions", "webkit_shown_tabs"],
     "crates/ardia-app/src/webui_pages.rs": ["active_page"],

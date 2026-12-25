@@ -457,6 +457,7 @@ mod linux_host {
             a_reused_floating_window_floats_over_the_window_it_was_brought_back_from(
                 &host, &platform, &engine,
             );
+            a_window_opened_without_focus_goes_below_the_one_used_last(&host, &platform, &engine);
         }
         quit_asks_the_host(&host, &platform);
 
@@ -2366,6 +2367,193 @@ mod linux_host {
             .unwrap();
         engine.sync().unwrap();
         host.pump_for(Duration::from_millis(100));
+    }
+
+    fn a_window_opened_without_focus_goes_below_the_one_used_last(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let root = engine.setup().roots[0].root;
+        let atom = |name: &[u8]| {
+            let cookie = engine.intern_atom(false, name).unwrap();
+            cookie.reply().unwrap().atom
+        };
+        let [user_time, state, hidden] = [
+            &b"_NET_WM_USER_TIME"[..],
+            b"_NET_WM_STATE",
+            b"_NET_WM_STATE_HIDDEN",
+        ]
+        .map(atom);
+        let open = |id, focus, kind| {
+            let params = WindowParams {
+                focus,
+                kind,
+                ..window_params()
+            };
+            let opened = open_window_with(platform, id, params);
+            host.pump_for(Duration::from_millis(50));
+            engine.sync().unwrap();
+            opened
+        };
+        let order = |ours: &[xproto::Window]| {
+            let mut children = engine.query_tree(root).unwrap().reply().unwrap().children;
+            children.retain(|window| ours.contains(window));
+            children
+        };
+        let given_user_time = |window| {
+            let cookie = engine
+                .get_property(false, window, user_time, xproto::AtomEnum::CARDINAL, 0, 1)
+                .unwrap();
+            cookie.reply().unwrap().value32().and_then(|mut v| v.next())
+        };
+
+        let (first, a) = open(9201, true, WindowKind::Normal);
+        let (_second, b) = open(9202, false, WindowKind::Normal);
+        assert_eq!(order(&[a, b]), [b, a], "a restored window stays behind");
+        assert_eq!(given_user_time(a), None);
+        assert_eq!(given_user_time(b), Some(0));
+
+        let (third, c) = open(9203, true, WindowKind::Normal);
+        let (_fourth, d) = open(9204, false, WindowKind::Normal);
+        assert_eq!(
+            order(&[a, b, c, d]),
+            [b, a, d, c],
+            "below the newest window"
+        );
+
+        focus_window(host, engine, a);
+        let (_fifth, e) = open(9205, false, WindowKind::Normal);
+        assert_eq!(
+            order(&[a, d, e]),
+            [e, a, d],
+            "below the window with the keys"
+        );
+
+        let (popup, p) = open(9206, false, WindowKind::PopUp);
+        assert_eq!(order(&[a, c, p]), [a, c, p], "a popup opens on top");
+        assert_eq!(given_user_time(p), None);
+        focus_window(host, engine, p);
+        let (_tenth, j) = open(9211, false, WindowKind::Normal);
+        assert_eq!(
+            order(&[a, j, p]),
+            [j, a, p],
+            "a popup with the keys is no browser window"
+        );
+        drop(popup);
+
+        focus_window(host, engine, c);
+        let set_state = |window, states: &[xproto::Atom]| {
+            engine
+                .change_property32(
+                    xproto::PropMode::REPLACE,
+                    window,
+                    state,
+                    xproto::AtomEnum::ATOM,
+                    states,
+                )
+                .unwrap();
+            engine.sync().unwrap();
+            host.pump_for(Duration::from_millis(50));
+        };
+        set_state(c, &[hidden]);
+        let (_sixth, f) = open(9207, false, WindowKind::Normal);
+        assert_eq!(order(&[a, c, f]), [a, c, f], "never below a minimized one");
+
+        focus_window(host, engine, a);
+        drop(first);
+        host.pump_for(Duration::from_millis(50));
+        let (seventh, g) = open(9208, false, WindowKind::Normal);
+        assert_eq!(order(&[c, g]), [c, g], "nothing to go below once it closed");
+
+        focus_window(host, engine, g);
+        let redirect = |mask| {
+            let attributes = xproto::ChangeWindowAttributesAux::new().event_mask(mask);
+            let cookie = engine.change_window_attributes(root, &attributes).unwrap();
+            cookie.check().unwrap();
+        };
+        redirect(xproto::EventMask::SUBSTRUCTURE_REDIRECT);
+        engine_events(engine);
+        let (_eighth, h) = open(9209, false, WindowKind::Normal);
+        let heard = |window| {
+            host.pump_for(Duration::from_millis(50));
+            let mut heard = engine_events(engine);
+            heard.retain(|event| match event {
+                Event::MapRequest(event) => event.window == window,
+                Event::ConfigureRequest(event) => event.window == window,
+                _ => false,
+            });
+            heard
+        };
+        let asks_to_open_below = |window| {
+            assert!(
+                matches!(
+                    heard(window)[..],
+                    [Event::ConfigureRequest(_), Event::MapRequest(_)]
+                ),
+                "a window manager hears nothing more until it shows the window"
+            );
+        };
+        asks_to_open_below(h);
+        engine.map_window(h).unwrap();
+        engine.sync().unwrap();
+        let [Event::ConfigureRequest(asked)] = heard(h)[..] else {
+            panic!("a window manager hears once where the shown window belongs");
+        };
+        assert_eq!(
+            (asked.sibling, asked.stack_mode, asked.value_mask),
+            (
+                g,
+                xproto::StackMode::BELOW,
+                xproto::ConfigWindow::SIBLING | xproto::ConfigWindow::STACK_MODE
+            )
+        );
+
+        let (eleventh, k) = open(9212, false, WindowKind::Normal);
+        asks_to_open_below(k);
+        eleventh.activate();
+        engine.map_window(k).unwrap();
+        engine.sync().unwrap();
+        assert!(heard(k).is_empty(), "activating a window ends its wait");
+
+        let (_thirteenth, m) = open(9214, false, WindowKind::Normal);
+        asks_to_open_below(m);
+        set_state(g, &[hidden]);
+        engine.map_window(m).unwrap();
+        engine.sync().unwrap();
+        assert!(
+            heard(m).is_empty(),
+            "the window to go below was minimized before this one showed"
+        );
+        set_state(g, &[]);
+
+        let (_twelfth, l) = open(9213, false, WindowKind::Normal);
+        asks_to_open_below(l);
+        engine
+            .warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, i16::MAX, i16::MAX)
+            .unwrap();
+        engine.sync().unwrap();
+        host.pump_for(Duration::from_millis(50));
+        drop(seventh);
+        host.pump_for(Duration::from_millis(50));
+        engine.map_window(l).unwrap();
+        engine.sync().unwrap();
+        assert!(
+            heard(l).is_empty(),
+            "the window to go below closed before this one showed"
+        );
+        host.pump_for(Duration::from_millis(50));
+        let (_ninth, i) = open(9210, false, WindowKind::Normal);
+        engine.map_window(i).unwrap();
+        engine.sync().unwrap();
+        assert!(
+            matches!(heard(i)[..], [Event::MapRequest(_)]),
+            "a window manager never hears of a closed window"
+        );
+        redirect(xproto::EventMask::NO_EVENT);
+        focus_window(host, engine, root);
+        drop(third);
+        host.pump_for(Duration::from_millis(50));
     }
 
     fn a_reused_floating_window_floats_over_the_window_it_was_brought_back_from(

@@ -38,7 +38,6 @@ struct Ledger {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Receipt {
-    at: i64,
     saved: bool,
 }
 
@@ -384,9 +383,8 @@ fn unread_copies(
             tab.profile_id == *profile
                 && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
                 && regular_open_tab(state, tab, &members)
-                && cached_blob(&tab.url)
-                    .and_then(|blob| ended.get(&blob))
-                    .is_some_and(|receipt| tab.last_active_at <= receipt.at)
+                && tab.last_active_at == tab.created_at
+                && cached_blob(&tab.url).is_some_and(|blob| ended.contains_key(&blob))
         })
         .map(|tab| tab.id.clone())
         .collect()
@@ -467,10 +465,10 @@ pub fn receive(
         && holds_open_tabs(&state, profile)
         && !cx.host.quitting()
     {
-        let open: HashMap<String, i64> = state
+        let open: HashSet<String> = state
             .tabs
             .values()
-            .filter_map(|tab| Some((cached_blob(&tab.url)?, tab.created_at)))
+            .filter_map(|tab| cached_blob(&tab.url))
             .collect();
         let arrived: Vec<FileRecord> = records
             .iter()
@@ -488,9 +486,9 @@ pub fn receive(
                 .values()
                 .any(|sent| sent.record.get("h").and_then(Value::as_str) == Some(&record.sha256));
             let mut refused = sent_here;
-            let already_open = open.get(&record.blob).copied();
+            let already_open = open.contains(&record.blob);
             let done = sent_here
-                || already_open.is_some()
+                || already_open
                 || match files.receive(scope, &record) {
                     Received::Here(url) => {
                         let opened = open_copy(cx, profile, &record.name, &url, now);
@@ -509,10 +507,7 @@ pub fn receive(
             if done {
                 *copies -= 1;
                 settled.push(record.blob.clone());
-                let receipt = Receipt {
-                    at: already_open.unwrap_or(now),
-                    saved: refused,
-                };
+                let receipt = Receipt { saved: refused };
                 ledger.received.insert(record.blob, receipt);
             }
         }

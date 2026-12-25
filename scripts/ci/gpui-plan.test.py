@@ -235,7 +235,7 @@ class MacosLintTest(unittest.TestCase):
             self.assertIn("ardia-omnibox", scope["linux_crates_csv"].split(","))
             self.assertEqual(scope["macos_crates_csv"].split(","), [
                 "ardia-app", "ardia-browsing-core", "ardia-dev-dylib", "ardia-import-readers",
-                "ardia-omnibox", "ardia-state", "ardia-sync", "ardia-ui", "ardia-webkit",
+                "ardia-omnibox", "ardia-state", "ardia-storage", "ardia-sync", "ardia-ui", "ardia-webkit",
             ])
 
     def test_macos_inputs_follow_cfg_land_workspace_and_standalone_runs(self):

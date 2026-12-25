@@ -9,10 +9,13 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+ardia-browsing-core.workspace = true
+ardia-crypto = { workspace = true, features = ["rustcrypto"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
 parking_lot.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

@@ -2,6 +2,7 @@ use super::*;
 
 const DRAWABLES: usize = 3;
 const HEALTHY_FRAMES: usize = 90;
+const FRAMES_A_SECOND_ON_AN_UNLOCKED_SCREEN: usize = 20;
 
 fn layer_of(view: *mut AnyObject) -> *mut AnyObject {
     unsafe { msg_send![view, layer] }
@@ -69,7 +70,7 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
     };
     window.schedule_frame();
     run_main_queue(1.);
-    let link_delivers = link_frames.get() > 0;
+    let link_delivers = link_frames.get() >= FRAMES_A_SECOND_ON_AN_UNLOCKED_SCREEN;
     if link_delivers {
         assert!(keeps_drawing(), "a healthy link: {}", window.debug_state());
     }

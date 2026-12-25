@@ -5,16 +5,17 @@
 
 namespace ardia_win {
 
+template <typename Mutex = std::mutex>
 class StartSettled {
  public:
   template <typename Write>
   void Finish(Write write) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<Mutex> lock(mutex_);
     written_ = written_ || write();
   }
 
  private:
-  std::mutex mutex_;
+  Mutex mutex_;
   bool written_ = false;
 };
 

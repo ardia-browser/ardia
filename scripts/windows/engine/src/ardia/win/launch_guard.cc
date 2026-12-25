@@ -60,7 +60,7 @@ struct GuardState {
   bool owns_alive = false;
   HANDLE exiting = nullptr;
   std::wstring exiting_name;
-  StartSettled start_settled;
+  StartSettled<> start_settled;
   LaunchGuardFacts facts;
 };
 

@@ -1,79 +1,127 @@
 #include "ardia/win/start_settled.h"
 
-#include <atomic>
-#include <chrono>
-#include <future>
 #include <iostream>
-#include <thread>
+#include <string>
 
 namespace {
 
-using ardia_win::StartSettled;
+struct HasToWait {};
+
+struct Mutex {
+  bool held = false;
+  void lock() {
+    if (held) {
+      throw HasToWait();
+    }
+    held = true;
+  }
+  void unlock() { held = false; }
+};
+
+struct Side {
+  bool works;
+  int writes = 0;
+  bool returned = false;
+};
+
+struct World {
+  ardia_win::StartSettled<Mutex> settled;
+  bool writing = false;
+  bool on_disk = false;
+  bool two_at_once = false;
+  int successes = 0;
+};
+
+enum class Arrives { kBeforeTheOther, kDuringItsWrite, kAfterIt };
+
+template <typename Meanwhile>
+void Finish(World& world, Side& side, Meanwhile meanwhile) {
+  world.settled.Finish([&] {
+    world.two_at_once = world.two_at_once || world.writing;
+    world.writing = true;
+    ++side.writes;
+    meanwhile();
+    world.writing = false;
+    world.on_disk = world.on_disk || side.works;
+    world.successes += side.works;
+    return side.works;
+  });
+  side.returned = true;
+}
 
 int failures = 0;
 
-void Expect(bool held, const char* what) {
-  std::cout << (held ? "PASS " : "FAIL ") << what << "\n";
-  failures += !held;
-}
-
-struct File {
-  int writes = 0;
-  bool works = true;
-  bool operator()() {
-    ++writes;
-    return works;
+void Expect(bool held, const std::string& what, const std::string& where) {
+  if (!held) {
+    std::cout << "FAIL " << what << " (" << where << ")\n";
+    ++failures;
   }
-};
-
-void TheFirstOneWritesAndTheOtherFindsItDone() {
-  StartSettled settled;
-  File first, second;
-  settled.Finish(std::ref(first));
-  settled.Finish(std::ref(second));
-  Expect(first.writes == 1 && second.writes == 0,
-         "a quit after the start has settled, or the other way round, writes "
-         "once");
 }
 
-void AQuitTriesAgainWhatTheWorkerCouldNotWrite() {
-  StartSettled settled;
-  File worker{.works = false}, quit;
-  settled.Finish(std::ref(worker));
-  settled.Finish(std::ref(quit));
-  Expect(worker.writes == 1 && quit.writes == 1,
-         "a quit writes after the worker's write failed");
-}
-
-void AQuitWaitsForAWriteThatIsUnderWay() {
-  StartSettled settled;
-  std::promise<void> begun, returned;
-  std::atomic<bool> ended = false;
-  bool too_early = false;
-  std::thread worker([&] {
-    settled.Finish([&] {
-      begun.set_value();
-      too_early = returned.get_future().wait_for(std::chrono::milliseconds(
-                      300)) == std::future_status::ready;
-      ended = true;
-      return true;
-    });
+void Play(bool quit_is_second, Arrives arrives, bool worker_works,
+          bool quit_works) {
+  World world;
+  Side worker{worker_works}, quit{quit_works};
+  Side& first = quit_is_second ? worker : quit;
+  Side& second = quit_is_second ? quit : worker;
+  const std::string where =
+      std::string(quit_is_second ? "quit" : "worker") + " arrives " +
+      std::to_string(static_cast<int>(arrives)) + ", worker's write " +
+      (worker_works ? "works" : "fails") + ", quit's write " +
+      (quit_works ? "works" : "fails");
+  const auto check_quit = [&] {
+    Expect(!world.writing, "a quit goes on while the file is written", where);
+    Expect(world.on_disk || (quit.writes == 1 && !quit_works),
+           "a quit goes on without the file or a try of its own", where);
+  };
+  bool waited = false;
+  const auto run = [&](Side& side, auto meanwhile) {
+    Finish(world, side, meanwhile);
+    if (&side == &quit) {
+      check_quit();
+    }
+  };
+  const auto nothing = [] {};
+  if (arrives == Arrives::kBeforeTheOther) {
+    run(second, nothing);
+  }
+  run(first, [&] {
+    if (arrives != Arrives::kDuringItsWrite) {
+      return;
+    }
+    try {
+      run(second, nothing);
+    } catch (const HasToWait&) {
+      waited = true;
+    }
   });
-  begun.get_future().wait();
-  File quit;
-  settled.Finish(std::ref(quit));
-  const bool on_disk = ended;
-  returned.set_value();
-  worker.join();
-  Expect(on_disk && !too_early, "a quit goes on only once the write has ended");
-  Expect(quit.writes == 0, "and doesn't write a second time");
+  if (!second.returned) {
+    run(second, nothing);
+  }
+  Expect(waited == (arrives == Arrives::kDuringItsWrite),
+         "the second one waits exactly during the other's write", where);
+  Expect(worker.returned && quit.returned, "both go on", where);
+  Expect(!world.two_at_once, "two write at once", where);
+  Expect(world.on_disk == (worker_works || quit_works),
+         "the file is written if either can write it", where);
+  Expect(world.successes <= 1, "the file is written once", where);
 }
 
 }
 
 int main() {
-  TheFirstOneWritesAndTheOtherFindsItDone();
-  AQuitTriesAgainWhatTheWorkerCouldNotWrite();
-  AQuitWaitsForAWriteThatIsUnderWay();
+  int plays = 0;
+  for (bool quit_is_second : {true, false}) {
+    for (Arrives arrives : {Arrives::kBeforeTheOther, Arrives::kDuringItsWrite,
+                            Arrives::kAfterIt}) {
+      for (bool worker_works : {true, false}) {
+        for (bool quit_works : {true, false}) {
+          Play(quit_is_second, arrives, worker_works, quit_works);
+          ++plays;
+        }
+      }
+    }
+  }
+  std::cout << plays << " orders, " << failures << " failures\n";
   return failures != 0;
 }

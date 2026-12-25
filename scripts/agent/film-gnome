@@ -17,7 +17,7 @@ import time
 HELP = """Films a Linux change before and after in a real GNOME session (Wayland), with no Linux machine here. GNOME Shell runs
 headless on Blacksmith's Ubuntu 24.04 through scripts/agent/run --ci, with GNOME's own Text Editor open beside Ardia for
 comparison. Clicks, wheel turns and keys go through GNOME like a person's. The two recordings come back and are stitched
-side by side, before in red on the left, after in green on the right.
+side by side, before in red on the left, after in green on the right. Each step starts at the same moment on both sides.
 
   scripts/agent/film-gnome --scenario FILE --out VIDEO.mp4 [--before REF] [--after REF] [--dry-run]
 
@@ -299,7 +299,7 @@ class Desktop:
 class Recorder(threading.Thread):
     def __init__(self, desktop, folder):
         super().__init__(daemon=True)
-        self.desktop, self.folder, self.taken, self.over = desktop, folder, [], threading.Event()
+        self.desktop, self.folder, self.taken, self.marks, self.over = desktop, folder, [], [], threading.Event()
         folder.mkdir(parents=True)
 
     def run(self):
@@ -313,15 +313,38 @@ class Recorder(threading.Thread):
             if frame.is_file():
                 self.taken.append((frame, started))
 
-    def finish(self, video):
+    def mark(self):
+        self.marks.append(time.monotonic())
+
+    def finish(self):
+        self.mark()
         self.over.set()
         self.join(40)
-        if not self.taken:
-            raise Problem("GNOME took no pictures")
-        ends = [at for _, at in self.taken[1:]] + [time.monotonic()]
-        listed = "".join(f"file '{frame}'\nduration {end - at:.3f}\n" for (frame, at), end in zip(self.taken, ends))
-        (self.folder / "frames.txt").write_text(f"{listed}file '{self.taken[-1][0]}'\n")
-        output("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(self.folder / "frames.txt"), "-vf", "fps=30", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(video))
+
+
+def in_step(takes):
+    lengths = {}
+    for _, marks in takes.values():
+        for step, (start, end) in enumerate(zip(marks, marks[1:])):
+            lengths[step] = max(lengths.get(step, 0), end - start)
+    timed = {}
+    for side, (taken, marks) in takes.items():
+        shown, held = [], taken[0][0]
+        for step, length in sorted(lengths.items()):
+            at = 0.0
+            if step + 1 < len(marks):
+                for frame, when in taken:
+                    if marks[step] <= when < marks[step + 1]:
+                        shown.append((held, when - marks[step] - at))
+                        held, at = frame, when - marks[step]
+            shown.append((held, length - at))
+        timed[side] = [(frame, seconds) for frame, seconds in shown if seconds > 0]
+    return timed
+
+
+def encode(frames, listing, video):
+    listing.write_text("".join(f"file '{frame}'\nduration {seconds:.3f}\n" for frame, seconds in frames) + f"file '{frames[-1][0]}'\n")
+    output("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-vf", "fps=30", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", str(video))
 
 
 def package(side, sha, run, temp):
@@ -390,6 +413,7 @@ def film(side, app, settings, steps, temp):
         recorder.start()
         until(lambda: recorder.taken, 20, "starting the recording")
         for verb, value in steps:
+            recorder.mark()
             print(f"{side}: {verb} {value}".rstrip(), flush=True)
             try:
                 desktop.step(verb, value)
@@ -404,11 +428,8 @@ def film(side, app, settings, steps, temp):
     except (Problem, subprocess.TimeoutExpired) as error:
         problems.append(str(error))
     finally:
-        try:
-            if recorder:
-                recorder.finish(OUT / f"{side}.mp4")
-        except Problem as error:
-            problems.append(str(error))
+        if recorder:
+            recorder.finish()
         for process in reversed(started):
             for way in (signal.SIGTERM, signal.SIGKILL):
                 try:
@@ -419,7 +440,7 @@ def film(side, app, settings, steps, temp):
                     break
                 except subprocess.TimeoutExpired:
                     continue
-    return problems
+    return problems, recorder and recorder.taken and (recorder.taken, recorder.marks)
 
 
 def on_runner(options):
@@ -447,8 +468,12 @@ def on_runner(options):
             apps = timed("package both apps", lambda: {side: package(side, *getattr(options, side).split(":"), temp) for side in ("before", "after")})
             installed.result()
         result["gnome"] = output("gnome-shell", "--version")
+        takes = {}
         for side, app in apps.items():
-            result[side] = timed(f"film {side}", film, side, app, settings, steps, temp)
+            result[side], take = timed(f"film {side}", film, side, app, settings, steps, temp)
+            takes.update({side: take} if take else {})
+        for side, frames in in_step(takes).items():
+            encode(frames, temp / f"{side}.txt", OUT / f"{side}.mp4")
     except Exception as error:
         result["failed"] = f"{type(error).__name__}: {error}"
     (OUT / "result.json").write_text(json.dumps(result, indent=2))

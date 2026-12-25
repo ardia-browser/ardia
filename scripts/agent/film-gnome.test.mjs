@@ -156,6 +156,17 @@ print(desktop.ready())`);
   assert.equal(ready({ _startingUp: false }, { visible: false }), true);
 });
 
+test("each step starts at the same moment on both sides, and a side that stopped early holds its last picture", () => {
+  const { before, after } = JSON.parse(python(`print(json.dumps(film.in_step({
+    "before": ([["b0", 9.5], ["b1", 10.5], ["b2", 11.25], ["b3", 14.0]], [10.0, 11.0, 14.5]),
+    "after": ([["a0", 99.0], ["a1", 100.25], ["a2", 103.5]], [100.0, 103.0, 104.0, 106.0]),
+})))`));
+  assert.deepEqual(before, [["b0", 0.5], ["b1", 2.5], ["b1", 0.25], ["b2", 2.75], ["b3", 0.5], ["b3", 2]]);
+  assert.deepEqual(after, [["a0", 0.25], ["a1", 2.75], ["a1", 0.5], ["a2", 3], ["a2", 2]]);
+  const length = (frames) => frames.reduce((sum, [, seconds]) => sum + seconds, 0);
+  assert.equal(length(before), length(after));
+});
+
 test("a step waits until the picture stops changing, and never past its deadline", (t) => {
   const dir = scratch(t);
   const pictures = (changing) => Number(python(`

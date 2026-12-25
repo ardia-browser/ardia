@@ -3,6 +3,7 @@ package com.ardia.android.ui
 import android.app.Application
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -44,6 +46,7 @@ class LeavesWithItsKeyboardTest {
     private var search by mutableStateOf<String?>(null)
     private var pageTaps = 0
     private var fieldTaps = 0
+    private val fieldKeys = mutableListOf<Int>()
     private val content: View
 
     init {
@@ -52,7 +55,14 @@ class LeavesWithItsKeyboardTest {
             LeavesWithItsKeyboard(search) { text, _ ->
                 val focus = remember { FocusRequester() }
                 Box(Modifier.fillMaxSize().clickable { fieldTaps += 1 }) {
-                    BasicTextField(text, {}, Modifier.focusRequester(focus))
+                    BasicTextField(
+                        text,
+                        {},
+                        Modifier.focusRequester(focus).onPreviewKeyEvent {
+                            fieldKeys += it.nativeKeyEvent.keyCode
+                            true
+                        },
+                    )
                 }
                 LaunchedEffect(text) { focus.requestFocus() }
             }
@@ -134,6 +144,23 @@ class LeavesWithItsKeyboardTest {
         tap()
         assertTrue(keyboardHasAField())
         assertEquals(1 to 1, fieldTaps to pageTaps)
+    }
+
+    private fun press(key: Int): Boolean = content.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_CTRL_ON)).also { settle() }
+
+    @Test
+    fun aSearchThatIsLeavingTakesNoKeysButLeavesTheSystemsAlone() {
+        take(Step.SearchOpens)
+        take(Step.KeyboardOpens)
+        press(KeyEvent.KEYCODE_C)
+        assertEquals(listOf(KeyEvent.KEYCODE_C), fieldKeys)
+        take(Step.SearchCloses)
+        assertTrue(keyboardHasAField())
+        assertTrue(press(KeyEvent.KEYCODE_C))
+        assertEquals("a copy shortcut never reaches the hidden field", listOf(KeyEvent.KEYCODE_C), fieldKeys)
+        press(KeyEvent.KEYCODE_VOLUME_UP)
+        press(KeyEvent.KEYCODE_BACK)
+        assertEquals("Back and volume pass", listOf(KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_BACK), fieldKeys)
     }
 
     @Test

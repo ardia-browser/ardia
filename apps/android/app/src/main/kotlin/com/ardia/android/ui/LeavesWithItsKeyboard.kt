@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -52,6 +53,7 @@ internal fun <T : Any> LeavesWithItsKeyboard(shown: T?, content: @Composable (T,
         Modifier
             .fillMaxSize()
             .offset { IntOffset(0, if (leaving) OFF_SCREEN else 0) }
+            .onPreviewKeyEvent { leaving && !it.nativeKeyEvent.isSystem }
             .then(if (leaving) Modifier.clearAndSetSemantics {} else Modifier),
     ) { content(held, leaving) }
 }

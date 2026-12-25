@@ -61,6 +61,12 @@ test("the demo compiles in a worker and gives up on one that breaks or never sta
   assert.match(readDemoSpec().html, /compileApart\(\)\.catch\(\(\) => fetch\(WASM_PATH/);
 });
 
+test("a click waiting on the demo outlasts the demo's own time limit", () => {
+  const gaveUp = readDemoSpec().html.match(/Timed out initializing.*?\}, (\d+)\)/s)?.[1];
+  const stillLimit = readFileSync(new URL("src/scripts/demo.ts", site), "utf8").match(/STILL_LIMIT_MS = (\d+)/)?.[1];
+  assert.ok(Number(stillLimit) > Number(gaveUp));
+});
+
 function clickLight(light: string, { embedded = false, canGoBack = false, navigationApi = true } = {}) {
   const handler = readDemoSpec().html.match(/lights\.addEventListener\("click", (event => \{.*?\n {6}\})\);/s)?.[1];
   assert.ok(handler, "index.html must handle clicks on the traffic lights");

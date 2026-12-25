@@ -565,24 +565,35 @@ function hear(news: Told) {
 demo?.addEventListener("ardia-demo:page", (event) => {
   const news = (event as CustomEvent<Told>).detail;
   if (demo.hasAttribute("data-still") && !news.still) held = news;
-  else hear(news);
+  else {
+    if (!news.still) held = undefined;
+    hear(news);
+  }
 });
 
 function wake() {
   if (!demo || demo.hasAttribute("data-live")) return Promise.resolve(true);
   return new Promise<boolean>((resolve) => {
+    const settle = (live: boolean) => {
+      started.disconnect();
+      for (const type of ["pointerdown", "focusin"]) document.removeEventListener(type, leave);
+      resolve(live && demo.getBoundingClientRect().bottom > 0);
+    };
+    const leave = ({ target }: Event) => {
+      if (!demo.contains(target as Node)) settle(false);
+    };
     const started = new MutationObserver(() => {
       const live = demo.hasAttribute("data-live");
-      if (!live && demo.hasAttribute("data-still")) return;
-      started.disconnect();
-      resolve(live);
+      if (live || !demo.hasAttribute("data-still")) settle(live);
     });
     started.observe(demo, { attributeFilter: ["data-live", "data-still"] });
+    for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, leave);
     demo.dispatchEvent(new CustomEvent("ardia-demo:wake"));
   });
 }
 
 async function press({ clientX, clientY }: MouseEvent) {
+  if (!demo?.hasAttribute("data-still")) demo?.dispatchEvent(new CustomEvent("ardia-demo:wake"));
   if (!demo?.hasAttribute("data-still") || !told) return;
   const { left, top, width, height } = demo.getBoundingClientRect();
   const waiting = early;

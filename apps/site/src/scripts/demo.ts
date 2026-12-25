@@ -18,7 +18,7 @@ const WARM_IDLE_MS = 1500;
 const QUIET_MS = 400;
 const NEAR_SIDEBAR = 0.45;
 const NUDGE_PX = 6;
-const STILL_LIMIT_MS = 20000;
+const STILL_LIMIT_MS = 35000;
 const LINGER_MS = 2500;
 const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
@@ -141,6 +141,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     if (started) return;
     started = true;
     cleanup();
+    if (canRest() && framed() && onScreen()) showStill(rootEl, frameEl);
     delete frameEl.dataset.src;
     frameEl.addEventListener("load", onLoad, { once: true });
     frameEl.src = deferredSrc;
@@ -173,10 +174,12 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
 
   const framed = () => rootEl.closest(".scene-stage")?.hasAttribute("data-interactive");
 
+  const onScreen = () => rootEl.getBoundingClientRect().bottom > 0;
+
   const reach = (event: Event) => {
     if (!canRest() || !framed()) return;
     if (event.type === "keydown") {
-      if (!MODIFIER_KEYS.includes((event as KeyboardEvent).key)) loadNow();
+      if (onScreen() && !MODIFIER_KEYS.includes((event as KeyboardEvent).key)) loadNow();
       return;
     }
     const { clientX: x, clientY: y } = event as MouseEvent;
@@ -241,7 +244,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
       scrollIdleTimer = 0;
-      if (!inView || rootEl.getBoundingClientRect().bottom <= 0) return;
+      if (!inView || !onScreen()) return;
       if (!canRest()) {
         loadNow();
         return;

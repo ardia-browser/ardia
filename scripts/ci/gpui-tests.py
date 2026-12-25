@@ -82,6 +82,7 @@ TEST_FN = re.compile(
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
+QUOTE_TOKEN = re.compile(r'''["']|/[*/]|b?r#*"|b"''')
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
@@ -1944,7 +1945,12 @@ def brace_body(text, open_pos):
 
 def inline_mod_spans(text):
     spans = []
+    code = 0
     for match in INLINE_MOD_DECL.finditer(text):
+        while (token := QUOTE_TOKEN.search(text, code, match.start())):
+            code = skip_rust_non_code(text, token.start()) or token.end()
+        if code > match.start():
+            continue
         open_pos = match.end() - 1
         spans.append((open_pos, brace_end(text, open_pos), match.group(1)))
     return spans

@@ -810,6 +810,18 @@ class DiscoveryTest(unittest.TestCase):
             ):
                 with self.subTest(platform=platform, test=test):
                     self.assertTrue(gpui.is_selected(selectors, "ardia_app", test))
+            self.assertTrue(gpui.is_selected(
+                gpui.discover_selectors("ardia-ui", platform=platform), "ardia_ui",
+                "tests::us_english_copy::shipped_json_copy_uses_us_english",
+            ))
+
+    def test_a_module_in_a_string_or_comment_is_no_module(self):
+        text = (
+            'mod real { const A: &str = "mod quoted {"; }\n'
+            '// mod noted {\n/* mod blocked { */\n'
+            'const B: &str = r#"mod raw { "x" "#;\nmod last { fn f() {} }\n'
+        )
+        self.assertEqual([name for _, _, name in gpui.inline_mod_spans(text)], ["real", "last"])
 
     def test_case_alias_symlink_identity_test_is_selected_for_macos(self):
         selectors = gpui.discover_selectors("ardia-app")

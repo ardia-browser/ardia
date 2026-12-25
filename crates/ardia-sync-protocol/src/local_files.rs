@@ -120,11 +120,17 @@ fn hidden_character(c: char) -> bool {
 pub fn clean_name(raw: &str) -> String {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or_default();
     let visible: String = last.chars().filter(|c| !hidden_character(*c)).collect();
-    let name: String = visible
+    let name = visible
         .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
-        .chars()
-        .take(MAX_NAME_CHARS)
-        .collect();
+        .trim_end();
+    let name = match name.rsplit_once('.') {
+        Some((stem, extension)) if extension.chars().count() < 10 => {
+            let room = MAX_NAME_CHARS - 1 - extension.chars().count();
+            let stem: String = stem.chars().take(room).collect();
+            format!("{stem}.{extension}")
+        }
+        _ => name.chars().take(MAX_NAME_CHARS).collect(),
+    };
     let name = name.trim_end();
     if name.is_empty() {
         "File".to_owned()
@@ -132,6 +138,23 @@ pub fn clean_name(raw: &str) -> String {
         name.to_owned()
     }
 }
+
+const PRIVATE_ELSEWHERE: [&str; 14] = [
+    "Library",
+    "AppData",
+    "Users",
+    "home",
+    "root",
+    "etc",
+    "var",
+    "usr",
+    "private",
+    "System",
+    "Windows",
+    "ProgramData",
+    "Program Files",
+    "Program Files (x86)",
+];
 
 #[must_use]
 pub fn shareable_place(file: &[&str], home: &[&str]) -> bool {
@@ -141,13 +164,7 @@ pub fn shareable_place(file: &[&str], home: &[&str]) -> bool {
     if home.is_empty() || name.is_empty() {
         return false;
     }
-    let under = |place: &[&str]| {
-        folders.len() >= place.len()
-            && folders
-                .iter()
-                .zip(place)
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
-    };
+    let under = |place: &[&str]| folders.starts_with(place);
     let open = |parts: &[&str]| !parts.iter().any(|p| p.starts_with(['.', '$']));
     if under(home) {
         let rest = file.get(home.len()..).unwrap_or_default();
@@ -165,6 +182,11 @@ pub fn shareable_place(file: &[&str], home: &[&str]) -> bool {
             };
     }
     open(file)
+        && !file.iter().any(|part| {
+            PRIVATE_ELSEWHERE
+                .iter()
+                .any(|private| part.eq_ignore_ascii_case(private))
+        })
         && match (drive_of(file), drive_of(home)) {
             (Some(theirs), Some(ours)) => !theirs.eq_ignore_ascii_case(ours),
             (None, None) => {
@@ -213,9 +235,13 @@ impl FileRecord {
         if clean_name(name) != name || size > MAX_FILE_BYTES || !hash || !is_blob_id(blob) {
             return None;
         }
+        let kind = FileType::from_key(kind)?;
+        if FileType::of_name(name) != Some(kind) {
+            return None;
+        }
         Some(FileRecord {
             name: name.to_owned(),
-            kind: FileType::from_key(kind)?,
+            kind,
             size,
             sha256: sha256.to_owned(),
             blob: blob.to_owned(),
@@ -255,6 +281,8 @@ mod tests {
         assert_eq!(clean_name(r"C:\Users\ann\Notes.txt"), "Notes.txt");
         assert_eq!(clean_name("/"), "File");
         let long = clean_name(&"é ".repeat(200));
+        let kept = clean_name(&format!("{}.jpeg", "x".repeat(300)));
+        assert!(kept.ends_with("x.jpeg") && kept.chars().count() == MAX_NAME_CHARS);
         assert!(long.chars().count() <= MAX_NAME_CHARS && clean_name(&long) == long);
     }
 
@@ -330,9 +358,17 @@ mod tests {
                     },
                     _ => match path {
                         ["D:", rest @ ..] => {
-                            home.first() == Some(&"C:") && !rest.contains(&"$RECYCLE.BIN")
+                            home.first() == Some(&"C:")
+                                && !["$RECYCLE.BIN", "Users", "Library", "AppData", "etc"]
+                                    .iter()
+                                    .any(|private| rest.contains(private))
                         }
-                        ["Volumes", _, _, ..] => home.first() == Some(&"Users"),
+                        ["Volumes", rest @ ..] => {
+                            home.first() == Some(&"Users")
+                                && rest.len() > 1
+                                && !rest.contains(&"Users")
+                                && !rest.contains(&"Library")
+                        }
                         _ => false,
                     },
                 };
@@ -341,6 +377,10 @@ mod tests {
             assert!(allowed > 0);
         }
         assert!(!shareable_place(&["Users", "ann", "a.pdf"], &[]));
+        assert!(!shareable_place(
+            &["home", "Ann", "a.pdf"],
+            &["home", "ann"]
+        ));
         assert!(shareable_place(
             &["run", "media", "ann", "a.pdf"],
             &["home", "ann"]
@@ -368,6 +408,9 @@ mod tests {
             of("/Users/ann/a.pdf", "pdf", 8, &hash, id),
             of("", "pdf", 8, &hash, id),
             of("a.html", "html", 8, &hash, id),
+            of("a.html", "pdf", 8, &hash, id),
+            of("a.png", "pdf", 8, &hash, id),
+            of("a", "pdf", 8, &hash, id),
             of("a.pdf", "pdf", MAX_FILE_BYTES + 1, &hash, id),
             of("a.pdf", "pdf", 8, &hash.to_uppercase(), id),
             of("a.pdf", "pdf", 8, "", id),

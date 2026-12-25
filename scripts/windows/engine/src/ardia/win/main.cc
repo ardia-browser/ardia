@@ -44,12 +44,16 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
@@ -375,9 +379,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   }
 }
 
-void WriteLaunchLog(const std::string& line) {
-  std::wstring path =
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueNative("log-file");
+void AppendToLaunchLog(std::wstring path, const std::string& line) {
   if (path.empty()) {
     path = LaunchLogPath();
   }
@@ -391,6 +393,15 @@ void WriteLaunchLog(const std::string& line) {
   const std::string text = "engine 0 " + line + "\n";
   fwrite(text.data(), 1, text.size(), file);
   fclose(file);
+}
+
+std::wstring AskedLogFile() {
+  return base::CommandLine::ForCurrentProcess()->GetSwitchValueNative(
+      "log-file");
+}
+
+void WriteLaunchLog(const std::string& line) {
+  AppendToLaunchLog(AskedLogFile(), line);
 }
 
 void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
@@ -959,9 +970,19 @@ bool IsBackgroundLaunch() {
 }
 
 void NoteForTest(const std::string& line) {
-  if (ardiacore::TestInstance()) {
-    WriteLaunchLog(line);
+  if (!ardiacore::TestInstance()) {
+    return;
   }
+  if (!base::ThreadPoolInstance::Get()) {
+    WriteLaunchLog(line);
+    return;
+  }
+  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> writer(
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+  (*writer)->PostTask(
+      FROM_HERE, base::BindOnce(&AppendToLaunchLog, AskedLogFile(), line));
 }
 
 void BeforeChromeMain() {

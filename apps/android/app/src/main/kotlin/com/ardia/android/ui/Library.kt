@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -52,9 +51,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -132,22 +128,17 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
         browser.openLibrary(next)
     }
     LibraryLayout(section, pick) { rail ->
-        if (searching) {
-            val focus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { focus.requestFocus() }
-            Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                BarIconButton(ArdiaSymbols.arrowRight, "Close Search", { searching = false; query = "" }, flipped = true, tint = scheme.onSurface)
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Search ${sectionNames.getValue(section)}", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
-                    NoPersonalizedLearning(incognito) {
-                        BasicTextField(query, { query = it }, singleLine = true, textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), modifier = Modifier.fillMaxWidth().focusRequester(focus))
-                    }
-                }
+        val title = if (section == LibrarySection.Bookmarks && folders.isNotEmpty()) folders.last().title.ifBlank { "Untitled Folder" } else sectionNames.getValue(section)
+        Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searching) BarIconButton(ArdiaSymbols.arrowRight, "Close Search", { searching = false; query = "" }, flipped = true, tint = scheme.onSurface)
+            SearchText(
+                search = if (searching) TypedSearch(query, incognito, "Search ${sectionNames.getValue(section)}") else null,
+                modifier = if (searching) Modifier.weight(1f) else Modifier,
+                focused = true,
+            ) { query = it }
+            if (searching) {
                 if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { query = "" })
-            }
-        } else {
-            val title = if (section == LibrarySection.Bookmarks && folders.isNotEmpty()) folders.last().title.ifBlank { "Untitled Folder" } else sectionNames.getValue(section)
-            Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            } else {
                 BarIconButton(ArdiaSymbols.arrowRight, if (folders.isNotEmpty()) "Back" else "Close Library", {
                     if (section == LibrarySection.Bookmarks && folders.isNotEmpty()) folders = folders.dropLast(1) else browser.closeLibrary()
                 }, flipped = true, tint = scheme.onSurface)
@@ -710,14 +701,12 @@ fun ArchiveScreen(browser: Browser) {
     Column(Modifier.fillMaxSize().background(scheme.surface).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BarIconButton(ArdiaSymbols.arrowRight, "Close Archive", { if (searching) { searching = false; query = "" } else browser.closeArchive() }, flipped = true, tint = scheme.onSurface)
-            if (searching) {
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Search Archive", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
-                    NoPersonalizedLearning(incognito) {
-                        BasicTextField(query, { query = it }, singleLine = true, textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            } else {
+            SearchText(
+                search = if (searching) TypedSearch(query, incognito, "Search Archive") else null,
+                modifier = if (searching) Modifier.weight(1f) else Modifier,
+                focused = false,
+            ) { query = it }
+            if (!searching) {
                 Text("Archive", modifier = Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialType.titleLarge, color = scheme.onSurface)
                 BarIconButton(ArdiaSymbols.magnifyingglass, "Search", { searching = true })
                 Box {

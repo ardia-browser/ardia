@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationSource
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,10 +15,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -30,7 +29,7 @@ private const val OFF_SCREEN = 100_000
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun <T : Any> LeavesWithItsKeyboard(shown: T?, content: @Composable (T, leaving: Boolean) -> Unit) {
+internal fun <T : Any> LeavesWithItsKeyboard(shown: T?, modifier: Modifier = Modifier.fillMaxSize(), content: @Composable (T, leaving: Boolean) -> Unit) {
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val imeAtStart = WindowInsets.imeAnimationSource
@@ -50,9 +49,11 @@ internal fun <T : Any> LeavesWithItsKeyboard(shown: T?, content: @Composable (T,
     }
     val held = last ?: return
     Box(
-        Modifier
-            .fillMaxSize()
-            .offset { IntOffset(0, if (leaving) OFF_SCREEN else 0) }
+        modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (leaving) layout(0, 0) { placeable.place(0, OFF_SCREEN) } else layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
             .onPreviewKeyEvent { leaving && !it.nativeKeyEvent.isSystem }
             .then(if (leaving) Modifier.clearAndSetSemantics {} else Modifier),
     ) { content(held, leaving) }

@@ -57,6 +57,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -533,9 +534,7 @@ fun BrowsingBar(
                 .padding(top = if (finding) topPadding + playerRoom else topPadding),
         ) {
             BarPlace {
-                if (finding && page != null) {
-                    FindBar(page, onClose = browser::endFind)
-                } else {
+                FindOr(page.takeIf { finding }, onClose = browser::endFind) {
                     FoldingPageBar(
                         playerRoom = playerRoom,
                         collapsed = collapsed,
@@ -569,12 +568,24 @@ fun BrowsingBar(
 }
 
 @Composable
-fun FindBar(page: Page, onClose: () -> Unit) {
+internal fun FindOr(finding: Page?, onClose: () -> Unit, bar: @Composable () -> Unit) {
+    if (finding == null) bar()
+    LeavesWithItsKeyboard(finding, Modifier.fillMaxWidth()) { page, leaving -> FindBar(page, leaving, onClose) }
+}
+
+@Composable
+private fun FindBar(page: Page, leaving: Boolean, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val result by page.find.collectAsState()
     var text by remember { mutableStateOf(result?.query ?: "") }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(leaving) {
+        if (leaving) return@LaunchedEffect
+        text = page.find.value?.query.orEmpty()
+        focus.requestFocus()
+        keyboard?.show()
+    }
     BarSurface {
         BarIconButton(ArdiaSymbols.arrowRight, "Done", onClose, modifier = barPiece(), flipped = true, tint = scheme.onSurface)
         Row(
@@ -594,14 +605,16 @@ fun FindBar(page: Page, onClose: () -> Unit) {
                     BasicTextField(
                         value = text,
                         onValueChange = {
-                            text = it
-                            page.find(it)
+                            if (!leaving) {
+                                text = it
+                                page.find(it)
+                            }
                         },
                         singleLine = true,
                         textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface),
                         cursorBrush = SolidColor(scheme.secondary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { page.findNext() }),
+                        keyboardActions = KeyboardActions(onSearch = { if (!leaving) page.findNext() }),
                         modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     )
                 }

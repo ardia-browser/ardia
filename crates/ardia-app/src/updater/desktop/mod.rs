@@ -325,14 +325,14 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
     let mut ready_to_install = None;
     match session {
         Session::UpToDate { newer_than_latest } => {
+            backend.drop_ready(channel);
             drop_offer::<D>();
             note_desktop_up_to_date(newer_than_latest, session_id);
         }
         Session::Found(offer) => {
-            let staged = backend
-                .ready(channel)
-                .filter(|ready| D::Backend::same_release(D::Backend::ready_offer(ready), &offer));
-            remember_offer::<D>(channel, install.clone(), &offer, staged.is_some());
+            let staged = backend.ready(channel);
+            let shown = staged.as_ref().map_or(&offer, D::Backend::ready_offer);
+            remember_offer::<D>(channel, install.clone(), shown, staged.is_some());
             note_later(SwitchEvent::finished(false, Some(session_id)));
             if wanted && staged.is_none() {
                 D::on_found_install_after(&install, &offer);
@@ -355,16 +355,18 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
                 failure.describe(),
                 session_id,
             );
-            if let Some(ready) = backend.ready(channel).filter(|_| wanted) {
+            if let Some(ready) = backend.ready(channel) {
                 let offer = D::Backend::ready_offer(&ready);
-                let version = D::Backend::offer_version(offer);
-                log::info!("[updater] installing {version}, which is already downloaded");
                 remember_offer::<D>(channel, install, offer, true);
-                note_later(SwitchEvent::Ready {
-                    channel,
-                    version: Some(display_version(version)),
-                });
-                ready_to_install = Some(ready);
+                if wanted {
+                    let version = D::Backend::offer_version(offer);
+                    log::info!("[updater] installing {version}, which is already downloaded");
+                    note_later(SwitchEvent::Ready {
+                        channel,
+                        version: Some(display_version(version)),
+                    });
+                    ready_to_install = Some(ready);
+                }
             }
         }
     }
@@ -663,8 +665,8 @@ mod tests {
             &ready.offer
         }
 
-        fn same_release(staged: &FakeOffer, offered: &FakeOffer) -> bool {
-            staged.version == offered.version && staged.build == offered.build
+        fn drop_ready(&self, channel: UpdateChannel) {
+            self.1.forget_ready(|from, _| from == channel);
         }
 
         fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
@@ -693,12 +695,7 @@ mod tests {
                     outcome => outcome,
                 },
                 move |outcome, slot| {
-                    crate::updater::lifecycle::settle_staged(
-                        slot,
-                        channel,
-                        outcome,
-                        |ready, offer| FakeBackend::same_release(&ready.offer, offer),
-                    )
+                    crate::updater::lifecycle::settle_staged(slot, channel, outcome)
                 },
                 move |session, outcome| finish(session, (), outcome),
             );
@@ -1646,7 +1643,9 @@ mod tests {
             newer_than_latest: false,
         };
         let failed = |failure| Session::Failed(failure);
-        let cases: [(Outcome, Option<u64>); 6] = [
+        let unpackaged = Session::Found(release(101).offer);
+        let cases: [(Outcome, Option<u64>); 7] = [
+            (unpackaged, Some(100)),
             (Session::Ready(release(101)), Some(101)),
             (Session::Ready(release(100)), Some(100)),
             (failed(Failure::Unreachable("offline".into())), Some(100)),
@@ -1692,8 +1691,68 @@ mod tests {
                         .map(|(_, ready)| ready.offer.build)
                         .collect();
                     assert_eq!(installed, expected, "{outcome:?}");
+                    let kept = backend.ready(UpdateChannel::Stable).is_some();
+                    assert_eq!(kept, installs.is_some(), "{outcome:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_button_offers_the_downloaded_package_until_a_newer_one_is_downloaded() {
+        reset_fake_env();
+        let _guard = ResetGuard;
+        let release = |build: u64| FakeReady {
+            offer: FakeOffer {
+                version: format!("0.2.{build}"),
+                build,
+                managed: false,
+            },
+        };
+        let backend = FakeBackend::new("https://example.invalid/");
+        let sparkle = DesktopSparkle::<FakeLinuxDriver>::from_backend(backend.clone());
+        backend.set_ready(UpdateChannel::Stable, release(100));
+        for (outcome, shown) in [
+            (Session::Found(release(101).offer), "0.2.100"),
+            (Session::Failed(Failure::Checksum), "0.2.100"),
+            (Session::Ready(release(101)), "0.2.101"),
+        ] {
+            sparkle.begin(true);
+            set_pending(Some(PendingUpdate::downloading("0.2.101", 50, Some(100))));
+            backend.complete_next(outcome);
+            drain_deferred();
+            assert_eq!(updater::pending_update(), Some(PendingUpdate::ready(shown)));
+        }
+        let nothing_newer = Session::UpToDate {
+            newer_than_latest: false,
+        };
+        sparkle.begin(false);
+        backend.complete_next(nothing_newer.clone());
+        assert!(sparkle.install());
+        assert!(backend.1.0.lock().check.read_until.is_some());
+        backend.complete_next(nothing_newer);
+        drain_deferred();
+        assert_eq!(updater::pending_update(), None);
+        assert_eq!(backend.ready(UpdateChannel::Stable), None);
+        assert!(backend.0.lock().install_calls.is_empty());
+    }
+
+    #[test]
+    fn a_quit_keeps_an_install_asked_of_the_mac_updater() {
+        reset_fake_env();
+        let _guard = ResetGuard;
+        let data = tempfile::tempdir().unwrap();
+        let coordinator = test_coordinator(data.path().to_path_buf());
+        for (session, kept) in [(None, true), (Some(1), false)] {
+            updater::set_install_when_ready_for(session);
+            let attempt = coordinator.claim_quit_attempt(false).unwrap();
+            assert_eq!(updater::install_when_ready_for(session), kept);
+            coordinator.end_quit_attempt(attempt);
+            updater::set_install_when_ready_for(session);
+            coordinator.commit_quit_for_test();
+            coordinator.hold_for_quit();
+            coordinator.quit_cancelled_by_engine();
+            assert_eq!(updater::install_when_ready_for(session), kept);
         }
     }
 
@@ -1760,7 +1819,8 @@ mod tests {
         let _guard = ResetGuard;
         let data = tempfile::tempdir().unwrap();
         let coordinator = test_coordinator(data.path().to_path_buf());
-        for code in 0..EVENTS.len().pow(STEPS) {
+        let orders = EVENTS.len().pow(STEPS);
+        for (code, packaged) in (0..orders).flat_map(|code| [(code, true), (code, false)]) {
             reset_fake_env();
             if coordinator.is_shutting_down() {
                 coordinator.quit_cancelled_by_engine();
@@ -1774,6 +1834,7 @@ mod tests {
             let backend = FakeBackend::new("https://example.invalid/");
             let sparkle = DesktopSparkle::<FakeWindowsDriver>::from_backend(backend.clone());
             backend.set_ready(UpdateChannel::Stable, release(100));
+            set_pending(Some(PendingUpdate::ready("0.2.100")));
             let order: Vec<Event> = (0..STEPS)
                 .map(|step| EVENTS[code / EVENTS.len().pow(step) % EVENTS.len()])
                 .chain([Deliver, Reply, Deliver])
@@ -1789,18 +1850,21 @@ mod tests {
                 let was_owed = owed;
                 match event {
                     Click => {
-                        let staged = backend.ready(UpdateChannel::Stable).is_some();
                         updater::clear_install_when_ready();
                         assert!(sparkle.install());
                         owed = !quitting && installs == 0;
                         if owed && !was_owed && backend.active_session().is_some() {
                             limit = read_until();
-                            assert_eq!(limit.is_some(), staged, "{order:?}");
+                            assert!(limit.is_some(), "{order:?}");
                         }
                     }
                     Reply if running => {
-                        backend.complete_next(Session::Ready(release(101)));
-                        newest = Some(101);
+                        backend.complete_next(if packaged {
+                            Session::Ready(release(101))
+                        } else {
+                            Session::Found(release(101).offer)
+                        });
+                        newest = Some(if packaged { 101 } else { 100 });
                     }
                     Timeout if running && read_until().is_some() => {
                         let late = Failure::Unreachable("no answer in time".to_owned());
@@ -1823,6 +1887,9 @@ mod tests {
                     }
                     _ => {}
                 }
+                let button = updater::pending_update().expect("a button");
+                assert!(button.downloaded, "{order:?}");
+                assert!(backend.ready(UpdateChannel::Stable).is_some(), "{order:?}");
                 let inner = backend.0.lock();
                 let installed: Vec<u64> = inner.install_calls[installs..]
                     .iter()

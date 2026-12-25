@@ -217,7 +217,7 @@ fn finish_on(backend: &DesktopBackend<Scripted>, channel: UpdateChannel) -> Sess
 }
 
 #[test]
-fn a_backend_keeps_its_staged_update_per_channel_and_drops_it_only_for_its_own_release() {
+fn a_backend_keeps_its_staged_update_per_channel_until_another_is_downloaded_or_it_is_dropped() {
     let staged = Scripted::offering(SIZED, Ok(SIZED));
     let backend = DesktopBackend::with_installer(staged, PathBuf::new(), offline());
     assert_eq!(
@@ -257,14 +257,10 @@ fn a_backend_keeps_its_staged_update_per_channel_and_drops_it_only_for_its_own_r
     );
     assert_eq!(
         backend.ready(UpdateChannel::Nightly),
-        None,
-        "an offer of another release retires the stale staged one"
+        Some(SIZED),
+        "an offer that isn't downloaded never retires the package that is"
     );
 
-    assert_eq!(
-        finish_on(&backend, UpdateChannel::Nightly),
-        Session::Ready(SIZED)
-    );
     backend.forget_ready_where(UpdateChannel::Stable, |_| true);
     assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));
     backend.forget_ready_where(UpdateChannel::Nightly, |offer| *offer == UNSIZED);

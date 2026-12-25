@@ -134,15 +134,9 @@ pub(crate) fn settle_staged<O, R: Clone>(
     slot: &mut Option<(UpdateChannel, R)>,
     channel: UpdateChannel,
     session: &Session<O, R>,
-    same_release: impl FnOnce(&R, &O) -> bool,
 ) {
-    match session {
-        Session::Ready(ready) => *slot = Some((channel, ready.clone())),
-        Session::UpToDate { .. } => *slot = None,
-        Session::Found(offer) => {
-            slot.take_if(|(from, ready)| *from != channel || !same_release(ready, offer));
-        }
-        Session::Failed(_) => {}
+    if let Session::Ready(ready) = session {
+        *slot = Some((channel, ready.clone()));
     }
 }
 
@@ -234,7 +228,7 @@ pub trait SessionBackend: Clone + Send + 'static {
 
     fn ready_offer(ready: &Self::Ready) -> &Self::Offer;
 
-    fn same_release(staged: &Self::Offer, offered: &Self::Offer) -> bool;
+    fn drop_ready(&self, channel: UpdateChannel);
 
     fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64>;
 
@@ -346,8 +340,8 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
         A::staged_offer(ready)
     }
 
-    fn same_release(staged: &A::Offer, offered: &A::Offer) -> bool {
-        A::same_release(staged, offered)
+    fn drop_ready(&self, channel: UpdateChannel) {
+        self.forget_ready_where(channel, |_| true);
     }
 
     fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
@@ -392,11 +386,7 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
                 );
                 (install.clone(), session)
             },
-            move |(_, session), slot| {
-                settle_staged(slot, channel, session, |ready, offer| {
-                    A::same_release(A::staged_offer(ready), offer)
-                })
-            },
+            move |(_, session), slot| settle_staged(slot, channel, session),
             move |id, (install, session)| finish(id, install, session),
         )
     }
@@ -428,9 +418,7 @@ fn check_staged_step(before: Option<(bool, u8)>, channel: bool, pick: u8, offer:
     let mut slot = before.map(|(from, staged)| (channel_of(from), staged));
     let session = session_of(pick, offer, ready);
     let channel = channel_of(channel);
-    settle_staged(&mut slot, channel, &session, |staged, offered| {
-        staged == offered
-    });
+    settle_staged(&mut slot, channel, &session);
     for asked in [UpdateChannel::Stable, UpdateChannel::Nightly] {
         if let Some(seen) = staged_for(&slot, asked) {
             assert!(slot == Some((asked, seen)));
@@ -438,16 +426,7 @@ fn check_staged_step(before: Option<(bool, u8)>, channel: bool, pick: u8, offer:
     }
     match session {
         Session::Ready(staged) => assert!(slot == Some((channel, staged))),
-        Session::UpToDate { .. } => assert!(slot.is_none()),
-        Session::Found(offered) => {
-            let kept = before
-                .map(|(from, staged)| (channel_of(from), staged))
-                .filter(|(from, staged)| *from == channel && *staged == offered);
-            assert!(slot == kept);
-        }
-        Session::Failed(_) => {
-            assert!(slot == before.map(|(from, staged)| (channel_of(from), staged)));
-        }
+        _ => assert!(slot == before.map(|(from, staged)| (channel_of(from), staged))),
     }
 }
 

@@ -1297,7 +1297,8 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     the feed again for at most 5 s (#16187, Windows too): a newer release is downloaded and installed instead, and the
     package already there installs when the read or that download fails. A click during a running check joins it and
     gives that read the same 5 s; no check replaces an answer a click still waits for. A feed that offers nothing newer
-    than the running version drops the package. A channel switch, Check Now during the read, or a quit drops the click,
+    than the running version drops the package; an offer that isn't downloaded, or has no package for this kind, never
+    does, and the button keeps naming the package it has. A channel switch, Check Now during the read, or a quit drops the click,
     also when that quit is then cancelled. The click, or
     Update when it isn't downloaded yet (which downloads first), then runs
     `pkexec --disable-internal-agent <helper> install <folder>` for a `.deb` or tarball, or the helper as the user with

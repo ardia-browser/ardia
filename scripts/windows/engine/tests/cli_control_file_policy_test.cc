@@ -294,6 +294,19 @@ void TestGenerations() {
   assert(!Publishes(7, 0));
 }
 
+void TestRenameRetries() {
+  assert(RetriesRename(kErrorAccessDenied, 1));
+  assert(RetriesRename(kErrorSharingViolation, 1));
+  assert(RetriesRename(kErrorLockViolation, 1));
+  assert(RetriesRename(kErrorSharingViolation, kRenameAttempts - 1));
+  assert(!RetriesRename(kErrorSharingViolation, kRenameAttempts));
+  assert(!RetriesRename(2, 1));
+  assert(!RetriesRename(3, 1));
+  assert(!RetriesRename(0, 1));
+  assert(!RetriesRename(183, 1));
+  assert((kRenameAttempts - 1) * kRenameWaitMs <= 2000);
+}
+
 }
 
 int main() {
@@ -305,6 +318,7 @@ int main() {
   TestFolderAccessList();
   TestFileStaysOwnerOnly();
   TestGenerations();
+  TestRenameRetries();
   std::cout << "cli_control_file_policy_test: all assertions passed\n";
   return 0;
 }

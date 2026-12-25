@@ -47,6 +47,9 @@ static_assert(policy::kDirectoryAttribute == FILE_ATTRIBUTE_DIRECTORY &&
               policy::kDenyAce == ACCESS_DENIED_ACE_TYPE &&
               policy::kInheritOnlyAce == INHERIT_ONLY_ACE &&
               policy::kFileAllAccess == FILE_ALL_ACCESS);
+static_assert(policy::kErrorAccessDenied == ERROR_ACCESS_DENIED &&
+              policy::kErrorSharingViolation == ERROR_SHARING_VIOLATION &&
+              policy::kErrorLockViolation == ERROR_LOCK_VIOLATION);
 static_assert(policy::kFolderWriteAccess ==
               (FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_WRITE_EA |
                FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC |
@@ -282,6 +285,27 @@ bool RenameInto(HANDLE folder, HANDLE file, const std::wstring& name) {
       set(file, &io, &info, sizeof(info), kFileRenameInformation));
 }
 
+enum class RenameResult { kDone, kFailed, kStopped };
+
+RenameResult RenameWhenFree(HANDLE folder,
+                            HANDLE file,
+                            const std::wstring& name,
+                            uint64_t generation) {
+  for (int attempts = 1;; ++attempts) {
+    if (RenameInto(folder, file, name)) {
+      return RenameResult::kDone;
+    }
+    if (!policy::RetriesRename(::GetLastError(), attempts)) {
+      return RenameResult::kFailed;
+    }
+    ::Sleep(policy::kRenameWaitMs);
+    if (!policy::Publishes(g_live_generation.load(std::memory_order_seq_cst),
+                           generation)) {
+      return RenameResult::kStopped;
+    }
+  }
+}
+
 constexpr ULONG kObjCaseInsensitive = 0x00000040;
 constexpr ULONG kFileCreate = 0x00000002;
 constexpr ULONG kFileNonDirectoryFile = 0x00000040;
@@ -433,7 +457,12 @@ std::string WriteControlFile(const base::FilePath& path,
                  generation)) {
     Dispose(file.get());
     return "The control server stopped.";
-  } else if (!RenameInto(dir.get(), file.get(), name)) {
+  } else if (const RenameResult renamed =
+                 RenameWhenFree(dir.get(), file.get(), name, generation);
+             renamed == RenameResult::kStopped) {
+    Dispose(file.get());
+    return "The control server stopped.";
+  } else if (renamed == RenameResult::kFailed) {
     error = LastErrorText();
   } else if (!policy::Publishes(
                  g_live_generation.load(std::memory_order_seq_cst),

@@ -31,6 +31,11 @@ inline constexpr uint32_t kFolderWriteAccess =
     kWriteAttributes | kDelete | kWriteDacl | kWriteOwner | kGenericAll |
     kGenericWrite;
 inline constexpr uint32_t kFileAllAccess = 0x1F01FF;
+inline constexpr uint32_t kErrorAccessDenied = 5;
+inline constexpr uint32_t kErrorSharingViolation = 32;
+inline constexpr uint32_t kErrorLockViolation = 33;
+inline constexpr int kRenameAttempts = 20;
+inline constexpr uint32_t kRenameWaitMs = 100;
 inline constexpr std::wstring_view kLocalSystem = L"S-1-5-18";
 inline constexpr std::wstring_view kAdministrators = L"S-1-5-32-544";
 
@@ -134,6 +139,12 @@ inline bool OwnerOnlyFile(const Entry& file, const Identity& who) {
 
 inline bool Publishes(uint64_t live_generation, uint64_t generation) {
   return live_generation == generation;
+}
+
+inline bool RetriesRename(uint32_t error, int attempts_made) {
+  return attempts_made < kRenameAttempts &&
+         (error == kErrorAccessDenied || error == kErrorSharingViolation ||
+          error == kErrorLockViolation);
 }
 
 }

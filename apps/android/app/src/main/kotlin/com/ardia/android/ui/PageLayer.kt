@@ -12,12 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -245,6 +247,7 @@ internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlay
 
 internal fun PageState.trayBackground(): Int? = bottomBarColor ?: backgroundColor ?: themeColor
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowsingScaffold(
     browser: Browser,
@@ -263,9 +266,12 @@ private fun BrowsingScaffold(
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val navigation = WindowInsets.navigationBars
-    val navigationBottom by remember(density, ime, navigation) {
-        derivedStateOf { if (ime.getBottom(density) > 0) 0 else navigation.getBottom(density) }
+    val imeTarget = WindowInsets.imeAnimationTarget
+    val search by browser.search.collectAsState()
+    val pageHasKeyboard by remember(density, imeTarget) {
+        derivedStateOf { search == null && imeTarget.getBottom(density) > 0 }
     }
+    val navigationBottom = if (pageHasKeyboard) 0 else navigation.getBottom(density)
     val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)
     val clearance = expandedHeight.value + navigationBottom / density.density
     LaunchedEffect(page, clearance) { page?.setFooterClearance(clearance) }
@@ -282,7 +288,7 @@ private fun BrowsingScaffold(
         modifier = Modifier
             .fillMaxSize()
             .then(if (docked) Modifier.background(background) else Modifier)
-            .windowInsetsPadding(ime)
+            .then(if (pageHasKeyboard) Modifier.windowInsetsPadding(ime) else Modifier)
             .onSizeChanged { pager.width = it.width.toFloat() },
         content = {
             Box(Modifier.fillMaxSize()) { content() }

@@ -343,6 +343,15 @@ class FullscreenHoldTest {
         assertEquals(1600, web.scrollY)
     }
 
+    private fun resize(web: WebView, width: Int, height: Int) {
+        web.requestLayout()
+        web.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        web.layout(0, 0, width, height)
+    }
+
     @Test
     fun leavingPictureInPictureRestoresScrollAcrossDelayedLayoutResize() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
@@ -351,11 +360,11 @@ class FullscreenHoldTest {
         val page = pageWith(activity, web, engine = engine, id = "pip-tab")
         val chrome = WebViewPageChromeClient(page)
 
-        web.layout(0, 0, 1080, 2340)
+        resize(web, 1080, 2340)
         web.scrollTo(24, 2200)
         chrome.onShowCustomView(Seen(activity), WebChromeClient.CustomViewCallback { })
         engine.floatChanged("pip-tab")
-        web.layout(0, 0, 400, 225)
+        resize(web, 400, 225)
         web.scrollTo(0, 0)
 
         page.mutableFullscreen.value!!.exit()
@@ -368,13 +377,13 @@ class FullscreenHoldTest {
 
         shadowOf(Looper.getMainLooper()).idleFor(800, TimeUnit.MILLISECONDS)
         web.scrollTo(0, 0)
-        web.layout(0, 0, 1080, 2340)
+        resize(web, 1080, 2340)
         assertEquals(24, web.scrollX)
         assertEquals(2200, web.scrollY)
 
         shadowOf(Looper.getMainLooper()).idleFor(2_600, TimeUnit.MILLISECONDS)
         web.scrollTo(0, 0)
-        web.layout(0, 0, 1080, 2200)
+        resize(web, 1080, 2200)
         assertEquals(0, web.scrollY)
     }
 
@@ -409,7 +418,7 @@ class FullscreenHoldTest {
         val page = pageWith(activity, web, engine = engine, id = "clamp-tab")
         val chrome = WebViewPageChromeClient(page)
 
-        web.layout(0, 0, 1080, 2340)
+        resize(web, 1080, 2340)
         web.scrollTo(15, 1900)
         chrome.onShowCustomView(Seen(activity), WebChromeClient.CustomViewCallback { })
         web.maxScrollY = 300
@@ -418,7 +427,7 @@ class FullscreenHoldTest {
         assertEquals(300, web.scrollY)
 
         web.maxScrollY = 4000
-        web.layout(0, 0, 1080, 2280)
+        resize(web, 1080, 2280)
         assertEquals(15, web.scrollX)
         assertEquals(1900, web.scrollY)
 

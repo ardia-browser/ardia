@@ -1704,6 +1704,36 @@ test("a pending WebKit navigation waits for the request before sampling the docu
     "wait for the held request because isLoading can be true before it reaches the server");
 });
 
+function linkTestsStartedWithoutTheRules(text) {
+  const source = maskLiterals(withoutComments(text));
+  const bodies = Object.fromEntries([...source.matchAll(/\bfn\s+(\w+)[^{;]*\{/g)].map((match) => {
+    const open = match.index + match[0].length - 1;
+    return [match[1], source.slice(open, closingBrace(source, open) + 1)];
+  }));
+  const helper = bodies.start_with_the_rules_read ?? "";
+  const read = helper.indexOf(".loaded_hooks()");
+  const readFirst = read >= 0 && read < helper.indexOf(".start()");
+  return Object.entries(bodies)
+    .filter(([, body]) => /\.loaded\s*\.lock\(\)/.test(body))
+    .filter(([, body]) => /\.start\(\)/.test(body) || (body.includes("start_with_the_rules_read(") && !readFirst))
+    .map(([name]) => name);
+}
+
+test("a link test that holds the rules lock starts the app with the rules already read", () => {
+  const source = read("crates/ardia-app/src/automation_rules/link_rules.rs");
+  assert.deepEqual(linkTestsStartedWithoutTheRules(source), [],
+    "start with start_with_the_rules_read(): a launch that still reads the rules posts its approval check late, and pumping it under the lock hangs forever (#16419)");
+  const change = (from, to) => {
+    assert.ok(source.includes(from), `${from} is gone; update this check`);
+    return linkTestsStartedWithoutTheRules(source.replaceAll(from, to));
+  };
+  const both = ["links_from_another_app_still_open_once_a_stalled_disk_answers", "links_open_after_the_reader_crashed_and_so_do_the_ones_that_came_meanwhile"];
+  assert.deepEqual(change("start_with_the_rules_read(&app);", "app.start();"), both);
+  const preload = "        assert!(app.loaded_hooks().is_empty());\n        app.set_waker(|| {});\n        app.start();\n";
+  assert.deepEqual(change(preload, "        app.set_waker(|| {});\n        app.start();\n"), both);
+  assert.deepEqual(change(preload, "        app.set_waker(|| {});\n        app.start();\n        assert!(app.loaded_hooks().is_empty());\n"), both);
+});
+
 test("the WebKit checks wait for the history, which WebKit puts back after a refused Back has already settled", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
   const waits = [...source.matchAll(/\bwait\s*\(/g)].map(({ index, 0: call }) => {

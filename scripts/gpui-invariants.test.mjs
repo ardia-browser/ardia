@@ -3807,7 +3807,6 @@ const markOutlivesNoCrash = {
   "crates/ardia-app/src/native_messaging/macos.rs resync_after_activation": "the mark goes back before the work",
   "crates/ardia-app/src/webkit/notifications.rs show_web_notification": "the mark means shown once",
   "crates/ardia-mobile/src/omnibox.rs schedule": "the mark goes back before the work",
-  "crates/ardia-ui/src/launch_frames.rs watch_first_window": "the watcher starts once",
   "crates/ardia-webkit/src/site_data.rs save_soon_on": "the mark goes back before the work",
 };
 const handlesCrash = /\bIfItCrashes\(|\bcatch_unwind\(|\blet _\w+ = \w*Guard\b/;

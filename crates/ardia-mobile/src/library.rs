@@ -177,6 +177,25 @@ impl History {
             .run(move || Ok(store.delete_visits(ids)?))
             .await
     }
+
+    #[must_use]
+    pub fn take_gone_pages(&self) -> Option<Arc<GonePages>> {
+        let pages = self.inner.store.take_gone_pages();
+        (!pages.is_empty()).then(|| Arc::new(GonePages { pages }))
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct GonePages {
+    pages: ardia_mobile_store::gone_pages::GonePages,
+}
+
+#[uniffi::export]
+impl GonePages {
+    #[must_use]
+    pub fn covers(&self, url: &str, space_id: Option<String>) -> bool {
+        self.pages.covers(url, space_id.as_deref())
+    }
 }
 
 #[uniffi::export]

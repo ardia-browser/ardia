@@ -127,7 +127,12 @@ async fn library_lists_page_through_the_core_and_changes_arrive_as_events() {
             .await
             .is_err()
     );
+    assert!(history.take_gone_pages().is_none());
     assert_eq!(history.delete_visits(vec![visit.id]).await.unwrap(), 1);
+    let gone = history.take_gone_pages().unwrap();
+    assert!(gone.covers("https://day.example/#part", None));
+    assert!(!gone.covers("https://other.example/", None));
+    assert!(history.take_gone_pages().is_none());
 
     let tabs = core.tabs();
     let opened = tabs

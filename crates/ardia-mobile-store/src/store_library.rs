@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use crate::gone_pages::GonePages;
 use crate::{
     Delta, SettingKey, SettingValue, Store, StoreError, StoreEvent, StoreResult, TabsData,
     bookmarks, check_id, downloads, history, legacy, outbox, rows, settings,
@@ -151,7 +152,8 @@ impl Store {
     }
 
     pub fn delete_visits(&self, ids: Vec<i64>) -> StoreResult<u64> {
-        let removed = self.db.write(move |tx| history::delete_visits(tx, &ids))?;
+        let (removed, gone) = self.db.write(move |tx| history::delete_visits(tx, &ids))?;
+        self.gone_pages.lock().add(gone);
         let count = u64::try_from(removed.len()).unwrap_or(u64::MAX);
         if !removed.is_empty() {
             self.emit(StoreEvent::HistoryChanged {
@@ -181,9 +183,10 @@ impl Store {
         } else {
             history::HistoryChange::Reset
         };
-        let removed = self.db.write(move |tx| {
+        let (removed, gone) = self.db.write(move |tx| {
             history::delete_urls(tx, &urls, space.as_ref().map(Option::as_deref))
         })?;
+        self.gone_pages.lock().add(gone);
         self.emit(StoreEvent::HistoryChanged { change });
         Ok(removed)
     }
@@ -204,18 +207,21 @@ impl Store {
         } else {
             history::HistoryChange::Reset
         };
-        let removed = self.db.write(move |tx| {
+        let (removed, gone) = self.db.write(move |tx| {
             if settings::read_meta(tx, &key)?.is_some() {
-                return Ok(0);
+                return Ok((0, GonePages::default()));
             }
-            let mut removed =
+            let (mut removed, mut gone) =
                 history::delete_urls(tx, &urls, profile_sync_id.as_deref().map(Some))?;
             if includes_unassigned && profile_sync_id.is_some() {
-                removed = removed.saturating_add(history::delete_urls(tx, &urls, Some(None))?);
+                let (unassigned, more) = history::delete_urls(tx, &urls, Some(None))?;
+                removed = removed.saturating_add(unassigned);
+                gone.add(more);
             }
             settings::write_meta(tx, &key, &removed.to_string())?;
-            Ok(removed)
+            Ok((removed, gone))
         })?;
+        self.gone_pages.lock().add(gone);
         if removed > 0 {
             self.emit(StoreEvent::HistoryChanged { change });
         }
@@ -223,12 +229,13 @@ impl Store {
     }
 
     pub fn delete_history_range(&self, from_ms: i64, to_ms: i64) -> StoreResult<u64> {
-        let (removed, addresses) = self.db.write(move |tx| {
+        let ((removed, gone), addresses) = self.db.write(move |tx| {
             Ok((
                 history::delete_range(tx, from_ms, to_ms)?,
                 downloads::clear_addresses_in(tx, from_ms, to_ms)?,
             ))
         })?;
+        self.gone_pages.lock().add(gone);
         self.emit(StoreEvent::HistoryChanged {
             change: history::HistoryChange::RemovedRange { from_ms, to_ms },
         });
@@ -240,11 +247,17 @@ impl Store {
         let (removed, addresses) = self
             .db
             .write(|tx| Ok((history::delete_all(tx)?, downloads::clear_addresses(tx)?)))?;
+        self.gone_pages.lock().add(GonePages::everything());
         self.emit(StoreEvent::HistoryChanged {
             change: history::HistoryChange::Reset,
         });
         self.emit_cleared_addresses(addresses);
         Ok(removed)
+    }
+
+    #[must_use]
+    pub fn take_gone_pages(&self) -> GonePages {
+        std::mem::take(&mut *self.gone_pages.lock())
     }
 
     fn emit_cleared_addresses(&self, cleared: u64) {

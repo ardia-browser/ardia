@@ -39,6 +39,7 @@ on:
       - "crates/ardia-sync-protocol/**"
       - "crates/ardia-uniffi-bindgen/**"
       - "packages/core-rs/Cargo.toml"
+      - "packages/core-rs/Cargo.lock"
       - "packages/core-rs/crates/ardia-ffi/**"
       - "packages/core-rs/crates/ardia-import-ffi/**"
       - "packages/core-rs/crates/ardia-import-core/**"
@@ -207,6 +208,7 @@ jobs:
               - "scripts/security/hostile-inputs.mjs"
               - "scripts/ci/mobile-lock-hash.py"
               - "deny.toml"
+              - "packages/core-rs/Cargo.lock"
               - ".config/nextest.toml"
             cargo_manifests:
               - "Cargo.toml"
@@ -374,6 +376,11 @@ jobs:
           for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
             cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
           done
+          cargo deny --manifest-path packages/core-rs/Cargo.toml --all-features \
+            --target aarch64-apple-ios --target aarch64-apple-darwin \
+            --target x86_64-unknown-linux-gnu --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl \
+            --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc \
+            check advisories bans licenses sources
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

@@ -4635,6 +4635,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
     "scripts/security/hostile-inputs.mjs",
     "scripts/ci/mobile-lock-hash.py",
     "deny.toml",
+    "packages/core-rs/Cargo.lock",
     ".config/nextest.toml",
   ]);
   for (const checkOnly of filters.rust_checks_only) {
@@ -4710,6 +4711,15 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
 
   const rustDeny = doc.jobs.rust.steps.find((step) => step.name === "Install cargo-deny");
   assert.match(rustDeny.run, /--retry 5 --retry-all-errors --max-time 60/);
+  const denyRun = doc.jobs.rust.steps.find((step) => step.name === "Deny").run.replace(/\\\n\s*/g, "");
+  const coreDeny = denyRun.split("\n").find((line) => line.startsWith("cargo deny --manifest-path packages/core-rs/Cargo.toml "));
+  assert.ok(coreDeny, "cargo-deny checks the core-rs workspace");
+  assert.match(coreDeny, / --all-features .* check advisories bans licenses sources$/);
+  assert.ok(!coreDeny.includes("--exclude-dev"));
+  for (const os of ["apple-ios", "apple-darwin", "linux-gnu", "linux-musl", "windows-msvc"]) assert.match(coreDeny, new RegExp(` --target \\S+-${os} `));
+  for (const file of ["rust-toolchain.toml", "packages/core-rs/rust-toolchain.toml"]) {
+    assert.match(repoFile(file), /^channel = "\d+\.\d+\.\d+"$/m, `${file} pins a stable release, which is why deny.toml can ignore RUSTSEC-2026-0620`);
+  }
 
   const xcSteps = doc.jobs.xcframework.steps;
   const xcCheckout = xcSteps.find((step) => step.uses?.startsWith("actions/checkout@"));

@@ -1012,7 +1012,6 @@ out float vGlow;
 out float vFlower;
 out float vShade;
 
-
 const float SEGMENTS = ${float(GRASS_SEGMENTS)};
 ${BLADE_STATE}
 void main() {

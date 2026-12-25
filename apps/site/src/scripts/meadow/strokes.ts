@@ -1,13 +1,6 @@
+import { hash12 } from "./noise.ts";
+
 export const STROKE_CORNERS = 8;
-
-const fract = (value: number) => value - Math.floor(value);
-
-function hash12(x: number, y: number) {
-  const ax = fract(x * 0.1031);
-  const ay = fract(y * 0.1031);
-  const lift = ax * (ay + 33.33) + ay * (ax + 33.33) + ax * (ax + 33.33);
-  return fract((ax + ay + 2 * lift) * (ax + lift));
-}
 
 export function strokeOrder(columns: number, rows: number, origin: number) {
   const count = columns * rows;

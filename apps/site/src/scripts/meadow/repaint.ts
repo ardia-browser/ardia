@@ -1,6 +1,7 @@
 import type { Daylight } from "./daylight.ts";
 import type { Mat4 } from "./matrix.ts";
 import { MOB_CONTACTS, MOB_FLOATS, MOB_PART_LIMIT, MOB_PX } from "./mobs.ts";
+import { hash12, valueNoise } from "./noise.ts";
 
 export const TILE = 16;
 const STROKE_TILES = 2;
@@ -271,27 +272,6 @@ export class Spot {
     for (const { x, y } of [this.last, body]) if (!Number.isNaN(x)) tiles.mark(x - radius, y - radius, x + radius, y + radius);
     this.keep(body);
   }
-}
-
-const fract = (value: number) => value - Math.floor(value);
-
-function hash12(x: number, y: number) {
-  const ax = fract(x * 0.1031);
-  const ay = fract(y * 0.1031);
-  const lift = ax * (ay + 33.33) + ay * (ax + 33.33) + ax * (ax + 33.33);
-  return fract((ax + ay + 2 * lift) * (ax + lift));
-}
-
-function valueNoise(x: number, y: number) {
-  const cx = Math.floor(x);
-  const cy = Math.floor(y);
-  const fx = x - cx;
-  const fy = y - cy;
-  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
-  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
-  const top = hash12(cx, cy) + (hash12(cx + 1, cy) - hash12(cx, cy)) * ux;
-  const low = hash12(cx, cy + 1) + (hash12(cx + 1, cy + 1) - hash12(cx, cy + 1)) * ux;
-  return (top + (low - top) * uy) * 2 - 1;
 }
 
 export function stubble(columns: number, rows: number, area: readonly number[], curve: number) {

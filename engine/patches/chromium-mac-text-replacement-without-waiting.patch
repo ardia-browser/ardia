@@ -52,7 +52,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    auto* textCheckingResults =
        [self.spellChecker checkString:availableText
                                 range:NSMakeRange(0, availableText.length)
-@@ -539,6 +562,186 @@ - (void)requestTextSubstitutions {
+@@ -539,6 +562,193 @@ - (void)requestTextSubstitutions {
      return;
    }
  
@@ -218,6 +218,13 @@ With smart quotes or dashes on, everything works as before, because those replac
 +      _availableText.compare(start, textWith.length(), textWith) == 0;
 +  const bool isNotReplaced =
 +      _availableText.compare(start, textWithout.length(), textWithout) == 0;
++  const size_t longer = std::max(textWith.length(), textWithout.length());
++  const bool showsLonger =
++      _textSelectionRange.start() >= range.location + longer;
++  if (isReplaced && isNotReplaced &&
++      showsLonger != (textWith.length() == longer)) {
++    return;
++  }
 +  if (!isReplaced && !isNotReplaced) {
 +    [self cancelLateReplacements];
 +  } else if (isReplaced) {
@@ -239,7 +246,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    const size_t candidateStart =
        candidateResult.range.location - _availableTextOffset;
    _pendingCorrectionResult = candidateResult;
-@@ -654,6 +857,7 @@ - (void)didAcceptReplacementString:(NSString*)acceptedString
+@@ -654,6 +864,7 @@ - (void)didAcceptReplacementString:(NSString*)acceptedString
    }
  
    _substitutionWasApplied = YES;
@@ -247,7 +254,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    [self insertText:acceptedString replacementRange:correction.range];
  }
  
-@@ -788,6 +992,7 @@ - (void)setTextSelectionText:(std::u16string)text
+@@ -788,6 +999,7 @@ - (void)setTextSelectionText:(std::u16string)text
    _availableTextOffset = offset;
    _availableTextChangeCounter++;
    _textSelectionRange = range;
@@ -255,7 +262,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    _substitutionWasApplied = NO;
    // Dismissing the indicator makes NSSpellChecker accept the correction, so
    // decide here instead: accept it only if its text is unchanged.
-@@ -806,6 +1011,7 @@ - (void)setTextSelectionText:(std::u16string)text
+@@ -806,6 +1018,7 @@ - (void)setTextSelectionText:(std::u16string)text
      _shouldRequestTextSubstitutions = NO;
      [self requestTextSubstitutions];
    }
@@ -263,7 +270,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    [self requestTextSuggestions];
  }
  
-@@ -2886,6 +3092,9 @@ - (void)doCommandBySelector:(SEL)selector {
+@@ -2886,6 +3099,9 @@ - (void)doCommandBySelector:(SEL)selector {
    // wish to accept a pending correcting following the insertion of a character.
    const bool isInsertCommand =
        base::StartsWith(command, "insert", base::CompareCase::INSENSITIVE_ASCII);
@@ -273,7 +280,7 @@ With smart quotes or dashes on, everything works as before, because those replac
    if (_pendingCorrectionResult && !isInsertCommand) {
      _pendingCorrectionResult = nil;
      [self.spellChecker dismissCorrectionIndicatorForView:self];
-@@ -2982,6 +3191,7 @@ - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+@@ -2982,6 +3198,7 @@ - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
    }
  
    if (replacementRange.location == NSNotFound) {
@@ -281,7 +288,7 @@ With smart quotes or dashes on, everything works as before, because those replac
      // Cancel selection after a IME commit by setting a zero-length selection
      // at the end of insertion point.
      // This is required for macOS 10.12+, otherwise the predictive completions
-@@ -3099,6 +3309,7 @@ - (void)cancelComposition {
+@@ -3099,6 +3316,7 @@ - (void)cancelComposition {
    // Don't show an indicator for a pending correction once the input session is
    // cancelled, e.g. because focus moved.
    _pendingCorrectionResult = nil;

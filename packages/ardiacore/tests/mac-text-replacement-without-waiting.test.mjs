@@ -34,7 +34,9 @@ const program = (change) => `
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 namespace base {
@@ -45,7 +47,7 @@ static std::vector<void (^)()> late;
 static std::vector<size_t> askedAt;
 static size_t now;
 static NSString *word = @"om", *replacement = @"MO";
-static bool direct, leaves, answersFirst, never, together;
+static bool echo, direct, leaves, answersFirst, never, together;
 static const size_t window = 100;
 static int waited, asked, entries = 1;
 #define dispatch_async(queue, block) (block)()
@@ -198,6 +200,7 @@ ${change.settled}
   while (!page.empty() && page.front().at + slow <= now) {
     const Message one = page.front();
     page.erase(page.begin());
+    if (one.key == -1 && echo) [self changed];
     if (one.key == -1 && one.range.location > document.size()) {}
     else if (one.key == -1) { const size_t cut = std::min<size_t>(one.range.length, document.size() - one.range.location); document.replace(one.range.location, cut, one.text); if (caret >= one.range.location + cut) caret += one.text.size() - cut; }
     else if (one.key == 6) std::reverse(document.begin(), document.end());
@@ -293,6 +296,40 @@ int main() {
       wrongText += swapped && Typed(text) != plain && Typed(text) != Typed(waiting[slow]);
     }
   }
+  leaves = false;
+  long early = 0;
+  struct Repeating { NSString *from, *to; const char16_t* typed; };
+  for (const Repeating& one : {Repeating{@"o x", @"o", u"o x x x o x"}, Repeating{@"o x", @"o x x", u"o x x x o x"}, Repeating{@"x x", @"x", u"x x x x x x"}, Repeating{@"x", @"x x", u"x x x"}, Repeating{@"o x", @"o x", u"o x x o x"}, Repeating{@"o x x", @"o", u"o x x x x o x x"}}) {
+    word = one.from;
+    replacement = one.to;
+    const std::u16string from = base::SysNSStringToUTF16(word), to = base::SysNSStringToUTF16(replacement), typed = std::u16string(one.typed) + u" ";
+    std::vector<int> keys;
+    for (char16_t key : std::u16string(one.typed)) keys.push_back(int(std::u16string(u"om x").find(key)));
+    std::set<std::tuple<size_t, int, std::u16string>> reached;
+    std::vector<std::tuple<size_t, int, std::u16string>> open = {{0, 0, u""}};
+    std::set<std::u16string> possible;
+    while (!open.empty()) {
+      const auto state = open.back();
+      open.pop_back();
+      if (!reached.insert(state).second) continue;
+      const auto& [at, times, text] = state;
+      if (at == typed.size()) possible.insert(text);
+      else open.push_back({at + 1, times, text + typed[at]});
+      for (size_t found = text.find(from); times < 6 && found != std::u16string::npos; found = text.find(from, found + 1)) {
+        const size_t end = found + from.size();
+        if ((!found || text[found - 1] == u' ') && (end == text.size() || text[end] == u' ')) open.push_back({at, times + 1, text.substr(0, found) + to + text.substr(end)});
+      }
+    }
+    for (int wait = 0; wait <= 12; wait++) for (int slow = 0; slow <= 6; slow++) for (int order = 0; order < 2; order++) for (bool repeats : {false, true}) {
+      echo = repeats;
+      answersFirst = order;
+      together = false;
+      const auto text = Play(keys, wait, slow);
+      const bool whole = possible.contains(text);
+      early += !whole;
+    }
+  }
+  echo = false;
   word = @"om";
   replacement = @"MO";
   now = 0;
@@ -311,7 +348,7 @@ int main() {
     }
     questions[longList] = asked;
   }
-  printf("%ld %ld %ld %ld %ld %d %d %d %ld %ld", runs, twice, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited, damaged, lost);
+  printf("%ld %ld %ld %ld %ld %d %d %d %ld %ld %ld", runs, twice, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited, damaged, lost, early);
 }
 `;
 
@@ -342,16 +379,18 @@ test("typing asks for a text replacement without waiting, and a late answer chan
     without("command", "[self cancelLateReplacements];"),
     without("leaving", "[self cancelLateReplacements];"),
     without("typed", "_isTextSelectionGuessed = YES;"),
-    without("methods", "!isReplaced && !isNotReplaced", "isReplaced == isNotReplaced"),
+    without("methods", "isReplaced && isNotReplaced &&", "false &&"),
+    without("methods", "showsLonger != (textWith.length() == longer)", "true"),
     without("settled", "[self applyLateReplacements];"),
   ]);
-  const [runs, twice, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited, damaged, lost] = now;
+  const [runs, twice, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited, damaged, lost, early] = now;
   assert.ok(replaced > 0 && twice > 0, "some of the sequences replace one word, some two");
   assert.ok(runs > 100_000, `${runs} runs`);
   assert.equal(changedWhileTyping, 0, "for somebody who only types, every delay of macOS and the page gives the text a waiting check gives");
   assert.deepEqual({ damaged, lost }, { damaged: 0, lost: 0 }, "with three words in a row, each is replaced whole or left alone, and all are replaced if the page keeps up");
+  assert.equal(early, 0, "a page that reports its old text once more doesn't count as having replaced the word");
   assert.equal(wrongText, 0, "no other text changes, whatever the person or the page does meanwhile");
   assert.deepEqual({ asked, askedWithLongList, waited }, { asked: 1, askedWithLongList: 39, waited: 0 }, "39 characters, one of them ends an entry of the list; comparing more than 100 entries isn't worth it");
   assert.equal(everyKey[5], 39, "without the list check every character asks");
-  assert.deepEqual(broken.map((one) => one[2] + one[3] + one[8] + one[9] > 0), broken.map(() => true), "every part of the change is needed");
+  assert.deepEqual(broken.map((one) => one[2] + one[3] + one[8] + one[9] + one[10] > 0), broken.map(() => true), "every part of the change is needed");
 });

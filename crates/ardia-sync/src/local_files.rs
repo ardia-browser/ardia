@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::time::{Duration, SystemTime};
 
 use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
 use ardia_fs::opened_file::{self, Links, Opened};
+use ardia_state::BrowserState;
 use ardia_state::sync_engine::sync_core::new_file_id;
-use ardia_state::{BrowserState, BrowserStore};
 use ardia_sync_protocol::local_files::{
     FileRecord, FileType, MAX_FILE_BYTES, clean_name, is_blob_id, shareable_place,
 };
@@ -15,6 +16,8 @@ use url::Url;
 use crate::vault::{BlobRead, Vault};
 
 pub const CACHE_FOLDER: &str = "SyncedFiles";
+const NOTED_EVERY: Duration = Duration::from_secs(3600);
+const KEPT_UNUSED: Duration = Duration::from_secs(86_400);
 
 pub struct LocalFiles<'a> {
     pub vault: &'a Vault,
@@ -209,34 +212,44 @@ pub fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
         .collect()
 }
 
-pub fn remove_unused_copies(data_dir: &Path, store: &BrowserStore) {
+fn note_in_use(copy: &Path) {
+    let noted = std::fs::File::options()
+        .write(true)
+        .open(copy)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(problem) = noted {
+        log::warn!(
+            "[sync] a synced file couldn't be kept fresh: {:?}",
+            problem.kind()
+        );
+    }
+}
+
+pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
     let Ok(folders) = std::fs::read_dir(data_dir.join(CACHE_FOLDER)) else {
         return;
     };
-    let folders: Vec<PathBuf> = folders.flatten().map(|folder| folder.path()).collect();
-    let wanted = blobs_in_use(&store.snapshot());
-    let unused: Vec<PathBuf> = folders
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .flat_map(|files| files.flatten().map(|file| file.path()))
-        .filter(|path| {
-            let name = path.file_name().and_then(|name| name.to_str());
-            !name
+    let wanted = blobs_in_use(state);
+    for folder in folders.flatten() {
+        let files = std::fs::read_dir(folder.path());
+        for file in files.into_iter().flatten().flatten() {
+            let name = file.file_name();
+            let used = name
+                .to_str()
                 .and_then(|name| name.split('.').next())
-                .is_some_and(|blob| wanted.contains(blob))
-        })
-        .collect();
-    if unused.is_empty() {
-        return;
-    }
-    store.when_session_saved(move |saved| {
-        if saved {
-            for path in &unused {
-                let _ = std::fs::remove_file(path);
-            }
-            for folder in &folders {
-                let _ = std::fs::remove_dir(folder);
+                .is_some_and(|blob| wanted.contains(blob));
+            let idle = file
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .unwrap_or_default();
+            if used && idle > NOTED_EVERY {
+                note_in_use(&file.path());
+            } else if !used && idle > KEPT_UNUSED {
+                let _ = std::fs::remove_file(file.path());
             }
         }
-    });
+        let _ = std::fs::remove_dir(folder.path());
+    }
 }

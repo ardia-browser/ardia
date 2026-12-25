@@ -88,6 +88,14 @@ fn copies(mac: &Mac) -> Vec<Tab> {
         .collect()
 }
 
+fn two_days_pass(data: &Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    for copy in folder_files(&data.join(CACHE_FOLDER)) {
+        let file = std::fs::File::options().write(true).open(copy).unwrap();
+        file.set_modified(then).unwrap();
+    }
+}
+
 fn close(mac: &Mac, tab: TabId) {
     mac.store
         .dispatch(Action::CloseTabs {
@@ -151,6 +159,9 @@ fn a_local_file_opens_on_the_other_device_sealed_and_without_its_path() {
     p.b.store
         .dispatch(Action::ClearRecentlyClosed { window: None })
         .unwrap();
+    cycle(&[&p.b]);
+    assert!(copy.exists(), "going back to it still works for a day");
+    two_days_pass(p.b.data.path());
     cycle(&[&p.b]);
     assert!(!copy.exists());
 }
@@ -504,6 +515,8 @@ fn walk(p: &Pair, steps: &[Step]) {
         .chain(state.closed.snapshots().map(|tab| tab.url.as_str()))
         .filter_map(cached_blob)
         .collect();
+    two_days_pass(p.b.data.path());
+    cycle(&[&p.b]);
     let cached = folder_files(&p.b.data.path().join(CACHE_FOLDER));
     assert_eq!(cached.len(), kept.len(), "{steps:?}");
     assert!(copies(&p.a).is_empty(), "{steps:?}");
@@ -528,6 +541,7 @@ fn clear(p: &Pair) {
         let forget = Action::ClearRecentlyClosed { window: None };
         mac.store.dispatch(forget).unwrap();
     }
+    two_days_pass(p.b.data.path());
     cycle(&[&p.a, &p.b]);
     p.blobs()
         .iter()
@@ -609,40 +623,10 @@ fn a_cached_copy_stays_while_any_place_still_points_at_it() {
                 .parked_pins
                 .insert(ProfileId::new("default"), pins);
         }
-        store.replace(state);
-        super::local_files::remove_unused_copies(data.path(), &store);
+        super::local_files::remove_unused_copies(data.path(), &state);
+        assert!(copy.exists(), "{places:05b}");
+        two_days_pass(data.path());
+        super::local_files::remove_unused_copies(data.path(), &state);
         assert_eq!(copy.exists(), places != 0, "{places:05b}");
     }
-}
-
-#[test]
-fn a_copy_outlives_the_last_saved_session_that_points_at_it() {
-    use ardia_state::persistence::{DataDir, session::LoadOptions};
-    let data = tmp();
-    let folder = data.path().join(CACHE_FOLDER).join("scope");
-    std::fs::create_dir_all(&folder).unwrap();
-    let copy = folder.join(format!("{}.pdf", "a".repeat(26)));
-    std::fs::write(&copy, PDF).unwrap();
-    let dir = DataDir::new(data.path());
-    let (store, _) = BrowserStore::open(dir, LoadOptions::default()).unwrap();
-    let url = Url::from_file_path(&copy).unwrap();
-    open_win(&store, &ProfileId::new("default"), Some(url.as_str()));
-    let wait = std::time::Duration::from_secs(20);
-    assert!(store.flush(wait));
-    store.hold_saves();
-    let tabs: Vec<TabId> = {
-        let state = store.snapshot();
-        let shown = state.tabs.values().filter(|tab| tab.url == url.as_str());
-        shown.map(|tab| tab.id.clone()).collect()
-    };
-    store.dispatch(Action::ForgetTabs { tabs }).unwrap();
-    super::local_files::remove_unused_copies(data.path(), &store);
-    assert!(copy.exists(), "the saved session still points at it");
-    store.release_saves();
-    let (told, heard) = std::sync::mpsc::channel();
-    store.when_session_saved(move |saved| {
-        let _ = told.send(saved);
-    });
-    assert_eq!(heard.recv_timeout(wait), Ok(true));
-    assert!(!copy.exists());
 }

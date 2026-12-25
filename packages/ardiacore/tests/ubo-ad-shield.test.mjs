@@ -382,6 +382,7 @@ function snapshotRunner(js, name) {
       userSettings: {},
       inMemoryFilters: [],
       availableFilterLists: {},
+      selectedFilterLists: ["easylist"],
       selfieIsInvalid: false,
       loadRedirectResources: async () => true,
       getAvailableLists: async () => ({ easylist: {} }),
@@ -577,6 +578,12 @@ async function assertSnapshotStore(js, name) {
       assert.deepEqual([old(disk), snapshotRecords(disk).length], [[], 3], `${label} ends with one snapshot`);
       await assertServes(disk, label, true);
     }
+    const retryCleanup = copyDisk(before);
+    await run(retryCleanup, { faults: { removal: true } }, startAndSave);
+    assert.notDeepEqual(old(retryCleanup), [], `${name}: ${layout} cleanup retries after local removal fails`);
+    assert.equal(snapshotRecords(retryCleanup).length, 3, `${name}: ${layout} still saved the current snapshot`);
+    await assertServes(retryCleanup, `${name}: retrying ${layout} old snapshot cleanup keeps the current snapshot`, true);
+    assert.deepEqual(old(retryCleanup), [], `${name}: retrying ${layout} old snapshot cleanup removes the old records`);
   }
 
   const newer = copyDisk(saved);

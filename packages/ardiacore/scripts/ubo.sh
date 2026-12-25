@@ -605,11 +605,38 @@ patch("js/storage.js",
     };
 """)
 patch("js/start.js",
-      "    µb.selfieManager.destroy({ janitor: true });\n"
-      "    cacheStorage.set(µb.systemSettings);\n",
-      "    const [ , oldSnapshotsGone ] = await µb.selfieManager.destroy({ janitor: true });\n"
-      "    const { compiledMagic } = µb.systemSettings;\n"
-      "    cacheStorage.set(oldSnapshotsGone ? µb.systemSettings : { compiledMagic });\n")
+      """    let selfieIsInvalid = false;
+    if ( fetched.compiledMagic !== µb.systemSettings.compiledMagic ) {
+        µb.compiledFormatChanged = true;
+        selfieIsInvalid = true;
+        ubolog(`Serialized format of static filter lists changed`);
+    }
+    if ( fetched.selfieMagic !== µb.systemSettings.selfieMagic ) {
+        selfieIsInvalid = true;
+        ubolog(`Serialized format of selfie changed`);
+    }
+    if ( selfieIsInvalid === false ) { return; }
+    µb.selfieManager.destroy({ janitor: true });
+    cacheStorage.set(µb.systemSettings);
+""",
+      """    if ( fetched.compiledMagic !== µb.systemSettings.compiledMagic ) {
+        µb.compiledFormatChanged = true;
+        ubolog(`Serialized format of static filter lists changed`);
+        const [ , oldSnapshotsGone ] = await µb.selfieManager.destroy({ janitor: true });
+        const { compiledMagic } = µb.systemSettings;
+        cacheStorage.set(oldSnapshotsGone ? µb.systemSettings : { compiledMagic });
+        return;
+    }
+    if ( fetched.selfieMagic !== µb.systemSettings.selfieMagic ) {
+        ubolog(`Serialized format of selfie changed`);
+        const oldSnapshotsGone = await io.remove(/^selfie\\/static(?!Ardia3)/, { janitor: true }).then(( ) =>
+            cacheStorage.removeOldSnapshots()
+        );
+        if ( oldSnapshotsGone ) {
+            cacheStorage.set(µb.systemSettings);
+        }
+    }
+""")
 hiding_cleanup = r'''
 const ardiaOldHidingRule = /^[a-z0-9.-]+##[^+^\s][^\n{}]*$/;
 const ardiaOldHidingRuleLength = 1024;

@@ -237,7 +237,7 @@ test("the command line writes a fresh seed the packaged loader takes and exits c
   const blocker = blockerDir(t, { seed: null });
   const parts = JSON.stringify(SELFIE_KEYS).replaceAll('"', "'");
   writeFileSync(join(blocker, "js/cachestorage.js"), `if (!self.µBlock) throw new Error("loaded before uBlock Origin started");\nexport default { loadSnapshot: async () => ${parts} };`);
-  writeFileSync(join(blocker, "js/s14e-serializer.js"), "export const serialize = (part) => `packed ${part}`;");
+  writeFileSync(join(blocker, "js/s14e-serializer.js"), "export const serialize = (part) => `packed ${part} builtFrom`;");
   const local = { ...settings(), version: FIXTURE_APP_VERSION, selectedFilterLists: ["user-filters", "easylist"], "cache/compiled/ublock-filters": undefined, assetCacheRegistry: "UOSC_1 easylist assets.json compiled/easylist", ardiaSnapshotGeneration: "g1" };
   const chrome = join(dirname(blocker), "engine.mjs");
   writeFileSync(chrome, `#!${process.execPath}
@@ -268,7 +268,7 @@ writeFileSync(option("--user-data-dir=") + "/DevToolsActivePort", String(port));
   assert.equal(made.stdout.trim(), join(blocker, SEED_PATH));
   assert.match(made.stderr, new RegExp(`^ubo-seed: \\d+ bytes, uBlock Origin ${FIXTURE_APP_VERSION}, environment ${FIXTURE_ENV.join(" ")}, \\d+ ms\n$`));
   const { storage: shipped } = JSON.parse(readFileSync(join(blocker, SEED_PATH), "utf8"));
-  assert.deepEqual(SELFIE_KEYS.map((key) => shipped[key]), SELFIE_KEYS.map((key) => `packed ${key}`));
+  assert.deepEqual(SELFIE_KEYS.map((key) => shipped[key]), SELFIE_KEYS.map((key) => `packed ${key} builtFrom`));
   assert.ok(!("ardiaSnapshotGeneration" in shipped), "the seed carries no generation, so a profile only gets one from its own save");
   assert.equal(spawnSync(process.execPath, [script, "--check", "--blocker", blocker]).status, 0);
 });

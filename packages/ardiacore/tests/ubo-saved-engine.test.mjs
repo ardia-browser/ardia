@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
 
 const UBO_SCRIPT = new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url);
-const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia2${part}`);
+const KEYS = ["Main", "ExtFilteringEngine", "NetFilteringEngine"].map((part) => `selfie/staticArdia3${part}`);
 const CHOSEN = ["user-filters", "easylist", "https://lists.example.com/own.txt"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -75,7 +75,7 @@ function clock() {
   };
 }
 
-function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b53", lastVersion = version, texts, savedMagic = 1 } = {}) {
+function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b54", lastVersion = version, texts, savedMagic = 1 } = {}) {
   const time = clock();
   const later = (ms, value) => new Promise((done) => time.set(() => done(value), ms));
   const engine = () => ({
@@ -166,7 +166,7 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
         disk[key] = plain(value);
       },
       fromCache: async (key) => (disk[key] === undefined ? "" : vm.runInContext(`(${JSON.stringify(disk[key])})`, context)),
-      remove: (pattern) => {
+      remove: async (pattern) => {
         for (const key of Object.keys(disk)) if (pattern.test(key)) delete disk[key];
       },
     },
@@ -174,7 +174,20 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     staticExtFilteringEngine: extended,
     redirectEngine: { freeze() {}, invalidateResourcesSelfie() {} },
     staticFilteringReverseLookup: { resetLists() {} },
-    cacheStorage: { set() {} },
+    cacheStorage: {
+      set() {},
+      saveSnapshot: async (parts) => {
+        for (const [i, key] of KEYS.entries()) disk[key] = plain(parts[i]);
+        return true;
+      },
+      loadSnapshot: async () => (KEYS.every((key) => disk[key] !== undefined)
+        ? KEYS.map((key) => vm.runInContext(`(${JSON.stringify(disk[key])})`, context))
+        : []),
+      invalidateSnapshot: async () => {
+        for (const key of KEYS) delete disk[key];
+      },
+      removeOldSnapshots: async () => true,
+    },
     logger: { writeOne() {} },
     ubolog() {},
     broadcast() {},

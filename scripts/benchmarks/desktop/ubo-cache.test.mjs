@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID, UBO_SNAPSHOT_KEYS, UBO_SNAPSHOT_POINTER } from "./ubo-cache.mjs";
+import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID, UBO_SNAPSHOT_KEYS, UBO_SNAPSHOT_POINTER, waitForUboEngine } from "./ubo-cache.mjs";
 
 test("the engine counts as saved only when all three selfies are in both storage.local and uBO's IndexedDB", () => {
   assert.equal(engineSaved(), false);
@@ -87,5 +87,25 @@ test("a snapshot stored once counts as saved only when the browser would load it
     assert.equal(await saved("g2", current, { local: older }), false);
     assert.equal(await saved("g2", current, { older }), false);
     assert.equal(await saved("g2", current, { local: older, older }), false);
+  }
+});
+
+test("waitForUboEngine keeps waiting if the snapshot is invalidated during the quiet period and refuses a dropped pointer", async () => {
+  const data = mkdtempSync(join(tmpdir(), "ubo-wait-"));
+  try {
+    const valid = { local: [], indexedDB: [], pointer: "g1", generations: ["g1", "g1", "g1"] };
+    const invalidated = { local: [], indexedDB: [], pointer: undefined, generations: [null, null, null] };
+    const republished = { local: [], indexedDB: [], pointer: "g2", generations: ["g2", "g2", "g2"] };
+    const probes = [valid, invalidated, republished, republished];
+    const result = await waitForUboEngine({ port: 0, dataDir: data, deadlineMs: 500, quietMs: 10, pollMs: 5, probe: async () => probes.shift() ?? republished });
+    assert.deepEqual(result.selfies, republished);
+
+    const legacyAfterDrop = [valid, { local: UBO_ENGINE_KEYS, indexedDB: UBO_ENGINE_KEYS, pointer: undefined, generations: [null, null, null] }];
+    await assert.rejects(
+      waitForUboEngine({ port: 0, dataDir: data, deadlineMs: 80, quietMs: 10, pollMs: 5, probe: async () => legacyAfterDrop.shift() ?? legacyAfterDrop[0] }),
+      /didn't save its compiled engine/,
+    );
+  } finally {
+    rmSync(data, { recursive: true, force: true });
   }
 });

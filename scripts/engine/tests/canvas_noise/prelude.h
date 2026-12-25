@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,9 @@ class span : public std::span<T, N> {
   using Base = std::span<T, N>;
   using Base::Base;
   span(Base other) : Base(other) {}
+  template <typename U, std::size_t M>
+    requires std::is_convertible_v<std::span<U, M>, Base>
+  span(span<U, M> other) : Base(other) {}
 
   T& operator[](std::size_t i) const { return *subspan(i, 1).data(); }
 
@@ -57,6 +61,16 @@ template <typename T>
 span(std::vector<T>&) -> span<T>;
 template <typename T>
 span(const std::vector<T>&) -> span<const T>;
+
+inline uint32_t U32FromLittleEndian(span<const uint8_t, 4> bytes) {
+  return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) |
+         (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+}
+
+template <typename T>
+span<uint8_t> as_writable_byte_span(std::vector<T>& values) {
+  return std::span<uint8_t>(reinterpret_cast<uint8_t*>(values.data()), values.size() * sizeof(T));
+}
 
 template <typename Dst, typename Src>
 Dst checked_cast(Src value) {

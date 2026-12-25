@@ -245,25 +245,35 @@ void CheckByteRead(const ByteRead& read, std::mt19937& random) {
   const gfx::Rect outset(read.rect.x() - 1, read.rect.y() - 1, read.rect.width() + 2, read.rect.height() + 2);
   const gfx::Rect noised = gfx::IntersectRects(read.rect, read.canvas);
   const gfx::Rect source_rect = gfx::IntersectRects(outset, read.canvas);
-  const ardia_after::NoiseSource source{source_rect, read.canvas,
-                                        Picture(read.kind, source_rect.width(), source_rect.height(), random)};
+  const std::vector<uint32_t> picture = Picture(read.kind, source_rect.width(), source_rect.height(), random);
+  std::vector<uint8_t> source_bytes(picture.size() * 4);
+  if (!source_bytes.empty()) {
+    std::memcpy(source_bytes.data(), picture.data(), source_bytes.size());
+  }
+  const SkColorType color_type = tally.byte_reads % 2 ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
+  const std::vector<uint32_t> plain_quantized = helium_before::QuantizePixels(color_type, source_bytes);
+  const std::vector<uint32_t> fast_quantized = ardia_after::QuantizePixels(color_type, source_bytes);
+  Expect(plain_quantized == fast_quantized, "QuantizePixels matches for 8-bit formats", -1,
+         static_cast<double>(color_type), static_cast<double>(plain_quantized.size()),
+         static_cast<double>(fast_quantized.size()));
+  const ardia_after::NoiseSource plain_source{source_rect, read.canvas, plain_quantized};
+  const ardia_after::NoiseSource fast_source{source_rect, read.canvas, fast_quantized};
   std::vector<uint8_t> pixels(static_cast<size_t>(read.rect.width()) * read.rect.height() * 4, 77);
   for (int y = noised.y(); y < noised.bottom(); ++y) {
     for (int x = noised.x(); x < noised.right(); ++x) {
-      const uint32_t pixel = source.At(x, y);
+      const uint32_t pixel = plain_source.At(x, y);
       std::memcpy(&pixels[size_t{ardia_after::PixelIndex(read.rect, x, y)} * 4], &pixel, sizeof(pixel));
     }
   }
   std::vector<uint8_t> plain = pixels;
   std::vector<uint8_t> fast = pixels;
   const HeliumNoiseToken token(read.token);
-  ardia_after::HeliumNoisePixels(HeliumNoiseHash(token), source, read.rect,
+  ardia_after::HeliumNoisePixels(HeliumNoiseHash(token), plain_source, read.rect,
                                  [&plain](size_t index, HeliumNoiseHash& hash, const std::array<int, 3>& rgb_noise) {
                                    ardia_after::HeliumNoisePixel(
                                        base::span(plain).subspan(index * 4).first<4>(), hash, rgb_noise);
                                  });
-  const SkColorType color_type = tally.byte_reads % 2 ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
-  ardia_after::HeliumNoisePixelBuffer(token, source, color_type, fast, read.rect);
+  ardia_after::HeliumNoisePixelBuffer(token, fast_source, color_type, fast, read.rect);
   ++tally.byte_reads;
   tally.byte_reads_noised += plain != pixels;
   size_t i = 0;

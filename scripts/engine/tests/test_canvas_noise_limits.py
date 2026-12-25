@@ -21,11 +21,15 @@ LIMITS_PATCH = "chromium-helium-canvas-noise-keeps-channel-limits.patch"
 BLOCKS_PATCH = "chromium-helium-canvas-noise-in-blocks.patch"
 PIXEL_CODE = ("int GetSignedNoiseValue(", "bool IsChannelAtLimit(", "void HeliumNoisePixel(",
               "uint8_t QuantizeFloatChannel(", "void HeliumNoiseFloatPixel(")
+BEFORE_CODE = (*PIXEL_CODE, "std::array<uint8_t, 4u> QuantizeFloatPixel(", "uint32_t QuantizedFloatPixelValue(",
+               "Vector<uint32_t> QuantizePixels(")
+BEFORE_REQUIRED = tuple(name for name in BEFORE_CODE if name != "bool IsChannelAtLimit(")
 READ_CODE = ("int GetSignedNoiseValue(", "int GetNonZeroSignedNoiseValue(", "RgbNoise GetSmoothRgbNoiseVector(",
              "RgbNoise GetFullRgbNoiseVector(", "RgbNoise GetRgbNoiseVector(", "uint64_t MixCanvasCoordinateSeed(",
              "bool IsChannelAtLimit(", "void HeliumNoisePixel(", "uint8_t QuantizeFloatChannel(",
+             "std::array<uint8_t, 4u> QuantizeFloatPixel(", "uint32_t QuantizedFloatPixelValue(",
              "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(",
-             "size_t CheckedPixelStorageSize(")
+             "size_t CheckedPixelStorageSize(", "Vector<uint32_t> QuantizePixels(")
 READ_LOOPS = ("wtf_size_t PixelIndex(", "void HeliumNoisePixelBuffer(")
 REQUIRED = tuple(name for name in PIXEL_CODE if name != "bool IsChannelAtLimit(")
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable", "-Wno-unused-function"]
@@ -111,7 +115,7 @@ def helper_versions(platform, scratch):
 def build_and_run(test, before, after, directory):
     generated = directory / "generated"
     generated.mkdir()
-    (generated / "before.inc").write_text(pixel_code(before))
+    (generated / "before.inc").write_text(pixel_code(before, BEFORE_CODE, BEFORE_REQUIRED))
     (generated / "after.inc").write_text(read_code(after))
     executable = directory / "canvas_noise_limits"
     compiled = subprocess.run(

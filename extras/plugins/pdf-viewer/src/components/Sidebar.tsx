@@ -8,7 +8,8 @@ type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi };
 type Viewport = { scrollTop: number; viewportHeight: number };
 
 export const THUMB_WIDTH = 148;
-const CARD_GAP = 30;
+const LABEL_LINE = 16;
+const CARD_GAP = 8 + 4 + LABEL_LINE + 8;
 
 function Segmented(props: Props) {
   const { doc } = props;
@@ -125,7 +126,7 @@ function Pages(props: Props) {
                 </div>
                 {ui.hoveredThumb === page ? <PageActions doc={doc} page={page} /> : null}
               </div>
-              <div class={active ? "text-xs text-accent font-medium" : "text-xs text-muted"}>{`${page + 1}`}</div>
+              <div class={active ? "text-xs h-[16px] leading-[16px] text-accent font-medium" : "text-xs h-[16px] leading-[16px] text-muted"}>{`${page + 1}`}</div>
             </div>
           );
         })}

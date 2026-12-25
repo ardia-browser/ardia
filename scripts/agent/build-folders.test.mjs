@@ -73,7 +73,7 @@ test("incremental caches nothing used for 6 h go, for every profile, and nothing
   const versions = (profile) => Array.from({ length: 8 }, (_, age) => unitIn(...profile, "incremental", `ui-${age}`));
   const own = versions(["debug"]);
   const nested = versions(["other", "debug"]);
-  for (const name of ["other/.rustc_info.json", "other/debug/.cargo-lock", "debug/tool/.rustc_info.json"]) write(path.join(target, name), "");
+  for (const name of ["other/.rustc_info.json", "other/debug/.cargo-lock", "debug/tool/CACHEDIR.TAG"]) write(path.join(target, name), "");
   const replaced = ["debug/build/ui/h/out", "debug/tool/debug/build/ui/h/out"].map((out) => {
     for (const generation of ["old", "new"]) write(path.join(target, out, object(generation)));
     write(path.join(target, out, unit), `/t/${object("new")}\0`);
@@ -81,6 +81,7 @@ test("incremental caches nothing used for 6 h go, for every profile, and nothing
   });
   const usedAt = (hoursOf) => (dir) => ({ mtimeMs: hoursOf(Number(/ui-(\d)/.exec(dir)?.[1] ?? 0)) * HOUR, ctimeMs: 0, birthtimeMs: 0 });
   assert.deepEqual(supersededCaches(path.join(target, "debug"), { statOf: usedAt((age) => 100 - age / 2) }), [], "eight variants in use on one day all stay");
+  assert.deepEqual(supersededCaches(path.join(target, "debug"), { statOf: (dir) => usedAt(() => (dir.includes("ui-") ? 1 : 100))(dir) }), [], "caches used at the same moment didn't replace each other");
   assert.deepEqual(tidyTarget(target, { statOf: usedAt((age) => 100 - age * 4) }), { objects: 1, caches: 2 }, "a night's rest alone removes nothing; a seventh older version goes");
   assert.deepEqual(replaced.map((file) => fs.existsSync(file)), [false, true], "a target inside a profile keeps its own objects");
   assert.deepEqual([...own, ...nested, ...kept].filter((dir) => !fs.existsSync(dir)), own.slice(6));

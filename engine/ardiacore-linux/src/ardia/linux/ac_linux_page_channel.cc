@@ -300,6 +300,10 @@ LinuxLinkTabMatch LinuxPageChannel::MatchLinkTab(std::string_view first_url, std
   return MatchLinuxLinkTab(new_tab_links_, attempt);
 }
 
+bool LinuxPageChannel::PlainClick() const {
+  return Gate().PlainClick(surface_, Now());
+}
+
 void LinuxPageChannel::ForgetDocument() {
   scroll_.reset();
   selection_ = base::Value();

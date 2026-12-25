@@ -729,7 +729,7 @@
     "littleArdiaOpensNewTabLinks": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#15572",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
     },
@@ -858,7 +858,7 @@
     "newTabLinksOpenIn": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#15572",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
@@ -974,7 +974,7 @@
     "peekLinksToOtherSites": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "tracked:#15572",
+      "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented",
       "mobileBasis": "built-in-link-peek"

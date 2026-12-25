@@ -46,6 +46,7 @@
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
+#include "ardia/linux/ac_linux_link_tabs.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_channel.h"
 #include "ardia/linux/ac_linux_page_holes.h"
@@ -1503,6 +1504,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
           return true;
         },
         host, page);
+    hooks.peeks_other_sites = base::BindRepeating(
+        [](base::WeakPtr<LinuxAppHost> host,
+           base::WeakPtr<content::WebContents> page) {
+          AppTabObserver* observer =
+              host && page ? AppTabObserver::FromWebContents(page.get())
+                           : nullptr;
+          return observer && host->peek_site_tabs_.Has(observer->key());
+        },
+        host, page);
     LinuxPageChannel::GetOrCreate(contents)->Attach(std::move(hooks));
   }
 
@@ -1511,6 +1521,84 @@ class LinuxAppHost : public BrowserCollectionObserver,
             contents ? LinuxPageChannel::FromWebContents(contents) : nullptr) {
       channel->Detach();
     }
+  }
+
+  base::DictValue ConfigurePageLinks(const base::DictValue& args) {
+    if (const base::ListValue* pages = args.FindList("otherSitePages")) {
+      std::optional<LinuxTabKeys> keys = LinuxPeekSiteTabIds(
+          base::DictValue().Set("tabIds", pages->Clone()));
+      if (keys) {
+        for (const std::string& key : peek_site_tabs_.Set(std::move(*keys))) {
+          if (LinuxPageChannel* channel = ChannelOf(key)) {
+            channel->PushOptions();
+          }
+        }
+      }
+    }
+    return ConfigureLinuxPageLinks(args);
+  }
+
+  LinuxPageChannel* ChannelOf(const std::string& key) const {
+    content::WebContents* contents = FindTab(key);
+    return contents ? LinuxPageChannel::FromWebContents(contents) : nullptr;
+  }
+
+  void OfferTab(ardia::desktop::DesktopOpenedTab opened,
+                content::WebContents* contents) {
+    LinuxPageChannel* channel = ChannelOf(opened.opener_key);
+    if (!channel || opened.popup || opened.foreign || !opened.foreground ||
+        opened.payload.contains("targetWindow")) {
+      Emit("tab.opened", std::move(opened.payload));
+      return;
+    }
+    const bool plain_click = channel->PlainClick();
+    OfferClickedTab(std::move(opened.payload), contents->GetWeakPtr(),
+                    std::move(opened.opener_key), plain_click, 0);
+  }
+
+  void OfferClickedTab(base::DictValue payload,
+                       base::WeakPtr<content::WebContents> contents,
+                       std::string opener_key,
+                       bool plain_click,
+                       int tries) {
+    if (!contents) {
+      return;
+    }
+    if (tries > 0) {
+      if (core_.FindOfferedInOffers(StringArg(payload, "adopt")) !=
+          contents.get()) {
+        return;
+      }
+      const std::string name = StringArg(payload, "profile");
+      if (ardia::desktop::DesktopPrivateSessions::Get()->NameForOffer(
+              Profile::FromBrowserContext(contents->GetBrowserContext()),
+              name) != name) {
+        core_.ExpireOffer(AppTabObserver::TabIdOf(contents.get()));
+        return;
+      }
+    }
+    if (LinuxPageChannel* channel = ChannelOf(opener_key)) {
+      const std::string url = StringArg(payload, "url");
+      LinuxLinkTabMatch match =
+          channel->MatchLinkTab(url, contents->GetVisibleURL().spec(),
+                                LinuxTabUrlBlank(url), tries, false);
+      if (match.step == LinuxLinkTabStep::kRetry) {
+        ui_task_runner_->PostDelayedTask(
+            FROM_HERE,
+            base::BindOnce(&LinuxAppHost::OfferClickedTab,
+                           weak_factory_.GetWeakPtr(), std::move(payload),
+                           std::move(contents), std::move(opener_key),
+                           plain_click, tries + 1),
+            base::Milliseconds(kLinuxLinkTabRetryMs));
+        return;
+      }
+      if (!match.clicked.empty()) {
+        payload.Set("url", std::move(match.clicked));
+        payload.Set("fromClick", true);
+        payload.Set("mouseClick", plain_click);
+      }
+    }
+    Emit("tab.opened", std::move(payload));
   }
 
   AppTabObserver* AttachTab(content::WebContents* tab, std::string key) {
@@ -3392,7 +3480,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (verb == "peek.config") {
-      reply.SendDict(ConfigureLinuxPageLinks(args));
+      reply.SendDict(ConfigurePageLinks(args));
       return;
     }
     if (verb == "keyboard.page") {
@@ -3566,7 +3654,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     ardia::desktop::DesktopOpenedTab opened = core_.BuildOpenedTab(
         browser, model, contents, index, foreground, parent, *offered_profile);
     extension_windows_.DescribeOffer(opened.payload, contents);
-    Emit("tab.opened", std::move(opened.payload));
+    OfferTab(std::move(opened), contents);
   }
 
   void ReplaceTabContents(Browser* browser,
@@ -3697,6 +3785,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   linux_app::HiddenParents hidden_parents_;
   std::set<uint64_t> automation_parents_;
   std::map<Browser*, HostedBrowser> hosted_;
+  LinuxPeekSiteTabs peek_site_tabs_;
   std::map<std::string, HostedExtensionView> extension_views_;
   std::map<uint64_t, Browser*> extension_view_browsers_;
   ardia::desktop::DesktopHostCore core_;

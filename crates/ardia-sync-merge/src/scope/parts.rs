@@ -108,6 +108,15 @@ pub(super) struct Merged {
     pub(super) present: HashSet<String>,
 }
 
+fn half_merged(state: &mut ScopeState, merged: Merged, problem: TransportError) -> TransportError {
+    let waiting: HashSet<String> = state.unapplied.iter().cloned().collect();
+    let new = merged.changed.into_iter();
+    state
+        .unapplied
+        .extend(new.filter(|key| !waiting.contains(key)));
+    problem
+}
+
 pub(super) fn merge_all(
     state: &mut ScopeState,
     clock: &mut Clock,
@@ -145,27 +154,15 @@ pub(super) fn merge_all(
         }
     }
     outlined.sort_by(|a, b| merge_order((&a.0.id, &a.1), (&b.0.id, &b.1)));
-    let mut parts = parts(outlined, transport.part_bytes()).into_iter();
-    while let Some(part) = parts.next() {
+    for part in parts(outlined, transport.part_bytes()) {
         let mut files: HashMap<String, String> = match transport.read_files(scope, &part) {
             Ok(files) => files.into_iter().collect(),
-            Err(problem) => {
-                let waiting: HashSet<String> = state.unapplied.iter().cloned().collect();
-                let new = merged.changed.into_iter();
-                state
-                    .unapplied
-                    .extend(new.filter(|key| !waiting.contains(key)));
-                return Err(problem);
-            }
+            Err(problem) => return Err(half_merged(state, merged, problem)),
         };
-        let mut part = part.into_iter();
-        while let Some(id) = part.next() {
+        for id in part {
             let payload = files.remove(&id).unwrap_or_default();
             let Some(file) = parse_sync_file(&payload) else {
-                merged.pending.push(id);
-                merged.pending.extend(part.by_ref());
-                merged.pending.extend(parts.by_ref().flatten());
-                break;
+                return Err(half_merged(state, merged, TransportError::Cancelled));
             };
             let bytes = utf16_len(&payload);
             drop(payload);

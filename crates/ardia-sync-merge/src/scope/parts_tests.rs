@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use serde_json::json;
 
@@ -323,25 +324,106 @@ fn a_file_that_cannot_be_read_ends_the_round_and_loses_nothing() {
                 let shelf = split_into(&files, &parts);
                 shelf.trouble.set(Some((at, trouble)));
                 let mut device = Device::new();
-                let mut told: Vec<String> = match device.pulls(&shelf) {
-                    Ok(keys) => {
-                        assert_ne!(trouble, Trouble::Fails, "{case}");
-                        assert!(holds_back(&device.state, NOW, 1), "{case}");
-                        keys
-                    }
-                    Err(_) => std::mem::take(&mut device.state.unapplied),
-                };
+                let all = files.iter().map(|(id, _)| (id.clone(), NOW - 1));
+                device.state.damaged = all.collect();
+                let problem = device.pulls(&shelf).unwrap_err();
+                let cancelled = problem == TransportError::Cancelled;
+                assert_eq!(cancelled, trouble != Trouble::Fails, "{case}");
+                let mut told = std::mem::take(&mut device.state.unapplied);
                 assert_eq!(shelf.reads.take().len(), at + 1, "{case}");
                 let before: usize = parts[..at].iter().map(Vec::len).sum();
                 let of_this_part = match trouble {
                     Trouble::OneMissing => parts[at].len() / 2,
                     _ => 0,
                 };
-                assert_eq!(device.state.files.len(), before + of_this_part, "{case}");
+                let merged = &device.state.files;
+                assert_eq!(merged.len(), before + of_this_part, "{case}");
+                let damaged = &device.state.damaged;
+                assert!(merged.keys().all(|id| !damaged.contains_key(id)), "{case}");
                 shelf.trouble.set(None);
                 told.extend(device.pulls(&shelf).unwrap());
                 device.assert_same(&whole, &case);
                 assert!(changed.iter().all(|key| told.contains(key)), "{case}");
+            }
+        }
+    }
+}
+
+type Apply = (IndexMap<String, Value>, Vec<String>);
+type Applied = Rc<RefCell<Vec<Apply>>>;
+
+struct Applying(Applied);
+
+impl Adapter for Applying {
+    fn prefix(&self) -> &str {
+        "kv:"
+    }
+
+    fn extract(&mut self, _: &ExtractContext) -> Option<Extraction> {
+        None
+    }
+
+    fn apply(
+        &mut self,
+        visible: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+        _: &ApplyRecords,
+    ) -> bool {
+        let changed = changed.iter().cloned().collect();
+        self.0.borrow_mut().push((visible.clone(), changed));
+        true
+    }
+}
+
+fn round(device: &mut Device, shelf: &Shelf) -> (bool, Vec<Apply>) {
+    let applied = Applied::default();
+    let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(Applying(applied.clone()))];
+    let mut clock = Clock::with_now("ME", Some(&device.clock), now);
+    let done = sync_scope(SyncScopeArgs {
+        scope: "app",
+        state: &mut device.state,
+        transport: shelf,
+        adapters: &mut adapters,
+        clock: &mut clock,
+        device: "ME",
+        now: &now,
+        options: ScopeOptions::default(),
+    });
+    device.clock = clock.last();
+    (done.is_ok(), applied.take())
+}
+
+#[test]
+fn nothing_is_applied_before_every_part_is_merged() {
+    let files = files();
+    let joined = || {
+        let mut device = Device::new();
+        device.state.joined = true;
+        device
+    };
+    let (done, whole) = round(&mut joined(), &Shelf::whole(&files));
+    assert!(done);
+    let [(wanted, wanted_keys)] = whole.as_slice() else {
+        panic!("{whole:?}")
+    };
+    let order = order_of(&Device::new(), &files);
+    for parts in splits(&order) {
+        for at in 0..parts.len() {
+            for trouble in [Trouble::Fails, Trouble::NothingRead, Trouble::OneMissing] {
+                let case = format!("{trouble:?} at {at} of {parts:?}");
+                let shelf = split_into(&files, &parts);
+                shelf.trouble.set(Some((at, trouble)));
+                let mut device = joined();
+                assert_eq!(round(&mut device, &shelf), (false, vec![]), "{case}");
+                shelf.trouble.set(None);
+                shelf.reads.take();
+                let (done, applied) = round(&mut device, &shelf);
+                assert!(done, "{case}");
+                let [(visible, keys)] = applied.as_slice() else {
+                    panic!("{case}: {applied:?}")
+                };
+                assert_eq!(visible, wanted, "{case}");
+                assert!(wanted_keys.iter().all(|key| keys.contains(key)), "{case}");
             }
         }
     }

@@ -79,12 +79,16 @@ impl Vault {
             |outcome| matches!(outcome, Some(FileReadOutcome::TimedOut)),
         );
         let opened = outcomes.into_iter().flatten();
-        Ok(opened
+        let files: Vec<(String, String)> = opened
             .filter_map(|outcome| match outcome {
                 FileReadOutcome::Opened(id, payload) => Some((id, payload)),
                 _ => None,
             })
-            .collect())
+            .collect();
+        if files.len() < ids.len() {
+            log::warn!("[sync] a new sync file can't be read any more, so the next round goes on");
+        }
+        self.chain_checked(files)
     }
 }
 

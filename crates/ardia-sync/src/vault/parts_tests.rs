@@ -81,6 +81,53 @@ fn a_real_folder_read_in_parts_gives_the_same_state() {
     assert_eq!((split.pending, changed_in_parts), (0, changed));
 }
 
+#[cfg(unix)]
+struct TakesTheChainAway {
+    chain: PathBuf,
+    asked: std::sync::atomic::AtomicUsize,
+    at: usize,
+}
+
+#[cfg(unix)]
+impl Ubiquity for TakesTheChainAway {
+    fn downloading(&self, _: &Path) -> bool {
+        let nth = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if nth == self.at {
+            std::fs::rename(&self.chain, self.chain.with_extension("aside")).unwrap();
+        }
+        false
+    }
+    fn start_download(&self, _: &Path) {}
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_merged_from_a_chain_that_vanishes_during_the_second_read() {
+    const FILES: usize = 20;
+    let synced = Synced::new();
+    for seq in 1..=FILES as u64 {
+        synced.add(seq);
+    }
+    let cloud = Arc::new(TakesTheChainAway {
+        chain: synced.vault().chain_path(),
+        asked: Default::default(),
+        at: FILES,
+    });
+    let vault = Vault::new(synced.dir.path(), synced.keys.clone(), cloud.clone());
+    let vault = vault.with_part_bytes(1);
+    let folder = SyncFolder::new(vault, &FolderPatience::new(Arc::default()));
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("ME", None, now);
+    let options = ScopeOptions::default();
+    let pulled = pull(&mut state, &folder, SCOPE, &mut clock, NOW, &options);
+    assert_eq!(pulled, Err(TransportError::ChainMissing));
+    assert_eq!(
+        cloud.asked.load(std::sync::atomic::Ordering::SeqCst),
+        FILES + 1
+    );
+    assert!(state.records.is_empty() && state.files.is_empty());
+}
+
 #[test]
 fn only_more_than_one_part_is_looked_through_first() {
     let synced = Synced::new();

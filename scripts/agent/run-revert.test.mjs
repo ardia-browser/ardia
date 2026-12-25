@@ -12,7 +12,7 @@ const notWindows = { skip: process.platform === "win32" && "drives bash scripts"
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agent-run-revert-")));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-const [bin, repo, origin, ghLog, ciLog, ciStatus] = ["bin", "repo", "origin.git", "gh.log", "ci.log", "ci-status"].map((name) => join(scratch, name));
+const [bin, repo, origin, ghLog, ciLog, ciStatus] = ["bin", "repo", "origin.git", "gh.log", "ci.log", "ci.result"].map((name) => join(scratch, name));
 const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 const put = (path, text) => {
   mkdirSync(dirname(join(repo, path)), { recursive: true });

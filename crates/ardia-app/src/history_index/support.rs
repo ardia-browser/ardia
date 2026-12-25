@@ -152,3 +152,41 @@ pub fn load_or_create_master_key(
         }
     }
 }
+
+pub(super) fn replay_purges(worker: &FullTextWorker, purges: Vec<DeferredPurge>) {
+    for purge in purges {
+        match purge {
+            DeferredPurge::Urls { profile, urls } => {
+                let _ = worker.purge_urls(profile, urls);
+            }
+            DeferredPurge::Range {
+                profile,
+                since_ms,
+                until_ms,
+            } => {
+                let _ = worker.purge_range(profile, since_ms, until_ms);
+            }
+            DeferredPurge::Profile(profile) => {
+                let _ = worker.purge_profile(profile);
+            }
+        }
+    }
+}
+
+pub(super) fn finish_wipe_worker(mut worker: Arc<FullTextWorker>, data_dir: Option<&Path>) {
+    for _ in 0..8 {
+        match Arc::try_unwrap(worker) {
+            Ok(owned) => {
+                let _ = owned.wipe_and_stop();
+                return;
+            }
+            Err(shared) => {
+                worker = shared;
+                std::thread::yield_now();
+            }
+        }
+    }
+    if let Some(dir) = data_dir {
+        let _ = ardia_storage::full_text::FullTextStore::wipe(&db_path(dir));
+    }
+}

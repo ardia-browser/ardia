@@ -104,6 +104,8 @@ another site. Any site can already start that download with a link, and the GET 
 never carries cookies across sites (`DownloadRules.isSameSite`, #15314).
 
 A form a script sends with `form.submit()` isn't sent again, because seeing it for certain means replacing a page function (#15456).
+The exception is a form with exactly the fields the person last sent to that address without getting a file: what is sent again
+is then the same either way.
 
 ## Download addresses
 

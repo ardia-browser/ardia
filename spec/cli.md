@@ -95,6 +95,25 @@ the Command Line plugin's default store at
 at the plugin, and disabling or withdrawing the plugin clears `current` so the launcher never runs a disabled copy.
 `usage_counts.plugin_programs_left_to_ardia_launcher` counts links written to the browser launcher.
 
+### Launching a verified agent
+
+The companion CLI change adds `ardia agent-session --data-dir <absolute private directory>` on Unix.
+The pinned CLI does not yet ship this command. Check for `agent-session --help` before enabling
+**Separate agents**. The existing `--agent` display name cannot authenticate a worker.
+
+A trusted launcher starts one process per agent with private pipes and a user-owned data directory
+with mode 0700. It writes the agent's 32 binary Ed25519 seed bytes to stdin without a newline, then
+checks the first JSON line on stdout for the expected `publicKey` and registration flag `new`.
+Keep seeds out of arguments, environment variables and logs. Protect the pipes and browser directory
+from other workers.
+
+Send [scoped requests](control-socket.md#scoped-connections) on that pipe, one JSON line at a time.
+Keep the process alive for Allow Once and for the lifetime of a DevTools grant. Each concurrent
+DevTools profile needs its own process. Ordinary `ardia browse` uses a separate daemon and cannot
+inherit these grants. Stop on authentication failure or disconnect.
+
+### Browser connections
+
 While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, `spec/control-socket.md`):
 - **The control socket** (`ArdiaControl.sock`, mode 0600) carries the owner's methods. It has no token: the server
   checks that the peer runs as the same user (`getpeereid`) and who the program is: on macOS even a separately signed bundled command

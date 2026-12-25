@@ -4,9 +4,9 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 #[cfg(unix)]
-pub(crate) use unix::held;
+pub(crate) use unix::{Held, held};
 #[cfg(windows)]
-pub(crate) use windows::held;
+pub(crate) use windows::{Held, held};
 
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
 use rejected::{InFolder, Rejected, Snapshot, age_ms};

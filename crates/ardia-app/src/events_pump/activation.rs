@@ -117,6 +117,9 @@ impl AppCoordinator {
                     .leave_states
                     .insert(engine_tab, LeaveState::Prompting);
             }
+            if let Some(question) = bridge.open_questions.get_mut(&engine_tab) {
+                question.shown = true;
+            }
         }
         let Some(tab) = self.state_tab(engine_tab) else {
             return;

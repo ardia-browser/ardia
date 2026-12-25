@@ -319,7 +319,7 @@ fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) ->
         .collect()
 }
 
-const KEYS_FOLLOW_POINTER: xproto::Window = 1;
+pub(crate) const KEYS_FOLLOW_POINTER: xproto::Window = 1;
 
 const PAGE_CLICK_BUTTONS: [xproto::ButtonIndex; 2] =
     [xproto::ButtonIndex::M1, xproto::ButtonIndex::M2];
@@ -1440,7 +1440,7 @@ impl X11NativeViews {
         self.leaves_keys_to_pointer.set(leaves);
     }
 
-    fn window_manager_runs(&self) -> bool {
+    pub(crate) fn window_manager_runs(&self) -> bool {
         self.xcb
             .get_window_attributes(self.root())
             .ok()

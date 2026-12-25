@@ -207,6 +207,7 @@ impl Adapter for HistoryAdapter {
 
     fn apply_waits(&self) -> bool {
         !data_engine::profile_open(&self.cx, &self.profile)
+            || !data_engine::history_ready(&self.cx, &self.profile)
     }
 
     fn apply(

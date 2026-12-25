@@ -318,7 +318,9 @@ define_class!(
 
         #[unsafe(method(updater:didFindValidUpdate:))]
         fn found(&self, _updater: &AnyObject, item: &AnyObject) {
-            if !super::on_channel(item_channel(item).as_deref(), current_channel()) {
+            if super::replacing()
+                || !super::on_channel(item_channel(item).as_deref(), current_channel())
+            {
                 return;
             }
             let shown: Option<Retained<NSString>> = unsafe { msg_send![item, displayVersionString] };
@@ -326,8 +328,10 @@ define_class!(
                 .map(|v| display_version(&v.to_string()))
                 .unwrap_or_default();
             note_later(SwitchEvent::Found(version));
-            super::settle_now();
-            super::notify_updates();
+            later(std::time::Duration::ZERO, || {
+                super::settle_now();
+                super::notify_updates();
+            });
         }
 
         #[unsafe(method(updaterDidNotFindUpdate:error:))]
@@ -513,6 +517,15 @@ impl Sparkle {
 
     pub fn has_ready_reply(&self) -> bool {
         self.driver.has_ready_or_retry()
+    }
+
+    pub fn ready_build(&self) -> Option<super::Staged> {
+        let ready = self.driver.ivars().ready_reply.borrow();
+        ready.as_ref().map(|ready| super::Staged {
+            build: ready.build.clone(),
+            shown: self.driver.active_version(),
+            channel: ready.channel.clone(),
+        })
     }
 
     pub fn retry_termination(&self) -> bool {

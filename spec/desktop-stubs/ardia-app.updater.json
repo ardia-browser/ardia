@@ -13,6 +13,7 @@
     "Sparkle::has_ready_reply": "desktop-only:sparkle-is-the-macos-updater",
     "Sparkle::install": "desktop-only:sparkle-is-the-macos-updater",
     "Sparkle::last_check_ms": "desktop-only:sparkle-is-the-macos-updater",
+    "Sparkle::ready_build": "desktop-only:sparkle-is-the-macos-updater",
     "Sparkle::retry_termination": "desktop-only:sparkle-is-the-macos-updater",
     "Sparkle::session_in_progress": "desktop-only:sparkle-is-the-macos-updater",
     "Sparkle::set_automatic": "desktop-only:sparkle-is-the-macos-updater",

@@ -11,7 +11,10 @@ use ardia_ui::host::{PendingUpdate, UpdateChannel};
 use std::cell::RefCell;
 use std::time::Duration;
 
+mod click;
 mod cycle;
+
+pub(crate) use click::*;
 
 thread_local! {
     pub(super) static STAGED: RefCell<Option<Staged>> = const { RefCell::new(None) };
@@ -167,7 +170,6 @@ pub fn answer_for_staged(
             answered(build);
             DROP_FAILURES.with(|failures| failures.set(0));
             HURRY_UNTIL.with(|until| until.set(None));
-            clear_skip_sent(None);
             note_installing_build(build.to_owned());
             log::info!("[updater] installing {shown} and relaunching");
         }
@@ -228,9 +230,12 @@ pub fn begin_read(build: &str, channel: UpdateChannel) -> Option<u64> {
 
 pub(super) fn read_feed_for(staged: Staged) {
     let channel = current_channel();
-    let Some(generation) = begin_read(&staged.build, channel) else {
-        return;
-    };
+    if let Some(generation) = begin_read(&staged.build, channel) {
+        start_read(staged, channel, generation);
+    }
+}
+
+fn start_read(staged: Staged, channel: UpdateChannel, generation: u64) {
     log::info!(
         "[updater] {} (build {}) is downloaded; checking it is still the newest",
         staged.shown,
@@ -273,6 +278,9 @@ pub fn staged_checked(
         };
         platform::set_default_string(FAILURES_DEFAULTS_KEY, &failures.to_string());
     }
+    if let Some(then) = take_waiting(generation) {
+        return then(outcome.ok().flatten());
+    }
     let Some(staged) = staged().filter(|staged| staged.build == build) else {
         return;
     };
@@ -285,24 +293,29 @@ pub fn staged_checked(
     if !on_channel(staged.channel.as_deref(), read_for) {
         return drop_staged(&staged, None);
     }
-    let latest = outcome.ok().flatten();
+    match newer_than(&build, outcome.ok().flatten(), Asked::Background) {
+        None => set_pending(Some(PendingUpdate::ready(staged.shown))),
+        latest => drop_staged(&staged, latest),
+    }
+}
+
+pub(crate) fn newer_than(build: &str, latest: Option<String>, asked: Asked) -> Option<String> {
     let now = platform::now_secs();
     let dropped_for = DROPPED_FOR.with(|dropped| {
         dropped
             .borrow()
             .as_ref()
+            .filter(|_| asked == Asked::Background)
             .filter(|(old, _, at)| *old == build && update_cadence::drop_still_holds(*at, now))
             .map(|(_, latest, _)| latest.clone())
     });
-    match update_cadence::staged_verdict(&build, latest.as_deref(), dropped_for.as_deref()) {
-        StagedVerdict::Fresh | StagedVerdict::Unknown => {
-            set_pending(Some(PendingUpdate::ready(staged.shown)))
-        }
-        StagedVerdict::Stale { latest } => drop_staged(&staged, Some(latest)),
+    match update_cadence::staged_verdict(build, latest.as_deref(), dropped_for.as_deref()) {
+        StagedVerdict::Fresh | StagedVerdict::Unknown => None,
+        StagedVerdict::Stale { latest } => Some(latest),
     }
 }
 
-fn drop_staged(staged: &Staged, latest: Option<String>) {
+pub(super) fn drop_staged(staged: &Staged, latest: Option<String>) {
     match &latest {
         Some(latest) => {
             ardia_telemetry::counts::count("update_stale_downloads_replaced");
@@ -346,11 +359,13 @@ pub fn record_staged_ready(build: &str, shown: &str, channel: Option<&str>) {
 }
 
 pub(crate) fn note_installing_build(build: String) {
+    clear_skip_sent(None);
     INSTALLING.with(|installing| *installing.borrow_mut() = Some(build));
 }
 
 pub fn staged_skipped_by_user(build: Option<String>) {
     log::info!("[updater] the update was skipped in the updater's window");
+    end_click();
     platform::reject_prewarm();
     set_install_when_ready(false);
     let staged_build = STAGED.with(|staged| staged.borrow_mut().take().map(|staged| staged.build));

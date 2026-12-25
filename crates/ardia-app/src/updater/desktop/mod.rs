@@ -446,6 +446,10 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
         false
     }
 
+    pub fn ready_build(&self) -> Option<updater::Staged> {
+        None
+    }
+
     pub fn dismiss_ready_for_channel_switch(&self, _channel: UpdateChannel) {}
 
     pub fn install(&self) -> bool {
@@ -1518,6 +1522,7 @@ mod tests {
         let _ = build_channel();
         assert!(!sparkle.has_ready_reply());
         assert!(!sparkle.retry_termination());
+        assert!(sparkle.ready_build().is_none());
         sparkle.dismiss_ready_for_channel_switch(UpdateChannel::Stable);
         set_default_string("customKey", "value");
         assert_eq!(default_string("customKey").as_deref(), Some("value"));

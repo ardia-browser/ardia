@@ -113,6 +113,9 @@ fn same_stage_kind(a: &UpdateStage, b: &UpdateStage) -> bool {
 }
 
 pub fn set_pending(next: Option<PendingUpdate>) {
+    if next.is_none() && super::replacing() {
+        return;
+    }
     let before = PENDING.with(|pending| pending.replace(next.clone()));
     if before == next {
         return;

@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject};
-use objc2::{DefinedClass, define_class, msg_send};
+use objc2::{DefinedClass, Message, define_class, msg_send};
 use objc2_foundation::NSError;
 
 use super::{
@@ -8,8 +8,8 @@ use super::{
     item_version, newer_than_latest_from_error, skip_keeping_skips,
 };
 use crate::updater::{
-    self, PendingUpdate, StagedAnswer, SwitchEvent, answer_for_staged, current_channel, note_later,
-    pending_update, set_pending,
+    self, Asked, ClickStep, PendingUpdate, Staged, StagedAnswer, SwitchEvent, answer_for_staged,
+    current_channel, note_later, pending_update, set_pending,
 };
 
 #[path = "driver/session.rs"]
@@ -42,6 +42,8 @@ pub(crate) struct ReadyReply {
     pub(crate) reply: SendChoiceReply,
 }
 
+type HeldFound = (Retained<AnyObject>, Retained<AnyObject>, SendChoiceReply);
+
 pub struct DriverIvars {
     standard: Retained<AnyObject>,
     pub(crate) shown_build: std::cell::RefCell<Option<String>>,
@@ -49,6 +51,7 @@ pub struct DriverIvars {
     pub(crate) shown_channel: std::cell::RefCell<Option<String>>,
     check_cancel: std::cell::RefCell<Option<block2::RcBlock<dyn Fn()>>>,
     download_cancel: std::cell::RefCell<Option<block2::RcBlock<dyn Fn()>>>,
+    pub(crate) held_found: std::cell::RefCell<Option<HeldFound>>,
     pub(crate) ready_reply: std::cell::RefCell<Option<ReadyReply>>,
     pub(crate) retry_termination: std::cell::RefCell<Option<block2::RcBlock<dyn Fn()>>>,
     pub(crate) superseded: std::cell::Cell<bool>,
@@ -91,6 +94,10 @@ define_class!(
             let channel = item_channel(item);
             let build = item_build(item);
             let version = item_version(item);
+            if stage != STAGE_DOWNLOADED || updater::click().is_some() {
+                updater::settle_now();
+                updater::notify_updates();
+            }
             *self.ivars().check_cancel.borrow_mut() = None;
             *self.ivars().retry_termination.borrow_mut() = None;
             *self.ivars().shown_build.borrow_mut() = (!build.is_empty()).then(|| build.clone());
@@ -168,7 +175,14 @@ define_class!(
                     }
                 }
             }
-            if user.as_bool() {
+            if stage == STAGE_DOWNLOADED && updater::click().is_none() {
+                let held = (item.retain(), state.retain(), SendChoiceReply(reply.copy()));
+                self.ivars().held_found.replace(Some(held));
+                let staged = Staged { build, shown: version, channel };
+                return self.hold_found(staged, user.as_bool());
+            }
+            let clicked = updater::click_at(ClickStep::Settled);
+            if user.as_bool() || clicked.is_some_and(|asked| asked != Asked::Background) {
                 self.ivars().download.borrow_mut().reset();
                 self.ivars().extract.borrow_mut().reset();
                 let next = if stage == STAGE_DOWNLOADED {
@@ -476,6 +490,10 @@ define_class!(
         fn dismiss_installation(&self) {
             updater::set_install_when_ready(false);
             self.ivars().pending_install.clear();
+            if let Some((_, _, reply)) = self.ivars().held_found.take() {
+                updater::end_click();
+                reply.call(CHOICE_DISMISS);
+            }
             *self.ivars().ready_reply.borrow_mut() = None;
             *self.ivars().retry_termination.borrow_mut() = None;
             *self.ivars().check_cancel.borrow_mut() = None;

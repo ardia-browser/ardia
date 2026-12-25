@@ -1,10 +1,13 @@
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{AnyThread, DefinedClass, msg_send};
+use objc2::{AnyThread, DefinedClass, Message, msg_send};
 
 use super::{DriverIvars, QuietDriver};
 use crate::updater::platform::CHOICE_DISMISS;
-use crate::updater::{self, SwitchEvent, current_channel, note_later, pending_update, set_pending};
+use crate::updater::{
+    self, Asked, ClickStep, Staged, SwitchEvent, current_channel, note_later, pending_update,
+    set_pending,
+};
 
 impl QuietDriver {
     pub(crate) fn new(standard: Retained<AnyObject>) -> Retained<QuietDriver> {
@@ -15,6 +18,7 @@ impl QuietDriver {
             shown_channel: std::cell::RefCell::new(None),
             check_cancel: std::cell::RefCell::new(None),
             download_cancel: std::cell::RefCell::new(None),
+            held_found: std::cell::RefCell::new(None),
             ready_reply: std::cell::RefCell::new(None),
             retry_termination: std::cell::RefCell::new(None),
             superseded: std::cell::Cell::new(false),
@@ -46,7 +50,43 @@ impl QuietDriver {
         true
     }
 
+    pub(super) fn hold_found(&self, staged: Staged, user: bool) {
+        let asked = match user {
+            _ if updater::take_install_when_ready() => Asked::Install,
+            true => Asked::Check,
+            false => Asked::Background,
+        };
+        let found = |event: &mut SwitchEvent| matches!(event, SwitchEvent::Found(_));
+        updater::NOTED.with(|noted| noted.borrow_mut().pop_if(found));
+        let (driver, held) = (self.retain(), staged.clone());
+        updater::ask_feed(staged, asked, move |latest| {
+            driver.found_answered(held, latest)
+        });
+    }
+
+    fn found_answered(&self, staged: Staged, latest: Option<String>) {
+        let Some((item, state, reply)) = self.ivars().held_found.take() else {
+            return;
+        };
+        let asked = updater::click_at(ClickStep::Reading).unwrap_or(Asked::Background);
+        if let Some(latest) = updater::newer_than(&staged.build, latest, asked) {
+            updater::move_click(asked, ClickStep::Replacing);
+            updater::staging::drop_staged(&staged, Some(latest));
+            updater::platform::clear_staged_for_skip(String::new());
+            return reply.skip_keeping_skips();
+        }
+        updater::move_click(asked, ClickStep::Settled);
+        updater::set_install_when_ready(asked == Asked::Install);
+        note_later(SwitchEvent::Found(staged.shown));
+        let _: () = unsafe {
+            msg_send![self, showUpdateFoundWithAppcastItem: &*item, state: &*state, reply: &*reply.0]
+        };
+    }
+
     pub(crate) fn dismiss_for_channel_switch(&self, next_channel: updater::UpdateChannel) {
+        if let Some((_, _, reply)) = self.ivars().held_found.take() {
+            reply.call(CHOICE_DISMISS);
+        }
         let ready = self.ivars().ready_reply.borrow_mut().take();
         if let Some(ready) = ready {
             if !updater::on_channel(ready.channel.as_deref(), next_channel) {
@@ -88,7 +128,7 @@ impl QuietDriver {
         !self.ivars().superseded.get() && self.active_on_channel(current_channel())
     }
 
-    pub(super) fn active_version(&self) -> String {
+    pub(crate) fn active_version(&self) -> String {
         self.ivars()
             .shown_version
             .borrow()

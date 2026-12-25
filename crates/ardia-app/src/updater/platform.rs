@@ -92,6 +92,9 @@ impl Sparkle {
     pub fn retry_termination(&self) -> bool {
         false
     }
+    pub fn ready_build(&self) -> Option<super::Staged> {
+        None
+    }
     pub fn dismiss_ready_for_channel_switch(&self, _channel: super::UpdateChannel) {}
     pub fn install(&self) -> bool {
         false

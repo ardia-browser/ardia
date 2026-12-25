@@ -1,6 +1,6 @@
 pub fn key_responder_edits_text() -> bool {
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2::{class, msg_send, sel};
 
     unsafe {
@@ -19,6 +19,13 @@ pub fn key_responder_edits_text() -> bool {
         let is_text: Bool = msg_send![&*responder, isKindOfClass: class!(NSText)];
         if is_text.as_bool() {
             return true;
+        }
+        if let Some(webkit_page) = AnyClass::get(c"WKWebView") {
+            let is_webkit_page: Bool = msg_send![&*responder, isKindOfClass: webkit_page];
+            if is_webkit_page.as_bool() {
+                let editing: Option<Retained<AnyObject>> = msg_send![&*responder, inputContext];
+                return editing.is_some();
+            }
         }
         let answers: Bool = msg_send![&*responder, respondsToSelector: sel!(textInputType)];
         if !answers.as_bool() {

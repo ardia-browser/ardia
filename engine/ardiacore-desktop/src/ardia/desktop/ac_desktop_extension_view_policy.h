@@ -2,6 +2,7 @@
 #define ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_VIEW_POLICY_H_
 
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -101,7 +102,8 @@ template <typename Answer>
 class ExtensionPopupRequests {
  public:
   std::optional<int> Begin(const std::string& page_key,
-                           const void* window,
+                           const void* browser,
+                           uint64_t window,
                            std::string extension_id,
                            Answer& answer,
                            Answer& replaced) {
@@ -109,6 +111,7 @@ class ExtensionPopupRequests {
       return std::nullopt;
     }
     replaced = std::exchange(answer_, std::move(answer));
+    browser_ = browser;
     window_ = window;
     extension_id_ = std::move(extension_id);
     current_ = ++last_;
@@ -116,10 +119,11 @@ class ExtensionPopupRequests {
   }
 
   bool IsWaiting(int request,
-                 const void* window,
+                 const void* browser,
+                 uint64_t window,
                  const std::string& extension_id) const {
-    return request != 0 && request == current_ && window == window_ &&
-           extension_id == extension_id_;
+    return request != 0 && request == current_ && browser == browser_ &&
+           window == window_ && extension_id == extension_id_;
   }
 
   std::optional<Answer> Finish(int request) {
@@ -135,7 +139,8 @@ class ExtensionPopupRequests {
  private:
   int last_ = 0;
   int current_ = 0;
-  const void* window_ = nullptr;
+  const void* browser_ = nullptr;
+  uint64_t window_ = 0;
   std::string extension_id_;
   Answer answer_{};
 };

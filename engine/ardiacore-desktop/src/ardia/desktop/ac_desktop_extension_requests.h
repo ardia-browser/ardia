@@ -1,6 +1,7 @@
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_REQUESTS_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_REQUESTS_H_
 
+#include <cstdint>
 #include <string>
 
 #include "ardia/desktop/ac_desktop_engine_ops.h"
@@ -10,7 +11,10 @@ class BrowserWindowInterface;
 
 namespace ardia::desktop {
 
-void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit);
+using WindowOfBrowser = uint64_t (*)(const BrowserWindowInterface* browser);
+
+void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit,
+                                     WindowOfBrowser window_of);
 void UninstallDesktopExtensionRequests();
 bool IsExtensionPopupWaiting(int request,
                              const BrowserWindowInterface* browser,

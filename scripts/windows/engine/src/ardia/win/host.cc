@@ -601,7 +601,15 @@ void Host::Start() {
   ardia::desktop::InstallDesktopExtensionRequests(
       base::BindRepeating([](base::DictValue event) {
         Emit("bridge", std::move(event));
-      }));
+      }),
+      [](const BrowserWindowInterface* browser) {
+        for (const auto& entry : Host::Get()->hosted_) {
+          if (entry.first == browser) {
+            return ParentId(entry.second.parent);
+          }
+        }
+        return uint64_t{0};
+      });
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;

@@ -25,6 +25,8 @@ namespace {
 
 constexpr base::TimeDelta kPopupWait = base::Seconds(10);
 
+WindowOfBrowser g_window_of = nullptr;
+
 DesktopBridgeEventEmitter& Emitter() {
   static base::NoDestructor<DesktopBridgeEventEmitter> emit;
   return *emit;
@@ -74,7 +76,8 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   const std::string key = page ? page->key() : std::string();
   ShowPopupCallback replaced;
   const std::optional<int> request =
-      Requests().Begin(key, &browser, extension.id(), callback, replaced);
+      Requests().Begin(key, &browser, g_window_of(&browser), extension.id(),
+                       callback, replaced);
   if (!request) {
     return std::nullopt;
   }
@@ -93,8 +96,10 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
 
 }
 
-void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit) {
+void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit,
+                                     WindowOfBrowser window_of) {
   Emitter() = std::move(emit);
+  g_window_of = window_of;
   g_ardia_open_action_popup = &OpenActionPopup;
 }
 
@@ -109,7 +114,8 @@ void UninstallDesktopExtensionRequests() {
 bool IsExtensionPopupWaiting(int request,
                              const BrowserWindowInterface* browser,
                              const std::string& extension_id) {
-  return Requests().IsWaiting(request, browser, extension_id);
+  return Requests().IsWaiting(request, browser, g_window_of(browser),
+                              extension_id);
 }
 
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown) {

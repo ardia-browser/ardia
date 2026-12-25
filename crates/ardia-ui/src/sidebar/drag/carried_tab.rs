@@ -4,8 +4,6 @@ use super::*;
 use crate::sidebar::strip_drag;
 use crate::window::layout::Rect;
 
-pub const STRIP_GHOST_WIDTH: f32 = 200.0;
-
 thread_local! {
     static BEHIND_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -56,24 +54,7 @@ pub fn is_out(window: &str) -> bool {
     carried_out(&WindowId::new(window)).is_some()
 }
 
-pub fn carried_tab(c: &Chrome, win: &Window, cx: &App) -> Option<AnyElement> {
-    let grab = cx.active_drag_cursor_offset()?;
-    let id = carried_out(&c.window.id)?;
-    let window = c.window.id.as_str();
-    let held = with_drag(window, |s| s.grip.ghost.clone());
-    let ghost = match held {
-        Some(ghost) => ghost,
-        None => {
-            let tab = c.state.tab(id.as_str())?;
-            Rc::new(Ghost::new(
-                c,
-                tab,
-                DragKind::Row,
-                STRIP_GHOST_WIDTH,
-                STRIP_GHOST_WIDTH,
-            ))
-        }
-    };
+fn sidebar_preview(ghost: &Ghost) -> gpui::Div {
     let tile = ghost.kind == DragKind::Tile;
     let (w, h, radius) = if tile {
         (
@@ -88,13 +69,29 @@ pub fn carried_tab(c: &Chrome, win: &Window, cx: &App) -> Option<AnyElement> {
             row_look::chrome_radius(),
         )
     };
+    ghost_face(ghost, w, h, radius, tile, 1.0, 0.0)
+}
+
+pub fn carried_tab(c: &Chrome, win: &Window, cx: &App) -> Option<AnyElement> {
+    let grab = cx.active_drag_cursor_offset()?;
+    let id = carried_out(&c.window.id)?;
+    let preview = match with_drag(c.window.id.as_str(), |s| s.grip.ghost.clone()) {
+        Some(ghost) => sidebar_preview(&ghost),
+        None => {
+            let drag = cx.active_drag_value::<TabDrag>()?;
+            if drag.tab != id || c.state.tab(id.as_str()).is_none() {
+                return None;
+            }
+            drag.strip_preview()
+        }
+    };
     let pointer = win.mouse_position();
     let face = div()
         .debug_selector(|| "carried-tab".into())
         .absolute()
         .left(-grab.x)
         .top(-grab.y)
-        .child(ghost_face(&ghost, w, h, radius, tile, 1.0, 0.0));
+        .child(preview);
     Some(
         div()
             .absolute()

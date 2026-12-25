@@ -288,7 +288,13 @@ const TAB_DRAG_GHOST_BORDER: f32 = 0.5;
 
 impl Render for TabDragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let p = &self.drag.p;
+        self.drag.strip_preview()
+    }
+}
+
+impl TabDrag {
+    pub(crate) fn strip_preview(&self) -> gpui::Div {
+        let p = &self.p;
         let corner = ardia_theme::tokens::radius::chrome();
         crate::primitives::tokens::typography::TextRole::BodyEmphasis
             .apply(div())
@@ -297,14 +303,14 @@ impl Render for TabDragGhost {
             .h(px(ardia_theme::layout::sidebar::ROW_HEIGHT))
             .px(px(ardia_theme::layout::sidebar::ROW_CONTENT_LEFT))
             .rounded(px(corner))
-            .bg(self.drag.fill)
+            .bg(self.fill)
             .border(px(TAB_DRAG_GHOST_BORDER))
             .border_color(p.tab_selected_border)
             .flex()
             .items_center()
             .gap(px(ardia_theme::layout::sidebar::DIA_ROW_TITLE_GAP))
             .text_color(p.text)
-            .when_some(self.drag.container, |d, mark| {
+            .when_some(self.container, |d, mark| {
                 d.child(crate::sidebar::row_look::container_wash_inside_border(
                     mark,
                     corner,
@@ -312,7 +318,7 @@ impl Render for TabDragGhost {
                 ))
             })
             .child(render_favicon(
-                &self.drag.favicon,
+                &self.favicon,
                 ardia_theme::layout::sidebar::ROW_FAVICON,
                 p,
             ))
@@ -321,7 +327,7 @@ impl Render for TabDragGhost {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(self.drag.title.clone()),
+                    .child(self.title.clone()),
             )
     }
 }

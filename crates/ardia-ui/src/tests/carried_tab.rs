@@ -16,10 +16,14 @@ fn with_room(browser: &Browser, cx: &mut TestAppContext) {
         .expect("the window is open");
 }
 
+fn off_center(tab: Bounds<Pixels>) -> Point<Pixels> {
+    tab.origin + point(px(34.), px(10.))
+}
+
 fn carry(
     browser: &Browser,
     cx: &mut TestAppContext,
-    from: Bounds<Pixels>,
+    start: Point<Pixels>,
     stops: [Point<Pixels>; 2],
     multiple: bool,
 ) {
@@ -28,7 +32,6 @@ fn carry(
         visual.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
         browser.redraw(cx);
     };
-    let start = from.origin + point(px(34.), px(10.));
     browser
         .visual(cx)
         .simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -97,7 +100,7 @@ fn a_sidebar_tab_stays_visible_when_it_is_dragged_out_of_its_window(cx: &mut Tes
     with_room(&browser, cx);
     let row = browser.drawn(cx, tab_selector("tab-row", &tab));
     let stops = outside(&browser, cx);
-    carry(&browser, cx, row, stops, false);
+    carry(&browser, cx, off_center(row), stops, false);
 }
 
 #[gpui::test]
@@ -118,7 +121,7 @@ fn the_selected_tab_count_follows_the_drag_over_the_page_and_outside(cx: &mut Te
         })
         .expect("the window is open");
     let [right, _] = outside(&browser, cx);
-    carry(&browser, cx, from, [page, right], true);
+    carry(&browser, cx, off_center(from), [page, right], true);
 }
 
 #[gpui::test]
@@ -130,7 +133,27 @@ fn a_strip_tab_stays_visible_when_it_is_dragged_out_of_its_window(cx: &mut TestA
     with_room(&browser, cx);
     let chip = browser.drawn(cx, tab_selector("strip-tab", &tab));
     let stops = outside(&browser, cx);
-    carry(&browser, cx, chip, stops, false);
+    carry(&browser, cx, off_center(chip), stops, false);
+}
+
+#[gpui::test]
+fn a_strip_tab_grabbed_near_the_bottom_stays_under_the_pointer_in_minimalism(
+    cx: &mut TestAppContext,
+) {
+    let browser = top_strip(cx);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("minimalismMode", true),
+    );
+    browser.new_tab(cx, "https://stays.test/");
+    let tab = browser.new_tab(cx, "https://carried.test/");
+    browser.rest_strip(cx);
+    with_room(&browser, cx);
+    let chip = browser.drawn(cx, tab_selector("strip-tab", &tab));
+    let bottom = chip.center().y + px(ardia_theme::layout::tab_strip::ITEM_HEIGHT / 2.);
+    let start = point(chip.center().x, bottom - px(1.));
+    let stops = outside(&browser, cx);
+    carry(&browser, cx, start, stops, false);
 }
 
 #[gpui::test]

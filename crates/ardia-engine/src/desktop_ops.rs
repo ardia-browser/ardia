@@ -587,8 +587,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
+        let view = json!(kind);
         let payload = json!({
-            "op": "openExtensionView", "source": source, "url": url, "profile": profile, "kind": kind
+            "op": "openExtensionView", "source": source, "url": url, "profile": profile,
+            "kind": view["kind"], "request": view["request"]
         });
         self.open_by_op(window, profile, true, payload)
     }
@@ -2051,7 +2053,7 @@ mod tests {
                 s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
                 s.profile,
-                ExtensionViewKind::Popup,
+                ExtensionViewKind::Popup { request: Some(7) },
             )
             .unwrap()
             .unwrap();
@@ -2059,6 +2061,7 @@ mod tests {
         assert_eq!((verb.as_str(), native), ("window.op", WINDOW));
         assert_eq!(args["op"], "openExtensionView");
         assert_eq!(args["kind"], "popup");
+        assert_eq!(args["request"], 7);
         assert_eq!(args["source"], key_of(&s));
         let popup_key = args["key"].as_str().unwrap().to_owned();
 

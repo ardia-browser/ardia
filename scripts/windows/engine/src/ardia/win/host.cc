@@ -1438,7 +1438,7 @@ void Host::OpenExtensionView(const base::DictValue& args,
       key, Text(args, "source"), url,
       kind == "popup" ? ardia::desktop::DesktopExtensionViewKind::kPopup
                       : ardia::desktop::DesktopExtensionViewKind::kSidePanel,
-      parent, std::move(reply), profile);
+      args.FindInt("request").value_or(0), parent, std::move(reply), profile);
 }
 
 void Host::FinishOpenExtensionView(
@@ -1446,6 +1446,7 @@ void Host::FinishOpenExtensionView(
     std::string source,
     GURL url,
     ardia::desktop::DesktopExtensionViewKind kind,
+    int popup_request,
     HWND parent,
     ValueReply reply,
     Profile* profile) {
@@ -1470,13 +1471,16 @@ void Host::FinishOpenExtensionView(
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;
   }
+  ardia::desktop::DesktopExtensionViewOptions options;
+  options.popup_request = popup_request;
   std::unique_ptr<ardia::desktop::DesktopExtensionView> view =
       ardia::desktop::DesktopExtensionView::Open(
           browser, url, kind,
           base::BindRepeating(&Host::ExtensionViewResized,
                               weak_factory_.GetWeakPtr(), key),
           base::BindOnce(&Host::ExtensionViewClosed, weak_factory_.GetWeakPtr(),
-                         key));
+                         key),
+          std::move(options));
   if (!view) {
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;

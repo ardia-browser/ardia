@@ -152,6 +152,7 @@ class Host : public TabStripModelObserver,
       std::string source,
       GURL url,
       ardia::desktop::DesktopExtensionViewKind kind,
+      int popup_request,
       HWND parent,
       ValueReply reply,
       Profile* profile);

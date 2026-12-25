@@ -3,8 +3,11 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -118,9 +121,91 @@ void TestAnUnusableScaleNeverCountsAsAChange() {
   }
 }
 
+struct PopupCalls {
+  using Answer = std::function<void(bool)>;
+
+  int Call(const std::string& page, const void* window) {
+    const size_t call = answers.size();
+    answers.emplace_back();
+    Answer answer = [this, call](bool shown) { answers[call].push_back(shown); };
+    Answer replaced;
+    const std::optional<int> request =
+        requests.Begin(page, window, "alpha", answer, replaced);
+    assert(static_cast<bool>(answer) == !request);
+    if (replaced) replaced(false);
+    return request.value_or(0);
+  }
+  void Finish(int request, bool shown) {
+    if (auto answer = requests.Finish(request)) (*answer)(shown);
+  }
+
+  ardia::desktop::ExtensionPopupRequests<Answer> requests;
+  std::vector<std::vector<bool>> answers;
+};
+
+using Answers = std::vector<std::vector<bool>>;
+
+void TestTheSecondOfTwoCallsGetsThePopup() {
+  PopupCalls calls;
+  int window;
+  const int first = calls.Call("tab", &window);
+  const int second = calls.Call("tab", &window);
+  assert((calls.answers == Answers{{false}, {}}));
+  assert(!calls.requests.IsWaiting(first, &window, "alpha"));
+  assert(calls.requests.IsWaiting(second, &window, "alpha"));
+  calls.Finish(first, false);
+  calls.Finish(second, true);
+  assert((calls.answers == Answers{{false}, {true}}));
+}
+
+void TestOnlyTheRequestedViewAnswers() {
+  PopupCalls calls;
+  int window;
+  int other;
+  const int request = calls.Call("tab", &window);
+  assert(!calls.requests.IsWaiting(0, &window, "alpha"));
+  assert(!calls.requests.IsWaiting(request, &other, "alpha"));
+  assert(!calls.requests.IsWaiting(request, &window, "bravo"));
+  calls.Finish(0, true);
+  assert((calls.answers == Answers{{}}));
+  assert(calls.requests.IsWaiting(request, &window, "alpha"));
+}
+
+void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
+  PopupCalls calls;
+  int window;
+  int other;
+  const int request = calls.Call("tab", &window);
+  assert(calls.Call("", &other) == 0);
+  assert((calls.answers == Answers{{}, {}}));
+  assert(calls.requests.IsWaiting(request, &window, "alpha"));
+}
+
+void TestAnOpenViewIsAnsweredOnce() {
+  for (bool loads_first : {true, false}) {
+    PopupCalls calls;
+    int window;
+    const int request = calls.Call("tab", &window);
+    assert(calls.requests.IsWaiting(request, &window, "alpha"));
+    assert(calls.requests.current() == request);
+    calls.Finish(request, loads_first);
+    calls.Finish(request, !loads_first);
+    calls.Finish(request, false);
+    assert((calls.answers == Answers{{loads_first}}));
+    assert(calls.requests.current() == 0);
+    assert(!calls.requests.IsWaiting(request, &window, "alpha"));
+    calls.Finish(calls.requests.current(), false);
+    assert((calls.answers == Answers{{loads_first}}));
+  }
+}
+
 }
 
 int main() {
+  TestTheSecondOfTwoCallsGetsThePopup();
+  TestOnlyTheRequestedViewAnswers();
+  TestAPageOutsideArdiaLeavesTheWaitingCallAlone();
+  TestAnOpenViewIsAnsweredOnce();
   TestTheFirstSizeIsAlwaysReported();
   TestAnUnchangedSizeAndScaleStaysQuiet();
   TestTheSameSizeAtANewScaleIsReportedAgain();

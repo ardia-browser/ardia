@@ -955,6 +955,7 @@ impl AppCoordinator {
         tab: &TabId,
         extension_id: &str,
         anchor: Option<Rect>,
+        request: Option<i64>,
     ) {
         let (Some(engine_tab), Some(engine), Some(engine_window), Some(profile)) = (
             self.engine_tab(tab),
@@ -988,7 +989,7 @@ impl AppCoordinator {
             engine_tab,
             &url,
             profile,
-            ExtensionViewKind::Popup,
+            ExtensionViewKind::Popup { request },
         ) {
             Ok(Some(opened)) => opened,
             Ok(None) => return,
@@ -997,6 +998,7 @@ impl AppCoordinator {
                 return;
             }
         };
+        self.close_popup(window);
         let name = self
             .extension_profile(window)
             .and_then(|(profile, _)| {

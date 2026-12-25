@@ -187,11 +187,14 @@ class DesktopHostParityTests(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertEqual(source.count('UninstallDesktopExtensionRequests();'),
                                  source.count('UninstallDesktopExtensionInstallPrompt();'))
+                self.assertIn('args.FindInt("request").value_or(0)', source)
+                self.assertIn('options.popup_request = popup_request;', source)
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
         opened = body(view, r'DesktopExtensionView::Open\(')
-        self.assertLess(opened.index('TakePendingExtensionPopup('), opened.index('CreateRendererSoon()'))
-        self.assertIn('std::move(shown_).Run(', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
-        self.assertIn('std::move(shown_).Run(nullptr);', body(view, r'DesktopExtensionView::~DesktopExtensionView\(\)'))
+        self.assertLess(opened.index('!IsExtensionPopupWaiting('), opened.index('CreatePopupHost('))
+        self.assertLess(opened.index('view->popup_request_ = options.popup_request;'), opened.index('CreateRendererSoon()'))
+        for ending in (r'void DesktopExtensionView::OnLoaded\(\)', r'DesktopExtensionView::~DesktopExtensionView\(\)'):
+            self.assertRegex(body(view, ending), r'AnswerExtensionPopup\(\s*popup_request_,')
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())

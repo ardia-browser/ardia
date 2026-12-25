@@ -5,13 +5,13 @@
 #include <utility>
 
 #include "ardia/core/ac_hooks.h"
+#include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -30,84 +30,63 @@ DesktopBridgeEventEmitter& Emitter() {
   return *emit;
 }
 
-bool AskForPopup(content::WebContents* contents,
-                 const std::string& extension_id) {
-  DesktopTabObserver* tab =
-      contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
-  if (!tab || tab->key().empty() || !Emitter()) {
-    return false;
-  }
-  Emitter().Run(
-      base::DictValue()
-          .Set("event", "extensionActionPopup")
-          .Set("key", tab->key())
-          .Set("popup", base::DictValue().Set("extensionId", extension_id)));
-  return true;
+ExtensionPopupRequests<ShowPopupCallback>& Requests() {
+  static base::NoDestructor<ExtensionPopupRequests<ShowPopupCallback>> requests;
+  return *requests;
 }
 
-void FailPendingPopup();
-
-class PendingPopup : public BrowserCollectionObserver {
+class PopupWait : public BrowserCollectionObserver {
  public:
-  PendingPopup(BrowserWindowInterface* browser,
-               std::string extension_id,
-               ShowPopupCallback done)
-      : browser_(browser),
-        profile_(browser->GetProfile()),
-        extension_id_(std::move(extension_id)),
-        done_(std::move(done)) {
+  PopupWait(BrowserWindowInterface* browser, int request)
+      : browser_(browser), request_(request) {
     observation_.Observe(GlobalBrowserCollection::GetInstance());
-    timeout_.Start(FROM_HERE, kPopupWait, base::BindOnce(&FailPendingPopup));
+    timeout_.Start(FROM_HERE, kPopupWait,
+                   base::BindOnce(&AnswerExtensionPopup, request, nullptr));
   }
-
-  bool Matches(const Profile* profile, const std::string& extension_id) const {
-    return profile == profile_ && extension_id == extension_id_;
-  }
-  ShowPopupCallback TakeDone() { return std::move(done_); }
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     if (browser == browser_) {
-      FailPendingPopup();
+      AnswerExtensionPopup(request_, nullptr);
     }
   }
 
  private:
   const void* browser_;
-  const void* profile_;
-  const std::string extension_id_;
-  ShowPopupCallback done_;
+  const int request_;
   base::OneShotTimer timeout_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       observation_{this};
 };
 
-std::unique_ptr<PendingPopup>& Pending() {
-  static base::NoDestructor<std::unique_ptr<PendingPopup>> pending;
-  return *pending;
-}
-
-ShowPopupCallback TakePending() {
-  std::unique_ptr<PendingPopup> pending = std::move(Pending());
-  return pending ? pending->TakeDone() : ShowPopupCallback();
-}
-
-void FailPendingPopup() {
-  if (ShowPopupCallback done = TakePending()) {
-    std::move(done).Run(nullptr);
-  }
+std::unique_ptr<PopupWait>& Wait() {
+  static base::NoDestructor<std::unique_ptr<PopupWait>> wait;
+  return *wait;
 }
 
 std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
                                     const extensions::Extension& extension,
                                     ShowPopupCallback& callback,
                                     std::string* error) {
-  FailPendingPopup();
-  Pending() = std::make_unique<PendingPopup>(&browser, extension.id(),
-                                             std::move(callback));
   tabs::TabInterface* tab = browser.GetActiveTabInterface();
-  if (!AskForPopup(tab ? tab->GetContents() : nullptr, extension.id())) {
-    callback = TakePending();
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  DesktopTabObserver* page =
+      contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+  const std::string key = page ? page->key() : std::string();
+  ShowPopupCallback replaced;
+  const std::optional<int> request =
+      Requests().Begin(key, &browser, extension.id(), callback, replaced);
+  if (!request) {
     return std::nullopt;
+  }
+  Wait() = std::make_unique<PopupWait>(&browser, *request);
+  Emitter().Run(base::DictValue()
+                    .Set("event", "extensionActionPopup")
+                    .Set("key", key)
+                    .Set("popup", base::DictValue()
+                                      .Set("extensionId", extension.id())
+                                      .Set("request", *request)));
+  if (replaced) {
+    std::move(replaced).Run(nullptr);
   }
   return true;
 }
@@ -124,14 +103,24 @@ void UninstallDesktopExtensionRequests() {
     g_ardia_open_action_popup = nullptr;
   }
   Emitter().Reset();
-  FailPendingPopup();
+  AnswerExtensionPopup(Requests().current(), nullptr);
 }
 
-ShowPopupCallback TakePendingExtensionPopup(Profile* profile,
-                                            const std::string& extension_id) {
-  return Pending() && Pending()->Matches(profile, extension_id)
-             ? TakePending()
-             : ShowPopupCallback();
+bool IsExtensionPopupWaiting(int request,
+                             const BrowserWindowInterface* browser,
+                             const std::string& extension_id) {
+  return Requests().IsWaiting(request, browser, extension_id);
+}
+
+void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown) {
+  std::optional<ShowPopupCallback> answer = Requests().Finish(request);
+  if (!answer) {
+    return;
+  }
+  Wait().reset();
+  if (*answer) {
+    std::move(*answer).Run(shown);
+  }
 }
 
 }

@@ -3232,13 +3232,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
                        StringArg(args, "source"), url,
                        kind == "popup" ? AppExtensionViewKind::kPopup
                                        : AppExtensionViewKind::kSidePanel,
-                       window_handle, std::move(reply)));
+                       args.FindInt("request").value_or(0), window_handle,
+                       std::move(reply)));
   }
 
   void FinishOpenExtensionView(std::string key,
                                std::string source,
                                GURL url,
                                AppExtensionViewKind kind,
+                               int popup_request,
                                uint64_t window_handle,
                                AppReply reply,
                                Profile* profile) {
@@ -3262,6 +3264,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     ardia::desktop::DesktopExtensionViewOptions options;
+    options.popup_request = popup_request;
     if (IsRunningOnWayland()) {
       options.configure_params =
           base::BindOnce([](views::Widget::InitParams* params) {

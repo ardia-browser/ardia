@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace ardia::desktop {
 
@@ -94,6 +96,49 @@ Browser* ExtensionViewBrowser(const std::map<Browser*, Hosted>& hosted,
   }
   return owner;
 }
+
+template <typename Answer>
+class ExtensionPopupRequests {
+ public:
+  std::optional<int> Begin(const std::string& page_key,
+                           const void* window,
+                           std::string extension_id,
+                           Answer& answer,
+                           Answer& replaced) {
+    if (page_key.empty()) {
+      return std::nullopt;
+    }
+    replaced = std::exchange(answer_, std::move(answer));
+    window_ = window;
+    extension_id_ = std::move(extension_id);
+    current_ = ++last_;
+    return current_;
+  }
+
+  bool IsWaiting(int request,
+                 const void* window,
+                 const std::string& extension_id) const {
+    return request != 0 && request == current_ && window == window_ &&
+           extension_id == extension_id_;
+  }
+
+  std::optional<Answer> Finish(int request) {
+    if (request == 0 || request != current_) {
+      return std::nullopt;
+    }
+    current_ = 0;
+    return std::exchange(answer_, Answer());
+  }
+
+  int current() const { return current_; }
+
+ private:
+  int last_ = 0;
+  int current_ = 0;
+  const void* window_ = nullptr;
+  std::string extension_id_;
+  Answer answer_{};
+};
 
 }
 

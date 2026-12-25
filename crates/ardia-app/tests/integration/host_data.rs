@@ -586,6 +586,23 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     h.app.pump();
     let popup = h.app.extension_popup(&window).expect("engine popup opens");
     assert_eq!(popup.anchor, None);
+    h.engine
+        .set_ended_popup(ardia_engine::ExtensionViewKind::Popup { request: Some(1) });
+    for (request, replaces) in [(1, false), (2, true)] {
+        h.engine.take_calls();
+        h.engine.emit(EngineEvent::ExtensionActionPopup {
+            tab: h.app.engine_tab(&tab),
+            popup: json!({ "extensionId": "alpha", "request": request }),
+        });
+        h.app.pump();
+        assert!(h.app.extension_popup(&window).is_some());
+        let closed = h
+            .engine
+            .calls()
+            .iter()
+            .any(|call| matches!(call, MockCall::Tab(_, TabCommand::CloseNow)));
+        assert_eq!(closed, replaces, "request {request}");
+    }
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),

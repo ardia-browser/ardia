@@ -6,14 +6,16 @@
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "chrome/browser/ui/extensions/extension_popup_types.h"
 
-class Profile;
+class BrowserWindowInterface;
 
 namespace ardia::desktop {
 
 void InstallDesktopExtensionRequests(DesktopBridgeEventEmitter emit);
 void UninstallDesktopExtensionRequests();
-ShowPopupCallback TakePendingExtensionPopup(Profile* profile,
-                                            const std::string& extension_id);
+bool IsExtensionPopupWaiting(int request,
+                             const BrowserWindowInterface* browser,
+                             const std::string& extension_id);
+void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown);
 
 }
 

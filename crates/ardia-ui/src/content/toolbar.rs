@@ -24,7 +24,7 @@ use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
-use crate::window::layout::Rect;
+use crate::window::layout::{Rect, TopFill};
 
 mod actions;
 mod edge_motion;
@@ -1425,8 +1425,7 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 struct Band {
     key: SharedString,
     color: Option<Hsla>,
-    top_left: f32,
-    top_right: f32,
+    shape: TopFill,
 }
 
 impl gpui::RenderOnce for Band {
@@ -1475,17 +1474,8 @@ impl gpui::RenderOnce for Band {
         if shown.1 {
             window.request_animation_frame();
         }
-        div()
-            .absolute()
-            .inset_0()
-            .rounded_tl(px(self.top_left))
-            .rounded_tr(px(self.top_right))
-            .bg(shown.0)
+        self.shape.paint(shown.0)
     }
-}
-
-pub fn band_corners(radius: f32) -> (f32, f32) {
-    (radius, radius)
 }
 
 #[derive(IntoElement)]
@@ -1617,6 +1607,12 @@ fn stock_pane_bar(
         0.0
     };
     let drift = (pane.left + inset - lights).max(0.0);
+    let corners = c.layout.corners_in_card(Rect::new(
+        pane.left,
+        if upper { 0.0 } else { row.height },
+        pane.width,
+        row.height,
+    ));
     let width = toolbar_width(
         c,
         pane.left,
@@ -1628,7 +1624,7 @@ fn stock_pane_bar(
         let mut plan = plan(
             row,
             width,
-            c.layout.frame.radius,
+            corners.top_right,
             sidebar_toggle,
             casting,
             shown_actions,
@@ -1917,14 +1913,10 @@ fn stock_pane_bar(
         .top_0()
         .w(px(pane.width))
         .h(px(row.height))
-        .child({
-            let (top_left, top_right) = band_corners(c.layout.frame.radius);
-            Band {
-                key: SharedString::from(format!("toolbar-band:{key}")),
-                color: bar.ink.fill,
-                top_left,
-                top_right,
-            }
+        .child(Band {
+            key: SharedString::from(format!("toolbar-band:{key}")),
+            color: bar.ink.fill,
+            shape: c.layout.top_fill(row.height, corners),
         })
         .child(Dimmed {
             key: SharedString::from(format!("toolbar-dim:{key}")),
@@ -2130,12 +2122,6 @@ mod tests {
                 .abs()
                 < 1e-4
         );
-    }
-
-    #[test]
-    fn the_site_color_band_rounds_only_the_corners_that_touch_the_card() {
-        assert_eq!(band_corners(8.5), (8.5, 8.5));
-        assert_eq!(band_corners(0.0), (0.0, 0.0));
     }
 
     #[test]

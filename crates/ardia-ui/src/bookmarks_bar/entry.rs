@@ -11,7 +11,9 @@ pub fn bookmarks_bar(c: &Chrome, width: f32, window: &Window, cx: &mut App) -> A
             tree: c.state.bookmarks_of(&ctx.profile).cloned(),
             import_dismissed: c.state.settings.bookmarks_import_dismissed,
             ink: ink(c),
-            top_radius: fit::top_radius(c.layout),
+            top_fill: c
+                .layout
+                .top_fill(fit::HEIGHT, fit::corners(c.layout, width)),
             width,
             window_handle: window.window_handle(),
             ctx,

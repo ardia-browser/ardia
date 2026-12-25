@@ -102,6 +102,7 @@ mod onboarding_keys;
 mod onboarding_swipe;
 mod open_in_group;
 mod overlay_stage;
+mod page_beside_sidebar;
 pub(crate) mod page_chrome_counts;
 mod page_cover_shape;
 mod page_focus_after_commit;

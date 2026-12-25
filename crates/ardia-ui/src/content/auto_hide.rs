@@ -253,6 +253,8 @@ pub fn collapsed_bar(
     let enter = c.window.id.clone();
     let leave = c.window.id.clone();
     let click_window = c.window.id.clone();
+    let strip = height + if peek { 0.0 } else { trail };
+    let corners = c.layout.card_corners();
     div()
         .id("toolbar-collapsed")
         .debug_selector(|| "toolbar-collapsed".into())
@@ -267,9 +269,11 @@ pub fn collapsed_bar(
                 .left_0()
                 .top_0()
                 .w_full()
-                .h(px(height + if peek { 0.0 } else { trail }))
-                .rounded_t(px(c.layout.frame.radius))
-                .when_some(ink.fill, |this, fill| this.bg(fill))
+                .h(px(strip))
+                .children(
+                    ink.fill
+                        .map(|fill| c.layout.top_fill(strip, corners).paint(fill)),
+                )
                 .child(
                     div()
                         .absolute()
@@ -372,8 +376,8 @@ pub fn collapsed_bar(
                     .when_else(
                         peek,
                         |this| {
-                            this.rounded_t(px(c.layout.frame.radius))
-                                .bg(ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0)))
+                            let fill = ink.fill.unwrap_or_else(|| c.p.card.alpha(1.0));
+                            this.child(c.layout.top_fill(row_height, corners).paint(fill))
                                 .occlude()
                                 .on_hover(move |hovered, window, _| {
                                     with_motion(&leave, |m| {

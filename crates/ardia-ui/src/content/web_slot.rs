@@ -17,6 +17,7 @@ use crate::look::Palette;
 use crate::primitives::controls::spinner;
 use crate::primitives::{favicon::render_favicon, tokens::space};
 use crate::window::chrome::{Chrome, tab_title};
+use crate::window::layout::RoundEach;
 
 #[derive(Default)]
 struct Measured {
@@ -801,24 +802,7 @@ fn device_frame(bounds: Bounds<Pixels>, scale: f32) -> Option<Rect> {
     (frame.is_valid() && frame.width > 0.0 && frame.height > 0.0).then_some(frame)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SlotCorners {
-    pub top: f32,
-    pub bottom: f32,
-}
-
-impl SlotCorners {
-    pub fn native(&self) -> gpui::Corners<gpui::Pixels> {
-        gpui::Corners {
-            top_left: px(self.top),
-            top_right: px(self.top),
-            bottom_right: px(self.bottom),
-            bottom_left: px(self.bottom),
-        }
-    }
-}
-
-pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
+pub fn placeholder(c: &Chrome, tab: &Tab, corners: gpui::Corners<f32>) -> AnyElement {
     let p: &Palette = c.p;
     let url = SharedString::from(display_url(&tab.url));
     let loading = tab.live.loading;
@@ -827,8 +811,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
         .debug_selector(|| "web-placeholder".into())
         .size_full()
         .relative()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
+        .round_each(corners)
         .bg(p.card)
         .overflow_hidden()
         .flex()
@@ -921,21 +904,13 @@ pub(crate) fn web_slot(
     page: Option<NativeView>,
     devtools: Option<NativeView>,
     devtools_layout: Option<ardia_engine::DevToolsLayout>,
-    corners: SlotCorners,
+    corners: gpui::Corners<f32>,
     slots: Option<&PageSlots>,
 ) -> AnyElement {
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
         .and_then(|internal| crate::pages::internal_page(c, tab, &internal))
     {
-        return crate::primitives::plugin_surface::rounded_clip_frame(
-            gpui::Corners {
-                top_left: corners.top,
-                top_right: corners.top,
-                bottom_left: corners.bottom,
-                bottom_right: corners.bottom,
-            },
-            internal,
-        );
+        return crate::primitives::plugin_surface::rounded_clip_frame(corners, internal);
     }
     let Some(page) = page else {
         let page = placeholder(c, tab, corners);
@@ -950,11 +925,7 @@ pub(crate) fn web_slot(
             page
         };
     };
-    let frame = div()
-        .size_full()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
-        .overflow_hidden();
+    let frame = div().size_full().round_each(corners).overflow_hidden();
     if let (Some(devtools), Some(layout)) = (&devtools, devtools_layout)
         && layout.devtools.width > 0.0
         && layout.devtools.height > 0.0

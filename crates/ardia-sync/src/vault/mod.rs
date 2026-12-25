@@ -9,12 +9,10 @@ pub(crate) use unix::held;
 pub(crate) use windows::held;
 
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
-use super::folder_news::Look;
-use rejected::{InFolder, Rejected, age_ms};
+use rejected::{InFolder, Rejected, Snapshot, age_ms};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use ardia_fs::{beneath::Folder, file_coordination};
 use ardia_state::sync_engine::scope::FileMeta;
@@ -255,6 +253,7 @@ impl Vault {
         let mut listing = Listing::default();
         let scope_tag = self.keys.scope_tag(scope);
         let directory = self.chain_path().join(&scope_tag);
+        let mut before = self.rejected.take(&directory);
         let opened = self.open_scope(&scope_tag).and_then(|folder| {
             let names = folder.names()?;
             Ok((folder, names))
@@ -268,7 +267,6 @@ impl Vault {
         names.sort();
         let suffix = format!(".{}", vault::FILE_EXTENSION);
         let mut present = HashSet::with_capacity(names.len());
-        let mut before = self.rejected.take(&directory);
         let mut rejected = InFolder::default();
         let now = self.rejected.now();
         let mut to_read: Vec<(String, String)> = Vec::new();
@@ -303,15 +301,15 @@ impl Vault {
                 continue;
             }
             let path = directory.join(&name);
-            if let Some((look, read_at)) = before.unchanged(id, &path, now) {
-                let age = age_ms(look.modified.unwrap_or_else(SystemTime::now));
-                listing.damaged.push((id.to_owned(), age));
-                rejected.add(id.to_owned(), look, read_at);
-                continue;
-            }
             if self.ubiquity.downloading(&path) {
                 listing.pending.push(id.to_owned());
                 self.ubiquity.start_download(&path);
+                continue;
+            }
+            if let Some((snapshot, read_at)) = before.unchanged(id, &folder, &name, now) {
+                let modified = folder.regular_modified(&name).ok().flatten();
+                listing.damaged.push((id.to_owned(), age_ms(modified)));
+                rejected.add(id.to_owned(), snapshot, read_at);
                 continue;
             }
             to_read.push((id.to_owned(), name));
@@ -323,7 +321,8 @@ impl Vault {
                 return FileReadOutcome::TimedOut;
             }
             let path = directory.join(name);
-            let look = Look::at(&path);
+            let snapshot = || Snapshot::of(&folder, name);
+            let as_read = snapshot();
             let modified = folder.regular_modified(name).ok().flatten();
             let data = if modified.is_none() {
                 None
@@ -343,15 +342,9 @@ impl Vault {
             match opened.and_then(|plain| hide_legacy_passwords(plain.as_slice(), &self.keys)) {
                 Some(payload) => FileReadOutcome::Opened(id.to_owned(), payload),
                 None => {
-                    let modified = folder
-                        .regular_modified(name)
-                        .ok()
-                        .flatten()
-                        .or(modified)
-                        .unwrap_or_else(SystemTime::now);
-                    let look =
-                        look.filter(|look| was_read && Look::at(&path).as_ref() == Some(look));
-                    FileReadOutcome::Damaged(id.to_owned(), age_ms(modified), look)
+                    let modified = folder.regular_modified(name).ok().flatten().or(modified);
+                    let rejected = as_read.filter(|seen| was_read && snapshot() == Some(*seen));
+                    FileReadOutcome::Damaged(id.to_owned(), age_ms(modified), rejected)
                 }
             }
         };
@@ -364,8 +357,8 @@ impl Vault {
             |outcome| matches!(outcome, FileReadOutcome::TimedOut),
         );
 
-        settle_read_outcomes(&mut listing, &to_read, outcomes, |id, look| {
-            rejected.add(id, look, now)
+        settle_read_outcomes(&mut listing, &to_read, outcomes, |id, snapshot| {
+            rejected.add(id, snapshot, now)
         });
         self.rejected.keep(directory.clone(), rejected);
         self.chain_checked(listing)
@@ -540,7 +533,7 @@ const MAX_DECRYPT_WORKERS: usize = 4;
 
 enum FileReadOutcome {
     Opened(String, String),
-    Damaged(String, i64, Option<Look>),
+    Damaged(String, i64, Option<Snapshot>),
     TimedOut,
 }
 
@@ -552,7 +545,7 @@ fn settle_read_outcomes(
     listing: &mut Listing,
     to_read: &[(String, String)],
     outcomes: Vec<FileReadOutcome>,
-    mut reject: impl FnMut(String, Look),
+    mut reject: impl FnMut(String, Snapshot),
 ) {
     let mut classified = HashSet::with_capacity(outcomes.len());
     for outcome in outcomes {
@@ -561,10 +554,10 @@ fn settle_read_outcomes(
                 classified.insert(id.clone());
                 listing.files.push((id, payload));
             }
-            FileReadOutcome::Damaged(id, age, look) => {
+            FileReadOutcome::Damaged(id, age, snapshot) => {
                 classified.insert(id.clone());
-                if let Some(look) = look {
-                    reject(id.clone(), look);
+                if let Some(snapshot) = snapshot {
+                    reject(id.clone(), snapshot);
                 }
                 listing.damaged.push((id, age));
             }

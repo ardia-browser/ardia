@@ -250,12 +250,9 @@ fn remove(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
 
 fn clear(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
     let s = now(c);
-    let before = own_downloads(&s).count();
-    for d in own_downloads(&s).filter(|d| d.state != DownloadState::Downloading) {
-        let _ = c.dispatch_action(Action::RemoveDownload {
-            id: d.id.to_string(),
-        });
-    }
+    let ids: Vec<String> = own_downloads(&s).map(|d| d.id.to_string()).collect();
+    let before = ids.len();
+    let _ = c.dispatch_action(Action::RemoveDownloads { ids });
     Ok(json!({ "removed": before - own_downloads(&now(c)).count() }))
 }
 

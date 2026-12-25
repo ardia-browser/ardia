@@ -942,6 +942,7 @@ impl<'a> Tx<'a> {
             Action::DismissToast { window, id } => self.dismiss_toast(window, id),
             Action::UpsertDownload { download } => self.upsert_download(download),
             Action::RemoveDownload { id } => self.remove_download(id),
+            Action::RemoveDownloads { ids } => self.remove_downloads(ids),
             Action::NoteEngineDownloadsListed(listing) => {
                 self.note_engine_downloads_listed(listing)
             }

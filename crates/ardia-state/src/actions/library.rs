@@ -109,19 +109,37 @@ impl Tx<'_> {
             })
             .map(|d| d.id.clone())
             .collect();
+        self.remove_inactive_downloads(&shown);
+        Ok(())
+    }
+
+    pub(super) fn remove_downloads(&mut self, ids: Vec<String>) -> Result<(), ActionError> {
+        let ids: HashSet<String> = ids.into_iter().collect();
+        let chosen: HashSet<DownloadId> = self
+            .s
+            .downloads
+            .items()
+            .iter()
+            .filter(|d| !d.is_private() && ids.contains(d.id.as_str()))
+            .map(|d| d.id.clone())
+            .collect();
+        self.remove_inactive_downloads(&chosen);
+        Ok(())
+    }
+
+    fn remove_inactive_downloads(&mut self, chosen: &HashSet<DownloadId>) {
         let cleared: Vec<Download> = self
             .s
             .downloads
             .items()
             .iter()
-            .filter(|d| !d.is_active() && shown.contains(&d.id))
+            .filter(|d| !d.is_active() && chosen.contains(&d.id))
             .cloned()
             .collect();
         if !cleared.is_empty() {
-            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(|d| shown.contains(&d.id));
+            Arc::make_mut(&mut self.s.downloads).clear_inactive_where(|d| chosen.contains(&d.id));
         }
         self.note_removed_downloads(cleared);
-        Ok(())
     }
 
     pub(super) fn end_private_downloads(&mut self, profile: &ProfileId) {

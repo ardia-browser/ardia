@@ -499,6 +499,7 @@ fn removing_or_clearing_hands_back_the_rows_for_the_engine_to_forget() {
         ("kept", None, "downloading"),
         ("one", None, "finished"),
         ("two", None, "failed"),
+        ("three", None, "finished"),
         ("hidden", Some(true), "finished"),
     ] {
         upsert(&mut w, download(id, Some(&engine_work), private, state));
@@ -522,6 +523,13 @@ fn removing_or_clearing_hands_back_the_rows_for_the_engine_to_forget() {
         gone(w.act(Action::RemoveDownload { id: "one".into() })),
         ["one"]
     );
+    let listed = ["missing", "hidden", "kept", "three"].map(String::from);
+    assert_eq!(
+        gone(w.act(Action::RemoveDownloads { ids: listed.into() })),
+        ["three"],
+        "a private or running row stays even when it is named"
+    );
+    assert!(w.state.downloads.get("kept").is_some() && w.state.downloads.get("hidden").is_some());
     assert_eq!(
         gone(w.act(Action::ClearDownloads { window: None })),
         ["two"],

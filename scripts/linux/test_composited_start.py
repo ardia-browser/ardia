@@ -86,6 +86,13 @@ class CompositedStartTest(unittest.TestCase):
             status = self.module.main([str(command)])
         return status, recorder
 
+    def run_with_exiting_compositor(self, after_launch):
+        os.mkfifo(self.launched)
+        return self.run_wrapper(
+            ': > OWNED\nread -r pid < LAUNCHED',
+            f'echo $$ > LAUNCHED\n{after_launch}',
+        )
+
     def test_command_and_compositor_do_not_ignore_sigpipe(self):
         compositor = self.folder / 'compositor-signals'
         status, _ = self.run_wrapper(f'grep ^SigIgn: /proc/self/status > {compositor}\n: > OWNED\nexec sleep 30', 'exec grep ^SigIgn: /proc/self/status > LAUNCHED')
@@ -101,20 +108,14 @@ class CompositedStartTest(unittest.TestCase):
         self.assertEqual(recorder.signalled_after_reaping(), [])
 
     def test_a_compositor_lost_mid_run_is_never_signalled_after_it_is_reaped(self):
-        status, recorder = self.run_wrapper(
-            ': > OWNED\nfor attempt in $(seq 1 400); do [ -s LAUNCHED ] && exit 0; sleep 0.025; done\nexit 0',
-            'echo $$ > LAUNCHED\nexec sleep 30',
-        )
+        status, recorder = self.run_with_exiting_compositor('exec sleep 30')
         self.assertEqual(status, self.module.COMPOSITOR_LOST)
         self.assertEqual(recorder.signalled_after_reaping(), [])
         self.assertIsNone(self.module.STATE.compositor)
         self.assertIsNone(self.module.STATE.child)
 
     def test_a_compositor_that_dies_as_the_command_ends_is_never_signalled_after_it_is_reaped(self):
-        status, recorder = self.run_wrapper(
-            ': > OWNED\nfor attempt in $(seq 1 400); do [ -s LAUNCHED ] && exit 0; sleep 0.025; done\nexit 0',
-            'echo $$ > LAUNCHED\nsleep 0.3',
-        )
+        status, recorder = self.run_with_exiting_compositor('sleep 0.3')
         self.assertIn(status, (0, self.module.COMPOSITOR_LOST))
         self.assertEqual(recorder.signalled_after_reaping(), [])
 

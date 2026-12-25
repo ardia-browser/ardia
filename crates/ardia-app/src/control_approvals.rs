@@ -414,10 +414,7 @@ mod tests {
     fn a_file_is_only_remembered_once_a_later_change_would_show_in_its_times() {
         use ardia_fs::settled_times::{FILE_TIME_STEP, ahead};
         let dir = tempfile::tempdir().expect("dir");
-        write(
-            dir.path(),
-            r#"[{"key":"a","name":"n","signedBy":"x","added":1}]"#,
-        );
+        write(dir.path(), "[]");
         let path = dir.path().join(FILE_NAME);
         let remembered = || {
             assert_eq!(load(dir.path(), 50.0).entries.len(), 1);

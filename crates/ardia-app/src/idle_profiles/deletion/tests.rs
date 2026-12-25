@@ -927,6 +927,6 @@ fn a_container_the_engine_kept_in_a_windows_folder_is_not_taken_for_gone() {
     let saved = computer.saved();
     assert_eq!(
         saved.persisted.data_to_delete[0].containers,
-        [container.clone()]
+        std::slice::from_ref(container)
     );
 }

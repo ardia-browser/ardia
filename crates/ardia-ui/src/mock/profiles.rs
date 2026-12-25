@@ -4,7 +4,24 @@ use futures::channel::oneshot;
 use super::MockUiHost;
 use crate::settings::{DeletedData, DeletedReply};
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum ContainerClears {
+    #[default]
+    Work,
+    Fail,
+}
+
+impl ContainerClears {
+    pub(super) fn answer(self) -> bool {
+        self == Self::Work
+    }
+}
+
 impl MockUiHost {
+    pub fn fail_container_clears(&self) {
+        self.recorded.lock().container_clears = ContainerClears::Fail;
+    }
+
     pub(super) fn deleted_by_key(&self, profile: &ProfileId) -> DeletedReply {
         let state = self.store.snapshot();
         let key = state.engine_profile(profile);

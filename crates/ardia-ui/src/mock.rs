@@ -440,7 +440,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
-    container_clear_fails: bool,
+    container_clears: profiles::ContainerClears,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
     settings_values: HashMap<crate::settings::data::SettingsQuery, serde_json::Value>,
@@ -1134,10 +1134,6 @@ impl MockUiHost {
 
     pub fn set_confirm_answer(&self, answer: bool) {
         self.recorded.lock().confirm_answer = answer;
-    }
-
-    pub fn fail_container_clears(&self) {
-        self.recorded.lock().container_clear_fails = true;
     }
 
     pub fn set_pinned_backdrop(&self, image: Option<Arc<gpui::RenderImage>>) {
@@ -2667,7 +2663,7 @@ impl UiHost for MockUiHost {
             container,
         });
         let (answer, reply) = futures::channel::oneshot::channel();
-        let _ = answer.send(!self.recorded.lock().container_clear_fails);
+        let _ = answer.send(self.recorded.lock().container_clears.answer());
         reply
     }
 

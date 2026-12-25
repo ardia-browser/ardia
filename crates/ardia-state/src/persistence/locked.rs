@@ -4,18 +4,20 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
 
 const PAUSE: Duration = Duration::from_millis(50);
 const PAUSES: usize = 20;
+const LIMIT: Duration = PAUSE.saturating_mul(PAUSES as u32);
 
 #[derive(Clone)]
 pub(super) struct LockWait {
     held: fn(&io::Error) -> bool,
     pause: Arc<dyn Fn(Duration) + Send + Sync>,
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
 impl Default for LockWait {
@@ -23,6 +25,7 @@ impl Default for LockWait {
         LockWait {
             held: platform::held_by_another_program,
             pause: Arc::new(std::thread::sleep),
+            clock: Arc::new(Instant::now),
         }
     }
 }
@@ -46,26 +49,41 @@ fn open_regular(path: &Path) -> io::Result<Option<File>> {
 }
 
 impl LockWait {
-    fn retry_when<T>(
-        &self,
-        waits_for: impl Fn(&io::Error) -> bool,
-        mut attempt: impl FnMut() -> io::Result<T>,
-    ) -> io::Result<T> {
+    fn retry<T>(&self, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         for _ in 0..PAUSES {
             match attempt() {
-                Err(e) if waits_for(&e) => (self.pause)(PAUSE),
+                Err(e) if (self.held)(&e) => (self.pause)(PAUSE),
                 settled => return settled,
             }
         }
         attempt()
     }
 
-    fn retry<T>(&self, attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-        self.retry_when(self.held, attempt)
+    pub(super) fn retry_until<T>(
+        &self,
+        mut state: T,
+        settled: impl Fn(&T) -> bool,
+        again: impl Fn(&mut T, &dyn Fn() -> bool),
+    ) -> T {
+        let started = (self.clock)();
+        let in_time = || (self.clock)().saturating_duration_since(started) <= LIMIT;
+        for _ in 0..PAUSES {
+            if settled(&state) || !in_time() {
+                break;
+            }
+            (self.pause)(PAUSE);
+            if in_time() {
+                again(&mut state, &in_time);
+            }
+        }
+        state
     }
 
-    pub(super) fn retry_any<T>(&self, attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
-        self.retry_when(|_| true, attempt)
+    pub(super) fn without_waits(&self) -> LockWait {
+        LockWait {
+            held: |_| false,
+            ..self.clone()
+        }
     }
 
     pub(super) fn open(&self, path: &Path) -> io::Result<Option<File>> {

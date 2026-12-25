@@ -262,6 +262,13 @@ impl DataDir {
             .map(DataDir::new)
     }
 
+    fn without_lock_waits(&self) -> DataDir {
+        DataDir {
+            locks: self.locks.without_waits(),
+            ..self.clone()
+        }
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -276,6 +283,8 @@ impl DataDir {
 
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn read(&self, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, PersistError> {
+        #[cfg(test)]
+        test_support::tried(name);
         ardia_profile::strict::blocking(ardia_profile::strict::Blocking::File);
         let Some(bytes) = self.locks.read(&self.path(name)?, max_bytes as u64 + 1)? else {
             return Ok(None);
@@ -544,6 +553,8 @@ impl DataDir {
     }
 
     pub fn try_list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        #[cfg(test)]
+        test_support::tried(prefix);
         let entries = match fs::read_dir(&self.root) {
             Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             entries => entries?.collect::<io::Result<Vec<_>>>()?,

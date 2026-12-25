@@ -49,6 +49,7 @@ mod pin_homes;
 mod pinned_blank_address;
 mod pinned_grouping;
 mod pinned_homes;
+mod pinned_link_placement;
 mod pinned_reopen;
 mod pinned_saved_address;
 mod pinned_split_mirror;

@@ -73,6 +73,7 @@ fn background_tabs_from_a_pinned_tabs_peek_open_where_its_links_do() {
         w.act(Action::ActivateTab {
             tab: pinned.clone(),
         });
+        let before = w.order(&win).len();
         let direct = w.open_child(&win, &pinned, "direct.com", true);
         let peeked = peek(&mut w, &win, &pinned);
         let through_peek = w.open_child(&win, &peeked, "through-peek.com", true);
@@ -81,7 +82,17 @@ fn background_tabs_from_a_pinned_tabs_peek_open_where_its_links_do() {
             index_of(&w, &win, &direct) + 1,
             "{position:?}"
         );
-        assert!(index_of(&w, &win, &through_peek) < index_of(&w, &win, &source));
+        match position {
+            NewTabPosition::Bottom => assert_eq!(
+                index_of(&w, &win, &direct),
+                before,
+                "a link from a pinned tab goes to the end: {position:?}"
+            ),
+            _ => assert!(
+                index_of(&w, &win, &through_peek) < index_of(&w, &win, &source),
+                "{position:?}"
+            ),
+        }
         check_invariants(&w.state);
     }
 }

@@ -351,19 +351,14 @@ impl Tx<'_> {
                 }) {
                     Some(last) => last + 1,
                     None => {
-                        let start = self.first_regular(w, &tab.profile_id);
+                        let position =
+                            crate::strip_mode::new_tab_position_in(self.s, w.id.as_str());
+                        let start = self.position_index(w, &tab.profile_id, position);
                         self.after_family(w, tab, start, &opener.id, false)
                     }
                 }
             }
-            None => {
-                let position = if background {
-                    self.s.settings.new_tab_position
-                } else {
-                    crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
-                };
-                self.position_index(w, &tab.profile_id, position)
-            }
+            None => self.position_index(w, &tab.profile_id, self.position_for(w, background)),
         };
         self.outside_split(w, index)
     }
@@ -385,6 +380,14 @@ impl Tx<'_> {
     pub(super) fn arrival_index(&self, w: &BrowserWindow, profile: &ProfileId) -> usize {
         let position = crate::strip_mode::new_tab_position_in(self.s, w.id.as_str());
         self.outside_split(w, self.position_index(w, profile, position))
+    }
+
+    fn position_for(&self, w: &BrowserWindow, background: bool) -> NewTabPosition {
+        if background {
+            self.s.settings.new_tab_position
+        } else {
+            crate::strip_mode::new_tab_position_in(self.s, w.id.as_str())
+        }
     }
 
     fn position_index(

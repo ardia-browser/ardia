@@ -4220,7 +4220,7 @@ test("every caller of a reusable workflow grants the permissions its jobs ask fo
 
 test("gpui.yml cancels superseded pull requests, finishes in-flight main pushes, and isolates every release tag run", () => {
   assert.deepEqual(YAML.parse(workflow("gpui.yml")).concurrency, {
-    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}",
+    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'land' && github.event.label.name != 'full-ci' && github.run_id) || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
   });
 });

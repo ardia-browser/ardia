@@ -2952,6 +2952,31 @@ test("a window places its own buttons only through the shared caption code, whic
   }
 });
 
+test("every window either draws its own buttons or steps in where the desktop draws no title bar", () => {
+  const stepsIn = /window_decorations\s*[=:]\s*Some\(|\bdesktop_frame::follow\(/;
+  const opens = (source) => [...source.matchAll(/\bfn (\w+)[^{;]*\{/g)].map(([, name]) => name).filter((name) => /\bcx\s*\.open_window\(/.test(functionBody(source, name) ?? ""));
+  const source = maskLiterals(production(read(`${ui}/lib.rs`)));
+  const opening = opens(source);
+  assert.ok(opening.length >= 6, `expected every window of ardia-ui's lib.rs, found ${opening}`);
+  assert.deepEqual(opening.filter((name) => !stepsIn.test(functionBody(source, name))), [], "GNOME on Wayland draws no title bar: ask for client decorations and draw caption buttons, or use desktop_frame::follow and desktop_frame::draw");
+  const calls = /\bdesktop_frame::draw\(/g;
+  const files = rust(ui).map((path) => [path, maskLiterals(production(read(path)))]);
+  const followed = opening.map((name) => functionBody(source, name)).filter((body) => /\bdesktop_frame::follow\(/.test(body));
+  assert.equal(followed.length, (source.match(/\bdesktop_frame::follow\(/g) ?? []).length, "each window follows the desktop's frame once, where it opens");
+  const drawing = followed.map((body) => {
+    const [, view] = /\bcx\.new\([^;]*?\b(\w+View)::\w+/.exec(body) ?? [];
+    assert.ok(view, `a window that follows the desktop's frame creates its view with cx.new: ${body}`);
+    const [path, code] = files.find(([, text]) => new RegExp(`\\bimpl Render for ${view}\\b`).test(text)) ?? [];
+    assert.ok(path, `${view} renders somewhere in ardia-ui`);
+    const render = functionBody(code.slice(code.search(new RegExp(`\\bimpl Render for ${view}\\b`))), "render") ?? "";
+    assert.equal(render.match(calls)?.length, 1, `${view} draws the frame once in render, around everything the window shows`);
+    assert.equal(code.match(calls).length, 1, `${path} draws the frame in one place`);
+    assert.doesNotMatch(render, /\breturn\b/, `${view}: an early return in render would leave the frame out`);
+    return path;
+  });
+  assert.deepEqual(files.filter(([, code]) => code.match(calls)).map(([path]) => path).sort(), drawing.sort(), "only a window that follows the desktop's frame draws it");
+});
+
 const tabPromptWiring = [
   ["draws the tab's page prompts", /\bsite::render::page_layer\(/],
   ["answers prompt presses", /\bMsg::Site\(/],

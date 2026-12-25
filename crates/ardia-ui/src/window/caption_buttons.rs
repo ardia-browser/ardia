@@ -185,6 +185,7 @@ fn native_sides(layout: Option<WindowButtonLayout>, maximized: bool) -> Sides {
 pub struct WindowFrame {
     pub full_screen: bool,
     pub titled_by_desktop: bool,
+    pub fixed_size: bool,
 }
 
 impl WindowFrame {
@@ -194,6 +195,7 @@ impl WindowFrame {
         WindowFrame {
             full_screen,
             titled_by_desktop: false,
+            fixed_size: false,
         }
     }
 
@@ -201,6 +203,7 @@ impl WindowFrame {
         WindowFrame {
             full_screen,
             titled_by_desktop: titled_by_desktop(window),
+            fixed_size: !window.is_resizable(),
         }
     }
 
@@ -227,7 +230,7 @@ pub fn sides(platform: Platform, maximized: bool, frame: WindowFrame) -> Sides {
     if frame.full_screen {
         return Sides::default();
     }
-    match style {
+    let mut sides = match style {
         WindowButtons::Native => native_sides(layout, maximized),
         WindowButtons::TrafficLights => Sides {
             leading: Vec::new(),
@@ -238,7 +241,13 @@ pub fn sides(platform: Platform, maximized: bool, frame: WindowFrame) -> Sides {
             ],
         },
         WindowButtons::Hidden => Sides::default(),
+    };
+    if frame.fixed_size {
+        let resizes = |control: &Control| control.area() == Some(WindowControlArea::Max);
+        sides.leading.retain(|control| !resizes(control));
+        sides.trailing.retain(|control| !resizes(control));
     }
+    sides
 }
 
 pub fn captions(platform: Platform, maximized: bool, frame: WindowFrame) -> Vec<Control> {
@@ -3035,8 +3044,8 @@ mod tests {
     fn a_window_the_desktop_titles_places_controls_as_hidden_does_and_only_on_linux() {
         let _linux = Pinned::on(Platform::Linux);
         let titled = WindowFrame {
-            full_screen: false,
             titled_by_desktop: true,
+            ..WindowFrame::OWN
         };
         for spot in [
             Spot::ArcSidebar,

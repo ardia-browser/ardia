@@ -401,6 +401,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let window_frame = WindowFrame {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
+        fixed_size: false,
     };
     let caption_row = caption_row_height(arc, window_frame);
     let header = if arc {

@@ -85,10 +85,10 @@ mod tests {
         told
     }
 
-    fn history_syncs(data: &std::path::Path) -> Option<bool> {
-        let doc = std::fs::read(data.join("sync.json")).ok()?;
-        let doc: serde_json::Value = serde_json::from_slice(&doc).unwrap();
-        doc["types"]["history"].as_bool()
+    fn saved_as_off(data: &std::path::Path) -> bool {
+        let (doc, problem) = crate::sync_engine::commits::head_or_legacy_doc(data);
+        assert_eq!(problem, None);
+        doc.types.get("history") == Some(&false)
     }
 
     fn waits(app: &AppCoordinator) -> (usize, bool) {
@@ -105,7 +105,7 @@ mod tests {
         let told = turn_history_off(&app);
         for _ in 0..2 {
             assert_eq!(waits(&app), (1, true));
-            assert_eq!(history_syncs(data.path()), None, "saved by the caller");
+            assert!(!saved_as_off(data.path()), "saved by the caller");
             assert!(told.try_recv().is_err());
             try_again(&app);
         }
@@ -116,7 +116,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(told.recv_timeout(GIVE_UP), Ok(true));
-        assert_eq!(history_syncs(data.path()), Some(false));
+        assert!(saved_as_off(data.path()));
         assert_eq!(waits(&app), (0, false));
         shutdown_by(&app, Instant::now() + GIVE_UP);
     }
@@ -129,7 +129,7 @@ mod tests {
         let told = turn_history_off(&app);
         assert!(shutdown_by(&app, Instant::now() + GIVE_UP).succeeded);
         assert_eq!(told.try_recv(), Ok(true));
-        assert_eq!(history_syncs(data.path()), Some(false));
+        assert!(saved_as_off(data.path()));
         try_again(&app);
         assert_eq!(waits(&app), (0, false));
     }

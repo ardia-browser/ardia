@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -41,8 +42,11 @@ pid_t Spawn(const std::vector<std::string>& command) {
   }
   argv.push_back(nullptr);
   pid_t pid = 0;
-  Expect(posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ) == 0,
-         "a process starts");
+  if (posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ) != 0 ||
+      pid <= 0) {
+    std::puts("FAIL a process starts");
+    std::exit(1);
+  }
   return pid;
 }
 

@@ -1,0 +1,148 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::settings_commit_tests::{CappedReads, engine, pend_a_bulk_scope_change};
+use crate::store::{read_head_doc, store_root};
+use crate::{Durable, RealFs, SyncEngine, SyncState};
+
+const CAP: u64 = 64 * 1024;
+
+struct Grown {
+    data: tempfile::TempDir,
+    folder: tempfile::TempDir,
+    fs: Arc<CappedReads>,
+}
+
+fn path(dir: &tempfile::TempDir) -> String {
+    dir.path().to_string_lossy().into_owned()
+}
+
+fn generations(data: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(store_root(data))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with('g'))
+        .collect();
+    names.sort();
+    names
+}
+
+fn grown_past_the_limit() -> Grown {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fs = CappedReads::uncapped();
+    let on = engine(data.path(), fs.clone());
+    on.turn_on(&path(&folder)).unwrap();
+    pend_a_bulk_scope_change(&on);
+    on.save();
+    {
+        let mut inner = on.inner.lock();
+        let made = inner.writer.with_store(|store, at| store.compact(at));
+        inner.writer.regenerated(made).unwrap();
+    }
+    drop(on);
+    fs.lower_to(CAP);
+    Grown { data, folder, fs }
+}
+
+fn stuck(grown: &Grown) -> Arc<SyncEngine> {
+    let stuck = engine(grown.data.path(), grown.fs.clone());
+    let status = stuck.status();
+    assert_eq!(status.state, SyncState::Stalled);
+    let error = status.error.unwrap();
+    assert!(error.contains("grown past what Ardia loads"), "{error}");
+    assert!(error.contains("snapshot.nns is"), "{error}");
+    assert!(!stuck.enabled());
+    stuck
+}
+
+fn works_and_survives_a_relaunch(grown: &Grown, on: Arc<SyncEngine>, folder: &str) {
+    assert!(on.enabled());
+    on.run_cycle_now(false, false);
+    assert_ne!(on.status().state, SyncState::Stalled);
+    let device = on.doc.lock().device_id.clone();
+    drop(on);
+    let again = engine(grown.data.path(), grown.fs.clone());
+    assert_eq!(generations(grown.data.path()).len(), 1);
+    assert!(again.enabled());
+    let doc = again.doc.lock().clone();
+    assert_eq!(doc.folder.as_deref(), Some(folder));
+    assert_eq!(doc.device_id, device);
+    drop(doc);
+    again.stop_checked(false).unwrap();
+    assert!(!again.enabled());
+}
+
+#[test]
+fn sync_can_be_turned_on_again_over_a_state_too_big_to_load() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let stuck = stuck(&grown);
+    let fresh = tempfile::tempdir().unwrap();
+    stuck.turn_on(&path(&fresh)).unwrap();
+    works_and_survives_a_relaunch(&grown, stuck, &path(&fresh));
+}
+
+#[test]
+fn a_recovery_phrase_joins_again_over_a_state_too_big_to_load() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let other_data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let other = engine(other_data.path(), CappedReads::uncapped());
+    other.turn_on(&path(&shared)).unwrap();
+    other.run_cycle_now(false, false);
+    let phrase = other.recovery_words().unwrap().join(" ");
+
+    let grown = grown_past_the_limit();
+    let stuck = stuck(&grown);
+    stuck.enter_phrase(&path(&shared), &phrase).unwrap();
+    works_and_survives_a_relaunch(&grown, stuck, &path(&shared));
+}
+
+#[test]
+fn a_state_too_big_to_load_stays_until_a_new_setup_is_saved() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let before = generations(grown.data.path());
+    for _ in 0..3 {
+        drop(stuck(&grown));
+    }
+    let stuck = stuck(&grown);
+    grown.fs.lower_to(64);
+    assert!(stuck.turn_on(&path(&grown.folder)).is_err());
+    assert!(!stuck.enabled());
+    drop(stuck);
+    assert_eq!(generations(grown.data.path()), before);
+    let saved = read_head_doc(&RealFs, grown.data.path()).unwrap().unwrap();
+    assert_eq!(saved.folder.as_deref(), Some(path(&grown.folder).as_str()));
+}
+
+#[test]
+fn the_reported_747_mb_state_no_longer_keeps_sync_off() {
+    const REPORTED: u64 = 747_717_362;
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    grown.fs.lower_to(RealFs.read_cap());
+    let generation = generations(grown.data.path()).remove(0);
+    let snapshot = store_root(grown.data.path())
+        .join(generation)
+        .join("snapshot.nns");
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&snapshot)
+        .unwrap();
+    file.set_len(REPORTED).unwrap();
+    drop(file);
+
+    let stuck = stuck(&grown);
+    let error = stuck.status().error.unwrap();
+    assert!(
+        error.contains("747717362 bytes, over the 268435456 a sync file may be"),
+        "{error}"
+    );
+    let fresh = tempfile::tempdir().unwrap();
+    stuck.turn_on(&path(&fresh)).unwrap();
+    assert_eq!(stuck.recovery_words().unwrap().len(), 24);
+    works_and_survives_a_relaunch(&grown, stuck, &path(&fresh));
+    assert!(!snapshot.exists());
+}

@@ -14,13 +14,20 @@ use super::store::durable::{read_capped, read_regular_capped};
 use super::vault::PlainFolders;
 use super::{Durable, RealFs, SETTING_EDITS_REFUSED, SyncEngine, choices};
 
-struct CappedReads {
+pub(super) struct CappedReads {
     cap: AtomicU64,
     refuse_steps: std::sync::atomic::AtomicBool,
 }
 
 impl CappedReads {
-    fn lower_to(&self, cap: u64) {
+    pub(super) fn uncapped() -> Arc<CappedReads> {
+        Arc::new(CappedReads {
+            cap: AtomicU64::new(RealFs.read_cap()),
+            refuse_steps: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    pub(super) fn lower_to(&self, cap: u64) {
         self.cap.store(cap, Ordering::SeqCst);
     }
 }
@@ -34,6 +41,9 @@ impl Durable for CappedReads {
     }
     fn read_cap(&self) -> u64 {
         self.cap.load(Ordering::SeqCst)
+    }
+    fn read_up_to(&self, path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+        read_capped(path, cap.min(self.read_cap()))
     }
     fn list(&self, dir: &Path) -> std::io::Result<Vec<String>> {
         RealFs.list(dir)
@@ -78,7 +88,7 @@ impl Durable for CappedReads {
 
 const SMALL_CAP: u64 = 64 * 1024;
 
-fn engine(data: &Path, fs: Arc<CappedReads>) -> Arc<SyncEngine> {
+pub(super) fn engine(data: &Path, fs: Arc<CappedReads>) -> Arc<SyncEngine> {
     let store = Arc::new(BrowserStore::in_memory(
         BrowserState::from_session(
             SessionData::fresh(LoadOptions::default()),
@@ -140,7 +150,7 @@ fn bulky_scope(records: usize) -> ScopeState {
     state
 }
 
-fn pend_a_bulk_scope_change(engine: &SyncEngine) {
+pub(super) fn pend_a_bulk_scope_change(engine: &SyncEngine) {
     engine
         .inner
         .lock()

@@ -40,6 +40,20 @@ fn registry_key(data_dir: &Path) -> PathBuf {
 }
 
 pub fn shared(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<StoreHandle, OpenError> {
+    shared_from(data_dir, || SyncStore::open(data_dir, fs))
+}
+
+pub fn shared_past_oversized(
+    data_dir: &Path,
+    fs: Arc<dyn Durable>,
+) -> Result<StoreHandle, OpenError> {
+    shared_from(data_dir, || SyncStore::open_past_oversized(data_dir, fs))
+}
+
+fn shared_from(
+    data_dir: &Path,
+    open_store: impl FnOnce() -> Result<SyncStore, OpenError>,
+) -> Result<StoreHandle, OpenError> {
     let key = registry_key(data_dir);
     let mut open = OPEN.lock();
     let registry = open.get_or_insert_with(HashMap::new);
@@ -50,7 +64,7 @@ pub fn shared(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<StoreHandle, Open
     {
         return Ok(store);
     }
-    let store = SyncStore::open(data_dir, fs)?;
+    let store = open_store()?;
     let closed = store.closed_flag();
     let store = Arc::new(parking_lot::Mutex::new(store));
     registry.insert(key, (Arc::downgrade(&store), closed));

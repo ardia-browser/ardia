@@ -59,7 +59,7 @@
 #                    then. A path that reverts no line stops it before anything is sent. A cargo build that fails without
 #                    the fix proves nothing, and neither does one that runs out of time or can't open its test
 #                    because the revert took it away, nor a test inside a reverted file, since it goes too.
-#                    It goes to CI, or to --host, and can't take --local:
+#                    It goes to CI, or to --host, and can't take --local or --artifact:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src -- cargo test -p ardia-app --lib replaced
 #   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.
 # agent-check/<nonce> is public, so before anything is pushed there a run stops with 65 when a file named PRIVATE is
@@ -133,6 +133,7 @@ if [[ -n "$downloads" ]]; then
 fi
 if ((${#reverts[@]} > 0)); then
   [[ $mode != local ]] || { say "--fail-on-revert changes the checkout it runs in, so it can't take --local"; usage; }
+  [[ -z "$artifact" ]] || { say "--fail-on-revert ends without the fix, so what it leaves can't come back as an --artifact; run the command once more for that"; usage; }
   [[ -n "$host" ]] || mode=ci
 fi
 if [[ -n "$host" ]]; then

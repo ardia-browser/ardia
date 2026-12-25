@@ -149,7 +149,7 @@ function fetchArtifact(FAKE_DOWNLOAD, { keeps = false } = {}) {
   const result = agentRun({ FAKE_DOWNLOAD: `echo try >> "${tries}"; first() { [ "$(grep -c "" "${tries}")" = 1 ]; }; send() { cp "${packed}" "$1/artifact.tgz"; }; ${FAKE_DOWNLOAD}`, AC_RUN_DOWNLOAD_TIMEOUT: "2" }, "--runner", "ubuntu", "--artifact", "sent", "--", "true");
   const out = join(repo, "sent", "out.txt");
   for (const folder of result.downloads) {
-    assert.equal(existsSync(folder), keeps, `${folder} is ${keeps ? "gone" : "left behind"}`);
+    assert.equal(existsSync(keeps ? join(folder, "artifact.tgz") : folder), keeps, `${folder} is ${keeps ? "gone or empty" : "left behind"}`);
     rmSync(folder, { recursive: true, force: true });
   }
   assert.equal(new Set(result.downloads).size, result.downloads.length, "each try gets its own folder");

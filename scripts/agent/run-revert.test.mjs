@@ -171,28 +171,33 @@ test("a failing cargo test is proof, although it exits like a failed build", not
   }
 });
 
-test("a revert that takes the test itself away proves nothing", notWindows, () => {
+test("a revert that takes the test itself away proves nothing, however the command reaches it", notWindows, () => {
   const added = "import pathlib, sys\nsys.exit(pathlib.Path('src/limit.txt').read_text() != '20\\n')\n";
-  for (const command of [
-    ["python3", "src/test_fix.py"],
-    ["python3", "./src/test_fix.py"],
-    ["bash", "-c", "true && python3 src/test_fix.py"],
-    ["env", "PYTHONPATH=.", "python3", "-m", "src.test_fix"],
-    ["bash", "-c", 'python3 "$0/test_fix.py"', "src/tests"],
-  ]) {
-    fresh({ "src/limit.txt": "20\n", [command.at(-1) === "src/tests" ? "src/tests/test_fix.py" : "src/test_fix.py"]: added });
+  const cases = [
+    [["python3", "src/test_fix.py"]],
+    [["env", "PYTHONPATH=.", "python3", "-m", "src.test_fix"]],
+    [["bash", "-c", 'python3 "$0/test_fix.py"', "src/tests"], "src/tests/test_fix.py"],
+    [TEST_COMMAND, "src/test_fix.py", "python3 ./src/test_fix.py\n"],
+    [TEST_COMMAND, "src/test_fix.py", 'python3 "$PWD/src/test_fix.py"\n'],
+    [TEST_COMMAND, "src/test_fix.py", "PYTHONPATH=src python3 -c 'import test_fix'\n"],
+    [TEST_COMMAND, "src/tests/test_fix.py", "ls src/tests >/dev/null && python3 src/tests/*.py\n"],
+    [TEST_COMMAND, "src/test_fix.py", "mkdir -p src/src; cp src/limit.txt src/src/; cd src && python3 test_fix.py\n"],
+  ];
+  for (const [command, file = "src/test_fix.py", script = "true\n"] of cases) {
+    fresh({ "src/limit.txt": "20\n", [file]: added, "test.sh": script });
     const { status, said } = agentRun("--fail-on-revert", "src", "--", ...command);
-    assert.equal(status, 1, `${command.join(" ")}: ${said}`);
-    assert.match(said, /NOT PROVEN: the revert removes (?:\.\/)?src\/(?:tests|test_fix\.py), and without it the command couldn't start its test/, command.join(" "));
-    assert.doesNotMatch(said, /: PROVEN/);
+    const which = `${command.join(" ")}: ${script}${said}`;
+    assert.equal(status, 1, which);
+    assert.ok(said.includes(`NOT PROVEN: the revert removes ${file}, and without the fix something couldn't open it`), which);
+    assert.doesNotMatch(said, /: PROVEN/, which);
   }
 });
 
-test("a command that checks for a removed file itself, or whose test misses another one, still proves the fix", notWindows, () => {
-  const missing = 'cat src/fix.txt.bak >&2; [ -e src/fix.txt ]\n';
-  for (const command of [["bash", "-c", "[ -e src/fix.txt ]"], ["test", "-e", "src/fix.txt"], [...TEST_COMMAND, "src/fix.txt.bak"], TEST_COMMAND]) {
-    fresh({ "src/fix.txt": "new\n", "test.sh": missing });
-    const { status, said } = agentRun("--fail-on-revert", "src/fix.txt", "--", ...command);
+test("a command that checks for a removed file itself still proves the fix, whatever else is missing", notWindows, () => {
+  const others = ["src/fix.txt.bak", "other/src/fix.txt", "src/fix.txt-old", "my-fix.txt", "src/fix.txt/part"];
+  for (const command of [["bash", "-c", "[ -e src/fix.txt ]"], ["test", "-e", "src/fix.txt"], ["bash", "-c", "echo 'the limit is not found'; [ -e src/limit.py ]"], ["bash", "-c", `cat ${others.join(" ")}; [ -e src/fix.txt ]`], TEST_COMMAND]) {
+    fresh({ "src/fix.txt": "new\n", "src/limit.py": "\n", "test.sh": `cat ${others.join(" ")} >&2; [ -e src/fix.txt ]\n` });
+    const { status, said } = agentRun("--fail-on-revert", "src/fix.txt", "--fail-on-revert", "src/limit.py", "--", ...command);
     assert.equal(status, 0, `${command.join(" ")}: ${said}`);
     assert.match(said, /: PROVEN/);
   }
@@ -213,9 +218,9 @@ test("arguments with spaces and quotes reach both runs unchanged", notWindows, (
   assert.equal(said.split("[two words][it's $HOME]\n").length, 3, said);
 });
 
-test("--fail-on-revert refuses --local and paths outside the repository", notWindows, () => {
+test("--fail-on-revert refuses --local, --artifact and paths outside the repository", notWindows, () => {
   fresh(FIX);
-  for (const args of [["--local", "--fail-on-revert", "src"], ...["", ".", "./", "/etc", "../x", "src/../.."].map((path) => ["--fail-on-revert", path]), ["--fail-on-revert"]]) {
+  for (const args of [["--local", "--fail-on-revert", "src"], ["--artifact", "src/limit.txt", "--fail-on-revert", "src"], ["--host", "mini9", "--fail-on-revert", "src", "--artifact", "out"], ...["", ".", "./", "/etc", "../x", "src/../.."].map((path) => ["--fail-on-revert", path]), ["--fail-on-revert"]]) {
     const { status, stderr, dispatch } = agentRun(...args, "--", "true");
     assert.equal(status, 64, `${JSON.stringify(args)}: ${stderr}`);
     assert.match(stderr, /--fail-on-revert/);

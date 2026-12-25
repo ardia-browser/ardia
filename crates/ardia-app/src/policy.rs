@@ -110,6 +110,18 @@ impl HostPolicy for AppPolicy {
         })
     }
 
+    fn mouse_gesture(
+        &self,
+        window: EngineWindowId,
+        event: &ardia_engine::MouseGestureEvent,
+    ) -> ardia_engine::GestureAnswer {
+        self.coordinator
+            .upgrade()
+            .map_or(ardia_engine::GestureAnswer::Pass, |coordinator| {
+                crate::mouse_gestures::answer(&coordinator, window, event)
+            })
+    }
+
     fn handle_key(&self, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
         let Some(coordinator) = self.coordinator.upgrade() else {
             return false;

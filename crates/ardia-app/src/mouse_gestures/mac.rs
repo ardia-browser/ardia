@@ -38,6 +38,20 @@ pub fn driving<R>(run: impl FnOnce() -> R) -> R {
     out
 }
 
+pub(crate) fn trail_for(
+    _window: &ardia_state::WindowId,
+) -> Option<(Vec<(f32, f32)>, Option<String>)> {
+    None
+}
+
+pub(crate) fn answer(
+    _me: &AppCoordinator,
+    _engine_window: ardia_engine::EngineWindowId,
+    _event: &ardia_engine::MouseGestureEvent,
+) -> ardia_engine::GestureAnswer {
+    ardia_engine::GestureAnswer::Pass
+}
+
 fn me() -> Option<std::sync::Arc<AppCoordinator>> {
     coordinator().get().and_then(Weak::upgrade)
 }

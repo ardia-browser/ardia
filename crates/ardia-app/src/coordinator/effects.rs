@@ -87,6 +87,9 @@ pub enum ShellEffect {
         command: String,
         hold: u64,
     },
+    MouseGestureTrail {
+        window: WindowId,
+    },
     AskControlPeer {
         question: crate::control_doorbell::Question,
         window: Option<WindowId>,

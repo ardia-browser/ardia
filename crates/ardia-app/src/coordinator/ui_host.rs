@@ -1169,6 +1169,10 @@ impl UiHost for AppCoordinator {
         platform::cover_screen(window);
     }
 
+    fn mouse_gesture_trail(&self, window: &WindowId) -> Option<ardia_ui::host::MouseGestureTrail> {
+        crate::mouse_gestures::trail_for(window)
+    }
+
     fn watch_sidebar_edge(
         &self,
         window: &gpui::Window,

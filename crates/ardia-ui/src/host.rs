@@ -28,6 +28,12 @@ use crate::host_data::{
     CastPanel, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress, SyncStatus,
 };
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MouseGestureTrail {
+    pub points: Vec<(f32, f32)>,
+    pub title: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HostTabView {
     pub tab_id: TabId,
@@ -1103,6 +1109,11 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
 
     fn cover_screen(&self, window: &gpui::Window) {
         let _ = window;
+    }
+
+    fn mouse_gesture_trail(&self, window: &WindowId) -> Option<MouseGestureTrail> {
+        let _ = window;
+        None
     }
 
     fn intro_music(&self, command: IntroMusicCommand) {

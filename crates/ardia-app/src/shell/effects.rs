@@ -386,6 +386,11 @@ impl Shell {
                     None => step(crate::linux_page_keys::HoldStep::Finish, cx),
                 }
             }
+            ShellEffect::MouseGestureTrail { window } => {
+                if let Some(handle) = self.coordinator.gpui_window(&window) {
+                    let _ = handle.update(cx, |_, window, _| window.refresh());
+                }
+            }
             ShellEffect::AskControlPeer { question, window } => {
                 crate::control_doorbell::present(&self.coordinator, question, window, cx);
             }

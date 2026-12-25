@@ -823,12 +823,9 @@
     "mouseGestures": {
       "macos": "implemented",
       "windows": "tracked:#12409",
-      "linux": "tracked:#12409",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
-      "android": "desktop-only:desktop-pointer-and-keyboard-ux",
-      "needs": [
-        "stub:ardia-app.mouse_gestures#install"
-      ]
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
     "mouseShortcuts": {
       "macos": "implemented",

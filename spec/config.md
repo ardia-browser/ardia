@@ -102,9 +102,11 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   builds never tint.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
-- `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
+- `mouseGestures` (`false`) turns on Edge-style mouse gestures: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
-  right-click that doesn't draw still opens the page's menu, on release.
+  right-click that doesn't draw still opens the page's menu, on release. On Linux the app's own window draws the
+  trail over the page where the window sits above the page, and the engine's Linux host holds the right button back
+  from the page while the app decides; on Windows gestures are still tracked in #12409.
 - `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
   and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
   so a change takes effect after Ardia quits and reopens.

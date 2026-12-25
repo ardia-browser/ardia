@@ -5236,6 +5236,16 @@ impl BrowserWindowView {
         }
     }
 
+    fn mouse_gesture_trail(&self, c: &Chrome) -> Option<AnyElement> {
+        let trail = self.host.mouse_gesture_trail(&self.window_id)?;
+        if trail.points.len() < 2 {
+            return None;
+        }
+        let mut color = c.p.accent;
+        color.a = 0.9;
+        Some(crate::window::gesture_trail::trail(trail.points, color))
+    }
+
     fn other_pane_marks(
         &self,
         c: &Chrome,
@@ -6405,6 +6415,7 @@ impl BrowserWindowView {
                         ))
                     })
                     .children(self.swipe.render(&chrome, pane, swipe_closes, now))
+                    .children(self.mouse_gesture_trail(&chrome))
                     .children(self.other_pane_marks(
                         &chrome,
                         page,

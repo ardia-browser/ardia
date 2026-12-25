@@ -42,7 +42,8 @@ pub use launch::{LaunchOptions, is_background, merge_feature_lists};
 pub use mock::MockBrowserEngine;
 pub use page_script::{PAGE_SCRIPT, page_script_block};
 pub use policy::{
-    ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, HostPolicy, NewBrowserWindow,
+    ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, GestureAnswer, GesturePhase,
+    HostPolicy, MouseGestureEvent, NewBrowserWindow,
 };
 pub use reply::{Reply, Responder};
 pub use services::{DownloadCommand, SecretValue, ServiceName, Services};

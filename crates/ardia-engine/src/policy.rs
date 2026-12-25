@@ -130,6 +130,11 @@ pub trait HostPolicy: Send + Sync {
         false
     }
 
+    fn mouse_gesture(&self, window: EngineWindowId, event: &MouseGestureEvent) -> GestureAnswer {
+        let _ = (window, event);
+        GestureAnswer::Pass
+    }
+
     fn handle_key(&self, window: EngineWindowId, event: &KeyEvent) -> bool {
         let _ = (window, event);
         false
@@ -219,6 +224,71 @@ fn key_event(question: &Value) -> Option<KeyEvent> {
         .and_then(|event| serde_json::from_value(event.clone()).ok())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GesturePhase {
+    Down,
+    Drag,
+    Up,
+    Cancel,
+}
+
+impl GesturePhase {
+    fn from_wire(text: &str) -> Option<Self> {
+        match text {
+            "down" => Some(GesturePhase::Down),
+            "drag" => Some(GesturePhase::Drag),
+            "up" => Some(GesturePhase::Up),
+            "cancel" => Some(GesturePhase::Cancel),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GestureAnswer {
+    Pass,
+    Swallow,
+    Replay,
+}
+
+impl GestureAnswer {
+    pub const fn wire(self) -> &'static str {
+        match self {
+            GestureAnswer::Pass => "pass",
+            GestureAnswer::Swallow => "swallow",
+            GestureAnswer::Replay => "replay",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MouseGestureEvent {
+    pub phase: GesturePhase,
+    pub tab: Option<EngineTabId>,
+    pub x: f32,
+    pub y: f32,
+    pub screen_x: f32,
+    pub screen_y: f32,
+    pub modifiers: u32,
+    pub time: f64,
+}
+
+fn gesture_event(question: &Value, tab: Option<EngineTabId>) -> Option<MouseGestureEvent> {
+    let event = question.get("event")?;
+    let phase = GesturePhase::from_wire(event.get("phase")?.as_str()?)?;
+    let number = |field: &str| event.get(field).and_then(Value::as_f64);
+    Some(MouseGestureEvent {
+        phase,
+        tab,
+        x: number("x")? as f32,
+        y: number("y")? as f32,
+        screen_x: number("screenX").unwrap_or(0.0) as f32,
+        screen_y: number("screenY").unwrap_or(0.0) as f32,
+        modifiers: number("modifiers").unwrap_or(0.0) as u32,
+        time: number("time").unwrap_or(0.0),
+    })
+}
+
 pub fn decide(
     policy: &dyn HostPolicy,
     listening: &dyn Fn() -> bool,
@@ -272,6 +342,20 @@ pub fn answer_json(policy: &dyn HostPolicy, question: &Value) -> Option<Value> {
             .and_then(EngineWindowId::from_raw)?;
         let ask = FilePanelAsk::from_question(question);
         return Some(policy.armed_file_panel(window, &ask).to_answer());
+    }
+    if question.get("question")?.as_str()? == "mouseGesture" {
+        let window = question
+            .get("window")
+            .and_then(Value::as_u64)
+            .and_then(EngineWindowId::from_raw)?;
+        let tab = question
+            .get("tab")
+            .and_then(Value::as_u64)
+            .and_then(EngineTabId::from_raw);
+        let event = gesture_event(question, tab)?;
+        return Some(Value::String(
+            policy.mouse_gesture(window, &event).wire().to_owned(),
+        ));
     }
     let tab = question
         .get("tab")
@@ -394,5 +478,68 @@ mod tests {
             "t",
             Modifiers::COMMAND | Modifiers::CAPS_LOCK
         )));
+    }
+
+    struct GesturePolicy {
+        answer: GestureAnswer,
+        seen: std::sync::Mutex<Vec<(EngineWindowId, MouseGestureEvent)>>,
+    }
+
+    impl HostPolicy for GesturePolicy {
+        fn mouse_gesture(
+            &self,
+            window: EngineWindowId,
+            event: &MouseGestureEvent,
+        ) -> GestureAnswer {
+            self.seen.lock().unwrap().push((window, *event));
+            self.answer
+        }
+    }
+
+    #[test]
+    fn mouse_gesture_questions_reach_the_policy_and_carry_the_answer_back() {
+        let policy = GesturePolicy {
+            answer: GestureAnswer::Replay,
+            seen: std::sync::Mutex::new(Vec::new()),
+        };
+        let question = json!({
+            "question": "mouseGesture",
+            "window": 7,
+            "tab": 3,
+            "event": {
+                "phase": "up", "x": 12.5, "y": 40.0,
+                "screenX": 200.5, "screenY": 300.0,
+                "modifiers": 0, "time": 1.25
+            }
+        });
+        assert_eq!(answer(&policy, &|| true, &question), Some(json!("replay")));
+        let seen = policy.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, EngineWindowId::from_raw(7).unwrap());
+        let event = seen[0].1;
+        assert_eq!(event.phase, GesturePhase::Up);
+        assert_eq!(event.tab, EngineTabId::from_raw(3));
+        assert_eq!((event.x, event.y), (12.5, 40.0));
+        assert_eq!((event.screen_x, event.screen_y), (200.5, 300.0));
+        assert_eq!(event.modifiers, 0);
+        assert_eq!(event.time, 1.25);
+    }
+
+    #[test]
+    fn mouse_gesture_questions_without_a_known_phase_or_point_are_refused() {
+        let policy = DefaultPolicy::new();
+        let plain = json!({
+            "question": "mouseGesture", "window": 7,
+            "event": { "phase": "down", "x": 1.0, "y": 2.0 }
+        });
+        assert_eq!(answer(&policy, &|| true, &plain), Some(json!("pass")));
+        for broken in [
+            json!({ "question": "mouseGesture", "window": 7, "event": { "phase": "swipe", "x": 1.0, "y": 2.0 } }),
+            json!({ "question": "mouseGesture", "window": 7, "event": { "phase": "down", "x": 1.0 } }),
+            json!({ "question": "mouseGesture", "window": 7, "event": { "phase": "down" } }),
+            json!({ "question": "mouseGesture", "event": { "phase": "down", "x": 1.0, "y": 2.0 } }),
+        ] {
+            assert_eq!(answer(&policy, &|| true, &broken), None, "{broken}");
+        }
     }
 }

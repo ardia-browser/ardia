@@ -48,6 +48,7 @@
 #include "ardia/linux/ac_linux_launch_config.h"
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
+#include "ardia/linux/ac_linux_mouse_gestures.h"
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
@@ -150,6 +151,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/ssl_status.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
@@ -166,6 +168,7 @@
 #include "net/http/http_response_headers.h"
 #include "net/ssl/ssl_connection_status_flags.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/client/capture_client.h"
@@ -252,6 +255,15 @@ using linux_app::ClaimWaylandKey;
 using linux_app::ForgetWaylandHost;
 using linux_app::FormatDecimalUint64;
 using linux_app::FrameRect;
+using linux_app::GestureInput;
+using linux_app::GesturePhase;
+using linux_app::GesturePhaseName;
+using linux_app::GesturePoint;
+using linux_app::GestureVerdict;
+using linux_app::MouseGestureRelay;
+using linux_app::ParentWindowPointFromLogical;
+using linux_app::ParentWindowPointFromPixels;
+using linux_app::ParseGestureVerdict;
 using linux_app::HideWaylandPage;
 using linux_app::HideX11PageWindow;
 using linux_app::InstallWaylandHooks;
@@ -520,6 +532,11 @@ class PageShortcutHandler : public ui::EventHandler {
   void OnKeyEvent(ui::KeyEvent* event) override;
 };
 
+class MouseGestureHandler : public ui::EventHandler {
+ public:
+  void OnMouseEvent(ui::MouseEvent* event) override;
+};
+
 class LinuxAppHost : public BrowserCollectionObserver,
                      public TabStripModelObserver,
                      public linux_app::ExtensionWindowsDelegate {
@@ -739,6 +756,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
     TheLifecycle().FinishStart(true);
     WatchPageShortcuts(true);
+    WatchMouseGestures(true);
     if (event_sink_ && ardia::LinuxOpenUrlsPending() && ui_task_runner_) {
       ui_task_runner_->PostTask(
           FROM_HERE, base::BindOnce(&LinuxAppHost::DeliverOpenUrls,
@@ -753,6 +771,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     closing_all_browsers_subscription_ = {};
     WatchPageShortcuts(false);
+    WatchMouseGestures(false);
     terminate_check_timer_.Stop();
     StopWatchingCommittedQuit();
     pending_terminate_attempt_.reset();
@@ -804,6 +823,25 @@ class LinuxAppHost : public BrowserCollectionObserver,
       env->RemovePreTargetHandler(&page_shortcuts_);
     }
     page_shortcuts_watched_ = watch;
+  }
+
+  void WatchMouseGestures(bool watch) {
+    if (watch == mouse_gestures_watched_) {
+      return;
+    }
+    aura::Env* env = aura::Env::GetInstance();
+    if (!env) {
+      return;
+    }
+    if (watch) {
+      env->AddPreTargetHandler(&mouse_gestures_handler_,
+                               ui::EventTarget::Priority::kSystem);
+    } else {
+      env->RemovePreTargetHandler(&mouse_gestures_handler_);
+      mouse_gestures_.Forget();
+      ForgetMouseGestureTarget();
+    }
+    mouse_gestures_watched_ = watch;
   }
 
   void StopWatchingBrowsers() {
@@ -1389,6 +1427,244 @@ class LinuxAppHost : public BrowserCollectionObserver,
         event->StopPropagation();
       }
       return;
+    }
+  }
+
+  struct GestureTarget {
+    Browser* browser = nullptr;
+    uint64_t parent = 0;
+    std::string key;
+    content::WebContents* contents = nullptr;
+    double origin_x = 0;
+    double origin_y = 0;
+  };
+
+  static int GestureModifiersOf(int flags) {
+    int modifiers = 0;
+    if (flags & ui::EF_SHIFT_DOWN) {
+      modifiers |= ardiacore::linux_app::kGestureModifierShift;
+    }
+    if (flags & ui::EF_ALT_DOWN) {
+      modifiers |= ardiacore::linux_app::kGestureModifierAlt;
+    }
+    if (flags & ui::EF_CONTROL_DOWN) {
+      modifiers |= ardiacore::linux_app::kGestureModifierControl;
+    }
+    if (flags & ui::EF_COMMAND_DOWN) {
+      modifiers |= ardiacore::linux_app::kGestureModifierMeta;
+    }
+    return modifiers;
+  }
+
+  static gfx::PointF PageLocalPointOf(const ui::MouseEvent& event,
+                                      aura::Window* page) {
+    gfx::PointF point = event.location_f();
+    for (aura::Window* window = static_cast<aura::Window*>(event.target());
+         window && window != page; window = window->parent()) {
+      point.Offset(window->bounds().x(), window->bounds().y());
+    }
+    return point;
+  }
+
+  std::optional<GestureTarget> GestureTargetAt(
+      const ui::MouseEvent& event) const {
+    auto* target = static_cast<aura::Window*>(event.target());
+    if (!target) {
+      return std::nullopt;
+    }
+    for (const auto& [browser, hosted] : hosted_) {
+      if (hosted.parent == 0 || hosted.shown.empty()) {
+        continue;
+      }
+      ui::BaseWindow* window = browser->GetWindow();
+      gfx::NativeWindow native = window ? window->GetNativeWindow() : nullptr;
+      if (!native || !native->Contains(target)) {
+        continue;
+      }
+      content::WebContents* contents = FindTab(hosted.shown);
+      aura::Window* page = contents ? contents->GetNativeView() : nullptr;
+      if (!page || !page->Contains(target)) {
+        return std::nullopt;
+      }
+      AppTabObserver* observer = AppTabObserver::FromWebContents(contents);
+      if (!observer || observer->key().empty()) {
+        return std::nullopt;
+      }
+      double origin_x = 0;
+      double origin_y = 0;
+      if (IsRunningOnWayland() && hosted.placement) {
+        origin_x = hosted.placement->x;
+        origin_y = hosted.placement->y;
+      } else {
+        const GesturePoint origin = ParentWindowPointFromPixels(
+            hosted.place.x, hosted.place.y, DeviceScaleForBrowser(browser),
+            GesturePoint());
+        origin_x = origin.x;
+        origin_y = origin.y;
+      }
+      return GestureTarget{browser, hosted.parent, observer->key(), contents,
+                           origin_x, origin_y};
+    }
+    return std::nullopt;
+  }
+
+  void ForgetMouseGestureTarget() {
+    gesture_page_ = base::WeakPtr<content::WebContents>();
+    gesture_key_.clear();
+    gesture_parent_ = 0;
+    gesture_origin_x_ = 0;
+    gesture_origin_y_ = 0;
+    gesture_page_screen_x_ = 0;
+    gesture_page_screen_y_ = 0;
+  }
+
+  void RememberMouseGestureTarget(const GestureTarget& target,
+                                  const gfx::PointF& page_point,
+                                  const gfx::PointF& screen_point) {
+    gesture_page_ = target.contents->GetWeakPtr();
+    gesture_key_ = target.key;
+    gesture_parent_ = target.parent;
+    gesture_origin_x_ = target.origin_x;
+    gesture_origin_y_ = target.origin_y;
+    gesture_page_screen_x_ = screen_point.x() - page_point.x();
+    gesture_page_screen_y_ = screen_point.y() - page_point.y();
+  }
+
+  static void ReplayRightClick(content::WebContents* contents,
+                               const gfx::PointF& page_point,
+                               const gfx::PointF& screen_point) {
+    content::RenderFrameHost* frame =
+        contents ? contents->GetFocusedFrame() : nullptr;
+    if (!frame && contents) {
+      frame = contents->GetPrimaryMainFrame();
+    }
+    content::RenderWidgetHost* widget =
+        frame ? frame->GetRenderWidgetHost() : nullptr;
+    if (!widget) {
+      return;
+    }
+    for (blink::WebInputEvent::Type type :
+         {blink::WebInputEvent::Type::kMouseDown,
+          blink::WebInputEvent::Type::kMouseUp}) {
+      blink::WebMouseEvent click(type, blink::WebInputEvent::kNoModifiers,
+                                 base::TimeTicks::Now());
+      click.button = blink::WebPointerProperties::Button::kRight;
+      click.click_count = 1;
+      click.pointer_type = blink::WebPointerProperties::PointerType::kMouse;
+      click.SetPositionInWidget(page_point);
+      click.SetPositionInScreen(screen_point);
+      widget->ForwardMouseEvent(click);
+    }
+  }
+
+  void OfferMouseGesture(ui::MouseEvent* event) {
+    if (!TheLifecycle().OnUiThread() || !TheLifecycle().CanDeliverCallback() ||
+        hosted_.empty()) {
+      return;
+    }
+    const ui::EventType type = event->type();
+    if (type != ui::EventType::kMousePressed &&
+        type != ui::EventType::kMouseReleased &&
+        type != ui::EventType::kMouseMoved &&
+        type != ui::EventType::kMouseDragged) {
+      return;
+    }
+    const int flags = event->flags();
+    const int changed = event->changed_button_flags();
+    GestureInput input;
+    input.synthesized = (flags & ui::EF_IS_SYNTHESIZED) != 0;
+    input.right_pressed = type == ui::EventType::kMousePressed &&
+                          (changed & ui::EF_RIGHT_MOUSE_BUTTON) != 0;
+    input.right_released = type == ui::EventType::kMouseReleased &&
+                           (changed & ui::EF_RIGHT_MOUSE_BUTTON) != 0;
+    input.right_held = (flags & ui::EF_RIGHT_MOUSE_BUTTON) != 0;
+    input.other_button_pressed =
+        type == ui::EventType::kMousePressed &&
+        (changed & (ui::EF_LEFT_MOUSE_BUTTON | ui::EF_MIDDLE_MOUSE_BUTTON)) != 0;
+    input.modifiers = GestureModifiersOf(flags);
+    const bool watching = mouse_gestures_.watching();
+    std::optional<GestureTarget> target;
+    if (watching) {
+      input.over_page = true;
+    } else {
+      if (!input.right_pressed) {
+        return;
+      }
+      target = GestureTargetAt(*event);
+      input.over_page = target.has_value();
+    }
+    const GesturePhase phase = mouse_gestures_.PhaseFor(input);
+    if (phase == GesturePhase::kNone) {
+      return;
+    }
+    content::WebContents* contents = nullptr;
+    uint64_t parent = 0;
+    std::string key;
+    double origin_x = 0;
+    double origin_y = 0;
+    gfx::PointF page_point;
+    if (watching) {
+      contents = gesture_page_.get();
+      if (!contents) {
+        mouse_gestures_.Forget();
+        ForgetMouseGestureTarget();
+        return;
+      }
+      parent = gesture_parent_;
+      key = gesture_key_;
+      origin_x = gesture_origin_x_;
+      origin_y = gesture_origin_y_;
+      const gfx::PointF root = event->root_location_f();
+      page_point =
+          gfx::PointF(root.x() - gesture_page_screen_x_,
+                      root.y() - gesture_page_screen_y_);
+    } else {
+      contents = target->contents;
+      parent = target->parent;
+      key = target->key;
+      origin_x = target->origin_x;
+      origin_y = target->origin_y;
+      page_point = PageLocalPointOf(*event, contents->GetNativeView());
+    }
+    const gfx::PointF screen_point = event->root_location_f();
+    const GesturePoint point = ParentWindowPointFromLogical(
+        origin_x, origin_y, GesturePoint{page_point.x(), page_point.y()});
+    base::DictValue asked;
+    asked.Set("question", "mouseGesture");
+    asked.Set("window", FormatDecimalUint64(parent));
+    asked.Set("tab", key);
+    base::DictValue payload;
+    payload.Set("phase", GesturePhaseName(phase));
+    payload.Set("x", point.x);
+    payload.Set("y", point.y);
+    payload.Set("screenX", screen_point.x());
+    payload.Set("screenY", screen_point.y());
+    payload.Set("modifiers", input.modifiers);
+    payload.Set("time", base::TimeTicks::Now().since_origin().InSecondsF());
+    asked.Set("event", std::move(payload));
+    GestureVerdict answer = GestureVerdict::kPass;
+    if (const std::optional<std::string> answer_json = AskQuestion(asked)) {
+      const std::optional<base::Value> parsed =
+          base::JSONReader::Read(*answer_json, base::JSON_PARSE_RFC);
+      const std::string* text =
+          parsed && parsed->is_string() ? parsed->GetIfString() : nullptr;
+      if (text) {
+        answer = ParseGestureVerdict(*text);
+      }
+    }
+    const GestureVerdict verdict = mouse_gestures_.Note(phase, answer);
+    if (phase == GesturePhase::kDown && verdict == GestureVerdict::kSwallow) {
+      RememberMouseGestureTarget(*target, page_point, screen_point);
+    }
+    if (phase == GesturePhase::kUp || phase == GesturePhase::kCancel) {
+      ForgetMouseGestureTarget();
+    }
+    if (verdict == GestureVerdict::kSwallow ||
+        verdict == GestureVerdict::kReplay) {
+      event->StopPropagation();
+    }
+    if (verdict == GestureVerdict::kReplay) {
+      ReplayRightClick(contents, page_point, screen_point);
     }
   }
 
@@ -3639,6 +3915,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
   linux_app::ExtensionWindows extension_windows_{*this};
   PageShortcutHandler page_shortcuts_;
   bool page_shortcuts_watched_ = false;
+  MouseGestureHandler mouse_gestures_handler_;
+  MouseGestureRelay mouse_gestures_;
+  bool mouse_gestures_watched_ = false;
+  base::WeakPtr<content::WebContents> gesture_page_;
+  std::string gesture_key_;
+  uint64_t gesture_parent_ = 0;
+  double gesture_origin_x_ = 0;
+  double gesture_origin_y_ = 0;
+  double gesture_page_screen_x_ = 0;
+  double gesture_page_screen_y_ = 0;
   std::optional<AppReply> page_watch_;
   linux_app::PageNotices page_notices_;
   struct AppAttachment {
@@ -3674,6 +3960,10 @@ class LinuxDeletionHost : public ardia::ProfileDeletionHost {
 
 void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
   TheHost().OfferPageShortcut(event);
+}
+
+void MouseGestureHandler::OnMouseEvent(ui::MouseEvent* event) {
+  TheHost().OfferMouseGesture(event);
 }
 
 

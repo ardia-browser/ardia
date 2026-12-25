@@ -760,7 +760,10 @@ fn a_new_name_that_cant_be_flushed_is_reported() {
         .access_mode(DELETE | FILE_GENERIC_READ)
         .open(&from)
         .unwrap();
-    assert!(super::publish(cant_flush, &from, &to).unwrap().is_err());
+    let renamed =
+        platform::replace_with(cant_flush, &from, &to, |_, _| std::fs::rename(&from, &to)).unwrap();
+    assert!(renamed.is_ok());
+    assert!(super::flush_name(renamed).is_err());
     assert_eq!(std::fs::read(&to).unwrap(), b"new");
 }
 

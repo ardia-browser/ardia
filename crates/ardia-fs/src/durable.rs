@@ -283,14 +283,18 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
     platform::sync_folder(folder)
 }
 
+fn flush_name(renamed: io::Result<File>) -> io::Result<()> {
+    match NAME_FLUSH {
+        NameFlush::File => renamed?.sync_all(),
+        NameFlush::Folder => Ok(()),
+    }
+}
+
 fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<()>> {
     let renamed = rename(staged, from, to).inspect_err(|_| {
         let _ = std::fs::remove_file(from);
     })?;
-    let settled = match NAME_FLUSH {
-        NameFlush::File => renamed.and_then(|file| file.sync_all()),
-        NameFlush::Folder => Ok(()),
-    };
+    let settled = flush_name(renamed);
     #[cfg(any(test, feature = "test-hooks"))]
     let settled = settled.and_then(|()| refused(to, Refused::SettleAfterPublishing));
     Ok(settled)

@@ -3744,6 +3744,37 @@ test("the source path guard catches slash literals and variable paths but allows
   assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
 });
 
+function guardsMadeTooEarly(text) {
+  const code = blankLiterals(withoutComments(text));
+  const guards = new Set([...code.matchAll(/\bDrop\s+for\s+(?:\w+::)*(\w+)/g)].map(([, name]) => name));
+  const impls = [...code.matchAll(/\bimpl\b[^{};]*\{/g)].map((match) => {
+    const open = match.index + match[0].length - 1;
+    const header = match[0].slice(4, -1).replace(/^\s*<[^{}]*?>\s+/, "").split(/\bwhere\b/)[0];
+    return { open, end: closingBrace(code, open), name: header.split(/\sfor\s/).at(-1).match(/(?:\w+::)*(\w+)/)?.[1] };
+  });
+  return [...code.matchAll(/\.\s*then_some\s*\(\s*(?:\w+::)*?(Self|[A-Z]\w*)\s*[({:]/g)].flatMap((match) => {
+    const around = impls.filter(({ open, end }) => open < match.index && match.index < end).at(-1);
+    const name = match[1] === "Self" ? around?.name : match[1];
+    return guards.has(name) ? [name] : [];
+  });
+}
+
+test("then_some never makes a value that cleans up when it is dropped (#16332)", () => {
+  const early = crateRustPaths.flatMap((path) => guardsMadeTooEarly(read(path)).map((name) => `${path}: ${name}`));
+  assert.deepEqual(early, [], "then_some makes its value before it checks, so a refused one still runs its cleanup: return None first");
+});
+
+test("the early guard check tells guards from plain values", () => {
+  const guard = "struct Guard<'a>(&'a Flag);\nimpl Drop for Guard<'_> { fn drop(&mut self) { self.0.clear(); } }\n";
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then_some(Guard(f)) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free()\n    .then_some(Guard { flag: f }) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then_some(Guard::new(f)) }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}impl<'a> Guard<'a> { fn of(f: &'a Flag) -> Option<Self> { f.free().then_some(Self(f)) } }`), ["Guard"]);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn of(f: &Flag) -> Option<Guard<'_>> { f.free().then(|| Guard(f)) }`), []);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}impl Plain { fn of(n: u8) -> Option<Self> { (n > 0).then_some(Self(n)) } }`), []);
+  assert.deepEqual(guardsMadeTooEarly(`${guard}fn first(guard: &Guard<'_>) -> Option<u8> { guard.0.free().then_some(1) }`), []);
+});
+
 test("a caught GPU call catches every kind of error, since any other kind ends the app (#14034)", () => {
   const scopes = "third_party/gpui/gpui_wgpu/src/fast/error_scopes.rs";
   const caught = [...production(read(scopes)).matchAll(/ErrorFilter::(\w+)/g)].map(([, kind]) => kind).sort();

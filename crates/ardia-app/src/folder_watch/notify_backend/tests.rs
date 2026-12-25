@@ -16,6 +16,114 @@ thread_local! {
     pub(super) static REFUSES_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Refuse,
+    Allow,
+    TimerFires,
+    WatchOne,
+    WatchTwo,
+    Stop,
+    Drop,
+}
+
+const STEPS: [Step; 7] = [
+    Step::Refuse,
+    Step::Allow,
+    Step::TimerFires,
+    Step::WatchOne,
+    Step::WatchTwo,
+    Step::Stop,
+    Step::Drop,
+];
+
+type State = (bool, bool, bool, bool, Vec<String>);
+
+fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
+    let (tx, rx) = mpsc::channel();
+    let watcher = FolderWatcher::not_started(
+        false,
+        Box::new(move |hits| {
+            let _ = tx.send(hits);
+        }),
+    );
+    let weak = Arc::downgrade(&watcher.shared);
+    let refuse = |refuses| {
+        if let Some(shared) = weak.upgrade() {
+            shared.refuses_threads.store(refuses, Ordering::Release);
+        }
+    };
+    let mut refuses = true;
+    refuse(true);
+    let mut pending = start_delivering(&watcher.shared).is_err();
+    let mut watcher = Some(watcher);
+    let (mut watched, mut started) = (Vec::new(), false);
+    for step in steps {
+        match step {
+            Step::Refuse | Step::Allow => {
+                refuses = *step == Step::Refuse;
+                refuse(refuses);
+            }
+            Step::TimerFires if pending => {
+                pending = start_again(&weak) == Start::Refused;
+                assert_eq!(pending, watcher.is_some() && refuses, "{steps:?}");
+                started = watcher.is_some() && !refuses;
+                if started && !watched.is_empty() {
+                    let hit = rx.recv_timeout(Duration::from_secs(60));
+                    assert_eq!(hit.as_ref(), Ok(&watched), "{steps:?}");
+                }
+            }
+            Step::TimerFires => {}
+            Step::WatchOne | Step::WatchTwo => {
+                if let Some(watcher) = &watcher {
+                    watched = vec![folders[usize::from(*step == Step::WatchTwo)].clone()];
+                    watcher.watch(watched.clone());
+                }
+            }
+            Step::Stop => {
+                if let Some(watcher) = &watcher {
+                    watched.clear();
+                    watcher.stop();
+                }
+            }
+            Step::Drop => {
+                watched.clear();
+                watcher = None;
+            }
+        }
+        if let Some(watcher) = &watcher {
+            let live = started && !watched.is_empty();
+            assert_eq!(watcher.watching(), live, "{steps:?}");
+        }
+    }
+    let state = (started, pending, refuses, watcher.is_some(), watched);
+    drop(watcher);
+    assert_eq!(start_again(&weak), Start::Settled, "{steps:?}");
+    let until = Instant::now() + Duration::from_secs(60);
+    while weak.strong_count() > 0 {
+        assert!(Instant::now() < until, "the watcher never ends: {steps:?}");
+        std::thread::yield_now();
+    }
+    state
+}
+
+#[test]
+fn no_order_of_refusals_watches_and_drops_leaves_a_watcher_silent_or_running() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folders = [to_s(one.path()), to_s(two.path())];
+    let mut seen = std::collections::HashSet::from([state_after(&[], &folders)]);
+    let mut paths = vec![Vec::new()];
+    while let Some(path) = paths.pop() {
+        for step in STEPS {
+            let next = [path.as_slice(), &[step]].concat();
+            if seen.insert(state_after(&next, &folders)) {
+                paths.push(next);
+            }
+        }
+    }
+    assert!(seen.len() >= 16, "only {} states", seen.len());
+}
+
 #[test]
 fn a_watcher_without_a_thread_starts_by_itself_and_reports_what_it_missed() {
     let dir = tempfile::tempdir().unwrap();

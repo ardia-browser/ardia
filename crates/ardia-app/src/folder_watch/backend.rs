@@ -2,6 +2,7 @@ use super::OnChange;
 use super::paths::{
     ITEM_XATTR_MOD, ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths,
 };
+use super::start_later::{Start, try_until_settled};
 use super::streams::WatchMode;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -16,9 +17,6 @@ mod content;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod platform;
-
-const TRY_AGAIN_AFTER: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
 
 pub(super) const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -128,30 +126,26 @@ fn start_delivering(shared: &Arc<Shared>) -> std::io::Result<()> {
     started
 }
 
-fn deliver_later(shared: &Arc<Shared>) {
-    let weak = Arc::downgrade(shared);
-    let timed = crate::counted::schedule_under("folder watch", TRY_AGAIN_AFTER, move || {
-        let Some(shared) = weak.upgrade() else { return };
-        if start_delivering(&shared).is_err() {
-            deliver_later(&shared);
-            return;
-        }
-        let roots = shared.roots.lock();
-        let hits = roots.iter().map(|root| root.watched.clone()).collect();
-        drop(roots);
-        deliver(
-            &shared,
-            crate::counted::Counted::new(Delivery::Changes {
-                hits,
-                refresh: true,
-                reopen: false,
-                rescan: false,
-            }),
-        );
-    });
-    if !timed {
-        log::warn!("[watch] folder changes aren't delivered until Ardia starts again");
+fn start_again(shared: &Weak<Shared>) -> Start {
+    let Some(shared) = shared.upgrade() else {
+        return Start::Settled;
+    };
+    if start_delivering(&shared).is_err() {
+        return Start::Refused;
     }
+    let roots = shared.roots.lock();
+    let hits = roots.iter().map(|root| root.watched.clone()).collect();
+    drop(roots);
+    deliver(
+        &shared,
+        crate::counted::Counted::new(Delivery::Changes {
+            hits,
+            refresh: true,
+            reopen: false,
+            rescan: false,
+        }),
+    );
+    Start::Settled
 }
 
 pub struct FolderWatcher {
@@ -320,6 +314,16 @@ impl FolderWatcher {
     }
 
     fn build(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
+        let watcher = Self::not_started(report_changed_paths, on_change);
+        if let Err(problem) = start_delivering(&watcher.shared) {
+            log::warn!("[watch] folder changes are delivered once a thread can start: {problem}");
+            let shared = Arc::downgrade(&watcher.shared);
+            try_until_settled("folder watch", move || start_again(&shared));
+        }
+        watcher
+    }
+
+    fn not_started(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
         let shared = Arc::new(Shared {
             on_change: Mutex::new(Some(on_change)),
             #[cfg(test)]
@@ -340,10 +344,6 @@ impl FolderWatcher {
                 backoff: Default::default(),
             }),
         });
-        if let Err(problem) = start_delivering(&shared) {
-            log::warn!("[watch] folder changes are delivered once a thread can start: {problem}");
-            deliver_later(&shared);
-        }
         FolderWatcher { shared }
     }
 

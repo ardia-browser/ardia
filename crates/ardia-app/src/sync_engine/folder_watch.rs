@@ -1,13 +1,12 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
 
 use crate::coordinator::AppCoordinator;
 use crate::folder_watch::FolderWatcher;
+use crate::folder_watch::start_later::{Start, try_until_settled};
 use crate::sync_engine::SyncEngine;
-
-const TRY_AGAIN_AFTER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
 
 #[derive(Default)]
 struct RequestState {
@@ -166,26 +165,26 @@ fn serve(
 
 impl SyncFolderWatch {
     pub(crate) fn start(&self, engine: &Arc<SyncEngine>) {
-        let watched = Arc::downgrade(engine);
-        if !self.start_with(engine, move || Self::watcher(&watched)) {
-            self.start_later(engine);
+        let owner = Arc::downgrade(&self.owner);
+        let engine = Arc::downgrade(engine);
+        if Self::try_to_start(&owner, &engine) == Start::Refused {
+            try_until_settled("sync folder watch", move || {
+                Self::try_to_start(&owner, &engine)
+            });
         }
     }
 
-    fn start_later(&self, engine: &Arc<SyncEngine>) {
-        let owner = Arc::downgrade(&self.owner);
-        let engine = Arc::downgrade(engine);
-        let timed =
-            crate::counted::schedule_under("sync folder watch", TRY_AGAIN_AFTER, move || {
-                let (Some(owner), Some(engine)) = (owner.upgrade(), engine.upgrade()) else {
-                    return;
-                };
-                if !owner.0.state.lock().closed {
-                    Self { owner }.start(&engine);
-                }
-            });
-        if !timed {
-            log::warn!("[sync] the sync folder is only checked now and then until Ardia restarts");
+    fn try_to_start(owner: &Weak<CloseOnDrop>, engine: &Weak<SyncEngine>) -> Start {
+        let (Some(owner), Some(running)) = (owner.upgrade(), engine.upgrade()) else {
+            return Start::Settled;
+        };
+        let watched = Weak::clone(engine);
+        let closed = owner.0.state.lock().closed;
+        let watch = Self { owner };
+        if closed || watch.start_with(&running, move || Self::watcher(&watched)) {
+            Start::Settled
+        } else {
+            Start::Refused
         }
     }
 
@@ -564,6 +563,107 @@ mod tests {
         watch.settle();
         assert_eq!(builds.try_iter().count(), 1);
         assert!(!watcher.watching());
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Step {
+        Refuse,
+        Allow,
+        TimerFires,
+        FollowFolder,
+        Stop,
+        DropTheWatch,
+        DropTheEngine,
+    }
+
+    #[cfg(unix)]
+    const STEPS: [Step; 7] = [
+        Step::Refuse,
+        Step::Allow,
+        Step::TimerFires,
+        Step::FollowFolder,
+        Step::Stop,
+        Step::DropTheWatch,
+        Step::DropTheEngine,
+    ];
+
+    #[cfg(unix)]
+    fn state_after(steps: &[Step]) -> (bool, bool, bool, bool, bool, bool) {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let (_store, engine) = enabled_engine(data.path(), folder.path());
+        let watch = SyncFolderWatch::default();
+        let requests = Arc::clone(&watch.owner.0);
+        let (weak_watch, weak_engine) = (Arc::downgrade(&watch.owner), Arc::downgrade(&engine));
+        let (mut watch, mut engine) = (Some(watch), Some(engine));
+        let start = || SyncFolderWatch::try_to_start(&weak_watch, &weak_engine);
+        let mut started = false;
+        let mut stopped = false;
+        requests.state.lock().refuses_threads = true;
+        let mut pending = start() == Start::Refused;
+        for step in steps {
+            match step {
+                Step::Refuse => requests.state.lock().refuses_threads = true,
+                Step::Allow => requests.state.lock().refuses_threads = false,
+                Step::TimerFires if pending => {
+                    let gone = stopped || watch.is_none() || engine.is_none();
+                    let refuses = requests.state.lock().refuses_threads;
+                    pending = start() == Start::Refused;
+                    assert_eq!(pending, !gone && refuses, "{steps:?}");
+                    started = !gone && !refuses;
+                }
+                Step::TimerFires => {}
+                Step::FollowFolder => watch.iter().for_each(SyncFolderWatch::follow_folder),
+                Step::Stop => {
+                    stopped = true;
+                    watch
+                        .iter()
+                        .for_each(|watch| SyncFolderWatch::stop(watch.stop_handle()));
+                }
+                Step::DropTheWatch => drop(watch.take()),
+                Step::DropTheEngine => drop(engine.take()),
+            }
+            if started && let (Some(watch), Some(_), false) = (&watch, &engine, stopped) {
+                watch.settle();
+                assert_eq!(watch.watched().as_deref(), folder.path().to_str());
+            }
+        }
+        let end = |watch: SyncFolderWatch| {
+            SyncFolderWatch::stop(watch.stop_handle());
+            if started {
+                watch.wait_for_end();
+            }
+            assert_eq!(watch.watched(), None, "{steps:?}");
+        };
+        let refuses = requests.state.lock().refuses_threads;
+        let state = (
+            started,
+            stopped,
+            pending,
+            refuses,
+            watch.is_some(),
+            engine.is_some(),
+        );
+        watch.into_iter().for_each(end);
+        assert_eq!(start(), Start::Settled, "a start after the end: {steps:?}");
+        state
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_order_of_refusals_stops_and_drops_leaves_a_sync_folder_watch_waiting_or_running() {
+        let mut seen = std::collections::HashSet::from([state_after(&[])]);
+        let mut paths = vec![Vec::new()];
+        while let Some(path) = paths.pop() {
+            for step in STEPS {
+                let next = [path.as_slice(), &[step]].concat();
+                if seen.insert(state_after(&next)) {
+                    paths.push(next);
+                }
+            }
+        }
+        assert!(seen.len() >= 32, "only {} states", seen.len());
     }
 
     #[cfg(unix)]

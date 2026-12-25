@@ -94,10 +94,24 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         assert_eq!(state["frame_source"]["paused"], false, "{state}");
     }
 
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert!(window.recover_frame_source());
         run_main_queue(0.4);
     }
+    let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold the fetch");
+    assert!(window.recover_frame_source());
+    run_main_queue(0.1);
+    assert_eq!(
+        layer_of(view),
+        layer,
+        "the old picture stays until the new layer has one"
+    );
+    drop(hold);
+    assert!(
+        run_main_queue_until(|| layer_of(view) != layer),
+        "the first frame brings the new layer: {}",
+        window.debug_state()
+    );
     let revived_from = link_frames.get();
     assert!(
         !link_delivers || keeps_drawing(),
@@ -105,7 +119,6 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         link_frames.get() - revived_from,
         window.debug_state()
     );
-    assert_ne!(layer_of(view), layer, "the window draws into a new layer");
     assert_eq!(looks(layer_of(view)), looked);
     let positions = pages.each_ref().map(|page| unsafe {
         let page = layer_of(Retained::as_ptr(page).cast_mut());

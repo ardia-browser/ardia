@@ -870,6 +870,7 @@ pub(crate) struct MacWindowState {
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
     silent_links: silent_links::SilentLinks,
+    renewed_layer_unseen: bool,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -1408,6 +1409,10 @@ impl MacWindowState {
     }
 
     fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
+        if self.renewed_layer_unseen {
+            self.request_direct_frame(window_state);
+            return;
+        }
         let attached = matches!(
             &self.frame_source,
             FrameSource::Metal(frames) if frames.is_attached()
@@ -1419,7 +1424,10 @@ impl MacWindowState {
     }
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
-        if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
+        if self.closed.load(Ordering::Acquire)
+            || self.renewed_layer_unseen
+            || !self.is_occlusion_visible()
+        {
             return;
         }
         #[cfg(feature = "test-support")]
@@ -1634,12 +1642,11 @@ impl MacWindowState {
         }
     }
 
-    fn renew_layer(&mut self) -> Option<*mut AnyObject> {
-        if !matches!(self.frame_source, FrameSource::Metal(_)) || !self.renderer.renew_layer() {
-            return None;
+    fn renew_layer(&mut self) {
+        if matches!(self.frame_source, FrameSource::Metal(_)) && self.renderer.renew_layer() {
+            self.drawable_acquisition.forget_layer();
+            self.renewed_layer_unseen = true;
         }
-        self.drawable_acquisition.forget_layer();
-        Some(self.renderer.layer_ptr().cast())
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -1744,6 +1751,30 @@ impl MacWindowState {
 }
 
 pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMarker);
+
+fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) {
+    let (view, renewed) = {
+        let mut lock = window_state.lock();
+        if !std::mem::take(&mut lock.renewed_layer_unseen) {
+            return;
+        }
+        let Some(layer) = lock.renderer.layer() else {
+            return;
+        };
+        (lock.native_view, layer.retain())
+    };
+    liquid_glass::with_disabled_actions(|| unsafe {
+        let shown: Option<Retained<objc2_quartz_core::CALayer>> = msg_send![view.as_ref(), layer];
+        if let Some(shown) = shown {
+            renewed.setGeometryFlipped(shown.isGeometryFlipped());
+            renewed.setFrame(shown.frame());
+            for inner in shown.sublayers().iter().flat_map(|layers| layers.to_vec()) {
+                renewed.addSublayer(&inner);
+            }
+        }
+        let _: () = msg_send![view.as_ref(), setLayer: &*renewed];
+    });
+}
 
 fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let mut lock = window_state.lock();
@@ -2085,6 +2116,7 @@ impl MacWindow {
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
                 silent_links: silent_links::SilentLinks::default(),
+                renewed_layer_unseen: false,
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -2625,6 +2657,7 @@ impl MacWindow {
             this.last_present_deferred = false;
             let native_view_layout = this.deferred_presents.supersede_all(native_view_layout);
             drop(this);
+            show_renewed_layer(&self.0);
             native_views::apply_layout(&self.0, native_view_layout);
             if needs_idle_park {
                 schedule_idle_park(&self.0);
@@ -3734,6 +3767,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn recover_frame_source(&self) -> bool {
+        show_renewed_layer(&self.0);
         let mut lock = self.0.lock();
         if !renderer_health::may_recover(&lock) {
             return false;
@@ -3755,12 +3789,8 @@ impl PlatformWindow for MacWindow {
         if lock
             .silent_links
             .needs_new_layer(std::time::Instant::now())
-            && let Some(layer) = lock.renew_layer()
         {
-            let view = lock.native_view;
-            drop(lock);
-            let _: () = unsafe { msg_send![view.as_ptr(), setLayer: layer] };
-            lock = self.0.lock();
+            lock.renew_layer();
         }
         lock.start_display_link(&self.0);
         let armed = lock.frame_source_running() || lock.commit_request.is_pending();

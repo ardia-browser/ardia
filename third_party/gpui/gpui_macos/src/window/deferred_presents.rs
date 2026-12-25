@@ -283,6 +283,7 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     let presented_with_transaction = lock.renderer.presents_with_transaction();
     lock.renderer.set_presents_with_transaction(true);
     drop(lock);
+    super::show_renewed_layer(window_state);
     super::liquid_glass::with_disabled_actions(|| {
         present.present();
         native_views::apply_layout(window_state, layout);

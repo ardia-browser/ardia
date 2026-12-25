@@ -1,10 +1,10 @@
 # Engine API: the one C ABI between Chromium and the GPUI app on Linux and Windows
 
 The GPUI app (`crates/ardia-app`) drives Chromium through one C table, `ArdiaEngineApi`, on Linux and Windows.
-The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../crates/ardia-engine/include/ardia_engine_api.h);
+The canonical header is [`crates/ardia-engine/include/ardia_engine_api.h`](../../crates/ardia-engine/include/ardia_engine_api.h);
 its Rust mirror is `crates/ardia-engine/src/engine_api.rs`. The header lives in the crate, not under `engine/`, so
 changing it never moves an engine key; an engine copies it when it builds against a new version
-(`scripts/windows/engine/src/ardia/win/public/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
+(`scripts/windows/engine/inputs/EngineApi.h` on Windows, its Linux twin under `engine/ardiacore-linux`).
 
 macOS keeps its own bridge (`crates/ardia-engine/src/macos/bridge.h`), but this API is shaped after it: the same
 process model, the same JSON `op` payloads, the same event names. A command or event that exists on the Mac means

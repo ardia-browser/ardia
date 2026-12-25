@@ -148,41 +148,66 @@ const LANES: [(Lane, Lane); 3] = [
     (Lane::Folder, Lane::Row),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    SetPin,
+    PinTabs,
+    OutOfTheFolder,
+    MoveTabs,
+}
+
+const HOWS: [How; 4] = [
+    How::SetPin,
+    How::PinTabs,
+    How::OutOfTheFolder,
+    How::MoveTabs,
+];
+
+impl How {
+    fn unpins_a_half_in(self, lane: Lane) -> bool {
+        match self {
+            How::SetPin => lane == Lane::Row,
+            How::PinTabs => true,
+            How::OutOfTheFolder => lane == Lane::Folder,
+            How::MoveTabs => false,
+        }
+    }
+}
+
 #[test]
 fn a_half_unpinned_in_one_window_is_not_pinned_again_by_the_other() {
     let mut wrong = Vec::new();
     for (lead_in, half_from) in LANES {
         for made_in in [0, 1] {
             for loaded in [true, false] {
-                let mut unpinned = 0;
-                for way in ["set pin", "pin tabs", "out of the folder", "drag"] {
+                for how in HOWS {
                     let why = format!(
-                        "{lead_in:?}, from {half_from:?}, made in {made_in}, loaded {loaded}, {way}"
+                        "{lead_in:?}, from {half_from:?}, made in {made_in}, loaded {loaded}, {how:?}"
                     );
                     let mut p = Shared::split(lead_in, half_from, made_in, loaded);
+                    let before = p.places();
                     let (tab, tabs) = (p.half[1].clone(), vec![p.half[1].clone()]);
-                    let action = match way {
-                        "set pin" => Action::SetPin { tab, pin: None },
-                        "pin tabs" => Action::PinTabs { tabs, pin: None },
-                        "out of the folder" => Action::RemoveFromGroups { tabs },
-                        _ => Action::MoveTabs {
+                    p.w.act(match how {
+                        How::SetPin => Action::SetPin { tab, pin: None },
+                        How::PinTabs => Action::PinTabs { tabs, pin: None },
+                        How::OutOfTheFolder => Action::RemoveFromGroups { tabs },
+                        How::MoveTabs => Action::MoveTabs {
                             tabs,
                             window: p.windows[1].clone(),
                             before: Some(p.ordinary.clone()),
                         },
-                    };
-                    if p.w.try_act(action).is_err() {
-                        continue;
-                    }
+                    });
                     check_invariants(&p.w.state);
-                    if p.places()[1] != "unpinned" {
+                    p.keeps_every_page(&why);
+                    if !how.unpins_a_half_in(lead_in) {
+                        assert_eq!(p.places(), before, "{why}: it stays pinned");
+                        assert_eq!(p.pinned_halves(), 2, "{why}");
                         continue;
                     }
-                    unpinned += 1;
+                    assert_eq!(p.places()[1], "unpinned", "{why}");
                     if p.pinned_halves() != 0 {
                         wrong.push(why.clone());
                     }
-                    p.keeps_every_page(&why);
                     let window = Some(p.windows[1].clone());
                     let _ = p.w.try_act(Action::ReopenClosed { window });
                     if p.pinned_halves() != 0 {
@@ -193,7 +218,6 @@ fn a_half_unpinned_in_one_window_is_not_pinned_again_by_the_other() {
                         wrong.push(format!("{why}, then restarted"));
                     }
                 }
-                assert!(unpinned > 0, "{lead_in:?} {half_from:?}");
             }
         }
     }

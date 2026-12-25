@@ -78,11 +78,13 @@ class LinuxLinkGestureGate {
   static constexpr double kGestureLifetime = 10;
   static constexpr double kFallbackLifetime = 60;
   static constexpr double kDropLifetime = 2;
+  static constexpr double kPlainClickLifetime = 2;
   void NotePress(uintptr_t surface);
   void NoteRelease(uintptr_t surface, int flags, double now, std::optional<LinuxLinkPoint> point,
                    bool ends_drag = false);
   void Forget(uintptr_t surface);
   LinuxLinkDecision Decide(const LinuxLinkRequest& request, const LinuxPageOptions& options);
+  bool PlainClick(uintptr_t surface, double now) const;
   uintptr_t DragSource() const { return press_open_ ? press_surface_ : 0; }
   void NoteDrop(uintptr_t target);
   void NoteDragEnded(uintptr_t surface, double now);

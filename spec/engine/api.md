@@ -459,7 +459,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `renderer.efficiency` | `{key}` | `{ok, renderer}` | renderer telemetry | `tab_call` | Win |
 | `renderer.efficiencyCounts` | `{}` | `{ok, counts}` | renderer telemetry | `engine_call` | Win |
 | `autoplay.everywhere` | `{enabled}` | `{ok, everywhere}`: the setting now in force | autoplay setting | `profile_call` | Win |
-| `peek.config` | `{peek?, split?, otherSitePages?}` | the config | link peek | `engine_call` | Win |
+| `peek.config` | `{peek?, split?, otherSitePages?}` | the config | link peek | `engine_call` | Win, Linux |
 | `profile.release` | `{profile}` | `{ok}` | `ProfileCommand::Release` | `profile_call {op:"release"}` | Win |
 | `app.quit` | `{}` | `{ok}` then quits | `quit` | `engine_call {op:"quit"}` | Win |
 
@@ -630,7 +630,7 @@ Good to know:
 | Topic | Payload | Decoded by | Status |
 |---|---|---|---|
 | `tab` | `{key, name, data}` | `DesktopShared::deliver_tab` (tab state the app tracks itself) | Win |
-| `tab.opened` | `{adopt, url, foreground, window, profile, opener, popup?, parent, fromClick, point?, targetWindow?, before?}`; `targetWindow` (a window handle) and `before` (a tab key or null) place an extension's `tabs.create` | `deliver_offer` → `EngineEvent::TabOffered` | Win |
+| `tab.opened` | `{adopt, url, foreground, window, profile, opener, popup?, parent, fromClick, mouseClick?, point?, targetWindow?, before?}`; `mouseClick` (Linux) means the click behind `fromClick` was a left mouse-up with no keys held in the last 2 s; Windows leaves it out, because the app sees the mouse itself there; `targetWindow` (a window handle) and `before` (a tab key or null) place an extension's `tabs.create` | `deliver_offer` → `EngineEvent::TabOffered` | Win |
 | `extensionMoveTabs` / `extensionCreateWindow` / `extensionUpdateWindow` / `extensionRemoveWindow` | `{request, tabs, window, before}` / `{request, tabs, urls, focused, state, type, profile, incognito}` / `{request, window, focused?, state?}` / `{request, window, profile}`; tabs as keys, windows as handles, `profile` as a name: the profile of the `chrome.windows` window being removed, so the app refuses a window that also holds another profile's engine tabs; a created window whose only tab has no engine tab (the blank New Tab) is a window with no tabs until its first engine tab arrives, and `windows.update` with `left`, `top`, `width` or `height` fails in the host without a request | `deliver_extension_request` → `EngineEvent::ExtensionWindowRequest` (`Unresolvable` for an unknown key or handle); the app applies it and lists `request` in a snapshot's `done`, or sends `extensionRequestFailed`; a removal is never listed in `done` (its window is gone): the host answers it once the window leaves the registry, or with "Ardia did not apply the request" if the window is still registered after 3 s, and a later removal of that window then sends no second answer | Linux |
 | `engine` | `{topic, payload}`: an `ac_*` service event, `profile` as a directory name | `abi::decode_service_event` (downloads, `ServiceEvent`) | Win |
 | `relaunch` | `{urls}` | `deliver_relaunch` → `EngineEvent::OpenUrls` with links, `EngineEvent::WindowRequested` with none (Linux sends bridge `openUrls`/`openWindow` instead) | Win |

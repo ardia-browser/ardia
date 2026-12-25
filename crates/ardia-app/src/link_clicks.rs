@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use ardia_engine::{EngineTabId, PageMessage};
+use ardia_engine::{EngineTabId, OfferClick, PageMessage};
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -337,15 +337,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_offered_link_click(&self, offer: &ardia_engine::TabOffer) {
-        let Some(opener) = offer.opener.filter(|_| offer.from_click) else {
+        let clicked = offer.click != OfferClick::None;
+        let Some(opener) = offer.opener.filter(|_| clicked) else {
             return;
         };
+        let now = Instant::now();
+        if offer.click == OfferClick::PlainMouse {
+            crate::peek_links::note_mouse_up(0, now);
+        }
         self.bridge
             .lock()
             .link_notes
             .entry(opener)
             .or_default()
-            .note(&offer.url, false, Instant::now());
+            .note(&offer.url, false, now);
     }
 
     pub(crate) fn shelve_blocked_link_peek(&self, event: &ardia_engine::EngineEvent) {

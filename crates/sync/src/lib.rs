@@ -1602,6 +1602,7 @@ impl SyncEngine {
             .unwrap_or_else(|| CycleView::new(&self.host, self.host.state()));
         let state = view.state();
         CycleContext {
+            configured: Default::default(),
             removed_profile_keys: Arc::new(links::removed_record_keys(&doc, &inner.scopes, &state)),
             removed_device_keys: Arc::new(links::removed_device_keys(&doc, &inner.scopes)),
             keys: self.keys.keys(),
@@ -1631,7 +1632,7 @@ impl SyncEngine {
         adapters: &mut [Box<dyn state::sync_engine::Adapter>],
         view: Option<&Arc<CycleView>>,
     ) -> Result<u64, TransportError> {
-        let history = scope != APP_SCOPE;
+        let history = scope.starts_with("p:");
         let quitting = self.quitting.clone();
         let hold = move || quitting.load(Ordering::Acquire);
         let Inner {
@@ -1800,7 +1801,8 @@ impl SyncEngine {
         let hook = self.hooks.lock().snapshot_taken.clone();
         #[cfg(test)]
         hook.into_iter().for_each(|hook| hook());
-        let cx = self.context(inner, device, Some(&view));
+        let mut cx = self.context(inner, device, Some(&view));
+        let config_pending = self.sync_profile_config(inner, vault, &mut cx, retiring)?;
         let mut app_list = adapters::app_adapters(&cx, retiring);
         self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
@@ -1829,14 +1831,8 @@ impl SyncEngine {
                 return Err(TransportError::Failed(problem.to_string()));
             }
         }
-        let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
-        let links_now: Vec<(String, state::sync::ProfileLink)> = inner
-            .doc
-            .lock()
-            .profiles
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let mut pending = config_pending + inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        let links_now = inner.doc.lock().profiles.clone();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1866,12 +1862,13 @@ impl SyncEngine {
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)
-                && cx.type_synced("extensions", &profile)
+                && cx.types_synced("extensions")
+                && let Some(data) = cx.data_profile(&profile)
             {
                 let state = inner.scopes.get(&scope);
                 if let Some(state) = state.filter(|state| !state.waits_for_lost_files()) {
                     let visible = state.visible(adapters::extensions::EXTENSION);
-                    adapters::extensions::reconcile(&cx, &profile, &visible);
+                    adapters::extensions::reconcile(&cx, &data, &visible);
                     view.refresh();
                 }
             }
@@ -2807,7 +2804,9 @@ fn reseed_one(
             Ok(())
         };
         let mut options = ScopeOptions {
-            expired: (scope != APP_SCOPE).then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
+            expired: scope
+                .starts_with("p:")
+                .then_some(&expired as &dyn Fn(&str, &Value, i64) -> bool),
             persist: Some(Box::new(persist)),
             before_durable: Some(Box::new(before_durable)),
             ..ScopeOptions::default()

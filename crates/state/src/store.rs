@@ -154,6 +154,7 @@ struct Shared {
 }
 
 pub struct BrowserStore {
+    profile_dir: Option<DataDir>,
     shared: Arc<Shared>,
     persister: Option<BackgroundThread>,
     clock: Box<dyn Fn() -> Millis + Send + Sync>,
@@ -210,7 +211,10 @@ pub fn load_state(
                         .collect()
                 })
                 .ok();
-            let loaded = session::load(dir, options, now, |data| BrowserState::hydrate(data, now));
+            let loaded = session::load(dir, options, now, |mut data| {
+                crate::persistence::profile_config::restore(dir, &mut data);
+                BrowserState::hydrate(data, now)
+            });
             let downloads = match downloads {
                 Some(handle) => handle
                     .join()
@@ -287,6 +291,7 @@ impl BrowserStore {
         clock: impl Fn() -> Millis + Send + Sync + 'static,
     ) -> Self {
         BrowserStore {
+            profile_dir: None,
             shared: Self::with_shared(state, ids, false, None),
             persister: None,
             clock: Box::new(clock),
@@ -302,12 +307,15 @@ impl BrowserStore {
             true,
             Some(Arc::clone(files.dir().fence())),
         );
-        let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
+        let initial = Arc::clone(&shared.published.latest().state);
+        save::seed_profiles(&shared, &files, &initial);
+        let pin_guard = PinGuard::new(initial);
         let worker = Arc::clone(&shared);
         let persister = BackgroundThread::spawn("ardia-state-save", move || {
             persist_loop(&worker, files, pin_guard)
         })?;
         let store = BrowserStore {
+            profile_dir: Some(dir.clone()),
             shared,
             persister: Some(persister),
             clock: Box::new(now_ms),
@@ -449,7 +457,14 @@ impl BrowserStore {
             if !commits(&state) {
                 return Ok(None);
             }
-            let (next, outcome) = reduce(&state, &self.shared.ids)?;
+            let (mut next, mut outcome) = reduce(&state, &self.shared.ids)?;
+            if !state.settings.spaces_enabled
+                && next.settings.spaces_enabled
+                && let Some(dir) = &self.profile_dir
+            {
+                crate::persistence::profile_config::enable(dir, &mut next);
+                outcome.changes.topics = outcome.changes.topics | Topics::PROFILES;
+            }
             if outcome.changes.is_empty() {
                 return Ok(Some(outcome));
             }

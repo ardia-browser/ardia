@@ -56,6 +56,10 @@ fn settings(
 ) {
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();
+    host.dispatch(state::Action::UpdateSettings {
+        patch: state::settings::SettingsPatch::new().set("containersEnabled", true),
+        from_sync: false,
+    });
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("main");
     let shared: Arc<dyn UiHost> = host.clone();

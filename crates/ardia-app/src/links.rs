@@ -41,6 +41,26 @@ impl LinkPlan {
 pub(crate) struct LinkOrigin {
     pub return_to: Option<crate::little_handoff::LinkReturn>,
     pub activation: ardia_engine::LinkActivation,
+    pub at_launch: bool,
+    pub notice: bool,
+}
+
+impl LinkOrigin {
+    pub fn at_launch() -> Self {
+        Self {
+            at_launch: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<ardia_engine::LinkActivation> for LinkOrigin {
+    fn from(activation: ardia_engine::LinkActivation) -> Self {
+        Self {
+            activation,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

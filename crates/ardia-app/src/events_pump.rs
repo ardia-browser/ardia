@@ -1354,7 +1354,7 @@ impl AppCoordinator {
                         url,
                         crate::links::Batch { index, len, id },
                         front_incognito.clone(),
-                        activation.take_for_link(),
+                        activation.take_for_link().into(),
                     );
                 }
             }

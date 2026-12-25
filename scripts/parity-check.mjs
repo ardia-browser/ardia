@@ -48,6 +48,7 @@ export const NOT_APPLICABLE_REASONS = new Map([
   ["apple-events-exist-only-on-macos", ["windows", "linux"]],
   ["chromium-always-autoscrolls-on-windows", ["windows"]],
   ["force-touch-trackpads-are-mac-hardware", ["windows", "linux"]],
+  ["launch-services-brings-the-app-forward-first", ["macos"]],
   ["liquid-glass-is-an-apple-material", ["windows", "linux"]],
   ["macos-draws-its-own-window-buttons", ["macos"]],
   ["metalfx-is-an-apple-framework", ["windows", "linux"]],

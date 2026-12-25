@@ -277,6 +277,7 @@ impl AppCoordinator {
                     } else {
                         link.activation
                     },
+                    ..Default::default()
                 };
                 self.create_planned_link(link.url.into(), plan, &opened, private, origin);
             }

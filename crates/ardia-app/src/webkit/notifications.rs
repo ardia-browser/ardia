@@ -1441,6 +1441,10 @@ impl AppCoordinator {
             self.open_handoff_notice(response, activate);
             return true;
         }
+        if response.id == crate::background_links::NOTICE_ID {
+            self.open_background_link(response, activate);
+            return true;
+        }
         if response.id == super::notification_hub::ENGINE_RESPONSE_ID {
             activate(&response.action);
             ardia_telemetry::counts::count("worker_notification_responses");

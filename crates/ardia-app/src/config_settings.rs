@@ -8,7 +8,6 @@ use ardia_state::shortcuts::{Platform, Shortcut, default_sources};
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
-use excluded::EXCLUDED;
 
 mod excluded;
 
@@ -174,6 +173,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
+    ("openLinksInBackground", "must be true or false"),
     ("openLinksInApps", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
@@ -238,7 +238,7 @@ pub fn checked(
 ) -> ConfigSettings {
     let mut out = ConfigSettings::default();
     for (key, value) in given {
-        if EXCLUDED.contains(&key.as_str()) {
+        if excluded::EXCLUDED.contains(&key.as_str()) {
             out.problems
                 .push(format!("{label}: {key} can't be set from a file"));
             continue;

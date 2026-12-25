@@ -83,6 +83,7 @@
   "tabs.slidingTabHighlight": ["sliding tab indicator", "tab indicator", "selected tab", "active tab", "animation", "tab animation", "motion", "glide", "slide"],
   "tabs.afterClosingTab": ["close tab", "closing", "closing tab", "closing a tab", "tab closing", "tab close", "after closing", "after close", "close behavior", "close behaviour", "cmd w", "next tab", "previous tab", "tab above", "tab to the left", "tab below", "tab to the right", "neighbour", "neighbor", "adjacent", "adjacent tab", "last used", "previously active", "focus", "select", "activate", "mru", "arc", "chrome", "firefox"],
   "tabs.openLinksInLittleArdia": ["little ardia", "little arc", "arc", "little window", "small window", "mini window", "external links", "links from other apps", "open links", "discord", "slack", "mail", "messages"],
+  "tabs.openLinksInBackground": ["background", "behind", "quietly", "silent", "stay", "steal focus", "external links", "links from other apps", "notification"],
   "tabs.littleArdiaOpensNewTabLinks": ["target blank", "new tab", "links", "inside", "little ardia", "load right there", "behind", "command click"],
   "tabs.littleArdiaShortcutFromAnyApp": ["global shortcut", "global hotkey", "hotkey", "shortcut", "any app", "other apps", "system wide", "option command n", "new little ardia window", "in front", "keeps the shortcut"],
   "tabs.littleArdiaStaysOnTop": ["always on top", "float", "floating", "in front", "stays on top", "keep window on top", "behind", "little arc", "little ardia", "normal window", "focus"],

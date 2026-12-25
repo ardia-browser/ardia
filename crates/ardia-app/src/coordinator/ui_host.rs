@@ -680,12 +680,6 @@ impl UiHost for AppCoordinator {
             .unwrap_or_default()
     }
 
-    fn set_access_toggle(&self, change: ardia_ui::plugins::disclosure::AccessChange) {
-        if let Some(manager) = self.plugins_v3() {
-            manager.set_toggle(&change.plugin, change.toggle, change.on, &change.reviewed);
-        }
-    }
-
     fn plugin_rows(&self) -> Vec<ardia_ui::host::PluginRow> {
         let v3 = self.plugins_v3();
         let route = plugin_route(v3.as_ref());

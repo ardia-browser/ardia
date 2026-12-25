@@ -3882,9 +3882,26 @@ test("the source path guard catches slash literals and variable paths but allows
   assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
 });
 
-function guardsMadeTooEarly(text) {
+const guardNames = (code) => [...code.matchAll(/\bDrop\s+for\s+(?:\w+::)*(\w+)/g)].map(([, name]) => name);
+
+const definesType = (code, name) => new RegExp(`\\b(?:struct|enum|union)\\s+${name}\\b`).test(code);
+
+function guardsMadeTooEarlyIn(files) {
+  const crateOf = (path) => path.split("/src/")[0];
+  const cleaned = files.map(({ path, text }) => ({ path, text, code: /\bDrop\s+for\b/.test(text) ? blankLiterals(withoutComments(text)) : "" }));
+  const guards = Map.groupBy(
+    cleaned.flatMap(({ path, code }) => guardNames(code).map((name) => ({ crate: crateOf(path), name, defined: definesType(code, name) }))),
+    ({ crate }) => crate,
+  );
+  return cleaned.filter(({ text }) => /\bthen_some\s*\(\s*(?:\w+::)*[A-Z]/.test(text)).flatMap(({ path, text }) => {
+    const elsewhere = (guards.get(crateOf(path)) ?? []).filter(({ name, defined }) => !defined || !definesType(text, name));
+    return guardsMadeTooEarly(text, elsewhere.map(({ name }) => name)).map((name) => `${path}: ${name}`);
+  });
+}
+
+function guardsMadeTooEarly(text, elsewhere = []) {
   const code = blankLiterals(withoutComments(text));
-  const guards = new Set([...code.matchAll(/\bDrop\s+for\s+(?:\w+::)*(\w+)/g)].map(([, name]) => name));
+  const guards = new Set([...guardNames(code), ...elsewhere]);
   const impls = [...code.matchAll(/\bimpl\b[^{};]*\{/g)].map((match) => {
     const open = match.index + match[0].length - 1;
     const header = match[0].slice(4, -1).replace(/^\s*<[^{}]*?>\s+/, "").split(/\bwhere\b/)[0];
@@ -3898,8 +3915,21 @@ function guardsMadeTooEarly(text) {
 }
 
 test("then_some never makes a value that cleans up when it is dropped (#16332)", () => {
-  const early = crateRustPaths.flatMap((path) => guardsMadeTooEarly(read(path)).map((name) => `${path}: ${name}`));
+  const gpuiRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "third_party/gpui/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter((path) => path && existsSync(join(root, path)));
+  assert.ok(gpuiRustPaths.length > 0);
+  const early = guardsMadeTooEarlyIn([...crateRustPaths, ...gpuiRustPaths].map((path) => ({ path, text: read(path) })));
   assert.deepEqual(early, [], "then_some makes its value before it checks, so a refused one still runs its cleanup: return None first");
+});
+
+test("the early guard check follows a guard into the other files of its crate", () => {
+  const made = "fn of(f: &Flag) -> Option<Guard> { f.free().then_some(Guard(f)) }";
+  const guard = "struct Guard(u8);\nimpl Drop for Guard { fn drop(&mut self) { clear(); } }";
+  const early = (...files) => guardsMadeTooEarlyIn(files.map(([path, text]) => ({ path, text })));
+  assert.deepEqual(early(["crates/a/src/guard.rs", guard], ["crates/a/src/use/deep.rs", made]), ["crates/a/src/use/deep.rs: Guard"]);
+  assert.deepEqual(early(["crates/a/src/cleanup.rs", guard.split("\n")[1]], ["crates/a/src/lib.rs", `struct Guard(u8);\n${made}`]), ["crates/a/src/lib.rs: Guard"]);
+  assert.deepEqual(early(["crates/a/src/guard.rs", guard], ["crates/a/src/plain.rs", `struct Guard(u8);\n${made}`]), [], "another type of the same name");
+  assert.deepEqual(early(["crates/a/src/guard.rs", guard], ["crates/b/src/lib.rs", made]), [], "another crate's type");
 });
 
 test("the early guard check tells guards from plain values", () => {

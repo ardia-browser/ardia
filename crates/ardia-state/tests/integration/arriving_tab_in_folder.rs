@@ -78,7 +78,7 @@ impl Scene {
                     tabs: vec![a.clone(), b.clone()],
                     orientation: Orientation::Horizontal,
                 });
-                after = b.clone();
+                after = b;
                 vec![made]
             }
             Place::PinnedRow => {
@@ -107,7 +107,7 @@ impl Scene {
         }
     }
 
-    fn from_little_ardia(&mut self) -> TabId {
+    fn open_from_little_ardia(&mut self) -> TabId {
         let little = self
             .w
             .act(Action::OpenWindow {
@@ -124,7 +124,7 @@ impl Scene {
         page
     }
 
-    fn from_peek(&mut self, behind: bool) -> TabId {
+    fn open_from_peek(&mut self, behind: bool) -> TabId {
         let page = self
             .w
             .act(Action::OpenPeek {
@@ -176,7 +176,7 @@ fn a_little_ardia_page_lands_where_a_new_tab_does() {
             let case = format!("{place:?} {position:?}");
             let mut s = Scene::new(place, position);
             let mut twin = Scene::new(place, position);
-            let page = s.from_little_ardia();
+            let page = s.open_from_little_ardia();
             let new = twin
                 .w
                 .act(Action::NewTab {
@@ -203,7 +203,7 @@ fn a_peek_opened_as_a_tab_joins_its_source_folder_whatever_new_tabs_do() {
             for behind in [false, true] {
                 let case = format!("{place:?} {position:?} behind {behind}");
                 let mut s = Scene::new(place, position);
-                let page = s.from_peek(behind);
+                let page = s.open_from_peek(behind);
                 let front = if behind { &s.current } else { &page };
                 assert_eq!(&s.w.active(&s.win), front, "{case}");
                 if place.in_an_ordinary_folder() {

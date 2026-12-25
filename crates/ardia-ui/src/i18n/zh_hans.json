@@ -108,6 +108,8 @@
  "Use Ardia’s light or dark mode in every profile": "所有个人资料均使用 Ardia 的浅色或深色模式",
  "Uses Tabs › Links in the last profile you used.": "使用上次个人资料的“标签页 › 链接”设置。",
  "Your plugins": "你的插件",
+ "{count} replaced": "已替换 {count} 处",
+ "{count} replaced, {left} left": "已替换 {count} 处，剩余 {left} 处",
  "{count} selected": "已选 {count} 项",
  " {keys} toggles.": " 按 {keys} 切换。",
  " {keys} toggles it.": " 按 {keys} 可切换。",

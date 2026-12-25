@@ -1776,7 +1776,7 @@ pub struct ReplaceNote {
 }
 
 impl ReplaceNote {
-    pub fn of(field: bool, count: u32, all: bool, at_ms: i64) -> Option<ReplaceNote> {
+    pub fn of(field: bool, count: u32, left: u32, all: bool, at_ms: i64) -> Option<ReplaceNote> {
         if !field {
             return Some(ReplaceNote {
                 text: "Not in a text field".to_owned(),
@@ -1788,10 +1788,13 @@ impl ReplaceNote {
             return None;
         }
         Some(ReplaceNote {
-            text: if count > 0 {
-                format!("{count} replaced")
-            } else {
-                "No matches".to_owned()
+            text: match (count, left) {
+                (0, 0) => "No matches".to_owned(),
+                (_, 0) => crate::i18n::tf("{count} replaced", &[("count", &count.to_string())]),
+                _ => crate::i18n::tf(
+                    "{count} replaced, {left} left",
+                    &[("count", &count.to_string()), ("left", &left.to_string())],
+                ),
             },
             error: count == 0,
             at_ms,

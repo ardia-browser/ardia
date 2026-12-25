@@ -97,10 +97,13 @@ class SearchPullTest {
         )) assertEquals("$translation at $velocity", dismisses, SearchDismiss.shouldDismiss(translation, velocity, 874f))
         val iphone = File("../../iphone/ArdiaUI/Sources/ArdiaSearch/Model/SearchOutcome.swift").readText()
         val android = File("src/main/kotlin/com/ardia/android/ui/SearchPull.kt").readText()
+        fun here(name: String) = Regex("""val $name = (-?[\d.]+)f""").find(android)!!.groupValues[1].toFloat()
         for ((swift, kotlin) in mapOf("keyboardRelease" to "KEYBOARD_RELEASE", "flingVelocity" to "FLING_VELOCITY", "keepVelocity" to "KEEP_VELOCITY", "projection" to "PROJECTION")) {
             val there = Regex("""let $swift: CGFloat = (-?[\d.]+)""").find(iphone)!!.groupValues[1].toFloat()
-            assertEquals(swift, there, Regex("""val $kotlin = (-?[\d.]+)f""").find(android)!!.groupValues[1].toFloat())
+            assertEquals(swift, there, here(kotlin))
         }
+        val farEnough = Regex("""return translation \+ projection \* velocity >= min\(height \* ([\d.]+), ([\d.]+)\)""").find(iphone)!!.groupValues.drop(1).map(String::toFloat)
+        assertEquals(farEnough, listOf(here("HEIGHT_SHARE"), here("FAR_ENOUGH")))
     }
 
     private fun show(): Float {

@@ -1,7 +1,6 @@
 import type { Daylight } from "./daylight.ts";
 import type { Mat4 } from "./matrix.ts";
 import { MOB_CONTACTS, MOB_FLOATS, MOB_PART_LIMIT, MOB_PX } from "./mobs.ts";
-import { hash12, valueNoise } from "./noise.ts";
 
 export const TILE = 16;
 const STROKE_TILES = 2;
@@ -142,12 +141,14 @@ export class MovedParts {
   private count = 0;
   private readonly contacts = new Float32Array(MOB_CONTACTS * 4);
   private contactCount = 0;
+  private readonly shadow = new Float32Array(2);
 
-  keep(parts: Float32Array, count: number, contacts: Float32Array, contactCount: number) {
+  keep(parts: Float32Array, count: number, contacts: Float32Array, contactCount: number, shadow: Float32Array) {
     this.parts.set(parts.subarray(0, count * MOB_FLOATS));
     this.count = count;
     this.contacts.set(contacts.subarray(0, contactCount * 4));
     this.contactCount = contactCount;
+    this.shadow.set(shadow);
   }
 
   mark(tiles: DirtyTiles, parts: Float32Array, count: number, contacts: Float32Array, contactCount: number, shadow: Float32Array, view: Mat4, focal: number, project: Project, ground: (x: number, z: number) => number) {
@@ -159,16 +160,18 @@ export class MovedParts {
       this.parts.set(parts.subarray(at, at + MOB_FLOATS), at);
     }
     this.count = count;
+    const turned = Math.hypot(shadow[0] - this.shadow[0], shadow[1] - this.shadow[1]) > PLACE_SLACK;
     for (let i = 0; i < Math.max(contactCount, this.contactCount); i++) {
       const at = i * 4;
-      let moved = i >= contactCount || i >= this.contactCount;
+      let moved = turned || i >= contactCount || i >= this.contactCount;
       for (let k = at; k < at + 4 && !moved; k++) moved = Math.abs(contacts[k] - this.contacts[k]) > PLACE_SLACK;
       if (!moved) continue;
-      if (i < this.contactCount) this.markContact(tiles, this.contacts, at, shadow, project, ground);
+      if (i < this.contactCount) this.markContact(tiles, this.contacts, at, this.shadow, project, ground);
       if (i < contactCount) this.markContact(tiles, contacts, at, shadow, project, ground);
       this.contacts.set(contacts.subarray(at, at + 4), at);
     }
     this.contactCount = contactCount;
+    if (turned) this.shadow.set(shadow);
   }
 
   private differs(parts: Float32Array, at: number) {
@@ -210,7 +213,7 @@ export class MovedParts {
   }
 }
 
-export function markGround(tiles: DirtyTiles, x: number, z: number, reach: number, project: Project, ground: (x: number, z: number) => number) {
+function markGround(tiles: DirtyTiles, x: number, z: number, reach: number, project: Project, ground: (x: number, z: number) => number) {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -272,21 +275,6 @@ export class Spot {
     for (const { x, y } of [this.last, body]) if (!Number.isNaN(x)) tiles.mark(x - radius, y - radius, x + radius, y + radius);
     this.keep(body);
   }
-}
-
-export function stubble(columns: number, rows: number, area: readonly number[], curve: number) {
-  const [near, far, rootWidth, slope] = area;
-  const roots: number[] = [];
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < columns; col++) {
-      const across = (col + hash12(col + 0.37, row + 0.37)) / columns;
-      const depth = ((row + hash12(col + 17.3, row + 17.3)) / rows) ** curve;
-      const z = 1 / (1 / near + (1 / far - 1 / near) * depth);
-      const x = (across * 2 - 1) * (rootWidth + z * slope);
-      if (valueNoise(x * 1.6, z * 1.6) * 0.5 + 0.5 > 0.555) roots.push(x, z);
-    }
-  }
-  return new Float32Array(roots);
 }
 
 export function sameView(a: Mat4, b: Mat4) {

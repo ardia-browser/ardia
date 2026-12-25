@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DirtyTiles, sameView, type Spans, TILE } from "./meadow/repaint.ts";
+import { DirtyTiles, MovedParts, sameView, type Spans, TILE } from "./meadow/repaint.ts";
 import { strokeOrder } from "./meadow/strokes.ts";
 
 const COLUMNS = 24;
@@ -87,4 +87,27 @@ test("a camera that moves at all forces a full repaint", () => {
     moved[i] += 1e-3;
     assert.equal(sameView(still, moved), false);
   }
+});
+
+test("a shadow that turns repaints where it was and where it is now, once", () => {
+  const moved = new MovedParts();
+  const parts = new Float32Array(0);
+  const contacts = Float32Array.of(12, 8, 0.5, 1);
+  const view = new Float32Array(16);
+  const project = (x: number, _: number, z: number) => ({ x: x * TILE, y: z * TILE });
+  const repaint = (shadow: Float32Array) => {
+    const tiles = new DirtyTiles();
+    tiles.resize(COLUMNS * TILE, ROWS * TILE);
+    tiles.begin();
+    moved.mark(tiles, parts, 0, contacts, 1, shadow, view, 1, project, () => 0);
+    tiles.finish();
+    return covered(tiles.scene);
+  };
+  const west = Float32Array.of(-3, 0);
+  const east = Float32Array.of(3, 0);
+  moved.keep(parts, 0, contacts, 1, west);
+  assert.equal(repaint(west).size, 0);
+  const turned = repaint(east);
+  for (const shadow of [west, east]) assert.ok(turned.has(8 * COLUMNS + Math.floor(12 + shadow[0] * 0.5 * 4.5)));
+  assert.equal(repaint(east).size, 0);
 });

@@ -17,7 +17,6 @@ import {
   framingFor,
   winterFraming,
   type Framing,
-  GRASS_DEPTH_CURVE,
   GRASS_FAR,
   GRASS_NEAR,
   GRASS_ROOT_WIDTH,
@@ -37,7 +36,7 @@ import { Wanderer } from "./wanderer";
 import type { Snowfall } from "./snow";
 import { SnowSurface } from "./snow-surface";
 import { WetPaint } from "./smear";
-import { DirtyTiles, markGround, MovedParts, Refresh, sameView, type Spans, Spot, stubble, TILE } from "./repaint";
+import { DirtyTiles, MovedParts, Refresh, sameView, type Spans, Spot, TILE } from "./repaint";
 import { STROKE_CORNERS, strokeOrder } from "./strokes";
 import { terrainIndices, terrainInset } from "./terrain";
 
@@ -240,7 +239,6 @@ const LOOK_REST = 0.004;
 const SOFT_MS = 100;
 const TRACK_REFRESH_MS = 100;
 const GRASS_EDGE_PX = 30;
-const STUBBLE_HEIGHT = 0.22;
 const RIPPLE_SECONDS = 1.7;
 const TRAIL_REACH = 0.06;
 const NO_LAND = [0, 0, 0, 0];
@@ -317,7 +315,6 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const moved = new MovedParts();
   const refresh = new Refresh();
   const spots = { sun: new Spot(), moon: new Spot() };
-  let blades: Float32Array | null = null;
   let grassTiles: Uint8Array | null = null;
   const wholeSpan = new Uint16Array(4);
   let softAt = -Infinity;
@@ -819,7 +816,6 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       bladeTable.area.every((value, i) => value === area[i]);
     if (same) return bladeTable!.drawn ? bladeTable : null;
     releaseTable(bladeTable);
-    if (snow && !cellTablesOff) blades = stubble(columns, rows, area, GRASS_DEPTH_CURVE);
     const table = createFloatTable(columns, rows, [gl.RGBA32F, gl.RGBA32F]);
     bladeTable = table && { ...table, columns, rows, area };
     releaseTable(bladeState);
@@ -1437,20 +1433,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     tiles.mark(Math.min(...seen.map(({ x }) => x)), Math.min(...seen.map(({ y }) => y)), Math.max(...seen.map(({ x }) => x)), Math.max(...seen.map(({ y }) => y)));
   };
 
-  const markGrass = (focal: number) => {
-    if (!blades) {
-      const edge = project(0, mobs.ground(0, GRASS_FAR), GRASS_FAR);
-      tiles.mark(0, (edge?.y ?? 0) - GRASS_EDGE_PX, cssWidth, cssHeight);
-      return;
-    }
-    for (let i = 0; i < blades.length; i += 2) {
-      const x = blades[i];
-      const z = blades[i + 1];
-      const root = project(x, mobs.ground(x, z), z);
-      if (!root) continue;
-      const height = (STUBBLE_HEIGHT * focal) / z;
-      tiles.mark(root.x - height * 0.6, root.y - height, root.x + height * 0.8, root.y + 3);
-    }
+  const markGrass = () => {
+    const edge = project(0, mobs.ground(0, GRASS_FAR), GRASS_FAR);
+    tiles.mark(0, (edge?.y ?? 0) - GRASS_EDGE_PX, cssWidth, cssHeight);
   };
 
   const planRepaint = (busy: boolean, now: number, light: Daylight, mobParts: number, hunt: ReturnType<BayHunt["advance"]> | null, tanHalfV: number) => {
@@ -1468,7 +1453,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const calm = !busy && still && !changed && paintReveal >= 1 && !charge && !!cellTable?.verified && !cellTablesOff && !(wet && !wet.settled) && (day.mode === "cycle" || day.mode === "rest");
     if (!calm || refresh.due(light, now, tracks > 0 ? TRACK_REFRESH_MS : Infinity)) {
       refresh.done(light, now);
-      moved.keep(mobs.data, mobParts, mobs.contacts, mobs.contactCount);
+      moved.keep(mobs.data, mobParts, mobs.contacts, mobs.contactCount, mobs.shadow);
       spots.sun.keep(bodies.sun);
       spots.moon.keep(bodies.moon);
       softAt = now;
@@ -1477,7 +1462,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     }
     if (!grassTiles) {
       tiles.begin();
-      markGrass(focal);
+      markGrass();
       grassTiles = tiles.copy();
     }
     tiles.begin();

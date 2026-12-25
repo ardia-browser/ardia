@@ -428,6 +428,7 @@ mod linux_host {
         a_window_builds_no_pipelines_until_it_draws(&host, &platform, &engine);
         a_page_waits_for_its_window_while_another_app_has_the_keys(&host, &platform, &engine);
         a_window_manager_can_give_a_dialog_the_keys_after_ardia_moved_them(&host, &platform);
+        a_window_opened_without_focus_stays_behind(&host, &platform, &engine);
         keys_nobody_holds_follow_the_pointer_out_of_ardia_and_back(&host, &platform, &engine);
         input_waiting_after_a_late_frame_goes_before_the_hosts_work(&host, &platform, &engine);
         if window_manager_runs(&engine) {
@@ -2218,6 +2219,109 @@ mod linux_host {
         engine.destroy_window(page).unwrap();
         engine.destroy_window(other_app).unwrap();
         engine.sync().unwrap();
+        host.pump_for(Duration::from_millis(50));
+    }
+
+    fn a_window_opened_without_focus_stays_behind(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let root = engine.setup().roots[0].root;
+        let root_events = engine.get_window_attributes(root).unwrap().reply().unwrap();
+        if root_events
+            .all_event_masks
+            .contains(xproto::EventMask::SUBSTRUCTURE_REDIRECT)
+        {
+            eprintln!("attached_linux: inactive windows skipped, a window manager places windows");
+            return;
+        }
+        let user_time = atom(engine, b"_NET_WM_USER_TIME");
+        let refuses_keys = |xid: xproto::Window| {
+            let property = engine
+                .get_property(false, xid, user_time, xproto::AtomEnum::CARDINAL, 0, 1)
+                .unwrap()
+                .reply()
+                .unwrap();
+            property.value32().and_then(|mut values| values.next()) == Some(0)
+        };
+        let order_of = |windows: &[xproto::Window]| {
+            let mut stacked = engine.query_tree(root).unwrap().reply().unwrap().children;
+            stacked.retain(|xid| windows.contains(xid));
+            stacked
+        };
+        let without_focus = || WindowParams {
+            focus: false,
+            ..window_params()
+        };
+        let (lone, lone_xid) = open_window_with(platform, 9201, without_focus());
+        host.pump_until(|| is_viewable(engine, lone_xid), "the lone window to map");
+        assert!(refuses_keys(lone_xid), "a window manager gives it no keys");
+        drop(lone);
+
+        let (front, front_xid) = open_window(platform, 9202);
+        assert!(!refuses_keys(front_xid));
+        let (behind, behind_xid) = open_window_with(platform, 9203, without_focus());
+        host.pump_until(
+            || is_viewable(engine, behind_xid),
+            "the second window to map",
+        );
+        host.pump_for(Duration::from_millis(50));
+        assert_eq!(
+            order_of(&[front_xid, behind_xid]),
+            [behind_xid, front_xid],
+            "the window that opened with focus stays in front"
+        );
+        focus_window(host, engine, behind_xid);
+        assert!(
+            !refuses_keys(behind_xid),
+            "a window that was given the keys can get them again"
+        );
+
+        engine
+            .change_window_attributes(
+                root,
+                &xproto::ChangeWindowAttributesAux::new()
+                    .event_mask(xproto::EventMask::SUBSTRUCTURE_REDIRECT),
+            )
+            .unwrap()
+            .check()
+            .unwrap();
+        engine_events(engine);
+        front.activate();
+        let (managed, managed_xid) = open_window_with(platform, 9204, without_focus());
+        let asked = Cell::new(None);
+        host.pump_until(
+            || {
+                for event in engine_events(engine) {
+                    match event {
+                        Event::MapRequest(event) => {
+                            engine.map_window(event.window).unwrap();
+                            engine.sync().unwrap();
+                        }
+                        Event::ConfigureRequest(event) if event.window == managed_xid => {
+                            asked.set(Some((event.sibling, event.stack_mode)));
+                        }
+                        _ => {}
+                    }
+                }
+                asked.get().is_some()
+            },
+            "the window manager to hear where the window belongs",
+        );
+        assert_eq!(
+            asked.get(),
+            Some((front_xid, xproto::StackMode::BELOW)),
+            "it belongs behind the window Ardia activated last"
+        );
+        engine
+            .change_window_attributes(
+                root,
+                &xproto::ChangeWindowAttributesAux::new().event_mask(xproto::EventMask::NO_EVENT),
+            )
+            .unwrap();
+        focus_window(host, engine, root);
+        drop((front, behind, managed));
         host.pump_for(Duration::from_millis(50));
     }
 

@@ -60,6 +60,7 @@ x11rb::atom_manager! {
         WM_CHANGE_STATE,
         WM_TRANSIENT_FOR,
         _NET_WM_PID,
+        _NET_WM_USER_TIME,
         _NET_WM_NAME,
         _NET_WM_ICON,
         _NET_WM_STATE,
@@ -1833,6 +1834,9 @@ impl PlatformWindow for X11Window {
 
     fn activate(&self) {
         self.0.follow_floating_parent();
+        if let Some(client) = self.0.state.borrow().client.get_client() {
+            client.0.borrow_mut().note_active(self.0.x_window);
+        }
         let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
         let message = xproto::ClientMessageEvent::new(
             32,

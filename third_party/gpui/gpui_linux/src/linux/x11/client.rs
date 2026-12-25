@@ -85,6 +85,8 @@ pub(crate) struct WindowRef {
     refresh_state: Option<RefreshState>,
     last_visibility: Visibility,
     is_mapped: bool,
+    opens_behind: bool,
+    refuses_keys: bool,
 }
 
 impl WindowRef {
@@ -257,7 +259,7 @@ pub struct X11ClientState {
 pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 
 impl X11ClientState {
-    fn note_active(&mut self, window: xproto::Window) {
+    pub(crate) fn note_active(&mut self, window: xproto::Window) {
         if !self.floating_windows.contains(&window) {
             self.last_active_window = Some(window);
         }
@@ -1188,8 +1190,20 @@ impl X11Client {
             }
             Event::MapNotify(event) => {
                 let mut state = self.0.borrow_mut();
+                let mut opens_behind = false;
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
+                    opens_behind = std::mem::take(&mut window_ref.opens_behind);
+                }
+                let front = state.last_active_window.filter(|_| opens_behind);
+                if let Some(front) = front.filter(|front| *front != event.window) {
+                    let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                    crate::fast::x11_inactive_open::place_behind(
+                        &state.xcb_connection,
+                        root,
+                        event.window,
+                        front,
+                    );
                 }
                 handle_visibility_changed(state, event.window);
             }
@@ -1393,6 +1407,17 @@ impl X11Client {
                 let mut state = self.0.borrow_mut();
                 state.keyboard_focused_window = Some(event.event);
                 state.note_active(event.event);
+                let refused = state
+                    .windows
+                    .get_mut(&event.event)
+                    .is_some_and(|window| std::mem::take(&mut window.refuses_keys));
+                if refused {
+                    crate::fast::x11_inactive_open::accept_keys(
+                        &state.xcb_connection,
+                        event.event,
+                        state.atoms._NET_WM_USER_TIME,
+                    );
+                }
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
                 }
@@ -2122,6 +2147,8 @@ impl X11Client {
             state.floating_windows.insert(x_window);
         }
 
+        let is_popup = params.kind == gpui::WindowKind::PopUp;
+        let takes_focus = params.focus || is_popup;
         let xcb_connection = state.xcb_connection.clone();
         let client_side_decorations_supported = state.client_side_decorations_supported;
         let x_root_index = state.x_root_index;
@@ -2164,6 +2191,15 @@ impl X11Client {
             ),
         )
         .log_err();
+        if !takes_focus {
+            crate::fast::x11_inactive_open::refuse_keys(
+                &state.xcb_connection,
+                x_window,
+                state.atoms._NET_WM_USER_TIME,
+            );
+        } else if !is_popup {
+            state.note_active(x_window);
+        }
         xcb_flush(&state.xcb_connection);
 
         let window_ref = WindowRef {
@@ -2171,6 +2207,8 @@ impl X11Client {
             refresh_state: None,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
+            opens_behind: !takes_focus,
+            refuses_keys: !takes_focus,
         };
 
         state.windows.insert(x_window, window_ref);

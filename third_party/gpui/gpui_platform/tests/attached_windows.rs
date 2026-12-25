@@ -160,6 +160,7 @@ mod windows_host {
         closing_a_window_hands_its_page_and_host_popups_back(&platform);
         a_closed_window_reports_no_pointer_before_it_is_destroyed(&platform);
         gpui_draws_over_pages(&platform);
+        a_window_opened_without_focus_stays_behind(&platform);
         quit_asks_the_host(&platform, &quit_requested);
         drop(platform);
         let next = WindowsPlatform::new_attached(|| {});
@@ -559,10 +560,41 @@ mod windows_host {
         }
     }
 
+    fn a_window_opened_without_focus_stays_behind(platform: &Rc<dyn Platform>) {
+        let (front, front_hwnd) = open_window(platform, 9202);
+        pump_for(Duration::from_millis(100));
+        let params = WindowParams {
+            focus: false,
+            ..window_params()
+        };
+        let (behind, behind_hwnd) = open_window_with(platform, 9203, params);
+        pump_for(Duration::from_millis(100));
+        assert_eq!(
+            unsafe { GetActiveWindow() },
+            front_hwnd,
+            "it takes no focus"
+        );
+        let mut above = unsafe { GetWindow(behind_hwnd, GW_HWNDPREV) }.ok();
+        while let Some(hwnd) = above.filter(|hwnd| *hwnd != front_hwnd) {
+            above = unsafe { GetWindow(hwnd, GW_HWNDPREV) }.ok();
+        }
+        assert_eq!(above, Some(front_hwnd), "the active window stays in front");
+        drop((front, behind));
+        pump_for(Duration::from_millis(50));
+    }
+
     fn open_window(platform: &Rc<dyn Platform>, id: u64) -> (Box<dyn PlatformWindow>, HWND) {
+        open_window_with(platform, id, window_params())
+    }
+
+    fn open_window_with(
+        platform: &Rc<dyn Platform>,
+        id: u64,
+        params: WindowParams,
+    ) -> (Box<dyn PlatformWindow>, HWND) {
         let handle = WindowHandle::<Blank>::new(WindowId::from(id)).into();
         let window = platform
-            .open_window(handle, window_params())
+            .open_window(handle, params)
             .expect("an attached platform opens windows");
         let hwnd = match window.window_handle().map(|handle| handle.as_raw()) {
             Ok(RawWindowHandle::Win32(handle)) => HWND(handle.hwnd.get() as *mut c_void),

@@ -607,6 +607,25 @@ test("the collapsed toolbar rides the hidden strip's peek like the card it repla
   }
 });
 
+test("macOS titlebar double-click reads AppleActionOnDoubleClick safely, guards native fullscreen, and toggles Fill back with _zoomUntile: (#13012)", () => {
+  const macWindow = withoutComments(read("third_party/gpui/gpui_macos/src/window.rs"));
+  const doubleClick = functionBody(macWindow, "titlebar_double_click") ?? "";
+  assert.match(doubleClick, /after_window_callbacks[\s\S]*is_fullscreen\(\)/, "titlebar_double_click must guard native full screen inside the deferred callback");
+  assert.match(doubleClick, /stringForKey:/, "titlebar_double_click must read AppleActionOnDoubleClick via stringForKey:");
+  assert.doesNotMatch(doubleClick, /persistentDomainForName:/, "titlebar_double_click must not rely solely on persistentDomainForName:");
+  const zoom = functionBody(macWindow, "zoom_window") ?? "";
+  assert.match(zoom, /let can_untile\s*=\s*fill\s*&&\s*is_filled\s*&&\s*window_can_untile\(window\)/, "zoom_window must validate _zoomUntile: only for filled Fill actions");
+  assert.match(zoom, /FillZoomOp::Fill\s*=>\s*\{[^}]*_zoomFill:/, "zoom_window must call _zoomFill: for FillZoomOp::Fill");
+  assert.match(zoom, /FillZoomOp::Untile\s*=>\s*\{[^}]*_zoomUntile:/, "zoom_window must call _zoomUntile: for FillZoomOp::Untile");
+  assert.match(zoom, /frame_fills_screen/, "zoom_window must recognize tiled-margin filled frames");
+  const header = withoutComments(read("crates/ardia-ui/src/sidebar/header.rs"));
+  const strips = functionBody(header, "frame_drag_strips") ?? "";
+  assert.match(strips, /strip_drag\(strip\.zooms\)/, "frame_drag_strips must select drag behavior from strip.zooms");
+  const pressToDrag = withoutComments(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs"));
+  const stripDrag = functionBody(pressToDrag, "strip_drag") ?? "";
+  assert.match(stripDrag, /if zooms \{\s*super::window_drag\s*\}\s*else\s*\{\s*super::frame_window_drag\s*\}/, "strip_drag must route zooming top strips through window_drag");
+});
+
 test("Linux hands a window move to the window manager only after a held drag past the slop (#12709)", () => {
   const linux = "third_party/gpui/gpui_linux/src";
   const x11 = production(read(`${linux}/linux/x11/window.rs`));

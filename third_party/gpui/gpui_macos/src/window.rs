@@ -2881,6 +2881,79 @@ fn if_window_not_closed(closed: Arc<AtomicBool>, f: impl FnOnce()) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DoubleClickAction {
+    None,
+    Minimize,
+    Zoom,
+    Fill,
+}
+
+fn double_click_action(value: Option<&str>) -> DoubleClickAction {
+    match value {
+        Some("None") => DoubleClickAction::None,
+        Some("Minimize") => DoubleClickAction::Minimize,
+        Some("Fill") => DoubleClickAction::Fill,
+        _ => DoubleClickAction::Zoom,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FillZoomOp {
+    Fill,
+    Untile,
+    Zoom,
+}
+
+fn fill_zoom_op(fill: bool, is_filled: bool, supports_fill: bool, can_untile: bool) -> FillZoomOp {
+    if !fill {
+        return FillZoomOp::Zoom;
+    }
+    if is_filled && can_untile {
+        FillZoomOp::Untile
+    } else if supports_fill {
+        FillZoomOp::Fill
+    } else {
+        FillZoomOp::Zoom
+    }
+}
+
+fn frame_fills_screen(frame: NSRect, visible: NSRect) -> bool {
+    const MAX_TILE_MARGIN: f64 = 24.0;
+    const EDGE_EPSILON: f64 = 2.0;
+    if visible.size.width <= MAX_TILE_MARGIN * 2.0 || visible.size.height <= MAX_TILE_MARGIN * 2.0 {
+        return false;
+    }
+    let left_gap = frame.origin.x - visible.origin.x;
+    let bottom_gap = frame.origin.y - visible.origin.y;
+    let right_gap = (visible.origin.x + visible.size.width) - (frame.origin.x + frame.size.width);
+    let top_gap = (visible.origin.y + visible.size.height) - (frame.origin.y + frame.size.height);
+    [left_gap, bottom_gap, right_gap, top_gap]
+        .into_iter()
+        .all(|gap| (-EDGE_EPSILON..=MAX_TILE_MARGIN).contains(&gap))
+}
+
+unsafe fn window_can_untile(window: *mut AnyObject) -> bool {
+    let supports_untile: Bool =
+        unsafe { msg_send![window, respondsToSelector: sel!(_zoomUntile:)] };
+    if !supports_untile.as_bool() {
+        return false;
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let item = unsafe {
+        objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::new(),
+            Some(sel!(_zoomUntile:)),
+            &NSString::new(),
+        )
+    };
+    let valid: Bool = unsafe { msg_send![window, validateUserInterfaceItem: &*item] };
+    valid.as_bool()
+}
+
 fn zoom_window(state: &Rc<Mutex<MacWindowState>>, fill: bool) {
     let mut lock = state.lock();
     if lock.zoom_drawable_size.is_some() {
@@ -2890,13 +2963,17 @@ fn zoom_window(state: &Rc<Mutex<MacWindowState>>, fill: bool) {
     let was_occluded = lock.drawable_parking.is_occlusion_parked();
     lock.unpark_drawables();
     let current = lock.content_size().to_device_pixels(lock.scale_factor());
-    let target = lock
+    let visible_frame = lock
         .native_window()
         .screen()
-        .map(|screen| {
-            let visible = screen.visibleFrame().size;
-            size(px(visible.width as f32), px(visible.height as f32))
-                .to_device_pixels(lock.scale_factor())
+        .map(|screen| screen.visibleFrame());
+    let target = visible_frame
+        .map(|visible| {
+            size(
+                px(visible.size.width as f32),
+                px(visible.size.height as f32),
+            )
+            .to_device_pixels(lock.scale_factor())
         })
         .unwrap_or(current);
     let capacity = current.max(&target);
@@ -2911,11 +2988,22 @@ fn zoom_window(state: &Rc<Mutex<MacWindowState>>, fill: bool) {
         drop(lock);
     }
     unsafe {
+        let is_zoomed: Bool = msg_send![window, isZoomed];
+        let frame: NSRect = msg_send![window, frame];
+        let is_filled = is_zoomed.as_bool()
+            || visible_frame.is_some_and(|visible| frame_fills_screen(frame, visible));
         let supports_fill: Bool = msg_send![window, respondsToSelector: sel!(_zoomFill:)];
-        if fill && supports_fill.as_bool() {
-            let _: () = msg_send![window, _zoomFill: ptr::null_mut::<AnyObject>()];
-        } else {
-            let _: () = msg_send![window, zoom: ptr::null_mut::<AnyObject>()];
+        let can_untile = fill && is_filled && window_can_untile(window);
+        match fill_zoom_op(fill, is_filled, supports_fill.as_bool(), can_untile) {
+            FillZoomOp::Fill => {
+                let _: () = msg_send![window, _zoomFill: ptr::null_mut::<AnyObject>()];
+            }
+            FillZoomOp::Untile => {
+                let _: () = msg_send![window, _zoomUntile: ptr::null_mut::<AnyObject>()];
+            }
+            FillZoomOp::Zoom => {
+                let _: () = msg_send![window, zoom: ptr::null_mut::<AnyObject>()];
+            }
         }
     }
     let mut lock = state.lock();
@@ -4118,33 +4206,37 @@ impl PlatformWindow for MacWindow {
     }
 
     fn titlebar_double_click(&self, is_resizable: bool, is_minimizable: bool) {
-        if self.0.lock().simple_fullscreen_state.is_some() {
-            return;
+        {
+            let lock = self.0.lock();
+            if lock.simple_fullscreen_state.is_some() || lock.is_fullscreen() {
+                return;
+            }
         }
         after_window_callbacks(&self.0, move |state| unsafe {
+            {
+                let lock = state.lock();
+                if lock.simple_fullscreen_state.is_some() || lock.is_fullscreen() {
+                    return;
+                }
+            }
             let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
-            let domain = ns_string("NSGlobalDomain");
             let key = ns_string("AppleActionOnDoubleClick");
-            let dict: *mut AnyObject = msg_send![defaults, persistentDomainForName: domain];
-            let action: *mut AnyObject = if !dict.is_null() {
-                msg_send![dict, objectForKey: key]
-            } else {
-                ptr::null_mut()
-            };
+            let action: *mut AnyObject = msg_send![defaults, stringForKey: key];
             let action = if !action.is_null() {
-                CStr::from_ptr(msg_send![action, UTF8String]).to_string_lossy()
+                Some(CStr::from_ptr(msg_send![action, UTF8String]).to_string_lossy())
             } else {
-                "".into()
+                None
             };
-            match action.as_ref() {
-                "None" => {}
-                "Minimize" => {
+            match double_click_action(action.as_deref()) {
+                DoubleClickAction::None => {}
+                DoubleClickAction::Minimize => {
                     if is_minimizable {
                         let window = state.lock().native_window;
                         let _: () = msg_send![window, miniaturize: ptr::null_mut::<AnyObject>()];
                     }
                 }
-                _ if is_resizable => zoom_window(state, action == "Fill"),
+                DoubleClickAction::Fill if is_resizable => zoom_window(state, true),
+                DoubleClickAction::Zoom if is_resizable => zoom_window(state, false),
                 _ => {}
             }
         });
@@ -7838,5 +7930,60 @@ mod tests {
                 .expect("test screen description ivar")
                 .load::<*mut AnyObject>(screen)
         }
+    }
+
+    #[test]
+    fn titlebar_double_click_action_parses_macos_preferences() {
+        assert_eq!(double_click_action(Some("None")), DoubleClickAction::None);
+        assert_eq!(
+            double_click_action(Some("Minimize")),
+            DoubleClickAction::Minimize
+        );
+        assert_eq!(double_click_action(Some("Fill")), DoubleClickAction::Fill);
+        assert_eq!(
+            double_click_action(Some("Maximize")),
+            DoubleClickAction::Zoom
+        );
+        assert_eq!(double_click_action(Some("")), DoubleClickAction::Zoom);
+        assert_eq!(double_click_action(None), DoubleClickAction::Zoom);
+    }
+
+    #[test]
+    fn fill_zoom_op_covers_every_state() {
+        for fill in [false, true] {
+            for is_filled in [false, true] {
+                for supports_fill in [false, true] {
+                    for can_untile in [false, true] {
+                        let expected = match (fill, is_filled, supports_fill, can_untile) {
+                            (false, _, _, _) => FillZoomOp::Zoom,
+                            (true, true, _, true) => FillZoomOp::Untile,
+                            (true, _, true, _) => FillZoomOp::Fill,
+                            (true, _, false, _) => FillZoomOp::Zoom,
+                        };
+                        assert_eq!(
+                            fill_zoom_op(fill, is_filled, supports_fill, can_untile),
+                            expected,
+                            "fill={fill} is_filled={is_filled} supports_fill={supports_fill} can_untile={can_untile}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn frame_fills_screen_handles_exact_margins_tiles_and_tiny_screens() {
+        let visible = NSRect::new(NSPoint::new(0.0, 25.0), NSSize::new(1440.0, 875.0));
+        assert!(frame_fills_screen(visible, visible));
+        let with_margins = NSRect::new(NSPoint::new(8.0, 33.0), NSSize::new(1424.0, 859.0));
+        assert!(frame_fills_screen(with_margins, visible));
+        let left_half = NSRect::new(NSPoint::new(8.0, 33.0), NSSize::new(708.0, 859.0));
+        assert!(!frame_fills_screen(left_half, visible));
+        let top_half = NSRect::new(NSPoint::new(8.0, 466.0), NSSize::new(1424.0, 426.0));
+        assert!(!frame_fills_screen(top_half, visible));
+        let windowed = NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(800.0, 600.0));
+        assert!(!frame_fills_screen(windowed, visible));
+        let tiny = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(40.0, 40.0));
+        assert!(!frame_fills_screen(tiny, tiny));
     }
 }

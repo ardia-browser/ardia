@@ -319,7 +319,7 @@ pub fn frame_drag_strips(
         .into_iter()
         .map(|strip| {
             let id = strip.id;
-            frame_window_drag(div())
+            press_to_drag::strip_drag(strip.zooms)(div())
                 .id(id)
                 .debug_selector(move || id.into())
                 .absolute()

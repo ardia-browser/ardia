@@ -7,6 +7,14 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 
+pub(super) fn strip_drag(zooms: bool) -> fn(Div) -> Div {
+    if zooms {
+        super::window_drag
+    } else {
+        super::frame_window_drag
+    }
+}
+
 const PRESS_DRAG_SLOP: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]

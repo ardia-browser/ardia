@@ -436,6 +436,62 @@ fn double_clicking_the_empty_top_bar_band_still_zooms_once(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn double_clicking_the_top_frame_strip_above_a_toolbar_zooms_once(cx: &mut TestAppContext) {
+    for (name, compact, auto_hide) in [
+        ("toolbar", false, false),
+        ("compact toolbar", true, false),
+        ("hidden sidebar toolbar", false, true),
+    ] {
+        let layout = if compact { &LAYOUTS[1] } else { &LAYOUTS[0] };
+        let browser = open(cx, layout);
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("pageFrame", 8)
+                    .set("autoHideTabs", auto_hide),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        let top = bar(&browser, cx, layout, "window-frame-drag-top");
+        let top_y = top.bottom() - px(EDGE);
+        assert_eq!(
+            double_click_zooms(&browser, cx, point(top.center().x, top_y)),
+            1,
+            "{name}: double-clicking the top frame strip above the toolbar must zoom"
+        );
+        let toolbar_band = empty_band(&browser, cx, layout);
+        cx.executor().advance_clock(CLICK_REACH);
+        let before = zooms(&browser, cx);
+        press(&browser, cx, point(toolbar_band.x, top_y), 1);
+        press(&browser, cx, toolbar_band, 2);
+        assert_eq!(
+            zooms(&browser, cx) - before,
+            1,
+            "{name}: a double-click crossing from the top frame strip into the empty toolbar band must zoom once"
+        );
+        browser.remove_window(cx);
+    }
+}
+
+#[gpui::test]
+fn double_clicking_empty_tab_strip_space_zooms_once(cx: &mut TestAppContext) {
+    let layout = &LAYOUTS[3];
+    let browser = open(cx, layout);
+    let strip = bar(&browser, cx, layout, "tab-strip");
+    let controls = bar(&browser, cx, layout, "tab-strip-controls");
+    let at = point(controls.origin.x - px(40.0), strip.center().y);
+    assert!(strip.contains(&at));
+    assert_eq!(
+        double_click_zooms(&browser, cx, at),
+        1,
+        "double-clicking empty space in the horizontal tab strip must zoom"
+    );
+    browser.remove_window(cx);
+}
+
+#[gpui::test]
 fn a_press_in_another_window_between_two_band_clicks_never_zooms(cx: &mut TestAppContext) {
     let layout = &LAYOUTS[0];
     let first = open(cx, layout);

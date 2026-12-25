@@ -42,6 +42,8 @@ pub enum DevtoolsOp {
     },
 }
 
+const SETTING_SAVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub trait V3Env: Send + Sync {
     fn state(&self) -> Option<Arc<BrowserState>>;
 
@@ -475,7 +477,10 @@ impl V3Env for CoordinatorV3Env {
                 })
                 .map_err(|problem| problem.to_string())?;
             c.sync_control_server();
-            Ok(())
+            let saved = c.store().flush(SETTING_SAVE_DEADLINE);
+            saved
+                .then_some(())
+                .ok_or_else(|| "the setting wasn't saved".into())
         })
         .unwrap_or_else(|| Err("Ardia is closing".into()))
     }

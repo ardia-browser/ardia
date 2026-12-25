@@ -49,7 +49,7 @@ impl Manager {
         }
         self.env.turn_off_control().map_err(|problem| {
             log::warn!(target: "ardia_app::plugins::v3", "Command Line: couldn't turn off control: {problem}");
-            super::CLOSING.to_owned()
+            crate::plugins::v3::NOT_REMOVED.to_owned()
         })
     }
 

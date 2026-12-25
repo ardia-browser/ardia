@@ -454,6 +454,12 @@ fn quitting_during_a_removal_never_leaves_control_on_without_the_plugin() {
     assert!(machine.bench.manager.owns_official(CONTROL_PLUGIN));
 
     assert!(remove(&machine));
+    let session = std::fs::read(machine.bench.data.join("session.json")).unwrap();
+    let session: Value = serde_json::from_slice(&session).unwrap();
+    assert_eq!(
+        session["settings"]["cliControl"], false,
+        "off is on the disk before anyone hears of the removal"
+    );
     machine.quit();
     machine.launch();
     assert!(!machine.setting_on(), "off is saved with the removal");

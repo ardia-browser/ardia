@@ -914,7 +914,7 @@ fn a_failed_windows_container_deletion_checks_its_physical_profile_folder() {
     std::fs::remove_dir_all(computer.path("Chromium/Profile work")).unwrap();
     let physical = computer
         .path("Chromium/Ardia work")
-        .join(super::super::container_folder(deleted.as_str()));
+        .join(container_folder(deleted.as_str()));
     std::fs::create_dir_all(&physical).unwrap();
     std::fs::write(physical.join("Cookies"), b"saved").unwrap();
 

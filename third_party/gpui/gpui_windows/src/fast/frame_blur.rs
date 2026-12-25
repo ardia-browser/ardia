@@ -164,7 +164,7 @@ pub(crate) fn first_order(scene: &Scene) -> Option<u32> {
 
 pub(crate) fn opaque_runs(scene: &Scene, blurs: bool) -> Vec<Range<u32>> {
     if !blurs {
-        return vec![0..scene.quads.len() as u32];
+        return Vec::from([0..scene.quads.len() as u32]);
     }
     let mut runs = Vec::new();
     let (mut start, mut cursor) = (0, 0);

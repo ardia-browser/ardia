@@ -79,6 +79,7 @@ pub struct CoordinatorConfig {
     pub app_version: Option<String>,
     pub safe_mode: bool,
     pub relaunch_flags: crate::relaunch::RelaunchFlags,
+    pub link_rules_wait: std::time::Duration,
     pub launch_window: Option<crate::launch_open::LaunchWindow>,
 }
 
@@ -104,6 +105,7 @@ impl Default for CoordinatorConfig {
             app_version: None,
             safe_mode: false,
             relaunch_flags: Default::default(),
+            link_rules_wait: std::time::Duration::from_secs(60),
             launch_window: None,
         }
     }
@@ -162,6 +164,8 @@ pub struct AppCoordinator {
     pub(crate) capture_possible: AtomicBool,
     pub(crate) platform: platform::State,
     effects: Mutex<Vec<ShellEffect>>,
+    pub(crate) waited_for_session_end: Mutex<std::time::Duration>,
+    pub(crate) sign_out: ardia_state::launch_rescue::SignOut,
     pub(crate) key_history: Mutex<crate::undo_reopen::KeyHistory>,
     jobs: Mutex<VecDeque<Job>>,
     pub(crate) feed: Arc<EngineFeed>,
@@ -178,10 +182,12 @@ pub struct AppCoordinator {
     pub(crate) held_windows: crate::held_windows::HeldWindows,
     pub(crate) closed_window_owed: AtomicBool,
     launch_tail: Mutex<Vec<crate::counted::Counted<Job>>>,
+    until_window_visible: Mutex<Option<Vec<crate::counted::Counted<Job>>>>,
     pub(crate) shows_windows_before_tabs: AtomicBool,
     pub(crate) first_window_tabs_shown: AtomicBool,
     pub(crate) first_window_hold_since: Mutex<Option<std::time::Instant>>,
     pub(crate) shutting_down: Arc<AtomicBool>,
+    pub(crate) session_ending: AtomicBool,
     pub(crate) quit_attempt: Mutex<Option<QuitAttempt>>,
     download_quit_holds: Mutex<HashMap<u64, DownloadQuitHold>>,
     pub(crate) system_quit: Mutex<crate::system_quit::SystemQuit>,
@@ -249,7 +255,10 @@ impl AppCoordinator {
             .release_notes_launch
             .clone()
             .map(crate::counted::Counted::new);
-        let bridge = Bridge::default();
+        let bridge = Bridge {
+            placed_windows: store.snapshot().windows.keys().cloned().collect(),
+            ..Bridge::default()
+        };
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
@@ -292,6 +301,8 @@ impl AppCoordinator {
             capture_possible: AtomicBool::new(false),
             platform: platform::State::default(),
             effects: Mutex::new(Vec::new()),
+            waited_for_session_end: Mutex::default(),
+            sign_out: Default::default(),
             key_history: Mutex::default(),
             jobs: Mutex::new(VecDeque::new()),
             feed,
@@ -306,10 +317,12 @@ impl AppCoordinator {
             reconcile_runs: AtomicU64::new(0),
             windows_waiting_to_show: AtomicBool::new(false),
             launch_tail: Mutex::new(Vec::new()),
+            until_window_visible: Mutex::new(Some(Vec::new())),
             shows_windows_before_tabs: AtomicBool::new(false),
             first_window_tabs_shown: AtomicBool::new(false),
             first_window_hold_since: Mutex::new(None),
             shutting_down,
+            session_ending: AtomicBool::new(false),
             quit_attempt: Mutex::new(None),
             download_quit_holds: Mutex::new(HashMap::new()),
             system_quit: Mutex::new(crate::system_quit::SystemQuit::default()),
@@ -424,6 +437,10 @@ impl AppCoordinator {
         self.shutting_down.load(Ordering::Acquire)
     }
 
+    pub(crate) fn pages_end_with_the_app(&self) -> bool {
+        self.is_shutting_down() || self.session_ending.load(Ordering::Acquire)
+    }
+
     pub fn set_clock(&self, reading: impl Fn() -> std::time::Instant + Send + Sync + 'static) {
         self.feed.clock.set(reading);
     }
@@ -448,6 +465,7 @@ impl AppCoordinator {
 pub struct Owner {
     pub owner: ProfileOwner,
     pub certain: bool,
+    pub matched: bool,
 }
 
 pub(crate) struct ContainerData {

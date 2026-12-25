@@ -190,7 +190,8 @@ internal class WebViewPage(
     private var lastCommittedUrl: String? = null
     internal val logins = com.ardia.logins.PageLogins(engine.appContext, isPrivate, committedUrl = { lastCommittedUrl }, tabId = id)
     private var failedUrl: String? = null
-    private var titledUrl: String? = setup.url.takeIf { setup.title.isNotBlank() }
+    private var pageTitle = PageTitle(setup.title, setup.url)
+    private var lastCommitFailed = false
     private var findQuery = ""
     private var lastTouchX = 0f
     private val pageTouched = MutableStateFlow(false)
@@ -444,8 +445,6 @@ internal class WebViewPage(
     }
 
     internal val awaitsProcessReload: Boolean get() = processRecovery.awaitsReload
-
-    internal val revivesWhenShown: Boolean get() = processRecovery.revivesWhenShown(pendingUrl != null)
 
     private fun isShownNow(): Boolean = engine.isShown(id)
 
@@ -816,6 +815,9 @@ internal class WebViewPage(
             if (bottom - top != oldBottom - oldTop) scrollTracker.resized(SystemClock.uptimeMillis())
         }
         installNightShade(web, mutableState.value.url)
+        if (engine.supportsDocumentStartScripts) {
+            WebViewCompat.addDocumentStartJavaScript(web, PageScripts.allowPinchZoom, setOf("*"))
+        }
         val documents = if (engine.supportsDocumentStartScripts && engine.supportsMessageListener) {
             val generation = media.generation
             PageMediaDocument<JavaScriptReplyProxy>(
@@ -1102,6 +1104,7 @@ internal class WebViewPage(
         if (!engine.supportsDocumentStartScripts) {
             nightShadeSource?.let { web.evaluateJavascript(it, null) }
             if (desktopSite) web.evaluateJavascript(PageScripts.desktopViewport, null)
+            web.evaluateJavascript(PageScripts.allowPinchZoom, null)
             installedBundle?.let { web.evaluateJavascript(it, null) }
         } else if (changed) {
             installedBundle?.let { web.evaluateJavascript(it, null) }
@@ -1209,6 +1212,9 @@ internal class WebViewPage(
         val now = SystemClock.elapsedRealtime()
         val sinceLastCommit = now - lastCommitAt
         lastCommitAt = now
+        val retriesFailedPage = isReload && lastCommitFailed
+        lastCommitFailed = !ErrorPages.takesFromPage(failedUrl)
+        if (!retriesFailedPage) titleReceived(web, web.title)
         update { it.copy(url = url, canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
         if (ErrorPages.takesFromPage(failedUrl)) {
             val committed = url
@@ -1274,11 +1280,11 @@ internal class WebViewPage(
 
     internal fun titleReceived(web: WebView, title: String?) {
         if (web !== webView || !ErrorPages.takesFromPage(failedUrl)) return
-        val clean = cleanTitle(title, web.url)
+        val address = lastCommittedUrl ?: web.url
+        val clean = cleanTitle(title, address)
         if (clean.isEmpty()) return
-        titledUrl = web.url
-        if (clean == mutableState.value.title) return
-        update { it.copy(title = clean) }
+        pageTitle = PageTitle(clean, address)
+        update { it }
     }
 
     internal fun iconReceived(web: WebView, icon: Bitmap?) {
@@ -1303,7 +1309,7 @@ internal class WebViewPage(
         update {
             it.copy(
                 failure = PageLoadFailure.Network(reason, token),
-                title = ErrorPages.titleOnFailure(it.title, titledUrl, url),
+                title = ErrorPages.titleOnFailure(pageTitle.at(url), pageTitle.url, url),
                 themeColor = null,
                 backgroundColor = null,
                 hasBottomBar = false,
@@ -1452,7 +1458,7 @@ internal class WebViewPage(
         val pageMade = isBlob || isData
         val fallbackName = engine.appContext.getString(R.string.download_fallback_name)
         val linkName = if (!pageMade && mimeType == null && contentDisposition == null) DownloadRules.linkName(url, null, null) { null } else null
-        val guessedName = (knownName?.takeIf { it.isNotBlank() } ?: if (isData) fallbackName else linkName ?: DownloadRules.servedName(contentDisposition) { URLUtil.guessFileName(url, contentDisposition, mimeType) })
+        val guessedName = (knownName?.takeIf { it.isNotBlank() } ?: if (isData) fallbackName else linkName ?: DownloadRules.servedName(contentDisposition) { URLUtil.guessFileName(url, contentDisposition, DownloadRules.namingType(mimeType)) })
             .replace('/', '-')
             .replace(':', '-')
             .trim()
@@ -1682,7 +1688,7 @@ internal class WebViewPage(
     }
 
     private inline fun update(transform: (PageState) -> PageState) = mutableState.update { previous ->
-        val changed = transform(previous)
+        val changed = pageTitle.shownIn(transform(previous))
         val next = if (previous.url != changed.url && previous.navigationGeneration == changed.navigationGeneration) changed.nextNavigation() else changed
         if (previous.isLoading && !next.isLoading) next.copy(loadCompletions = previous.loadCompletions + 1) else next
     }

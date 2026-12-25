@@ -11,9 +11,11 @@ public struct BrowsingRoot: View {
   @Environment(\.colorScheme) private var appScheme
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.mediaPreferences) private var mediaPreferences
+  @Environment(\.barPreferences) private var barPreferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.screenSpace) private var screenSpace
 
   private let session: WebSession
   @State private var liveOwner = UUID()
@@ -36,6 +38,7 @@ public struct BrowsingRoot: View {
       )
       let geometry = BarGeometry(
         screen: screen,
+        hinge: screenSpace.hinge,
         safeLeading: proxy.safeAreaInsets.leading,
         safeTrailing: proxy.safeAreaInsets.trailing,
         safeBottom: proxy.safeAreaInsets.bottom,
@@ -116,7 +119,7 @@ public struct BrowsingRoot: View {
         pillShift: BarGeometry.pillShift(besideShowing: miniPlayerState(presentation: presentation) == .beside),
         tabCount: line.count,
         recentTabs: tabs.recentTabs(excluding: core.id, scope: model.spaceScope),
-        tint: SpaceInk.glassTint(for: model.spaceLook, incognito: page.isPrivate),
+        tint: barPreferences.glassTint(for: model.spaceLook, incognito: shown.state.isPrivate),
         lineColor: SpaceInk.loadingLine(for: model.spaceLook, dark: barScheme(shown.state) == .dark, incognito: page.isPrivate),
         hiddenAnchor: model.shell.search?.anchor,
         downloads: session.downloads,
@@ -146,9 +149,10 @@ public struct BrowsingRoot: View {
       .allowsHitTesting(!page.isZapping && !isDeckLanding)
       .accessibilityHidden(page.isZapping)
       .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: page.isZapping)
+      DeckRaisedStandIn(geometry: geometry, incognito: page.isPrivate)
       miniPlayerBeside(geometry: geometry, presentation: presentation, barPage: shown.state)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))
-      SaveOfferLayer(tab: tab, safeTop: safeTop)
+      SaveOfferLayer(tab: tab, safeTop: safeTop, sides: geometry.bannerSides)
       SummaryLayer(tab: tab, safeTop: safeTop)
         .zIndex(5)
       ElementZapLayer(tab: tab, geometry: geometry)
@@ -160,7 +164,7 @@ public struct BrowsingRoot: View {
           .zIndex(7)
       }
     }
-    .modifier(LoginOfferPill(tab: tab, bottomPadding: geometry.screen.height - geometry.row.minY + 10))
+    .modifier(LoginOfferPill(tab: tab, bottomPadding: geometry.screen.height - geometry.row.minY + 10, sides: loginOfferSides(geometry)))
     .modifier(PageRequestPresenter(page: page))
     .modifier(PageHandoff(page: page, tabID: core.id))
     .onChange(of: page.scrollDirection) { _, direction in
@@ -191,6 +195,11 @@ public struct BrowsingRoot: View {
         ? geometry.screen.height - geometry.pill(width: 0).minY
         : geometry.toastAnchorBottom)
     }
+  }
+
+  private func loginOfferSides(_ geometry: BarGeometry) -> EdgeInsets {
+    guard geometry.strip != nil else { return EdgeInsets() }
+    return EdgeInsets(top: 0, leading: geometry.leadingInset, bottom: 0, trailing: geometry.trailingInset)
   }
 
   private func peekStage(_ peek: PagePeek, geometry: BarGeometry, safe: EdgeInsets, bottomInset: CGFloat) -> some View {
@@ -254,12 +263,7 @@ public struct BrowsingRoot: View {
   }
 
   private func barScheme(_ page: PageState) -> ColorScheme {
-    if page.isPrivate { return .dark }
-    switch page.barTone {
-    case .dark: return .dark
-    case .light: return .light
-    case nil: return appScheme
-    }
+    BarScheme.scheme(isPrivate: page.isPrivate, tone: page.barTone, matchesPage: barPreferences.matchesPage, app: appScheme)
   }
 
   private func shownTab(line: [CoreTab], index: Int) -> WebTab? {
@@ -429,12 +433,10 @@ public struct BrowsingRoot: View {
     BarActions(
       openDeck: { openDeck(core: core, geometry: geometry) },
       newTab: {
-        model.isIncognito = tab.isPrivate
-        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
+        model.openSearch(SearchSession(anchor: .barPlus, incognito: false))
       },
       newIncognitoTab: {
-        model.isIncognito = true
-        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: true)))
+        model.openSearch(SearchSession(anchor: .barPlus, incognito: true))
       },
       editAddress: {
         model.isIncognito = tab.isPrivate
@@ -447,7 +449,7 @@ public struct BrowsingRoot: View {
       },
       copyLink: {
         guard let url = tab.state.shareableURL else { return }
-        LinkPasteboard.copy(url, isPrivate: tab.isPrivate)
+        LinkPasteboard.copy(model.core.cleanLink(url), isPrivate: tab.isPrivate)
         model.toasts.show(.copiedLink())
       },
       share: {

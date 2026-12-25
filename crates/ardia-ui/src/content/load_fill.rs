@@ -9,8 +9,11 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
+mod follow;
 mod pulse;
 
+use follow::Reach;
+pub use follow::{FINISH_RATE, FOLLOW_RATE, Follow, Pace, TRICKLE_CEILING};
 pub use pulse::{
     PULSE_CALM, PULSE_LOW, PULSE_PERIOD, PULSE_QUIET, PULSE_STEP, Pulse, pulse_brightness,
     pulse_since,
@@ -312,11 +315,12 @@ pub enum Phase {
 pub struct LoadFill {
     pub phase: Phase,
     loading_since: Option<Instant>,
-    filled: Glide,
+    filled: Follow,
     opacity: Glide,
     comet: Glide,
     anchor: f32,
-    progress: Option<f32>,
+    reported: Option<f32>,
+    reach: Reach,
     waiting: Pulse,
     width: f32,
     shows: &'static str,
@@ -338,11 +342,12 @@ impl LoadFill {
         LoadFill {
             phase: Phase::Idle,
             loading_since: None,
-            filled: Glide::rest(0.0, now),
+            filled: Follow::rest(0.0, now),
             opacity: Glide::rest(0.0, now),
             comet: Glide::rest(0.0, now),
             anchor: 0.0,
-            progress: None,
+            reported: None,
+            reach: Reach::new(now),
             waiting: Pulse::rest(now),
             width: 0.0,
             shows,
@@ -360,43 +365,57 @@ impl LoadFill {
         self.opacity.go(1.0, SHOW, Duration::ZERO, false, now);
         self.anchor = progress;
         self.waiting.wait_from((!still).then_some(now), now);
-        self.progress = None;
-        self.refit(progress, now, still);
+        self.reported = Some(progress);
+        self.reach.start(progress, now);
+        self.refit(now, still);
     }
 
-    fn refit(&mut self, progress: f32, now: Instant, still: bool) {
+    fn advance(&mut self, progress: f32, now: Instant, still: bool) {
+        if self.reported != Some(progress) {
+            self.reported = Some(progress);
+            if progress - self.anchor >= PULSE_STEP {
+                self.anchor = progress;
+                self.waiting.wait_from((!still).then_some(now), now);
+            }
+        }
+        self.reach.step(progress, now, still);
+        self.refit(now, still);
+    }
+
+    fn refit(&mut self, now: Instant, still: bool) {
         if self.width <= 0.0 {
             return;
         }
-        let to = filled_at(progress, self.width);
-        if self.progress == Some(progress) && (self.filled.to - to).abs() < 1e-4 {
-            return;
-        }
-        self.progress = Some(progress);
+        let to = filled_at(self.reach.at(), self.width);
         if still {
             self.filled.set(to, now);
-        } else {
-            self.filled.go(to, PROGRESS, Duration::ZERO, false, now);
+        } else if (self.filled.target() - to).abs() >= 1e-5 {
+            self.filled.aim(to, FOLLOW_RATE, now);
         }
     }
 
     fn finish(&mut self, now: Instant, still: bool) {
         self.phase = Phase::Finishing;
         self.waiting.wait_from(None, now);
-        self.progress = None;
+        self.reported = None;
         if still {
             self.filled.set(1.0, now);
             self.comet.set(1.0, now);
             self.opacity.go(0.0, HIDE, HOLD, true, now);
         } else {
-            self.filled.go(1.0, FINISH, Duration::ZERO, false, now);
+            self.filled.aim(1.0, FINISH_RATE, now);
             self.comet.go(1.0, FINISH, Duration::ZERO, false, now);
             self.opacity.go(0.0, HIDE, FINISH + HOLD, true, now);
         }
     }
 
+    pub fn follow(&mut self, pace: Pace) {
+        if self.reach.follow(pace) {
+            self.anchor = 0.0;
+        }
+    }
+
     pub fn sync(&mut self, loading: bool, progress: f32, width: f32, now: Instant, still: bool) {
-        let resized = (self.width - width).abs() > 0.25;
         self.width = width;
         if loading {
             let since = *self.loading_since.get_or_insert(now);
@@ -404,16 +423,7 @@ impl LoadFill {
             if lasting && self.phase != Phase::Loading {
                 self.show(progress, now, still);
             } else if self.phase == Phase::Loading {
-                if self.progress != Some(progress) {
-                    if progress < self.anchor || progress - self.anchor >= PULSE_STEP {
-                        self.anchor = progress;
-                        self.waiting.wait_from((!still).then_some(now), now);
-                    }
-                    self.refit(progress, now, still);
-                } else if resized {
-                    self.progress = None;
-                    self.refit(progress, now, still);
-                }
+                self.advance(progress, now, still);
                 if still {
                     self.waiting = Pulse::rest(now);
                 }
@@ -666,6 +676,7 @@ pub struct FieldLoadFill {
     pub id: ElementId,
     pub loading: bool,
     pub progress: f32,
+    pub pace: Pace,
     pub width: f32,
     pub height: f32,
     pub color: Hsla,
@@ -686,6 +697,7 @@ fn draw_field_fill(field: &FieldLoadFill, window: &mut Window, cx: &mut App) -> 
     let still = cx.reduce_motion();
     let state = window.use_keyed_state(field.id.clone(), cx, |_, _| LoadFill::new(now));
     let (frame, shown, animating) = state.update(cx, |fill, _| {
+        fill.follow(field.pace);
         fill.sync(field.loading, field.progress, field.width, now, still);
         (fill.frame(now), fill.shown(now), fill.animating(now))
     });
@@ -748,6 +760,34 @@ mod tests {
         assert_eq!(plates.cap.glow.last(), Some(&(1.0, 1.0)));
     }
 
+    const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 120);
+
+    fn play(
+        fill: &mut LoadFill,
+        from: Instant,
+        span: Duration,
+        frame: Duration,
+        progress_at: impl Fn(Duration) -> f32,
+    ) -> Vec<f32> {
+        let mut seen = Vec::new();
+        let mut at = Duration::ZERO;
+        while at <= span {
+            let now = from + at;
+            fill.sync(true, progress_at(at), 500.0, now, false);
+            seen.push(fill.frame(now).filled);
+            at += frame;
+        }
+        seen
+    }
+
+    fn shown_fill(t0: Instant, progress: f32) -> (LoadFill, Instant) {
+        let mut fill = LoadFill::new(t0);
+        fill.sync(true, progress, 500.0, t0, false);
+        let shown = t0 + LASTING_AFTER;
+        fill.sync(true, progress, 500.0, shown, false);
+        (fill, shown)
+    }
+
     #[test]
     fn short_loads_never_show_and_lasting_loads_fade_in_then_sweep_out() {
         let t0 = Instant::now();
@@ -758,26 +798,131 @@ mod tests {
         assert_eq!(fill.phase, Phase::Idle);
         assert!(!fill.shown(t0 + Duration::from_millis(100)));
 
-        let start = t0 + Duration::from_millis(200);
-        fill.sync(true, 0.3, 500.0, start, false);
-        fill.sync(true, 0.3, 500.0, start + LASTING_AFTER, false);
+        let (mut fill, shown) = shown_fill(t0, 0.3);
         assert_eq!(fill.phase, Phase::Loading);
-        let shown = start + LASTING_AFTER + SHOW;
-        let frame = fill.frame(shown + PROGRESS);
+        let settled = shown + Duration::from_millis(600);
+        let seen = play(&mut fill, shown, settled - shown, FRAME, |_| 0.3);
+        let frame = fill.frame(settled);
         assert!((frame.opacity - 1.0).abs() < 1e-4);
-        assert!((frame.filled - 0.3).abs() < 1e-4);
+        assert!(frame.filled >= 0.29 && frame.filled < filled_at(TRICKLE_CEILING, 500.0));
+        assert!(seen.windows(2).all(|w| w[1] >= w[0]));
         assert_eq!(frame.comet, 0.0);
 
-        let done = shown + Duration::from_millis(500);
+        let done = settled + FRAME;
         fill.sync(false, 1.0, 500.0, done, false);
         assert_eq!(fill.phase, Phase::Finishing);
         let swept = fill.frame(done + FINISH);
-        assert!((swept.filled - 1.0).abs() < 1e-4 && (swept.comet - 1.0).abs() < 1e-4);
+        assert!((swept.filled - 1.0).abs() < 1e-3 && (swept.comet - 1.0).abs() < 1e-4);
         assert!((swept.opacity - 1.0).abs() < 1e-4);
         let gone = done + FINISH + HOLD + HIDE;
         fill.sync(false, 1.0, 500.0, gone, false);
         assert_eq!(fill.phase, Phase::Idle);
         assert_eq!(fill.frame(gone).opacity, 0.0);
+    }
+
+    fn bursty(at: Duration) -> f32 {
+        match at.as_millis() {
+            0..120 => 0.1,
+            120..180 => 0.18,
+            180..700 => 0.22,
+            700..760 => 0.6,
+            760..900 => 0.42,
+            900..1000 => 0.65,
+            _ => 0.7,
+        }
+    }
+
+    #[test]
+    fn bursty_progress_moves_the_fill_forward_without_stop_start_jerks() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.1);
+        let seen = play(&mut fill, shown, Duration::from_millis(1400), FRAME, bursty);
+        assert!(
+            seen.windows(2).all(|w| w[1] >= w[0]),
+            "the fill stepped backwards"
+        );
+        let speeds: Vec<f32> = seen.windows(2).map(|w| w[1] - w[0]).collect();
+        let peak = speeds.iter().copied().fold(0.0, f32::max);
+        let jerk = speeds
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(
+            jerk < peak * 0.3,
+            "speed jumped {jerk} in one frame against a peak of {peak}"
+        );
+        assert!(*seen.last().unwrap() < filled_at(1.0, 500.0));
+    }
+
+    #[test]
+    fn a_new_navigation_glides_back_while_a_redirect_holds_its_place() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.8);
+        let second = Duration::from_secs(1);
+        play(&mut fill, shown, second, FRAME, |_| 0.8);
+        let redirected = play(&mut fill, shown + second, second, FRAME, |_| 0.1);
+        assert!(
+            redirected.windows(2).all(|w| w[1] >= w[0]),
+            "{redirected:?}"
+        );
+        assert!(redirected[0] > 0.7);
+
+        fill.follow(Pace::Page { navigation: 1 });
+        let restarted = play(&mut fill, shown + second * 2, second, FRAME, |_| 0.1);
+        let steps = restarted.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.05, "{restarted:?}");
+        let end = *restarted.last().unwrap();
+        assert!((0.1..0.35).contains(&end), "{restarted:?}");
+    }
+
+    #[test]
+    fn a_measured_fill_settles_on_its_report_and_waits_there() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.2);
+        fill.follow(Pace::Measured);
+        let seen = play(&mut fill, shown, Duration::from_secs(5), FRAME, |_| 0.2);
+        assert!(seen.iter().all(|x| *x <= 0.2 + 1e-5), "{seen:?}");
+        assert!((seen.last().unwrap() - 0.2).abs() < 1e-3, "{seen:?}");
+    }
+
+    #[test]
+    fn reduce_motion_turned_on_mid_glide_stops_the_fill_at_once() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.9);
+        let moving = shown + FRAME * 6;
+        assert!(fill.frame(moving).filled < 0.6);
+        for (at, progress) in [(moving, 0.9), (moving + FRAME, 1.0)] {
+            fill.sync(true, progress, 500.0, at, true);
+            assert_eq!(fill.frame(at).filled, filled_at(1.0, 500.0));
+        }
+        let later = fill.frame(moving + Duration::from_secs(3)).filled;
+        assert_eq!(later, filled_at(1.0, 500.0));
+    }
+
+    #[test]
+    fn a_stalled_load_keeps_creeping_toward_the_ceiling() {
+        let (mut fill, shown) = shown_fill(Instant::now(), 0.1);
+        let seen = play(&mut fill, shown, Duration::from_secs(6), FRAME, |_| 0.1);
+        let every_half_second: Vec<f32> = seen.iter().step_by(60).copied().collect();
+        assert!(
+            every_half_second.windows(2).all(|w| w[1] > w[0]),
+            "the fill sat still: {every_half_second:?}"
+        );
+        assert!(*seen.last().unwrap() < filled_at(TRICKLE_CEILING, 500.0));
+        assert!(*seen.last().unwrap() > 0.5);
+    }
+
+    #[test]
+    fn the_fill_follows_the_same_path_at_60_and_120_hz() {
+        let t0 = Instant::now();
+        let (mut fast, shown) = shown_fill(t0, 0.1);
+        let (mut slow, _) = shown_fill(t0, 0.1);
+        let span = Duration::from_millis(1400);
+        let at_120 = play(&mut fast, shown, span, FRAME, bursty);
+        let at_60 = play(&mut slow, shown, span, FRAME * 2, bursty);
+        for (i, sixty) in at_60.iter().enumerate() {
+            let hundred_twenty = at_120[i * 2];
+            assert!(
+                (sixty - hundred_twenty).abs() < 0.02,
+                "frame {i}: {sixty} at 60 Hz against {hundred_twenty} at 120 Hz"
+            );
+        }
     }
 
     #[test]
@@ -844,7 +989,7 @@ mod tests {
         assert!(largest(|f| f.opacity) < 0.1, "{frames:?}");
         let end = frames.last().expect("frames");
         assert!(
-            (end.filled - 0.1).abs() < 1e-3 && end.comet == 0.0,
+            (0.1..0.3).contains(&end.filled) && end.comet == 0.0,
             "{end:?}"
         );
         assert!((end.opacity - 1.0).abs() < 1e-3, "{end:?}");

@@ -343,6 +343,7 @@ impl Shell {
             window_id: window.clone(),
             host_window: external(host),
             background,
+            first_opening: self.coordinator.opens_for_the_first_time(&window),
         };
         let ui: Arc<dyn UiHost> = self.coordinator.clone();
         let opening = ardia_profile::window_opening(match kind {
@@ -379,7 +380,7 @@ impl Shell {
             }
         };
         crate::window_watch::opened(handle, crate::window_watch::category(kind), cx);
-        crate::window_roles::mark_browser_window(handle, &window, kind, cx);
+        crate::window_roles::mark_browser_window(&self.coordinator, handle, &window, kind, cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);
         self.observe_browser(&window, kind, handle, cx);
@@ -435,6 +436,10 @@ impl Shell {
 
 pub const WINDOWS_APP_ID: &str = "Ardia.Browser";
 pub const WINDOWS_APP_NAME: &str = "Ardia";
+
+pub(crate) fn claim_identity(cx: &mut App) {
+    Shell::install_identity(cx);
+}
 
 pub fn install(
     cx: &mut App,
@@ -503,6 +508,13 @@ pub fn install(
             }
         })
         .detach();
+    }
+    {
+        let coordinator = coordinator.clone();
+        cx.on_session_end(move |step| match step {
+            gpui::SessionEnd::Asked => coordinator.save_before_the_session_ends(),
+            gpui::SessionEnd::Cancelled => coordinator.session_goes_on(),
+        });
     }
     watch_closed_windows(coordinator.clone(), cx);
     if crate::hidden_frames::nudges_hidden_windows(coordinator.config().background) {

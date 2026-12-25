@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use crate::content::load_color::LoadColors;
 use crate::primitives::gradient_fill::gradient_fill;
 use crate::primitives::tokens::{duration, ease};
 use crate::scale::px;
@@ -11,6 +12,8 @@ use gpui::{
 
 mod follow;
 mod pulse;
+mod sheen;
+mod stops;
 
 use follow::Reach;
 pub use follow::{FINISH_RATE, FOLLOW_RATE, Follow, Pace, TRICKLE_CEILING};
@@ -18,6 +21,8 @@ pub use pulse::{
     PULSE_CALM, PULSE_LOW, PULSE_PERIOD, PULSE_QUIET, PULSE_STEP, Pulse, pulse_brightness,
     pulse_since,
 };
+pub use sheen::{BLEND_START, SHEEN_STRENGTH, banded, sheen_phase, washes};
+pub use stops::{Stop, product, stop_at};
 
 pub const FLOOR: f32 = 0.1;
 pub const TAIL: f32 = 120.0;
@@ -44,8 +49,6 @@ pub const PROGRESS: Duration = duration::SLOW;
 pub const FINISH: Duration = duration::SLOWER;
 pub const HOLD: Duration = duration::MEDIUM;
 pub const HIDE: Duration = duration::SLOW;
-
-pub type Stop = (f32, f32);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Front {
@@ -171,25 +174,12 @@ pub fn front_fade(plate: &Plate, width: f32, travel: f32, side: &[Stop]) -> Vec<
     if width <= 0.0 || plate_w <= 0.0 {
         return vec![(0.0, 0.0), (1.0, 0.0)];
     }
-    let mut at: Vec<f32> = plate
+    let front: Vec<Stop> = plate
         .fade
         .iter()
-        .map(|(x, _)| (travel + x * plate_w) / width)
-        .chain(side.iter().map(|(x, _)| *x))
-        .chain([0.0, 1.0])
-        .filter(|x| x.is_finite())
-        .map(|x| x.clamp(0.0, 1.0))
+        .map(|(x, alpha)| ((travel + x * plate_w) / width, *alpha))
         .collect();
-    at.sort_by(f32::total_cmp);
-    at.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
-    at.into_iter()
-        .map(|x| {
-            (
-                x,
-                stop_at(&plate.fade, (x * width - travel) / plate_w) * stop_at(side, x),
-            )
-        })
-        .collect()
+    product(&front, side)
 }
 
 pub fn plates(width: f32, height: f32) -> Plates {
@@ -218,26 +208,6 @@ pub fn plates(width: f32, height: f32) -> Plates {
             extra: front.cap,
         },
     }
-}
-
-pub fn stop_at(stops: &[Stop], at: f32) -> f32 {
-    let Some(first) = stops.first() else {
-        return 0.0;
-    };
-    if at <= first.0 {
-        return first.1;
-    }
-    for pair in stops.windows(2) {
-        let ((a, va), (b, vb)) = (pair[0], pair[1]);
-        if at <= b {
-            return if b - a <= f32::EPSILON {
-                vb
-            } else {
-                va + (vb - va) * (at - a) / (b - a)
-            };
-        }
-    }
-    stops.last().map_or(0.0, |last| last.1)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -322,15 +292,17 @@ pub struct LoadFill {
     reported: Option<f32>,
     reach: Reach,
     waiting: Pulse,
+    sheen_since: Option<Instant>,
     width: f32,
     shows: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoadFrame {
     pub filled: f32,
     pub opacity: f32,
     pub comet: f32,
+    pub sheen: Option<f32>,
 }
 
 impl LoadFill {
@@ -349,6 +321,7 @@ impl LoadFill {
             reported: None,
             reach: Reach::new(now),
             waiting: Pulse::rest(now),
+            sheen_since: None,
             width: 0.0,
             shows,
         }
@@ -437,6 +410,11 @@ impl LoadFill {
         if self.phase == Phase::Finishing && now >= self.opacity.ends() {
             self.phase = Phase::Idle;
         }
+        self.sheen_since = if still || self.phase == Phase::Idle {
+            None
+        } else {
+            self.sheen_since.or(Some(now))
+        };
     }
 
     pub fn pulse(&self, now: Instant) -> f32 {
@@ -449,6 +427,7 @@ impl LoadFill {
             filled: self.filled.value(now),
             opacity: self.opacity.value(now) * brightness,
             comet: self.comet.value(now),
+            sheen: self.sheen_since.and_then(|since| sheen_phase(since, now)),
         }
     }
 
@@ -580,13 +559,20 @@ fn layer_alphas(frame: LoadFrame) -> (f32, f32) {
     (opacity * (1.0 - comet), opacity * comet)
 }
 
-pub fn layers(frame: LoadFrame, color: Hsla, width: f32, height: f32, radius: f32) -> gpui::Div {
+pub fn layers(
+    frame: LoadFrame,
+    colors: LoadColors,
+    width: f32,
+    height: f32,
+    radius: f32,
+) -> gpui::Div {
     let corner = rim_radius(width, height, radius);
     let shapes = plates(width, height);
     let travel = -width * (1.0 - frame.filled);
     let (steady_alpha, comet_alpha) = layer_alphas(frame);
-    let steady_color = color.opacity(steady_alpha);
-    let comet_color = color.opacity(comet_alpha);
+    let steady_color = colors.primary.opacity(steady_alpha);
+    let comet_color = colors.primary.opacity(comet_alpha);
+    let rows = lined(&banded(&GLOW), height);
     div()
         .absolute()
         .inset_0()
@@ -640,11 +626,12 @@ pub fn layers(frame: LoadFrame, color: Hsla, width: f32, height: f32, radius: f3
                 travel,
             ))
         })
+        .child(washes(frame, colors, &rows, &[(0.0, 1.0)], width, corner))
 }
 
 pub fn edge_layers(
     frame: LoadFrame,
-    color: Hsla,
+    colors: LoadColors,
     width: f32,
     height: f32,
     side: &[Stop],
@@ -653,9 +640,11 @@ pub fn edge_layers(
     let travel = -width * (1.0 - frame.filled);
     let (steady_alpha, comet_alpha) = layer_alphas(frame);
     let glow = edge_glow(height);
+    let (line, falloff) = glow.split_at(2);
+    let rows = [line, &banded(falloff)].concat();
     let layer = |stops: &[Stop], plate: &Plate, alpha: f32| {
         div().absolute().inset_0().child(
-            gradient_fill(color.opacity(alpha), stops)
+            gradient_fill(colors.primary.opacity(alpha), stops)
                 .fade(&front_fade(plate, width, travel, side)),
         )
     };
@@ -669,6 +658,7 @@ pub fn edge_layers(
         .when(comet_alpha > 0.0, |this| {
             this.child(layer(&glow, &shapes.comet, comet_alpha))
         })
+        .child(washes(frame, colors, &rows, side, width, 0.0))
 }
 
 #[derive(Clone, PartialEq)]
@@ -679,7 +669,7 @@ pub struct FieldLoadFill {
     pub pace: Pace,
     pub width: f32,
     pub height: f32,
-    pub color: Hsla,
+    pub colors: LoadColors,
     pub radius: f32,
 }
 
@@ -709,7 +699,7 @@ fn draw_field_fill(field: &FieldLoadFill, window: &mut Window, cx: &mut App) -> 
         .when(shown && frame.opacity > 0.0, |this| {
             this.child(layers(
                 frame,
-                field.color,
+                field.colors,
                 field.width,
                 field.height,
                 field.radius,
@@ -1125,13 +1115,14 @@ mod tests {
 
     #[gpui::test]
     fn load_fill_layers_keep_quad_counts_bounded_across_phases(cx: &mut gpui::TestAppContext) {
-        let color = gpui::hsla(0.8, 0.6, 0.5, 1.0);
+        let color = LoadColors::single(gpui::hsla(0.8, 0.6, 0.5, 1.0));
         let hidden = render_quad_count(cx, 600.0, 30.0, move || {
             layers(
                 LoadFrame {
                     filled: 0.55,
                     opacity: 0.0,
                     comet: 0.0,
+                    ..LoadFrame::default()
                 },
                 color,
                 600.0,
@@ -1147,6 +1138,7 @@ mod tests {
                     filled: 0.55,
                     opacity: 1.0,
                     comet: 0.0,
+                    ..LoadFrame::default()
                 },
                 color,
                 600.0,
@@ -1165,6 +1157,7 @@ mod tests {
                     filled: 0.72,
                     opacity: 1.0,
                     comet: 0.5,
+                    ..LoadFrame::default()
                 },
                 color,
                 600.0,
@@ -1177,12 +1170,47 @@ mod tests {
             "finishing emitted {finishing} quads"
         );
 
+        let pair = LoadColors {
+            primary: gpui::hsla(0.9, 0.35, 0.6, 1.0),
+            secondary: gpui::hsla(0.05, 1.0, 0.7, 1.0),
+        };
+        let glinting = LoadFrame {
+            filled: 0.55,
+            opacity: 1.0,
+            sheen: Some(0.5),
+            ..LoadFrame::default()
+        };
+        let resting = LoadFrame {
+            sheen: None,
+            ..glinting
+        };
+        let field = |cx: &mut gpui::TestAppContext, frame, colors| {
+            render_quad_count(cx, 600.0, 30.0, move || {
+                layers(frame, colors, 600.0, 30.0, 8.0)
+            })
+        };
+        let plain = field(cx, resting, LoadColors::single(pair.primary));
+        let blended = field(cx, resting, pair);
+        let shining = field(cx, glinting, pair);
+        assert!(
+            plain < blended && blended < shining && shining < plain + 320,
+            "{plain} plain, {blended} blended and {shining} shining quads"
+        );
+        let edge_shining = render_quad_count(cx, 280.0, 48.0, move || {
+            edge_layers(glinting, pair, 280.0, 48.0, &centred_fade(0.4))
+        });
+        assert!(
+            edge_shining > 0 && edge_shining < 2400,
+            "shining edge emitted {edge_shining} quads"
+        );
+
         let edge_hidden = render_quad_count(cx, 280.0, 48.0, move || {
             edge_layers(
                 LoadFrame {
                     filled: 0.55,
                     opacity: 0.0,
                     comet: 0.0,
+                    ..LoadFrame::default()
                 },
                 color,
                 280.0,
@@ -1198,6 +1226,7 @@ mod tests {
                     filled: 0.55,
                     opacity: 1.0,
                     comet: 0.0,
+                    ..LoadFrame::default()
                 },
                 color,
                 280.0,
@@ -1216,6 +1245,7 @@ mod tests {
                     filled: 0.72,
                     opacity: 1.0,
                     comet: 0.5,
+                    ..LoadFrame::default()
                 },
                 color,
                 280.0,

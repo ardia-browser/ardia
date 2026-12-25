@@ -684,7 +684,7 @@
       "macos": "implemented",
       "windows": "tracked:#13138",
       "linux": "tracked:#13138",
-      "iphone": "tracked:#13266",
+      "iphone": "implemented",
       "android": "implemented",
       "mobileKey": "settings.collapseBottomBar",
       "needs": [

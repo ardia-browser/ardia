@@ -697,20 +697,20 @@ mod tests {
 
     #[test]
     fn isolated_rounded_clip_preserves_clip_group_with_liquid_glass_in_parent_scene() {
-        let mut parent = Scene::default();
-        parent.insert_liquid_glass(crate::LiquidGlassRegion {
+        let glass = crate::LiquidGlassRegion {
             id: 42,
             order: 0,
             bounds: shape().bounds,
             content_mask: shape().bounds,
             corner_radius: ScaledPixels(12.),
-            continuous: false,
             alpha: 1.0,
             style: crate::LiquidGlassStyle::Regular,
             tint: None,
             group_id: None,
             triangle: None,
-        });
+        };
+        let mut parent = Scene::default();
+        parent.insert_liquid_glass(glass);
         let forced = Shape {
             force_with_effects: true,
             ..shape()
@@ -737,19 +737,7 @@ mod tests {
         );
 
         let mut replayed = Scene::default();
-        replayed.insert_liquid_glass(crate::LiquidGlassRegion {
-            id: 42,
-            order: 0,
-            bounds: shape().bounds,
-            content_mask: shape().bounds,
-            corner_radius: ScaledPixels(12.),
-            continuous: false,
-            alpha: 1.0,
-            style: crate::LiquidGlassStyle::Regular,
-            tint: None,
-            group_id: None,
-            triangle: None,
-        });
+        replayed.insert_liquid_glass(glass);
         record(&mut replayed, ClipOperation::Begin(forced));
         replayed.replay(child_start..child_end, &parent);
         record(&mut replayed, ClipOperation::End);
@@ -771,6 +759,24 @@ mod tests {
                 .quads
                 .len(),
             1
+        );
+
+        let mut grouped = Scene::default();
+        grouped.insert_liquid_glass(glass);
+        record(&mut grouped, ClipOperation::Begin(forced));
+        grouped.push_group(0.5);
+        grouped.insert_primitive(quad());
+        grouped.pop_group();
+        record(&mut grouped, ClipOperation::End);
+        grouped.finish();
+        let grouped_child = grouped.layers.frames[0]
+            .content
+            .scene()
+            .expect("clip child scene with only a group");
+        assert_eq!(
+            grouped_child.groups.len(),
+            1,
+            "a forced clip containing only a composited group keeps it once without duplicating"
         );
     }
 }

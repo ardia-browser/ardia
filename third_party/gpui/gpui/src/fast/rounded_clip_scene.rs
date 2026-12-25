@@ -111,19 +111,20 @@ pub(crate) fn compile(scene: &mut Scene) {
                 let adopted = mem::take(&mut child.adopted_native_views);
                 let glass_paints = child.liquid_glass_paints;
                 let surface_paints = child.glass_surface_paints;
+                let has_drawable = !child.is_empty() || !child.groups.is_empty();
                 let has_hoisted = !glass.is_empty()
                     || !effects.is_empty()
                     || !holes.is_empty()
                     || !lifted_backings.is_empty()
                     || !lifted.is_empty()
                     || !adopted.is_empty();
-                if child.is_empty() && !has_hoisted {
+                if !has_drawable && !has_hoisted {
                     continue;
                 }
                 let parent = current(scene, stack);
                 parent.liquid_glass_paints += glass_paints;
                 parent.glass_surface_paints += surface_paints;
-                if child.is_empty() {
+                if !has_drawable {
                     for mut region in glass {
                         region.content_mask = region.content_mask.intersect(&shape.bounds);
                         if !region.visible_bounds().is_empty() {
@@ -224,6 +225,7 @@ pub(crate) fn compile(scene: &mut Scene) {
                 let animation = source_animations[sprite.animation.0 as usize];
                 current(scene, stack).insert_animated_sprite_unaffected(*sprite, animation);
             }
+            PaintOperation::Primitive(crate::Primitive::Group(_)) => {}
             PaintOperation::Primitive(primitive) => {
                 current(scene, stack).insert_primitive(primitive.clone())
             }

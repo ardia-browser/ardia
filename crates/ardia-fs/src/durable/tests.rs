@@ -687,20 +687,34 @@ fn an_inline_flush_stops_at_its_deadline_between_saves() {
 }
 
 #[cfg(windows)]
-#[test]
-fn a_renamed_file_comes_back_to_be_flushed() {
+fn renamed_by(rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> Option<File> {
     let dir = tempfile::tempdir().unwrap();
     let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
     std::fs::write(&to, b"old").unwrap();
     let mut staged = super::new_private_file(&from).unwrap();
     staged.write_all(b"new").unwrap();
-    let renamed = super::rename(staged, &from, &to).unwrap();
+    let unsettled = platform::replace_with(staged, &from, &to, |_, _| rename(&from, &to)).unwrap();
+    if let Some(file) = &unsettled {
+        file.sync_all().unwrap();
+    }
+    assert_eq!(std::fs::read(&to).unwrap(), b"new");
+    assert!(!from.exists());
+    unsettled
+}
+
+#[cfg(windows)]
+#[test]
+fn a_renamed_file_comes_back_to_be_flushed() {
     assert_eq!(super::NAME_FLUSH, super::NameFlush::File);
-    renamed
-        .expect("the new name still needs a flush")
-        .sync_all()
-        .unwrap();
-    assert_eq!(read(&to), b"new");
+    assert!(renamed_by(|from, to| std::fs::rename(from, to)).is_some());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_moved_with_write_through_needs_no_flush() {
+    use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
+    let unsupported = std::io::Error::from_raw_os_error(ERROR_NOT_SUPPORTED as i32);
+    assert!(renamed_by(|_, _| Err(unsupported)).is_none());
 }
 
 #[cfg(windows)]

@@ -236,13 +236,24 @@ fn sync_dir(root: &Path) -> io::Result<()> {
 
 fn name_flush() -> NameFlush {
     #[cfg(test)]
-    if let Some(flush) = test_support::name_flush() {
-        return flush;
+    if let Some(flush) = test_support::flush() {
+        return flush.of_names();
     }
     NAME_FLUSH
 }
 
+fn replace(staged: fs::File, from: &Path, to: &Path) -> io::Result<Option<fs::File>> {
+    #[cfg(test)]
+    if let Some(flush) = test_support::flush() {
+        fs::rename(from, to)?;
+        return Ok((flush != test_support::Flush::WriteThrough).then_some(staged));
+    }
+    durable::rename(staged, from, to)
+}
+
 fn settle(unsettled: Option<&fs::File>, name: &Path, root: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    test_support::refuse_to_settle(name)?;
     match name_flush() {
         NameFlush::Folder => sync_dir(root),
         NameFlush::File => unsettled.map_or(Ok(()), |file| sync_file(file, name)),
@@ -332,7 +343,11 @@ impl DataDir {
         let written = self.fence.commit(|| {
             #[cfg(any(test, feature = "test-hooks"))]
             pause_here(&PAUSE_AFTER_ADMISSION, &self.root);
-            let unsettled = publish(&temp, &target, |from, to| durable::rename(staged, from, to))?;
+            let unsettled = publish(&temp, &target, |from, to| replace(staged, from, to))?;
+            #[cfg(test)]
+            if unsettled.is_none() {
+                test_support::written_through(&target);
+            }
             settle(unsettled.as_ref(), &target, &self.root)
         });
         if written.is_err() {
@@ -641,35 +656,75 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_save_forces_its_bytes_then_its_name_to_disk_and_nothing_more() {
-        use test_support::{Refused, Step, record};
-        for (flush, name_landed) in [
-            (NameFlush::Folder, Step::FolderSynced),
-            (NameFlush::File, Step::FileSynced("a.json".into())),
-        ] {
+    fn every_way_to_publish_forces_the_bytes_then_the_name_to_disk_and_nothing_more() {
+        use test_support::{Flush, Refused, Step, record};
+        type Place = fn(&Path, &Path) -> io::Result<()>;
+        type Way<'a> = dyn Fn(String, String) -> Vec<Step> + 'a;
+        let refuse: Place = |_, _| Err(io::ErrorKind::Unsupported.into());
+        let link: Place = |from, to| fs::copy(from, to).map(drop);
+        let rename: Place = |from, to| fs::rename(from, to);
+        for flush in [Flush::Folder, Flush::File, Flush::WriteThrough] {
             let dir = tempfile::tempdir().unwrap();
             let data = DataDir::new(dir.path());
-            let saves: [&dyn Fn() -> bool; 3] = [
-                &|| data.create_new("a.json", b"0").unwrap(),
-                &|| data.write_atomic("a.json", b"1").is_ok(),
-                &|| data.write_atomic("a.json", b"2").is_ok(),
-            ];
-            for save in saves {
-                let (saved, trace) = record(dir.path(), Refused::Nothing, flush, save);
-                assert!(saved);
+            let check = |save: &dyn Fn() -> String, way: &Way<'_>| {
+                let (target, trace) = record(dir.path(), Refused::Nothing, flush, save);
                 let steps: Vec<Step> = trace.into_iter().map(|(step, _)| step).collect();
-                let [
-                    Step::FileSynced(staged),
-                    Step::Reached,
-                    Step::Published(from, to),
-                    last,
-                    Step::Reached,
-                ] = steps.as_slice()
-                else {
+                let Some(Step::FileSynced(staged)) = steps.first() else {
                     panic!("{flush:?}: {steps:?}");
                 };
-                assert_eq!((from, to.as_str()), (staged, "a.json"));
-                assert_eq!(last, &name_landed);
+                assert_ne!(*staged, target);
+                let mut expected = vec![Step::FileSynced(staged.clone())];
+                expected.extend(way(staged.clone(), target));
+                expected.push(Step::Reached);
+                assert_eq!(steps, expected, "{flush:?}");
+            };
+            let flushed = |name: String| match flush {
+                Flush::Folder => Step::FolderSynced,
+                Flush::File | Flush::WriteThrough => Step::FileSynced(name),
+            };
+            for bytes in [b"new", b"old"] {
+                let save = || {
+                    data.write_atomic("a.json", bytes).unwrap();
+                    "a.json".to_owned()
+                };
+                check(&save, &|staged, name| {
+                    let landed = match flush {
+                        Flush::WriteThrough => Step::WrittenThrough(name.clone()),
+                        _ => flushed(name.clone()),
+                    };
+                    vec![Step::Reached, Step::Published(staged, name), landed]
+                });
+            }
+            let by_link = |staged, name: String| {
+                let published = Step::Published(staged, name.clone());
+                vec![Step::Reached, published, flushed(name)]
+            };
+            let by_rename = |staged, name: String| {
+                let published = Step::Published(staged, name.clone());
+                vec![Step::Reached, Step::Reached, published, flushed(name)]
+            };
+            let by_copy = |_, name| {
+                let mut steps = vec![Step::Reached, Step::Reached, Step::FileSynced(name)];
+                steps.extend((flush == Flush::Folder).then_some(Step::FolderSynced));
+                steps
+            };
+            let ways: [(&str, Place, Place, &Way<'_>); 3] = [
+                ("link.json", link, refuse, &by_link),
+                ("rename.json", refuse, rename, &by_rename),
+                ("copy.json", refuse, refuse, &by_copy),
+            ];
+            for (name, link, rename, way) in ways {
+                let create = || {
+                    assert!(data.create_new_with(name, b"0", &link, &rename).unwrap());
+                    name.to_owned()
+                };
+                check(&create, way);
+                let keep = || {
+                    data.keep_aside_with(name, 7, link, rename)
+                        .unwrap()
+                        .unwrap()
+                };
+                check(&keep, way);
             }
         }
     }

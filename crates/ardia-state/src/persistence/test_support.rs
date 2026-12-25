@@ -1,5 +1,5 @@
 use ardia_fs::durable::NameFlush;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ pub(crate) enum Step {
     Reached,
     FileSynced(String),
     Published(String, String),
+    WrittenThrough(String),
     FolderSynced,
 }
 
@@ -29,15 +30,46 @@ pub(crate) enum PowerCut {
     LosesTheLatestChangesWithoutFolderSyncs,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Flush {
+    Folder,
+    File,
+    WriteThrough,
+}
+
+impl Flush {
+    pub(super) fn of_names(self) -> NameFlush {
+        match self {
+            Flush::Folder => NameFlush::Folder,
+            Flush::File | Flush::WriteThrough => NameFlush::File,
+        }
+    }
+}
+
 struct Recording {
     root: PathBuf,
     refused: Refused,
-    flush: NameFlush,
+    flush: Flush,
     trace: Trace,
 }
 
 thread_local! {
     static RECORDING: RefCell<Option<Recording>> = const { RefCell::new(None) };
+    static NEVER_SETTLES: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+pub(crate) fn refusing_to_settle<T>(name: &'static str, run: impl FnOnce() -> T) -> T {
+    NEVER_SETTLES.set(Some(name));
+    let ran = run();
+    NEVER_SETTLES.set(None);
+    ran
+}
+
+pub(super) fn refuse_to_settle(path: &Path) -> io::Result<()> {
+    if NEVER_SETTLES.get() == Some(name(path).as_str()) {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
+    Ok(())
 }
 
 fn name(path: &Path) -> String {
@@ -78,7 +110,11 @@ pub(super) fn folder_synced() -> bool {
     at(Step::FolderSynced)
 }
 
-pub(super) fn name_flush() -> Option<NameFlush> {
+pub(super) fn written_through(path: &Path) {
+    at(Step::WrittenThrough(name(path)));
+}
+
+pub(super) fn flush() -> Option<Flush> {
     RECORDING.with_borrow(|recording| recording.as_ref().map(|recording| recording.flush))
 }
 
@@ -94,7 +130,7 @@ pub(super) fn refuse_from(level: Refused) -> io::Result<()> {
 pub(crate) fn record<T>(
     root: &Path,
     refused: Refused,
-    flush: NameFlush,
+    flush: Flush,
     save: impl FnOnce() -> T,
 ) -> (T, Trace) {
     RECORDING.set(Some(Recording {
@@ -239,7 +275,7 @@ fn walk(
     start: &Folder,
     trace: &[(Step, Folder)],
     cut: PowerCut,
-    flush: NameFlush,
+    flush: Flush,
     mut look: impl FnMut(&Disk, String),
 ) -> Disk {
     let names: Names = start.keys().cloned().zip(0..).collect();
@@ -269,7 +305,7 @@ fn walk(
             Step::FileSynced(name) => {
                 let file = &mut disk.files[disk.shown[name]];
                 file.synced = Some(file.now.clone());
-                if flush == NameFlush::File && cut == PowerCut::LosesAnyUnsyncedChange {
+                if flush != Flush::Folder && cut == PowerCut::LosesAnyUnsyncedChange {
                     disk.land_names_of(disk.shown[name]);
                 }
             }
@@ -277,7 +313,10 @@ fn walk(
                 disk.landed = disk.shown.clone();
                 disk.pending.clear();
             }
-            Step::FolderSynced | Step::Published(..) | Step::Reached => {}
+            Step::WrittenThrough(name) if cut == PowerCut::LosesAnyUnsyncedChange => {
+                disk.land_names_of(disk.shown[name]);
+            }
+            Step::FolderSynced | Step::WrittenThrough(_) | Step::Published(..) | Step::Reached => {}
         }
         look(&disk, format!("after step {index} {step:?}"));
     }
@@ -288,7 +327,7 @@ pub(crate) fn crash_folders(
     start: &Folder,
     trace: &[(Step, Folder)],
     cut: PowerCut,
-    flush: NameFlush,
+    flush: Flush,
 ) -> Vec<(String, Folder)> {
     let mut known = HashSet::new();
     let mut found = Vec::new();
@@ -305,7 +344,7 @@ pub(crate) fn crash_folders(
 pub(crate) fn folders_once_saved(
     start: &Folder,
     trace: &[(Step, Folder)],
-    flush: NameFlush,
+    flush: Flush,
 ) -> Vec<Folder> {
     let cut = PowerCut::LosesAnyUnsyncedChange;
     walk(start, trace, cut, flush, |_, _| {}).folders(cut)

@@ -58,7 +58,16 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 pub fn replace(staged: File, from: &Path, to: &Path) -> io::Result<Option<File>> {
-    match rename_over_readers(&staged, &wide(to)?) {
+    replace_with(staged, from, to, rename_over_readers)
+}
+
+pub(super) fn replace_with(
+    staged: File,
+    from: &Path,
+    to: &Path,
+    rename: impl FnOnce(&File, &[u16]) -> io::Result<()>,
+) -> io::Result<Option<File>> {
+    match rename(&staged, &wide(to)?) {
         Ok(()) => Ok(Some(staged)),
         Err(error) if posix_rename_unsupported(&error) => {
             drop(staged);

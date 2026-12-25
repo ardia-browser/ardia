@@ -169,8 +169,9 @@ fn reopen(
     };
     let Try { stamp, known } = Try::of(stamp, found);
     let memory = json!({ "setAside": stamp, "known": known }).to_string();
-    dir.write_atomic(TRIED, memory.as_bytes())?;
-    let written = write_session(&String::from_utf8(session).unwrap_or_default());
+    let written = dir
+        .write_atomic(TRIED, memory.as_bytes())
+        .and_then(|()| write_session(&String::from_utf8(session).unwrap_or_default()));
     if written.is_err() && first_try && !dir.exists(SESSION) {
         let _ = forget_the_try(dir);
     }
@@ -231,8 +232,10 @@ pub struct Opened {
 }
 
 pub fn open(dir: DataDir, options: LoadOptions, note: Option<GuardNote>) -> io::Result<Opened> {
+    let had_a_session = dir.exists(SESSION);
     let prepared = note.map_or(Ok(false), |note| prepare(&dir, note));
-    let tabs_unloaded = matches!(prepared, Ok(true));
+    let brought_back = !had_a_session && dir.exists(SESSION);
+    let tabs_unloaded = brought_back || matches!(prepared, Ok(true));
     let problem = prepared.err();
     if note.is_some() && dir.exists(TRIED) {
         let _ = forget_later(dir.clone(), GUARD_HAS_SETTLED_AFTER);

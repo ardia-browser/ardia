@@ -3,10 +3,9 @@ use crate::model::TabPin;
 use crate::persistence::pin_guard::pin_census;
 use crate::persistence::session::{SESSION, SessionData, SessionSource, older_build_document};
 use crate::persistence::test_support::{
-    Folder, PowerCut, Refused, crash_folders, folders_once_saved, read_folder, record, show,
+    Flush, Folder, PowerCut, Refused, crash_folders, folders_once_saved, read_folder, record, show,
 };
 use crate::windows::WindowKind;
-use ardia_fs::durable::NameFlush;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -266,12 +265,12 @@ fn holds(folder: &Folder, original: &[u8]) -> bool {
 }
 
 fn every_crash_opens_a_whole_session(refused: Refused) {
-    for flush in [NameFlush::Folder, NameFlush::File] {
+    for flush in [Flush::Folder, Flush::File, Flush::WriteThrough] {
         every_crash_with(refused, flush);
     }
 }
 
-fn every_crash_with(refused: Refused, flush: NameFlush) {
+fn every_crash_with(refused: Refused, flush: Flush) {
     let mut checked = 0;
     let mut broken = Vec::new();
     for start in starts() {

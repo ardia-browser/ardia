@@ -9,10 +9,12 @@ use serde_json::Value;
 mod cleared;
 mod deleted_profile;
 mod forgotten;
+mod shared_list;
 mod whole_closes;
 
 pub use cleared::ClearedTabs;
 pub use forgotten::{Removed, forget_removed_pages};
+pub use shared_list::SharedList;
 
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_CLOSED_WINDOWS: usize = 10;
@@ -476,11 +478,11 @@ impl ClosedEntry<'_> {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClosedLists {
-    pub tabs: Vec<ClosedTab>,
-    pub windows: Vec<ClosedWindow>,
-    pub groups: Vec<ClosedGroup>,
-    pub deleted_groups: Vec<ClosedGroup>,
-    pub cleaned_tabs: Vec<ClosedTab>,
+    pub tabs: SharedList<ClosedTab>,
+    pub windows: SharedList<ClosedWindow>,
+    pub groups: SharedList<ClosedGroup>,
+    pub deleted_groups: SharedList<ClosedGroup>,
+    pub cleaned_tabs: SharedList<ClosedTab>,
     pub private_cleaned: indexmap::IndexMap<WindowId, Vec<ClosedTab>>,
 }
 
@@ -580,9 +582,9 @@ impl ClosedLists {
 
     pub fn purge_week_old(&mut self, now: Millis) {
         self.deleted_groups
-            .retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
         self.cleaned_tabs
-            .retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
         for list in self.private_cleaned.values_mut() {
             list.retain(|c| now - c.closed_at < PURGED_AFTER_MS);
         }
@@ -618,11 +620,11 @@ impl ClosedLists {
             + self.deleted_groups.len()
             + self.cleaned_tabs.len()
             + self.private_cleaned_len();
-        self.tabs.retain(|c| c.id != id);
-        self.windows.retain(|c| c.id != id);
-        self.groups.retain(|c| c.id != id);
-        self.deleted_groups.retain(|c| c.id != id);
-        self.cleaned_tabs.retain(|c| c.id != id);
+        self.tabs.retain_rows(|c| c.id != id);
+        self.windows.retain_rows(|c| c.id != id);
+        self.groups.retain_rows(|c| c.id != id);
+        self.deleted_groups.retain_rows(|c| c.id != id);
+        self.cleaned_tabs.retain_rows(|c| c.id != id);
         for list in self.private_cleaned.values_mut() {
             list.retain(|c| c.id != id);
         }

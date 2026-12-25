@@ -1351,7 +1351,7 @@ fn target_picker(view: &ImportWindowView) -> gpui::AnyElement {
                             .on_click(view.emit.click(command(format!("import:target:{id}"))))
                         })),
                 )
-                .with_priority(2),
+                .with_priority(crate::window::overlay_layers::POPOVER_PRIORITY),
             )
         })
         .into_any_element()

@@ -75,7 +75,7 @@ def rust_files_built_off_macos(planner, root):
         reached[path] = previous | effective
         modules = [(found, planner.attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, gpui.brace_end(text, found.end() - 1), (found.group(1), attributes), planner.attr_allowed_os(attributes))
+            (found.end() - 1, planner.brace_end(text, found.end() - 1), (found.group(1), attributes), planner.attr_allowed_os(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -1258,7 +1258,7 @@ class DiscoveryTest(unittest.TestCase):
             },
         }
         with patch.object(gpui, "capture", return_value=json.dumps(fake)):
-            data, expected, ignored, _, allowed = gpui.list_nextest(
+            _, expected, ignored, _, allowed = gpui.list_nextest(
                 ["--locked"],
                 allowed_packages={"ardia-app"},
                 custom_harnesses=[("ardia-app", "refusal_dialog_attached")],
@@ -1266,7 +1266,6 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(expected, {"ardia-app/ardia_app/a"})
         self.assertEqual(ignored, set())
         self.assertEqual(allowed, ["ardia-app"])
-        self.assertEqual(gpui.binary_filter_expr(data, allowed), "binary_id(=ardia-app)")
         flt = gpui.standard_nextest_filter(["ardia-app", "ardia-engine"])
         self.assertIn("package(=ardia-app)", flt)
         self.assertIn("package(=ardia-engine)", flt)
@@ -1381,7 +1380,7 @@ class DiscoveryTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 body = "{ inner { " + fragment + " } }"
                 self.assertEqual(gpui.brace_body("fn f() " + body + " fn next() {}", 7), body)
-        self.assertEqual(gpui.brace_end("{ incomplete", 0), len("{ incomplete"))
+        self.assertEqual(gpui.planner_cfg_helpers().brace_end("{ incomplete", 0), len("{ incomplete"))
 
     def test_brace_end_keeps_inline_mod_open_past_escaped_apostrophe_and_brace_chars(self):
         source = (
@@ -1392,7 +1391,7 @@ class DiscoveryTest(unittest.TestCase):
             '}\n'
         )
         open_pos = source.index("{")
-        end_pos = gpui.brace_end(source, open_pos)
+        end_pos = gpui.planner_cfg_helpers().brace_end(source, open_pos)
         self.assertGreater(end_pos, source.index("mod inner_macos;"))
         self.assertEqual(source[open_pos:end_pos], source[open_pos:].rstrip("\n"))
 
@@ -4245,11 +4244,11 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
-        self.assertEqual(full["linux_shards"], list(range(1, 13)))
-        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (12, 12), (13, 12)):
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (13, 8)):
             names = {f"crate-{i}" for i in range(size)}
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
-        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 12), ({"ardia-app", "ardia-ui"}, 12)):
+        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 8), ({"ardia-app", "ardia-ui"}, 8)):
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
@@ -4594,7 +4593,7 @@ class ScopeTest(unittest.TestCase):
                 git("add", "-A")
                 git("commit", "-qm", str(value))
             tree = set(expected) | {f"{src}/lib.rs", f"{src}/desktop.rs"}
-            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree, self.planner.brace_end)
+            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree)
             changes = self.planner.code_changes("HEAD^", expected)
         with self.subTest("module paths"):
             self.assertEqual(reached, {f"{src}/lib.rs": self.planner.ALL_OS, **expected})
@@ -4639,7 +4638,7 @@ class ScopeTest(unittest.TestCase):
                 git("add", "-A")
                 git("commit", "-qm", str(value))
             tree = set(expected) | {f"{src}/lib.rs"}
-            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree, self.planner.brace_end)
+            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree)
             changes = self.planner.code_changes("HEAD^", expected)
         for path, (reachable, platforms) in expected.items():
             with self.subTest(path=path, check="reachability"):
@@ -5034,7 +5033,7 @@ class ScopeTest(unittest.TestCase):
             "src/shared/mod.rs": "mod child;",
             "src/shared/child.rs": "",
         }
-        reached = self.planner.module_allowed_os("HEAD", "", list(sources), self.planner.brace_end, contents=sources)
+        reached = self.planner.module_allowed_os("HEAD", "", list(sources), contents=sources)
         for path in list(sources)[1:]:
             self.assertEqual(reached.get(path), {"macos"}, path)
 
@@ -5044,7 +5043,7 @@ class ScopeTest(unittest.TestCase):
         adapters = {f"{harness}/{os}.rs": {os} for os in ("linux", "windows")}
         paths = [f"{harness}/main.rs", f"{harness}/hosted.rs", f"{harness}/first_start.rs", f"{harness}/unsupported.rs", *adapters]
         sources = {path: (gpui.REPO / path).read_text() for path in paths}
-        reached = self.planner.module_allowed_os("HEAD", crate, paths, self.planner.brace_end, contents=sources)
+        reached = self.planner.module_allowed_os("HEAD", crate, paths, contents=sources)
         for path, expected in adapters.items():
             self.assertEqual(reached.get(path), expected, path)
 
@@ -7984,7 +7983,7 @@ def run_worker():
         protocol.flush()
 
 
-def run_parallel():
+def run_parallel(selected_ids=None):
     from concurrent.futures import ThreadPoolExecutor
     import queue
     import time
@@ -7992,10 +7991,17 @@ def run_parallel():
     started = time.monotonic()
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     class_rank = {"WindowsArchiveTest": 0, "RunnerTest": 1, "DiscoveryTest": 2, "ScopeTest": 3}
-    test_ids = sorted(iter_test_ids(suite), key=lambda name: (class_rank.get(name.split(".", 1)[0], 4), name))
+    all_ids = iter_test_ids(suite) if selected_ids is None else selected_ids
+    test_ids = sorted(all_ids, key=lambda name: (class_rank.get(name.split(".", 1)[0], 4), name))
     workers = min(os.cpu_count() or 1, 8, len(test_ids))
     if workers <= 1:
-        unittest.main()
+        if selected_ids is None:
+            unittest.main()
+        else:
+            result = unittest.TextTestRunner(verbosity=1).run(
+                unittest.defaultTestLoader.loadTestsFromNames(test_ids, sys.modules[__name__])
+            )
+            sys.exit(0 if result.wasSuccessful() else 1)
         return
     work = queue.SimpleQueue()
     for test_id in test_ids:
@@ -8075,9 +8081,60 @@ def run_parallel():
     sys.stderr.write(f"OK{suffix}\n")
 
 
+REPO_INVARIANT_TESTS = (
+    "test_darwin_filesystem_and_vault_calls_keep_native_coverage",
+    "test_filesystem_sensitive_tests_run_on_macos_without_another_test_binary",
+    "test_case_alias_symlink_identity_test_is_selected_for_macos",
+    "test_linux_adapters_keep_their_focused_tests",
+    "test_focused_windows_includes_tests_that_read_windows_release_inputs",
+    "test_discovers_macos_modules_and_direct_tests",
+    "test_primary_shortcuts_keep_their_focused_macos_coverage",
+    "test_discovers_native_platform_and_windows_engine_tests",
+    "test_discovers_engine_and_app_macos_targets",
+    "test_discovers_import_readers_macos_adapter_tests",
+    "test_discovers_webkit_macos_adapter_tests",
+    "test_expected_macos_harnesses_cover_every_workspace_custom_harness",
+    "test_every_linux_waiting_prefix_is_weighted_and_names_a_real_test",
+    "test_every_known_issue_names_a_test_or_message_that_still_exists",
+    "test_windows_message_pump_rechecks_time_even_with_a_continuous_backlog",
+    "test_macos_harnesses_have_distinct_objc_classes_and_relaunch_with_a_selector",
+    "test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process",
+    "test_every_bin_an_integration_test_runs_is_one_the_stream_waits_for",
+    "test_macos_scale_parts_match_the_parts_the_harness_knows",
+    "test_windows_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_macos_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_every_read_on_every_platform_entry_names_macos_sources_that_still_exist",
+    "test_no_rust_file_gpui_plan_calls_macos_only_builds_on_linux_or_windows",
+    "test_fake_engine_adapters_scope_to_their_own_platform",
+    "test_ardia_app_bin_is_gated_out_of_default_test_builds",
+)
+
+
+def run_repo_invariants():
+    loader = unittest.defaultTestLoader
+    module = sys.modules[__name__]
+    wanted = set(REPO_INVARIANT_TESTS)
+    selected = []
+    for test_id in iter_test_ids(loader.loadTestsFromModule(module)):
+        if test_id.rsplit(".", 1)[-1] in wanted:
+            selected.append(test_id)
+    found = {test_id.rsplit(".", 1)[-1] for test_id in selected}
+    missing = sorted(wanted - found)
+    if missing:
+        raise SystemExit(f"missing repo-invariant tests: {missing}")
+    if os.environ.get("GPUI_TESTS_SERIAL") == "1":
+        suite = loader.loadTestsFromNames(selected, module)
+        result = unittest.TextTestRunner(verbosity=1).run(suite)
+        sys.exit(0 if result.wasSuccessful() else 1)
+    run_parallel(selected)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--worker"]:
         run_worker()
+    elif sys.argv[1:] == ["--repo-invariants"]:
+        ensure_rust_toolchain()
+        run_repo_invariants()
     else:
         ensure_rust_toolchain()
         if len(sys.argv) == 1 and os.environ.get("GPUI_TESTS_SERIAL") != "1":

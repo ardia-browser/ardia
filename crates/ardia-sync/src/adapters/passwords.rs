@@ -58,14 +58,6 @@ fn wipe(value: &mut Value) {
     }
 }
 
-pub fn sealed_logins(
-    reply: &str,
-    seal: &dyn Fn(&str, &str, &str) -> Option<String>,
-) -> Option<Vec<SealedLogin>> {
-    let (logins, _) = read_logins(reply, seal, &PartialRevisions::new(), |_, _, _| false)?;
-    Some(logins)
-}
-
 fn read_logins(
     reply: &str,
     seal: &dyn Fn(&str, &str, &str) -> Option<String>,
@@ -682,6 +674,14 @@ mod tests {
         });
     }
 
+    fn sealed_logins(
+        reply: &str,
+        seal: &dyn Fn(&str, &str, &str) -> Option<String>,
+    ) -> Option<Vec<SealedLogin>> {
+        let (logins, _) = read_logins(reply, seal, &PartialRevisions::new(), |_, _, _| false)?;
+        Some(logins)
+    }
+
     #[test]
     fn origins_and_malformed_replies_match_sealed_logins() {
         assert_eq!(login_origin("https://a.com/"), Some("https://a.com".into()));
@@ -1095,6 +1095,7 @@ mod tests {
                 )]),
                 settled: HashSet::new(),
                 superseded: HashSet::new(),
+                elsewhere: Default::default(),
             }]),
             ..ScopeState::default()
         };

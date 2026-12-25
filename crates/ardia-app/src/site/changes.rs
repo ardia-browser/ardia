@@ -46,9 +46,16 @@ impl AppCoordinator {
             Some((kind, value)) => services.sites().set_setting(origin, kind, value),
             None => services.sites().reset(origin),
         };
+        let me = self.weak();
+        let (dir, origin) = (services.profile_dir().to_owned(), origin.to_owned());
         async move {
             let result = reply.await;
             drop(change);
+            if result.is_ok()
+                && let Some(me) = me.upgrade()
+            {
+                me.refresh_webkit_answers(&dir, &origin);
+            }
             result
         }
     }

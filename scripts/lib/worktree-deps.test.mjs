@@ -372,6 +372,16 @@ test("the kernel lock admits one holder at a time and frees itself when its hold
   assert.equal(withKernelLock(lockFile, () => 3, { waitSeconds: 0 }), 3, "a dead holder's lock is free at once");
 });
 
+test("the kernel lock is free the moment it returns", { skip: process.platform !== "darwin" && "needs macOS's O_EXLOCK" }, () => {
+  const [O_NONBLOCK, O_EXLOCK] = [0x4, 0x20];
+  const lockFile = path.join(fresh("lock"), "registry.lock");
+  const probe = () => fs.closeSync(fs.openSync(lockFile, O_NONBLOCK | O_EXLOCK));
+  for (let turn = 0; turn < 10; turn++) {
+    withKernelLock(lockFile, () => assert.throws(probe, { code: "EAGAIN" }));
+    probe();
+  }
+});
+
 test("a failed re-setup keeps its old cache claimed, so prune never deletes what the worktree still links", () => {
   const { cacheRoot, setup } = harness();
   const worktree = makeWorktree();

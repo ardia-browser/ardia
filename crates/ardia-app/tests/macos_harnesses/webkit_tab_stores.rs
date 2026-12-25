@@ -965,6 +965,7 @@ mod macos {
                 held: held.clone(),
                 url: popup_url,
                 background: false,
+                click: None,
             },
         );
         h.pump();

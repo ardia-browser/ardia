@@ -166,7 +166,6 @@ pub enum HostCommand {
     StopLoading(TabId),
     RecoverCrashedPage(TabId),
     ResolveUnresponsive(TabId, bool),
-    SetMuted(TabId, bool),
     SetZoom(TabId, f64),
     ZoomStep(TabId, i32),
     FindInPage {
@@ -229,6 +228,11 @@ pub type ConditionalDispatch =
 pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn dispatch_batch(&self, actions: Vec<Action>) {
+        for action in actions {
+            self.dispatch(action);
+        }
+    }
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {
         tabs
     }
@@ -1148,9 +1152,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         &self,
         name: &str,
         confirmed: &crate::plugins::model::RemovalIdentity,
-    ) -> crate::plugins::model::PluginRemoval {
+    ) -> futures::channel::oneshot::Receiver<crate::plugins::model::PluginRemoval> {
         let _ = (name, confirmed);
-        crate::plugins::model::PluginRemoval::default()
+        futures::channel::oneshot::channel().1
     }
 
     fn install_official_plugin(
@@ -1332,10 +1336,6 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
 
     fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {
         Vec::new()
-    }
-
-    fn set_access_toggle(&self, change: crate::plugins::disclosure::AccessChange) {
-        let _ = change;
     }
 
     fn plugin_folder(&self) -> Option<String> {

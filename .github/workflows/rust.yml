@@ -31,7 +31,6 @@ on:
       - "packages/import/ios/Core/**"
       - "scripts/windows/windows-update.pem"
       - "scripts/windows/sign-update.mjs"
-      - "scripts/windows/sign-update.test.mjs"
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
       - ".github/actions/tune-runner/**"
@@ -244,7 +243,6 @@ jobs:
             /scripts/linux/
             /scripts/security/hostile-inputs.mjs
             /scripts/windows/sign-update.mjs
-            /scripts/windows/sign-update.test.mjs
             /scripts/windows/windows-update.pem
             /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner
@@ -387,9 +385,13 @@ jobs:
         run: |
           cargo nextest run --locked --all-features --config-file ../../.config/nextest.toml --profile ci
           cargo test --locked --all-features --doc
-      - name: Release static libraries
+      - name: Release static libraries and FFI exports
         run: |
+          set -euo pipefail
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi -p ardia-update-verify
+          python3 -I tests/check_exports.py
+          cargo build --locked --profile release-fast --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py --profile release-fast
           cargo build --locked -p ardia-ffi
       - name: Static library smoke, sync keys, updater and import cross-checks
         run: bash ../../scripts/ci/core-smoke.sh linux
@@ -409,11 +411,7 @@ jobs:
           key: core-rs-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-linux-exports:
-    name: core-rs exports (${{ matrix.suite }})
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [ffi, workspace]
+    name: core-rs exports (workspace)
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -467,11 +465,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
+          key: core-rs-exports-workspace-v3-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
           restore-keys: |
-            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v3-${{ runner.os }}-
+            core-rs-exports-workspace-v3-${{ runner.os }}-
             core-rs-v3-${{ runner.os }}-
-            core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-
+            core-rs-exports-workspace-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -519,20 +517,7 @@ jobs:
           [ "$rustup_rc" -eq 0 ] || exit "$rustup_rc"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           rustc --version && cargo --version
-      - name: Exports match headers (ffi)
-        if: matrix.suite == 'ffi'
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-          python3 -I tests/check_exports.py
-      - name: Exports match headers (ffi-all-targets)
-        if: matrix.suite == 'ffi'
-        run: |
-          set -euo pipefail
-          cargo build --locked --profile release-fast --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-          python3 -I tests/check_exports.py --profile release-fast
       - name: Exports match headers (workspace-all-features)
-        if: matrix.suite == 'workspace'
         run: |
           set -euo pipefail
           cargo build --locked --profile release-fast --workspace --all-targets --all-features

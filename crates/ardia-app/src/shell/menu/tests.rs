@@ -1,5 +1,6 @@
 #[gpui::test]
 fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -21,6 +22,7 @@ fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use crate::host_window::fake::{DesktopProfile, FakeHostWindowBridge, FakeWindowEntry};
     use ardia_platform::{LogicalRect, WindowStateFlag};
     use ardia_ui::sidebar::pager::with_pager;
@@ -57,6 +59,7 @@ fn a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen(cx: &mut gpu
 fn hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::Action;
     use ardia_state::shortcuts::Shortcut;
 
@@ -117,6 +120,7 @@ fn hosted_menu_restores_option_shortcuts_when_no_page_can_receive_keys(
 
 #[gpui::test]
 fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::{Action, PageUpdate};
     use ardia_state::settings::SettingsPatch;
     use std::time::Duration;
@@ -209,6 +213,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
 
 #[gpui::test]
 fn a_pump_coalesces_tab_switches_into_the_final_tabs_menu(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::{Action, PageUpdate};
 
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -522,7 +527,8 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
                     }]),
                 }],
                 other: Vec::new(),
-            },
+            }
+            .into(),
             ..MenuContext::default()
         };
         let mut bar = crate::menu_bridge::native::menu_bar(&context);

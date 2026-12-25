@@ -1349,9 +1349,51 @@ impl std::ops::Deref for ElementIdStack {
 
 pub(crate) type DeferredPaintHook = Rc<dyn Fn(&Window, usize)>;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DeferredPriorityCap {
+    #[default]
+    Inherited,
+    Capped(usize),
+    Exempt,
+}
+
+pub(crate) fn replay_deferred_priority_and_cap(
+    min_priority: Option<usize>,
+    outer_cap: DeferredPriorityCap,
+    draw_priority: usize,
+    draw_cap: DeferredPriorityCap,
+) -> (usize, DeferredPriorityCap) {
+    let priority = min_priority.map_or(draw_priority, |min| draw_priority.max(min));
+    if draw_cap == DeferredPriorityCap::Exempt {
+        return (priority, DeferredPriorityCap::Exempt);
+    }
+    let priority_cap = match (outer_cap, draw_cap) {
+        (DeferredPriorityCap::Capped(a), DeferredPriorityCap::Capped(b)) => {
+            DeferredPriorityCap::Capped(a.min(b))
+        }
+        (DeferredPriorityCap::Capped(a), _) | (_, DeferredPriorityCap::Capped(a)) => {
+            DeferredPriorityCap::Capped(a)
+        }
+        (DeferredPriorityCap::Exempt, DeferredPriorityCap::Inherited) => {
+            DeferredPriorityCap::Exempt
+        }
+        (DeferredPriorityCap::Inherited, DeferredPriorityCap::Inherited) => {
+            DeferredPriorityCap::Inherited
+        }
+        (_, DeferredPriorityCap::Exempt) => DeferredPriorityCap::Exempt,
+    };
+    let priority = match priority_cap {
+        DeferredPriorityCap::Capped(max) => priority.min(max),
+        DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => priority,
+    };
+    (priority, priority_cap)
+}
+
 pub(crate) struct DeferredDraw {
     pub(crate) current_view: EntityId,
     pub(crate) priority: usize,
+    pub(crate) priority_cap: DeferredPriorityCap,
+    pub(crate) depth: u8,
     pub(crate) parent_node: DispatchNodeId,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: crate::fast::text_style::TextStyleStack,
@@ -1388,6 +1430,7 @@ pub(crate) struct Frame {
     pub(crate) fast_composition_starts: crate::fast::composition::SurfaceStarts,
     pub(crate) fast_composition_input: crate::fast::composition::SurfaceInput,
     pub(crate) hitboxes: Vec<Hitbox>,
+    pub(crate) hitbox_paint_order: Vec<usize>,
     pub(crate) drag_preview_hitboxes: Range<usize>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
@@ -1583,9 +1626,9 @@ impl HitGrid {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
 
-        for (frame_index, hitbox) in frame.hitboxes.iter().enumerate().rev() {
+        frame.for_each_hitbox_front_to_back(|frame_index, hitbox| {
             if frame.drag_preview_hitboxes.contains(&frame_index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let clipped = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let x0 = clipped.origin.x.0;
@@ -1593,7 +1636,7 @@ impl HitGrid {
             let x1 = (clipped.origin.x + clipped.size.width).0;
             let y1 = (clipped.origin.y + clipped.size.height).0;
             if !(x0 < x1 && y0 < y1) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             if x0.is_finite() {
                 min_x = min_x.min(x0);
@@ -1635,7 +1678,8 @@ impl HitGrid {
                 flags,
                 frame_index: frame_index as u32,
             });
-        }
+            std::ops::ControlFlow::Continue(())
+        });
 
         let vp_w = frame.viewport_size.width.0;
         let vp_h = frame.viewport_size.height.0;
@@ -1854,6 +1898,7 @@ struct DrawCheckpoint {
     guards: usize,
     deferred_paint_hooks: usize,
     active_deferred_priority: Option<usize>,
+    deferred_priority_cap: DeferredPriorityCap,
     active_deferred_depth: usize,
     focus: Option<FocusId>,
     rem_sizes: usize,
@@ -1995,6 +2040,7 @@ impl Frame {
             fast_composition_starts: crate::fast::composition::SurfaceStarts::default(),
             fast_composition_input: crate::fast::composition::SurfaceInput::default(),
             hitboxes: Vec::new(),
+            hitbox_paint_order: Vec::new(),
             drag_preview_hitboxes: 0..0,
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
@@ -2042,6 +2088,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
+        self.hitbox_paint_order.clear();
         self.drag_preview_hitboxes = 0..0;
         self.invalidate_hit_index();
         crate::fast::composition::SurfaceInput::clear(&mut self.fast_composition_input);
@@ -2087,6 +2134,7 @@ impl Frame {
         trim_vec(&mut self.accessed_element_states);
         trim_vec(&mut self.mouse_listeners);
         trim_vec(&mut self.hitboxes);
+        trim_vec(&mut self.hitbox_paint_order);
         trim_vec(&mut self.window_control_hitboxes);
         trim_vec(&mut self.deferred_draws);
         trim_vec(&mut self.input_handlers);
@@ -2212,12 +2260,37 @@ impl Frame {
         hit_test
     }
 
+    fn for_each_hitbox_front_to_back(
+        &self,
+        mut f: impl FnMut(usize, &Hitbox) -> std::ops::ControlFlow<()>,
+    ) {
+        if self.hitbox_paint_order.is_empty() {
+            for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+                if f(index, hitbox).is_break() {
+                    return;
+                }
+            }
+            return;
+        }
+        let ordered_len = self.hitbox_paint_order.len();
+        for index in (ordered_len..self.hitboxes.len()).rev() {
+            if f(index, &self.hitboxes[index]).is_break() {
+                return;
+            }
+        }
+        for &index in self.hitbox_paint_order.iter().rev() {
+            if f(index, &self.hitboxes[index]).is_break() {
+                return;
+            }
+        }
+    }
+
     fn hit_test_direct_uncached(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
-        for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+        self.for_each_hitbox_front_to_back(|index, hitbox| {
             if self.drag_preview_hitboxes.contains(&index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             if bounds.contains(&position) {
@@ -2243,10 +2316,11 @@ impl Frame {
                             hit_test.native_view_holder_ids = holders;
                         }
                     }
-                    break;
+                    return std::ops::ControlFlow::Break(());
                 }
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
         if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
@@ -2268,9 +2342,9 @@ impl Frame {
         let mut cacheable = true;
         let has_native_views = !self.scene.native_views.is_empty();
 
-        for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+        self.for_each_hitbox_front_to_back(|index, hitbox| {
             if self.drag_preview_hitboxes.contains(&index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let clipped = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let x0 = clipped.origin.x.0;
@@ -2278,7 +2352,7 @@ impl Frame {
             let x1 = (clipped.origin.x + clipped.size.width).0;
             let y1 = (clipped.origin.y + clipped.size.height).0;
             if !(x0 < x1 && y0 < y1) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             if px >= x0 && px < x1 && py >= y0 && py < y1 {
                 sx0 = sx0.max(x0);
@@ -2309,14 +2383,15 @@ impl Frame {
                             hit_test.native_view_holder_ids = holders;
                         }
                     }
-                    break;
+                    return std::ops::ControlFlow::Break(());
                 }
             } else {
                 shrink_safe_rect_miss(
                     px, py, x0, y0, x1, y1, &mut sx0, &mut sy0, &mut sx1, &mut sy1,
                 );
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
         if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
@@ -2666,7 +2741,8 @@ pub struct Window {
     pub(crate) guard_stack: Vec<Rc<std::cell::Cell<bool>>>,
     pub(crate) deferred_paint_stack: Vec<DeferredPaintHook>,
     pub(crate) active_deferred_priority: Option<usize>,
-    active_deferred_depth: usize,
+    pub(crate) deferred_priority_cap: DeferredPriorityCap,
+    pub(crate) active_deferred_depth: usize,
     pub(crate) scene_replay_drift: Vec<(usize, isize)>,
     pub(crate) view_cache_hits: FxHashSet<EntityId>,
     pub(crate) view_cache_hit_log: Vec<(EntityId, bool)>,
@@ -4079,6 +4155,7 @@ impl Window {
             guard_stack: Vec::new(),
             deferred_paint_stack: Vec::new(),
             active_deferred_priority: None,
+            deferred_priority_cap: DeferredPriorityCap::Inherited,
             active_deferred_depth: 0,
             scene_replay_drift: Vec::new(),
             view_cache_hits: FxHashSet::default(),
@@ -7006,39 +7083,44 @@ impl Window {
         // slices on the next frame. Moving the draws out and re-appending them
         // shifts the indices of nested draws, causing reused subtrees to graft
         // the wrong deferred draws and panic in the dispatch tree.
-        let mut round_start = 0;
-        let mut depth = 0;
+        let deferred_hitboxes_start = self.next_frame.hitboxes.len();
+        let mut queue = std::collections::BinaryHeap::new();
+        let mut queued = 0usize;
+        let mut last_priority: Option<usize> = None;
+        let mut priority_inverted = false;
         loop {
-            let round_end = self.next_frame.deferred_draws.len();
-            if round_start == round_end {
-                break;
+            while queued < self.next_frame.deferred_draws.len() {
+                let priority = self.next_frame.deferred_draws[queued].priority;
+                queue.push(std::cmp::Reverse((priority, queued)));
+                queued += 1;
             }
+            let Some(std::cmp::Reverse((draw_priority, deferred_draw_ix))) = queue.pop() else {
+                break;
+            };
+            if last_priority.is_some_and(|previous| draw_priority < previous) {
+                priority_inverted = true;
+            }
+            last_priority = Some(draw_priority);
+            let depth = usize::from(self.next_frame.deferred_draws[deferred_draw_ix].depth);
             if depth >= 10 {
-                let all_guarded = (round_start..round_end)
-                    .all(|ix| self.next_frame.deferred_draws[ix].guard.is_some());
-                if all_guarded {
-                    for ix in round_start..round_end {
-                        let deferred_draw = &mut self.next_frame.deferred_draws[ix];
-                        if let Some(flag) = deferred_draw.guard.as_ref() {
-                            flag.set(true);
-                        }
-                        deferred_draw.element = None;
-                        deferred_draw.a11y_ids.clear();
-                        deferred_draw.caught_token = None;
-                        deferred_draw.paint_hook = None;
-                    }
-                    break;
+                let guarded = self.next_frame.deferred_draws[deferred_draw_ix]
+                    .guard
+                    .as_ref();
+                if let Some(flag) = guarded {
+                    flag.set(true);
+                    let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                    deferred_draw.element = None;
+                    deferred_draw.a11y_ids.clear();
+                    deferred_draw.caught_token = None;
+                    deferred_draw.paint_hook = None;
+                    deferred_draw.retained_records = Default::default();
+                    continue;
                 }
                 assert!(depth < 10, "Exceeded maximum (10) deferred depth");
             }
-            depth += 1;
-            self.active_deferred_depth = depth;
+            self.active_deferred_depth = depth + 1;
 
-            // Sort this round by priority.
-            let mut traversal_order = (round_start..round_end).collect::<SmallVec<[usize; 8]>>();
-            traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
-
-            for deferred_draw_ix in traversal_order {
+            {
                 let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
@@ -7067,6 +7149,7 @@ impl Window {
                 let paint_hook = self.next_frame.deferred_draws[deferred_draw_ix]
                     .paint_hook
                     .clone();
+                let draw_cap = self.next_frame.deferred_draws[deferred_draw_ix].priority_cap;
                 let records = crate::fast::retained::DeferredRecording::start(self);
                 if guard.as_ref().is_some_and(|flag| flag.get()) {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
@@ -7083,6 +7166,8 @@ impl Window {
                     let recording =
                         crate::fast::retained::begin_deferred_prepaint(self, deferred_draw_ix, cx);
                     let previous_hooks = self.deferred_paint_stack.len();
+                    let previous_cap = self.deferred_priority_cap;
+                    self.deferred_priority_cap = draw_cap;
                     if let Some(hook) = paint_hook {
                         self.deferred_paint_stack.push(hook);
                     }
@@ -7129,6 +7214,7 @@ impl Window {
                         }
                         None => Some((run_prepaint(self, cx), None)),
                     };
+                    self.deferred_priority_cap = previous_cap;
                     self.deferred_paint_stack.truncate(previous_hooks);
                     if let Some(((accessed_entities, rem_dependent), token)) = outcome {
                         crate::fast::retained::note_deferred_rems(
@@ -7163,8 +7249,10 @@ impl Window {
                         self.next_frame.deferred_draws[deferred_draw_ix].rem_dependent,
                     );
                     let previous_priority = self.active_deferred_priority;
+                    let previous_cap = self.deferred_priority_cap;
                     let previous_guards = self.guard_stack.len();
                     let previous_hooks = self.deferred_paint_stack.len();
+                    self.deferred_priority_cap = draw_cap;
                     if let Some(flag) = guard {
                         let draw_priority =
                             self.next_frame.deferred_draws[deferred_draw_ix].priority;
@@ -7177,6 +7265,7 @@ impl Window {
                         self.deferred_paint_stack.push(hook);
                     }
                     self.reuse_prepaint(prepaint_range);
+                    self.deferred_priority_cap = previous_cap;
                     self.active_deferred_priority = previous_priority;
                     self.guard_stack.truncate(previous_guards);
                     self.deferred_paint_stack.truncate(previous_hooks);
@@ -7190,9 +7279,22 @@ impl Window {
 
             self.element_id_stack.clear();
             self.text_style_stack.clear();
-            round_start = round_end;
         }
         self.active_deferred_depth = 0;
+        if priority_inverted && self.next_frame.hitboxes.len() > deferred_hitboxes_start {
+            let traversal_order = self.deferred_draw_traversal_order();
+            let mut order = Vec::with_capacity(self.next_frame.hitboxes.len());
+            order.extend(0..deferred_hitboxes_start);
+            for deferred_draw_ix in traversal_order {
+                let range = &self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range;
+                order.extend(range.start.hitboxes_index..range.end.hitboxes_index);
+            }
+            debug_assert_eq!(order.len(), self.next_frame.hitboxes.len());
+            if order.len() == self.next_frame.hitboxes.len() {
+                self.next_frame.hitbox_paint_order = order;
+                self.next_frame.invalidate_hit_index();
+            }
+        }
     }
 
     fn paint_deferred_draws(&mut self, cx: &mut App) {
@@ -7388,45 +7490,54 @@ impl Window {
             self.next_frame.focus = self.focus;
         }
 
+        let min_priority = self.active_deferred_priority;
+        let outer_cap = self.deferred_priority_cap;
+        let depth = self.active_deferred_depth.min(usize::from(u8::MAX)) as u8;
         self.next_frame.deferred_draws.extend(
             self.rendered_frame.deferred_draws
                 [range.start.deferred_draws_index..range.end.deferred_draws_index]
                 .iter()
-                .map(|deferred_draw| DeferredDraw {
-                    current_view: deferred_draw.current_view,
-                    parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
-                    element_id_stack: deferred_draw.element_id_stack.clone(),
-                    text_style_stack: deferred_draw.text_style_stack.clone(),
-                    content_mask: deferred_draw.content_mask,
-                    rem_size: deferred_draw.rem_size,
-                    priority: self
-                        .active_deferred_priority
-                        .map_or(deferred_draw.priority, |min| {
-                            deferred_draw.priority.max(min)
-                        }),
-                    element: None,
-                    absolute_offset: deferred_draw.absolute_offset,
-                    paint_transform: deferred_draw.paint_transform,
-                    hitbox_parent: reparent(deferred_draw.hitbox_parent),
-                    prepaint_range: deferred_draw.prepaint_range.clone(),
-                    paint_range: deferred_draw.paint_range.clone(),
-                    accessed_entities: deferred_draw.accessed_entities.clone(),
-                    rem_dependent: deferred_draw.rem_dependent,
-                    enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
-                    retained_records: deferred_draw.retained_records.clone(),
-                    fast_beyond_window: deferred_draw.fast_beyond_window,
-                    a11y_ids: Vec::new(),
-                    guard: self
-                        .guard_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.guard.clone()),
-                    caught_token: None,
-                    paint_hook: self
-                        .deferred_paint_stack
-                        .last()
-                        .cloned()
-                        .or_else(|| deferred_draw.paint_hook.clone()),
+                .map(|deferred_draw| {
+                    let (priority, priority_cap) = replay_deferred_priority_and_cap(
+                        min_priority,
+                        outer_cap,
+                        deferred_draw.priority,
+                        deferred_draw.priority_cap,
+                    );
+                    DeferredDraw {
+                        current_view: deferred_draw.current_view,
+                        parent_node: reused_subtree.refresh_node_id(deferred_draw.parent_node),
+                        element_id_stack: deferred_draw.element_id_stack.clone(),
+                        text_style_stack: deferred_draw.text_style_stack.clone(),
+                        content_mask: deferred_draw.content_mask,
+                        rem_size: deferred_draw.rem_size,
+                        priority,
+                        priority_cap,
+                        depth,
+                        element: None,
+                        absolute_offset: deferred_draw.absolute_offset,
+                        paint_transform: deferred_draw.paint_transform,
+                        hitbox_parent: reparent(deferred_draw.hitbox_parent),
+                        prepaint_range: deferred_draw.prepaint_range.clone(),
+                        paint_range: deferred_draw.paint_range.clone(),
+                        accessed_entities: deferred_draw.accessed_entities.clone(),
+                        rem_dependent: deferred_draw.rem_dependent,
+                        enclosing_retained: crate::fast::retained::EnclosingRetained::default(),
+                        retained_records: deferred_draw.retained_records.clone(),
+                        fast_beyond_window: deferred_draw.fast_beyond_window,
+                        a11y_ids: Vec::new(),
+                        guard: self
+                            .guard_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.guard.clone()),
+                        caught_token: None,
+                        paint_hook: self
+                            .deferred_paint_stack
+                            .last()
+                            .cloned()
+                            .or_else(|| deferred_draw.paint_hook.clone()),
+                    }
                 }),
         );
     }
@@ -7513,6 +7624,7 @@ impl Window {
             guards: self.guard_stack.len(),
             deferred_paint_hooks: self.deferred_paint_stack.len(),
             active_deferred_priority: self.active_deferred_priority,
+            deferred_priority_cap: self.deferred_priority_cap,
             active_deferred_depth: self.active_deferred_depth,
             focus: self.next_frame.focus,
             rem_sizes: self.rem_size_override_stack.len(),
@@ -7581,6 +7693,7 @@ impl Window {
             guards,
             deferred_paint_hooks,
             active_deferred_priority,
+            deferred_priority_cap,
             active_deferred_depth,
             focus,
             rem_sizes,
@@ -7608,6 +7721,7 @@ impl Window {
         self.guard_stack.truncate(guards);
         self.deferred_paint_stack.truncate(deferred_paint_hooks);
         self.active_deferred_priority = active_deferred_priority;
+        self.deferred_priority_cap = deferred_priority_cap;
         self.active_deferred_depth = active_deferred_depth;
         self.refreshing = refreshing;
         self.view_cache_disabled = view_cache_disabled;
@@ -8879,6 +8993,43 @@ impl Window {
     /// both prepaint and paint. When `None`, no additional clipping is applied.
     ///
     /// This method should only be called as part of the prepaint phase of element drawing.
+    pub(crate) fn clamp_deferred_priority(&self, priority: usize) -> usize {
+        let priority = match self.active_deferred_priority {
+            Some(min_priority) => priority.max(min_priority),
+            None => priority,
+        };
+        match self.deferred_priority_cap {
+            DeferredPriorityCap::Capped(max_priority) => priority.min(max_priority),
+            DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => priority,
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_deferred_priority_cap<R>(
+        &mut self,
+        max_priority: usize,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.deferred_priority_cap;
+        self.deferred_priority_cap = DeferredPriorityCap::Capped(match previous {
+            DeferredPriorityCap::Capped(current) => current.min(max_priority),
+            DeferredPriorityCap::Inherited | DeferredPriorityCap::Exempt => max_priority,
+        });
+        let result = f(self);
+        self.deferred_priority_cap = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn without_deferred_priority_cap<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.deferred_priority_cap;
+        self.deferred_priority_cap = DeferredPriorityCap::Exempt;
+        let result = f(self);
+        self.deferred_priority_cap = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
     pub fn defer_draw(
         &mut self,
         element: AnyElement,
@@ -8890,10 +9041,7 @@ impl Window {
         if self.active_deferred_depth >= 10 && !self.guard_stack.is_empty() {
             panic!("Exceeded maximum (10) deferred depth");
         }
-        let priority = match self.active_deferred_priority {
-            Some(min_priority) => priority.max(min_priority),
-            None => priority,
-        };
+        let priority = self.clamp_deferred_priority(priority);
         let parent_node = self.next_frame.dispatch_tree.active_node_id().unwrap();
         self.next_frame.deferred_draws.push(DeferredDraw {
             current_view: self.current_view(),
@@ -8903,6 +9051,8 @@ impl Window {
             content_mask,
             rem_size: self.current_rem_size(),
             priority,
+            priority_cap: self.deferred_priority_cap,
+            depth: self.active_deferred_depth.min(usize::from(u8::MAX)) as u8,
             element: Some(element),
             absolute_offset,
             paint_transform: self.next_frame.scene.paint_transform(),

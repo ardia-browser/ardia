@@ -1864,89 +1864,15 @@ def manifest_custom_harnesses(package, root=REPO):
 INLINE_MOD_DECL = re.compile(r'\b(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z0-9_]+)\s*\{')
 
 
-def skip_rust_non_code(text, idx):
-    length = len(text)
-    if text.startswith("//", idx):
-        nl = text.find("\n", idx + 2)
-        return length if nl == -1 else nl + 1
-    if text.startswith("/*", idx):
-        idx += 2
-        nest = 1
-        while idx < length and nest > 0:
-            if text.startswith("/*", idx):
-                nest += 1
-                idx += 2
-            elif text.startswith("*/", idx):
-                nest -= 1
-                idx += 2
-            else:
-                idx += 1
-        return idx
-    if text[idx] in {"r", "b"}:
-        pos = idx + 1
-        if text[idx] == "b" and pos < length and text[pos] == "r":
-            pos += 1
-        if text[idx] == "r" or pos > idx + 1:
-            hashes = 0
-            while pos < length and text[pos] == "#":
-                hashes += 1
-                pos += 1
-            if pos < length and text[pos] == '"':
-                closing = '"' + ("#" * hashes)
-                end = text.find(closing, pos + 1)
-                return length if end == -1 else end + len(closing)
-        elif pos < length and text[pos] == '"':
-            idx = pos
-    if text[idx] == '"':
-        idx += 1
-        while idx < length:
-            if text[idx] == "\\":
-                idx += 2
-            elif text[idx] == '"':
-                return idx + 1
-            else:
-                idx += 1
-        return length
-    if text[idx] == "'" and idx + 1 < length:
-        if text[idx + 1] == "\\":
-            end = text.find("'", idx + 3)
-            if end != -1 and end - idx <= 12:
-                return end + 1
-        elif idx + 2 < length and text[idx + 2] == "'" and text[idx + 1] != "'":
-            return idx + 3
-    return None
-
-
-def brace_end(text, open_pos):
-    depth = 0
-    idx = open_pos
-    length = len(text)
-    while match := BRACE_TOKEN.search(text, idx):
-        idx = match.start()
-        skipped = skip_rust_non_code(text, idx)
-        if skipped is not None:
-            idx = skipped
-            continue
-        ch = text[idx]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return idx + 1
-        idx += 1
-    return length
-
-
 def brace_body(text, open_pos):
-    return text[open_pos:brace_end(text, open_pos)]
+    return text[open_pos:planner_cfg_helpers().brace_end(text, open_pos)]
 
 
 def inline_mod_spans(text):
     spans = []
     for match in INLINE_MOD_DECL.finditer(text):
         open_pos = match.end() - 1
-        spans.append((open_pos, brace_end(text, open_pos), match.group(1)))
+        spans.append((open_pos, planner_cfg_helpers().brace_end(text, open_pos), match.group(1)))
     return spans
 
 
@@ -1973,7 +1899,7 @@ def resolve_mod_prefixes(root, files, platform=None):
             continue
         folder = owner.parent if owner.stem in {"mod", "lib", "main"} else owner.with_suffix("")
         scopes = [
-            (match.end() - 1, brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
+            (match.end() - 1, planner.brace_end(text, match.end() - 1), match[1], planner.attributes_before(text, match.start()))
             for match in planner.MODULE.finditer(text) if match[2] == "{"
         ]
         for match in declarations:
@@ -2352,12 +2278,6 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
         for case in ET.parse(junit).iter("testcase")
         if case.find("failure") is None and case.find("error") is None and case.find("skipped") is None
     }
-
-
-def binary_filter_expr(data, allowed_binaries):
-    if len(allowed_binaries) == len(data["rust-suites"]):
-        return None
-    return " | ".join(f"binary_id(={bid})" for bid in allowed_binaries)
 
 
 def report(expected=(), ignored=(), passed=(), doctests=0, ignored_doctests=0):

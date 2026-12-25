@@ -419,13 +419,6 @@ pub fn is_filtering() -> bool {
     with(|b| b.settings.enabled && !b.lists.is_empty())
 }
 
-pub fn blocking_enabled() -> bool {
-    with(|b| {
-        load_settings(b);
-        b.settings.enabled
-    })
-}
-
 pub fn when_ready(seconds: f64, then: Box<dyn FnOnce()>) {
     begin();
     if with(|b| (b.ready && b.extras_ready) || !b.configured) {

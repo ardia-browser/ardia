@@ -490,6 +490,7 @@ impl AppCoordinator {
             self.track_strips(&event);
             self.note_translate_event(&event);
             self.note_blocker_event(&event);
+            self.note_pictured_page_event(&event);
             self.shelve_blocked_link_peek(&event);
             self.note_engine_event(&event);
             self.note_telemetry_event(&event);
@@ -3083,10 +3084,6 @@ impl AppCoordinator {
             count: count.max(1) as u32,
             quitting,
         });
-    }
-
-    pub fn answer_close_with_downloads(&self, request: u64, close: bool) {
-        self.answer_downloads_question(request, close, true);
     }
 
     pub fn answer_downloads_question(&self, request: u64, close: bool, chosen: bool) {

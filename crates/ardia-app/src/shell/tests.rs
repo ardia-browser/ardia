@@ -526,7 +526,7 @@ fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::
         .cloned()
         .expect("a fresh session has a window");
     assert_eq!(
-        app.present_window(&focused),
+        app.window_presentation(&focused),
         crate::coordinator::Presentation::Activate
     );
     let mut shell = super::Shell::new(app, super::ShellMode::Standalone);
@@ -798,9 +798,24 @@ fn the_downloads_question_names_what_cancels_them() {
 }
 
 #[gpui::test]
+fn escape_keeps_the_downloads(cx: &mut gpui::TestAppContext) {
+    cx.update(ardia_ui::alert::install_prompt_builder);
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+    for quitting in [false, true] {
+        let question = DownloadsQuestion::new(1, quitting);
+        let mut answer = cx.update(|window, cx| question.prompt(window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answer.try_recv(), Ok(Some(1)), "{:?}", question.title);
+    }
+}
+
+#[gpui::test]
 fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -931,6 +946,7 @@ fn launch_warms_the_first_frame_faces_and_leaves_bold_and_tabular_digits_for_lat
 fn launch_binds_the_keymap_the_first_window_would_otherwise_reinstall(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let state = world.app.store().snapshot();

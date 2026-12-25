@@ -1559,8 +1559,9 @@ fn tab_context_menu_renames_mutes_and_top_strip_renames(cx: &mut TestAppContext)
     assert!(!b.shown(cx, "context-menu"));
     b.submit(cx, "Docs Home");
     assert_eq!(b.tab(&active).custom_title.as_deref(), Some("Docs Home"));
-    let (tab, muted) = (active.clone(), true);
-    b.send(cx, Msg::Mute { tab, muted });
+    let state = b.host.store().snapshot();
+    let mute = ardia_state::mute::toggle_mute(&state, &b.tab(&active));
+    b.send(cx, Msg::Stores(mute));
     assert!(b.tab(&active).muted);
 
     let b = H::open(cx);

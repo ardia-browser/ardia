@@ -2113,7 +2113,7 @@ fn onboarding_switching_browsers_replaces_the_previous_live_layout(cx: &mut Test
             assert_eq!(preview.tab_layout, journal.tab_layout);
             assert_eq!(preview.address_bar, journal.address_bar);
             assert_eq!(v.step(), Step::Layout);
-            assert_eq!(context.window_layout, Some(layout));
+            assert_eq!(context.setting("tabLayout"), serde_json::json!(layout));
             for key in ["tabLayout", "addressBar", "commandBarPlacement"] {
                 assert_eq!(v.flow.resolve(key, &context), source.preset()[key]);
             }

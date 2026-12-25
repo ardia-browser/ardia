@@ -1416,16 +1416,14 @@ test("omnibox matchers cannot truncate ranked hits directly by query length", ()
 });
 
 test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
-  const core = read("packages/core/src/appUrls.ts");
-  const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
+  const appPages = ["history", "bookmarks", "downloads", "plugin"];
+  const builtin = ["newtab", "settings"];
   const router = read("crates/ardia-omnibox/src/url/app_route.rs");
   const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([\s\S]+?)\];/, "GPUI app URL hosts"));
   const renderHosts = matches(block(read(`${ui}/pages/mod.rs`), /pub fn of\([\s\S]*?match [^\n]+\.as_str\(\) \{([\s\S]*?)\n        \}\)?/, "GPUI page dispatcher"), /"([a-z-]+)"\s*=>/g);
   const destinations = settingsTargets();
   const native = new Set([...appHosts.filter((host) => renderHosts.includes(host)), ...renderHosts.filter((host) => host === "newtab"), "settings"]);
-  const desktopRouter = block(core, /export function appUrlRoute[\s\S]*?\{\n([\s\S]*?)^\}/m, "desktop app URL router");
   const gpuiRouter = block(router, /pub fn app_url_route[\s\S]*?\{\n([\s\S]*?)^\}/m, "GPUI app URL router");
-  const builtin = matches(desktopRouter, /parts\.host === "([^"]+)"/g);
   for (const host of builtin) assert.match(gpuiRouter, new RegExp(`"${host}"\\s*=>`));
   requireParity([...appPages, ...builtin], native);
   const exceptions = {

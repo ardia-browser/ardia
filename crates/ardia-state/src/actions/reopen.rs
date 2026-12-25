@@ -84,7 +84,6 @@ impl Tx<'_> {
             selected,
             replacement,
             fingerprint: 0,
-            cleared_at: self.now,
         };
         Arc::make_mut(&mut self.s.cleared).insert(window.clone(), snapshot);
         Ok(cleared.len())

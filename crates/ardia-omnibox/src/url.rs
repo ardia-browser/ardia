@@ -486,10 +486,6 @@ fn strip_javascript_scheme(text: &str) -> (&str, bool) {
     }
 }
 
-pub fn without_javascript_scheme(text: &str) -> &str {
-    strip_javascript_scheme(text).0
-}
-
 pub fn fixup_url(raw: &str) -> Option<String> {
     fixup(raw)
         .filter(|url| !is_javascript_url(url))
@@ -1465,7 +1461,7 @@ mod tests {
             assert_eq!(
                 classify_paste(pasted),
                 Some(PasteAction::Search(
-                    without_javascript_scheme(pasted.trim()).trim().into()
+                    strip_javascript_scheme(pasted.trim()).0.trim().into()
                 )),
                 "{pasted}"
             );

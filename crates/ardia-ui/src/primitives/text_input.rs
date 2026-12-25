@@ -1453,10 +1453,6 @@ impl TextInput {
         }
     }
 
-    pub fn is_secure(&self) -> bool {
-        self.options.secure
-    }
-
     fn shown_offset(&self, offset: usize) -> usize {
         if self.options.secure {
             secure_display_offset(&self.text, offset)

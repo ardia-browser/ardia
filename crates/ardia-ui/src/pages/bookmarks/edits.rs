@@ -4,15 +4,6 @@ use ardia_state::bookmarks::{BookmarkNode, BookmarkTree, MAX_BOOKMARK_DEPTH};
 pub use ardia_state::bookmarks::{BookmarkPlace as Place, RemovedBookmarks};
 use ardia_state::{Action, BookmarkId, BrowserStore, Outcome, ProfileId};
 
-pub fn folder_children(tree: &BookmarkTree, folder: &str) -> Vec<BookmarkId> {
-    tree.children(folder).to_vec()
-}
-
-pub fn child_index(tree: &BookmarkTree, id: &str) -> Option<usize> {
-    let parent = tree.get(id)?.parent()?.clone();
-    tree.children(parent.as_str()).iter().position(|c| c == id)
-}
-
 pub fn ancestor_titles(tree: &BookmarkTree, id: &str) -> Vec<String> {
     tree.ancestors(id)
         .iter()

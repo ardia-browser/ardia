@@ -280,13 +280,6 @@ fn parse_rows(
         .collect()
 }
 
-pub fn with_action_states(
-    items: &[ExtensionItem],
-    states: &ExtensionActionStates,
-) -> Vec<ExtensionItem> {
-    merge_actions(items, states, |_, uri| image_of(uri))
-}
-
 fn merge_actions(
     items: &[ExtensionItem],
     states: &ExtensionActionStates,
@@ -2951,7 +2944,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let merged = with_action_states(&items, &states);
+        let merged = merge_actions(&items, &states, |_, _| None);
         assert_eq!(merged[0].badge, "124k");
         assert_eq!(merged[0].tooltip(), "Alpha on this page");
         assert_eq!(

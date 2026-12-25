@@ -899,6 +899,7 @@ pub fn apply_ops(tree: &Flat, ops: &[Value], engine: &str) -> Flat {
     flat
 }
 
+#[cfg(test)]
 pub fn tree_from_flat(
     flat: &Flat,
     engine: &str,

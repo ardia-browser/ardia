@@ -14,7 +14,8 @@ use ardia_state::{BrowserState, BrowserStore, TabId, WindowId};
 use ardia_ui::UiHost;
 use ardia_ui::msg::Msg;
 use ardia_ui::popovers::context_menu::{MenuEntry, find};
-use ardia_ui::popovers::menu_items::tab_menu;
+use ardia_ui::popovers::menu_items::tab_menu_full;
+use ardia_ui::popovers::tab_menu_extras::TabExtras;
 
 use crate::common::fresh_state;
 
@@ -204,7 +205,7 @@ fn a_copy_of_a_frozen_pin_clones_the_tab_holding_its_page() {
 
 fn choose_open_in_split_view(app: &AppCoordinator, window: &WindowId, tab: &TabId) {
     let s = app.store().snapshot();
-    let entries = tab_menu(&s, &s.windows[window], tab);
+    let entries = tab_menu_full(&s, &s.windows[window], tab, &[], &TabExtras::default());
     let Some(MenuEntry::Item(item)) = find(&entries, &["Open in Split View"]) else {
         panic!("the menu offers a split: {entries:?}");
     };

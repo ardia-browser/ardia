@@ -472,9 +472,9 @@ export class DocumentStore {
   }
 
   private fail(kind: Problem["kind"], title: string, error: unknown, fatal: boolean): void {
-    this.problem = { kind, title, message: friendly(error), retry: kind !== "edit" && kind !== "find" };
+    this.problem = { kind, title, message: friendly(error), retry: kind !== "edit" && kind !== "find" && kind !== "signature" };
     if (fatal) this.status = "error";
-    this.busy = null;
+    if (kind !== "signature") this.busy = null;
     this.changed();
   }
 
@@ -1361,7 +1361,11 @@ export class DocumentStore {
     this.signatureSheet = null;
     this.changed();
     if (!sheet) return;
-    if (remember) await this.registry.saveSignature(signature);
+    if (remember) {
+      await this.registry.saveSignature(signature).catch((error) => {
+        this.fail("signature", "Couldn't save your signature", error, false);
+      });
+    }
     const aspect = signature.height > 0 && signature.width > 0 ? signature.height / signature.width : 0.35;
     const field = this.fields.find((entry) => entry.kind === "signature" && entry.page === sheet.page && inside(sheet.at, entry.rect));
     const rect = field ? field.rect : { x: sheet.at.x, y: sheet.at.y, w: SIGNATURE_WIDTH, h: SIGNATURE_WIDTH * aspect };
@@ -1371,6 +1375,12 @@ export class DocumentStore {
     await this.edit("signature", { page: sheet.page, rect, strokes, text: signature.text, color: "#1c1c24" }, [sheet.page]);
     this.tool = "select";
     this.changed();
+  }
+
+  async removeSignature(id: string): Promise<void> {
+    await this.registry.removeSignature(id).catch((error) => {
+      this.fail("signature", "Couldn't remove the signature", error, false);
+    });
   }
 
   async edit(op: string, params: Record<string, unknown>, pages: number[]): Promise<EditResult | null> {
@@ -1771,6 +1781,8 @@ export class Registry {
   signatures: SavedSignature[] = [];
   activeTabId: string | null = null;
   private prefsLoaded: Promise<void> | null = null;
+  private signaturesUnread = false;
+  private signatureWork: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
   constructor(services: Services) {
@@ -1788,7 +1800,10 @@ export class Registry {
       this.prefsLoaded = (async () => {
         const [prefs, signatures] = await Promise.all([
           this.services.readPref(PREFS_KEY).catch(() => null),
-          this.services.readPref(SIGNATURES_KEY).catch(() => null),
+          this.services.readPref(SIGNATURES_KEY).catch(() => {
+            this.signaturesUnread = true;
+            return null;
+          }),
         ]);
         this.prefs = mergePrefs(prefs);
         this.signatures = mergeSignatures(signatures);
@@ -1803,16 +1818,34 @@ export class Registry {
     void this.services.writePref(PREFS_KEY, this.prefs).catch(() => {});
   }
 
-  async saveSignature(signature: SavedSignature): Promise<void> {
-    this.signatures = [signature, ...this.signatures.filter((entry) => entry.id !== signature.id)].slice(0, 12);
-    this.emit();
-    await this.services.writePref(SIGNATURES_KEY, this.signatures).catch(() => {});
+  saveSignature(signature: SavedSignature): Promise<void> {
+    return this.changeSignatures((saved) => [signature, ...saved.filter((entry) => entry.id !== signature.id)].slice(0, 12));
   }
 
-  async removeSignature(id: string): Promise<void> {
-    this.signatures = this.signatures.filter((entry) => entry.id !== id);
-    this.emit();
-    await this.services.writePref(SIGNATURES_KEY, this.signatures).catch(() => {});
+  removeSignature(id: string): Promise<void> {
+    return this.changeSignatures((saved) => saved.filter((entry) => entry.id !== id));
+  }
+
+  private changeSignatures(change: (saved: SavedSignature[]) => SavedSignature[]): Promise<void> {
+    const work = this.signatureWork.then(async () => {
+      await this.prefsLoaded;
+      if (this.signaturesUnread) {
+        this.signatures = mergeSignatures(await this.services.readPref(SIGNATURES_KEY));
+        this.signaturesUnread = false;
+      }
+      const before = this.signatures;
+      this.signatures = change(before);
+      this.emit();
+      try {
+        await this.services.writePref(SIGNATURES_KEY, this.signatures);
+      } catch (error) {
+        this.signatures = before;
+        this.emit();
+        throw error;
+      }
+    });
+    this.signatureWork = work.catch(() => {});
+    return work;
   }
 
   onChange(listener: () => void): () => void {

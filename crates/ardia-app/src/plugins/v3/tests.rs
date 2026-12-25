@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
 use super::host::browser::{TabEvent, TabWatch};
 use super::manager::{Manager, ManagerConfig};
+use super::staging;
 use super::ui::{UiOp, UiSink, UiState};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -1648,13 +1649,11 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
     let world = World::new();
     let first = world.active();
     world.title(&first, "Docs Home");
-    let id = world
-        .manager
-        .install_from(&sidechat_source())
-        .expect("the reference plugin installs");
-    assert_eq!(id, "opencode-sidechat");
-    let installed = world.data.path().join("Plugins").join(&id);
-    let storage = world.data.path().join("PluginStorage").join(&id);
+    let id = "opencode-sidechat";
+    let installed = world.data.path().join("Plugins").join(id);
+    staging::copy_tree(&sidechat_source(), &installed).expect("the reference plugin copies");
+    world.manager.discover();
+    let storage = world.data.path().join("PluginStorage").join(id);
     std::fs::create_dir_all(&storage).unwrap();
     std::fs::write(
         storage.join("kv.json"),
@@ -1662,10 +1661,10 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
     )
     .unwrap();
     assert_eq!(
-        world.manager.set_grant(&id, AccessToggle::Enabled, true),
+        world.manager.set_grant(id, AccessToggle::Enabled, true),
         Ok(true)
     );
-    world.manager.enable(&id).expect("the plugin starts");
+    world.manager.enable(id).expect("the plugin starts");
     let state = std::rc::Rc::new(std::cell::RefCell::new(UiState::new(true)));
     cx.update(|cx| {
         for op in world.sink.take() {
@@ -1764,7 +1763,7 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
         .trim()
         .parse()
         .unwrap();
-    assert!(world.manager.disable(&id));
+    assert!(world.manager.disable(id));
     #[cfg(unix)]
     assert!(group_gone(pid), "0 orphan processes after disable");
     cx.update(|cx| {

@@ -192,19 +192,19 @@ impl SharedFolders {
             return;
         };
         let (ubiquity, data_dir) = (self.ubiquity.clone(), self.data_dir.clone());
-        let cleared = std::thread::Builder::new()
-            .name("ardia-shared-files".into())
-            .spawn(move || {
-                let mut ledger = ledger;
-                if let Some(vault) = vault_in(&folder, &share, ubiquity) {
-                    let files = LocalFiles {
-                        vault: &vault,
-                        data_dir: &data_dir,
-                        home: None,
-                    };
-                    settle_files(&mut ledger, &files, Shown::default());
-                }
-            });
+        let clear = move || {
+            let mut ledger = ledger;
+            if let Some(vault) = vault_in(&folder, &share, ubiquity) {
+                let files = LocalFiles {
+                    vault: &vault,
+                    data_dir: &data_dir,
+                    home: None,
+                };
+                settle_files(&mut ledger, &files, Shown::default());
+            }
+        };
+        let token = crate::counted::token();
+        let cleared = crate::counted::thread_under("ardia-shared-files", token, clear);
         if let Err(problem) = cleared {
             log::warn!("[shared-folders] shared files weren't taken back: {problem}");
         }
@@ -368,9 +368,9 @@ impl SharedFolders {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::super::bindings::round_tests::{mac, shared_group};
+    use super::super::bindings::test_groups::{mac, shared_group};
     use super::*;
     use ardia_state::TabId;
     use tempfile::TempDir;
@@ -610,6 +610,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_files_folder_is_never_written_through() {
         let t = team(&[]);

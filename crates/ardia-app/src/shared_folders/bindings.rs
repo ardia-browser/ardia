@@ -1,6 +1,8 @@
 #[cfg(all(test, unix))]
 pub(crate) mod round_tests;
 mod rounds;
+#[cfg(test)]
+pub(crate) mod test_groups;
 
 use super::*;
 pub use rounds::local_signature;

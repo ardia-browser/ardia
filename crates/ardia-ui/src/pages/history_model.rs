@@ -266,12 +266,6 @@ impl HistoryLayout {
     pub fn urls(&self) -> Vec<String> {
         self.rows.iter().map(|row| row.url.clone()).collect()
     }
-
-    pub fn item_of(&self, url: &str) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|item| matches!(item, HistoryItem::Row(at) if self.rows[*at].url == url))
-    }
 }
 
 #[derive(Clone, Default)]
@@ -741,7 +735,7 @@ mod tests {
         assert!(layout.rows[1].last && layout.rows[2].first && layout.rows[2].last);
         let found = layout_history(&refs, "rust  BLOG", noon);
         assert_eq!(found.urls(), urls(&["https://c.example/"]));
-        assert_eq!(found.item_of("https://c.example/"), Some(1));
+        assert!(matches!(found.items[1], HistoryItem::Row(0)));
         assert!(layout_history(&refs, "nothing", noon).rows.is_empty());
     }
 

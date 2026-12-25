@@ -15,7 +15,6 @@ use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::panes::TabStripSpec;
 use crate::window::place_at::PlaceAt;
 
-pub const PEEK_HEIGHT: f32 = crate::window::layout::STRIP_PEEK_HEIGHT;
 pub const PEEK_HOVER_HEIGHT: f32 = 6.0;
 pub const PEEK_IN: std::time::Duration = crate::window::motion::PEEK_IN;
 pub const PEEK_OUT: std::time::Duration = crate::window::motion::PEEK_IN;
@@ -202,24 +201,6 @@ fn reveal_peek(window: &WindowId) -> (bool, bool) {
         }
         (changed, !was_out)
     })
-}
-
-pub fn peek_controls_first(frame: crate::window::caption_buttons::WindowFrame) -> [f32; 2] {
-    let row = crate::window::caption_buttons::spot_metrics(frame);
-    [
-        PEEK_CONTROLS_LEFT + row.lead + row.button / 2.0,
-        PEEK_HEIGHT / 2.0,
-    ]
-}
-
-pub const PEEK_CONTROLS_LEFT: f32 = 8.0;
-
-pub fn peek_controls_room(count: usize, frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    if count == 0 {
-        0.0
-    } else {
-        count as f32 * crate::window::caption_buttons::spot_metrics(frame).pitch + 4.0
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

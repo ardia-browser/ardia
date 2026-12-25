@@ -94,7 +94,6 @@ pub struct ChromeLayout {
     pub controls: Option<[f32; 2]>,
     pub caption_corner: Option<[f32; 2]>,
     pub peek: Option<Rect>,
-    pub edge_band: f32,
     pub resize: Option<Rect>,
     pub sidebar_clip: Option<Rect>,
     pub float_morph: f32,
@@ -475,7 +474,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             })
             .flatten(),
             peek: None,
-            edge_band: frame.edge_watch_band(),
             resize: None,
             sidebar_clip: None,
             float_morph: 0.0,
@@ -579,7 +577,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         .then(|| caption_corner(card, row, input.full_screen))
         .flatten(),
         peek: peek_rect,
-        edge_band: frame.edge_watch_band(),
         resize,
         sidebar_clip,
         float_morph: if peek_rect.is_some() { float } else { 0.0 },

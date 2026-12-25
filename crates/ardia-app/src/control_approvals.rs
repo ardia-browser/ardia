@@ -84,6 +84,25 @@ impl FileStamp {
 }
 
 #[cfg(unix)]
+const FILE_TIME_STEP: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(unix)]
+impl FileStamp {
+    fn shows_every_later_change(&self, opened_at: std::time::SystemTime) -> bool {
+        let newest = self.modified.max(self.changed);
+        let opened_at = opened_at
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .saturating_sub(FILE_TIME_STEP);
+        let latest = (
+            opened_at.as_secs() as i64,
+            i64::from(opened_at.subsec_nanos()),
+        );
+        newest <= latest
+    }
+}
+
+#[cfg(unix)]
 struct CachedApprovals {
     stamp: FileStamp,
     entries: Vec<StoredApproval>,
@@ -122,8 +141,17 @@ fn cached_entries(_path: &Path, _meta: &std::fs::Metadata) -> Option<Vec<StoredA
 }
 
 #[cfg(unix)]
-fn remember_entries(path: &Path, meta: &std::fs::Metadata, entries: &[StoredApproval]) {
+fn remember_entries(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    entries: &[StoredApproval],
+    opened_at: std::time::SystemTime,
+) {
     let stamp = FileStamp::of(meta);
+    if !stamp.shows_every_later_change(opened_at) {
+        evict_cache(path);
+        return;
+    }
     APPROVALS_CACHE.with(|cache| {
         if cache.len() >= APPROVALS_CACHE_LIMIT {
             cache.clear();
@@ -139,7 +167,13 @@ fn remember_entries(path: &Path, meta: &std::fs::Metadata, entries: &[StoredAppr
 }
 
 #[cfg(not(unix))]
-fn remember_entries(_path: &Path, _meta: &std::fs::Metadata, _entries: &[StoredApproval]) {}
+fn remember_entries(
+    _path: &Path,
+    _meta: &std::fs::Metadata,
+    _entries: &[StoredApproval],
+    _opened_at: std::time::SystemTime,
+) {
+}
 
 fn filter_live(entries: Vec<StoredApproval>, now_seconds: f64) -> Loaded {
     let live: Vec<StoredApproval> = entries
@@ -155,6 +189,7 @@ fn filter_live(entries: Vec<StoredApproval>, now_seconds: f64) -> Loaded {
 
 pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
     let path = dir.join(FILE_NAME);
+    let opened_at = std::time::SystemTime::now();
     let (file, meta) = match crate::opened_file::open(&path, crate::opened_file::Links::Refuse) {
         crate::opened_file::Opened::File(file, meta) => (file, meta),
         crate::opened_file::Opened::Missing => {
@@ -197,7 +232,7 @@ pub fn load(dir: &Path, now_seconds: f64) -> Loaded {
         .and_then(|bytes| serde_json::from_slice::<Vec<StoredApproval>>(&bytes).ok());
     match parsed {
         Some(entries) => {
-            remember_entries(&path, &meta, &entries);
+            remember_entries(&path, &meta, &entries, opened_at);
             filter_live(entries, now_seconds)
         }
         None => {
@@ -389,6 +424,42 @@ mod tests {
                 .expect("file")
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_only_remembered_once_a_later_change_would_show_in_its_times() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let stamp = |modified, changed| FileStamp {
+            device: 1,
+            inode: 1,
+            size: 1,
+            modified,
+            changed,
+            uid: 1,
+            mode: 0o600,
+        };
+        let old = (1_000, 500);
+        for (modified, changed) in [(old, old), (old, (900, 0)), ((900, 0), old)] {
+            let stamp = stamp(modified, changed);
+            for (nanos, shows) in [(500, true), (499, false), (0, false)] {
+                let opened_at = UNIX_EPOCH + FILE_TIME_STEP + Duration::new(1_000, nanos);
+                assert_eq!(stamp.shows_every_later_change(opened_at), shows, "{nanos}");
+            }
+            assert!(!stamp.shows_every_later_change(UNIX_EPOCH));
+        }
+
+        let dir = tempfile::tempdir().expect("dir");
+        write(dir.path(), "[]");
+        let path = dir.path().join(FILE_NAME);
+        let meta = std::fs::metadata(&path).expect("meta");
+        let written = meta.modified().expect("a time");
+        let an_hour = Duration::from_secs(3_600);
+        for (opened_after, kept) in [(Duration::ZERO, false), (an_hour, true)] {
+            remember_entries(&path, &meta, &[], written + opened_after);
+            let remembered = cached_entries(&path, &meta).is_some();
+            assert_eq!(remembered, kept, "opened {opened_after:?} later");
         }
     }
 }

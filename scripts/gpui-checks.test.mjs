@@ -79,7 +79,7 @@ tool("xcrun", 'echo "xcrun $*" >> "$FAKE_LOG"\nif [ -n "$FAKE_METAL" ]; then ech
 
 function hostEnv() {
   const env = { ...process.env };
-  for (const name of ["CI", "GPUI_CHECKS_RUNTIME_SHADERS", "GPUI_CHECKS_CI", "GPUI_CHECKS_OUT", "ARDIA_REQUIRE_TRANSLATE_SHIM", "GITHUB_ACTIONS", "SDKROOT"]) delete env[name];
+  for (const name of ["CI", "AGENT_NONCE", "NODE_TEST_CONTEXT", "GPUI_CHECKS_RUNTIME_SHADERS", "GPUI_CHECKS_CI", "GPUI_CHECKS_OUT", "ARDIA_REQUIRE_TRANSLATE_SHIM", "GITHUB_ACTIONS", "SDKROOT"]) delete env[name];
   return env;
 }
 
@@ -272,9 +272,39 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
 });
 
 
+test("lint starts with the size rule for agents, leaves it to the pull request's own checks in CI, and names a test that exists", () => {
+  const name = /^structure_rule="\^(.+)\$"$/m.exec(readFileSync(join(repo, "scripts", "gpui-checks.sh"), "utf8"))[1];
+  assert.ok(readFileSync(join(repo, "scripts", "gpui-invariants.test.mjs"), "utf8").includes(`\ntest("${name}", `), "a pattern that matches no test passes without checking anything");
+  assert.match(readFileSync(join(repo, "scripts", "gpui-invariants.test.mjs"), "utf8"), /const crateRustPaths = [^;]*existsSync\(join\(root, path\)\)[^;]*;/, "lint runs before a commit, when a deleted file can still be in the index");
+  const files = {
+    "gpui-invariants.test.mjs": `import { test } from "node:test";\nimport { appendFileSync } from "node:fs";\ntest("${name}", () => { appendFileSync(process.env.FAKE_LOG, "size-rule\\n"); if (process.env.FAKE_TOO_BIG) throw new Error("crates/a.rs 603 exceeds 600"); });\ntest("another rule", () => { throw new Error("lint runs only the size rule"); });\n`,
+    "lint-patterns.sh": '#!/bin/sh\necho "lint-patterns $*" >> "$FAKE_LOG"\n',
+    "lint-render-reach.mjs": "",
+  };
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(tree, "scripts", file), text, { mode: 0o755 });
+  try {
+    for (const [env, status, calls] of [
+      [{}, 0, ["size-rule", "lint-patterns --test"]],
+      [{ FAKE_TOO_BIG: "1" }, 1, ["size-rule"]],
+      [{ FAKE_TOO_BIG: "1", CI: "true", AGENT_NONCE: "n" }, 1, ["size-rule"]],
+      [{ FAKE_TOO_BIG: "1", CI: "true" }, 0, ["lint-patterns --test"]],
+    ]) {
+      const result = run(["lint"], { os: "Linux", env });
+      assert.equal(result.status, status, `${JSON.stringify(env)}: ${result.stdout}${result.stderr}`);
+      assert.deepEqual(calls.filter((call) => !result.calls.includes(call)), [], JSON.stringify(env));
+      assert.equal(result.calls.includes("lint-patterns --test"), status === 0, JSON.stringify(env));
+      if (status) assert.match(`${result.stdout}${result.stderr}`, /crates\/a\.rs 603 exceeds 600/);
+    }
+  } finally {
+    for (const file of Object.keys(files)) rmSync(join(tree, "scripts", file), { force: true });
+  }
+});
+
 test("the lint step fails when the pattern lint or the render reach check fails, so CI can't pass over their errors (#13067)", () => {
   const patterns = join(tree, "scripts", "lint-patterns.sh");
   const reach = join(tree, "scripts", "lint-render-reach.mjs");
+  const invariants = join(tree, "scripts", "gpui-invariants.test.mjs");
+  writeFileSync(invariants, "");
   writeFileSync(patterns, '#!/bin/sh\necho "lint-patterns $*" >> "$FAKE_LOG"\nexit "${FAKE_PATTERNS_EXIT:-0}"\n');
   chmodSync(patterns, 0o755);
   writeFileSync(reach, 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.FAKE_LOG, "render-reach\\n");\nprocess.exit(Number(process.env.FAKE_REACH_EXIT || 0));\n');
@@ -286,7 +316,6 @@ test("the lint step fails when the pattern lint or the render reach check fails,
       assert.equal(result.status === 0, ok, `${label}: gpui-checks exited ${result.status}\n${result.stderr}`);
     }
   } finally {
-    rmSync(patterns, { force: true });
-    rmSync(reach, { force: true });
+    for (const file of [patterns, reach, invariants]) rmSync(file, { force: true });
   }
 });

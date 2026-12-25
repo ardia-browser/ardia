@@ -37,6 +37,18 @@ extern "C" bool ardia_bridge_background_guard_installed(void) { return true; }
 
 static int gFailures;
 
+extern "C" bool ardia_pip_document_just_pressed(void);
+
+static NSEvent *PressIn(NSWindow *window) {
+  return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(20, 20) modifierFlags:0 timestamp:0
+                        windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+
+static NSEvent *KeyIn(NSWindow *window, NSEventModifierFlags modifiers) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:modifiers timestamp:0
+                      windowNumber:window.windowNumber context:nil characters:@" " charactersIgnoringModifiers:@" " isARepeat:NO keyCode:49];
+}
+
 static void Expect(bool held, const char *what) {
   printf("%s %s\n", held ? "ok" : "FAILED", what);
   if (!held) gFailures++;
@@ -297,6 +309,39 @@ static void CheckTuckedWindowKeepsItsPlace() {
   [window close];
 }
 
+static void CheckScreenChangeSkipsVisibleFrame() {
+  const NSRect visible = NSScreen.screens.firstObject.visibleFrame;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(NSMidX(visible) - 160, NSMidY(visible) - 90, 320, 180)
+                                               styleMask:NSWindowStyleMaskBorderless
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView.wantsLayer = YES;
+  ArdiaPiPController *controller = [[ArdiaPiPController alloc] initWithWindow:window];
+  window.contentView.layer.cornerRadius = 0;
+  const NSRect before = window.frame;
+  Method method = class_getInstanceMethod(NSScreen.class, @selector(visibleFrame));
+  const IMP original = method_getImplementation(method);
+  __block int reads = 0;
+  const IMP counting = imp_implementationWithBlock(^NSRect(NSScreen *screen) {
+    if (NSThread.isMainThread) reads++;
+    return ((NSRect (*)(id, SEL))original)(screen, @selector(visibleFrame));
+  });
+  method_setImplementation(method, counting);
+  [NSNotificationCenter.defaultCenter postNotificationName:NSApplicationDidChangeScreenParametersNotification object:NSApp];
+  const int asked = reads;
+  (void)NSScreen.screens.firstObject.visibleFrame;
+  const int direct = reads - asked;
+  method_setImplementation(method, original);
+  imp_removeBlock(counting);
+  Expect(direct == 1, "a direct read of the visible frame is counted");
+  Expect(window.contentView.layer.cornerRadius == [controller cornerRadius], "a PiP refits its corners when the screens change");
+  Expect(asked == 0, "a PiP never asks for the visible frame when the screens change");
+  Expect(NSEqualRects(window.frame, before), "a PiP on a screen stays where it is when the screens change");
+  [controller detach];
+  [window close];
+}
+
 static BOOL SendScroll(NSWindow *window, CGScrollPhase phase) {
   CGEventRef scroll = CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel, 2, 0, 0, 0);
   CGEventSetLocation(scroll, CGPointMake(NSMidX(window.frame), NSMaxY(NSScreen.screens.firstObject.frame) - NSMidY(window.frame)));
@@ -522,6 +567,19 @@ int main() {
     Expect(ardia_pip::PreventsActivation(window), "a press or drag on the document window leaves the app in the back");
     Expect(ardia_pip::JoinsFullScreenSpaces(window), "the document window still joins full-screen Spaces");
 
+    NSWindow *browser = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    browser.releasedWhenClosed = NO;
+    Expect(!ardia_pip_document_just_pressed(), "an untouched document window was not pressed");
+    ardia_pip::NoteDocumentPress(PressIn(window));
+    Expect(ardia_pip_document_just_pressed(), "a click in the document window counts");
+    ardia_pip::NoteDocumentPress(PressIn(browser));
+    Expect(!ardia_pip_document_just_pressed(), "a later click in the browser window ends it");
+    ardia_pip::NoteDocumentPress(KeyIn(window, 0));
+    Expect(ardia_pip_document_just_pressed(), "a key pressed in the document window counts");
+    ardia_pip::NoteDocumentPress(KeyIn(window, NSEventModifierFlagCommand));
+    Expect(!ardia_pip_document_just_pressed(), "a shortcut typed in the document window does not count");
+    [browser close];
+
     BOOL fromOtherApp = YES;
     Expect(!ardia_pip::TabRequestedActivationFor(tab, NO, &fromOtherApp) && !fromOtherApp,
            "the page's own activation request is left to the page");
@@ -546,6 +604,7 @@ int main() {
     CheckFingersRestingOnVideo();
     CheckResizingKeepsWindowEdge();
     CheckTuckedWindowKeepsItsPlace();
+    CheckScreenChangeSkipsVisibleFrame();
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;
   }

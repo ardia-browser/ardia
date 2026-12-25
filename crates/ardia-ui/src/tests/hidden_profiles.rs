@@ -8,6 +8,7 @@ use super::support::{
     Browser, FRAME, SteppedClock, click_selector, dot_selector, leak, open_settings, profile_of,
     row_selector, send_settings_command, shown,
 };
+use super::theme_layout::{swipe_past_the_first_space, wear};
 use crate::UiHost;
 
 const FORWARD: MouseButton = MouseButton::Navigate(NavigationDirection::Forward);
@@ -107,6 +108,35 @@ fn leaving_a_hidden_profile_never_shows_the_profile_after_the_next_one(cx: &mut 
         browser.redraw(cx);
     }
     assert!(browser.bounds(cx, row_selector(&tabs[1])).is_some());
+}
+
+#[gpui::test]
+fn the_library_opens_from_the_first_shown_profile_when_the_one_before_it_is_hidden(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let _look = wear(serde_json::json!({"layout": {"library": "swipe"}}));
+    let browser = Browser::open(cx);
+    browser.create_profile(cx, "Work", None);
+    browser.create_profile(cx, "Home", None);
+    let order = browser.state().profile_order.clone();
+    browser.switch_profile(cx, &order[1]);
+    let tab = browser.new_tab(cx, "https://work.test/");
+    set_hidden(&browser, cx, &order[0], true);
+    browser.settle_rows(cx);
+    let sidebar = browser.drawn(cx, "sidebar");
+    let row = browser.drawn(cx, row_selector(&tab));
+    assert!(row.left() >= sidebar.left() && row.right() <= sidebar.right());
+
+    swipe_past_the_first_space(&browser, cx);
+    assert_eq!(profile_of(&browser), order[1], "the hidden one is skipped");
+    let library = browser.drawn(cx, "sidebar-library");
+    assert_eq!(library.left(), sidebar.left());
+
+    browser.click(cx, "sidebar-library-back");
+    browser.settle_rows(cx);
+    assert!(browser.bounds(cx, "sidebar-library").is_none());
+    assert_eq!(browser.drawn(cx, row_selector(&tab)), row);
 }
 
 #[gpui::test]

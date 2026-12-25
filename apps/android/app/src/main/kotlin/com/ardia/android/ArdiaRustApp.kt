@@ -24,9 +24,11 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.ui.FaviconCache
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
+import com.ardia.mobile.SettingKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +57,20 @@ class ArdiaRustApp : Application(), SyncOwner {
     private val settledState = MutableStateFlow(false)
     val settled: StateFlow<Boolean> = settledState.asStateFlow()
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
+    internal var launchSearchDecided = false
+
+    internal suspend fun opensSearchOnLaunch(browser: Browser, drawn: Flow<Boolean>): Boolean {
+        if (wouldOpenSearch(browser)) {
+            combine(drawn, pendingIntent) { isDrawn, _ -> isDrawn || !wouldOpenSearch(browser) }.first { it }
+        }
+        return wouldOpenSearch(browser).also { launchSearchDecided = true }
+    }
+
+    private fun wouldOpenSearch(browser: Browser): Boolean {
+        val action = pendingIntent.value?.action
+        return !launchSearchDecided && (action == null || action == Intent.ACTION_MAIN) && !browser.hasSomethingOpen &&
+            browser.store.flag(SettingKey.AUTO_OPEN_KEYBOARD) && browser.store.flag(SettingKey.FINISHED_ONBOARDING)
+    }
 
     override suspend fun awaitSync(): AndroidSync? {
         settled.first { it }
@@ -131,7 +147,7 @@ class ArdiaRustApp : Application(), SyncOwner {
         val store = browser.store
         NativeTelemetry.start(this, store, scope)
         browser.blocking.startBackgroundWork()
-        browser.reading.warmUp(this)
+        browser.reading.warmUp(this, store)
         if (store.expoUpgrade.expoDataLeftBehind) {
             browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
         }

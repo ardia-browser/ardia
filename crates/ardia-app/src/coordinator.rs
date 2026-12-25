@@ -79,6 +79,7 @@ pub struct CoordinatorConfig {
     pub app_version: Option<String>,
     pub safe_mode: bool,
     pub relaunch_flags: crate::relaunch::RelaunchFlags,
+    pub link_rules_wait: std::time::Duration,
     pub launch_window: Option<crate::launch_open::LaunchWindow>,
 }
 
@@ -104,6 +105,7 @@ impl Default for CoordinatorConfig {
             app_version: None,
             safe_mode: false,
             relaunch_flags: Default::default(),
+            link_rules_wait: std::time::Duration::from_secs(60),
             launch_window: None,
         }
     }
@@ -186,7 +188,6 @@ pub struct AppCoordinator {
     pub(crate) first_window_hold_since: Mutex<Option<std::time::Instant>>,
     pub(crate) shutting_down: Arc<AtomicBool>,
     pub(crate) session_ending: AtomicBool,
-    pub(crate) session_note: Mutex<()>,
     pub(crate) quit_attempt: Mutex<Option<QuitAttempt>>,
     download_quit_holds: Mutex<HashMap<u64, DownloadQuitHold>>,
     pub(crate) system_quit: Mutex<crate::system_quit::SystemQuit>,
@@ -254,7 +255,10 @@ impl AppCoordinator {
             .release_notes_launch
             .clone()
             .map(crate::counted::Counted::new);
-        let bridge = Bridge::default();
+        let bridge = Bridge {
+            placed_windows: store.snapshot().windows.keys().cloned().collect(),
+            ..Bridge::default()
+        };
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
@@ -319,7 +323,6 @@ impl AppCoordinator {
             first_window_hold_since: Mutex::new(None),
             shutting_down,
             session_ending: AtomicBool::new(false),
-            session_note: Mutex::new(()),
             quit_attempt: Mutex::new(None),
             download_quit_holds: Mutex::new(HashMap::new()),
             system_quit: Mutex::new(crate::system_quit::SystemQuit::default()),
@@ -462,6 +465,7 @@ impl AppCoordinator {
 pub struct Owner {
     pub owner: ProfileOwner,
     pub certain: bool,
+    pub matched: bool,
 }
 
 pub(crate) struct ContainerData {

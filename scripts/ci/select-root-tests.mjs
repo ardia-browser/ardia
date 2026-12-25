@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { scansPath as pipefailLintScans } from "../lint-pipefail-readers.mjs";
 
 const SKIP_REPORTER = new URL("./skip-reporter.mjs", import.meta.url).href;
+const KNOWN_ISSUES = new URL("./known-issues.json", import.meta.url);
 const NEEDS_A_MAC = /\b(?:macos|mac|appkit|mach-o|plutil|plistbuddy|lipo|codesign|bsd stat)\b|\/applications\b/i;
 const RUN_BY_ANOTHER_WORKFLOW = [
   /^needs [\w, -]+ \(the Linux workflow installs them\)$/,
@@ -33,32 +34,31 @@ const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
 const HEAVY_SECONDS = {
-  "scripts/agent/run.test.mjs": 96,
-  "scripts/linux/crash-report-test.test.mjs": 74,
-  "scripts/release/signed-carryover.test.mjs": 51,
-  "scripts/ci/workflow-paths.test.mjs": 47,
+  "scripts/linux/crash-report-test.test.mjs": 65,
+  "scripts/linux/smoke-gpui-wayland.test.mjs": 65,
+  "scripts/ci/workflow-paths.test.mjs": 64,
+  "scripts/release/signed-carryover.test.mjs": 55,
+  "scripts/agent/run.test.mjs": 50,
   "scripts/linux/smoke-gpui.test.mjs": 47,
-  "scripts/agent/locked.test.mjs": 45,
-  "scripts/linux/smoke-gpui-wayland.test.mjs": 38,
-  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 32,
-  "scripts/symbolicate-crash.test.mjs": 29,
-  "scripts/agent/kill-while-deleting.test.mjs": 26,
-  "scripts/release/publish.test.mjs": 25,
-  "scripts/agent/warm-main.test.mjs": 23,
-  "scripts/find-replace-page.test.mjs": 23,
-  "scripts/agent/film-flow-windows.test.mjs": 20,
-  "scripts/release/appcast.test.mjs": 20,
-  "scripts/gpui-invariants.test.mjs": 18,
+  "scripts/agent/kill-while-deleting.test.mjs": 42,
+  "scripts/agent/locked.test.mjs": 33,
+  "scripts/release/appcast.test.mjs": 30,
+  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 30,
+  "scripts/agent/warm-main.test.mjs": 28,
+  "scripts/agent/film-flow-windows.test.mjs": 24,
+  "scripts/release/preflight.test.mjs": 23,
+  "scripts/gpui-invariants.test.mjs": 22,
+  "scripts/find-replace-page.test.mjs": 21,
+  "scripts/ci/linux-fixture-scope.test.mjs": 19,
+  "scripts/ci/workflow-embeds.test.mjs": 18,
+  "scripts/release/publish.test.mjs": 18,
   "scripts/release/official-plugins.test.mjs": 16,
-  "scripts/gpui-checks.test.mjs": 14,
+  "scripts/gpui-checks.test.mjs": 15,
+  "scripts/linux/smoke-gpui-record.test.mjs": 15,
   "scripts/page-media-scripts.test.mjs": 14,
   "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 13,
-  "scripts/ci/workflow-embeds.test.mjs": 13,
   "scripts/linux/drm-check.test.mjs": 13,
-  "scripts/linux/smoke-gpui-record.test.mjs": 13,
-  "scripts/release/preflight.test.mjs": 13,
-  "engine/engine-key.test.mjs": 12,
-  "scripts/ci/linux-fixture-scope.test.mjs": 12,
+  "engine/engine-key.test.mjs": 14,
   "scripts/release/smoke-harness.test.mjs": 12,
   "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 12,
   "apps/browser/src/boundaries.test.mjs": 11,
@@ -213,6 +213,9 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
+      selected.add("scripts/ci/infra-deploy.test.mjs");
+    } else if (file.startsWith("infra/dashboard/")) {
+      selected.add("scripts/ci/infra-deploy.test.mjs");
     } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
@@ -334,8 +337,10 @@ function readChangedFiles() {
     const head = git("rev-parse", "--verify", "HEAD^2");
     if (head.status !== 0 || head.stdout.trim() !== event.pull_request?.head?.sha) return null;
     base = "HEAD^1";
-  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced && /^[0-9a-f]{40}$/.test(event.before)) {
-    base = event.before;
+  } else if (process.env.GITHUB_EVENT_NAME === "push" && !event.forced) {
+    const candidate = process.env.BASE_SHA !== undefined ? process.env.BASE_SHA : event.before;
+    if (!/^[0-9a-f]{40}$/.test(candidate) || /^0+$/.test(candidate)) return null;
+    base = candidate;
   } else {
     return null;
   }
@@ -398,8 +403,7 @@ export function partitionFiles(files, totalShards, penalty = 0) {
   const ranked = [...files].sort((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b));
   for (const file of ranked) {
     let target = 0;
-    const eligibleShards = file === "scripts/lib/release-note.test.mjs" ? 1 : totalShards;
-    for (let index = 1; index < eligibleShards; index++) {
+    for (let index = 1; index < totalShards; index++) {
       if (buckets[index].weight < buckets[target].weight) target = index;
     }
     buckets[target].weight += fileWeight(file);
@@ -410,6 +414,20 @@ export function partitionFiles(files, totalShards, penalty = 0) {
 
 export function skipExpected(reason, platform = process.platform) {
   return (platform !== "darwin" && NEEDS_A_MAC.test(reason)) || [...RUN_BY_ANOTHER_WORKFLOW, ...RUN_BY_NO_JOB_YET].some((known) => known.test(reason));
+}
+
+export function knownIssueNotices(output, issues) {
+  let catalog = issues;
+  if (catalog === undefined) {
+    try {
+      catalog = JSON.parse(readFileSync(KNOWN_ISSUES, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  if (!catalog || typeof catalog !== "object") return [];
+  return Object.entries(catalog).flatMap(([issue, entry]) => (entry?.output ?? []).filter((text) => output.includes(text))
+    .map((text) => `::notice::KNOWN ISSUE #${issue}: ${text} has failed before, see https://github.com/ardia-browser/ardia/issues/${issue}`));
 }
 
 function runTestFile(file) {
@@ -461,6 +479,7 @@ async function runPool(files, concurrency) {
       } else {
         console.error(`FAIL ${file} (${seconds}s, exit=${outcome.code}${outcome.signal ? `, signal=${outcome.signal}` : ""})`);
         if (outcome.output) process.stderr.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
+        for (const notice of knownIssueNotices(outcome.output)) console.error(notice);
       }
       for (const { name, reason } of outcome.skips) console.log(`  SKIP ${name}: ${reason || "no reason given"}`);
       for (const { name, reason } of outcome.surprises) console.error(`::error file=${file}::"${name}" didn't run in CI: ${reason || "no reason given"}. Give this job what the test needs, or list the reason in scripts/ci/select-root-tests.mjs`);

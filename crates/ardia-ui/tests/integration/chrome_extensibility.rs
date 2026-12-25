@@ -31,6 +31,8 @@ use serde_json::json;
 
 #[path = "chrome_extensibility/scroll_zoom.rs"]
 mod scroll_zoom;
+#[path = "chrome_extensibility/selectable_text.rs"]
+mod selectable_text;
 #[path = "chrome_extensibility/sidebar.rs"]
 mod sidebar_slots;
 #[path = "chrome_extensibility/surfaces.rs"]
@@ -1418,6 +1420,7 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("onChange?: Handler<string>"));
     assert!(dts.contains("onCancel?: Handler<string>"));
     assert!(dts.contains("multiline?: boolean"));
+    assert!(dts.contains("onSelection?: Handler<{ text: string; parts: Array<{ order: number;"));
     assert!(dts.contains("onFileDrop?: Handler<{ paths: string[];"));
     assert!(dts.contains("const events: readonly string[]"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));

@@ -7183,43 +7183,66 @@ function importedPaths(tree, prefix = []) {
   return branches.filter((branch) => branch.trim()).flatMap((branch) => importedPaths(branch, inside));
 }
 
+const appThreadMarks = /gpui::test|allow_parking|may_wake_windows|\.start\(\);/;
+const crateRoot = (path) => path.match(/^(.*?\/src)\//)?.[1];
+
+function appThreadSources(paths, source = read) {
+  const texts = paths.map((path) => [path, source(path)]);
+  const roots = new Set(texts.filter(([path, text]) => crateRoot(path) && appThreadMarks.test(text)).map(([path]) => crateRoot(path)));
+  return Object.fromEntries(texts.filter(([path, text]) => roots.has(crateRoot(path)) || appThreadMarks.test(text)));
+}
+
 function appThreadOptIns(sources) {
   const files = Object.entries(sources).map(([path, source]) => {
     const code = maskLiterals(source);
-    const [, root, file] = path.match(/^(.*?\/src)\/(.*)\.rs$/) ?? [null, null, path];
-    const module = root ? file.split("/").filter((part) => part !== "mod" && part !== "lib") : [];
-    const absolute = (parts) => {
+    const root = crateRoot(path);
+    const fileModule = root ? path.slice(root.length + 1, -".rs".length).split("/").filter((part) => part !== "mod" && part !== "lib") : [];
+    const blocks = (pattern) => [...code.matchAll(pattern)].map((match) => ({ name: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
+    const inlineModules = blocks(/\bmod\s+(\w+)\s*\{/g);
+    const impls = blocks(/\bimpl\s+(\w+)\s*\{/g);
+    const moduleAt = (at) => [...fileModule, ...inlineModules.filter((block) => block.start < at && at < block.end).map((block) => block.name)];
+    const absolute = (parts, module) => {
       if (!["crate", "super", "self"].includes(parts[0])) return null;
       const ups = parts.filter((part) => part === "super").length;
       const rest = parts.filter((part) => !["crate", "super", "self"].includes(part));
       return parts[0] === "crate" ? rest : [...module.slice(0, module.length - ups), ...rest];
     };
-    const imports = new Map([...code.matchAll(/\buse\s+((?:crate|super|self)::[^;]*);/g)]
-      .flatMap((match) => importedPaths(match[1])).map(({ name, path: parts }) => [name, absolute(parts)]));
-    const impls = [...code.matchAll(/\bimpl\s+(\w+)\s*\{/g)].map((match) => ({ type: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
-    const fns = fnBodies(code).map((fn) => ({
-      ...fn,
-      type: impls.find((block) => block.start < fn.at && fn.end <= block.end)?.type,
-      outside: [...fn.body.matchAll(/(?<![.\w:])(\w+(?:::\w+)*)\(/g)].map((match) => match[1].split("::"))
-        .map((parts) => absolute(parts) ?? (imports.has(parts[0]) ? [...imports.get(parts[0]), ...parts.slice(1)] : null))
-        .filter(Boolean),
-    }));
-    return { path, root, module, code, fns };
+    const imports = new Map();
+    for (const match of code.matchAll(/\buse\s+((?:crate|super|self)::[^;]*);/g)) {
+      const module = moduleAt(match.index);
+      for (const { name, path: parts } of importedPaths(match[1])) imports.set([...module, name].join("::"), absolute(parts, module));
+    }
+    const resolve = (parts, module) => {
+      const imported = imports.get([...module, parts[0]].join("::"));
+      return absolute(parts, module) ?? (imported ? [...imported, ...parts.slice(1)] : null);
+    };
+    const fns = fnBodies(code).map((fn) => {
+      const module = moduleAt(fn.at);
+      const type = impls.find((block) => block.start < fn.at && fn.end <= block.end)?.name;
+      const owner = type ? resolve([type], module) ?? [...module, type] : module;
+      return {
+        ...fn,
+        type,
+        id: [root, ...owner, fn.name].join("::"),
+        outside: [...fn.body.matchAll(/(?<![.\w:])(\w+(?:::\w+)*)\(/g)]
+          .map((match) => resolve(match[1].split("::"), module)).filter(Boolean).map((parts) => [root, ...parts].join("::")),
+      };
+    });
+    return { path, root, code, fns };
   });
   const holds = ({ fns }, pattern) => fns.filter((fn) => pattern.test(fn.body) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && pattern.test(inner.body)));
   const isGpuiTest = ({ code }, fn) => /#\[gpui::test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?$/.test(code.slice(0, fn.at));
   const calls = (fn) => fn.type ? new RegExp(`\\b(?:${fn.type}|Self)::${fn.name}\\(|\\.${fn.name}\\(`) : new RegExp(`(?<![:.\\w])${fn.name}\\(`);
-  const starters = new Map(files.map((file) => [file, new Set(holds(file, /\b\w+\.start\(\);/))]));
-  const reaches = (file, parts) => files.some((other) => other !== file && other.root === file.root && other.module.length < parts.length
-    && other.module.every((part, at) => part === parts[at])
-    && [...starters.get(other)].some((fn) => fn.name === parts.at(-1) && (!fn.type || fn.type === parts.at(-2))));
+  const starters = new Map(files.map((file) => [file, new Map(holds(file, /\b\w+\.start\(\);/).map((fn) => [fn, calls(fn)]))]));
+  const reachable = new Set(files.filter((file) => file.root).flatMap((file) => [...starters.get(file).keys()].map((fn) => fn.id)));
   for (let grew = true; grew;) {
     grew = false;
     for (const file of files) {
       const own = starters.get(file);
       for (const fn of file.fns) {
-        if (own.has(fn) || !([...own].some((starter) => calls(starter).test(fn.body)) || (file.root && fn.outside.some((parts) => reaches(file, parts))))) continue;
-        own.add(fn);
+        if (own.has(fn) || !([...own.values()].some((call) => call.test(fn.body)) || (file.root && fn.outside.some((id) => reachable.has(id))))) continue;
+        own.set(fn, calls(fn));
+        if (file.root) reachable.add(fn.id);
         grew = true;
       }
     }
@@ -7234,9 +7257,7 @@ function appThreadOptIns(sources) {
 
 test("only the listed gpui tests let app threads wake their windows, and every test that starts the app is listed (#13763)", () => {
   const helper = `${app}/test_fixtures.rs`;
-  const sources = Object.fromEntries(crateRustPaths.map((path) => [path, read(path)])
-    .filter(([, source]) => /gpui::test|allow_parking|may_wake_windows|\.start\(\);/.test(source)));
-  const found = appThreadOptIns(sources);
+  const found = appThreadOptIns(appThreadSources(crateRustPaths));
   found.waitsForRealThreads[helper] = found.waitsForRealThreads[helper].filter((name) => name !== "may_wake_windows");
   if (!found.waitsForRealThreads[helper].length) delete found.waitsForRealThreads[helper];
   assert.deepEqual(found.optedIn, appThreadTests.startsTheApp, "a gpui test opts in by name: call AppThreads::may_wake_windows(cx) first and list it in scripts/gpui-app-thread-tests.json");
@@ -7253,7 +7274,7 @@ test("the app thread check finds tests that start the app through a helper", () 
 });
 
 test("the app thread check follows helpers into other files (#16678)", () => {
-  const world = "fn start() { app.start(); }\n#[cfg(test)]\nmod tests { impl World { fn new() { Self::on(1); } fn on(n: u8) { app.start(); } fn idle() {} } fn opened() { World::new(); } }";
+  const world = "fn start() { app.start(); }\n#[cfg(test)]\nmod tests { impl World { fn new() { Self::on(1); } fn on(n: u8) { app.start(); } fn idle() {} } fn opened() { World::new(); } }\npub mod idle { pub fn opened() {} }";
   const found = (path, code) => appThreadOptIns({ "crates/x/src/life.rs": world, "crates/x/src/other.rs": "impl World { fn new() {} }", [path]: `${code}\n` }).startsTheApp[path] ?? [];
   const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
   const menu = "crates/x/src/shell/menu.rs";
@@ -7267,6 +7288,32 @@ test("the app thread check follows helpers into other files (#16678)", () => {
   assert.deepEqual(found(menu, `use crate::life::{self, start};\n${test("start();")}`), ["t"]);
   assert.deepEqual(found(menu, test("World::new(0); crate::other::World::new(0);")), []);
   assert.deepEqual(found("crates/y/src/menu.rs", test("crate::life::tests::World::new(0);")), []);
+  assert.deepEqual(found(menu, test("crate::life::idle::opened();")), [], "a namesake in another module of the same file");
+});
+
+test("the app thread check resolves super and imports from the inline module they are in (#16678)", () => {
+  const helper = "crates/x/src/shell/menu/open.rs";
+  const starts = "pub fn helper() { app.start(); }";
+  const found = (code, files) => appThreadOptIns({ ...files, "crates/x/src/shell/menu.rs": code }).startsTheApp["crates/x/src/shell/menu.rs"] ?? [];
+  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
+  const inline = (body, uses = "") => `mod tests {\n${uses}\n${test(body)}\n}\n`;
+  assert.deepEqual(found(inline("super::open::helper();"), { [helper]: starts }), ["t"]);
+  assert.deepEqual(found(inline("open::helper();", "use super::open;"), { [helper]: starts }), ["t"]);
+  assert.deepEqual(found(inline("super::open::helper();"), { "crates/x/src/shell/open.rs": starts }), []);
+  assert.deepEqual(found(`${inline("", "use super::open::helper;")}${test("helper();")}`, { [helper]: starts }), [], "an import in one module says nothing about another");
+  assert.deepEqual(found(test("super::World::new();"), { "crates/x/src/shell/mod.rs": "struct World;", "crates/x/src/shell/world.rs": "use super::World;\nimpl World { fn new() { app.start(); } }" }), ["t"], "a type's methods can live in another file");
+});
+
+test("the app thread check reads helper files that never name the app themselves (#16678)", () => {
+  const files = {
+    "crates/x/src/life.rs": "#[cfg(test)]\nmod tests { impl World { fn new() { app.start(); } } }\n",
+    "crates/x/src/bridge.rs": "pub fn opened() { crate::life::tests::World::new(0); }\n",
+    "crates/x/src/menu.rs": "#[gpui::test]\nfn t(cx: &mut TestAppContext) { crate::bridge::opened(); }\n",
+    "crates/y/src/lib.rs": "pub fn quiet() {}\n",
+  };
+  const sources = appThreadSources(Object.keys(files), (path) => files[path]);
+  assert.deepEqual(Object.keys(sources), Object.keys(files).slice(0, 3), "a crate with no such test is left out");
+  assert.deepEqual(appThreadOptIns(sources).startsTheApp, { "crates/x/src/menu.rs": ["t"] });
 });
 
 test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {

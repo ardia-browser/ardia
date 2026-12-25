@@ -1,4 +1,5 @@
 mod address_rows;
+mod unlock;
 
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
@@ -9,6 +10,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use crate::login_check::LoginCheck;
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Toggle, text_field};
@@ -117,6 +119,7 @@ pub struct SubState {
     pub query: String,
     pub import_status: Option<String>,
     pub export_status: Option<String>,
+    pub unlock_refused: Option<ProfileId>,
     pub site_status: Option<(String, String)>,
     pub bookmarks_status: Option<String>,
     pub bookmarks_busy: bool,
@@ -206,6 +209,7 @@ pub fn prepare_detail(
     view.sub.query.clear();
     view.sub.import_status = None;
     view.sub.export_status = None;
+    view.sub.unlock_refused = None;
     view.sub.site_status = None;
     if detail == Some(&Detail::Passwords) {
         let search = view
@@ -480,15 +484,6 @@ pub const fn passwords_detail(platform: crate::platform_copy::Platform) -> &'sta
     }
 }
 
-pub const fn passwords_locked_detail(platform: crate::platform_copy::Platform) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Mac => "Unlock with Touch ID or your login password to see them.",
-        Platform::Windows => "Unlock with Windows Hello or your Windows password to see them.",
-        Platform::Linux => "Unlock with your login password to see them.",
-    }
-}
-
 fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     let p = view.look.p;
     let mut out: Vec<AnyElement> = vec![first_header(
@@ -559,10 +554,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                     crate::primitives::list::empty_state(
                         Icon::LockFill,
                         crate::i18n::t("Passwords are locked"),
-                        Some(
-                            crate::i18n::t(passwords_locked_detail(crate::platform_copy::PLATFORM))
-                                .into(),
-                        ),
+                        Some(unlock::locked_detail(view, profile).into()),
                         &p,
                     )
                     .child(tagged(
@@ -2551,7 +2543,7 @@ pub fn run(
         return;
     };
     match rest {
-        "unlock" => fire(view, SettingsCall::UnlockPasswords(profile), cx),
+        "unlock" => unlock::ask(view, profile, cx),
         "importPasswords" => {
             call(
                 view,
@@ -2577,6 +2569,12 @@ pub fn run(
                 cx,
                 |view, result, _| {
                     let status = match result {
+                        Ok(reply) if reply["status"] == "reauthFailed" => {
+                            LoginCheck::ExportPasswords
+                                .flatpak_note()
+                                .unwrap_or_default()
+                                .to_owned()
+                        }
                         Ok(reply) => data::export_status(&reply),
                         Err(_) => {
                             data::export_status(&serde_json::json!({"status": "writeFailed"}))
@@ -3289,11 +3287,11 @@ fn reveal_card(
     });
     let editor = view.sub.editor;
     let window_handle = window.window_handle();
+    let note = LoginCheck::ShowCard.flatpak_note().map(crate::i18n::t);
     cx.spawn(async move |this, cx| {
+        let reply = reply.await.ok().and_then(Result::ok);
+        let note = note.filter(|_| reply.is_some());
         let number = reply
-            .await
-            .ok()
-            .and_then(Result::ok)
             .and_then(|v| v.get("number").and_then(Value::as_str).map(str::to_owned))
             .filter(|n| !n.is_empty());
         let _ = cx.update_window(window_handle, |_, window, cx| {
@@ -3314,7 +3312,10 @@ fn reveal_card(
                 let Some(number) = number else {
                     if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
                         *error = Some(
-                            crate::i18n::t("Couldn’t show the card number. Try again.").to_owned(),
+                            note.unwrap_or(crate::i18n::t(
+                                "Couldn’t show the card number. Try again.",
+                            ))
+                            .to_owned(),
                         );
                         cx.notify();
                     }
@@ -3328,7 +3329,7 @@ fn reveal_card(
                         number_shown: true,
                         month,
                         year,
-                        error,
+                        error: error.filter(|shown| note != Some(shown.as_str())),
                     },
                     &[
                         ("1234 5678 9012 3456", data::format_card_number(&number)),

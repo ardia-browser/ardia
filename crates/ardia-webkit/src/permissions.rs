@@ -11,6 +11,9 @@ pub const DISPLAY_PER_TAB: usize = 16;
 pub const DISPLAY_DENY: isize = 0;
 pub const DISPLAY_SCREEN: isize = 1;
 pub const DISPLAY_WINDOW: isize = 2;
+pub const PERMISSION_PROMPT: isize = 0;
+pub const PERMISSION_GRANT: isize = 1;
+pub const PERMISSION_DENY: isize = 2;
 
 pub type Decide = Box<dyn FnOnce(bool)>;
 pub type DecideDisplay = Box<dyn FnOnce(isize)>;
@@ -67,6 +70,19 @@ pub fn capture_kinds(media_type: isize) -> Vec<String> {
         0 => vec!["camera".into()],
         1 => vec!["microphone".into()],
         _ => vec!["camera".into(), "microphone".into()],
+    }
+}
+
+pub fn query_decision(profile: &str, origin: &str, name: &str) -> isize {
+    let kind = match name {
+        "geolocation" => "location",
+        "camera" | "microphone" => name,
+        _ => return PERMISSION_PROMPT,
+    };
+    match site_answers::answer(profile, origin, kind) {
+        Some(true) => PERMISSION_GRANT,
+        Some(false) => PERMISSION_DENY,
+        None => PERMISSION_PROMPT,
     }
 }
 
@@ -368,6 +384,48 @@ mod tests {
             }
         };
         (seen, make)
+    }
+
+    #[test]
+    fn a_permission_query_gives_the_saved_answer_of_that_site_and_kind() {
+        let (profile, site) = ("query-test", "https://query.example");
+        for (name, kind) in [
+            ("geolocation", "location"),
+            ("camera", "camera"),
+            ("microphone", "microphone"),
+        ] {
+            for (answer, decision) in [
+                (Some(true), PERMISSION_GRANT),
+                (Some(false), PERMISSION_DENY),
+                (None, PERMISSION_PROMPT),
+            ] {
+                site_answers::note(profile, site, kind, answer);
+                assert_eq!(query_decision(profile, site, name), decision, "{name}");
+            }
+            site_answers::note(profile, site, kind, Some(true));
+            for (profile, site) in [(profile, "https://other.example"), ("other-test", site)] {
+                assert_eq!(
+                    query_decision(profile, site, name),
+                    PERMISSION_PROMPT,
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_of_another_site_cannot_read_the_sites_notification_answer() {
+        let (profile, site) = ("frame-query-test", "https://frame-query.example");
+        for answer in [Some(true), Some(false)] {
+            site_answers::note(profile, site, site_answers::NOTIFICATIONS, answer);
+            for name in ["notifications", "push", "screen-wake-lock"] {
+                assert_eq!(
+                    query_decision(profile, site, name),
+                    PERMISSION_PROMPT,
+                    "{name}"
+                );
+            }
+        }
     }
 
     #[test]

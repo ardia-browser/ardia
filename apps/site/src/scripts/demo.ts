@@ -1,4 +1,4 @@
-export {};
+import { openingPage } from "../data/demoOpening";
 
 type Outbound =
   | { type: "ardia-demo:ready"; sidebarAddress: boolean }
@@ -16,6 +16,8 @@ const SCROLL_IDLE_MS = 220;
 const HERO_WAIT_MS = 1200;
 const WARM_IDLE_MS = 1500;
 const QUIET_MS = 400;
+const NEAR_SIDEBAR = 0.45;
+const NUDGE_PX = 6;
 const SIGNS_OF_LIFE = ["pointermove", "pointerdown", "wheel", "keydown"] as const;
 const MODIFIER_KEYS = ["Meta", "Control", "Alt", "Shift", "CapsLock"];
 
@@ -57,6 +59,14 @@ function restWhileFar(box: HTMLElement) {
 }
 
 const takeover = matchMedia("(prefers-reduced-motion: no-preference)");
+const mouse = matchMedia("(hover: hover) and (pointer: fine)");
+const canRest = () => takeover.matches && mouse.matches;
+
+function showStill(rootEl: HTMLElement, frameEl: HTMLIFrameElement) {
+  const size: [number, number] = [Math.round(parseFloat(frameEl.style.width)), Math.round(parseFloat(frameEl.style.height))];
+  rootEl.dataset.still = "";
+  rootEl.dispatchEvent(new CustomEvent("ardia-demo:page", { detail: openingPage(size) }));
+}
 
 function spareData() {
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
@@ -102,6 +112,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   let heroTimer = 0;
   let scrollIdleTimer = 0;
   let lastScrollAt = 0;
+  let hand: { x: number; y: number } | undefined;
 
   const cleanup = () => {
     visibleObserver?.disconnect();
@@ -109,7 +120,11 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     clearTimeout(heroTimer);
     clearTimeout(scrollIdleTimer);
     clearTimeout(quietTimer);
-    for (const type of SIGNS_OF_LIFE) removeEventListener(type, stir);
+    for (const type of SIGNS_OF_LIFE) {
+      removeEventListener(type, stir);
+      removeEventListener(type, reach);
+    }
+    rootEl.removeEventListener("ardia-demo:wake", loadNow);
     removeEventListener("scroll", onScroll);
     document.removeEventListener("click", onNavClick, true);
     poster?.removeEventListener("pointerdown", loadNow);
@@ -133,16 +148,46 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
 
   const stir = () => {
     clearTimeout(quietTimer);
+    if (!warmed) whenHeroSettles(warm);
+    if (canRest()) return;
     quietTimer = window.setTimeout(() => {
       whenHeroSettles(() => {
         awake = true;
         scheduleWhenIdle();
       });
     }, QUIET_MS);
-    if (!warmed) whenHeroSettles(warm);
   };
 
-  const resting = () => takeover.matches && window.scrollY === 0 && !awake;
+  const reach = (event: Event) => {
+    if (!canRest() || !rootEl.closest(".scene-stage")?.hasAttribute("data-interactive")) return;
+    if (event.type === "keydown") {
+      if (!MODIFIER_KEYS.includes((event as KeyboardEvent).key)) loadNow();
+      return;
+    }
+    const { clientX: x, clientY: y } = event as MouseEvent;
+    const box = rootEl.getBoundingClientRect();
+    if (x < box.left || x > box.left + box.width * NEAR_SIDEBAR || y < box.top || y > box.bottom) {
+      hand = undefined;
+      return;
+    }
+    if (event.type === "wheel") {
+      const { deltaX, deltaY } = event as WheelEvent;
+      if (Math.abs(deltaX) > Math.abs(deltaY)) loadNow();
+      return;
+    }
+    if (event.type === "pointerdown") {
+      loadNow();
+      return;
+    }
+    if (isScrolling()) {
+      hand = undefined;
+      return;
+    }
+    hand ??= { x, y };
+    if (Math.hypot(x - hand.x, y - hand.y) >= NUDGE_PX) loadNow();
+  };
+
+  const resting = () => canRest() || (takeover.matches && window.scrollY === 0 && !awake);
 
   const isScrolling = () => lastScrollAt > 0 && performance.now() - lastScrollAt < SCROLL_IDLE_MS;
 
@@ -183,7 +228,9 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
       clearTimeout(scrollIdleTimer);
       scrollIdleTimer = window.setTimeout(() => {
         scrollIdleTimer = 0;
-        if (inView && rootEl.getBoundingClientRect().bottom > 0) loadNow();
+        if (!inView || rootEl.getBoundingClientRect().bottom <= 0) return;
+        if (!canRest()) loadNow();
+        else if (!("still" in rootEl.dataset)) showStill(rootEl, frameEl);
       }, SCROLL_IDLE_MS);
       return;
     }
@@ -204,7 +251,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   };
 
   const onPointerEnter = () => {
-    if (started) return;
+    if (started || canRest()) return;
     if (isScrolling()) {
       scheduleWhenIdle();
       return;
@@ -226,6 +273,8 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   document.addEventListener("click", onNavClick, { capture: true, passive: true });
   poster?.addEventListener("pointerdown", loadNow, { passive: true });
   poster?.addEventListener("pointerenter", onPointerEnter, { passive: true });
+  rootEl.addEventListener("ardia-demo:wake", loadNow);
+  for (const type of SIGNS_OF_LIFE) addEventListener(type, reach, { passive: true });
   if (location.hash === "#demo") loadNow();
   if (spareData()) return;
   for (const type of SIGNS_OF_LIFE) addEventListener(type, stir, { passive: true });
@@ -233,7 +282,10 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
 
 function start(rootEl: HTMLElement, box: HTMLElement, frameEl: HTMLIFrameElement) {
   fit(frameEl, box);
-  new ResizeObserver(() => fit(frameEl, box)).observe(box);
+  new ResizeObserver(() => {
+    fit(frameEl, box);
+    if ("still" in rootEl.dataset && !("live" in rootEl.dataset)) showStill(rootEl, frameEl);
+  }).observe(box);
   restWhileFar(box);
 
   const watchForFirstUse = (view: Window) => {
@@ -250,6 +302,7 @@ function start(rootEl: HTMLElement, box: HTMLElement, frameEl: HTMLIFrameElement
     if (frameEl.contentWindow) watchForFirstUse(frameEl.contentWindow);
     rootEl.toggleAttribute("data-toolbar", !sidebarAddress);
     rootEl.dataset.live = "";
+    delete rootEl.dataset.still;
     poster?.setAttribute("inert", "");
     box.removeAttribute("inert");
     if (controls) controls.hidden = false;

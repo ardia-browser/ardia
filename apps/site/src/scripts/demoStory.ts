@@ -43,6 +43,7 @@ interface Story {
 }
 
 interface Told {
+  still?: boolean;
   left: number;
   covered: boolean;
   closed: boolean;
@@ -90,6 +91,8 @@ const fresh = () => ({ opened: false, paired: false, tries: 0, saved: false, wor
 
 let memory = fresh();
 let told: Told | undefined;
+let held: Told | undefined;
+let early: Point | undefined;
 let shown = "";
 let wanted = "";
 let settling = 0;
@@ -440,7 +443,7 @@ function wait(placement: Placement | undefined) {
 function show() {
   if (!demo || !layer || !told?.story) return;
   layer.toggleAttribute("data-ready", true);
-  const resting = !demo.hasAttribute("data-live") || (lifted() && !stage?.hasAttribute("data-interactive"));
+  const resting = !(demo.hasAttribute("data-live") || demo.hasAttribute("data-still")) || (lifted() && !stage?.hasAttribute("data-interactive"));
   if (reading !== openPage(told.story)) reading = undefined;
   const suggested = performing || resting ? undefined : place(told);
   const placement = reading && suggested?.halo ? undefined : suggested;
@@ -552,11 +555,44 @@ function startOver() {
   (frame?.contentWindow as (Window & { ardiaRestartStory?: () => void }) | null)?.ardiaRestartStory?.();
 }
 
-demo?.addEventListener("ardia-demo:page", (event) => {
-  told = (event as CustomEvent<Told>).detail;
+function hear(news: Told) {
+  told = news;
   if (!told.story) return;
   learn(told.story);
   show();
+}
+
+demo?.addEventListener("ardia-demo:page", (event) => {
+  const news = (event as CustomEvent<Told>).detail;
+  if (demo.hasAttribute("data-still") && !news.still) held = news;
+  else hear(news);
+});
+
+function wake() {
+  if (!demo || demo.hasAttribute("data-live")) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const started = new MutationObserver(() => {
+      started.disconnect();
+      resolve();
+    });
+    started.observe(demo, { attributeFilter: ["data-live"] });
+    demo.dispatchEvent(new CustomEvent("ardia-demo:wake"));
+  });
+}
+
+demo?.querySelector("[data-demo-poster]")?.addEventListener("click", async (event) => {
+  if (!demo.hasAttribute("data-still") || !told) return;
+  const { left, top, width } = demo.getBoundingClientRect();
+  const scale = told.size[0] / width;
+  const { clientX, clientY } = event as MouseEvent;
+  const waiting = early;
+  early = [(clientX - left) * scale, (clientY - top) * scale];
+  if (waiting) return;
+  await wake();
+  const at = early;
+  early = undefined;
+  frame?.focus({ preventScroll: true });
+  await hands()?.click(at);
 });
 
 frame?.addEventListener("load", () => {
@@ -582,7 +618,12 @@ frame?.addEventListener("load", () => {
 });
 
 if (demo && stage) {
-  const ready = new MutationObserver(show);
+  const ready = new MutationObserver(() => {
+    if (held && demo.hasAttribute("data-live")) {
+      hear(held);
+      held = undefined;
+    } else show();
+  });
   ready.observe(stage, { attributeFilter: ["data-interactive"] });
   ready.observe(demo, { attributeFilter: ["data-live"] });
   const follow = () => current && seat();
@@ -592,6 +633,8 @@ if (demo && stage) {
 }
 
 button?.addEventListener("click", async () => {
+  if (performing || !current?.act) return;
+  await wake();
   const run = current?.act?.run;
   if (!run || performing) return;
   performing = true;

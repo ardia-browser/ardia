@@ -2427,6 +2427,7 @@ jobs:
     needs: preflight
     if: ${{ inputs.windows && needs.preflight.outputs.promoted != 'true' }}
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/windows.yml

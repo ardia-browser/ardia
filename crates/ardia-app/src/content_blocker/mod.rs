@@ -497,6 +497,9 @@ impl AppCoordinator {
         {
             return Ok(tab);
         }
+        if self.is_shutting_down() {
+            return Err("Ardia is quitting".into());
+        }
         let opened = engine.open_tab(
             window,
             OpenTab {
@@ -508,11 +511,8 @@ impl AppCoordinator {
         );
         let tab = opened.map_err(|problem| problem.to_string())?;
         self.hidden_tab_added(window, tab);
-        self.bridge
-            .lock()
-            .blocker
-            .pages
-            .insert(profile, (window, tab));
+        let pages = &mut self.bridge.lock().blocker.pages;
+        pages.insert(profile, (window, tab));
         Ok(tab)
     }
 
@@ -3092,6 +3092,24 @@ mod tests {
         world.world.pump();
         assert!(world.has_blocker(id));
         assert_eq!(engine.component_loads_asked(id), asked + 1);
+    }
+
+    #[test]
+    fn the_blockers_own_page_never_opens_while_quitting() {
+        let (world, id) = BlockerWorld::blocked_and_idle();
+        let (app, engine) = (&world.world.app, &world.world.engine);
+        let window = ardia_engine::BrowserEngine::create_window(
+            engine.as_ref(),
+            ardia_engine::Rect::new(0.0, 0.0, 400.0, 300.0),
+        )
+        .unwrap();
+        app.quit_now();
+        let pages = engine.live_tabs();
+        assert!(app.blocker_page(id, "blocker-fixture", window).is_err());
+        assert_eq!(engine.live_tabs(), pages);
+        engine.emit(EngineEvent::QuitCancelled);
+        world.world.pump();
+        assert!(app.blocker_page(id, "blocker-fixture", window).is_ok());
     }
 
     #[test]

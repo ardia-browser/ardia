@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_mobile_store::history::{HistoryChange, Transition, VisitInput};
@@ -127,7 +128,12 @@ async fn library_lists_page_through_the_core_and_changes_arrive_as_events() {
             .await
             .is_err()
     );
+    assert!(history.take_gone_pages().await.unwrap().is_none());
     assert_eq!(history.delete_visits(vec![visit.id]).await.unwrap(), 1);
+    let gone = history.take_gone_pages().await.unwrap().unwrap();
+    assert!(gone.covers("https://day.example/#part", None));
+    assert!(!gone.covers("https://other.example/", None));
+    assert!(history.take_gone_pages().await.unwrap().is_none());
 
     let tabs = core.tabs();
     let opened = tabs
@@ -292,4 +298,37 @@ async fn every_synced_row_the_phones_show_lists_its_icon() {
         assert_eq!(icons, wanted);
         assert_eq!(listed.sites, Vec::<String>::new());
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_nobody_receives_waits_for_the_next_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    let page = "https://day.example/";
+    let visit = visit_to(page);
+    for everything in [false, true] {
+        history.record_visit(visit.clone()).await.unwrap().unwrap();
+        if everything {
+            history.clear().await.unwrap();
+        } else {
+            let urls = vec![page.to_owned()];
+            history
+                .delete_urls(urls, HistoryScope::Everywhere)
+                .await
+                .unwrap();
+        }
+        let back = history.record_visit(visit.clone()).await.unwrap().unwrap();
+        let store = Arc::clone(&core.inner.store);
+        drop(crate::library::GoneAnswer::take(store).unwrap());
+        history.delete_visits(vec![back.id]).await.unwrap();
+        let gone = history.take_gone_pages().await.unwrap().unwrap();
+        assert!(gone.covers(page, None), "everything: {everything}");
+        assert!(history.take_gone_pages().await.unwrap().is_none());
+    }
+    history.clear().await.unwrap();
+    let store = Arc::clone(&core.inner.store);
+    drop(crate::library::GoneAnswer::take(store).unwrap());
+    let gone = history.take_gone_pages().await.unwrap().unwrap();
+    assert!(gone.covers("https://never.example/", None));
 }

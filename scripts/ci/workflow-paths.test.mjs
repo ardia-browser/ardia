@@ -441,19 +441,20 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.equal(steps[save].with.crates, "${{ env.GPUI_CRATES }}");
 });
 
-test("macOS Clippy enables incremental queries for its slowest crates without changing lint targets", (t) => {
+test("GPUI Clippy lints every target, and CI turns incremental on only through CARGO_INCREMENTAL", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "clippy-args-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "cargo"), '#!/bin/bash\necho "$*"\n', { mode: 0o755 });
-  for (const enabled of ["0", "1"]) {
-    const result = spawnSync("bash", ["--norc", join(REPO, "scripts/gpui-checks.sh"), "--crates", "ardia-app,ardia-test-features", "clippy"], {
-      encoding: "utf8",
-      env: { CI: "1", GIT_DIR: join(dir, "git"), PATH: dir + ":" + process.env.PATH, GPUI_MACOS_CLIPPY_INCREMENTAL: enabled },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    const flags = enabled === "1" ? ["app", "ui", "engine", "state", "webkit"].map((crate) => ` --config profile.dev.package.ardia-${crate}.incremental=true`).join("") : "";
-    assert.ok(result.stdout.includes("clippy --locked --no-deps -p ardia-app -p ardia-test-features --all-targets" + flags + " -- -D warnings"), result.stdout);
-  }
+  const result = spawnSync("bash", ["--norc", join(REPO, "scripts/gpui-checks.sh"), "--crates", "ardia-app,ardia-test-features", "clippy"], {
+    encoding: "utf8",
+    env: { CI: "1", GIT_DIR: join(dir, "git"), PATH: dir + ":" + process.env.PATH },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^clippy --locked --no-deps -p ardia-app -p ardia-test-features --all-targets -- -D warnings$/m);
+  const ignored = /CARGO_PROFILE_\w+_INCREMENTAL|profile\.[\w.$"{}-]+\.incremental/;
+  const sources = tracked().filter((path) => /^\.github\/(workflows|actions)\//.test(path) || /^scripts\/.*(\.sh|\.py)$/.test(path));
+  assert.ok(sources.includes("scripts/gpui-checks.sh") && sources.includes(".github/workflows/gpui.yml"));
+  assert.deepEqual(sources.filter((path) => ignored.test(readFileSync(join(REPO, path), "utf8"))), []);
 });
 
 test("GPUI Clippy keeps full main coverage and unifies only warm PR scopes", () => {
@@ -474,9 +475,8 @@ test("GPUI Clippy keeps full main coverage and unifies only warm PR scopes", () 
     assert.equal(env.WARM_LINT_CRATES, "${{ needs.plan.outputs." + warm + " }}");
     if (id === "macos-lint") {
       assert.equal(clippy.env.GPUI_CRATES, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.matched_key != '' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}");
-      assert.equal(env.CARGO_INCREMENTAL, undefined);
-      assert.equal(env.CARGO_PROFILE_DEV_INCREMENTAL, "false");
-      assert.equal(clippy.env.GPUI_MACOS_CLIPPY_INCREMENTAL, "1");
+      assert.equal(env.CARGO_INCREMENTAL, "1");
+      assert.equal(setup.with.cache_prefix, "gpui-macos-clippy-v3");
       assert.match(clippy.run, /rm -rf target\/debug\/incremental && mkdir -p target\/debug && mv target\/clippy-incremental target\/debug\/incremental[\s\S]*scripts\/gpui-checks\.sh/);
       continue;
     }
@@ -1098,6 +1098,7 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
   const step = workflow("gpui.yml").split("\n      - name: Rustfmt, pattern lint, and Clippy\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
   const harness = [
     'npm() { return 0; }',
+    'nice() { echo "nice $2 ${*:4}"; shift 2; "$@"; }',
     'cargo() { echo "cargo $*"; return "$CHECK_RC"; }',
     'function scripts/gpui-checks.sh {',
     '  case "$*" in',
@@ -1130,6 +1131,8 @@ test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails 
       assert.equal(result.status === 0, ok, result.stdout + result.stderr);
       assert.match(result.stdout, /fmt-out/);
       assert.match(result.stdout, /lint-out/);
+      assert.match(result.stdout, /^nice 19 fmt$/m);
+      assert.match(result.stdout, /^nice 19 lint$/m);
       assert.match(result.stdout, /cargo check --locked --workspace --all-targets --exclude ardia-state --exclude ardia-ui/);
     } finally {
       rmSync(tmp, { recursive: true, force: true });

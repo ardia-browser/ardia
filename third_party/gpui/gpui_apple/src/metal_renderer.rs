@@ -1437,6 +1437,30 @@ impl MetalRenderer {
         self.layer.as_deref()
     }
 
+    #[allow(missing_docs)]
+    #[cfg(target_os = "macos")]
+    pub fn renew_layer(&mut self) -> bool {
+        let Some(old) = self.layer.take() else {
+            return false;
+        };
+        let layer = CAMetalLayer::new();
+        let deep_color = self.drawable_format == drawable_pixel_format(true);
+        let transparent = !old.isOpaque();
+        Self::configure_layer(
+            &layer,
+            &self.device,
+            transparent,
+            self.use_display_p3,
+            deep_color,
+        );
+        layer.setDrawableSize(old.drawableSize());
+        layer.setContentsScale(old.contentsScale());
+        layer.setContentsGravity(&old.contentsGravity());
+        layer.setPresentsWithTransaction(old.presentsWithTransaction());
+        self.layer = Some(layer);
+        true
+    }
+
     pub fn layer_ptr(&self) -> *mut CAMetalLayer {
         self.layer
             .as_ref()

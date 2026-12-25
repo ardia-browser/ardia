@@ -208,12 +208,13 @@ UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
 - `WKWebView.stopLoading()` before `didStartProvisionalNavigation` is lost, and the load then never ends. `WebTab`
-  shows the load as stopped at once, holds that Stop in `LoadStart` and sends it when the load starts, unless a newer
-  load has replaced it. WebKit asks the policy about loads in order: until it asks, only the load's own `WKNavigation`
-  counts as its start, and after that the next start is the newest load's. Another load that starts before it asks is
-  older than the Stop, so the Stop ends that one too and keeps waiting. Don't end the wait on `isLoading` or the
-  address: both can change while the load still waits. Pass every load `WebTab` starts through `requested(_:)`, except
-  the one `repairHistory` asks for and refuses. The site can still get the request (#15686).
+  shows the load as stopped at once, and `LoadStart` holds that Stop and sends it when the load starts. It keeps every
+  load `WebTab` asked for until that load or a newer one starts, because a Back or Forward within the page never starts
+  and WebKit doesn't say so in advance. A new address replaces a held Stop; Back and Forward keep it for the loads
+  before them. A load the page asks for has no `WKNavigation` until it starts, so it is tracked from the policy question.
+  Don't end the wait on `isLoading` or the address: both can change while the load still waits. Pass every load `WebTab`
+  starts through `requested(_:)`, except the one `repairHistory` asks for and refuses. The site can still get the
+  request (#15686).
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.

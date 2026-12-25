@@ -28,6 +28,7 @@ pub mod metal_renderer {
 }
 
 mod platform;
+mod screen_rates;
 mod window;
 mod window_appearance;
 
@@ -84,6 +85,21 @@ pub fn hold_drawable_fetches(
 #[cfg(feature = "test-support")]
 pub fn refuse_display_links(window: &dyn gpui::PlatformWindow) -> anyhow::Result<()> {
     window::refuse_display_links(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn keep_link_drawables(
+    window: &dyn gpui::PlatformWindow,
+    count: usize,
+) -> anyhow::Result<()> {
+    window::keep_link_drawables(window, count)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn kept_link_drawables(window: &dyn gpui::PlatformWindow) -> anyhow::Result<usize> {
+    window::kept_link_drawables(window)
 }
 
 #[doc(hidden)]

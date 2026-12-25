@@ -37,6 +37,7 @@ mod group_ops;
 mod layout_restore;
 mod library;
 mod move_tabs;
+mod new_tab_command;
 mod peek;
 mod pin_homes;
 mod pin_mirror;
@@ -68,6 +69,7 @@ use changes::push_unique;
 pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, DownloadChange, Topics};
 pub use group_moves::can_move_group;
+pub use new_tab_command::NewTabSource;
 pub use pin_homes::{
     away_from_home, keeps_last_page, left_home, left_pinned_page, reopens_at_pinned_url,
     same_address,
@@ -1126,6 +1128,9 @@ impl BrowserState {
         if let Some(settled) = peek::settle_stranded_peeks(next) {
             out.changes.note_settled(next, &settled);
             *next = settled;
+        }
+        if crate::folder_opening::settle_folder_openings(next, prev) {
+            out.changes.note(Topics::CHROME, false);
         }
         for window in &out.changes.windows {
             if changes::settle_selection(next, window) {

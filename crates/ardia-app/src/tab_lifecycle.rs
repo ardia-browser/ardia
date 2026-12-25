@@ -7,6 +7,7 @@ mod menu_sleep;
 mod power_reading;
 pub mod pressure_budget;
 mod typed_text;
+mod woken;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -2016,6 +2017,8 @@ pub(crate) mod tests {
     use ardia_state::model::TabPage;
     use ardia_state::{ProfileId, WindowId};
 
+    mod woken_tabs;
+
     fn system(gib: u64) -> SystemState {
         SystemState {
             physical_memory: gib << 30,
@@ -2098,7 +2101,13 @@ pub(crate) mod tests {
         assert_eq!(engine_veto(&[999]), Some(SleepVeto::Other));
         assert_eq!(engine_veto(&[7, 104]), Some(SleepVeto::LiveConnection));
         assert_eq!(engine_veto(&[13, 25, 104]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[7, 106]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[107]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[108]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[109]), Some(SleepVeto::Other));
         assert!(only_automatic_protections(&[6, 7, 101]));
+        assert!(only_automatic_protections(&[106, 107, 108, 109]));
+        assert!(!only_automatic_protections(&[104, 106]));
         assert!(!only_automatic_protections(&[104]));
         assert!(!only_automatic_protections(&[13, 104]));
         assert!(!only_automatic_protections(&[7, 5]));

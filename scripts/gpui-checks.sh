@@ -231,13 +231,7 @@ for step in "${steps[@]}"; do
         echo "no touched crates to lint"
       else
         set_shader_flags "${tested[@]}"
-        clippy_flags=()
-        if [ "${GPUI_MACOS_CLIPPY_INCREMENTAL:-}" = 1 ]; then
-          for crate in ardia-app ardia-ui ardia-engine ardia-state ardia-webkit; do
-            clippy_flags+=(--config "profile.dev.package.$crate.incremental=true")
-          done
-        fi
-        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets ${clippy_flags[@]+"${clippy_flags[@]}"} -- -D warnings
+        cargo clippy --locked --no-deps $(package_flags "${tested[@]}") ${shader_flags[@]+"${shader_flags[@]}"} --all-targets -- -D warnings
       fi
       ;;
     test)
@@ -246,6 +240,16 @@ for step in "${steps[@]}"; do
       else
         set_shader_flags "${tested[@]}"
         read -r -a flags <<<"$(package_flags "${tested[@]}" | tr '\n' ' ') ${shader_flags[*]-}"
+        pictures=()
+        if [ -n "${CI:-}" ] && [ -z "${ARDIA_GOLDENS:-}${ARDIA_SHOTS:-}" ] && [[ " ${tested[*]} " == *" ardia-ui "* ]]; then
+          case "$(uname -s)" in
+            Linux | Darwin)
+              listed="$(python3 -I -c 'import runpy; print(*(f"{name}={value}" for name, value in runpy.run_path("scripts/ci/gpui-tests.py")["golden_images_env"]().items()), sep="\n")')"
+              while IFS= read -r setting; do pictures+=("$setting"); done <<<"$listed"
+              ;;
+          esac
+          if [ "$(uname -s)" = Linux ]; then flags+=(--features gpui_platform/x11); fi
+        fi
         logs="$(mktemp -d "${TMPDIR:-/tmp}/gpui-tests.XXXXXX")"
         stop_lanes() {
           local lane
@@ -308,6 +312,7 @@ PY
             else
               cd "$repo"
               command=(cargo test --locked --no-fail-fast "${flags[@]}" "${selection[@]}")
+              if [ "${selection[0]}" = --bins ]; then command=(env ${pictures[@]+"${pictures[@]}"} "${command[@]}"); fi
             fi
             ${bounded[@]+"${bounded[@]}"} "${command[@]}" >>"$logs/$name.log" 2>&1 &
             current=$!

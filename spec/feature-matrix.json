@@ -44,7 +44,7 @@
       "title": "Auto-archive inactive tabs",
       "core": "ardia-browsing-core",
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared"
@@ -435,7 +435,7 @@
     },
     "cleanUpInactiveTabsAfterMinutes": {
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared",
@@ -1638,7 +1638,7 @@
     },
     "cleanUpTabs": {
       "macos": "shared",
-      "windows": "tracked:#16038",
+      "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
       "android": "shared",
@@ -2565,6 +2565,13 @@
       "linux": "implemented",
       "iphone": "implemented",
       "android": "implemented"
+    },
+    "toggleSidePanel": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
     },
     "toggleSidebar": {
       "macos": "implemented",

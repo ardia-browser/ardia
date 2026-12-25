@@ -2,34 +2,66 @@
 import WebKit
 
 struct LoadStart {
-  enum Wait { case none, requested, asked }
+  private enum PageLoad { case none, expected, asked }
 
   static let progressBeforeStart = 0.1
 
-  private(set) var holdsStop = false
-  private(set) var wait = Wait.none
-  private var navigation: WKNavigation?
+  private var requested: [WKNavigation] = []
+  private var stopped: [WKNavigation] = []
+  private var requestedBeforeAsk = 0
+  private var pageLoad = PageLoad.none
+  private var stopsPageLoad = false
 
-  static func requested(_ navigation: WKNavigation?) -> LoadStart {
-    LoadStart(wait: .requested, navigation: navigation)
+  var isWaiting: Bool { !requested.isEmpty || pageLoad != .none }
+  var holdsStop: Bool { !stopped.isEmpty || stopsPageLoad }
+
+  var stopsNewestLoad: Bool {
+    guard let newest = requested.last else { return stopsPageLoad }
+    return stopped.contains { $0 === newest }
+  }
+
+  static func restoring() -> LoadStart {
+    LoadStart(pageLoad: .expected)
+  }
+
+  mutating func requested(_ navigation: WKNavigation, keepsStop: Bool) {
+    if !keepsStop { dropStop() }
+    requested.append(navigation)
   }
 
   mutating func asked() {
-    if wait == .asked, navigation == nil || !holdsStop { self = LoadStart() }
-    wait = .asked
+    if pageLoad != .expected {
+      stopsPageLoad = false
+      requestedBeforeAsk = requested.count
+    }
+    pageLoad = .asked
   }
 
   mutating func holdStop(isLoading: Bool, progress: Double) -> Bool {
-    holdsStop = wait != .none && isLoading && progress <= Self.progressBeforeStart
-    if wait == .asked { navigation = nil }
-    return holdsStop
+    guard isWaiting, isLoading, progress <= Self.progressBeforeStart else {
+      dropStop()
+      return false
+    }
+    stopped = requested
+    stopsPageLoad = pageLoad != .none
+    return true
   }
 
   mutating func startsStopped(_ started: WKNavigation?) -> Bool {
-    let isOwn = navigation == nil || navigation === started
-    guard isOwn || wait == .asked else { return holdsStop }
-    defer { self = LoadStart() }
-    return isOwn && holdsStop
+    let own = requested.firstIndex { $0 === started }
+    let isStopped = own == nil ? stopsPageLoad : stopped.contains { $0 === started }
+    let settled = requested.prefix(own.map { $0 + 1 } ?? requestedBeforeAsk)
+    requested.removeFirst(settled.count)
+    stopped.removeAll { stop in settled.contains { $0 === stop } }
+    requestedBeforeAsk = 0
+    pageLoad = .none
+    stopsPageLoad = false
+    return isStopped
+  }
+
+  private mutating func dropStop() {
+    stopped = []
+    stopsPageLoad = false
   }
 }
 #endif

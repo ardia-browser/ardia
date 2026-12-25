@@ -153,6 +153,44 @@ struct StopBeforeStartTests {
     }
   }
 
+  @Test("Stop ends another site when Back within the page came just before or just after it", arguments: [false, true])
+  func backWithinPageAroundStop(stopsFirst: Bool) async throws {
+    try await Self.browse { server, tab, view, page in
+      server.answers = true
+      tab.load(page)
+      try await Self.until("the page to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
+      for _ in 1...5 {
+        _ = try await view.evaluateJavaScript("history.pushState({}, '', '/moved'); 1")
+        try await Self.until("the move") { view.url?.path() == "/moved" && view.canGoBack }
+        tab.load(try #require(URL(string: page.absoluteString.replacing("127.0.0.1", with: "localhost"))))
+        if stopsFirst { tab.stopLoading() }
+        tab.goBack()
+        if !stopsFirst { tab.stopLoading() }
+        try await Task.sleep(for: .milliseconds(900))
+        try await Self.until("WebKit to end the load") { !view.isLoading }
+        #expect(!tab.state.isLoading && view.url?.host() == page.host())
+      }
+    }
+  }
+
+  @Test("A form sent to a # address after Stop opens")
+  func formAfterStop() async throws {
+    try await Self.browse { server, tab, view, page in
+      server.answers = true
+      tab.load(page)
+      try await Self.until("the page to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
+      _ = try await view.evaluateJavaScript("location.href = '\(page.absoluteString.replacing("127.0.0.1", with: "localhost"))'; 1")
+      try await Self.until("the link to be asked for") { view.isLoading }
+      tab.stopLoading()
+      let asked = server.asked.count
+      _ = try await view.evaluateJavaScript(
+        "const form = document.createElement('form'); form.method = 'post'; form.action = '/#sent'; document.body.append(form); form.submit(); 1")
+      let sent = try #require(URL(string: "#sent", relativeTo: page)?.absoluteURL)
+      try await Self.until("the form's page") { tab.lastCommittedURL == sent && !tab.state.isLoading }
+      #expect(server.asked.count > asked)
+    }
+  }
+
   @Test("The tab stops loading at once, WebKit ends the load, and the same address opens again", arguments: [(false, 0), (false, 600), (true, 600)])
   func ends(replacesAnother: Bool, reopensAfter milliseconds: Int) async throws {
     try await Self.browse { server, tab, view, page in

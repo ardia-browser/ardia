@@ -139,7 +139,7 @@ public final class WebTab: NSObject {
       pendingState = nil
       pendingTransition = .restored
       view.interactionState = restore
-      loadStart = .requested(nil)
+      loadStart = .restoring()
       if view.url == nil, let pendingURL {
         session?.blocker.prepare(view.configuration.userContentController, forHost: pendingURL.host(), isPrivate: isPrivate)
         requested(view.load(URLRequest(url: pendingURL)))
@@ -248,9 +248,9 @@ public final class WebTab: NSObject {
     sendStop()
   }
 
-  func requested(_ navigation: WKNavigation?) {
-    guard navigation != nil else { return }
-    loadStart = .requested(navigation)
+  func requested(_ navigation: WKNavigation?, keepsStop: Bool = false) {
+    guard let navigation else { return }
+    loadStart.requested(navigation, keepsStop: keepsStop)
     showLoading()
   }
 
@@ -335,7 +335,7 @@ public final class WebTab: NSObject {
     state.failure = nil
     afterHistoryRepair { [weak self] in
       self?.stopUnshownPage(ifCanStep: $0.canGoBack)
-      self?.requested($0.goBack())
+      self?.requested($0.goBack(), keepsStop: true)
     }
   }
 
@@ -344,7 +344,7 @@ public final class WebTab: NSObject {
     state.failure = nil
     afterHistoryRepair { [weak self] in
       self?.stopUnshownPage(ifCanStep: $0.canGoForward)
-      self?.requested($0.goForward())
+      self?.requested($0.goForward(), keepsStop: true)
     }
   }
 
@@ -747,7 +747,7 @@ public final class WebTab: NSObject {
       if view.estimatedProgress >= 1, tab.stoppedLoad.progressFilled() {
         Task { if tab.stoppedLoad.owesStop { tab.sendStop() } }
       }
-      if tab.loadStart.holdsStop, view.isLoading, view.estimatedProgress > LoadStart.progressBeforeStart {
+      if tab.loadStart.stopsNewestLoad, view.isLoading, view.estimatedProgress > LoadStart.progressBeforeStart {
         tab.loadStart = LoadStart()
         tab.pressStop()
       }
@@ -1080,8 +1080,9 @@ extension WebTab: WKNavigationDelegate {
       }
       if isMainFrame {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
-        let isJump = navigationAction.navigationType != .reload && isMoveInPage(to: request.url, in: webView)
-        if !isJump, !request.isRedirect || loadStart.wait != .none { loadStart.asked() }
+        let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
+        let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
+        if !isJump, !request.isRedirect || loadStart.isWaiting { loadStart.asked() }
         if navigationAction.navigationType == .backForward, !request.isRedirect { approvedTraversal = request.url }
         let isRedirect = request.isRedirect && request.url == webView.url
         if navigationAction.targetFrame != nil, !isRedirect, !isMoveInPage(to: request.url, in: webView) { hasAllowedPage = true }

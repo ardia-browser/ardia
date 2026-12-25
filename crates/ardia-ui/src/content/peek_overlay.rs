@@ -182,6 +182,7 @@ pub type PeekPinch = Rc<dyn Fn(&PinchEvent, &mut Window, &mut App)>;
 pub struct PeekShown {
     pub geometry: StageGeometry,
     pub frame: PeekFrame,
+    pub settled: bool,
     pub on_pinch: Option<PeekPinch>,
     pub shot: Option<(ShotSink, u64)>,
 }
@@ -243,6 +244,7 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
     PeekShown {
         frame: PeekFrame::at_rest(&geometry),
         geometry,
+        settled: true,
         on_pinch: None,
         shot: None,
     }
@@ -263,9 +265,7 @@ pub fn peek_overlay(
     let card = g.card;
     let window = c.window.id.clone();
     let emit = c.emit.clone();
-    let dismiss = Msg::Store(Action::ClosePeek {
-        window: window.clone(),
-    });
+    let dismiss = Msg::Store(Action::ClosePeek { window });
     let scrim = if p.dark { SCRIM_DARK } else { SCRIM_LIGHT };
     let fill = themed_fill(&c.look.treatment, [card.w, card.h], vibrancy_under(p.dark));
     let chrome_alpha = f.card_alpha * f.chrome_alpha;
@@ -333,9 +333,10 @@ pub fn peek_overlay(
     let closes = scrim_shown && f.mesh.is_none();
     let toolbar_height = g.tab.y.clamp(0.0, area.h);
     let cover = crate::content::peek_cover::cover(
-        window,
+        c.window.id.clone(),
         area,
         toolbar_height,
+        shown.settled,
         closes.then(|| emit.on::<gpui::MouseDownEvent>(dismiss.clone())),
     );
     let overlay = div()

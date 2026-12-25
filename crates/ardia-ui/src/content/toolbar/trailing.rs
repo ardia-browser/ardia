@@ -318,9 +318,6 @@ fn extension_actions(
     let c = bar.c;
     let row = bar.row;
     let front = c.is_active(&tab.id);
-    if front {
-        crate::content::toolbar_extensions::draw_buttons_anew(&c.window.id);
-    }
     target
         .children({
             let shown = items.actions.min(actions.len());

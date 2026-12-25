@@ -38,9 +38,10 @@ pub(crate) fn cover(
     window: WindowId,
     area: Rect,
     toolbar_height: f32,
+    settled: bool,
     close: Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static>,
 ) -> impl IntoElement {
-    let open = close.is_some();
+    let open = settled && close.is_some();
     gpui::canvas(
         move |bounds, frame, _| {
             let block = |bounds, frame: &mut Window| {

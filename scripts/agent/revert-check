@@ -16,16 +16,21 @@ git rm -rqf -- "$AGENT_REVERT_FROM" || exit 70
 unset AGENT_REVERT_FROM
 trap 'rm -f "${kept:?}/check" "${kept:?}/patch"; rmdir "${kept:?}"' EXIT
 
-build=() cargo=0 tests=0 targets=0
-for word in "$@"; do
-  [ "$cargo$word" != 1-- ] || break
-  case $word in
-    cargo | */cargo) cargo=1 ;;
-    test | t) tests=$cargo ;;
-    --lib | --bin | --bin=* | --bins | --test | --test=* | --tests | --example | --example=* | --examples | --bench | --bench=* | --benches | --all-targets) targets=1 ;;
-  esac
-  build+=("$word")
-done
+words=("$@") build=("$@") at=0 tests=0 targets=0
+[ "$1" != env ] || at=1
+while [[ "${words[at]:-}" == -- || "${words[at]:-}" == [A-Za-z_]*=* ]]; do at=$((at + 1)); done
+if [[ "${words[at]:-}" == cargo || "${words[at]:-}" == */cargo ]]; then
+  [[ "${words[at + 1]:-}" != +* ]] || at=$((at + 1))
+  case ${words[at + 1]:-} in test | t) tests=1 ;; esac
+fi
+if [ "$tests" = 1 ]; then
+  for ((at += 2; at < ${#words[@]}; at++)); do
+    case ${words[at]} in
+      --) build=("${words[@]:0:at}") && break ;;
+      --lib | --bin | --bin=* | --bins | --test | --test=* | --tests | --example | --example=* | --examples | --bench | --bench=* | --benches | --all-targets) targets=1 ;;
+    esac
+  done
+fi
 [ "$tests$targets" != 10 ] || not_proven "this cargo test also runs doctests, and whether those build can't be checked first. Name what to test, such as --lib or --test NAME"
 
 say "1 of 2: the command with the fix"

@@ -194,6 +194,12 @@ test("cargo test is proof only when the code without the fix still builds, whate
       assert.match(doctests.said, /NOT PROVEN: this cargo test also runs doctests/);
       assert.deepEqual(doctests.calls, []);
     }
+    const shifted = run(true, "bash", "-c", 'shift; "$@"', "bash", "--lib", "cargo", "test");
+    assert.match(shifted.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
+    assert.deepEqual(shifted.calls, ["test", "test"], "a wrapped cargo test gets no build of its own");
+    const named = run(true, ...TEST_COMMAND, "--", "cargo", "test");
+    assert.equal(named.status, 0, named.said);
+    assert.match(named.said, /: PROVEN: .*\(exit 1\)/);
     const wrapped = run(true, "bash", "-c", "cargo test limit");
     assert.match(wrapped.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
   } finally {

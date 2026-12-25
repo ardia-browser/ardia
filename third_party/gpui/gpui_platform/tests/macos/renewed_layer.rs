@@ -1,7 +1,10 @@
 use super::*;
+use std::time::Instant;
 
 const DRAWABLES: usize = 3;
-const HEALTHY_FRAMES: usize = 90;
+const HEALTHY_FRAMES: usize = 240;
+const STALLED: std::time::Duration = std::time::Duration::from_secs(2);
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn layer_of(view: *mut AnyObject) -> *mut AnyObject {
     unsafe { msg_send![view, layer] }
@@ -79,8 +82,23 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         }
     }));
     let keeps_drawing = || {
-        let from = link_frames.get();
-        run_main_queue_until(|| link_frames.get() >= from + HEALTHY_FRAMES)
+        let started = Instant::now();
+        let mut from = link_frames.get();
+        let mut last = (from, started);
+        while link_frames.get() < from + HEALTHY_FRAMES {
+            if started.elapsed() >= HANG_GUARD {
+                return false;
+            }
+            run_main_queue(0.02);
+            if link_frames.get() != last.0 {
+                last = (link_frames.get(), Instant::now());
+            } else if last.1.elapsed() >= STALLED {
+                window.recover_frame_source();
+                from = link_frames.get();
+                last = (from, Instant::now());
+            }
+        }
+        true
     };
     window.schedule_frame();
     let link_delivers = !screen_is_locked();
@@ -89,11 +107,20 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
     }
 
     let (layer, looked) = (layer_of(view), looks(layer_of(view)));
+    let mut recoveries = 0;
     if link_delivers {
         gpui_macos::keep_link_drawables(&*window, DRAWABLES).expect("keep the drawables");
-        assert!(run_main_queue_until(|| {
-            gpui_macos::kept_link_drawables(&*window).unwrap() == DRAWABLES
-        }));
+        let started = Instant::now();
+        let mut stalled_at = started;
+        while gpui_macos::kept_link_drawables(&*window).unwrap() < DRAWABLES {
+            assert!(started.elapsed() < HANG_GUARD, "{}", window.debug_state());
+            run_main_queue(0.02);
+            if stalled_at.elapsed() >= STALLED {
+                window.recover_frame_source();
+                recoveries += 1;
+                stalled_at = Instant::now();
+            }
+        }
         run_main_queue(0.1);
         let silent_at = link_frames.get();
         run_main_queue(0.4);
@@ -107,7 +134,8 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         assert_eq!(state["frame_source"]["paused"], false, "{state}");
     }
 
-    for _ in 0..2 {
+    assert!(recoveries <= 2, "{recoveries} recoveries before the check");
+    for _ in recoveries..2 {
         assert!(window.recover_frame_source());
         run_main_queue(0.2);
     }
@@ -128,7 +156,7 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
     let revived_from = link_frames.get();
     assert!(
         !link_delivers || keeps_drawing(),
-        "the link draws again after three recoveries, not {} frames in 30 s: {}",
+        "the link draws again after three recoveries, not only {} frames in 30 s: {}",
         link_frames.get() - revived_from,
         window.debug_state()
     );

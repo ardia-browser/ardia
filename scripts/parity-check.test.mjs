@@ -14,7 +14,7 @@ import {
   validateDesktopStubs,
 } from "./desktop-stubs.mjs";
 
-import { closedIssueErrors, errorsAfterMerge, issuesClosedBy, trackedIssueRefs } from "./parity-open-issues.mjs";
+import { checkOpenIssues, closedIssueErrors, errorsAfterMerge, issuesClosedBy, trackedIssueRefs } from "./parity-open-issues.mjs";
 
 import {
   ALLOWED_DESKTOP_ONLY_REASONS,
@@ -238,6 +238,38 @@ test("an issue the pull request closes counts as closed, even when it leaves the
   const answering = (pullRequest) => ({ repository: "o/n", token: "t", request: async () => ({ status: 200, json: async () => ({ data: { repository: { pullRequest } } }) }) });
   assert.deepEqual(await issuesClosedBy(7, answering({ closingIssuesReferences: { nodes: [{ number: 1, repository: { nameWithOwner: "O/n" } }, { number: 4, repository: { nameWithOwner: "o/other" } }] } })), [1]);
   await assert.rejects(issuesClosedBy(7, answering(null)), /didn't find pull request #7/);
+
+  const calls = [];
+  const spyRequest = (closingNumbers, stateMap = { 1: "OPEN", 2: "CLOSED", 3: "OPEN" }) => async (_url, init) => {
+    const query = JSON.parse(init.body).query;
+    calls.push(query);
+    if (query.includes("closingIssuesReferences")) {
+      return { status: 200, json: async () => ({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: closingNumbers.map((number) => ({ number, repository: { nameWithOwner: "o/n" } })) } } } } }) };
+    }
+    const repository = {};
+    for (const [, num] of query.matchAll(/i(\d+): issue\(number: \d+\)/g)) {
+      repository[`i${num}`] = stateMap[Number(num)] ? { state: stateMap[Number(num)] } : null;
+    }
+    return { status: 200, json: async () => ({ data: { repository } }) };
+  };
+
+  calls.length = 0;
+  assert.deepEqual(await checkOpenIssues({ refs, repository: "o/n", token: "t", pullRequest: 7, tablesChanged: false, request: spyRequest([99]) }), []);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /closingIssuesReferences/);
+
+  calls.length = 0;
+  const overlapping = await checkOpenIssues({ refs, repository: "o/n", token: "t", pullRequest: 7, tablesChanged: false, request: spyRequest([1, 99]) });
+  assert.equal(overlapping.length, 1);
+  assert.match(overlapping[0], /^#1 is closed/);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /i1: issue\(number: 1\)/);
+  assert.doesNotMatch(calls[1], /i2: issue/);
+
+  calls.length = 0;
+  const changed = await checkOpenIssues({ refs, repository: "o/n", token: "t", pullRequest: 7, tablesChanged: true, request: spyRequest([1]) });
+  assert.deepEqual(changed.map((error) => error.split(" ")[0]), ["#1", "#2"]);
+  assert.equal(calls.length, 2);
 });
 
 test("an iPhone setting that nothing reads can't be claimed as working", () => {
@@ -325,6 +357,22 @@ test("validateParity verifies shared mobile command actions and bases", () => {
           android: "shared",
           mobileBasis: "Invalid Basis!",
         },
+        generalActionCmd: {
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
+          iphone: "tracked:#1",
+          android: "implemented",
+          mobileAction: "Open",
+        },
+        generalPatchCmd: {
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
+          iphone: "shared",
+          android: "shared",
+          mobileAction: "Update",
+        },
         missingProofCmd: {
           macos: "shared",
           windows: "shared",
@@ -348,6 +396,23 @@ test("validateParity verifies shared mobile command actions and bases", () => {
           android: "shared",
           mobileBasis: "mobile-store-bookmarks",
         },
+        okGeneralActionWithBasisCmd: {
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
+          iphone: "shared",
+          android: "shared",
+          mobileAction: "Open",
+          mobileBasis: "mobile-store-bookmarks",
+        },
+        okTrackedGeneralActionCmd: {
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
+          iphone: "tracked:#1",
+          android: "desktop-only:desktop-windowing",
+          mobileAction: "Open",
+        },
         unknownActionCmd: {
           macos: "shared",
           windows: "shared",
@@ -359,15 +424,27 @@ test("validateParity verifies shared mobile command actions and bases", () => {
       },
     },
     desktopSettings: [],
-    desktopCommands: ["badBasisCmd", "missingProofCmd", "okActionCmd", "okBasisCmd", "unknownActionCmd"],
+    desktopCommands: [
+      "badBasisCmd",
+      "generalActionCmd",
+      "generalPatchCmd",
+      "missingProofCmd",
+      "okActionCmd",
+      "okBasisCmd",
+      "okGeneralActionWithBasisCmd",
+      "okTrackedGeneralActionCmd",
+      "unknownActionCmd",
+    ],
     mobileSettings: [],
-    mobileActions: ["Close", "Open"],
+    mobileActions: ["Close", "Open", "Update"],
   });
 
-  assert.equal(errors.length, 3);
+  assert.equal(errors.length, 5);
   assert.ok(errors.some((e) => e.includes('Command "missingProofCmd" claims shared mobile parity without')));
   assert.ok(errors.some((e) => e.includes('Command "unknownActionCmd" references unknown mobileAction "DoesNotExist"')));
   assert.ok(errors.some((e) => e.includes('Command "badBasisCmd" has invalid mobileBasis')));
+  assert.ok(errors.some((e) => e.includes('Command "generalActionCmd" claims mobile parity with only mobileAction "Open", which is too general')));
+  assert.ok(errors.some((e) => e.includes('Command "generalPatchCmd" claims mobile parity with only mobileAction "Update", which is too general')));
 });
 
 test("validateParity validates feature core crates and Cargo.toml dependencies", () => {

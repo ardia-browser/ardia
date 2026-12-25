@@ -7,6 +7,7 @@
 #import "ArdiaCore.h"
 #import "answers.h"
 #import "code_range.h"
+#import "link_event.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
@@ -4714,6 +4715,7 @@ NSArray<NSString *> *DocumentURLs(NSAppleEventDescriptor *event) {
 
 - (void)open:(NSArray<NSString *> *)urls from:(NSAppleEventDescriptor *)event {
   NSMutableDictionary *opened = [@{@"event" : @"openUrls", @"urls" : urls} mutableCopy];
+  if (ardia_links::OpenedInBackground(event, NSApp.active)) opened[@"focus"] = @NO;
   pid_t pid = 0;
   NSData *token = [event attributeDescriptorForKeyword:keySenderAuditTokenAttr].data;
   if (token.length == sizeof(audit_token_t)) {

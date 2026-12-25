@@ -35,7 +35,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var remoteSuggestions = true
     var syncView: SyncView?
     var problem: ArdiaShell.StorageCode?
-    var legacySettled = false
+    var settledLegacyData: URL?
     var legacyShares: (system: URL, ledger: URL)?
     var cachedTabs: TabsSnapshot?
     var recentTabsChanges: [TabsChange] = []
@@ -127,13 +127,13 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     Self.signposter.endInterval("core.open", signpost)
     var legacy = LegacyOutcome.skipped
     if importsLegacy {
-      legacy = await LegacyExpoImport.run(client, paths: paths)
+      legacy = await LegacyExpoImport.run(client)
     }
     if legacy == .failed || legacy == .newer {
       let code: ArdiaShell.StorageCode = legacy == .newer ? .newerSchema : .io
       report(code)
     } else {
-      state.withLock { $0.legacySettled = true }
+      state.withLock { $0.settledLegacyData = paths.data }
     }
     await clearLeftFromLastSession(client)
     configureOmnibox(client, customEngines: [])
@@ -212,7 +212,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     broadcast([.storageProblem(code: code)])
   }
 
-  public var legacyImportSettled: Bool { state.withLock { $0.legacySettled } }
+  public var legacyImportSettled: Bool { state.withLock { $0.settledLegacyData != nil } }
 
   public func setLegacyShares(system: URL?, ledger: URL) {
     state.withLock { $0.legacyShares = system.map { ($0, ledger) } }
@@ -354,9 +354,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var engine = "google"
     if case .text(let id) = client.settings.get(key: .searchEngine) { engine = id }
     if case .bool(let on) = client.settings.get(key: .searchSuggestions) { setRemoteSuggestions(on) }
-    let config = SearchConfig(engineId: engine, customEngines: customEngines, websiteFirst: false, switchToOpenTab: true)
+    var switchToOpenTab = true
+    if case .bool(let on) = client.settings.get(key: .switchToOpenTab) { switchToOpenTab = on }
+    let config = SearchConfig(engineId: engine, customEngines: customEngines, websiteFirst: false, switchToOpenTab: switchToOpenTab)
     if (try? client.omnibox.configure(config: config)) == nil {
-      try? client.omnibox.configure(config: SearchConfig(engineId: "google", customEngines: customEngines, websiteFirst: false, switchToOpenTab: true))
+      try? client.omnibox.configure(config: SearchConfig(engineId: "google", customEngines: customEngines, websiteFirst: false, switchToOpenTab: switchToOpenTab))
     }
   }
 
@@ -598,8 +600,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   public func ingestOutboxReport() async throws(ArdiaShell.CoreError) -> ArdiaShell.OutboxReport {
     guard let client = await openedClient() else { throw .closed }
-    if let shares = state.withLock({ $0.legacySettled ? $0.legacyShares : nil }) {
-      LegacyShareInbox.handOff(system: shares.system, ledgerFile: shares.ledger)
+    let (shares, data) = state.withLock { ($0.legacyShares, $0.settledLegacyData) }
+    if let shares, let data {
+      LegacyShareInbox.handOff(system: shares.system, ledgerFile: shares.ledger, expoData: data)
     }
     do {
       return CoreMapping.report(try await client.ingestOutbox())

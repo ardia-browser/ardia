@@ -801,6 +801,7 @@ fn the_downloads_question_names_what_cancels_them() {
 fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -931,6 +932,7 @@ fn launch_warms_the_first_frame_faces_and_leaves_bold_and_tabular_digits_for_lat
 fn launch_binds_the_keymap_the_first_window_would_otherwise_reinstall(
     cx: &mut gpui::TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let state = world.app.store().snapshot();

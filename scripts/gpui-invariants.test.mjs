@@ -7162,39 +7162,83 @@ test("the window reader check rejects raw reads and accepts the shown state", ()
   assert.deepEqual(check(`${open}fn go(&self) { open(&self.shown_state()); }`, given).handedRawState, []);
 });
 
-function appThreadOptIns(source) {
-  const code = maskLiterals(source);
-  const fns = fnBodies(code);
-  const holds = (pattern) => fns.filter((fn) => pattern.test(fn.body) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && pattern.test(inner.body)));
-  const isGpuiTest = (fn) => /#\[gpui::test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?$/.test(code.slice(0, fn.at));
-  const impls = [...code.matchAll(/\bimpl\s+(\w+)\s*\{/g)].map((match) => ({ type: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
-  const calls = (fn) => {
-    const owner = impls.find((block) => block.start < fn.at && fn.end <= block.end);
-    return owner ? new RegExp(`\\b(?:${owner.type}|Self)::${fn.name}\\(|\\.${fn.name}\\(`) : new RegExp(`(?<![:.\\w])${fn.name}\\(`);
-  };
-  const starters = new Set(holds(/\b\w+\.start\(\);/));
-  for (let size = -1; size !== starters.size;) {
-    size = starters.size;
-    for (const fn of fns) if (!starters.has(fn) && [...starters].some((starter) => calls(starter).test(fn.body))) starters.add(fn);
+function importedPaths(tree, prefix = []) {
+  const open = tree.indexOf("{");
+  if (open < 0) {
+    const [path, alias] = tree.split(/\s+as\s+/).map((part) => part.trim());
+    const parts = [...prefix, ...path.split("::").map((part) => part.trim()).filter(Boolean)];
+    if (parts.at(-1) === "self") parts.pop();
+    return parts.length ? [{ name: alias ?? parts.at(-1), path: parts }] : [];
   }
-  const names = (found) => found.map((fn) => fn.name).sort();
+  const inside = [...prefix, ...tree.slice(0, open).split("::").map((part) => part.trim()).filter(Boolean)];
+  const branches = [""];
+  let depth = 0;
+  for (const char of tree.slice(open + 1, tree.lastIndexOf("}"))) {
+    if (char === "," && depth === 0) branches.push("");
+    else {
+      depth += { "{": 1, "}": -1 }[char] ?? 0;
+      branches[branches.length - 1] += char;
+    }
+  }
+  return branches.filter((branch) => branch.trim()).flatMap((branch) => importedPaths(branch, inside));
+}
+
+function appThreadOptIns(sources) {
+  const files = Object.entries(sources).map(([path, source]) => {
+    const code = maskLiterals(source);
+    const [, root, file] = path.match(/^(.*?\/src)\/(.*)\.rs$/) ?? [null, null, path];
+    const module = root ? file.split("/").filter((part) => part !== "mod" && part !== "lib") : [];
+    const absolute = (parts) => {
+      if (!["crate", "super", "self"].includes(parts[0])) return null;
+      const ups = parts.filter((part) => part === "super").length;
+      const rest = parts.filter((part) => !["crate", "super", "self"].includes(part));
+      return parts[0] === "crate" ? rest : [...module.slice(0, module.length - ups), ...rest];
+    };
+    const imports = new Map([...code.matchAll(/\buse\s+((?:crate|super|self)::[^;]*);/g)]
+      .flatMap((match) => importedPaths(match[1])).map(({ name, path: parts }) => [name, absolute(parts)]));
+    const impls = [...code.matchAll(/\bimpl\s+(\w+)\s*\{/g)].map((match) => ({ type: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
+    const fns = fnBodies(code).map((fn) => ({
+      ...fn,
+      type: impls.find((block) => block.start < fn.at && fn.end <= block.end)?.type,
+      outside: [...fn.body.matchAll(/(?<![.\w:])(\w+(?:::\w+)*)\(/g)].map((match) => match[1].split("::"))
+        .map((parts) => absolute(parts) ?? (imports.has(parts[0]) ? [...imports.get(parts[0]), ...parts.slice(1)] : null))
+        .filter(Boolean),
+    }));
+    return { path, root, module, code, fns };
+  });
+  const holds = ({ fns }, pattern) => fns.filter((fn) => pattern.test(fn.body) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && pattern.test(inner.body)));
+  const isGpuiTest = ({ code }, fn) => /#\[gpui::test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?$/.test(code.slice(0, fn.at));
+  const calls = (fn) => fn.type ? new RegExp(`\\b(?:${fn.type}|Self)::${fn.name}\\(|\\.${fn.name}\\(`) : new RegExp(`(?<![:.\\w])${fn.name}\\(`);
+  const starters = new Map(files.map((file) => [file, new Set(holds(file, /\b\w+\.start\(\);/))]));
+  const reaches = (file, parts) => files.some((other) => other !== file && other.root === file.root && other.module.length < parts.length
+    && other.module.every((part, at) => part === parts[at])
+    && [...starters.get(other)].some((fn) => fn.name === parts.at(-1) && (!fn.type || fn.type === parts.at(-2))));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const file of files) {
+      const own = starters.get(file);
+      for (const fn of file.fns) {
+        if (own.has(fn) || !([...own].some((starter) => calls(starter).test(fn.body)) || (file.root && fn.outside.some((parts) => reaches(file, parts))))) continue;
+        own.add(fn);
+        grew = true;
+      }
+    }
+  }
+  const byPath = (found) => Object.fromEntries(files.map((file) => [file.path, found(file).map((fn) => fn.name).sort()]).filter(([, names]) => names.length));
   return {
-    startsTheApp: names(fns.filter((fn) => isGpuiTest(fn) && starters.has(fn))),
-    optedIn: names(holds(/\bAppThreads::may_wake_windows\(cx\)/)),
-    waitsForRealThreads: names(holds(/\.allow_parking\(\)/)),
+    startsTheApp: byPath((file) => file.fns.filter((fn) => isGpuiTest(file, fn) && starters.get(file).has(fn))),
+    optedIn: byPath((file) => holds(file, /\bAppThreads::may_wake_windows\(cx\)/)),
+    waitsForRealThreads: byPath((file) => holds(file, /\.allow_parking\(\)/)),
   };
 }
 
 test("only the listed gpui tests let app threads wake their windows, and every test that starts the app is listed (#13763)", () => {
   const helper = `${app}/test_fixtures.rs`;
-  const found = { startsTheApp: {}, optedIn: {}, waitsForRealThreads: {} };
-  for (const path of crateRustPaths) {
-    const source = read(path);
-    if (!/gpui::test|allow_parking|may_wake_windows/.test(source)) continue;
-    const optIns = appThreadOptIns(source);
-    if (path === helper) optIns.waitsForRealThreads = optIns.waitsForRealThreads.filter((name) => name !== "may_wake_windows");
-    for (const [kind, names] of Object.entries(optIns)) if (names.length) found[kind][path] = names;
-  }
+  const sources = Object.fromEntries(crateRustPaths.map((path) => [path, read(path)])
+    .filter(([, source]) => /gpui::test|allow_parking|may_wake_windows|\.start\(\);/.test(source)));
+  const found = appThreadOptIns(sources);
+  found.waitsForRealThreads[helper] = found.waitsForRealThreads[helper].filter((name) => name !== "may_wake_windows");
+  if (!found.waitsForRealThreads[helper].length) delete found.waitsForRealThreads[helper];
   assert.deepEqual(found.optedIn, appThreadTests.startsTheApp, "a gpui test opts in by name: call AppThreads::may_wake_windows(cx) first and list it in scripts/gpui-app-thread-tests.json");
   const { [helper]: ownTests, ...listed } = appThreadTests.startsTheApp;
   assert.ok(ownTests.length > 0);
@@ -7205,7 +7249,24 @@ test("only the listed gpui tests let app threads wake their windows, and every t
 
 test("the app thread check finds tests that start the app through a helper", () => {
   const source = "fn opened(cx: &mut TestAppContext) { app.start(); }\n#[gpui::test]\nfn a(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test(iterations = 3)]\nfn b(cx: &mut TestAppContext) { let _threads = AppThreads::may_wake_windows(cx); }\n#[test]\nfn c() { opened(cx); }\n#[gpui::test]\nfn d(cx: &mut TestAppContext) { cx.executor().allow_parking(); plugin.start(id); }\nimpl Desk { fn new() { app.start(); } }\n#[gpui::test]\nfn e(cx: &mut TestAppContext) { Rc::new(1); Other::new(); new(); }\n#[gpui::test]\nfn f(cx: &mut TestAppContext) { Desk::new(); }\n#[gpui::test]\nasync fn g(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test]\n#[ignore = \"slow\"]\n#[cfg(unix)]\nfn h(cx: &mut TestAppContext) { opened(cx); }";
-  assert.deepEqual(appThreadOptIns(source), { startsTheApp: ["a", "f", "g", "h"], optedIn: ["b"], waitsForRealThreads: ["d"] });
+  assert.deepEqual(appThreadOptIns({ "a.rs": source }), { startsTheApp: { "a.rs": ["a", "f", "g", "h"] }, optedIn: { "a.rs": ["b"] }, waitsForRealThreads: { "a.rs": ["d"] } });
+});
+
+test("the app thread check follows helpers into other files (#16678)", () => {
+  const world = "fn start() { app.start(); }\n#[cfg(test)]\nmod tests { impl World { fn new() { Self::on(1); } fn on(n: u8) { app.start(); } fn idle() {} } fn opened() { World::new(); } }";
+  const found = (path, code) => appThreadOptIns({ "crates/x/src/life.rs": world, "crates/x/src/other.rs": "impl World { fn new() {} }", [path]: `${code}\n` }).startsTheApp[path] ?? [];
+  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
+  const menu = "crates/x/src/shell/menu.rs";
+  assert.deepEqual(found(menu, test("crate::life::tests::World::new(2);")), ["t"]);
+  assert.deepEqual(found(menu, test("crate::life::tests::opened();")), ["t"]);
+  assert.deepEqual(found(menu, `use crate::{life::tests::{World as Desk, opened}, b};\n${test("Desk::on(1);")}`), ["t"]);
+  assert.deepEqual(found(menu, `use crate::life::tests;\n${test("tests::opened();")}`), ["t"]);
+  assert.deepEqual(found(menu, `fn desk() { crate::life::tests::World::new(0); }\n${test("desk();")}`), ["t"]);
+  assert.deepEqual(found("crates/x/src/life/tests/woken.rs", `use super::World;\n${test("World::new(0);")}`), ["t"]);
+  assert.deepEqual(found(menu, test("crate::life::tests::World::idle();")), []);
+  assert.deepEqual(found(menu, `use crate::life::{self, start};\n${test("start();")}`), ["t"]);
+  assert.deepEqual(found(menu, test("World::new(0); crate::other::World::new(0);")), []);
+  assert.deepEqual(found("crates/y/src/menu.rs", test("crate::life::tests::World::new(0);")), []);
 });
 
 test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {

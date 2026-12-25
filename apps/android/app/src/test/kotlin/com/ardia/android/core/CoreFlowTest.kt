@@ -86,16 +86,15 @@ class CoreFlowTest {
         assertTrue(omnibox.classify("why is the sky blue") is InputKind.Search)
         assertTrue(omnibox.resolve("sky blue").contains("google."))
         val options = SuggestOptions(8u, now, null, null, false, RemoteSuggestions(emptyList(), emptyList()))
-        val result = withTimeout(10_000) {
-            var latest = omnibox.suggest("exam", options, null)
-            while (latest.items.none { it is Suggestion.Page && it.url == "https://example.com/docs" && it.title == "Example Documentation" }) {
+        withTimeout(10_000) {
+            while (true) {
+                val result = omnibox.suggest("exam", options, null)
+                val page = result.items.filterIsInstance<Suggestion.Page>().firstOrNull { it.url == "https://example.com/docs" }
+                val isIndexed = page != null && page.visited && page.title == "Example Documentation"
+                if (isIndexed && omnibox.suggestWarm("exam", options) == result) break
                 delay(5)
-                latest = omnibox.suggest("exam", options, null)
             }
-            latest
         }
-        val warm = checkNotNull(omnibox.suggestWarm("exam", options))
-        assertEquals(result, warm)
         assertTrue(omnibox.engines().any { it.id == "duckduckgo" })
         omnibox.configure(SearchConfig(engineId = "duckduckgo", customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true))
         assertTrue(omnibox.resolve("sky blue").contains("duckduckgo"))

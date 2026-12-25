@@ -17,7 +17,7 @@ pub(super) fn dispatch_batch(app: &AppCoordinator, actions: Vec<Action>) {
     if app.store.dispatch_batch(actions).is_ok() && has_restore {
         let after = app.store.snapshot();
         let mut profiles = std::collections::HashSet::new();
-        for (id, tab) in &after.tabs {
+        for (id, tab) in after.tabs.iter() {
             if !before.tabs.contains_key(id) {
                 profiles.insert(tab.profile_id.clone());
             }

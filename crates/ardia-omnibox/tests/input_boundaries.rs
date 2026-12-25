@@ -85,6 +85,15 @@ fn text_no_host_can_hold_is_searched() {
         "a＼b.com",
         "c\u{2100}t.com",
         "a\u{fe6b}example.com",
+        "https://user＠example.com",
+        "https://user＠example.com/",
+        "https://good.com／x.com",
+        "http://google.com：8080/",
+        "https://me@good.com／x.com",
+        "ftp://good.com／x.com",
+        "9lives.яндекс.ישראל",
+        "9lives.яндекс.ישראל:8080/x",
+        "https://9lives.яндекс.ישראל/",
     ] {
         assert_eq!(fixup_url(typed), None, "{typed}");
         assert_eq!(classify(typed), InputKind::Search(typed.into()), "{typed}");
@@ -107,13 +116,22 @@ fn hosts_in_other_scripts_still_open() {
         "i❤.ws",
         "BÜCHER.DE",
         "straße.de",
-        "9lives.яндекс.ישראל",
+        "яндекс.ישראל",
     ] {
         let url = format!("https://{host}");
         assert_eq!(fixup_url(host).as_deref(), Some(&*url), "{host}");
     }
     let path = "example.com/ａ：ｂ／ｃ＠ｄ";
     assert_eq!(fixup_url(path), Some(format!("https://{path}")));
+    for typed in [
+        "https://bücher.de",
+        "http://你好.世界/ａ：ｂ",
+        "https://user@例え。jp/",
+        "https://bücher.de:8443/?q=ａ＠ｂ",
+        "file:///Users/名前／x",
+    ] {
+        assert_eq!(fixup_url(typed).as_deref(), Some(typed), "{typed}");
+    }
 }
 
 #[test]
@@ -126,6 +144,7 @@ fn a_fullwidth_separator_never_reaches_the_engine_as_part_of_a_host() {
                     for typed in [
                         format!("{first}{separator}{second}.com{tail}"),
                         format!("{first}.com{separator}{second}{tail}"),
+                        format!("https://{first}.com{separator}{second}{tail}"),
                     ] {
                         assert_eq!(fixup_url(&typed), None, "{typed}");
                     }

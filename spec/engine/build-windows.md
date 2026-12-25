@@ -267,8 +267,8 @@ remade Windows patch, a line newly naming `win` that moves the ones after it) is
 `series_win.py rewind` reverses the recorded copies back to that entry, and apply goes on from there. A ledger from
 before the copies (names only) is kept when it is a prefix of the plan the tree still carries, and otherwise needs
 the files the series touches restored from a fresh `03-helium.py` run. `03-helium.py` doesn't touch the ledger, so
-remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 109 shared lines (81 for every platform, 24 `linux,win`, 4
-`mac,win`) and the 20 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 129, the
+remove `.series-win-applied` and `.series-win-applied.d` beside `src` too before applying again. `series_win_test.py` covers it. Today Windows applies 141 shared lines (105 for every platform, 32 `linux,win`, 4
+`mac,win`) and the 23 Windows-only patches of `series-win` ([Windows-only patches](#windows-only-patches)): 164, the
 list `accepted-patches.txt` keeps.
 A shared `chromium` line names the platforms it is for when it isn't for all of them: `mac`, `linux` and `win` joined by
 commas (`linux,win`, `mac,win`, `mac,linux`). Windows applies a line for every platform or one naming `win`; a line
@@ -507,16 +507,21 @@ a Windows build needs.
 | `chromium-hidden-window-navigate.patch` | applies | OS-neutral | Shared; keeps external navigations out of hidden internal windows when `g_ardia_hidden_from_extensions` is set (#8906), and stays a no-op while both hooks are null on Windows. |
 | `chromium-hosted-link-preview.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-dma-buf-modifier-bits.patch` | left out (`linux`) | Linux only | Linux graphics buffers |
+| `chromium-hosted-location-bar-children-on-demand.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); a hosted normal window (`g_ardia_win_hosts_normal_windows`) builds its location bar's content setting icons the first time one has something to show |
 | `chromium-idle-timers-off.patch` | left out (`mac,linux`) | OS-neutral | `TerminationTargetPolicy` reads the process memory metrics the notifier's interest token keeps fresh, and Windows' HTTP cache is blockfile, so Windows keeps these timers |
 | `chromium-isolated-world-trusted-events.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); opts in the Windows `ardia-links` inspector isolated world under `#if BUILDFLAG(IS_WIN)` in `DOMWrapperWorld::EnsureInspectorIsolatedWorldWithName`. |
-| `chromium-blink-memory-monitor-off.patch` | applies | OS-neutral | Shared; Windows renderers build `HighestPmfReporter` and `memory_usage_monitor_win.cc` like the Mac and Linux, so they stop the same 1 s ping |
 | `chromium-lazy-subframe-input-hook.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); invokes `WinPageAgent::PrepareSubframe` before trusted subframe `mousedown`, `click`, `keydown`, or `play` events so untouched subframes skip isolated-world creation until first interaction (#11419) |
 | `chromium-link-to-copy.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_link_to_copy`, null until `InstallHostedPageMenus` installs the shared `ardia::desktop::InstallDesktopLinkToCopy` hook (#8486) |
+| `chromium-hosted-omnibox-keyword-provider-only.patch` | applies (`linux,win`) | OS-neutral | Shared (`linux,win`); a hosted normal window (`g_ardia_win_hosts_normal_windows`) has a read-only popup-mode location bar whose `AutocompleteController` builds only the keyword provider, so no hosted tab keeps a `HistoryFuzzyProvider` trie of the profile's history |
+| `chromium-blink-memory-monitor-off.patch` | applies | OS-neutral | Shared; Windows renderers build `HighestPmfReporter` and `memory_usage_monitor_win.cc` like the Mac and Linux, so they stop the same 1 s ping |
 | `chromium-selector-token-collector-fast-path.patch` | applies | OS-neutral | Shared; fast-paths `HeliumSelectorTokenCollector` DOM mutation hooks in Blink on Windows as on macOS and Linux (#11415) |
 | `chromium-html-fastpath-character-references.patch` | applies | OS-neutral | Shared; Blink’s fast HTML fragment parser follows the HTML tokenizer for character references on all three desktops (#13706) |
 | `chromium-viz-compositor-hang-watchdog.patch` | applies | OS-neutral | Shared; the Windows GPU process runs the same viz compositor thread and `GpuWatchdog`, so it crashes and restarts on a compositor hang as on macOS and Linux, and skips the crash while a debugger is attached as `GpuWatchdog` does (#11744) |
 | `chromium-regexp-interpreter-fallback.patch` | applies | OS-neutral | Shared; the same V8 regexp code runs on Windows x64 and arm64, so a full code area sends new regular expressions to the interpreter there too (#13719) |
 | `chromium-console-flood-limit.patch` | applies | OS-neutral | Shared; Blink's console messages take the same path on Windows, so the same limit protects the main process there (#14103) |
+| `chromium-value-store-bloom-filter.patch` | applies | OS-neutral | Shared; Windows extension settings open through the same `LazyLevelDb` with the same Bloom filter |
+| `chromium-selection-direction-fast-return.patch` | applies | OS-neutral | Shared; Windows renderers send the same selection bounds IPC through `WebFrameWidgetImpl::GetSelectionBoundsInWindow`, so a cleared selection skips the same forced layout as on macOS and Linux |
+| `chromium-html-fastpath-sectioning-tags.patch` | applies | OS-neutral | Shared; keeps `innerHTML` and `template.innerHTML` with sectioning, heading, `hr` and phrasing tags on Blink's fast fragment parser on Windows as on macOS and Linux |
 | `chromium-split-view-needs-new-active-tab.patch` | applies | OS-neutral | Shared; the Windows host keeps such a new tab in the background until the app shows it |
 | `chromium-page-storage-open-retry.patch` | applies | OS-neutral | Shared; the same database holds localStorage on Windows, where a scanner can hold one of its files for a moment (#14633) |
 | `chromium-blank-page-embedded-document.patch` | applies | OS-neutral | Shared; the same check is in the Windows build |

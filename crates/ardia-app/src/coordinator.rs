@@ -79,6 +79,7 @@ pub struct CoordinatorConfig {
     pub app_version: Option<String>,
     pub safe_mode: bool,
     pub relaunch_flags: crate::relaunch::RelaunchFlags,
+    pub link_rules_wait: std::time::Duration,
     pub launch_window: Option<crate::launch_open::LaunchWindow>,
 }
 
@@ -104,6 +105,7 @@ impl Default for CoordinatorConfig {
             app_version: None,
             safe_mode: false,
             relaunch_flags: Default::default(),
+            link_rules_wait: std::time::Duration::from_secs(60),
             launch_window: None,
         }
     }
@@ -463,6 +465,7 @@ impl AppCoordinator {
 pub struct Owner {
     pub owner: ProfileOwner,
     pub certain: bool,
+    pub matched: bool,
 }
 
 pub(crate) struct ContainerData {

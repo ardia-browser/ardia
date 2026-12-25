@@ -108,6 +108,7 @@ mod macos {
         }
         if std::env::args().any(|arg| arg == "--display-link-close") {
             hosted_window_will_close_stops_display_link_immediately();
+            recovery_draws_the_owed_frame_without_a_display_link();
             return;
         }
         if std::env::args().any(|arg| arg == "--material-onset") {
@@ -247,6 +248,7 @@ mod macos {
             a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration();
             hosted_window_can_be_replaced_at_once();
             hosted_window_will_close_stops_display_link_immediately();
+            recovery_draws_the_owed_frame_without_a_display_link();
             a_hidden_first_frame_stays_quiet_after_its_drawable_lands();
             own_window_tears_down_with_its_glass();
             own_window_presents_material_changes_with_the_transaction();
@@ -553,6 +555,7 @@ mod macos {
 
     fn drawn(window: &dyn PlatformWindow, scene: &Scene) -> bool {
         gpui_macos::wait_for_drawable(window).expect("a drawable to draw into");
+        gpui_macos::wait_for_group_drawables(window, scene).expect("a drawable for each group");
         window.draw(scene)
     }
 
@@ -2820,6 +2823,45 @@ mod macos {
         assert_eq!(state["renderer"]["display_link_attached"], false);
     }
 
+    fn recovery_draws_the_owed_frame_without_a_display_link() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 151, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        set_host_visible(&host, true);
+        let state = window.debug_state();
+        if state["frame_source"]["kind"] != "CAMetalDisplayLink"
+            || state["present_mode"]["direct_present"] != true
+        {
+            return;
+        }
+        start_link_burst(&*window);
+        gpui_macos::refuse_display_links(&*window).expect("refuse the link");
+        let (draws, mut drew) = counter();
+        let weak = Rc::downgrade(&window);
+        window.on_request_frame(Box::new(move |_| {
+            if weak.upgrade().unwrap().draw(&first_frame_scene()) {
+                drew();
+            }
+        }));
+        window.schedule_frame();
+        run_main_queue(0.25);
+        assert_eq!(
+            draws.get(),
+            0,
+            "the window waits for a display link that brings no frame: {}",
+            window.debug_state()
+        );
+        assert!(window.recover_frame_source());
+        assert!(
+            run_main_queue_until(|| draws.get() > 0),
+            "the recovery draws the owed frame itself: {}",
+            window.debug_state()
+        );
+        gpui_macos::wait_for_last_frame(&*window).expect("the recovery frame renders");
+        set_host_visible(&host, false);
+    }
+
     fn cv_display_link_fallback_renders_and_handles_occlusion() {
         let platform = MacPlatform::new_attached();
         let host = display_link_host();
@@ -3155,6 +3197,19 @@ mod macos {
             *keys.borrow(),
             ["space", "backspace"],
             "an unbound command key is offered to the keymap once"
+        );
+
+        let accepted: Bool = unsafe { msg_send![&*host_window, makeFirstResponder: gpui_view] };
+        assert!(accepted.as_bool());
+        let performed: Bool = unsafe { msg_send![gpui_view, performKeyEquivalent: &*unbound] };
+        assert!(!performed.as_bool());
+        unsafe {
+            let _: () = msg_send![gpui_view, keyDown: &*unbound];
+        }
+        assert_eq!(
+            keys.borrow().len(),
+            3,
+            "a focused view offers the unbound command key to the keymap once"
         );
         assert!(
             TEXT_COMMANDS.with_borrow(|commands| commands.is_empty()),
@@ -4550,6 +4605,11 @@ mod macos {
                 );
             }
         }
+        let pool_has_room = || {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .is_some_and(|pending| pending < 2)
+        };
         let fade_frames = |grouped: bool| {
             let mut times = (1..=18)
                 .map(|step| {
@@ -4559,7 +4619,10 @@ mod macos {
                     } else {
                         Look::PerElement(alpha)
                     });
+                    assert!(run_main_queue_until(pool_has_room));
                     gpui_macos::wait_for_drawable(&*window).expect("a drawable to draw into");
+                    gpui_macos::wait_for_group_drawables(&*window, &scene)
+                        .expect("a drawable for the fade");
                     let started = std::time::Instant::now();
                     assert!(
                         window.draw(&scene),

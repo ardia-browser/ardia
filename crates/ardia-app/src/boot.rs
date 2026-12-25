@@ -447,6 +447,7 @@ pub fn hosted_coordinator(
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
             relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(config),
+            link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,
             launch_window: crate::launch_open::launch_window_switch(&config.switches),
             ..CoordinatorConfig::default()
         },
@@ -533,6 +534,7 @@ fn run_standalone(
             force_release_notes: config.overrides.force_release_notes,
             safe_mode: config.startup.safe_mode,
             relaunch_flags: crate::relaunch::RelaunchFlags::from_launch(&config),
+            link_rules_wait: crate::automation_rules::LINK_RULES_WAIT,
             launch_window: crate::launch_open::launch_window_switch(&config.switches),
             ..CoordinatorConfig::default()
         },

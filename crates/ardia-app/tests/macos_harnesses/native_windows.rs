@@ -65,6 +65,98 @@ mod macos {
         }
     }
 
+    static FRAMES_SET: std::sync::Mutex<Vec<NSRect>> = std::sync::Mutex::new(Vec::new());
+
+    fn window_that_notes_its_frames() -> *mut AnyObject {
+        use objc2::runtime::NSObjectProtocol;
+        use objc2::{ClassType, MainThreadOnly, define_class};
+        use objc2_app_kit::NSWindow;
+
+        define_class!(
+            #[unsafe(super(NSWindow))]
+            #[thread_kind = MainThreadOnly]
+            #[name = "ArdiaNativeTestFrameNotingWindow"]
+            struct FrameNotingWindow;
+
+            impl FrameNotingWindow {
+                #[unsafe(method(setFrame:display:))]
+                fn set_frame(&self, frame: NSRect, display: bool) {
+                    FRAMES_SET.lock().unwrap().push(frame);
+                    let _: () = unsafe { msg_send![super(self), setFrame: frame, display: display] };
+                }
+            }
+
+            unsafe impl NSObjectProtocol for FrameNotingWindow {}
+        );
+
+        unsafe {
+            let alloc: *mut AnyObject = msg_send![FrameNotingWindow::class(), alloc];
+            let made: *mut AnyObject = msg_send![
+                alloc,
+                initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0)),
+                styleMask: TITLED,
+                backing: 2usize,
+                defer: false
+            ];
+            let _: () = msg_send![made, setReleasedWhenClosed: false];
+            let _: () = msg_send![made, setAlphaValue: 0.0f64];
+            made
+        }
+    }
+
+    fn new_windows_stay_with_their_source(run: &mut Run) {
+        let visible: NSRect = unsafe {
+            let screen: *mut AnyObject = msg_send![class!(NSScreen), mainScreen];
+            msg_send![screen, visibleFrame]
+        };
+        let roomy = NSRect::new(
+            NSPoint::new(visible.origin.x + 120.0, visible.origin.y + 160.0),
+            NSSize::new(600.0, 420.0),
+        );
+        for (name, wanted, shift) in [("roomy", roomy, true), ("full", visible, false)] {
+            let source = window(0.0, 0.0, 400.0, 300.0, TITLED);
+            let placement = ardia_app::window_frames::Placement {
+                frame: Some(Frame::new(
+                    wanted.origin.x,
+                    wanted.origin.y,
+                    wanted.size.width,
+                    wanted.size.height,
+                )),
+                ..main_placement()
+            };
+            ardia_app::window_frames::place(handle(source), &placement);
+            let id = WindowId::new(format!("stays-{name}"));
+            let sink = quiet_sink();
+            ardia_app::window_frames::watch(handle(source), id, WindowKind::Main, None, sink);
+            let from = frame(source);
+            let made = window_that_notes_its_frames();
+            FRAMES_SET.lock().unwrap().clear();
+            ardia_app::window_frames::place(handle(made), &main_placement());
+            let set = std::mem::take(&mut *FRAMES_SET.lock().unwrap());
+            let near = |at: &NSRect| {
+                same_size(*at, from)
+                    && (at.origin.x - from.origin.x).abs() <= 40.0
+                    && (at.origin.y - from.origin.y).abs() <= 40.0
+            };
+            run.check(
+                &format!(
+                    "a new window ({name}) is only ever placed beside its source at full size"
+                ),
+                !set.is_empty() && set.iter().all(near),
+            );
+            let at = frame(made);
+            run.check(
+                &format!(
+                    "a new window ({name}) ends at full size, shifted only where there is room"
+                ),
+                same_size(at, from) && (at.origin != from.origin) == shift,
+            );
+            close(made);
+            close(source);
+            drain_main_queue();
+        }
+    }
+
     fn reopened_windows_step_aside(run: &mut Run) {
         let saved = |window: *mut AnyObject| {
             let at = frame(window);
@@ -1082,6 +1174,7 @@ mod macos {
         drain_main_queue();
 
         reopened_windows_step_aside(&mut run);
+        new_windows_stay_with_their_source(&mut run);
 
         let acted = window(200.0, 200.0, 640.0, 480.0, TITLED);
         let before = frame(acted);

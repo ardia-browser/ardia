@@ -8,13 +8,14 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::content::load_fill::FieldLoadFill;
+use crate::content::load_fill::{FieldLoadFill, Pace};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldLoad {
     pub tab: TabId,
     pub loading: bool,
     pub progress: f32,
+    pub navigation: u64,
 }
 
 impl FieldLoad {
@@ -23,6 +24,7 @@ impl FieldLoad {
             tab: tab.id.clone(),
             loading: tab.live.loading,
             progress: tab.live.progress,
+            navigation: tab.page.nav_seq,
         }
     }
 }
@@ -125,6 +127,9 @@ fn draw(fill: &LiveFill, window: &mut Window, _cx: &mut App) -> AnyElement {
         id: ElementId::Name(SharedString::new_static("sidebar-field-load")),
         loading: shown.loading,
         progress: shown.progress,
+        pace: Pace::Page {
+            navigation: shown.navigation,
+        },
         width: fill.width,
         height: fill.height,
         color: fill.color,

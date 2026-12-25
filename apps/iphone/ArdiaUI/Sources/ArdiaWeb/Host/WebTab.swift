@@ -20,6 +20,7 @@ public final class WebTab: NSObject {
   private var wasCapturing = false
   private var scrollTracker = ScrollDirectionTracker()
   private var recovery = PageProcessRecovery()
+  private var stoppedLoad = StoppedLoad()
   private var refreshHold = PullRefreshHold()
   private var refreshTimeout: Task<Void, Never>?
   private var snapshotTask: Task<Void, Never>?
@@ -48,11 +49,18 @@ public final class WebTab: NSObject {
   var summaryTask: Task<Void, Never>?
   var edgeSwipe: PastHistorySwipe?
   private var navigationCounter: UInt64 = 0
+  private var savedNavigation: UInt64?
+  private var isPageSaved: Bool { savedNavigation == navigationCounter && pageURL == lastCommittedURL }
   private var pendingTransition: CoreTransition?
   private var isProvisional = false
+  private var hasAllowedPage = false
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
   private(set) var lastCommittedURL: URL?
+  public var pageURL: URL? {
+    if historyRepair != nil { return state.url }
+    return stoppedLoad.isDropped ? webView?.backForwardList.currentItem?.url : webView?.url
+  }
   var lastNavigationCommit: Task<Void, Never>?
   private var restoring: Task<Void, Never>?
   private var blockerWait: Task<Void, Never>?
@@ -191,7 +199,7 @@ public final class WebTab: NSObject {
     state.failure = nil
     guard restoring == nil else { return }
     guard let webView else { return makeLive() }
-    if webView.url == nil {
+    if pageURL == nil {
       if blockerWait != nil { return }
       if pendingState != nil || pendingURL != nil {
         startPending(in: webView)
@@ -217,15 +225,44 @@ public final class WebTab: NSObject {
       pendingState = nil
       pendingURL = nil
     }
+    hasAllowedPage = false
     guard historyRepair == nil else {
       historyRepair?.next = nil
       state.isLoading = false
       return
     }
+    stoppedLoad.stopPressed()
+    sendStop()
+  }
+
+  private func sendStop() {
     guard let webView else { return }
     let wasLoading = webView.isLoading
     webView.stopLoading()
-    if wasLoading { repairHistory(in: webView) }
+    if stoppedLoad.stopSent(stillLoading: webView.isLoading) {
+      showDroppedLoad()
+    } else if wasLoading {
+      repairHistory(in: webView)
+    }
+  }
+
+  private func showDroppedLoad() {
+    loadEnded()
+    loadingChanged(false)
+    urlChanged(pageURL)
+  }
+
+  private func loadEnded() {
+    isProvisional = false
+    recovery.loadFailed()
+    state.isRetrying = false
+    endRefresh()
+  }
+
+  private func followWebView(_ webView: WKWebView) {
+    loadingChanged(webView.isLoading)
+    progressChanged(webView.estimatedProgress)
+    urlChanged(webView.url)
   }
 
   private func repairHistory(in webView: WKWebView, next: ((WKWebView) -> Void)? = nil, retries: Bool = true) {
@@ -235,10 +272,9 @@ public final class WebTab: NSObject {
     if webView.go(to: unreached) == nil { historyRepair = nil }
   }
 
-  var shownURL: URL? { historyRepair == nil ? webView?.url : state.url }
-
   func afterHistoryRepair(_ step: @escaping (WKWebView) -> Void) {
     guard let webView else { return }
+    stoppedLoad.loadAsked()
     guard let historyRepair else { return step(webView) }
     historyRepair.next = step
     state.isLoading = true
@@ -258,22 +294,35 @@ public final class WebTab: NSObject {
     historyRepair = nil
     if retries { repairHistory(in: webView, next: repair.next, retries: false) }
     guard historyRepair == nil else { return }
-    loadingChanged(webView.isLoading)
-    progressChanged(webView.estimatedProgress)
-    urlChanged(webView.url)
+    followWebView(webView)
     repair.next?(webView)
+  }
+
+  private func stopUnshownPage(ifCanStep canStep: Bool) {
+    guard let webView, canStep, isProvisional || hasAllowedPage || webView.isLoading && webView.estimatedProgress <= 0.1 else { return }
+    hasAllowedPage = false
+    stoppedLoad.stopPressed()
+    webView.stopLoading()
+    if stoppedLoad.stopSent(stillLoading: webView.isLoading) { showDroppedLoad() }
+    stoppedLoad.loadAsked()
   }
 
   public func goBack() {
     session?.model?.personActed()
     state.failure = nil
-    afterHistoryRepair { $0.goBack() }
+    afterHistoryRepair { [weak self] in
+      self?.stopUnshownPage(ifCanStep: $0.canGoBack)
+      $0.goBack()
+    }
   }
 
   public func goForward() {
     session?.model?.personActed()
     state.failure = nil
-    afterHistoryRepair { $0.goForward() }
+    afterHistoryRepair { [weak self] in
+      self?.stopUnshownPage(ifCanStep: $0.canGoForward)
+      $0.goForward()
+    }
   }
 
   public func visitDespiteCertificate() {
@@ -367,9 +416,10 @@ public final class WebTab: NSObject {
   func unload() {
     guard let webView else { return }
     captureSnapshot()
-    if let url = shownURL {
+    if let url = pageURL {
       pendingState = saveState(forUnload: true)
       pendingURL = url
+      if pendingState == nil, isPageSaved, let session { restoreState(from: session.sessions) }
     } else if pendingURL == nil {
       pendingURL = state.url
     }
@@ -413,8 +463,11 @@ public final class WebTab: NSObject {
   @discardableResult
   func saveState(forUnload: Bool = false) -> Data? {
     let persistent = !isPrivate && !isPeek
-    guard persistent || forUnload, historyRepair == nil, let webView, webView.url != nil, let data = webView.interactionState as? Data else { return nil }
-    if persistent { session?.sessions.save(data, for: id) }
+    guard persistent || forUnload, historyRepair == nil, !(stoppedLoad.isDropped && isPageSaved), let webView, webView.url != nil,
+      let data = webView.interactionState as? Data else { return nil }
+    if persistent, session?.sessions.save(data, for: id) == true {
+      savedNavigation = webView.url == lastCommittedURL ? navigationCounter : nil
+    }
     return data
   }
 
@@ -590,7 +643,7 @@ public final class WebTab: NSObject {
     view.scrollView.contentInsetAdjustmentBehavior = .always
     view.scrollView.topEdgeEffect.isHidden = true
     view.scrollView.bottomEdgeEffect.isHidden = true
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = state.backgroundColor.map(Self.color) ?? .systemBackground
     #if DEBUG
     view.isInspectable = session.isInspectable
     #endif
@@ -618,6 +671,7 @@ public final class WebTab: NSObject {
     if view.fullscreenState != .notInFullscreen {
       view.closeAllMediaPresentations { [weak view] in view?.removeFromSuperview() }
     }
+    hasAllowedPage = false
     view.stopLoading()
     view.navigationDelegate = nil
     view.uiDelegate = nil
@@ -634,6 +688,7 @@ public final class WebTab: NSObject {
     session?.blocker.forget(view.configuration.userContentController)
     view.removeFromSuperview()
     loadedView = nil
+    stoppedLoad.settled()
     steadyOffsetY = nil
     heldInsets = nil
     committedGeneration = 0
@@ -656,15 +711,20 @@ public final class WebTab: NSObject {
         }
       })
     }
-    watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading) }
-    watch(\.estimatedProgress) { tab, view in tab.progressChanged(view.estimatedProgress) }
-    watch(\.url) { tab, view in tab.urlChanged(view.url) }
+    watch(\.isLoading) { tab, view in tab.loadingChanged(view.isLoading && !tab.stoppedLoad.isDropped) }
+    watch(\.estimatedProgress) { tab, view in
+      tab.progressChanged(view.estimatedProgress)
+      if view.estimatedProgress >= 1, tab.stoppedLoad.progressFilled() {
+        Task { if tab.stoppedLoad.owesStop { tab.sendStop() } }
+      }
+    }
+    watch(\.url) { tab, _ in tab.urlChanged(tab.pageURL) }
     watch(\.title) { tab, view in
       let title = Self.title(of: view)
       if tab.state.title != title, !title.isEmpty || view.url != nil {
         tab.state.title = title
         if tab.navigationCounter > 0, !title.isEmpty {
-          tab.commitMoveInPlace()
+          tab.urlChanged(tab.pageURL)
           tab.session?.commitNavigation(tab, navigationId: tab.navigationCounter, transition: .other)
         }
       }
@@ -676,6 +736,7 @@ public final class WebTab: NSObject {
     watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }
     watch(\.themeColor) { tab, view in tab.themeChanged(view.themeColor) }
     watch(\.underPageBackgroundColor) { tab, view in
+      guard view.url != nil || tab.state.backgroundColor == nil else { return }
       view.backgroundColor = view.underPageBackgroundColor
       let rgb = Self.rgb(view.underPageBackgroundColor.resolvedColor(with: view.traitCollection))
       if tab.state.backgroundColor != rgb { tab.state.backgroundColor = rgb }
@@ -744,7 +805,7 @@ public final class WebTab: NSObject {
   }
 
   private func commitMoveInPlace() {
-    guard historyRepair == nil, navigationCounter > 0, let webView, let url = webView.url, url != lastCommittedURL else { return }
+    guard historyRepair == nil, navigationCounter > 0, let webView, let url = pageURL, url != lastCommittedURL else { return }
     let entries = webView.backForwardList
     let isCurrentEntry = !isProvisional && url != approvedTraversal && entries.currentItem?.url == url
     if !webView.isLoading || isCurrentEntry {
@@ -752,6 +813,11 @@ public final class WebTab: NSObject {
     } else if (entries.backList + entries.forwardList).contains(where: { $0.url == url }) {
       saveMoveOnceOnPage(to: url, in: webView)
     }
+  }
+
+  private func isMoveInPage(to url: URL?, in webView: WKWebView) -> Bool {
+    guard let url, url.fragment() != nil, let page = webView.backForwardList.currentItem?.url else { return false }
+    return url.absoluteString.prefix { $0 != "#" } == page.absoluteString.prefix { $0 != "#" }
   }
 
   private func saveMoveInPlace(to url: URL) {
@@ -774,7 +840,7 @@ public final class WebTab: NSObject {
 
   private func securityChanged() {
     guard historyRepair == nil, let webView else { return }
-    updateSecurity(url: webView.url, hasOnlySecureContent: webView.hasOnlySecureContent)
+    updateSecurity(url: stoppedLoad.isDropped ? state.url : webView.url, hasOnlySecureContent: webView.hasOnlySecureContent)
   }
 
   func refreshPendingSecurity() {
@@ -791,6 +857,17 @@ public final class WebTab: NSObject {
       beforeFirstCommit: committedGeneration == 0
     )
     if state.security != security { state.security = security }
+  }
+
+  static func color(_ rgb: RGB) -> UIColor {
+    UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+  }
+
+  func continueBackground(from opener: WebTab) {
+    guard !isPeek, opener.isPrivate == isPrivate, state.backgroundColor == nil, !state.hasPainted,
+      let color = opener.state.backgroundColor else { return }
+    state.backgroundColor = color
+    loadedView?.backgroundColor = Self.color(color)
   }
 
   static func rgb(_ color: UIColor) -> RGB? {
@@ -886,7 +963,7 @@ public final class WebTab: NSObject {
 
   private func restartAfterProcessEnded(in view: WKWebView) {
     recovery.reloadStarted()
-    if view.url != nil {
+    if pageURL != nil {
       view.reload()
     } else if let url = state.url {
       view.load(URLRequest(url: url))
@@ -946,7 +1023,7 @@ extension WebTab: WKNavigationDelegate {
       isRedirect: isMainFrame && isProvisional
     )
     if isMainFrame, request.isLinkTap, !request.isRedirect, state.isLive { session?.model?.personActed() }
-    if NavigationPolicy.triesAppFirst(request, from: webView.url), let session, let url = request.url, await session.openInApp(url) {
+    if NavigationPolicy.triesAppFirst(request, from: pageURL), let session, let url = request.url, await session.openInApp(url) {
       return (.cancel, preferences)
     }
     guard webView === self.webView else { return (.cancel, preferences) }
@@ -970,6 +1047,8 @@ extension WebTab: WKNavigationDelegate {
       if isMainFrame {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
         if navigationAction.navigationType == .backForward, !request.isRedirect { approvedTraversal = request.url }
+        let isRedirect = request.isRedirect && request.url == webView.url
+        if navigationAction.targetFrame != nil, !isRedirect, !isMoveInPage(to: request.url, in: webView) { hasAllowedPage = true }
       }
       return (.allow, preferences)
     }
@@ -996,11 +1075,13 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     startedGeneration &+= 1
+    hasAllowedPage = false
     isProvisional = true
     approvedTraversal = nil
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
+    if stoppedLoad.started() { followWebView(webView) }
     endHistoryRepair()
   }
 
@@ -1010,6 +1091,7 @@ extension WebTab: WKNavigationDelegate {
     isProvisional = false
     navigationCounter &+= 1
     lastCommittedURL = webView.url
+    if stoppedLoad.settled() { followWebView(webView) }
     state.title = Self.title(of: webView)
     let transition = pendingTransition ?? .other
     pendingTransition = nil
@@ -1053,10 +1135,8 @@ extension WebTab: WKNavigationDelegate {
   private func failed(_ webView: WKWebView, _ error: any Error, provisional: Bool) {
     guard webView === self.webView else { return }
     let error = error as NSError
-    isProvisional = false
-    recovery.loadFailed()
-    state.isRetrying = false
-    endRefresh()
+    if provisional { stoppedLoad.settled() }
+    loadEnded()
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : webView.url)
     let certificate = Self.leafCertificate(of: Self.trust(in: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]))
     guard let failure = PageFailure.from(domain: error.domain, code: error.code, failingURL: failingURL, hasCertificate: certificate != nil) else { return }
@@ -1087,6 +1167,7 @@ extension WebTab: WKNavigationDelegate {
     case .showFailure: state.failure = .crashed
     case .wait: break
     }
+    stoppedLoad.settled()
   }
 
   public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -1269,7 +1350,7 @@ extension WebTab: WKUIDelegate {
   private func downloadLinkedFile(_ url: URL) {
     guard let webView, NavigationPolicy.isWebPage(url) else { return }
     let name = DownloadName.shown(suggested: nil, url: url)
-    let referrer = DownloadReferrer.value(from: webView.url, to: url)
+    let referrer = DownloadReferrer.value(from: pageURL, to: url)
     handle(PageRequest(kind: .download(fileName: name, canView: false), host: url.host() ?? state.barHost) { [weak self, weak webView] answer in
       guard case .accepted = answer, let webView, let self else { return }
       var request = URLRequest(url: url)

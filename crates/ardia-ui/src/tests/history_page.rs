@@ -1,9 +1,10 @@
 use ardia_state::Action;
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
+use ardia_state::settings::SettingsPatch;
 use gpui::{Modifiers, MouseButton, TestAppContext};
 
-use super::support::{Browser, active_profile as profile};
+use super::support::{Browser, active_profile as profile, apply_settings};
 use crate::mock::HostCall;
 
 fn visit(browser: &Browser, cx: &mut TestAppContext, url: &str, title: &str) {
@@ -134,6 +135,35 @@ fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) 
     assert_eq!(request.since, Some(request.started_at - 3_600_000));
     assert!(browser.bounds(cx, "clear-data-dialog").is_none());
     assert!(history_urls(&browser).is_empty());
+}
+
+#[gpui::test]
+fn the_clear_range_menu_gets_the_click_where_it_overlaps_cancel(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    apply_settings(
+        &browser,
+        cx,
+        SettingsPatch::new().set("interfaceStyle", "classic"),
+    );
+    open_history(&browser, cx);
+    browser.click(cx, "history-clear-data");
+    browser.click(cx, "clear-range");
+
+    let all_time = browser.drawn(cx, "clear-range-All");
+    let cancel = browser.drawn(cx, "clear-data-cancel");
+    assert!(
+        all_time.intersects(&cancel),
+        "All time overlaps the Cancel button"
+    );
+    browser.click_at(cx, all_time.intersect(&cancel).center());
+    assert!(browser.bounds(cx, "clear-data-dialog").is_some());
+    assert!(browser.bounds(cx, "clear-range-All").is_none());
+
+    browser.click(cx, "clear-data-confirm");
+    assert!(browser.host.calls().iter().any(|call| matches!(
+        call,
+        HostCall::ClearBrowsingData { request, .. } if request.since.is_none()
+    )));
 }
 
 #[gpui::test]

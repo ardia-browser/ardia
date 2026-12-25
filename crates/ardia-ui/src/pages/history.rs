@@ -1317,7 +1317,7 @@ fn clear_dialog(
             .into_any_element()
     };
     let range_rows = dialog.range_open.then(|| {
-        div().absolute().top(px(PUSH_HEIGHT)).left_0().child(
+        let menu = div().absolute().top(px(PUSH_HEIGHT)).left_0().child(
             popover("clear-range-menu", p.glass, RANGE_MIN_WIDTH + 20., &p)
                 .occlude()
                 .children(ClearRange::ALL.iter().map(|range| {
@@ -1339,7 +1339,8 @@ fn clear_dialog(
                         })
                     })
                 })),
-        )
+        );
+        deferred(menu).with_priority(2)
     });
     crate::primitives::sheets::Dialog::sheet(clear_dialog_id(&ctx.tab), SheetSize::M, &p)
         .focus(focus)
@@ -1424,8 +1425,10 @@ fn clear_dialog(
         .child(
             dialog_actions(None, None, Vec::<AnyElement>::new(), &p)
                 .child(
-                    PushButton::new("clear-data-cancel", "Cancel", &p)
-                        .on_click(move |_, _, cx| close_clear(&cancel, cx)),
+                    div().debug_selector(|| "clear-data-cancel".into()).child(
+                        PushButton::new("clear-data-cancel", "Cancel", &p)
+                            .on_click(move |_, _, cx| close_clear(&cancel, cx)),
+                    ),
                 )
                 .child(
                     div().debug_selector(|| "clear-data-confirm".into()).child(

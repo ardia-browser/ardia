@@ -10,6 +10,8 @@ the delayed task that ends it is dropped when the browser quits first.
   allows it, runs before chrome.dll is loaded, and is no crash reporting client, like the crash handler.
 - Only cmd.exe and what it started itself are ended. A program that the host started stays open.
 
+The list of hosts needs no lock: only the IO thread changes it, and that has ended before ThreadPoolWillTerminate().
+
 The code is in ardia/win/native_hosts.h. macOS and Linux have their own way (#15726).
 
 Removable when Chromium itself ends the hosts that stay after a quit, also behind cmd.exe.

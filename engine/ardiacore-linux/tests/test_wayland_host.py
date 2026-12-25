@@ -353,6 +353,17 @@ int main() {
         show = show[:show.index('\n  }\n')]
         self.assertLess(show.index('PlacePage('), show.index('ApplyPlacement(browser, hosted, parent)'))
 
+    def test_page_popups_open_at_the_pointer_at_every_desktop_text_scale(self):
+        cc = 'ui/ozone/platform/wayland/host/wayland_hosted_window.cc'
+        patch = PATCH.read_text()
+        offset = patched_function(patch, cc, 'gfx::Vector2d WaylandHostedWindow::GetWindowGeometryOffsetInDIP(')
+        self.assertIn('#include "ui/gfx/geometry/vector2d_conversions.h"', added_lines(patch, cc))
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'hosted_offset.inc').write_text(offset)
+            output = compile_and_run(self, 'popup-text-scale', [ROOT / 'tests/popup_text_scale_test.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
+
     def test_a_deleted_line_that_looks_like_a_file_header_keeps_later_additions(self):
         patch = (
             '--- a/x.cc\n+++ b/x.cc\n@@ -1,3 +1,3 @@\n context\n--- count;\n+++ total;\n+after\n'

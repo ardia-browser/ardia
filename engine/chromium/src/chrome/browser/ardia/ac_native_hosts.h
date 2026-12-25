@@ -27,17 +27,23 @@ inline constexpr char kEndHostsAfterQuit[] = R"sh(
 exec 3<&0 </dev/null >/dev/null 2>&1
 PATH=/usr/bin:/bin
 cd /
+export LC_ALL=C TZ=UTC0
+birth() {
+  if [ -r "/proc/$1/stat" ]; then
+    stat=$(cat "/proc/$1/stat")
+    set -- ${stat##*) }
+    echo "${20}"
+  else
+    set -- $(ps -o lstart= -p "$1")
+    date -ju -f "%a %b %d %T %Y" "$*" +%s
+  fi
+}
 for host; do
   (
-    if [ -d "/proc/$host" ]; then
-      cd "/proc/$host" && still_there() { [ -e stat ]; }
-    else
-      born=$(ps -o lstart= -p "$host")
-      still_there() { [ -n "$born" ] && [ "$(ps -o lstart= -p "$host")" = "$born" ]; }
-    fi || exit
     read -r _ <&3
     sleep 2
-    still_there && kill -9 "$host"
+    pid=${host%%:*}
+    [ "$(birth "$pid")" = "${host#*:}" ] && kill -9 "$pid"
   ) &
 done
 )sh";
@@ -85,6 +91,15 @@ struct NativeHost {
   bool IsRunning() const {
     return born && IsRunningChild(pid) && BirthOf(pid) == born;
   }
+
+  std::string NameForScript() const {
+#if defined(__APPLE__)
+    const uint64_t birth = born / 1000000;
+#else
+    const uint64_t birth = born;
+#endif
+    return std::to_string(pid) + ":" + std::to_string(birth);
+  }
 };
 
 class NativeHosts {
@@ -102,7 +117,7 @@ class NativeHosts {
                                         "sh"};
     for (const NativeHost& host : hosts_) {
       if (host.IsRunning()) {
-        command.push_back(std::to_string(host.pid));
+        command.push_back(host.NameForScript());
       }
     }
     if (command.size() == 4) {

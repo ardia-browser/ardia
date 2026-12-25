@@ -84,8 +84,9 @@ int main() {
   }
   Expect(hosts.followed() == 2, "a host that has ended is forgotten");
 
-  const std::vector<std::string> command = hosts.CommandToEndThemAfterQuit();
+  std::vector<std::string> command = hosts.CommandToEndThemAfterQuit();
   Expect(command.size() == 6, "only the two running hosts are named");
+  command.push_back(std::to_string(other) + ":1");
 
   int output[2];
   int running[2];
@@ -124,7 +125,7 @@ int main() {
 
   SleepUntil(quit + 4);
   Expect(!ardia::IsRunningChild(stubborn), "a host that stays is ended");
-  Expect(ardia::IsRunningChild(other), "no other process is touched");
+  Expect(ardia::IsRunningChild(other), "a process with a host's number but another birth stays");
   for (pid_t pid : {stubborn, other}) {
     kill(pid, SIGKILL);
     Reap(pid);

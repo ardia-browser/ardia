@@ -6,9 +6,9 @@ itself (a thread on Linux), so a quit drops it, and a host that ignores its clos
 NativeMessageProcessHost now remembers the hosts it started. EndHostsAfterQuit() starts a small shell script if any of
 them still runs: when the thread pool is about to end, and when a SIGTERM ends the session.
 The script waits for the browser's exit, which closes the pipe it reads, then gives the hosts the same 2 seconds and
-kills those that are left. It only kills the process it saw at its start, not another one that got the same number
-since. The browser waits for nothing, and a host that is still saving can finish. The list and the script are in
-ac_native_hosts.h.
+kills those that are left. The browser passes each host's number with the time it was born, noted when the host started,
+and the script leaves a process alone whose birth differs. The browser waits for nothing, and a host that is still
+saving can finish. The list and the script are in ac_native_hosts.h.
 
 On macOS the kill task itself held up the quit for up to 2 seconds once it had started. It is now posted with
 CONTINUE_ON_SHUTDOWN, so the thread pool doesn't wait for it. The task owns the process it waits for and touches nothing
@@ -46,7 +46,7 @@ Removable when Chromium itself ends the hosts that stay after a quit.
  #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
  #include "chrome/browser/extensions/chrome_extension_cookies.h"
  #include "chrome/browser/extensions/extension_util.h"
-@@ -1829,6 +1830,9 @@
+@@ -1828,6 +1829,9 @@
  
  void ChromeContentBrowserClient::ThreadPoolWillTerminate() {
    sampling_profiler_.reset();

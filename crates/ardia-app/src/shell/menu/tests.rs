@@ -303,6 +303,7 @@ fn set_loading(app: &crate::AppCoordinator, tab: &ardia_state::TabId, loading: b
 
 #[gpui::test]
 fn a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -324,6 +325,7 @@ fn a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked(cx: &mut gpui::
 
 #[gpui::test]
 fn bookmarks_bar_items_are_grey_while_a_private_window_is_in_front(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::windows::WindowKind;
 
     let _scope = crate::control_scope::ControlScope::isolated();
@@ -355,6 +357,7 @@ fn bookmarks_bar_items_are_grey_while_a_private_window_is_in_front(cx: &mut gpui
 
 #[gpui::test]
 fn reader_turns_on_in_the_menu_when_only_the_page_check_changed(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -383,6 +386,7 @@ fn reader_turns_on_in_the_menu_when_only_the_page_check_changed(cx: &mut gpui::T
 
 #[gpui::test]
 fn greying_that_failed_is_sent_again_on_the_next_sync(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
@@ -409,6 +413,7 @@ fn greying_that_failed_is_sent_again_on_the_next_sync(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn one_place_stands_for_every_bookmark_folder(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use ardia_state::actions::Action;
     use ardia_state::windows::WindowKind;
 
@@ -458,6 +463,7 @@ fn one_place_stands_for_every_bookmark_folder(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn hosted_greying_answers_as_it_did_when_every_mark_was_stored(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     use crate::menu_bridge::native;
     use ardia_state::actions::Action;
     use ardia_state::windows::WindowKind;

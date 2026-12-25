@@ -106,8 +106,9 @@ The bullets below that name the React Native app describe what it did, for an up
 
 - A page that other windows fully cover stops drawing, as on the Mac, and starts again when any part of it shows (#14043).
   Chromium's own window tracker decides it from system events, and looks again about once a second while a page is
-  covered, because Windows sends no event when a cover turns see-through in place. It stops looking when no page is
-  covered and while the screen is locked or off. It uses `src/ardia/win/occlusion_policy.h` under
+  covered, or would be if a see-through window over it turned solid, because Windows sends no event when a window
+  turns see-through or solid in place. It stops looking when there is no such page and while the screen is locked or
+  off. It uses `src/ardia/win/occlusion_policy.h` under
   `scripts/windows/engine` to choose what counts as cover. When something can't be read, the page keeps drawing. These
   never count as cover: Ardia's own Peek, menus and dialogs, and other apps' windows that may be see-through
   (`WS_EX_NOREDIRECTIONBITMAP`, which some Windows 11 machines use for Chrome and other Chromium windows), are on

@@ -116,7 +116,7 @@ class CoreStore internal constructor(
                     }
                     is CoreEvent.SettingsChanged -> {
                         settingState.value = readSettings()
-                        if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()
+                        if (event.keys.contains(SettingKey.SEARCH_ENGINE) || event.keys.contains(SettingKey.SWITCH_TO_OPEN_TAB)) configureSearch()
                     }
                     is CoreEvent.HistoryChanged -> historyState.value += 1
                     is CoreEvent.IconsUnlisted -> unlistedIconsState.value += 1
@@ -166,6 +166,7 @@ class CoreStore internal constructor(
         tabsCache.invalidate()
         refreshTabs()
         settingState.value = readSettings()
+        configureSearch()
         historyState.value += 1
         unlistedIconsState.value += 1
         bookmarkState.value += 1
@@ -196,6 +197,14 @@ class CoreStore internal constructor(
     } catch (error: CoreException) {
         Log.w(TAG, "tabs.apply failed: $error")
         null
+    }
+
+    suspend fun fetchArchived(id: String): Boolean = try {
+        tabs.fetchArchived(id)
+        true
+    } catch (error: CoreException) {
+        Log.w(TAG, "tabs.fetchArchived failed: $error")
+        false
     }
 
     private fun publishSnapshot(next: TabsSnapshot) {
@@ -244,7 +253,8 @@ class CoreStore internal constructor(
 
     fun configureSearch() {
         val engine = text(SettingKey.SEARCH_ENGINE) ?: "google"
-        val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true)
+        val switchToOpenTab = optionalFlag(SettingKey.SWITCH_TO_OPEN_TAB) ?: true
+        val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = switchToOpenTab)
         try {
             omnibox.configure(config)
         } catch (error: CoreException) {

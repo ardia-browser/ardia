@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import "../lib/scratch-git.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const land = join(here, "land");
@@ -301,7 +302,7 @@ test("a board written before land queued auto-merge doesn't send the agent back 
 
 const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
 const gateCheck = (workflow, name, extra = {}) => ({ kind: "check", id: 1, suiteId: 1, app: "github-actions", workflow, event: "pull_request", runId: 1, name, status: "COMPLETED", conclusion: "SUCCESS", title: "", ...extra });
-const gateGreen = () => [gateCheck("Conventions", "conventions"), gateCheck(gate.MERGE_CHECK.workflow, gate.MERGE_CHECK.job, { id: 9, suiteId: 9 }), { ...gateCheck("", "Greptile Review"), app: "greptile-apps", workflow: "", event: "" }];
+const gateGreen = () => [gateCheck("Conventions", "conventions"), { ...gateCheck("", "Greptile Review"), app: "greptile-apps", workflow: "", event: "" }];
 const linkedIssue = { state: "linked", numbers: [12] };
 
 test("a stale not-queued reason beside checks still running keeps the watch waiting, using the gate's own words", () => {

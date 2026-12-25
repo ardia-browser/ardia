@@ -7,6 +7,7 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod backend;
 mod container_id;
 mod tab_offer;
 pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
@@ -624,8 +625,8 @@ pub struct OpenTab {
 pub struct NavigationEntry {
     pub url: String,
     pub title: String,
-    #[serde(deserialize_with = "lenient_bool")]
-    pub committed: bool,
+    #[serde(rename = "committed", deserialize_with = "lenient_bool")]
+    pub last_committed: bool,
     #[serde(deserialize_with = "lenient_bool")]
     pub current: bool,
 }
@@ -948,6 +949,7 @@ pub struct DownloadItem {
     pub off_the_record: bool,
     pub start_time: f64,
     pub sha256: Option<String>,
+    pub tab: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

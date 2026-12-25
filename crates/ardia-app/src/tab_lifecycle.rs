@@ -1962,20 +1962,7 @@ impl AppCoordinator {
             }
         };
         let slept = kept_by.is_none();
-        let from_menu = self.bridge.lock().lifecycle.menu_sleeps.settle(
-            &listed.id,
-            kept_by,
-            ardia_state::store::now_ms(),
-        );
-        if let Some(menu_sleep::MenuSleep { consent, .. }) = from_menu {
-            if let Some(reason) = kept_by {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_kept_awake", 1);
-                note_menu_sleep_kept_reason(consent.as_ref(), reason.field());
-            }
-            if past_automatic {
-                ardia_telemetry::counts::add_for(consent.as_ref(), "menu_sleeps_past_automatic", 1);
-            }
-        }
+        self.settle_menu_sleep(&listed.id, kept_by, past_automatic);
         if slept {
             self.suspend_media_for_discard(&listed.id);
         } else {

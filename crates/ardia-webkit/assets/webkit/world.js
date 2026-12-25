@@ -319,6 +319,18 @@
   });
   addEventListener("pageshow", (e) => e.isTrusted && e.persisted && schedule());
 
+  let typed = false;
+  addEventListener(
+    "input",
+    (e) => {
+      if (!e.isTrusted || typed) return;
+      typed = true;
+      post("typed");
+    },
+    true,
+  );
+  addEventListener("pageshow", (e) => e.isTrusted && e.persisted && typed && post("typed"));
+
   let hovered = "";
   document.addEventListener(
     "mouseover",

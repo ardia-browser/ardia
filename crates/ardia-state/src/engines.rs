@@ -335,6 +335,15 @@ pub fn page_engine_of(state: &BrowserState, tab: &Tab) -> PageEngine {
     engine_of(state, tab, 0)
 }
 
+pub fn has_loaded_page(state: &BrowserState, tab: &Tab) -> bool {
+    tab.live.engine_tab_id.is_some()
+        || (tab.page.has_page() && page_engine_of(state, tab) == PageEngine::Webkit)
+}
+
+pub fn sleeps_without_loss(state: &BrowserState, tab: &Tab) -> bool {
+    !tab.is_incognito() || page_engine_of(state, tab) == PageEngine::Chromium
+}
+
 pub fn engine_under_mode(state: &BrowserState, settings: &Settings, tab: &Tab) -> PageEngine {
     if tab.container_id.is_some() {
         return PageEngine::Chromium;
@@ -522,6 +531,67 @@ mod tests {
 
     fn settings() -> Settings {
         Settings::default()
+    }
+
+    #[test]
+    fn a_page_counts_as_loaded_in_either_engine() {
+        use crate::model::{PageKind, TabPage};
+        let state = BrowserState::from_session(
+            crate::persistence::session::SessionData::fresh(Default::default()),
+            1,
+        );
+        let mut tab = state.tabs.values().next().expect("a tab").as_ref().clone();
+        tab.url = "https://page.example/".into();
+        for (engine, kind, engine_tab, loaded) in [
+            (PageEngine::Webkit, PageKind::Loaded, None, true),
+            (PageEngine::Webkit, PageKind::Adopted, None, true),
+            (PageEngine::Webkit, PageKind::Idle, None, false),
+            (PageEngine::Webkit, PageKind::Asleep, None, false),
+            (PageEngine::Chromium, PageKind::Loaded, None, false),
+            (PageEngine::Chromium, PageKind::Loaded, Some("1"), true),
+        ] {
+            tab.engine = Some(engine);
+            tab.page = TabPage {
+                kind: kind.clone(),
+                ..TabPage::LOADED
+            };
+            tab.live.engine_tab_id = engine_tab.map(str::to_owned);
+            assert_eq!(has_loaded_page(&state, &tab), loaded, "{engine:?} {kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_private_webkit_page_would_lose_its_history_asleep() {
+        let mut state = BrowserState::from_session(
+            crate::persistence::session::SessionData::fresh(Default::default()),
+            1,
+        );
+        let ids = crate::ids::IdGen::with_launch("private-webkit");
+        let window = state
+            .apply(
+                crate::Action::OpenWindow {
+                    kind: crate::windows::WindowKind::Incognito,
+                    profile: None,
+                    url: Some("https://page.example/".into()),
+                    frame: None,
+                },
+                2,
+                &ids,
+            )
+            .expect("a window")
+            .window
+            .expect("its id");
+        let private = state.active_tab(window.as_str()).expect("a tab").clone();
+        let normal = state.tabs.values().find(|t| !t.is_incognito());
+        let mut normal = normal.expect("a normal tab").as_ref().clone();
+        let mut private = private.as_ref().clone();
+        for (engine, private_sleeps) in [(PageEngine::Webkit, false), (PageEngine::Chromium, true)]
+        {
+            private.engine = Some(engine);
+            normal.engine = Some(engine);
+            assert_eq!(sleeps_without_loss(&state, &private), private_sleeps);
+            assert!(sleeps_without_loss(&state, &normal));
+        }
     }
 
     #[test]

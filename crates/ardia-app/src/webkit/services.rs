@@ -25,6 +25,7 @@ impl AppCoordinator {
             "notification" if message.main_frame => self.webkit_notification(tab, &message),
             "mediaFault" => self.webkit_media_fault(tab, &message),
             "scroll" if message.main_frame => self.note_scroll_direction(tab, &message.data),
+            "typed" => self.webkit_typed_in(tab),
             _ => {}
         }
     }
@@ -76,11 +77,13 @@ impl AppCoordinator {
         self.webkit_media_committed(tab);
         self.webkit_share_notification_permission(tab);
         self.webkit_logins_committed(tab);
+        self.webkit_typing_left(tab);
     }
 
     pub(crate) fn webkit_services_closed(&self, tab: &TabId) {
         forget_frames(tab);
         self.webkit_logins_closed(tab);
+        self.webkit_typing_left(tab);
         self.webkit_media_closed(tab);
         self.forget_page_overlay(tab);
     }

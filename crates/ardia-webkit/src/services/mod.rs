@@ -98,6 +98,7 @@ pub const OWNED_KINDS: &[&str] = &[
     "submit",
     "mediaFault",
     "scroll",
+    "typed",
 ];
 
 #[derive(Clone, Debug, PartialEq)]

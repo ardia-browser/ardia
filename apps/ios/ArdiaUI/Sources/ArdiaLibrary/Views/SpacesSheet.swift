@@ -2,6 +2,7 @@
 import ArdiaDesign
 import ArdiaShell
 import SwiftUI
+import UIKit
 
 struct SpacesSheet: View {
   @Environment(AppModel.self) private var app
@@ -111,10 +112,7 @@ struct SpacesSheet: View {
         Button {
           withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { page = space.id }
         } label: {
-          Image(systemName: space.symbol ?? "square.stack")
-            .textRole(.supporting)
-            .fontWeight(selected ? .semibold : .regular)
-            .foregroundStyle(selected ? tint : SemanticColor.supporting.color.opacity(0.65))
+          spaceFace(for: space, selected: selected, tint: tint)
             .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
             .contentShape(.circle)
         }
@@ -126,6 +124,23 @@ struct SpacesSheet: View {
     .padding(.horizontal, Spacing.tight)
     .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
     .padding(.vertical, Spacing.tight)
+  }
+
+  @ViewBuilder
+  private func spaceFace(for space: SpacePage, selected: Bool, tint: Color) -> some View {
+    switch space.switcherIcon(hasSymbol: { UIImage(systemName: $0) != nil }) {
+    case .emoji(let emoji):
+      Text(verbatim: emoji)
+        .textRole(.supporting)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .opacity(selected ? 1 : 0.65)
+    case .symbol(let symbol):
+      Image(systemName: symbol)
+        .textRole(.supporting)
+        .fontWeight(selected ? .semibold : .regular)
+        .foregroundStyle(selected ? tint : SemanticColor.supporting.color.opacity(0.65))
+    }
   }
 
   @ViewBuilder

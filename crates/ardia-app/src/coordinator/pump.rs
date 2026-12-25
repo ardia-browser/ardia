@@ -273,7 +273,10 @@ impl AppCoordinator {
                 coordinator.note_lifecycle_settings();
             });
             let hides = update.state.settings.hide_toolbar_while_scrolling;
-            self.post(move |coordinator| coordinator.sync_page_scroll_direction(hides));
+            self.post(move |coordinator| {
+                coordinator.sync_page_scroll_direction(hides);
+                coordinator.sync_history_index_settings(&coordinator.store.snapshot().settings);
+            });
         }
         if topics.intersects(Topics::SETTINGS | Topics::PROFILES) {
             self.post(|coordinator| coordinator.sync_user_scripts());

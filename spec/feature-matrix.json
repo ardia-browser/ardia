@@ -130,6 +130,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "history-full-text-index": {
+      "title": "Opt-in encrypted local full-text history index & search",
+      "core": "ardia-browsing-core, ardia-storage",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
     "incognito": {
       "title": "Incognito / Private browsing",
       "core": "ardia-mobile-store",
@@ -699,6 +708,27 @@
       "needs": [
         "op:tab.callPage"
       ]
+    },
+    "historyFullTextEnabled": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
+    "historyFullTextExcludedSites": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
+    "historyFullTextRetentionDays": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
     },
     "interfaceScale": {
       "macos": "implemented",

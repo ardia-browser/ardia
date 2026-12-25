@@ -1,0 +1,662 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use ardia_browsing_core::history_index::{
+    DEFAULT_RETENTION_DAYS, FullTextHit, clamp_indexed_text, is_url_indexable,
+    parse_full_text_query,
+};
+use ardia_crypto::{Backend, Crypto, KEY_BYTES};
+use ardia_state::settings::Settings;
+use ardia_state::{ProfileId, TabId};
+use ardia_storage::full_text::{
+    DEFAULT_QUEUE_CAPACITY, FullTextStore, FullTextWorker, OwnedIndexDocument,
+};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use futures::channel::oneshot;
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::coordinator::AppCoordinator;
+use crate::page_world::{PageWorld, evaluate_in_world};
+use crate::secrets::SecretStore;
+
+pub const DB_FILE_NAME: &str = "HistoryFullText.db";
+pub const KEY_ACCOUNT: &str = "history-full-text-index-key";
+pub const CAPTURE_IDLE_DELAY: Duration = Duration::from_millis(1200);
+pub const CAPTURE_DEADLINE: Duration = Duration::from_millis(2500);
+const MAX_RAW_PAYLOAD_BYTES: usize = 256 * 1024;
+const MAX_TITLE_CHARS: usize = 512;
+
+const HISTORY_INDEX_WORLD: PageWorld = PageWorld {
+    name: "ardia-history-index",
+    deadline: CAPTURE_DEADLINE,
+};
+
+const EXTRACT_EXPR: &str = r#"(() => {
+  const ct = String(document.contentType || "").toLowerCase();
+  if (ct && ct !== "text/html" && ct !== "application/xhtml+xml" && ct !== "text/plain") {
+    return { skip: true };
+  }
+  const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+  if (nav && typeof nav.responseStatus === "number" && nav.responseStatus >= 400) {
+    return { skip: true };
+  }
+  const metas = document.querySelectorAll('meta[http-equiv]');
+  for (let i = 0; i < metas.length; i++) {
+    const eq = (metas[i].getAttribute("http-equiv") || "").toLowerCase();
+    const val = (metas[i].getAttribute("content") || "").toLowerCase();
+    if (eq === "cache-control" && val.includes("no-store")) return { skip: true };
+  }
+  if (document.querySelector('input[type="password"]')) return { skip: true };
+  const root = document.body || document.documentElement;
+  if (!root) return { skip: true };
+  const skipTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, OPTION: 1 };
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const parts = [];
+  let chars = 0;
+  let nodes = 0;
+  let node;
+  while ((node = walker.nextNode()) && nodes < 4000 && chars < 131072) {
+    nodes++;
+    const parent = node.parentElement;
+    if (!parent) continue;
+    if (skipTags[parent.tagName] || parent.hidden || parent.getAttribute("aria-hidden") === "true") continue;
+    const text = (node.nodeValue || "").trim();
+    if (!text) continue;
+    parts.push(text);
+    chars += text.length + 1;
+  }
+  return { skip: false, title: String(document.title || "").slice(0, 512), text: parts.join(" ").slice(0, 131072) };
+})()"#;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedPage {
+    pub title: String,
+    pub text: String,
+}
+
+pub fn chromium_extract_script() -> String {
+    format!("JSON.stringify({EXTRACT_EXPR})")
+}
+
+pub fn webkit_extract_script() -> String {
+    format!(r#"post("result", JSON.stringify({EXTRACT_EXPR}))"#)
+}
+
+pub fn parse_extracted_page(value: &Value) -> Option<ExtractedPage> {
+    let raw = match value {
+        Value::String(text) => {
+            if text.len() > MAX_RAW_PAYLOAD_BYTES {
+                return None;
+            }
+            serde_json::from_str::<Value>(text).ok()?
+        }
+        Value::Object(_) => value.clone(),
+        _ => return None,
+    };
+    let object = raw.as_object()?;
+    if object.get("skip").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let title: String = object
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE_CHARS)
+        .collect();
+    let text_raw = object.get("text").and_then(Value::as_str)?;
+    if text_raw.len() > MAX_RAW_PAYLOAD_BYTES {
+        return None;
+    }
+    let text = clamp_indexed_text(text_raw);
+    if text.is_empty() && title.trim().is_empty() {
+        return None;
+    }
+    Some(ExtractedPage {
+        title: title.trim().to_owned(),
+        text,
+    })
+}
+
+pub struct HistoryIndexHost {
+    enabled: bool,
+    opening: bool,
+    epoch: u64,
+    retention_days: u32,
+    excluded_sites: HashSet<String>,
+    worker: Option<Arc<FullTextWorker>>,
+    capture_generations: HashMap<TabId, u64>,
+    next_capture: u64,
+}
+
+impl Default for HistoryIndexHost {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            opening: false,
+            epoch: 0,
+            retention_days: DEFAULT_RETENTION_DAYS,
+            excluded_sites: HashSet::new(),
+            worker: None,
+            capture_generations: HashMap::new(),
+            next_capture: 0,
+        }
+    }
+}
+
+pub fn db_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(DB_FILE_NAME)
+}
+
+pub fn load_or_create_master_key(
+    data_dir: Option<&Path>,
+    scratch: bool,
+) -> Option<Zeroizing<[u8; KEY_BYTES]>> {
+    let store = SecretStore::for_instance(data_dir, scratch);
+    if let Some(encoded) = store.get(KEY_ACCOUNT)
+        && let Ok(bytes) = STANDARD.decode(encoded.trim())
+        && let Ok(raw) = <[u8; KEY_BYTES]>::try_from(bytes.as_slice())
+    {
+        return Some(Zeroizing::new(raw));
+    }
+    let mut key = Zeroizing::new([0u8; KEY_BYTES]);
+    if Backend::fill_random(&mut *key).is_err() {
+        return None;
+    }
+    let encoded = Zeroizing::new(STANDARD.encode(*key));
+    store.set(KEY_ACCOUNT, &encoded).then_some(key)
+}
+
+impl AppCoordinator {
+    pub(crate) fn sync_history_index_settings(&self, settings: &Settings) {
+        let enabled = settings.history_full_text_enabled;
+        let retention = settings.history_full_text_retention_days;
+        let excluded: HashSet<String> = settings
+            .history_full_text_excluded_sites
+            .iter()
+            .cloned()
+            .collect();
+        let data_dir = self.config.data_dir.clone();
+        let scratch = self.config.scratch;
+
+        let mut wipe_worker: Option<Arc<FullTextWorker>> = None;
+        let mut wipe_disk = false;
+        let mut need_open: Option<u64> = None;
+        let mut newly_excluded: Vec<String> = Vec::new();
+        let mut prune_now: Option<(Arc<FullTextWorker>, u32)> = None;
+        let mut purge_worker: Option<Arc<FullTextWorker>> = None;
+
+        {
+            let mut host = self.history_index.lock();
+            if !enabled {
+                let was_on = host.enabled || host.worker.is_some() || host.opening;
+                host.enabled = false;
+                host.opening = false;
+                host.epoch = host.epoch.wrapping_add(1);
+                host.capture_generations.clear();
+                host.retention_days = retention;
+                host.excluded_sites = excluded;
+                wipe_worker = host.worker.take();
+                wipe_disk = was_on && wipe_worker.is_none();
+            } else {
+                let retention_tightened = host.enabled && retention < host.retention_days;
+                for site in &excluded {
+                    if !host.excluded_sites.contains(site) {
+                        newly_excluded.push(site.clone());
+                    }
+                }
+                host.enabled = true;
+                host.retention_days = retention;
+                host.excluded_sites = excluded;
+                if let Some(worker) = host.worker.as_ref() {
+                    if !newly_excluded.is_empty() {
+                        purge_worker = Some(Arc::clone(worker));
+                    }
+                    if retention_tightened {
+                        prune_now = Some((Arc::clone(worker), retention));
+                    }
+                } else if !host.opening && data_dir.is_some() {
+                    host.opening = true;
+                    host.epoch = host.epoch.wrapping_add(1);
+                    need_open = Some(host.epoch);
+                }
+            }
+        }
+
+        if let Some(mut worker) = wipe_worker {
+            let _ = crate::counted::utility_under(
+                "ardia-history-index-wipe",
+                crate::counted::token(),
+                move || {
+                    for _ in 0..8 {
+                        match Arc::try_unwrap(worker) {
+                            Ok(owned) => {
+                                let _ = owned.wipe_and_stop();
+                                return;
+                            }
+                            Err(shared) => {
+                                worker = shared;
+                                std::thread::yield_now();
+                            }
+                        }
+                    }
+                    if let Some(dir) = data_dir.as_deref() {
+                        let _ = FullTextStore::wipe(&db_path(dir));
+                    }
+                },
+            );
+            return;
+        }
+        if wipe_disk && let Some(dir) = data_dir {
+            let _ = crate::counted::utility_under(
+                "ardia-history-index-wipe",
+                crate::counted::token(),
+                move || {
+                    let _ = FullTextStore::wipe(&db_path(&dir));
+                },
+            );
+            return;
+        }
+        if let Some(worker) = purge_worker {
+            for site in newly_excluded {
+                let _ = worker.purge_site(site);
+            }
+        }
+        if let Some((worker, days)) = prune_now {
+            let _ = worker.prune_expired(days, ardia_state::store::now_ms());
+        }
+        if let (Some(epoch), Some(dir)) = (need_open, data_dir) {
+            let me = self.weak();
+            let _ = crate::counted::utility_under(
+                "ardia-history-index-open",
+                crate::counted::token(),
+                move || {
+                    let Some(key) = load_or_create_master_key(Some(&dir), scratch) else {
+                        if let Some(me) = me.upgrade() {
+                            me.finish_history_index_open(epoch, None);
+                        }
+                        return;
+                    };
+                    let path = db_path(&dir);
+                    let worker = FullTextWorker::spawn(path.clone(), *key, DEFAULT_QUEUE_CAPACITY)
+                        .or_else(|_| {
+                            let _ = FullTextStore::wipe(&path);
+                            FullTextWorker::spawn(path, *key, DEFAULT_QUEUE_CAPACITY)
+                        })
+                        .ok()
+                        .map(Arc::new);
+                    if let Some(me) = me.upgrade() {
+                        me.finish_history_index_open(epoch, worker);
+                    }
+                },
+            );
+        }
+    }
+
+    fn finish_history_index_open(&self, epoch: u64, worker: Option<Arc<FullTextWorker>>) {
+        let mut discard: Option<Arc<FullTextWorker>> = None;
+        let mut prune: Option<(Arc<FullTextWorker>, u32, Vec<String>)> = None;
+        {
+            let mut host = self.history_index.lock();
+            if host.epoch != epoch || !host.enabled {
+                discard = worker;
+            } else {
+                host.opening = false;
+                if let Some(ref w) = worker {
+                    prune = Some((
+                        Arc::clone(w),
+                        host.retention_days,
+                        host.excluded_sites.iter().cloned().collect(),
+                    ));
+                }
+                host.worker = worker;
+            }
+        }
+        if let Some(worker) = discard {
+            let _ = crate::counted::utility_under(
+                "ardia-history-index-wipe",
+                crate::counted::token(),
+                move || {
+                    if let Ok(owned) = Arc::try_unwrap(worker) {
+                        let _ = owned.wipe_and_stop();
+                    }
+                },
+            );
+        } else if let Some((worker, days, excluded)) = prune {
+            let _ = worker.prune_expired(days, ardia_state::store::now_ms());
+            for site in excluded {
+                let _ = worker.purge_site(site);
+            }
+        }
+    }
+
+    pub(crate) fn schedule_history_index_capture(&self, tab: TabId) {
+        let state = self.store.snapshot();
+        if !state.settings.history_full_text_enabled {
+            return;
+        }
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return;
+        };
+        if !is_url_indexable(
+            &listed.url,
+            listed.is_incognito(),
+            &state.settings.history_full_text_excluded_sites,
+        ) {
+            return;
+        }
+        let expected_url = listed.url.clone();
+        let generation = {
+            let mut host = self.history_index.lock();
+            if !host.enabled {
+                return;
+            }
+            host.next_capture = host.next_capture.wrapping_add(1);
+            let gen_id = host.next_capture;
+            host.capture_generations.insert(tab.clone(), gen_id);
+            gen_id
+        };
+        let me = self.weak();
+        self.spawn_under(crate::counted::token(), async move {
+            let _ = crate::counted::sleep_under("history-index", CAPTURE_IDLE_DELAY).await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            me.run_history_index_capture(tab, expected_url, generation)
+                .await;
+        });
+    }
+
+    async fn run_history_index_capture(&self, tab: TabId, expected_url: String, generation: u64) {
+        let still_current = {
+            let host = self.history_index.lock();
+            host.enabled && host.capture_generations.get(&tab).copied() == Some(generation)
+        };
+        if !still_current {
+            return;
+        }
+        let state = self.store.snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return;
+        };
+        if !state.settings.history_full_text_enabled
+            || listed.url != expected_url
+            || !is_url_indexable(
+                &listed.url,
+                listed.is_incognito(),
+                &state.settings.history_full_text_excluded_sites,
+            )
+        {
+            return;
+        }
+        let raw = if crate::webkit::page::has(&tab) {
+            self.evaluate_page_within(&tab, &webkit_extract_script(), CAPTURE_DEADLINE)
+                .await
+        } else {
+            let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(&tab)) else {
+                return;
+            };
+            let (value, _) = evaluate_in_world(
+                engine.as_ref(),
+                engine_tab,
+                None,
+                HISTORY_INDEX_WORLD,
+                &chromium_extract_script(),
+            )
+            .await;
+            value
+        };
+        let Some(extracted) = raw.as_ref().and_then(parse_extracted_page) else {
+            return;
+        };
+        let fresh_state = self.store.snapshot();
+        let Some(fresh_tab) = fresh_state.tab(tab.as_str()) else {
+            return;
+        };
+        if !fresh_state.settings.history_full_text_enabled
+            || fresh_tab.url != expected_url
+            || !is_url_indexable(
+                &fresh_tab.url,
+                fresh_tab.is_incognito(),
+                &fresh_state.settings.history_full_text_excluded_sites,
+            )
+        {
+            return;
+        }
+        let worker = {
+            let mut host = self.history_index.lock();
+            if !host.enabled || host.capture_generations.get(&tab).copied() != Some(generation) {
+                return;
+            }
+            host.capture_generations.remove(&tab);
+            host.worker.clone()
+        };
+        let Some(worker) = worker else {
+            return;
+        };
+        let now = ardia_state::store::now_ms();
+        let title = if extracted.title.is_empty() {
+            fresh_tab.title.clone()
+        } else {
+            extracted.title
+        };
+        let queued = worker.try_index(OwnedIndexDocument {
+            profile: fresh_tab.profile_id.as_str().to_owned(),
+            url: expected_url,
+            title,
+            body: extracted.text,
+            visited_ms: now,
+            retention_days: fresh_state.settings.history_full_text_retention_days,
+            now_ms: now,
+        });
+        if !queued {
+            ardia_telemetry::counts::count("history_index_queue_drops");
+        }
+    }
+
+    pub(crate) fn purge_history_index_urls(&self, profile: &ProfileId, urls: &[String]) {
+        if profile.is_incognito() || urls.is_empty() {
+            return;
+        }
+        if let Some(worker) = self.history_index.lock().worker.clone() {
+            let _ = worker.purge_urls(profile.as_str().to_owned(), urls.to_vec());
+        }
+    }
+
+    pub(crate) fn purge_history_index_range(
+        &self,
+        profile: &ProfileId,
+        since_ms: Option<i64>,
+        until_ms: i64,
+    ) {
+        if profile.is_incognito() {
+            return;
+        }
+        if let Some(worker) = self.history_index.lock().worker.clone() {
+            let _ = worker.purge_range(profile.as_str().to_owned(), since_ms, until_ms);
+        }
+    }
+
+    pub(crate) fn purge_history_index_profile(&self, profile: &ProfileId) {
+        if profile.is_incognito() {
+            return;
+        }
+        if let Some(worker) = self.history_index.lock().worker.clone() {
+            let _ = worker.purge_profile(profile.as_str().to_owned());
+        }
+    }
+
+    pub fn search_full_text_history(
+        &self,
+        profile: ProfileId,
+        query: String,
+        limit: usize,
+    ) -> oneshot::Receiver<Vec<FullTextHit>> {
+        let (answer, reply) = oneshot::channel();
+        if profile.is_incognito() || limit == 0 {
+            let _ = answer.send(Vec::new());
+            return reply;
+        }
+        let parsed = parse_full_text_query(&query);
+        let worker = self.history_index.lock().worker.clone();
+        let Some(worker) = worker else {
+            let _ = answer.send(Vec::new());
+            return reply;
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        worker.search(profile.as_str().to_owned(), parsed, limit, tx);
+        let wake = self.weak();
+        if crate::counted::utility_under(
+            "ardia-history-index-search",
+            crate::counted::token(),
+            move || {
+                let hits = rx.recv().ok().and_then(Result::ok).unwrap_or_default();
+                let _ = answer.send(hits);
+                if let Some(app) = wake.upgrade() {
+                    app.wake();
+                }
+            },
+        )
+        .is_err()
+        {
+            return reply;
+        }
+        reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardia_browsing_core::history_index::MAX_INDEXED_TEXT_BYTES;
+    use serde_json::json;
+
+    #[test]
+    fn untrusted_extract_payloads_are_validated_and_capped() {
+        assert_eq!(parse_extracted_page(&json!({"skip": true})), None);
+        assert_eq!(
+            parse_extracted_page(&json!({"skip": false, "title": "", "text": "   "})),
+            None
+        );
+        assert_eq!(parse_extracted_page(&json!("not json")), None);
+        let huge = "x".repeat(MAX_RAW_PAYLOAD_BYTES + 10);
+        assert_eq!(
+            parse_extracted_page(&json!({"skip": false, "title": "A", "text": huge})),
+            None
+        );
+        let ok = parse_extracted_page(&json!(
+            json!({"skip": false, "title": "Hello\0World", "text": "  Line 1\n\tLine 2  "})
+                .to_string()
+        ))
+        .expect("valid extract");
+        assert_eq!(ok.title, "HelloWorld");
+        assert_eq!(ok.text, "Line 1 Line 2");
+        assert!(ok.text.len() <= MAX_INDEXED_TEXT_BYTES);
+    }
+
+    #[test]
+    fn webkit_extract_script_satisfies_page_script_guard() {
+        let script = webkit_extract_script();
+        assert!(crate::page_script::posts_its_result(&script));
+        assert!(crate::page_script::posts_only_strings(&script));
+    }
+
+    #[test]
+    fn master_key_round_trips_in_isolated_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = load_or_create_master_key(Some(dir.path()), true).expect("created key");
+        let second = load_or_create_master_key(Some(dir.path()), true).expect("reloaded key");
+        assert_eq!(*first, *second);
+    }
+
+    #[test]
+    fn coordinator_enables_indexes_searches_excludes_and_wipes() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("ft-test"),
+        ));
+        let engine: Arc<dyn ardia_engine::BrowserEngine> =
+            Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            store,
+            engine,
+            crate::coordinator::CoordinatorConfig {
+                data_dir: Some(dir.path().to_path_buf()),
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let profile = ProfileId::default_profile();
+        let empty = futures::executor::block_on(app.search_full_text_history(
+            profile.clone(),
+            "encrypted".to_owned(),
+            5,
+        ))
+        .unwrap();
+        assert!(empty.is_empty());
+
+        let mut settings = Settings {
+            history_full_text_enabled: true,
+            ..Default::default()
+        };
+        app.sync_history_index_settings(&settings);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while app.history_index.lock().worker.is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let worker = app
+            .history_index
+            .lock()
+            .worker
+            .clone()
+            .expect("worker started");
+        let now = ardia_state::store::now_ms();
+        assert!(worker.try_index(OwnedIndexDocument {
+            profile: profile.as_str().to_owned(),
+            url: "https://docs.example.com/guide".to_owned(),
+            title: "Guide".to_owned(),
+            body: "Local encrypted history search works fast".to_owned(),
+            visited_ms: now,
+            retention_days: 30,
+            now_ms: now,
+        }));
+        worker.flush();
+
+        let hits = futures::executor::block_on(app.search_full_text_history(
+            profile.clone(),
+            "url:https://docs.example.com/guide encrypted".to_owned(),
+            5,
+        ))
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].url, "https://docs.example.com/guide");
+
+        settings.history_full_text_excluded_sites = vec!["example.com".to_owned()];
+        app.sync_history_index_settings(&settings);
+        worker.flush();
+        let after_exclude = futures::executor::block_on(app.search_full_text_history(
+            profile,
+            "encrypted".to_owned(),
+            5,
+        ))
+        .unwrap();
+        assert!(after_exclude.is_empty());
+
+        drop(worker);
+        settings.history_full_text_enabled = false;
+        app.sync_history_index_settings(&settings);
+        let db = db_path(dir.path());
+        let wipe_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while db.exists() && std::time::Instant::now() < wipe_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!db.exists());
+    }
+}

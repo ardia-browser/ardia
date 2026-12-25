@@ -89,6 +89,7 @@ pub mod hidden_frames;
 mod hidden_page_state;
 pub use platform::hidden_pages;
 pub mod hidden_windows;
+pub mod history_index;
 pub mod history_sync;
 pub mod host_window;
 pub mod hosted_desktop;

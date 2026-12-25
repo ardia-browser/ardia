@@ -226,6 +226,7 @@ impl AppCoordinator {
                 && engine_cleared != Some(false)
                 && let Some(me) = me.upgrade()
             {
+                me.purge_history_index_range(&profile, request.since, request.started_at);
                 me.forget_cleared_closed_pages(&profile, &request, visits.as_deref());
                 me.dispatch_quietly(Action::ClearHistory {
                     profile,

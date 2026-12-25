@@ -67,8 +67,14 @@ pub(super) fn strip_body(
     let window = c.window.id.as_str();
     compose(SlotId::TabStripRoot, window, None, || {
         let layout_toggle = crate::sidebar::header::shows_layout_toggle(c).then(|| {
-            let x = frame.left;
-            frame.left += ITEM_HEIGHT + GAP;
+            let trim = if frame.left > ardia_theme::tokens::space::M + ardia_theme::tokens::space::S
+            {
+                ardia_theme::tokens::space::S
+            } else {
+                0.0
+            };
+            let x = frame.left - trim;
+            frame.left = x + ITEM_HEIGHT + GAP;
             accessory(x, crate::sidebar::header::layout_toggle_button(c, true))
         });
         let leading = shown_for(SlotId::TabStripLeading, window, None).then(|| {

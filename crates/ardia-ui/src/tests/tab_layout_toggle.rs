@@ -126,7 +126,12 @@ fn layout_morph_respects_reduce_motion_right_sidebar_minimalism_and_hidden_tabs(
     cx.update(|cx| cx.set_reduce_motion(false));
 
     browser.create_profile(cx, "Work", None);
-    browser.patch(cx, SettingsPatch::new().set("sidebarSide", "right"));
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("sidebarWidth", 240.0)
+            .set("sidebarSide", "right"),
+    );
     browser.click(cx, "tab-layout-toggle");
     for _ in 0..4 {
         motion_clock::advance(FRAME);

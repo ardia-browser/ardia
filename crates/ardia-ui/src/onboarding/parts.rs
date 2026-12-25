@@ -24,6 +24,15 @@ pub const SECTION_GAP: f32 = 64.0;
 pub const PEEK_OPACITY: f32 = ardia_theme::tokens::opacity::TINT_HOVER;
 pub const PANE_MARGIN: f32 = ardia_theme::tokens::space::XL;
 pub const PANE_PAD: f32 = 40.0;
+
+pub fn pane_top(window: &gpui::Window) -> f32 {
+    if crate::window::desktop_frame::buttons_room(window) > 0.0 {
+        TITLE_BAR
+    } else {
+        PANE_MARGIN
+    }
+}
+
 pub const MOCK_ASPECT: f32 = 1.42;
 pub const MOCK_MAX_WIDTH: f32 = 760.0;
 pub const BAR_HEIGHT: f32 = 84.0;

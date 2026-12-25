@@ -1,7 +1,9 @@
 use super::*;
 
 use crate::onboarding::intro_window::{LandingFrame, LandingTarget};
-use crate::onboarding::parts::{COLUMN, MOCK_ASPECT, MOCK_MAX_WIDTH, PANE_MARGIN, PANE_PAD};
+use crate::onboarding::parts::{
+    COLUMN, MOCK_ASPECT, MOCK_MAX_WIDTH, PANE_MARGIN, PANE_PAD, pane_top,
+};
 
 struct SourcePage {
     body: AnyElement,
@@ -26,8 +28,10 @@ impl PreviewFrame {
         let size = window.viewport_size();
         let room_w =
             f32::from(size.width) / crate::scale::current() - COLUMN - PANE_MARGIN - PANE_PAD * 2.;
-        let room_h =
-            f32::from(size.height) / crate::scale::current() - (PANE_MARGIN + PANE_PAD) * 2.;
+        let room_h = f32::from(size.height) / crate::scale::current()
+            - pane_top(window)
+            - PANE_MARGIN
+            - PANE_PAD * 2.;
         let width = MOCK_MAX_WIDTH.min(room_w).min(room_h * MOCK_ASPECT).max(0.);
         Self::new(width, width / MOCK_ASPECT)
     }

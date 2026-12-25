@@ -46,6 +46,7 @@ use crate::primitives::theme_bridge::traffic_light_origin;
 use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
+use crate::window::desktop_frame;
 
 use flow::{Context as FlowContext, Effect, Flow, QuestionId, Source};
 use parts::{
@@ -1493,7 +1494,7 @@ impl OnboardingWindowView {
         }
         if self.flow.step == Step::Intro {
             let intro = self.intro(window, cx);
-            return root
+            let root = root
                 .child(
                     div()
                         .absolute()
@@ -1506,10 +1507,12 @@ impl OnboardingWindowView {
                         }),
                 )
                 .child(intro);
+            return desktop_frame::draw(root, &ink.p, window);
         }
         let flow_cx = self.context();
         self.selected_preview = None;
-        let header = self.header(cx);
+        let beside_column = (width - COLUMN).max(0.0) / if show_preview { 1.0 } else { 2.0 };
+        let header = self.header(desktop_frame::buttons_room(window) - beside_column, cx);
         let stack = slots::questions(self.flow.step, self.section_stack(&flow_cx, window, cx));
         if std::mem::take(&mut self.wants_frame) {
             window.request_animation_frame();
@@ -1556,7 +1559,7 @@ impl OnboardingWindowView {
                     ),
             )
             .children(preview);
-        root.child(card)
+        desktop_frame::draw(root.child(card), &ink.p, window)
     }
 }
 

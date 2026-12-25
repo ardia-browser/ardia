@@ -336,7 +336,8 @@ pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHan
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
         crate::window_health::watch_frames(window);
         dead_click::watch(window, None, Surface::Inspector);
-        cx.new(plugins::inspector::PluginInspectorView::new)
+        let view = cx.new(plugins::inspector::PluginInspectorView::new);
+        window::desktop_frame::follow(view, window, cx)
     })?;
     Ok(handle.into())
 }
@@ -378,7 +379,8 @@ fn open_import(
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
         crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Import);
-        cx.new(|cx| import::ImportWindowView::new(host, window, cx))
+        let view = cx.new(|cx| import::ImportWindowView::new(host, window, cx));
+        window::desktop_frame::follow(view, window, cx)
     })?;
     Ok(handle.into())
 }
@@ -428,7 +430,8 @@ fn open_setup(
         profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
         crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Onboarding);
-        cx.new(|cx| onboarding::OnboardingWindowView::open(host, picker, window, cx))
+        let view = cx.new(|cx| onboarding::OnboardingWindowView::open(host, picker, window, cx));
+        window::desktop_frame::follow(view, window, cx)
     })?;
     Ok(handle.into())
 }

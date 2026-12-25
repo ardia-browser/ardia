@@ -5,7 +5,7 @@ use gpui::{
     Styled, Tiling, Window, WindowDecorations, div, prelude::*, px,
 };
 
-use crate::window::caption_buttons::platform;
+use crate::window::caption_buttons::{maximized_for_buttons, platform};
 
 pub const EDGE: f32 = 5.0;
 pub const CORNER: f32 = 10.0;
@@ -91,10 +91,9 @@ pub fn follow_decorations(style: WindowButtons, asked: &mut WindowDecorations, w
     }
 }
 
-fn open_edges(window: &Window) -> Option<Tiling> {
+fn own_frame(window: &Window) -> Option<Tiling> {
     if platform() != Platform::Linux
-        || !window.is_resizable()
-        || window.is_maximized()
+        || maximized_for_buttons(platform(), window)
         || window.is_fullscreen()
     {
         return None;
@@ -106,10 +105,11 @@ fn open_edges(window: &Window) -> Option<Tiling> {
 }
 
 pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
-    let Some(tiling) = open_edges(window) else {
+    let Some(tiling) = own_frame(window) else {
         window.set_client_corner_radii(Default::default());
         return root;
     };
+    let resizable = window.is_resizable();
     let side = |edge: ResizeEdge| match edge {
         ResizeEdge::Top => tiling.top,
         ResizeEdge::Bottom => tiling.bottom,
@@ -131,7 +131,7 @@ pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
         ResizeEdge::BottomRight,
     ]
     .into_iter()
-    .filter(|edge| !side(*edge))
+    .filter(|edge| resizable && !side(*edge))
     .map(|edge| edge_grip(edge, tiling));
     let radius = |edge| {
         px(if side(edge) || desktop_shapes_windows() {

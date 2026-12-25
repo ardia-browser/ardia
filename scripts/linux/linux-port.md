@@ -1487,6 +1487,9 @@ longer reached from the GPUI app.
   - **Settings and Little Ardia.** `crates/ardia-ui/src/window/utility_captions.rs` draws the desktop's left group
     where the traffic lights would sit and its right group at the window's right end; the title, the address field,
     Little Ardia's open address bar and its buttons stop before the right group. Traffic lights stay at the left (#16900).
+  - **Import, Welcome and Plugin Inspector** ask the desktop for a title bar. GNOME on Wayland has none to give, so there
+    `crates/ardia-ui/src/window/desktop_frame.rs` draws the window buttons, the resize edges and the corners. A window
+    with a fixed size (Import) gets no Maximize and no edges (#16908).
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop

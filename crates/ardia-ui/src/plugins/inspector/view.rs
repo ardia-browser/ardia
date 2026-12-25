@@ -14,6 +14,7 @@ use super::model::{
 use crate::chrome_slots::inspection;
 use crate::look::Palette;
 use crate::primitives::tokens::space;
+use crate::window::desktop_frame;
 
 pub const REFRESH: Duration = Duration::from_millis(500);
 pub const CONSOLE_SHOWN: usize = 30;
@@ -464,14 +465,15 @@ impl Render for PluginInspectorView {
             .map(|section| plugin_card(section, p, cx))
             .collect();
         let empty = cards.is_empty();
-        div()
+        let content = div()
             .id("plugin-inspector")
-            .size_full()
+            .debug_selector(|| "plugin-inspector".into())
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap(px(space::ML))
             .p(px(space::XL))
-            .bg(p.panel)
             .overflow_y_scroll()
             .child(header)
             .children(self.inspection.picking.then(|| {
@@ -549,6 +551,20 @@ impl Render for PluginInspectorView {
                 )
             }))
             .children(empty.then(|| line("No Plugins v3 plugins are installed.", p.text_secondary)))
-            .children(cards)
+            .children(cards);
+        let buttons_row = desktop_frame::missing(window).then(|| {
+            crate::sidebar::header::window_drag(div().flex_none().h(crate::scale::px(
+                crate::primitives::sheets::WINDOW_DRAG_HEIGHT,
+            )))
+        });
+        let root = div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(p.panel)
+            .children(buttons_row)
+            .child(content);
+        desktop_frame::draw(root, p, window)
     }
 }

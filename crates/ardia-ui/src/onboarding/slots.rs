@@ -24,13 +24,14 @@ pub(super) fn questions(step: Step, stock: AnyElement) -> AnyElement {
 }
 
 impl OnboardingWindowView {
-    pub(super) fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn header(&self, buttons_reach: f32, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
         let cancel = self.listen(cx, |this, window, cx| this.cancel(window, cx));
         div()
             .h(px(TITLE_BAR))
             .flex_none()
-            .px(px(COLUMN_PAD))
+            .pl(px(COLUMN_PAD))
+            .pr(px(COLUMN_PAD.max(buttons_reach)))
             .flex()
             .flex_row()
             .items_center()

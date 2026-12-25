@@ -1934,7 +1934,7 @@ impl Render for ImportWindowView {
                 steps::unlock_body(self, &id, &service, &name, many, error.as_deref())
             }
         };
-        div()
+        let root = div()
             .id("import-window")
             .children(self.backdrop.fallback(window))
             .key_context("ArdiaWindow ImportWindow")
@@ -1968,7 +1968,8 @@ impl Render for ImportWindowView {
                     .border_t(px(crate::primitives::tokens::border::DIVIDER))
                     .border_color(p.divider)
                     .children(footer),
-            )
+            );
+        crate::window::desktop_frame::draw(root, &p, window)
     }
 }
 

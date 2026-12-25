@@ -2804,3 +2804,98 @@ fn hidden_top_strip_peek_starts_the_tabs_after_the_buttons_it_draws(cx: &mut Tes
         motion_clock::run_freely();
     }
 }
+
+const CLIENT: gpui::Decorations = gpui::Decorations::Client {
+    tiling: gpui::Tiling {
+        top: false,
+        left: false,
+        right: false,
+        bottom: false,
+    },
+};
+
+fn windows_titled_by_the_desktop(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+) -> [(&'static str, gpui::AnyWindowHandle); 3] {
+    let host: std::sync::Arc<dyn UiHost> = browser.host.clone();
+    let opened = cx.update(|cx| {
+        [
+            (
+                "Import",
+                crate::open_import_window(std::sync::Arc::clone(&host), cx),
+            ),
+            ("Welcome", crate::open_onboarding_picker(host, true, cx)),
+            ("Inspector", crate::open_plugin_inspector_window(cx)),
+        ]
+    });
+    cx.run_until_parked();
+    opened.map(|(name, window)| (name, window.expect(name)))
+}
+
+fn shown(
+    window: gpui::AnyWindowHandle,
+    cx: &mut TestAppContext,
+    selector: &'static str,
+) -> Option<Bounds<Pixels>> {
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    visual.debug_bounds(selector)
+}
+
+#[gpui::test]
+fn linux_windows_get_buttons_and_edges_only_where_the_desktop_draws_no_title_bar(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    for (name, window) in windows_titled_by_the_desktop(&browser, cx) {
+        let fixed = name == "Import";
+        assert_eq!(decorations_of(window, cx), gpui::Decorations::Server);
+        for selector in [&CAPTIONS[..], &LIGHTS, &["resize-edge-right"]].concat() {
+            assert!(shown(window, cx, selector).is_none(), "{name}: {selector}");
+        }
+
+        cx.simulate_window_decorations_change(window, CLIENT);
+        let width = VisualTestContext::from_window(window, cx)
+            .update(|window, _| window.viewport_size().width);
+        for (left, right) in [
+            (&[][..], &[B::Minimize, B::Maximize, B::Close][..]),
+            (&[B::Close][..], &[B::Minimize, B::Maximize][..]),
+        ] {
+            let _desktop = DesktopLayout::of(left, right);
+            let close = shown(window, cx, "caption-close").expect(name);
+            let minimize = shown(window, cx, "caption-minimize").expect(name);
+            assert!(minimize.left() > width / 2., "{name}: {minimize:?}");
+            assert_eq!(close.left() < width / 2., !left.is_empty(), "{name}");
+            let maximize = shown(window, cx, "caption-maximize");
+            assert_eq!(maximize.is_none(), fixed, "{name}");
+            let below = match name {
+                "Inspector" => Some("plugin-inspector"),
+                "Welcome" => Some("onboarding-stage"),
+                _ => None,
+            };
+            if let Some(selector) = below {
+                let content = shown(window, cx, selector).expect(selector);
+                assert!(minimize.bottom() <= content.top(), "{minimize:?}");
+            }
+        }
+        let edge = shown(window, cx, "resize-edge-right");
+        assert_eq!(edge.is_none(), fixed, "{name}");
+        assert_eq!(outer_corners(window, cx), [16.; 4], "{name}");
+
+        cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
+        assert!(shown(window, cx, "caption-close").is_none(), "{name}");
+        cx.simulate_window_decorations_change(window, CLIENT);
+        let close = shown(window, cx, "caption-close").expect(name);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_click(close.center(), gpui::Modifiers::none());
+        visual.run_until_parked();
+        assert!(!cx.windows().contains(&window), "{name} closes");
+    }
+}

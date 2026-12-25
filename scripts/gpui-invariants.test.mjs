@@ -2952,6 +2952,18 @@ test("a window places its own buttons only through the shared caption code, whic
   }
 });
 
+test("every window either draws its own buttons or steps in where the desktop draws no title bar", () => {
+  const stepsIn = /window_decorations\s*[=:]\s*Some\(|\bdesktop_frame::follow\(/;
+  const opens = (source) => [...source.matchAll(/\bfn (\w+)[^{;]*\{/g)].map(([, name]) => name).filter((name) => /\bcx\s*\.open_window\(/.test(functionBody(source, name) ?? ""));
+  const source = maskLiterals(production(read(`${ui}/lib.rs`)));
+  const opening = opens(source);
+  assert.ok(opening.length >= 6, `expected every window of ardia-ui's lib.rs, found ${opening}`);
+  assert.deepEqual(opening.filter((name) => !stepsIn.test(functionBody(source, name))), [], "GNOME on Wayland draws no title bar: ask for client decorations and draw caption buttons, or use desktop_frame::follow and desktop_frame::draw");
+  const following = (source.match(/\bdesktop_frame::follow\(/g) ?? []).length;
+  const drawing = rust(ui).filter((path) => /\bdesktop_frame::draw\(/.test(maskLiterals(production(read(path)))));
+  assert.equal(drawing.length, following, `a window that follows the desktop's frame also draws it: ${drawing}`);
+});
+
 const tabPromptWiring = [
   ["draws the tab's page prompts", /\bsite::render::page_layer\(/],
   ["answers prompt presses", /\bMsg::Site\(/],

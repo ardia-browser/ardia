@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import type { TabLike } from "../src/detect.ts";
-import { PRIORITY, SLOT, VIEW, Watcher } from "../src/watcher.ts";
+import { MOST_QUESTIONS, PRIORITY, SLOT, VIEW, Watcher } from "../src/watcher.ts";
 import type { SlotSpec, WatchHost } from "../src/watcher.ts";
 
 function fakeHost(tabs: TabLike[], mimes: Record<string, string | null> = {}) {
@@ -45,6 +45,39 @@ test("a PDF tab gets the viewer in its content slot, keyed by tab, with its docu
   assert.deepEqual(opened, [["t1", "https://a.test/a.pdf"]]);
   assert.equal(watcher.isMounted("t1"), true);
   assert.equal(watcher.isMounted("t2"), false);
+});
+
+test("with hundreds of tabs open it asks about a few at a time, so a PDF's own calls always get through", async () => {
+  const LIMIT = 16;
+  let running = 0;
+  let most = 0;
+  const call = async <T,>(value: T): Promise<T> => {
+    if (running >= LIMIT) throw new Error("too many calls are running for this plugin; await some first");
+    most = Math.max(most, ++running);
+    await new Promise((done) => setImmediate(done));
+    running--;
+    return value;
+  };
+  const tabs = [...Array.from({ length: 300 }, (_, at) => ({ id: `t${at}`, url: `https://a.test/${at}` })), { id: "pdf", url: "https://arxiv.org/pdf/2612.39760" }];
+  const host: WatchHost = { list: () => tabs, contentType: (tabId) => call({ mimeType: tabId === "t299" ? "application/pdf" : "text/html" }), registerSlot: () => call(1), unregister: () => call(null) };
+  const { docs, opened, closed } = fakeDocs();
+  const watcher = new Watcher(host, docs);
+  await watcher.start();
+  assert.ok(most <= MOST_QUESTIONS + 2, `${most} at once`);
+  assert.deepEqual([watcher.isMounted("pdf"), watcher.isMounted("t299"), opened.length, closed], [true, true, 2, []]);
+});
+
+test("a PDF link opened in a new tab mounts once its address is known", async () => {
+  const url = "https://ncert.nic.in/pdf/Textbooks_Primer_Brochure/Textbooks_Primer_Brochure.pdf";
+  const { host, registered, probes } = fakeHost([]);
+  const { docs, opened } = fakeDocs();
+  const watcher = new Watcher(host, docs);
+  await watcher.consider({ id: "t9", url: "about:blank", loading: true });
+  await watcher.consider({ id: "t9", url, loading: true });
+  await watcher.consider({ id: "t9", url, loading: false });
+  assert.equal(registered.length, 1);
+  assert.deepEqual(opened, [["t9", url]]);
+  assert.deepEqual(probes, [], "a .pdf address needs no request to be recognized");
 });
 
 test("repeated updates for the same PDF register once, and a new PDF reuses the slot", async () => {

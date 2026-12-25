@@ -1,55 +1,36 @@
-import { Icon, LiquidGlass, TextInput } from "ardia/widgets";
-import { countLabel } from "../look.ts";
+import { Icon } from "ardia/widgets";
+import { countLabel, px } from "../look.ts";
 import type { DocumentStore } from "../store.ts";
+import { BAR, Divider, Field, GlassBar, Presence, TEXT, ToolbarButton } from "../ui/index.ts";
 
-function Toggle(props: { id: string; label: string; on: boolean; onClick: () => void }) {
-  return (
-    <div
-      key={props.id}
-      class={`flex flex-row items-center justify-center h-7 min-w-[28px] px-1.5 rounded-[10px] cursor-pointer ${props.on ? "bg-accent/15" : "hover:bg-surface-hover"}`}
-      onClick={() => props.onClick()}
-    >
-      <div class={props.on ? "text-xs text-accent font-semibold" : "text-xs text-muted font-medium"}>{props.label}</div>
-    </div>
-  );
-}
-
-function Step(props: { id: string; icon: string; onClick: () => void }) {
-  return (
-    <div key={props.id} class="flex flex-row items-center justify-center size-7 rounded-[10px] cursor-pointer hover:bg-surface-hover" onClick={() => props.onClick()}>
-      <Icon name={props.icon} size={13} color="foreground" />
-    </div>
-  );
-}
-
-export function FindBar(props: { doc: DocumentStore }) {
+export function FindBar(props: { doc: DocumentStore; covered: boolean; lowered: boolean }) {
   const { doc } = props;
   const find = doc.find;
-  const label = countLabel(find);
+  const missing = !!find.query.trim() && find.done && !find.matches.length;
+  const none = !find.matches.length;
+  const y = BAR.top + BAR.drop + (props.lowered ? BAR.drop : 0);
+  const option = (id: string, label: string, name: "caseSensitive" | "wholeWord" | "regex") => <ToolbarButton id={id} label={label} picked={find[name]} active={find[name]} onClick={() => doc.toggleFindOption(name)} />;
   return (
-    <div class="absolute right-4 top-[62px]">
-      <div class="relative h-10 rounded-[14px] overflow-hidden border border-border shadow-md">
-        <LiquidGlass radius={14} />
-        <div class="relative flex flex-row items-center h-full gap-1 pl-3 pr-1.5">
-          <Icon name="magnifyingglass" size={13} color="muted" />
-          <div class="w-[176px] min-w-0">
-            <TextInput
-              value={find.query}
-              placeholder="Find in PDF"
-              onChange={(value: string) => doc.setQuery(value)}
-              onSubmit={() => doc.stepMatch(1)}
-            />
+    <Presence id="find-bar" open={find.open && !props.covered} at={{ y }} away={{ y: y - 8 }} class="absolute right-3">
+      <div onMouseDown={() => doc.blockCanvasPointer()}>
+        <GlassBar>
+          <div class={`flex flex-row items-center justify-center shrink-0 w-[${px(BAR.button)}]`}>
+            <Icon name="magnifyingglass" size={13} color="muted" />
           </div>
-          {label ? <div class="text-xs text-muted whitespace-nowrap">{label}</div> : null}
-          <div class="w-px h-4 bg-border mx-0.5" />
-          <Step id="find-previous" icon="chevron.up" onClick={() => doc.stepMatch(-1)} />
-          <Step id="find-next" icon="chevron.down" onClick={() => doc.stepMatch(1)} />
-          <Toggle id="find-case" label="Aa" on={find.caseSensitive} onClick={() => doc.toggleFindOption("caseSensitive")} />
-          <Toggle id="find-word" label="W" on={find.wholeWord} onClick={() => doc.toggleFindOption("wholeWord")} />
-          <Toggle id="find-regex" label=".*" on={find.regex} onClick={() => doc.toggleFindOption("regex")} />
-          <Step id="find-close" icon="xmark" onClick={() => doc.closeFind()} />
-        </div>
+          <div class="w-[168px] min-w-0">
+            <Field face="bare" focusNonce={find.focusNonce} value={find.query} placeholder="Find in PDF" onChange={(value) => doc.setQuery(value)} onSubmit={() => doc.stepMatch(1)} onCancel={() => doc.closeFind()} />
+          </div>
+          <div class={`w-[68px] pr-1.5 text-right whitespace-nowrap ${missing ? "text-[11px] text-danger" : TEXT.caption}`}>{countLabel(find)}</div>
+          <ToolbarButton id="find-previous" icon="chevron.up" glyph={12} disabled={none} onClick={() => doc.stepMatch(-1)} />
+          <ToolbarButton id="find-next" icon="chevron.down" glyph={12} disabled={none} onClick={() => doc.stepMatch(1)} />
+          <Divider />
+          {option("find-case", "Aa", "caseSensitive")}
+          {option("find-word", "W", "wholeWord")}
+          {option("find-regex", ".*", "regex")}
+          <Divider />
+          <ToolbarButton id="find-close" icon="xmark" glyph={11} onClick={() => doc.closeFind()} />
+        </GlassBar>
       </div>
-    </div>
+    </Presence>
   );
 }

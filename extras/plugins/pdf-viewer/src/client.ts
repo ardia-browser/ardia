@@ -53,6 +53,7 @@ export const MAX_LINE = 16 * 1024 * 1024;
 export const ERROR_TIMEOUT = -32000;
 export const ERROR_EXITED = -32001;
 export const ERROR_UNAVAILABLE = -32002;
+export const ERROR_UNKNOWN_METHOD = -32601;
 export const ERROR_PASSWORD = 1001;
 export const ERROR_BAD_PASSWORD = 1002;
 export const LEGACY_ERROR_PASSWORD = 4010;

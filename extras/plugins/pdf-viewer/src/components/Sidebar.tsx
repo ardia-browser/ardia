@@ -1,227 +1,201 @@
 import { Icon, ScrollView } from "ardia/widgets";
-import { PAPER, PRIMARY, ROW, bytes, imageSrc, kindLabel, middleTruncate, pointsToSize, px } from "../look.ts";
+import { bytes, imageSrc, kindLabel, middleTruncate, paperStyle, pointsToSize, px } from "../look.ts";
+import { listedNotes } from "../note-list.ts";
+import { OUTLINE_ROW, currentOutlineId, outlineRows } from "../outline.ts";
+import type { OutlineRow } from "../outline.ts";
 import type { DocumentStore } from "../store.ts";
-import type { Annot, OutlineItem, SidebarTab } from "../types.ts";
+import { whenLabel } from "../when.ts";
+import { THUMB_FRAME, THUMB_GAP, THUMB_LABEL, THUMB_TOP, THUMB_WIDTH, gridWindow, spacers, stackWindow, thumbHeight, thumbStack } from "../thumbs.ts";
+import type { Annot, SidebarTab } from "../types.ts";
 import type { SetUi, Ui } from "../view-state.ts";
+import { Button, CONTAIN, EmptyNote, IconButton, ListRow, Nearness, Plate, Presence, Press, Rule, SectionLabel, SegmentedControl, Surface, TEXT } from "../ui/index.ts";
 
 type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi };
 type Viewport = { scrollTop: number; viewportHeight: number };
 
-export const THUMB_WIDTH = 148;
-const CARD_GAP = 30;
+export const SIDEBAR_WIDTH = 256;
 
-function Segmented(props: Props) {
-  const { doc } = props;
-  const tabs: Array<{ id: SidebarTab; label: string }> = [
-    { id: "pages", label: "Pages" },
-    { id: "outline", label: "Outline" },
-    { id: "notes", label: "Notes" },
-  ];
-  if (doc.layers.length) tabs.push({ id: "layers", label: "Layers" });
-  tabs.push({ id: "info", label: "Info" });
+export function Spacer(props: { id: string; height: number }) {
   return (
-    <div class="flex flex-row items-center h-8 p-0.5 mx-2 mt-2 mb-1 rounded-lg bg-background border border-border shrink-0">
-      {tabs.map((tab) => (
-        <div
-          key={`tab-${tab.id}`}
-          class={`flex flex-1 flex-row items-center justify-center h-full rounded-md cursor-pointer ${doc.sidebarTab === tab.id ? "bg-surface-hover" : "hover:bg-surface"}`}
-          onClick={() => doc.setSidebarTab(tab.id)}
-        >
-          <div class={doc.sidebarTab === tab.id ? "text-xs text-foreground font-medium" : "text-xs text-muted"}>{tab.label}</div>
-        </div>
+    <div class="flex flex-col shrink-0">
+      {spacers(props.height).map((height, index) => (
+        <div key={`${props.id}-${index}`} class={`w-px shrink-0 h-[${px(height)}]`} />
       ))}
     </div>
   );
 }
 
-function thumbHeights(doc: DocumentStore): number[] {
-  return doc.sizes.map((size) => Math.round((THUMB_WIDTH * size.h) / Math.max(1, size.w)));
-}
-
-export function thumbRange(heights: number[], scrollTop: number, viewHeight: number): [number, number] {
-  let y = 8;
-  let first = -1;
-  let last = heights.length;
-  for (let i = 0; i < heights.length; i++) {
-    const bottom = y + heights[i] + CARD_GAP;
-    if (first < 0 && bottom >= scrollTop - 200) first = i;
-    if (y > scrollTop + viewHeight + 200) {
-      last = i;
-      break;
-    }
-    y = bottom;
-  }
-  return [Math.max(0, first), last];
-}
-
-function PageActions(props: { doc: DocumentStore; page: number }) {
-  const { doc, page } = props;
-  const action = (id: string, icon: string, run: () => void, danger = false) => (
-    <div key={id} class="flex flex-row items-center justify-center size-6 rounded-full cursor-pointer hover:bg-surface-hover" onClick={() => run()}>
-      <Icon name={icon} size={12} color={danger ? "danger" : "foreground"} />
-    </div>
-  );
+function PageActions(props: { doc: DocumentStore; page: number; visible: boolean }) {
+  const { doc, page, visible } = props;
+  const count = doc.sizes.length;
+  const action = (id: string, icon: string, run: () => void, disabled = false, danger = false) => <IconButton id={`page-${id}`} icon={icon} size="s" danger={danger} disabled={disabled} claims onClick={run} />;
   return (
-    <div class="absolute bottom-1.5 left-0 right-0 flex flex-row justify-center">
-      <div class="flex flex-row items-center gap-0.5 p-0.5 rounded-full bg-elevated border border-border shadow-sm">
+    <Presence id={`page-actions-${page}`} open={visible} class="absolute bottom-2 left-0 right-0 flex flex-row justify-center">
+      <Plate round class="p-[2px]">
         {action("rotate-left", "rotate.left", () => void doc.rotatePages([page], -90))}
         {action("rotate-right", "rotate.right", () => void doc.rotatePages([page], 90))}
-        {action("insert", "plus.rectangle.portrait", () => void doc.insertBlank(page))}
-        {action("up", "arrow.up", () => void doc.movePage(page, -1))}
-        {action("down", "arrow.down", () => void doc.movePage(page, 1))}
-        {action("delete", "trash", () => void doc.deletePages([page]), true)}
-      </div>
-    </div>
+        {action("insert", "plus", () => void doc.insertBlank(page))}
+        {action("up", "arrow.up", () => void doc.movePage(page, -1), page === 0)}
+        {action("down", "arrow.down", () => void doc.movePage(page, 1), page >= count - 1)}
+        {action("delete", "trash", () => void doc.deletePages([page]), count < 2, true)}
+      </Plate>
+    </Presence>
   );
 }
 
 function Pages(props: Props) {
   const { doc, ui, setUi } = props;
-  const heights = thumbHeights(doc);
-  const [from, to] = thumbRange(heights, ui.thumbScroll, ui.thumbHeight);
-  void doc.requestThumbs(from, to);
-  const paper = PAPER[doc.paper];
+  const { from, to, before, after } = stackWindow(thumbStack(doc.sizes), ui.thumbScroll - THUMB_TOP, ui.thumbHeight);
+  const paper = paperStyle(doc.paper, doc.themeDark, doc.pageColor);
+  const pages = Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
   return (
     <ScrollView
+      key="sidebar-pages"
       direction="vertical"
       class="flex-1 min-h-0"
       onViewport={(event: Viewport) => {
         if (Math.abs(event.scrollTop - ui.thumbScroll) > 40 || event.viewportHeight !== ui.thumbHeight) setUi({ thumbScroll: event.scrollTop, thumbHeight: event.viewportHeight });
       }}
     >
-      <div class="flex flex-col items-center gap-2 pt-2 pb-6">
-        {heights.map((height, page) => {
+      <div class={`flex flex-col items-center pt-[${px(THUMB_TOP)}] pb-3`}>
+        <Spacer id="thumbs-before" height={before} />
+        {pages.map((page) => {
+          doc.needThumb(page);
           const active = page === doc.page;
-          const visible = page >= from && page < to;
-          const thumb = visible ? doc.thumbs.get(page) : undefined;
+          const hovered = ui.hoveredThumb === page;
+          const thumb = doc.thumbs.get(page);
+          const ring = active ? "border-accent" : hovered ? "border-border" : "border-transparent";
           return (
-            <div
-              key={`thumb-${page}`}
-              class="flex flex-col items-center gap-1 cursor-pointer"
-              onClick={() => doc.goToPage(page)}
-              onHover={(event: { hovered: boolean }) => setUi((current) => ({ hoveredThumb: event.hovered ? page : current.hoveredThumb === page ? null : current.hoveredThumb }))}
-            >
-              <div class={`relative w-[${px(THUMB_WIDTH + 8)}] h-[${px(height + 8)}] p-[2px] rounded-[7px] ${active ? "border-2 border-accent" : "border-2 border-transparent"}`}>
-                <div class={`relative size-full rounded-[3px] overflow-hidden border border-border bg-[${paper.page}]`}>
-                  {thumb && thumb.path ? <img src={imageSrc(thumb.path)} class="absolute left-0 top-0 size-full" /> : null}
-                  {thumb && !thumb.path && thumb.solid ? <div class={`absolute inset-0 bg-[${thumb.solid}]`} /> : null}
+            <Press id={`thumb-${page}`} class={`flex flex-col items-center shrink-0 pb-[${px(THUMB_GAP)}]`} wash="none" yields onHover={(hovered) => setUi((current) => ({ hoveredThumb: hovered ? page : current.hoveredThumb === page ? null : current.hoveredThumb }))} onPress={() => doc.goToPage(page)}>
+              <div class={`relative w-[${px(THUMB_WIDTH + THUMB_FRAME)}] h-[${px(thumbHeight(doc.sizes[page]) + THUMB_FRAME)}] p-[2px] rounded-lg border-2 ${ring}`}>
+                <div class={`relative size-full rounded shadow-sm ${paper.pageBgClass}`}>
+                  {thumb && thumb.path ? <img src={imageSrc(thumb.path)} class="absolute left-0 top-0 size-full rounded" /> : null}
+                  {thumb && !thumb.path && thumb.solid ? <div class={`absolute inset-0 rounded bg-[${thumb.solid}]`} /> : null}
+                  <div class="absolute inset-0 rounded border border-border" />
                 </div>
-                {ui.hoveredThumb === page ? <PageActions doc={doc} page={page} /> : null}
+                <PageActions doc={doc} page={page} visible={hovered} />
               </div>
-              <div class={active ? "text-xs text-accent font-medium" : "text-xs text-muted"}>{`${page + 1}`}</div>
-            </div>
+              <div class={`flex flex-row items-end justify-center h-[${px(THUMB_LABEL)}] text-[11px] ${active ? "font-semibold text-accent" : "font-medium text-muted"}`}>{`${page + 1}`}</div>
+            </Press>
           );
         })}
+        <Spacer id="thumbs-after" height={after} />
       </div>
     </ScrollView>
   );
 }
 
-function OutlineRows(props: Props & { items: OutlineItem[]; depth: number }) {
-  const { doc, ui, setUi, items, depth } = props;
+function OutlineLine(props: Props & { row: OutlineRow; current: boolean }) {
+  const { doc, ui, setUi, current } = props;
+  const { item, depth, open } = props.row;
   return (
-    <div class="flex flex-col">
-      {items.map((item) => {
-        const open = ui.outlineOpen[item.id] ?? depth === 0;
-        const current = item.page !== null && item.page === doc.page;
-        return (
-          <div key={item.id} class="flex flex-col">
-            <div class={`${ROW} pl-[${px(depth * 12 + 4)}] ${current ? "bg-accent/15" : ""}`}>
-              {item.children.length ? (
-                <div class="flex items-center justify-center size-4 cursor-pointer" onClick={() => setUi({ outlineOpen: { ...ui.outlineOpen, [item.id]: !open } })}>
-                  <Icon name={open ? "chevron.down" : "chevron.right"} size={10} color="muted" />
-                </div>
-              ) : (
-                <div class="size-4" />
-              )}
-              <div
-                class={`flex-1 min-w-0 truncate text-sm ${current ? "text-accent" : "text-foreground"}`}
-                onClick={() => {
-                  if (item.page !== null) doc.goToPage(item.page);
-                  else if (item.url) void doc.followLink({ rect: { x: 0, y: 0, w: 0, h: 0 }, page: null, url: item.url, point: null });
-                }}
-              >
-                {item.title}
-              </div>
-              {item.page !== null ? <div class="text-xs text-muted">{`${item.page + 1}`}</div> : null}
-            </div>
-            {open && item.children.length ? <OutlineRows {...props} items={item.children} depth={depth + 1} /> : null}
-          </div>
-        );
-      })}
-    </div>
+    <Press
+      id={item.id}
+      class={`flex flex-row items-center gap-1 shrink-0 h-[${px(OUTLINE_ROW)}] pr-2.5 rounded-lg pl-[${px(Math.min(depth, 6) * 12 + 4)}]`}
+      wash={current ? "on" : "rest"}
+      yields
+      onPress={() => {
+        if (item.page !== null || item.url) void doc.followLink(item);
+        else if (item.children.length) setUi({ outlineOpen: { ...ui.outlineOpen, [item.id]: !open } });
+      }}
+    >
+      {item.children.length ? (
+        <Press id={`${item.id}-toggle`} class="flex flex-row items-center justify-center size-5 shrink-0 rounded" claims onPress={() => setUi({ outlineOpen: { ...ui.outlineOpen, [item.id]: !open } })}>
+          <Icon name={open ? "chevron.down" : "chevron.right"} size={9} color="muted" />
+        </Press>
+      ) : (
+        <div class="size-5 shrink-0" />
+      )}
+      <div class={`flex-1 min-w-0 truncate text-[13px] text-foreground ${current || depth === 0 ? "font-medium" : ""}`}>{item.title}</div>
+      {item.page !== null ? <div class={`shrink-0 ${TEXT.caption}`}>{`${item.page + 1}`}</div> : null}
+    </Press>
   );
 }
 
 function Outline(props: Props) {
-  const { doc } = props;
-  if (doc.outline === null || doc.outlineLoading) {
-    return <div class="px-4 py-6 text-sm text-muted">{doc.outlineLoading ? "Reading the outline…" : "Loading…"}</div>;
-  }
+  const { doc, ui, setUi } = props;
+  if (doc.outline === null || doc.outlineLoading) return <EmptyNote icon="list.bullet" title="Reading the outline…" />;
   if (!doc.outline.length) {
     return (
-      <div class="flex flex-col items-start gap-3 px-4 py-6">
-        <div class="text-sm text-foreground font-medium">No outline</div>
-        <div class="text-xs text-muted">This PDF has no bookmarks. Darkline can find its headings and build one.</div>
-        <div class={PRIMARY} onClick={() => void doc.loadOutline(true)}>
-          Generate outline
-        </div>
-      </div>
+      <EmptyNote icon="list.bullet" title="No Outline" detail="This PDF has no bookmarks. One can be built from its headings.">
+        <Button id="outline-build" label="Build Outline" kind="primary" small onClick={() => void doc.loadOutline(true)} />
+      </EmptyNote>
     );
   }
+  const rows = outlineRows(doc.outline, ui.outlineOpen);
+  const seen = gridWindow(rows.length, 1, OUTLINE_ROW, ui.outlineScroll, ui.thumbHeight);
+  const current = currentOutlineId(doc.outline, doc.page);
   return (
-    <ScrollView direction="vertical" class="flex-1 min-h-0">
-      <div class="px-2 pb-6">
-        <OutlineRows {...props} items={doc.outline} depth={0} />
+    <ScrollView
+      key="sidebar-outline"
+      direction="vertical"
+      class="flex-1 min-h-0"
+      onViewport={(event: Viewport) => {
+        if (Math.abs(event.scrollTop - ui.outlineScroll) > 40 || event.viewportHeight !== ui.thumbHeight) setUi({ outlineScroll: event.scrollTop, thumbHeight: event.viewportHeight });
+      }}
+    >
+      <div class="flex flex-col px-2 pb-3">
+        <Spacer id="outline-before" height={seen.before} />
+        {rows.slice(seen.from, seen.to).map((row) => (
+          <OutlineLine {...props} row={row} current={row.item.id === current} />
+        ))}
+        <Spacer id="outline-after" height={seen.after} />
       </div>
     </ScrollView>
   );
 }
 
-function NoteRow(props: { doc: DocumentStore; annot: Annot }) {
-  const { doc, annot } = props;
-  const excerpt = annot.contents.trim() || kindLabel(annot.kind);
+function NoteRow(props: { doc: DocumentStore; annot: Annot; height: number }) {
+  const { doc, annot, height } = props;
+  const text = annot.contents.trim();
+  const detail = [text ? annot.author ?? kindLabel(annot.kind) : annot.author, annot.resolved ? "Resolved" : whenLabel(annot.modified, Date.now())].filter(Boolean).join(" · ");
+  const chosen = doc.focusedNote === annot.id || doc.draft?.annotId === annot.id || doc.selectedAnnot?.id === annot.id;
   return (
-    <div key={`annot-${annot.id}`} class="flex flex-row items-start gap-2 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-surface-hover" onClick={() => (annot.kind === "note" || annot.kind === "text" ? doc.editAnnot(annot) : doc.goToPage(annot.page))}>
-      <div class={`mt-1 size-2.5 rounded-full shrink-0 bg-[${annot.color}]`} />
+    <Press
+      id={`annot-${annot.id}`}
+      class={`flex flex-row items-start gap-2.5 shrink-0 h-[${px(height)}] overflow-hidden pl-2.5 pr-1.5 py-2 rounded-lg`}
+      wash={chosen ? "on" : "rest"}
+      yields
+      onHover={(hovered) => {
+        if (hovered) doc.hoverNote(annot.id);
+        else if (doc.hoveredNote === annot.id) doc.hoverNote(null);
+      }}
+      onPress={() => doc.selectMark(annot.id)}
+    >
+      <div class={`mt-[5px] size-2 shrink-0 rounded-full border border-border bg-[${annot.color}]`} />
       <div class="flex flex-col flex-1 min-w-0 gap-0.5">
-        <div class="text-xs text-muted">{kindLabel(annot.kind)}</div>
-        <div class="text-sm text-foreground line-clamp-3">{excerpt}</div>
+        <div class={`line-clamp-3 leading-[18px] text-[13px] ${annot.resolved ? "text-muted" : "text-foreground"}`}>{text || kindLabel(annot.kind)}</div>
+        {detail ? <div class={`truncate ${TEXT.caption}`}>{detail}</div> : null}
       </div>
-      <div class="flex items-center justify-center size-6 rounded-full shrink-0 cursor-pointer hover:bg-surface" onClick={() => void doc.deleteAnnot(annot.id)}>
-        <Icon name="trash" size={11} color="muted" />
-      </div>
-    </div>
+      <IconButton id={`annot-delete-${annot.id}`} icon="trash" size="s" claims onClick={() => void doc.deleteAnnot(annot.id)} />
+    </Press>
   );
 }
 
 function Notes(props: Props) {
-  const { doc } = props;
-  const annots = doc.annots.filter((annot) => annot.kind !== "link" && annot.kind !== "widget" && annot.kind !== "popup");
-  if (!annots.length) {
-    return (
-      <div class="flex flex-col gap-2 px-4 py-6">
-        <div class="text-sm text-foreground font-medium">No notes yet</div>
-        <div class="text-xs text-muted">Highlights, notes and drawings you add show up here.</div>
-      </div>
-    );
-  }
-  const pages = [...new Set(annots.map((annot) => annot.page))].sort((a, b) => a - b);
+  const { doc, ui, setUi } = props;
+  const { rows, stack } = listedNotes(doc.annots);
+  if (!rows.length) return <EmptyNote icon="note.text" title="No Notes Yet" detail="Highlights, notes, drawings and signatures you add show up here." />;
+  const seen = stackWindow(stack, ui.notesScroll, ui.thumbHeight);
   return (
-    <ScrollView direction="vertical" class="flex-1 min-h-0">
-      <div class="flex flex-col gap-1 px-2 pb-6">
-        {pages.map((page) => (
-          <div key={`notes-${page}`} class="flex flex-col">
-            <div class="flex flex-row items-center justify-between px-2 pt-3 pb-1">
-              <div class="text-xs text-muted font-medium cursor-pointer" onClick={() => doc.goToPage(page)}>{`Page ${page + 1}`}</div>
-            </div>
-            {annots
-              .filter((annot) => annot.page === page)
-              .map((annot) => (
-                <NoteRow doc={doc} annot={annot} />
-              ))}
-          </div>
-        ))}
+    <ScrollView
+      key="sidebar-notes"
+      direction="vertical"
+      class="flex-1 min-h-0"
+      onViewport={(event: Viewport) => {
+        if (Math.abs(event.scrollTop - ui.notesScroll) > 40 || event.viewportHeight !== ui.thumbHeight) setUi({ notesScroll: event.scrollTop, thumbHeight: event.viewportHeight });
+      }}
+    >
+      <div class="flex flex-col px-2 pb-3">
+        <Spacer id="notes-before" height={seen.before} />
+        {rows.slice(seen.from, seen.to).map((row) =>
+          row.annot ? (
+            <NoteRow key={`note-${row.annot.id}`} doc={doc} annot={row.annot} height={row.height} />
+          ) : (
+            <Press id={`notes-${row.page}`} class={`flex flex-col justify-end shrink-0 h-[${px(row.height)}] px-2.5 pb-1 ${TEXT.heading}`} wash="none" onPress={() => doc.goToPage(row.page)}>{`Page ${row.page + 1}`}</Press>
+          ),
+        )}
+        <Spacer id="notes-after" height={seen.after} />
       </div>
     </ScrollView>
   );
@@ -230,23 +204,22 @@ function Notes(props: Props) {
 function Layers(props: Props) {
   const { doc } = props;
   return (
-    <div class="flex flex-col gap-0.5 px-2 py-2">
-      {doc.layers.map((layer) => (
-        <div key={`layer-${layer.id}`} class={ROW} onClick={() => void doc.toggleLayer(layer.id)}>
-          <Icon name={layer.visible ? "eye" : "eye.slash"} size={13} color={layer.visible ? "foreground" : "muted"} />
-          <div class={`flex-1 min-w-0 truncate text-sm ${layer.visible ? "text-foreground" : "text-muted"}`}>{layer.name}</div>
-        </div>
-      ))}
-    </div>
+    <ScrollView key="sidebar-layers" direction="vertical" class="flex-1 min-h-0">
+      <div class="flex flex-col px-2 pb-3">
+        {doc.layers.map((layer) => (
+          <ListRow id={`layer-${layer.id}`} icon={layer.visible ? "eye" : "eye.slash"} label={layer.name} muted={!layer.visible} checked={layer.visible} onClick={() => void doc.toggleLayer(layer.id)} />
+        ))}
+      </div>
+    </ScrollView>
   );
 }
 
 function Fact(props: { label: string; value: string | null }) {
   if (!props.value) return null;
   return (
-    <div class="flex flex-row gap-2 px-2 py-1">
-      <div class="w-[72px] shrink-0 text-xs text-muted">{props.label}</div>
-      <div class="flex-1 min-w-0 text-xs text-foreground">{props.value}</div>
+    <div class="flex flex-row gap-2 px-2 py-[5px]">
+      <div class={`w-[68px] shrink-0 ${TEXT.quiet}`}>{props.label}</div>
+      <div class="flex-1 min-w-0 text-[12px] text-foreground">{props.value}</div>
     </div>
   );
 }
@@ -255,10 +228,15 @@ function Info(props: Props) {
   const { doc } = props;
   const info = doc.info;
   const size = doc.sizes[doc.page];
+  const actions = [
+    { id: "ocr", icon: "text.viewfinder", label: "Recognize Text on This Page", run: () => void doc.runOcr(doc.page) },
+    { id: "markdown", icon: "doc.plaintext", label: "Export as Markdown…", run: () => void doc.exportMarkdown() },
+    { id: "print", icon: "printer", label: "Print…", run: () => void doc.print() },
+  ];
   return (
-    <ScrollView direction="vertical" class="flex-1 min-h-0">
-      <div class="flex flex-col gap-1 px-2 py-2 pb-6">
-        <div class="px-2 pt-1 pb-2 text-sm font-semibold text-foreground">{middleTruncate(doc.name, 34)}</div>
+    <ScrollView key="sidebar-info" direction="vertical" class="flex-1 min-h-0">
+      <div class="flex flex-col px-2 pb-3">
+        <div class={`px-2 pt-1 pb-1.5 ${TEXT.strong}`}>{middleTruncate(doc.name, 30)}</div>
         <Fact label="Title" value={info?.title ?? null} />
         <Fact label="Author" value={info?.author ?? null} />
         <Fact label="Subject" value={info?.subject ?? null} />
@@ -267,32 +245,17 @@ function Info(props: Props) {
         <Fact label="Made with" value={info?.producer ?? null} />
         <Fact label="Security" value={info?.encrypted ? "Password protected" : null} />
         {doc.attachments.length ? (
-          <div class="flex flex-col gap-0.5 pt-3">
-            <div class="px-2 pb-1 text-xs text-muted font-medium">Attachments</div>
+          <div class="flex flex-col pt-2">
+            <SectionLabel text="Attachments" />
             {doc.attachments.map((file) => (
-              <div key={`file-${file.name}`} class={ROW} onClick={() => void doc.saveAttachment(file.name)}>
-                <Icon name="paperclip" size={12} color="muted" />
-                <div class="flex-1 min-w-0 truncate text-sm text-foreground">{middleTruncate(file.name, 28)}</div>
-                <div class="text-xs text-muted">{bytes(file.size)}</div>
-              </div>
+              <ListRow id={`file-${file.index}`} icon="paperclip" label={middleTruncate(file.name, 24)} detail={bytes(file.size)} onClick={() => void doc.saveAttachment(file.name)} />
             ))}
           </div>
         ) : null}
-        <div class="flex flex-col gap-0.5 pt-3">
-          <div class="px-2 pb-1 text-xs text-muted font-medium">Actions</div>
-          <div class={ROW} onClick={() => void doc.exportMarkdown()}>
-            <Icon name="doc.richtext" size={12} color="muted" />
-            <div class="text-sm text-foreground">Export as Markdown…</div>
-          </div>
-          <div class={ROW} onClick={() => void doc.runOcr(doc.page)}>
-            <Icon name="text.viewfinder" size={12} color="muted" />
-            <div class="text-sm text-foreground">Recognize text on this page</div>
-          </div>
-          <div class={ROW} onClick={() => void doc.print()}>
-            <Icon name="printer" size={12} color="muted" />
-            <div class="text-sm text-foreground">Print…</div>
-          </div>
-        </div>
+        <Rule class="mx-2 my-2" />
+        {actions.map((action) => (
+          <ListRow id={`info-${action.id}`} icon={action.icon} label={action.label} onClick={action.run} />
+        ))}
       </div>
     </ScrollView>
   );
@@ -301,14 +264,26 @@ function Info(props: Props) {
 export function Sidebar(props: Props) {
   const { doc } = props;
   const tab = doc.sidebarTab === "layers" && !doc.layers.length ? "pages" : doc.sidebarTab;
+  const choices: Array<{ id: SidebarTab; label: string }> = [
+    { id: "pages", label: "Pages" },
+    { id: "outline", label: "Outline" },
+    { id: "notes", label: "Notes" },
+    ...(doc.layers.length ? [{ id: "layers" as const, label: "Layers" }] : []),
+    { id: "info", label: "Info" },
+  ];
   return (
-    <div class="flex flex-col w-[236px] h-full shrink-0 border-r border-border bg-surface">
-      <Segmented {...props} />
-      {tab === "pages" ? <Pages {...props} /> : null}
-      {tab === "outline" ? <Outline {...props} /> : null}
-      {tab === "notes" ? <Notes {...props} /> : null}
-      {tab === "layers" ? <Layers {...props} /> : null}
-      {tab === "info" ? <Info {...props} /> : null}
+    <div key="sidebar" class="size-full" onHover={(event: { hovered: boolean }) => doc.hoverSidebar(event.hovered)} onMouseDown={() => doc.blockCanvasPointer()}>
+      <Surface role="sidebar" class={`${CONTAIN} flex flex-col size-full pb-1.5`}>
+        <Nearness />
+        <div class="flex flex-row justify-center py-[7px] shrink-0">
+          <SegmentedControl id="sidebar-tabs" dense value={tab} choices={choices} width={SIDEBAR_WIDTH - 16} onSelect={(next) => doc.setSidebarTab(next)} />
+        </div>
+        {tab === "pages" ? <Pages {...props} /> : null}
+        {tab === "outline" ? <Outline {...props} /> : null}
+        {tab === "notes" ? <Notes {...props} /> : null}
+        {tab === "layers" ? <Layers {...props} /> : null}
+        {tab === "info" ? <Info {...props} /> : null}
+      </Surface>
     </div>
   );
 }

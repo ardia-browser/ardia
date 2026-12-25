@@ -57,6 +57,14 @@
         "title": "Print PDF"
       },
       {
+        "id": "pdf-viewer.back",
+        "title": "Go Back in PDF"
+      },
+      {
+        "id": "pdf-viewer.forward",
+        "title": "Go Forward in PDF"
+      },
+      {
         "id": "pdf-viewer.zoomIn",
         "title": "Zoom In PDF"
       },

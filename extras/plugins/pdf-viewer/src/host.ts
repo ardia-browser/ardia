@@ -1,13 +1,25 @@
 import { exit, kill, output, spawn, write } from "ardia/process";
-import { exists, mkdir, paths, pickFile, printFile, remove, saveFile } from "ardia/fs";
+import { exists, mkdir, paths, pickFile, printFile, readDir, readText as readFile, remove, rename, saveFile, stat } from "ardia/fs";
 import { fetchToFile } from "ardia/net";
-import { contentType, list, navigate, open, saveDocument } from "ardia/tabs";
+import * as tabs from "ardia/tabs";
+import { activate, contentType, list, navigate, open } from "ardia/tabs";
+import { call } from "ardia/browser";
+import * as widgets from "ardia/widgets";
 import { registerSlot, unregister } from "ardia/chrome";
-import { writeText } from "ardia/clipboard";
+import { readText, writeText } from "ardia/clipboard";
 import { get, set } from "ardia/storage";
+import { register, unregister as release } from "ardia/shortcuts";
+import { changed as themeChanged, current as currentTheme, isDark as themeIsDark } from "ardia/theme";
 import { DarklineClient, isWindowsPath, joinPath, resolveLaunch } from "./client.ts";
 import { fileUrlOf } from "./detect.ts";
+import { GlassWatch } from "./glass.ts";
+import { StillWatch } from "./still.ts";
+import { Claims, claimsFor } from "./claims.ts";
+import { Commands, download, removeLeftovers } from "./download.ts";
+import type { DownloadPorts } from "./download.ts";
 import type { Exited, Output, ProcessPort } from "./client.ts";
+import { SplitSearch } from "./split.ts";
+import type { SplitPorts, TabRow } from "./split.ts";
 import { Registry, sharedRegistry } from "./store.ts";
 import type { Services } from "./store.ts";
 import { Watcher } from "./watcher.ts";
@@ -25,11 +37,32 @@ const port: ProcessPort = {
   },
 };
 
+const downloads: DownloadPorts = {
+  fetchToFile: (url, path, options) => fetchToFile(url, path, options),
+  mkdir: (path) => mkdir(path, { recursive: true }),
+  rename: (from, to) => rename(from, to),
+  removeAll: (path) => remove(path, { recursive: true }),
+  sizes: async (dir) => {
+    const files = (await readDir(dir)) as Array<{ name: string; kind: string }>;
+    return Promise.all(files.filter((file) => file.kind === "file").map(async (file) => ((await stat(joinPath(dir, file.name))) as { size: number }).size));
+  },
+  commands: new Commands(port),
+  defer: (run, ms) => setTimeout(run, ms),
+  cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export function clearLeftovers(): Promise<void> {
+  const holder = globalThis as unknown as { __darklinePdfCleared?: Promise<void> };
+  holder.__darklinePdfCleared ??= removeLeftovers(paths().storageDir, downloads.removeAll);
+  return holder.__darklinePdfCleared;
+}
+
 let staging: Promise<string> | null = null;
 
 function stagingDir(): Promise<string> {
   if (!staging) {
     staging = (async () => {
+      await clearLeftovers();
       const dir = joinPath(paths().storageDir, "documents");
       await mkdir(dir, { recursive: true }).catch(() => {});
       return dir;
@@ -38,11 +71,48 @@ function stagingDir(): Promise<string> {
   return staging;
 }
 
+const splits = new SplitSearch({
+  ...(tabs as unknown as Pick<SplitPorts, "openInSplit" | "searchUrl">),
+  tabs: () => list() as TabRow[],
+  open: (url, options) => open(url, options),
+  activate: (tabId) => activate(tabId),
+  call: (method, params) => call(method, params),
+});
+
+const glass = new GlassWatch({
+  style: async () => ((await call("settings.get", { keys: ["interfaceStyle"] })) as { interfaceStyle?: unknown } | null)?.interfaceStyle,
+  system: async () => readFile("/System/Library/CoreServices/SystemVersion.plist"),
+  now: () => Date.now(),
+  changed: () => {
+    for (const doc of registry().docs.values()) doc.changed();
+  },
+});
+
+let stills: StillWatch | null = null;
+
+const stillWatch = (): StillWatch =>
+  (stills ??= new StillWatch({
+    platform: isMac() ? "macos" : isWindowsPath(paths().storageDir) ? "windows" : "linux",
+    run: async (command, args) => (await downloads.commands.run(command, args, () => {})).stdout,
+    now: () => Date.now(),
+  }));
+
+const claims = new Claims({ register: (command, keys) => register(command, keys, {}), unregister: (command) => release(command) });
+
+export function claimKeys(): void {
+  const docs = registry();
+  const doc = docs.activeTabId ? docs.get(docs.activeTabId) : null;
+  void claims.sync(doc?.status === "ready" ? claimsFor(docs.bindings, doc.canDuplicate()) : []);
+}
+
+export function followGlass(atOnce = false): void {
+  if ((widgets as { LiquidGlass?: { acceptsChildren?: unknown } }).LiquidGlass?.acceptsChildren !== true) void glass.look(atOnce);
+}
+
 function services(engine: DarklineClient): Services {
   return {
     engine,
-    saveDocument: (tabId: string, path: string) => saveDocument(tabId, path),
-    fetchToFile: (url: string, path: string) => fetchToFile(url, path, { timeoutMs: 120000 }),
+    download: (url, path, watch) => download(downloads, url, path, watch),
     stagingPath: async (name: string) => joinPath(await stagingDir(), name),
     remove: (path: string) => remove(path, {}),
     readPref: (key: string) => get(key),
@@ -54,9 +124,46 @@ function services(engine: DarklineClient): Services {
       if (!printed || printed.ok !== true) throw new Error("The system couldn't print this PDF.");
     },
     openUrl: (url: string) => open(url, {}),
+    searchBeside: (tabId: string, query: string) => splits.search(tabId, query),
+    drawsText: typeof (widgets as { SelectableText?: unknown }).SelectableText !== "function",
     defer: (run: () => void, ms: number) => setTimeout(run, ms),
     cancel: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     now: () => Date.now(),
+    isDark: () => {
+      try {
+        return !!themeIsDark();
+      } catch {
+        return false;
+      }
+    },
+    isMac: () => isMac(),
+    stillness: () => stillWatch().look(),
+    themePane: () => {
+      try {
+        const pane = (currentTheme() as { tokens?: Record<string, unknown> } | null)?.tokens?.pane;
+        return typeof pane === "string" ? pane : null;
+      } catch {
+        return null;
+      }
+    },
+    themeInk: () => {
+      try {
+        const ink = (currentTheme() as { tokens?: Record<string, unknown> } | null)?.tokens?.foreground;
+        return typeof ink === "string" ? ink : null;
+      } catch {
+        return null;
+      }
+    },
+    onThemeChange: (listener: (dark: boolean) => void) => {
+      try {
+        themeChanged.on((info: { dark?: boolean } | null) => {
+          listener(!!info?.dark);
+          followGlass(true);
+        });
+      } catch {
+        return;
+      }
+    },
   };
 }
 
@@ -65,6 +172,7 @@ export function registry(): Registry {
     const engine = new DarklineClient({
       port,
       launch: async () => {
+        await clearLeftovers();
         const where = paths();
         const launch = await resolveLaunch(where, (path: string) => exists(path));
         await mkdir(launch.args[1], { recursive: true }).catch(() => {});
@@ -105,6 +213,37 @@ export async function pickPdfs(): Promise<string[]> {
   return Array.isArray(picked) ? picked : [];
 }
 
+export async function pickSinglePdf(title = "Choose PDF"): Promise<string | null> {
+  const picked = await pickFile({ title, extensions: ["pdf"], multiple: false }).catch(() => []);
+  return Array.isArray(picked) && picked[0] ? picked[0] : null;
+}
+
+export async function pickImages(multiple = true): Promise<string[]> {
+  const picked = await pickFile({
+    title: multiple ? "Choose Images" : "Choose Image",
+    extensions: ["jpg", "jpeg", "png", "webp", "gif", "tif", "tiff", "heic"],
+    multiple,
+  }).catch(() => []);
+  return Array.isArray(picked) ? picked : [];
+}
+
+export async function chooseSaveFile(defaultName: string, extensions: string[] = ["pdf"]): Promise<string | null> {
+  return saveFile({ title: "Save", defaultName, extensions }).catch(() => null);
+}
+
+export async function chooseOutputDir(defaultPrefix = "split"): Promise<string | null> {
+  const picked = await saveFile({ title: "Choose output folder", defaultName: `${defaultPrefix}-part-1.pdf`, extensions: ["pdf"] }).catch(() => null);
+  if (!picked) return null;
+  const normalized = picked.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  const root = idx === 0 || (idx === 2 && normalized[1] === ":");
+  return idx < 0 ? picked : picked.slice(0, root ? idx + 1 : idx);
+}
+
+export async function openFile(path: string): Promise<void> {
+  await open(fileUrlOf(path), {}).catch(() => {});
+}
+
 export async function openPicked(replaceTabId: string | null): Promise<number> {
   const files = await pickPdfs();
   let opened = 0;
@@ -123,14 +262,26 @@ export async function openPicked(replaceTabId: string | null): Promise<number> {
 
 let macCache: boolean | null = null;
 
-export function isMac(): boolean {
-  if (macCache !== null) return macCache;
+function detectMac(): boolean {
   try {
     const where = paths();
     const home = where.homeDir ?? "";
-    macCache = !isWindowsPath(where.pluginDir) && (home.startsWith("/Users/") || (where.dataDir ?? "").includes("/Library/"));
+    return !isWindowsPath(where.pluginDir) && (home.startsWith("/Users/") || (where.dataDir ?? "").includes("/Library/"));
   } catch {
-    macCache = true;
+    return true;
   }
+}
+
+export function isMac(): boolean {
+  macCache ??= detectMac();
   return macCache;
+}
+
+export async function pastedText(): Promise<string> {
+  const text = (await readText()) as unknown;
+  return typeof text === "string" ? text : "";
+}
+
+export function wheelImage(): string {
+  return joinPath(joinPath(paths().pluginDir, "assets"), "wheel.png");
 }

@@ -1,8 +1,10 @@
-use crate::commands::{COMMANDS, Command, DESKTOP_KEYS};
+use crate::commands::{COMMANDS, DESKTOP_KEYS};
 use crate::ids::ProfileId;
 use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+
+mod profile_keys;
 
 #[cfg(test)]
 mod shipped_keys;
@@ -455,37 +457,7 @@ pub fn default_sources_hiding(
             });
         }
     }
-    let mut numbered = 0;
-    for profile in profiles {
-        let keys = if numbered < PROFILE_SHORTCUTS && !hidden(profile) {
-            numbered += 1;
-            let digit = char::from_digit(numbered as u32, 10).unwrap_or('1');
-            let modifiers = if platform.is_mac() {
-                Modifiers {
-                    control: true,
-                    ..Modifiers::NONE
-                }
-            } else {
-                Modifiers {
-                    option: true,
-                    ..Modifiers::NONE
-                }
-            };
-            vec![Shortcut::new(Key::Char(digit), modifiers)]
-        } else {
-            Vec::new()
-        };
-        sources.push(ShortcutSource {
-            id: format!("{}:{profile}", Command::SwitchProfile.id()),
-            keys,
-            fixed: false,
-        });
-        sources.push(ShortcutSource {
-            id: format!("{}:{profile}", Command::NewLittleArdia.id()),
-            keys: Vec::new(),
-            fixed: false,
-        });
-    }
+    sources.extend(profile_keys::sources(platform, profiles, hidden));
     sources
 }
 
@@ -1152,14 +1124,14 @@ mod tests {
         for platform in crate::platform::Platform::ALL {
             let sources = default_sources(platform, &[]);
             let mut overrides = IndexMap::new();
-            for command in Command::ALL {
+            for command in crate::commands::Command::ALL {
                 if command.refusal_on(platform).is_some() {
                     set_override(&mut overrides, command.id(), Some(&glyph("⌘T")));
                 }
             }
             let map = ShortcutMap::resolve(&sources, &overrides);
             assert_eq!(map.command_for(&glyph("⌘T")), Some("newTab"));
-            for command in Command::ALL {
+            for command in crate::commands::Command::ALL {
                 assert_eq!(
                     map.bindings_for(command.id()).is_some(),
                     command.refusal_on(platform).is_none(),

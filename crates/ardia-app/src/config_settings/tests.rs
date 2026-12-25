@@ -172,7 +172,7 @@ fn a_profile_shortcut_is_kept_unless_it_is_the_default_among_shown_profiles() {
     let mut state = ardia_state::BrowserState::default();
     for id in [&hidden, &shown] {
         let profile = ardia_state::profiles::Profile {
-            hidden: *id == hidden,
+            visibility: (*id == hidden).into(),
             ..ardia_state::profiles::Profile::new(
                 id.clone(),
                 "Profile",

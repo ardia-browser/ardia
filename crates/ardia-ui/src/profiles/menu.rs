@@ -66,14 +66,11 @@ pub fn profile_item_menu(
                 .entry()
         })
         .collect();
-    let hide = MenuItem::new("profile-hide", hide_title(found.hidden))
-        .icon(if found.hidden {
-            Icon::Eye
-        } else {
-            Icon::EyeSlash
-        })
-        .enabled(found.hidden || state.can_hide_profile(profile));
-    let hide = hide_msgs(profile, !found.hidden)
+    let hidden = found.visibility.is_hidden();
+    let hide = MenuItem::new("profile-hide", hide_title(hidden))
+        .icon(if hidden { Icon::Eye } else { Icon::EyeSlash })
+        .enabled(hidden || state.can_hide_profile(profile));
+    let hide = hide_msgs(profile, !hidden)
         .into_iter()
         .fold(hide, MenuItem::msg)
         .entry();

@@ -1,3 +1,4 @@
+use crate::hidden_profiles::ProfileVisibility;
 use crate::ids::{ContainerId, DEFAULT_PROFILE_ID, ProfileId};
 use crate::json::{self, Fields};
 use crate::model::Millis;
@@ -241,12 +242,11 @@ pub struct Profile {
     )]
     pub switcher_dot: bool,
     #[serde(
+        rename = "hidden",
         default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
+        skip_serializing_if = "ProfileVisibility::is_shown"
     )]
-    pub hidden: bool,
+    pub visibility: ProfileVisibility,
     #[serde(deserialize_with = "json::millis", default)]
     pub created_at: Millis,
     #[serde(
@@ -334,7 +334,7 @@ impl Profile {
             color: ColorChoice::Preset(color),
             icon: None,
             switcher_dot: false,
-            hidden: false,
+            visibility: ProfileVisibility::Shown,
             created_at,
             data_id: None,
             theme: None,

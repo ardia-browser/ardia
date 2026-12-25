@@ -35,7 +35,7 @@ fn row(s: &BrowserState, id: &ProfileId) -> Value {
         "sharesDataWith": shares,
         "shareTopApps": p.share_top_apps,
         "syncTabs": p.sync_tabs,
-        "hidden": p.hidden,
+        "hidden": p.visibility.is_hidden(),
         "pinnedCollapsed": p.pinned_collapsed.unwrap_or(false),
         "createdAt": p.created_at,
     })

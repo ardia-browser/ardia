@@ -168,21 +168,6 @@ pub fn moved_order(ids: &[ProfileId], from: usize, to: usize) -> Vec<ProfileId> 
     out
 }
 
-fn around_hidden(everyone: &[ProfileId], shown: Vec<ProfileId>) -> Vec<ProfileId> {
-    let mut next = shown.iter();
-    everyone
-        .iter()
-        .filter_map(|id| {
-            if shown.contains(id) {
-                next.next()
-            } else {
-                Some(id)
-            }
-        })
-        .cloned()
-        .collect()
-}
-
 #[derive(Clone, Debug)]
 struct Reorder {
     id: ProfileId,
@@ -447,7 +432,10 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
                 ardia_telemetry::counts::count("profile_dot_reorders");
                 emit.send(
                     Msg::Store(Action::ReorderProfiles {
-                        order: around_hidden(&everyone, moved_order(&ids, from, to)),
+                        order: ardia_state::hidden_profiles::around_hidden(
+                            &everyone,
+                            moved_order(&ids, from, to),
+                        ),
                     }),
                     window,
                     cx,

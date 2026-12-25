@@ -811,7 +811,6 @@ pub const ROWS: &[Row] = &[
         .explains("History, cookies, site data and cached files for this profile.")
         .keys("clear history cookies cache delete data"),
     row("profiles.hideProfile", Profiles, "Data", "Hide profile", Control::Custom(C::ProfileHidden))
-        .explains("Hidden profiles stay out of the profile switcher. Their tabs and data are kept.")
         .keys("hide profile show profile unhide hidden profiles switcher dots archive"),
     row("profiles.deleteProfile", Profiles, "Data", "Delete profile", Button("Delete…", Act::DeleteProfile))
         .explains("Removes its tabs, history, bookmarks and site data."),

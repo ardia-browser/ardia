@@ -649,9 +649,9 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "profiles.icon"
         | "profiles.syncThisProfile"
         | "profiles.clearBrowsingData"
-        | "profiles.hideProfile"
         | "profiles.deleteProfile"
         | "profiles.shareTopApps" => crate::settings::profiles::description(view, row.id),
+        "profiles.hideProfile" => crate::settings::hide_profile::description(view),
         _ => None,
     };
     match dynamic {
@@ -2738,7 +2738,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         }
         Custom::ProfileIcon => crate::settings::profiles::icon_control(view),
         Custom::ProfileSync => crate::settings::profiles::sync_toggle(view),
-        Custom::ProfileHidden => crate::settings::profiles::hide_control(view),
+        Custom::ProfileHidden => crate::settings::hide_profile::control(view),
         Custom::ProfileName => {
             crate::primitives::controls::text_field(&view.profile_name, &view.look.p, false)
                 .debug_selector(|| "profile-name".into())

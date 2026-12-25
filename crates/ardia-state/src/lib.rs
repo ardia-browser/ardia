@@ -25,6 +25,7 @@ pub mod group_names;
 pub mod group_panel;
 pub mod group_unload;
 pub mod groups;
+pub mod hidden_profiles;
 pub mod history;
 pub use ardia_omnibox::host_idn;
 pub mod ids;

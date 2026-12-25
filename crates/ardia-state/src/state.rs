@@ -13,7 +13,7 @@ use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
 use crate::persistence::session::SessionData;
 use crate::profiles::{Profile, ProfileDataToDelete};
 use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
-use crate::shortcuts::{Platform, ShortcutMap, ShortcutSource, default_sources_hiding};
+use crate::shortcuts::{Platform, ShortcutMap};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
 use crate::windows::{BrowserWindow, WindowKind};
@@ -509,33 +509,6 @@ impl BrowserState {
 
     pub fn profile(&self, id: &str) -> Option<&Arc<Profile>> {
         self.profiles.get(id)
-    }
-
-    pub fn profile_hidden(&self, id: &ProfileId) -> bool {
-        self.profiles.get(id).is_some_and(|p| p.hidden)
-    }
-
-    pub fn can_hide_profile(&self, id: &ProfileId) -> bool {
-        self.profile_order
-            .iter()
-            .any(|other| other != id && self.profiles.get(other).is_some_and(|p| !p.hidden))
-    }
-
-    pub fn switcher_order(&self, current: &ProfileId) -> Arc<Vec<ProfileId>> {
-        if !self.profiles.values().any(|p| p.hidden) {
-            return Arc::clone(&self.profile_order);
-        }
-        Arc::new(
-            self.profile_order
-                .iter()
-                .filter(|id| *id == current || !self.profile_hidden(id))
-                .cloned()
-                .collect(),
-        )
-    }
-
-    pub fn shortcut_sources(&self, platform: Platform) -> Vec<ShortcutSource> {
-        default_sources_hiding(platform, &self.profile_order, |id| self.profile_hidden(id))
     }
 
     pub fn group(&self, id: &str) -> Option<&Arc<TabGroup>> {

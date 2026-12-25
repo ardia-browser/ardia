@@ -5503,6 +5503,7 @@ impl BrowserWindowView {
                         && active_tab
                             .is_some_and(|tab| tab.live.loading && !is_new_tab_page(Some(tab))),
                     progress: active_tab.map_or(0.0, |tab| tab.live.progress),
+                    navigation: active_tab.map_or(0, |tab| tab.page.nav_seq),
                     page_width: active_id.as_ref().map_or(layout.page().w, |tab| {
                         self.active_pane(layout.page(), tab).w
                     }),

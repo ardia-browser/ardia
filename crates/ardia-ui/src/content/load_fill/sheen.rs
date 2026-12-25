@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{LoadFrame, Stop, front_of, layer_alphas, stop_at};
+use super::{LoadFrame, Stop, front_of, layer_alphas, product, stop_at};
 use crate::content::load_color::LoadColors;
 use crate::primitives::gradient_fill::gradient_fill;
 use crate::primitives::tokens::ease::{lerp, smoothstep};
@@ -34,7 +34,7 @@ pub fn sheen_band(phase: f32, filled: f32, width: f32) -> Vec<Stop> {
     let body = filled * width;
     let half = SHEEN_HALF.min(body * SHEEN_SHARE);
     let front = front_of(width).cap / 2.0;
-    let centre = phase * (body + 2.0 * half) - half;
+    let centre = phase * (body + front + 2.0 * half) - half;
     (-SHEEN_SAMPLES..=SHEEN_SAMPLES)
         .map(|i| {
             let offset = i as f32 / SHEEN_SAMPLES as f32;
@@ -57,22 +57,6 @@ pub fn banded(glow: &[Stop]) -> Vec<Stop> {
             let alpha = stop_at(glow, 0.5 * (top + bottom));
             [(top, alpha), (bottom, alpha)]
         })
-        .collect()
-}
-
-pub fn product(a: &[Stop], b: &[Stop]) -> Vec<Stop> {
-    let mut at: Vec<f32> = a
-        .iter()
-        .chain(b)
-        .map(|(x, _)| *x)
-        .chain([0.0, 1.0])
-        .filter(|x| x.is_finite())
-        .map(|x| x.clamp(0.0, 1.0))
-        .collect();
-    at.sort_by(f32::total_cmp);
-    at.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
-    at.into_iter()
-        .map(|x| (x, stop_at(a, x) * stop_at(b, x)))
         .collect()
 }
 
@@ -151,7 +135,8 @@ mod tests {
 
         let filled = 0.5;
         let lit = |phase: f32, at: f32| stop_at(&sheen_band(phase, filled, WIDTH), at);
-        assert!((lit(0.5, filled / 2.0) - SHEEN_STRENGTH).abs() < 1e-3);
+        let middle = (filled + front_of(WIDTH).cap / 2.0 / WIDTH) / 2.0;
+        assert!((lit(0.5, middle) - SHEEN_STRENGTH).abs() < 1e-3);
         assert!(lit(0.3, 0.1) > lit(0.7, 0.1));
         let spacing = SHEEN_HALF / SHEEN_SAMPLES as f32;
         let past = filled + (front_of(WIDTH).cap / 2.0 + spacing) / WIDTH;

@@ -6,7 +6,7 @@ pub const GLOW_CONTRAST_ON_DARK: f32 = 7.0;
 pub const WASH_CONTRAST_ON_DARK: f32 = 3.0;
 pub const LIFT_STEP: f32 = 0.01;
 pub const LOAD_HUE_STEP: f32 = 0.08;
-pub const LEAST_BLEND: f32 = 0.01;
+pub const LEAST_BLEND: f32 = 0.004;
 
 fn theme_rgba(color: Hsla) -> ardia_theme::RgbaColor {
     let rgb = color.to_rgb();
@@ -142,7 +142,10 @@ mod tests {
             assert_eq!(colors.primary, ground(hex));
             assert!(colors.blends() && (0.0..1.0).contains(&colors.secondary.h));
         }
-        assert!(!LoadColors::custom(ground(0x808080)).blends());
+        let grey = LoadColors::custom(ground(0x808080));
+        assert!(!grey.blends() && !grey.on(Some(ground(0x121212))).blends());
+        let near_black = LoadColors::custom(ground(0x000008));
+        assert!(near_black.on(Some(ground(0x121212))).blends());
     }
 
     #[test]

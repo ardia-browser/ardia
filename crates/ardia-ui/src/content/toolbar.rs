@@ -893,6 +893,9 @@ fn address(
             id: ElementId::Name(SharedString::from(format!("field-load:{}", tab.id))),
             loading: tab.live.loading,
             progress: tab.live.progress,
+            pace: crate::content::load_fill::Pace::Page {
+                navigation: tab.page.nav_seq,
+            },
             width: width.max(0.0),
             height: row.field,
             colors: field_load_colors_on(c, ink.fill.unwrap_or(c.p.card)),

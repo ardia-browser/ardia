@@ -197,17 +197,18 @@ for look in (lambda: desktop.step(*${JSON.stringify(step)}), lambda: desktop.dra
   }
 });
 
-function filmed(t, { steps = [["wait", "1"]], opens = true, exit = null, exitsAt = null } = {}) {
+function filmed(t, { steps = [["wait", "1"]], opens = true, exit = null, exitsAt = null, second = {} } = {}) {
   const dir = scratch(t);
   return JSON.parse(python(`
 import types
 film.OUT = pathlib.Path(${JSON.stringify(dir)})
-steps, opens, exit_code, exits_at = json.loads(sys.stdin.read())
+steps, opens, exit_code, exits_at, second = json.loads(sys.stdin.read())
 now, code = [0.0], [None]
 def sleep(seconds): now[0] += seconds
 film.time.sleep, film.time.monotonic = sleep, lambda: now[0]
 film.subprocess.run = lambda *command, **options: None
-film.os.killpg = lambda *process: None
+killed = []
+film.os.killpg = lambda pid, way: killed.append(pid)
 class Process:
     pid, returncode = 0, None
     def __init__(self, command, **options): self.app = "--no-onboarding" in command
@@ -217,7 +218,14 @@ class Process:
     def wait(self, seconds): return 0
 film.subprocess.Popen = Process
 done = []
+class Second:
+    pid, returncode = 2, None
+    def poll(self):
+        self.returncode = second["exit"] if len(done) - 1 >= second.get("exitsAt", 99) else None
+        return self.returncode
+    def wait(self, seconds): return 0
 class Desktop:
+    launched = None
     def __init__(self, *rest): pass
     def ready(self): return True
     def js(self, body): return None
@@ -228,6 +236,7 @@ class Desktop:
     def drawn(self, name): return opens
     def step(self, verb, value):
         done.append(verb)
+        if verb == "open": self.launched = Second()
         if len(done) - 1 == exits_at: code[0] = exit_code
 class Recorder:
     def __init__(self, *rest): self.frames, self.marks = 0, []
@@ -240,7 +249,7 @@ class Recorder:
     def finish(self): self.mark()
 film.Desktop, film.Recorder = Desktop, Recorder
 problems, take = film.film("before", "ardia", {}, steps, pathlib.Path(${JSON.stringify(dir)}))
-print(json.dumps({"problems": problems, "recorded": bool(take), "steps": done}))`, { input: JSON.stringify([steps, opens, exit, exitsAt]) }).split("\n").at(-1));
+print(json.dumps({"problems": problems, "recorded": bool(take), "steps": done, "cleaned": 2 in killed}))`, { input: JSON.stringify([steps, opens, exit, exitsAt, second]) }).split("\n").at(-1));
 }
 
 test("a side whose app never opens still brings back a recording and says why", (t) => {
@@ -253,11 +262,25 @@ test("a side whose app never opens still brings back a recording and says why", 
 
 test("Ardia may quit after its window is closed on purpose, but not badly and not before", (t) => {
   const steps = [["close", "ardia"], ["wait", "1"], ["shot", "end"]];
-  for (const exitsAt of [0, 1]) assert.deepEqual(filmed(t, { steps, exit: 0, exitsAt }), { problems: [], recorded: true, steps: ["close", "wait", "shot"] });
+  for (const exitsAt of [0, 1]) assert.deepEqual(filmed(t, { steps, exit: 0, exitsAt }), { problems: [], recorded: true, steps: ["close", "wait", "shot"], cleaned: false });
   assert.deepEqual(filmed(t, { steps, exit: -11, exitsAt: 1 }).problems, ["Ardia quit badly (exit code -11) at wait 1"]);
   const early = filmed(t, { steps: [["wait", "1"], ["close", "ardia"]], exit: 0, exitsAt: 0 });
   assert.deepEqual([early.problems, early.steps], [["Ardia closed by itself (exit code 0) at wait 1"], ["wait"]]);
   assert.deepEqual(filmed(t, { steps: [["close", "settings"]], exit: 0, exitsAt: 0 }).problems, ["Ardia closed by itself (exit code 0) at close settings"]);
+});
+
+test("an Ardia that a link starts after the first one quit is watched in its place", (t) => {
+  const steps = [["close", "ardia"], ["open", "https://example.com"], ["wait", "1"], ["shot", "end"]];
+  const quit = { steps, exit: 0, exitsAt: 0 };
+  assert.deepEqual(filmed(t, quit), { problems: [], recorded: true, steps: ["close", "open", "wait", "shot"], cleaned: true });
+  assert.deepEqual(filmed(t, { ...quit, second: { exit: -11, exitsAt: 2 } }).problems, ["Ardia closed by itself (exit code -11) at wait 1"]);
+  assert.deepEqual(filmed(t, { ...quit, second: { exit: 0, exitsAt: 1 } }).problems, ["Ardia closed by itself (exit code 0) at open https://example.com"]);
+  const quitsLate = { steps, exit: 0, exitsAt: 2 };
+  assert.deepEqual(filmed(t, { ...quitsLate, second: { exit: 0, exitsAt: 1 } }).problems, [], "it only passed the link on");
+  assert.deepEqual(filmed(t, { ...quitsLate, second: { exit: 1, exitsAt: 3 } }).problems, ["Ardia closed by itself (exit code 1) at shot end"]);
+  const forwards = { steps: [["open", "https://example.com"], ["wait", "1"]], second: { exit: 0, exitsAt: 0 } };
+  assert.deepEqual(filmed(t, forwards).problems, []);
+  assert.deepEqual(filmed(t, { ...forwards, exit: -6, exitsAt: 1 }).problems, ["Ardia closed by itself (exit code -6) at wait 1"]);
 });
 
 test("a step waits until the picture stops changing, and never past its deadline", (t) => {

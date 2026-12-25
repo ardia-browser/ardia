@@ -136,7 +136,7 @@ def until(condition, seconds, what):
 
 class Desktop:
     def __init__(self, env, side, app, scratch):
-        self.env, self.side, self.app, self.scratch = env, side, app, scratch
+        self.env, self.side, self.app, self.scratch, self.launched = env, side, app, scratch, None
 
     def call(self, name, path, method, *values):
         ran = subprocess.run(["gdbus", "call", "--session", "-d", name, "-o", path, "-m", method, *values], env=self.env, capture_output=True, text=True, timeout=30)
@@ -275,7 +275,7 @@ class Desktop:
             self.keys([ord(letter)])
 
     def open(self, url):
-        subprocess.Popen([str(self.app), url], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launched = subprocess.Popen([str(self.app), url], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def scale(self, factor):
         display = ("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig")
@@ -422,6 +422,7 @@ def film(side, app, settings, steps, temp):
         for verb, value in steps:
             recorder.mark()
             closes = closes or (verb, value) == ("close", "ardia")
+            gone = ardia.poll() is not None
             print(f"{side}: {verb} {value}".rstrip(), flush=True)
             try:
                 desktop.step(verb, value)
@@ -429,6 +430,10 @@ def film(side, app, settings, steps, temp):
                 problems.append(f"{verb} {value}".rstrip() + f": {error}")
                 break
             finally:
+                fresh = desktop.launched
+                if closes and ardia.poll() == 0 and fresh and ((verb == "open" and gone) or fresh.poll() != 0):
+                    ardia, closes, desktop.launched = fresh, False, None
+                    started.append(fresh)
                 failed = ardia.poll() is not None and not (closes and ardia.returncode == 0)
                 if failed:
                     problems.append(f"Ardia {'quit badly' if closes else 'closed by itself'} (exit code {ardia.returncode}) at {verb} {value}".rstrip())

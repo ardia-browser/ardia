@@ -3,7 +3,7 @@ use std::os::fd::AsFd as _;
 use gpui::{Corners, Pixels, Size, Tiling};
 use gpui_util::ResultExt as _;
 use wayland_client::{
-    QueueHandle,
+    Proxy as _, QueueHandle,
     protocol::{wl_buffer, wl_compositor, wl_shm, wl_subcompositor, wl_subsurface, wl_surface},
 };
 use wayland_protocols::{
@@ -309,7 +309,11 @@ impl ShadowSurface {
             self.subsurface
                 .set_position(piece.position.0, piece.position.1);
             self.surface.attach(Some(buffer), 0, 0);
-            self.surface.damage(0, 0, i32::MAX, i32::MAX);
+            if self.surface.version() >= wl_surface::REQ_DAMAGE_BUFFER_SINCE {
+                self.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+            } else {
+                self.surface.damage(0, 0, i32::MAX, i32::MAX);
+            }
         } else {
             self.surface.attach(None, 0, 0);
         }

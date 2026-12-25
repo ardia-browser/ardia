@@ -248,6 +248,7 @@ impl Recorded {
 }
 
 const ATTACH: u32 = 1;
+const DAMAGE_BUFFER: u32 = 9;
 const SET_INPUT_REGION: u32 = 5;
 const COMMIT: u32 = 6;
 
@@ -327,6 +328,29 @@ fn a_resize_moves_the_shadow_without_drawing_it_again() {
         let shown = shadow.shown.map(|shown| shown.image);
         assert_eq!(shadow.images.last().map(|(image, _)| *image), shown);
         assert!(shadow.images.len() <= IMAGES_KEPT);
+    }
+}
+
+#[test]
+fn a_new_image_is_damaged_whole_so_no_old_pixel_blends_in_beside_a_piece() {
+    let mut recorded = Recorded::new();
+    let mut shadow = WindowShadow::default();
+    recorded.sync(&mut shadow, floating());
+    let unfocused = ShadowFrame {
+        focused: false,
+        ..floating()
+    };
+    let sent = recorded.sync(&mut shadow, unfocused);
+    for piece in &shadow.surfaces {
+        let surface = piece.surface.id().protocol_id();
+        let requests: Vec<_> = sent
+            .iter()
+            .filter(|(object, _, _)| *object == surface)
+            .map(|(_, op, args)| (*op, args.clone()))
+            .collect();
+        let whole = i32::MAX as u32;
+        assert_eq!(requests[1], (DAMAGE_BUFFER, vec![0, 0, whole, whole]));
+        assert_eq!(requests.len(), 3, "attach, damage, commit: {requests:?}");
     }
 }
 

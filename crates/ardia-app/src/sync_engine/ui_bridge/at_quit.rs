@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use ardia_state::settled::Settled;
+use ardia_sync::quit::Stop;
 
 use super::{
     AppCoordinator, SaveChoices, restore_choices, save_choices_then, shutdown_saving_choices_by,
@@ -44,11 +45,21 @@ pub fn shutdown_by(coordinator: &AppCoordinator, deadline: Instant) -> Settled {
         .and(save_returned_choices_by(coordinator, deadline))
 }
 
+pub fn stop_with_another_to_follow_by(coordinator: &AppCoordinator, deadline: Instant) -> Settled {
+    stop_by(coordinator, deadline, Stop::AnotherFollows)
+        .and(save_returned_choices_by(coordinator, deadline))
+}
+
 pub fn stop_before_returned_choices_by(coordinator: &AppCoordinator, deadline: Instant) -> Settled {
+    stop_by(coordinator, deadline, Stop::Last)
+}
+
+fn stop_by(coordinator: &AppCoordinator, deadline: Instant, stop: Stop) -> Settled {
     shutdown_saving_choices_by(
         coordinator,
         leaving_time_to_save_choices(deadline),
         deadline,
+        stop,
     )
 }
 
@@ -181,7 +192,7 @@ mod tests {
             app.pump();
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(app.begin_shutdown());
+        assert!(app.begin_shutdown_with_a_drain_to_follow());
         let stopped = stop_before_returned_choices_by(&app, deadline);
         assert_eq!(stopped, Settled::DONE);
         assert_eq!(save_returned_choices_by(&app, deadline), Settled::DONE);

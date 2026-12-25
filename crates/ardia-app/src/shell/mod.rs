@@ -497,7 +497,10 @@ pub fn install(
             let coordinator = coordinator.clone();
             async move {
                 crate::updater::stop_retries();
-                coordinator.begin_shutdown();
+                match mode {
+                    ShellMode::Hosted => coordinator.begin_shutdown_with_a_drain_to_follow(),
+                    ShellMode::Standalone => coordinator.begin_shutdown(),
+                };
                 crate::webkit::page::close_main_pump();
                 if !coordinator.flush() {
                     log::warn!("the session didn't finish saving before quitting");

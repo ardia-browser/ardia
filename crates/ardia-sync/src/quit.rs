@@ -5,6 +5,12 @@ use crate::commits::{Live, Step};
 use crate::store::CommitError;
 use crate::{Clock, Inner, QUIT_WAIT, SyncEngine, note_session_writes};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    AnotherFollows,
+    Last,
+}
+
 impl SyncEngine {
     pub fn shutdown(&self) -> bool {
         self.shutdown_within(QUIT_WAIT)
@@ -15,6 +21,10 @@ impl SyncEngine {
     }
 
     pub fn shutdown_by(&self, deadline: Instant) -> ardia_state::settled::Settled {
+        self.stop_by(Stop::Last, deadline)
+    }
+
+    pub fn stop_by(&self, stop: Stop, deadline: Instant) -> ardia_state::settled::Settled {
         self.folder_patience.quit_by(deadline);
         self.quitting.store(true, Ordering::Release);
         let mut settled = true;
@@ -64,7 +74,8 @@ impl SyncEngine {
             }
         }
         settled &= inner_taken;
-        if let Some(store) = &self.store {
+        let tried_again = stop == Stop::AnotherFollows && !(settled && committed);
+        if let Some(store) = self.store.as_ref().filter(|_| !tried_again) {
             match store.try_lock_for(deadline.saturating_duration_since(Instant::now())) {
                 Some(mut store) => store.close(),
                 None => {
@@ -84,7 +95,7 @@ mod tests {
     use ardia_state::settled::Settled;
 
     use crate::crash_tests::FaultFs;
-    use crate::tests::{Mac, mac_with_fs, tmp};
+    use crate::tests::{Mac, mac_with_fs, open_engine, tmp};
 
     use super::*;
 
@@ -129,6 +140,61 @@ mod tests {
                     for _ in 0..2 {
                         assert_eq!(stop(&m), Settled::of(true, nothing_missed), "{case}");
                     }
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Goes {
+        Well,
+        DiskFails,
+        NoTime,
+    }
+
+    fn stop_as(m: &Mac, disk: &FaultFs, stop: Stop, goes: Goes) -> Settled {
+        let busy = (goes == Goes::NoTime).then(|| m.engine.inner.lock());
+        disk.fail(goes == Goes::DiskFails);
+        let wait = if goes == Goes::NoTime {
+            Duration::ZERO
+        } else {
+            GIVE_UP
+        };
+        let stopped = m.engine.stop_by(stop, Instant::now() + wait);
+        disk.fail(false);
+        drop(busy);
+        stopped
+    }
+
+    #[test]
+    fn the_last_stop_saves_what_an_earlier_one_could_not_and_always_closes() {
+        for sync_on in [false, true] {
+            for first in [Goes::Well, Goes::DiskFails, Goes::NoTime] {
+                for last in [Goes::Well, Goes::DiskFails] {
+                    let case = format!("sync {sync_on}, first {first:?}, last {last:?}");
+                    let (folder, disk) = (tmp(), Arc::new(FaultFs::default()));
+                    let m = mac_with_fs("Quits", disk.clone());
+                    if sync_on {
+                        m.turn_on_dir(folder.path());
+                        m.cycles(1);
+                    }
+                    change(&m, false);
+                    let store = m.engine.store.clone().expect("sync's store");
+
+                    let stopped = stop_as(&m, &disk, Stop::AnotherFollows, first);
+                    let done = stopped.finished && stopped.succeeded;
+                    assert_eq!(done, first == Goes::Well, "{case}");
+                    assert_eq!(store.lock().closed(), done, "{case}");
+
+                    let saved = done || last == Goes::Well;
+                    let stopped = stop_as(&m, &disk, Stop::Last, last);
+                    assert_eq!(stopped, Settled::of(true, saved), "{case}");
+                    assert!(store.lock().closed(), "{case}");
+
+                    let next = open_engine(m.data.path(), m.store.clone(), "Next");
+                    let history = next.doc.lock().types.get("history").copied();
+                    assert_eq!(history == Some(false), saved, "{case}: {history:?}");
+                    assert_eq!(next.shutdown_by(Instant::now() + GIVE_UP), Settled::DONE);
                 }
             }
         }

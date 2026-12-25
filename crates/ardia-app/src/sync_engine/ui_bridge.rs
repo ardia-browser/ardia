@@ -18,7 +18,10 @@ pub(crate) use folders::start_shared_folders;
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
 mod at_quit;
-pub use at_quit::{save_returned_choices_by, shutdown_by, stop_before_returned_choices_by};
+pub use at_quit::{
+    save_returned_choices_by, shutdown_by, stop_before_returned_choices_by,
+    stop_with_another_to_follow_by,
+};
 
 pub struct HeldChoice {
     choice: SyncChoice,
@@ -387,6 +390,7 @@ pub fn shutdown_saving_choices_by(
     coordinator: &AppCoordinator,
     choices_by: std::time::Instant,
     deadline: std::time::Instant,
+    stop: ardia_sync::quit::Stop,
 ) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
     let (cold_start, drain_save, folder_watcher) = {
@@ -429,7 +433,8 @@ pub fn shutdown_saving_choices_by(
     if let Some(shared) = &shared {
         shared.stop();
     }
-    let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
+    let engine =
+        running(coordinator).map_or(Settled::DONE, |engine| engine.stop_by(stop, deadline));
     let folders = shared.map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let came_back = !coordinator.bridge.lock().sync_init.choices.is_empty();
     choices_saved
@@ -863,7 +868,7 @@ mod deferred_choice_tests {
             let quit = threads.spawn(|| {
                 let _scope = carried.enter();
                 let deadline = Instant::now() + give_up * 3;
-                shutdown_saving_choices_by(&app, deadline, deadline)
+                shutdown_saving_choices_by(&app, deadline, deadline, ardia_sync::quit::Stop::Last)
             });
             let limit = Instant::now() + give_up;
             let mut on = true;

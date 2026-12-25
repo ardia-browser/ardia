@@ -17,7 +17,7 @@ pub mod pin_choices;
 mod platform;
 pub mod policy;
 pub mod profile_sync;
-mod quit;
+pub mod quit;
 pub mod remote_tab;
 pub mod session_marks;
 mod setting_edits;

@@ -192,6 +192,26 @@ fn clearing_a_container_asks_first_then_clears_only_that_container(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_clear_that_fails_never_says_the_data_is_untouched(cx: &mut TestAppContext) {
+    let (host, _, mut v) = settings(cx);
+    let snapshot = host.store().snapshot();
+    let found = snapshot.profile(profile(&host).as_str()).expect("profile");
+    let work = &found.containers[1];
+    let sel = format!("container-clear:{}", work.id.as_str());
+    scroll_to(&mut v, &sel);
+    host.set_confirm_answer(true);
+    host.fail_container_clears();
+    click(&mut v, &sel);
+    assert_eq!(
+        v.pending_prompt(),
+        Some((
+            format!("\u{201c}{}\u{201d} couldn\u{2019}t be cleared", work.name),
+            "Some of its site data may still be there.".to_owned()
+        ))
+    );
+}
+
+#[gpui::test]
 fn typing_the_name_goes_on_after_the_icon_picker_closes(cx: &mut TestAppContext) {
     let (host, handle, mut v) = settings(cx);
     scroll_to(&mut v, "container-name-field");

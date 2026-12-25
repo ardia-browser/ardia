@@ -401,7 +401,7 @@ impl SettingsWindowView {
                         "\u{201c}{}\u{201d} couldn\u{2019}t be cleared",
                         container.name
                     ),
-                    Some("Its site data is unchanged."),
+                    Some("Some of its site data may still be there."),
                     &["OK"],
                     cx,
                 )

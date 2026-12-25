@@ -1976,6 +1976,9 @@ mod linux_host {
         );
 
         window.set_focused_native_view(None);
+        engine
+            .warp_pointer(x11rb::NONE, xid, 0, 0, 0, 0, 40, 40)
+            .unwrap();
         focus_window(host, engine, xproto::InputFocus::POINTER_ROOT.into());
         assert!(!window.keys_are_elsewhere(), "no window has the keys");
         window.set_focused_native_view(Some(id));
@@ -2110,6 +2113,39 @@ mod linux_host {
         );
         point_at_ardia();
         assert_eq!(type_key(), PAGE_HEARS, "and come back with it");
+
+        window.draw(&Scene::default());
+        host.pump_until(|| !is_viewable(engine, page), "the clicked page to hide");
+        settle();
+        assert_ne!(focus(), nobody, "Ardia keeps the keys of a page that hides");
+        point_at_other_app();
+        assert_eq!(
+            type_key(),
+            OTHER_APP,
+            "a page that hid doesn't keep keys from another app"
+        );
+        point_at_ardia();
+        assert_eq!(focus(), nobody, "a hidden page doesn't take them again");
+        window.draw(&scene_with_page(id, scale));
+        host.pump_until(|| is_viewable(engine, page), "the page to show again");
+
+        window.set_focused_native_view(None);
+        focus_window(host, engine, nobody);
+        point_at_other_app();
+        window.set_focused_native_view(Some(id));
+        settle();
+        assert!(window.keys_are_elsewhere(), "the keys go to another app");
+        assert_eq!(
+            type_key(),
+            OTHER_APP,
+            "a page that opens doesn't take keys from another app"
+        );
+        point_at_ardia();
+        assert_eq!(
+            type_key(),
+            PAGE_HEARS,
+            "it gets them once the pointer comes"
+        );
 
         focus_window(host, engine, nobody);
         field_takes_focus();

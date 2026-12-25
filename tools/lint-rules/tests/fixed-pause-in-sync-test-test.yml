@@ -6,4 +6,5 @@ valid:
 invalid:
   - "#[test] fn ordered() { let stopping = spawn(stop); thread::sleep(Duration::from_millis(150)); let quitting = spawn(quit); }"
   - "fn held(wait_ms: u64) { std::thread::sleep(Duration::from_millis(wait_ms)); release(); }"
+  - "#[test] fn repeated() { for n in 0..3 { spawn(stop); thread::sleep(Duration::from_millis(150)); spawn(quit); } }"
   - "fn many() { for n in 0..3 { spawn(move || { thread::sleep(Duration::from_millis(100)); run(n); }); } }"

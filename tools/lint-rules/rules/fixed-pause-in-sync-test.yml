@@ -21,4 +21,3 @@ rule:
           any:
             - kind: while_expression
             - kind: loop_expression
-            - kind: for_expression

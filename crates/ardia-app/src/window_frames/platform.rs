@@ -134,7 +134,7 @@ fn note_utility(path: &Path, key: &'static str, frame: Frame) {
     });
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum PendingX11 {
     Armed(Frame),
     Deferred(Frame),

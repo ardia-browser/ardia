@@ -960,6 +960,12 @@ pub fn shown_for(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     visible(slot, window, |entry| entry.contribution.matches(key))
 }
 
+pub fn replaced_for(slot: SlotId, window: &str, key: &str) -> bool {
+    visible(slot, window, |entry| {
+        entry.contribution.mode == Composition::Replace && entry.contribution.matches(Some(key))
+    })
+}
+
 fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool {
     let private = private_window(window);
     with_table(|table| {
@@ -1621,6 +1627,24 @@ mod tests {
             assert!(second.dispose(cx));
             assert!(!active(SlotId::ToolbarRoot));
             assert!(revision(SlotId::ToolbarRoot) > 0);
+        });
+    }
+
+    #[gpui::test]
+    fn only_a_replacement_for_that_tab_covers_its_page(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let covers = |tab: &str| replaced_for(SlotId::ContentRoot, "w", tab);
+            let page = |mode, key: &'static str| {
+                Contribution::new("viewer", SlotId::ContentRoot, mode, label("page")).for_key(key)
+            };
+            let around = register(page(Composition::Wrap, "pdf"), cx);
+            assert!(!covers("pdf"), "a wrapped page still shows itself");
+            let instead = register(page(Composition::Replace, "pdf"), cx);
+            assert!(covers("pdf"));
+            assert!(!covers("article"));
+            assert!(instead.dispose(cx));
+            assert!(!covers("pdf"));
+            assert!(around.dispose(cx));
         });
     }
 

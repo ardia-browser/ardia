@@ -29,6 +29,11 @@ fn web_page(url: &str) -> bool {
     lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
 }
 
+pub fn plugin_covers(window: &WindowId, tab: &TabId) -> bool {
+    use crate::chrome_slots::{SlotId, replaced_for};
+    replaced_for(SlotId::ContentRoot, window.as_str(), tab.as_str())
+}
+
 pub fn leaving_new_tab(
     state: &BrowserState,
     window: &WindowId,
@@ -115,6 +120,11 @@ impl NewTabLinger {
             .map(|l| &l.from)
     }
 
+    pub fn seen_over(&self, window: &WindowId, active: &TabId) -> Option<&TabId> {
+        self.over(Some(active))
+            .filter(|_| !plugin_covers(window, active))
+    }
+
     pub fn expire(&mut self, lingering: &Lingering, now: Instant) -> bool {
         if self.lingering.as_ref() != Some(lingering) {
             return false;
@@ -140,8 +150,10 @@ impl NewTabLinger {
             window,
             active,
             |tab| {
-                host.tab_native_views(tab.clone())
-                    .is_some_and(|views| views.page_view.is_some())
+                !plugin_covers(window, tab)
+                    && host
+                        .tab_native_views(tab.clone())
+                        .is_some_and(|views| views.page_view.is_some())
             },
             crate::sidebar::motion_clock::now(),
         );
@@ -279,6 +291,30 @@ mod tests {
         assert!(linger.expire(&started, started.due));
         assert_eq!(linger.over(Some(&s.page)), None);
         assert!(!linger.expire(&started, started.due), "it ends once");
+    }
+
+    #[gpui::test]
+    fn a_page_a_plugin_replaces_never_shows_the_new_tab_behind_it(cx: &mut gpui::TestAppContext) {
+        use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+        use gpui::IntoElement;
+        let s = scene();
+        let mut linger = NewTabLinger::default();
+        let now = Instant::now();
+        linger.shown(&s.state, &s.window, Some(&s.empty), |_| true, now);
+        linger.shown(&s.state, &s.window, Some(&s.page), |_| true, now);
+        assert_eq!(linger.seen_over(&s.window, &s.page), Some(&s.empty));
+        cx.update(|cx| {
+            let viewer = Contribution::new(
+                "viewer",
+                SlotId::ContentRoot,
+                Composition::Replace,
+                |_, _| gpui::div().into_any_element(),
+            );
+            let mounted = register(viewer.for_key(s.page.as_str().to_owned()), cx);
+            assert!(plugin_covers(&s.window, &s.page));
+            assert_eq!(linger.seen_over(&s.window, &s.page), None);
+            assert!(mounted.dispose(cx));
+        });
     }
 
     #[test]

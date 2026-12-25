@@ -855,7 +855,8 @@ logs="${TMPDIR:-/tmp}/ardia-agent-run-logs"
 digest_flags=()
 [[ "$conclusion" == success ]] || digest_flags=(--failed)
 mkdir -p "$logs"
-raw="$logs/$run_id.raw.log"
+raw="$logs/$run_id.raw.log" kept="$logs/$run_id.log"
+keep_raw() { mv -f "$raw" "$kept" || kept=$raw; }
 gh run view "$run_id" --log >"$raw" 2>/dev/null
 for _ in 1 2; do
   "$here/ci-log-digest.mjs" --save "$logs/$run_id.log" ${digest_flags[@]+"${digest_flags[@]}"} <"$raw"
@@ -865,16 +866,16 @@ done
 if ((digested == 0)); then
   say "whole output in $logs/$run_id.log"
 elif ((digested == 3)) && [[ -s "$raw" ]]; then
-  mv -f "$raw" "$logs/$run_id.log"
-  say "the log holds no output of the command; all GitHub sent is in $logs/$run_id.log"
+  keep_raw
+  say "the log holds no output of the command; all GitHub sent is in $kept"
 elif [[ -s "$raw" ]]; then
   tail -n 120 "$raw"
-  mv -f "$raw" "$logs/$run_id.log"
-  say "scripts/agent/ci-log-digest.mjs couldn't read the log (exit $digested), so these are its last lines as GitHub sent them; the whole log is in $logs/$run_id.log"
+  keep_raw
+  say "scripts/agent/ci-log-digest.mjs couldn't read the log (exit $digested), so these are its last lines as GitHub sent them; the whole log is in $kept"
 else
   say "GitHub gave no output for this run; try later: gh run view $run_id --log"
 fi
-rm -f "$raw"
+[[ "$kept" == "$raw" ]] || rm -f "$raw"
 
 download_seconds=${AC_RUN_DOWNLOAD_TIMEOUT:-600}
 [[ "$download_seconds" =~ ^[1-9][0-9]{0,5}$ ]] || download_seconds=600

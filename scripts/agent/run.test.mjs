@@ -288,7 +288,15 @@ test("a digest that crashes is tried once more, and never costs the log or blame
     assert.match(threw.stderr, /ci-log-digest\.mjs couldn't read the log \(exit 1\)/);
     assert.doesNotMatch(threw.stderr, /holds no output/);
     assert.equal(threw.saved, raw);
+    writeFileSync(join(bin, "mv"), `#!/bin/bash\ncase "$*" in *.raw.log*) exit 1 ;; esac\nexec /bin/mv "$@"\n`);
+    chmodSync(join(bin, "mv"), 0o755);
+    writeFileSync(tries, "");
+    const unmoved = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
+    const named = unmoved.stderr.match(/the whole log is in (\S+)/)?.[1];
+    assert.match(named ?? unmoved.stderr, /5150\.raw\.log$/);
+    assert.equal(readFileSync(named, "utf8"), raw);
   } finally {
+    rmSync(join(bin, "mv"), { force: true });
     copyFileSync(real, reader);
   }
 });

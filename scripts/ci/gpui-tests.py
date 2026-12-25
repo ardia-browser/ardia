@@ -221,6 +221,8 @@ FIXED_WAITS = (
     ("control_events::tests::a_link_held_for_its_batch_", 170),
     ("control_events::tests::a_link_waiting_on_", 170),
     ("control_events::regressions::a_newer_typed_navigation_is_never_overwritten_by_an_older_answer", 170),
+    ("control_events::regressions::app_link_openings::a_tab_opened_for_a_mail_link_stays_out_of_the_sidebar_while_the_mail_app_is_found", 170),
+    ("control_events::regressions::app_link_openings::a_tab_that_arrives_already_on_a_mail_link_stays_out_of_the_sidebar", 170),
     ("platform::backend::system_state::tests::memory_pressure_still_arrives_", 340),
     ("hosted_desktop::tests::nothing_starts_after_a_quit_", 340),
     ("pin_handoff::open_in_split_view_splits_the_clicked_pin_", 340),

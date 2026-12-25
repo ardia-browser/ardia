@@ -1950,7 +1950,7 @@ class RunnerTest(unittest.TestCase):
     def test_every_linux_test_built_on_a_fixed_wait_runs_in_a_waiting_lane(self):
         source = gpui.REPO / "crates/ardia-app/src"
         idle = r"\b(?:blocked_and_idle|blocked_and_idle_on|left_without_pages)\("
-        hook = r"wait_for\(\s*(?:&buffer\s*,\s*&app|Duration::from_\w+\([^)]+\))\s*,\s*\|_\|\s*false\b|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
+        hook = r"wait_for\(\s*(?:&buffer\s*,\s*&app|Duration::from_\w+\([^)]+\))\s*,\s*\|_\|\s*false\b|\bpump_for\(\s*[^,]+,\s*Duration::from_\w+\([^)]+\)\s*\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
         regression_children = tuple(
             (
                 child.relative_to(source).as_posix(),

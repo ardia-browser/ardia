@@ -1064,6 +1064,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       ++hosted.focus_generation;
       hosted.placement.reset();
       hosted.placement_window = 0;
+      ardia::desktop::EndExtensionPopupOfMovedTab(browser);
     }
     wanted_keyboard_pages_.ForgetWindow(window_handle);
     ForgetWaylandHost(window_handle);
@@ -2159,6 +2160,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
       current->second.parent = parent;
       extension_windows_.MembershipChanged();
+      ardia::desktop::EndExtensionPopupOfMovedTab(from);
       return true;
     }
     const std::string source_profile_name =
@@ -2555,6 +2557,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       placed_rect = *rect;
     }
     hosted.parent = parent;
+    ardia::desktop::EndExtensionPopupOfMovedTab(browser);
     if (placed_rect) {
       hosted.place = *placed_rect;
     }
@@ -3727,6 +3730,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (change.type() == TabStripModelChange::kInserted) {
+      ardia::desktop::EndExtensionPopupOfMovedTab(browser);
       if (core_.creating_tab() || core_.moving_tab()) {
         return;
       }

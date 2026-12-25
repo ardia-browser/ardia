@@ -189,9 +189,19 @@ class DesktopHostParityTests(unittest.TestCase):
                                  source.count('UninstallDesktopExtensionInstallPrompt();'))
                 self.assertIn('args.FindInt("request").value_or(0)', source)
                 self.assertIn('options.popup_request = popup_request;', source)
+                moved = 'ardia::desktop::EndExtensionPopupOfMovedTab('
+                self.assertRegex(source, r'kInserted\) \{\s*' + re.escape(moved))
+                for start in (r'DetachWindow\((?:uint64_t|HWND) \w+\) \{', r'base::DictValue (?:Host::)?ShowTab\('):
+                    placed = body(source, start)
+                    self.assertGreater(placed.index(moved), placed.index('hosted.parent = '))
         self.assertIn('return TheHost().ParentOfBrowser(browser);', body(self.linux, r'bool StartLibrary\('))
         self.assertIn('return ParentId(entry.second.parent);', body(self.win_host, r'void Host::Start\(\)'))
+        placed = body(self.linux, r'bool PlaceTabInParent\(')
+        self.assertRegex(placed, r'second\.parent = parent;[^}]*EndExtensionPopupOfMovedTab\(from\);\s*return true;')
         requests = (DESKTOP / 'ac_desktop_extension_requests.cc').read_text()
+        self.assertRegex(body(requests, r'void EndExtensionPopupOfMovedTab\('),
+                         r'Requests\(\)\.Move\(page->key\(\), browser, g_window_of\(browser\)\)[^}]*'
+                         r'AnswerExtensionPopup\(moved, nullptr\);')
         self.assertIn('g_window_of(&browser)', body(requests, r'OpenActionPopup\('))
         self.assertIn('g_window_of(browser)', body(requests, r'bool IsExtensionPopupWaiting\('))
         view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()

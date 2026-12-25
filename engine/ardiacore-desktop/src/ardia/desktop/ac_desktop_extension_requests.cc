@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/common/extension.h"
@@ -39,21 +40,19 @@ ExtensionPopupRequests<ShowPopupCallback>& Requests() {
 
 class PopupWait : public BrowserCollectionObserver {
  public:
-  PopupWait(BrowserWindowInterface* browser, int request)
-      : browser_(browser), request_(request) {
+  explicit PopupWait(int request) : request_(request) {
     observation_.Observe(GlobalBrowserCollection::GetInstance());
     timeout_.Start(FROM_HERE, kPopupWait,
                    base::BindOnce(&AnswerExtensionPopup, request, nullptr));
   }
 
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
-    if (browser == browser_) {
+    if (browser == Requests().browser()) {
       AnswerExtensionPopup(request_, nullptr);
     }
   }
 
  private:
-  const void* browser_;
   const int request_;
   base::OneShotTimer timeout_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
@@ -81,7 +80,7 @@ std::optional<bool> OpenActionPopup(BrowserWindowInterface& browser,
   if (!request) {
     return std::nullopt;
   }
-  Wait() = std::make_unique<PopupWait>(&browser, *request);
+  Wait() = std::make_unique<PopupWait>(*request);
   Emitter().Run(base::DictValue()
                     .Set("event", "extensionActionPopup")
                     .Set("key", key)
@@ -116,6 +115,23 @@ bool IsExtensionPopupWaiting(int request,
                              const std::string& extension_id) {
   return Requests().IsWaiting(request, browser, g_window_of(browser),
                               extension_id);
+}
+
+void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser) {
+  if (Requests().current() == 0) {
+    return;
+  }
+  const TabStripModel* tabs = browser->GetTabStripModel();
+  for (int index = 0; index < tabs->count(); ++index) {
+    const DesktopTabObserver* page =
+        DesktopTabObserver::FromWebContents(tabs->GetWebContentsAt(index));
+    const int moved =
+        page ? Requests().Move(page->key(), browser, g_window_of(browser)) : 0;
+    if (moved != 0) {
+      AnswerExtensionPopup(moved, nullptr);
+      return;
+    }
+  }
 }
 
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown) {

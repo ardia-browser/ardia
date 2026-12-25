@@ -111,6 +111,7 @@ class ExtensionPopupRequests {
       return std::nullopt;
     }
     replaced = std::exchange(answer_, std::move(answer));
+    page_key_ = page_key;
     browser_ = browser;
     window_ = window;
     extension_id_ = std::move(extension_id);
@@ -126,6 +127,17 @@ class ExtensionPopupRequests {
            window == window_ && extension_id == extension_id_;
   }
 
+  int Move(const std::string& page_key, const void* browser, uint64_t window) {
+    if (page_key != page_key_) {
+      return 0;
+    }
+    if (window != window_) {
+      return current_;
+    }
+    browser_ = browser;
+    return 0;
+  }
+
   std::optional<Answer> Finish(int request) {
     if (request == 0 || request != current_) {
       return std::nullopt;
@@ -135,10 +147,12 @@ class ExtensionPopupRequests {
   }
 
   int current() const { return current_; }
+  const void* browser() const { return browser_; }
 
  private:
   int last_ = 0;
   int current_ = 0;
+  std::string page_key_;
   const void* browser_ = nullptr;
   uint64_t window_ = 0;
   std::string extension_id_;

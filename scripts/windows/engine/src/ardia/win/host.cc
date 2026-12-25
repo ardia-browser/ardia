@@ -704,6 +704,7 @@ void Host::DetachWindow(HWND window) {
       SetOwner(page, nullptr);
     }
     hosted.parent = nullptr;
+    ardia::desktop::EndExtensionPopupOfMovedTab(entry.first);
   }
   keyboard_wanted_.erase(window);
   front_pages_.erase(window);
@@ -1097,6 +1098,7 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
     model->ActivateTabAt(index);
   }
   hosted.parent = parent;
+  ardia::desktop::EndExtensionPopupOfMovedTab(browser);
   WatchParent(parent);
   SetOwner(window, parent);
   double scale = Text(args, "unit") == "px"
@@ -2345,6 +2347,7 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
     return;
   }
   if (change.type() == TabStripModelChange::kInserted) {
+    ardia::desktop::EndExtensionPopupOfMovedTab(browser);
     for (const auto& inserted : change.GetInsert()->contents) {
       WatchAutoplay(inserted.contents);
     }

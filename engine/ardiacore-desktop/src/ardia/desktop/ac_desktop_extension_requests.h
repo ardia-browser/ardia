@@ -19,6 +19,7 @@ void UninstallDesktopExtensionRequests();
 bool IsExtensionPopupWaiting(int request,
                              const BrowserWindowInterface* browser,
                              const std::string& extension_id);
+void EndExtensionPopupOfMovedTab(BrowserWindowInterface* browser);
 void AnswerExtensionPopup(int request, extensions::ExtensionHost* shown);
 
 }

@@ -2085,16 +2085,16 @@ mod tests {
                 cx,
             )
         });
-        let (_, cx) = cx.add_window_view(|_, _| WrappedSlotHost);
-        cx.run_until_parked();
-        cx.update(|window, _| {
+        let (_, vcx) = cx.add_window_view(|_, _| WrappedSlotHost);
+        vcx.run_until_parked();
+        vcx.update(|window, _| {
             let scene = window.rendered_scene();
             let order_of = |hex: u32| {
-                let target = gpui::Hsla::from(gpui::rgb(hex));
+                let target = gpui::Background::from(gpui::rgb(hex));
                 scene
                     .quads
                     .iter()
-                    .find(|q| q.background.solid == target)
+                    .find(|q| q.background == target)
                     .map(|q| q.order)
                     .expect("quad painted")
             };

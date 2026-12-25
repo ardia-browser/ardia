@@ -2983,9 +2983,6 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn dismiss_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.abandon_swipe(cx) {
-            return true;
-        }
         if crate::content::pane_drag::cancel(window, cx) {
             cx.notify();
             return true;
@@ -3106,18 +3103,10 @@ impl BrowserWindowView {
         false
     }
 
-    pub(crate) fn dismiss_panels_by_key(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        DISMISSING_BY_KEY.with(|key| key.set(true));
-        let closed = self.dismiss_panels(window, cx);
-        DISMISSING_BY_KEY.with(|key| key.set(false));
-        closed
-    }
-
     pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.abandon_swipe(cx) {
+            return;
+        }
         if self.dismiss_panels(window, cx) {
             return;
         }

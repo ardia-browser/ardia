@@ -153,7 +153,7 @@ impl BrowserWindowView {
         if matches!(event, InputEvent::Cancel)
             && self.panel.is_hero()
             && self.panel.at_rest()
-            && self.dismiss_panels_by_key(window, cx)
+            && self.dismiss_panels(window, cx)
         {
             return;
         }

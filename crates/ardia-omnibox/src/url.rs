@@ -241,6 +241,8 @@ fn is_label(part: &str) -> bool {
         && part
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c >= '\u{a1}')
+        && (part.is_ascii()
+            || idna::domain_to_ascii_cow(part.as_bytes(), idna::AsciiDenyList::URL).is_ok())
 }
 
 fn is_tld(part: &str) -> bool {

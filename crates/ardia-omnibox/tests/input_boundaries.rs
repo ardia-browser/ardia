@@ -1,6 +1,7 @@
 use ardia_omnibox::{
-    PageRow, SuggestOptions, SuggestionIndex, build_suggestions, calc::format_number, classify,
-    classify_paste, clean_url, engine_by_id, fixup_url, host_idn::display_host,
+    InputKind, PageRow, PasteAction, SuggestOptions, SuggestionIndex, build_suggestions,
+    calc::format_number, classify, classify_paste, clean_url, engine_by_id, fixup_url,
+    host_idn::display_host,
 };
 
 fn history() -> SuggestionIndex {
@@ -66,4 +67,70 @@ fn generated_queries_and_urls_stay_within_the_row_limit() {
     let url = format!("https://example.org/{}?a=1", "界".repeat(350_000));
     assert_eq!(clean_url(&url), url);
     assert_eq!(fixup_url(&url).as_deref(), Some(url.as_str()));
+}
+
+#[test]
+fn text_no_host_can_hold_is_searched() {
+    for typed in [
+        "ｈｔｔｐｓ：／／google.com",
+        "ｈｔｔｐｓ：／／google.com/",
+        "user＠example.com",
+        "good.com＠evil.com/",
+        "good.com／x.com",
+        "google.com：8080.com",
+        "google.com？q.com",
+        "google.com＃top.com",
+        "a％2f.com",
+        "［::1］.com",
+        "a＼b.com",
+        "c\u{2100}t.com",
+        "a\u{fe6b}example.com",
+    ] {
+        assert_eq!(fixup_url(typed), None, "{typed}");
+        assert_eq!(classify(typed), InputKind::Search(typed.into()), "{typed}");
+        assert_eq!(
+            classify_paste(typed),
+            Some(PasteAction::Search(typed.into())),
+            "{typed}"
+        );
+    }
+}
+
+#[test]
+fn hosts_in_other_scripts_still_open() {
+    for host in [
+        "bücher.de",
+        "你好.世界",
+        "ありがとう.みんな",
+        "пример.рф",
+        "مثال.إختبار/",
+        "i❤.ws",
+        "BÜCHER.DE",
+        "straße.de",
+        "9lives.яндекс.ישראל",
+    ] {
+        let url = format!("https://{host}");
+        assert_eq!(fixup_url(host).as_deref(), Some(&*url), "{host}");
+    }
+    let path = "example.com/ａ：ｂ／ｃ＠ｄ";
+    assert_eq!(fixup_url(path), Some(format!("https://{path}")));
+}
+
+#[test]
+fn a_fullwidth_separator_never_reaches_the_engine_as_part_of_a_host() {
+    let pieces = ["a", "com", "1", "你好", "localhost"];
+    for separator in "：／＠？＃［］＼％＜＞＾｜".chars() {
+        for first in pieces {
+            for second in pieces {
+                for tail in ["", "/", ":80", "/a?b=c", "#d"] {
+                    for typed in [
+                        format!("{first}{separator}{second}.com{tail}"),
+                        format!("{first}.com{separator}{second}{tail}"),
+                    ] {
+                        assert_eq!(fixup_url(&typed), None, "{typed}");
+                    }
+                }
+            }
+        }
+    }
 }

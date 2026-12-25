@@ -56,6 +56,11 @@ const REVIEWED: &[(&str, &str)] = &[
         "token-captured",
     ),
     ("dev_hot_tokens/macos.rs start block", "no-telemetry"),
+    ("drag_sessions/macos.rs guard_source block", "per-event"),
+    (
+        "drag_sessions/macos.rs guarded_drag_image block",
+        "per-event",
+    ),
     (
         "download_hooks.rs recover_download_moves thread",
         "token-captured",

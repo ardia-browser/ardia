@@ -1625,18 +1625,6 @@ impl SyncEngine {
         }
     }
 
-    fn local_files<'a>(&'a self, vault: &'a Vault) -> local_files::LocalFiles<'a> {
-        #[cfg(test)]
-        let home = self.hooks.lock().home.clone();
-        #[cfg(not(test))]
-        let home = std::env::home_dir();
-        local_files::LocalFiles {
-            vault,
-            data_dir: &self.data_dir,
-            home,
-        }
-    }
-
     fn sync_one(
         &self,
         inner: &mut Inner,
@@ -1880,10 +1868,8 @@ impl SyncEngine {
             let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
-            if let Some(synced) = inner.scopes.get(&scope) {
-                adapters::local_files::receive(&cx, &profile, &scope, &files, synced, !retire);
-                view.refresh();
-            }
+            let synced = inner.scopes.get(&scope);
+            adapters::local_files::receive(&cx, &profile, &scope, &files, synced, !retire);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)

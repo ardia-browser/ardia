@@ -73,6 +73,20 @@ fn hash_of(bytes: &[u8]) -> String {
         })
 }
 
+impl crate::SyncEngine {
+    pub(crate) fn local_files<'a>(&'a self, vault: &'a Vault) -> LocalFiles<'a> {
+        #[cfg(test)]
+        let home = self.hooks.lock().home.clone();
+        #[cfg(not(test))]
+        let home = std::env::home_dir();
+        LocalFiles {
+            vault,
+            data_dir: &self.data_dir,
+            home,
+        }
+    }
+}
+
 impl LocalFiles<'_> {
     fn may_share(&self, real: &Path) -> bool {
         let Some(home) = self

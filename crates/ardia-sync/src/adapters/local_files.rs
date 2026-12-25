@@ -380,9 +380,12 @@ pub fn receive(
     profile: &ProfileId,
     scope: &str,
     files: &LocalFiles,
-    synced: &ScopeState,
+    synced: Option<&ScopeState>,
     on: bool,
 ) {
+    let Some(synced) = synced else {
+        return;
+    };
     let now = ardia_state::store::now_ms();
     let mut ledger = ledger_of(cx, scope);
     redeliver_unsaved(cx, &mut ledger, now);
@@ -480,4 +483,5 @@ pub fn receive(
         }
     }
     keep_ledger(cx, scope, &ledger);
+    cx.view.refresh();
 }

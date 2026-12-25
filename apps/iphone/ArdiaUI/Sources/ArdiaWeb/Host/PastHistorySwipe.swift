@@ -6,7 +6,8 @@ import WebKit
 final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private weak var tab: WebTab?
   private weak var view: WKWebView?
-  private(set) var mode: SwipeNavigationMode
+  private var lifecycle: SwipeLifecycle
+  var mode: SwipeNavigationMode { lifecycle.mode }
   let recognizer = UIScreenEdgePanGestureRecognizer()
   let anywhereRecognizer = UIPanGestureRecognizer()
   let catcher = UIPanGestureRecognizer()
@@ -16,15 +17,12 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   private var start: CGFloat = 0
   private var slop: CGFloat = 0
   private var plannedAction: SwipeNavigationAction?
-  private var activeAction: SwipeNavigationAction?
-  private var touchSerial = 0
   private var touchDown = CGPoint.zero
-  private var pageClaimsTouch = true
 
   init(tab: WebTab, view: WKWebView, mode: SwipeNavigationMode = .screenEdges) {
     self.tab = tab
     self.view = view
-    self.mode = mode
+    lifecycle = SwipeLifecycle(mode: mode)
     super.init()
     recognizer.edges = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
     recognizer.isEnabled = mode != .disabled
@@ -47,7 +45,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
 
   func apply(_ mode: SwipeNavigationMode) {
     guard self.mode != mode else { return }
-    self.mode = mode
+    lifecycle.change(to: mode)
     cancel()
     recognizer.isEnabled = mode != .disabled
     anywhereRecognizer.isEnabled = mode == .anywhere
@@ -57,8 +55,8 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     settle?.stopAnimation(true)
     settle = nil
     plannedAction = nil
-    activeAction = nil
-    catcher.isEnabled = false
+    lifecycle.cancel()
+    catcher.isEnabled = lifecycle.isCatching
     if recognizer.state == .began || recognizer.state == .changed {
       recognizer.isEnabled = false
       recognizer.isEnabled = mode != .disabled
@@ -107,7 +105,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard mode != .disabled, let view, let tab, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
     let travel = pan.translation(in: view)
-    if pan === catcher { return activeAction != nil && abs(travel.x) > abs(travel.y) }
+    if pan === catcher { return lifecycle.allowsCatch && abs(travel.x) > abs(travel.y) }
     let canClosePastHistory = tab.state.failure == nil || !tab.state.canGoBack
     let point = pan.location(in: view)
     let startPoint = CGPoint(x: point.x - travel.x, y: point.y - travel.y)
@@ -127,7 +125,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       ) != nil
     }
     if pan === anywhereRecognizer {
-      guard mode == .anywhere, !catcher.isEnabled else { return false }
+      guard lifecycle.allowsAnywhere else { return false }
       let velocity = pan.velocity(in: view)
       guard let action = PastHistorySwipeRules.action(
         mode: .anywhere,
@@ -142,7 +140,6 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         canGoForward: view.canGoForward,
         canClosePastHistory: canClosePastHistory
       ) else { return false }
-      guard !pageClaimsTouch else { return false }
       guard !Self.scrollerUnder(touchDown, in: view, canScrollBack: !action.isForward, isRTL: isRTL) else { return false }
       plannedAction = action
       return true
@@ -157,16 +154,13 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
 
   private func askPage(about touch: UITouch) {
     guard let view else { return }
-    touchSerial += 1
     touchDown = touch.location(in: view)
-    pageClaimsTouch = true
-    let serial = touchSerial
+    let landed = lifecycle.touchLanded()
     let point = touch.location(in: view.scrollView)
     let scale = max(view.scrollView.zoomScale, 0.01)
     let arguments = SwipeClaimScript.arguments(x: Double(point.x / scale), y: Double(point.y / scale))
     view.callAsyncJavaScript(SwipeClaimScript.source, arguments: arguments, in: nil, in: .defaultClient) { [weak self] result in
-      guard let self, touchSerial == serial else { return }
-      pageClaimsTouch = (try? result.get()) as? Bool ?? false
+      self?.lifecycle.pageAnswered(keeps: (try? result.get()) as? Bool ?? false, touch: landed)
     }
   }
 
@@ -189,12 +183,11 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     switch pan.state {
     case .began:
-      let action: SwipeNavigationAction
+      let begun: SwipeNavigationAction?
       if pan === catcher {
-        guard let existing = activeAction else { return }
-        action = existing
+        begun = lifecycle.beginCaught()
       } else if pan === recognizer {
-        action = .closeTab
+        begun = lifecycle.begin(.closeTab)
       } else if pan === anywhereRecognizer {
         let resolved = plannedAction ?? resolveAnywhereAction(for: pan, in: view, isRTL: isRTL)
         plannedAction = nil
@@ -202,29 +195,36 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
         let scrollPan = view.scrollView.panGestureRecognizer
         scrollPan.isEnabled = false
         scrollPan.isEnabled = true
-        action = resolved
+        begun = lifecycle.begin(resolved)
       } else {
         return
       }
-      if pan !== catcher { catcher.isEnabled = false }
-      activeAction = action
+      catcher.isEnabled = lifecycle.isCatching
+      guard let action = begun else { return }
       begin(view: view, container: container, action: action, isRTL: isRTL)
       let signed = raw * action.sign(isRTL: isRTL)
       slop = CGFloat(signed)
       track(view: view, distance: Double(start), width: width, action: action, isRTL: isRTL)
     case .changed:
-      guard let action = activeAction else { return }
+      guard lifecycle.isTracking, let action = lifecycle.action else { return }
       let signed = raw * action.sign(isRTL: isRTL)
       track(view: view, distance: max(Double(start) + signed - Double(slop), 0), width: width, action: action, isRTL: isRTL)
     case .ended, .cancelled, .failed:
       plannedAction = nil
-      guard let action = activeAction else { return }
+      guard lifecycle.isTracking, let action = lifecycle.action else { return }
       let sign = action.sign(isRTL: isRTL)
       let signed = raw * sign
       let distance = max(Double(start) + signed - Double(slop), 0)
       let velocity = Double(pan.velocity(in: container).x) * sign
       let commits = pan.state == .ended && PastHistorySwipeRules.commits(distance: distance, velocity: velocity, wasArmed: threshold.isArmed)
       tab?.session?.haptics?.end(&threshold, committed: commits)
+      let navigation = lifecycle.end(commits: commits)
+      catcher.isEnabled = lifecycle.isCatching
+      switch navigation {
+      case .goBack: tab?.goBack()
+      case .goForward: tab?.goForward()
+      case .closeTab, nil: break
+      }
       finish(commits: commits, action: action, width: CGFloat(width), velocity: velocity, distance: distance, isRTL: isRTL)
     default:
       break
@@ -307,27 +307,19 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       }
       animator.addCompletion { [weak self, weak view] position in
         guard position == .end else { return }
-        self?.activeAction = nil
+        let outcome = self?.lifecycle.settled()
         self?.catcher.isEnabled = false
         self?.settle = nil
         self?.shade.removeFromSuperview()
         view?.layer.shadowOpacity = 0
         view?.layer.shadowPath = nil
-        if commits { self?.tab?.closeFromSwipe() }
+        if outcome == .closeTab { self?.tab?.closeFromSwipe() }
         view?.transform = .identity
         view?.alpha = 1
       }
       settle = animator
-      catcher.isEnabled = !commits && mode != .disabled
       animator.startAnimation()
       return
-    }
-    if commits {
-      switch action {
-      case .goBack: tab?.goBack()
-      case .goForward: tab?.goForward()
-      case .closeTab: break
-      }
     }
     let currentOffset = abs(Double(view.transform.tx))
     let springVelocity: Double = commits
@@ -343,7 +335,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
     }
     animator.addCompletion { [weak self, weak view] position in
       guard position == .end else { return }
-      self?.activeAction = nil
+      _ = self?.lifecycle.settled()
       self?.catcher.isEnabled = false
       self?.settle = nil
       self?.shade.removeFromSuperview()

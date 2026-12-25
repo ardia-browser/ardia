@@ -98,7 +98,6 @@ pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
 pub const DOCKED_ROW_PAD: f32 = ardia_theme::tokens::space::S;
 pub const DOCKED_LIST_PAD: f32 = ardia_theme::tokens::space::XXXL;
-pub const TILES_TO_LIST: f32 = 6.0;
 pub const DOCKED_TILES_GAP: f32 = ardia_theme::tokens::space::S;
 pub const FIELD_BORDER: f32 = ardia_theme::tokens::hairline::PANEL;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
@@ -134,7 +133,7 @@ pub fn grid_height(count: usize, inner_width: f32, balanced: bool) -> f32 {
     }
     let (columns, _) = pinned_grid::pin_grid(count, inner_width, balanced);
     let rows = count.div_ceil(columns.max(1)) as f32;
-    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::PINNED_TILE_GAP
+    rows * sidebar::pinned_tile_height() + (rows - 1.0) * sidebar::pinned_tile_gap()
 }
 
 pub fn tiles_fit_dock(
@@ -922,7 +921,7 @@ fn native_rows(
             this.child(
                 div()
                     .when(tiles_above == Some(false), |this| {
-                        this.mt(px(TILES_TO_LIST))
+                        this.mt(px(sidebar::pinned_to_list()))
                     })
                     .flex()
                     .flex_col()
@@ -1271,7 +1270,7 @@ fn page(
                 tile_grid(c, profile, inner, drag::GridPlace::Fixed)
             };
             this.child(grid)
-                .child(div().flex_none().h(px(TILES_TO_LIST)))
+                .child(div().flex_none().h(px(sidebar::pinned_to_list())))
         })
         .child(edge_slot(
             top_line,

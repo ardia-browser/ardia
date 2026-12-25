@@ -1,7 +1,9 @@
+use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
+use ardia_theme::layout::sidebar;
 use gpui::TestAppContext;
 
-use super::support::Browser;
+use super::support::{Browser, row_selector};
 
 fn look(doc: serde_json::Value) -> Option<ardia_theme::theme_look::ThemeLook> {
     let mut problems = Vec::new();
@@ -71,4 +73,31 @@ fn a_themes_layout_moves_the_sidebar_field_to_the_bottom_or_hides_it(cx: &mut Te
         browser.bounds(cx, "arc-address").is_none(),
         "the hidden field still shows"
     );
+}
+
+#[gpui::test]
+fn a_theme_spaces_the_top_apps_and_the_list_under_them(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tabs = ["a", "b", "row"].map(|name| browser.new_tab(cx, &format!("https://{name}.test/")));
+    for tab in &tabs[..2] {
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
+    }
+    browser.set_pin(cx, &tabs[2], Some(TabPin::Row));
+    browser.settle_rows(cx);
+    let gaps = |cx: &mut TestAppContext| {
+        let tile = |cx: &mut TestAppContext, tab: &ardia_state::TabId| {
+            browser.drawn(cx, format!("tile:{tab}").leak())
+        };
+        let (first, second) = (tile(cx, &tabs[0]), tile(cx, &tabs[1]));
+        let row = browser.drawn(cx, row_selector(&tabs[2]));
+        (second.left() - first.right(), row.top() - first.bottom())
+    };
+    let stock = gaps(cx);
+    let _look = wear(serde_json::json!({"metrics": {"pinnedGap": 10, "pinnedToList": 28}}));
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let themed = gaps(cx);
+    assert_eq!(stock.0, gpui::px(sidebar::PINNED_TILE_GAP));
+    assert_eq!(themed.0, gpui::px(10.0));
+    assert_eq!(themed.1 - stock.1, gpui::px(28.0 - sidebar::PINNED_TO_LIST));
 }

@@ -678,3 +678,20 @@ fn a_close_that_got_no_answer_is_tried_again() {
     cycle(&[&p.b]);
     assert!(copies(&p.b).is_empty());
 }
+
+#[test]
+fn a_dismissed_copy_stays_away_after_a_restart() {
+    let mut p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    close(&p.b, copies(&p.b)[0].id.clone());
+    p.b.store
+        .dispatch(Action::ClearRecentlyClosed { window: None })
+        .unwrap();
+    cycle(&[&p.b]);
+    p.b.engine.shutdown();
+    p.b.engine = open_engine(p.b.data.path(), p.b.store.clone(), &p.b.name);
+    p.b.engine.hooks.lock().home = Some(p.home.path().to_path_buf());
+    cycle(&[&p.b, &p.b]);
+    assert!(copies(&p.b).is_empty());
+}

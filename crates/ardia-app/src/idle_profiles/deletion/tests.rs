@@ -932,7 +932,9 @@ fn a_failed_windows_container_deletion_checks_its_physical_profile_folder() {
     run.live(&Life::of(FOREVER));
     assert_eq!(
         run.toasts(),
-        vec!["Ardia couldn't delete the data of “Personal”. It's still on this computer".to_owned()]
+        vec![
+            "Ardia couldn't delete the data of “Personal”. It's still on this computer".to_owned()
+        ]
     );
     run.die();
     let notes = computer.saved().persisted.data_to_delete.clone();

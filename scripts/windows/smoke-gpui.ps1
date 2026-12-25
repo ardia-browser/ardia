@@ -284,14 +284,14 @@ try {
     $statusReqId = $reqId
     $reqId += 1
     try {
-      $blocker = (Invoke-PipeRequest $writer $reader $statusReqId "features.status" @{} ([Math]::Min(20, $remaining))).adBlocker
+      $blocker = (Invoke-PipeRequest $writer $reader $statusReqId "features.status" @{} $remaining).adBlocker
     } catch {
-      $noAnswer = "$_" -match "control pipe timed out waiting for reply to features\.status|didn't answer in time"
-      if ($noAnswer -and (Get-Date) -lt $blockerDeadline) {
+      if ("$_" -match "control pipe timed out waiting for reply to features\.status") { break }
+      if ("$_" -match "didn't answer in time") {
+        if ((Get-Date) -ge $blockerDeadline) { break }
         Start-Sleep -Milliseconds 250
         continue
       }
-      if ($noAnswer) { break }
       throw
     }
     $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.settingsAvailable -and $blocker.enabledLists -gt 0 -and -not $blocker.error)

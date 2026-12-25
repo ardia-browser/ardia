@@ -10,6 +10,22 @@ pub fn window_to_bring_forward(state: &BrowserState, tab: &TabId) -> Option<Wind
     (browser && state.focus_order.first() != Some(window)).then(|| window.clone())
 }
 
+pub fn tab_in_window(state: &BrowserState, tab: &TabId, window: &WindowId) -> TabId {
+    let Some(selected) = state.tab(tab.as_str()) else {
+        return tab.clone();
+    };
+    if selected.window_id == *window {
+        return tab.clone();
+    }
+    state
+        .tabs
+        .values()
+        .find(|candidate| {
+            candidate.window_id == *window && candidate.pin_key() == selected.pin_key()
+        })
+        .map_or_else(|| tab.clone(), |candidate| candidate.id.clone())
+}
+
 pub fn bring_forward(host: &dyn UiHost, window: Option<WindowId>) {
     let Some(window) = window else {
         return;

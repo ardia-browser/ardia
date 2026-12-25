@@ -435,9 +435,10 @@ impl BrowserWindowView {
                 super::organize::run_command(self, &id, window, cx);
             }
             Outcome::Switch { tab, .. } => {
+                let state = self.host.store().snapshot();
+                let tab = crate::switch_tab::tab_in_window(&state, &tab, &self.window_id);
                 self.dismiss_bar(window, cx);
-                let forward =
-                    crate::switch_tab::window_to_bring_forward(&self.host.store().snapshot(), &tab);
+                let forward = crate::switch_tab::window_to_bring_forward(&state, &tab);
                 self.dispatch(Action::ActivateTab { tab }, window, cx);
                 crate::switch_tab::bring_forward(self.host.as_ref(), forward);
             }

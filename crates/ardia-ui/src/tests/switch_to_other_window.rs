@@ -3,7 +3,7 @@ use ardia_state::windows::{CommandBarPlacementState, CommandBarState, NewTabTarg
 use ardia_state::{Action, TabId, WindowId};
 use gpui::TestAppContext;
 
-use super::support::{Browser, active_profile};
+use super::support::{Browser, active_profile, leak};
 use crate::mock::HostCall;
 
 fn other_window_with(browser: &Browser, cx: &mut TestAppContext, url: &str) -> (WindowId, TabId) {
@@ -97,6 +97,83 @@ fn switch_to_tab_in_the_same_window_raises_nothing(cx: &mut TestAppContext) {
     assert_eq!(browser.active(), here);
     assert_eq!(browser.state().focus_order.first(), Some(&browser.window));
     assert!(raised(&browser).is_empty());
+}
+
+#[gpui::test]
+fn command_bar_prefers_matching_tab_copy_in_its_window(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (other, remote) = other_window_with(&browser, cx, "https://x.example/");
+    browser.set_pin(cx, &remote, Some(TabPin::Row));
+    let state = browser.state();
+    let remote_pin = state.tab(remote.as_str()).unwrap().pin_key();
+    let local = state
+        .tabs
+        .values()
+        .find(|tab| tab.window_id == browser.window && tab.pin_key() == remote_pin)
+        .map(|tab| tab.id.clone())
+        .expect("the pinned tab is mirrored into the command bar's window");
+    assert_eq!(
+        crate::switch_tab::tab_in_window(&state, &remote, &browser.window),
+        local,
+        "the selected shared tab resolves to its copy in the command bar window"
+    );
+    assert_eq!(
+        browser.view(cx, |view| view.window_id.clone()),
+        browser.window,
+        "the command bar belongs to the expected window"
+    );
+    let blank = bar_into_blank(&browser, cx);
+    browser.act(
+        cx,
+        Action::FocusWindow {
+            window: other.clone(),
+        },
+    );
+
+    browser.typed(cx, "x.example");
+    let remote_index = browser.view(cx, |view| {
+        view.panel()
+            .result
+            .items
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    ardia_state::omnibox::suggest::Suggestion::Page {
+                        tab_id: Some(id),
+                        ..
+                    } if id == &remote
+                )
+            })
+            .expect("the remote copy appears in the suggestions")
+    });
+    let mut visual = browser.visual(cx);
+    visual.run_until_parked();
+    let row = visual
+        .debug_bounds(leak(format!("suggestion-{remote_index}")))
+        .expect("the remote copy's suggestion row");
+    visual.simulate_click(row.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+
+    let state = browser.state();
+    let active = state
+        .active_tab(browser.window.as_str())
+        .expect("the selected shared tab is active in the command bar window");
+    assert_eq!(active.id, remote);
+    assert_eq!(active.window_id, browser.window);
+    let other_active = state
+        .active_tab(other.as_str())
+        .expect("the other window keeps an active tab");
+    assert_ne!(other_active.id, remote);
+    assert_eq!(other_active.window_id, other);
+    assert_eq!(
+        state.tab(local.as_str()).map(|tab| tab.window_id.clone()),
+        Some(other),
+        "the mirrored tab copy moves to the other window"
+    );
+    assert_eq!(state.focus_order.first(), Some(&browser.window));
+    assert_eq!(raised(&browser), vec![browser.window.clone()]);
+    assert_eq!(state.tab(blank.as_str()).map(|t| t.url.as_str()), Some(""));
 }
 
 #[gpui::test]

@@ -859,7 +859,7 @@ bookmark, settings, profile or group edit, and on Sync Now. A cycle:
   `panic = abort`, RustCrypto) into `packages/sync/ios/Frameworks`, untracked. The `ArdiaSync` podspec runs it at
   `pod install` and vendors it, `packages/sync/Package.swift` takes it as a `binaryTarget` (so `swift test`
   links it). It does nothing while its inputs'
-  hash is unchanged. CI installs the toolchain with `.github/actions/core-rs-xcframework`. `ardia-sync-core` is this format and the recovery
+  hash is unchanged. `ardia-sync-core` is this format and the recovery
   phrase once more, matching Swift byte for byte, behind `ardia-crypto` (RustCrypto under cargo, BoringSSL inside
   Chromium's GN build: [linux-port.md](../../scripts/linux/linux-port.md) › The Rust sync core in the engine build) and a C ABI in `ardia-ffi` (`include/ardia_core.h`; ownership, caps and error rules in
   `packages/core-rs/ABI.md`). `cargo test` reproduces every byte in `sync-vectors`, opens the Swift and Kotlin

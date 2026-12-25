@@ -23,6 +23,16 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
     }
 }
 
+pub(crate) struct Raised;
+
+pub(crate) fn raise(_: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
+    Ok(Raised)
+}
+
+pub(crate) fn lower(_: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
     work()
 }

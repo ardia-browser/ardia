@@ -21,6 +21,64 @@ pub fn background<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
     }
 }
 
+pub struct BackgroundThread {
+    thread: std::thread::JoinHandle<()>,
+    waits: std::sync::Mutex<usize>,
+}
+
+#[must_use = "the thread goes back to the background when this is dropped"]
+pub struct Hurried<'a> {
+    waited_for: &'a BackgroundThread,
+    _raised: Option<crate::native::Raised>,
+}
+
+impl BackgroundThread {
+    pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
+        let thread = std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(background(work))?;
+        Ok(Self {
+            thread,
+            waits: std::sync::Mutex::new(0),
+        })
+    }
+
+    pub fn hurried(&self) -> Hurried<'_> {
+        let mut waits = self.waits();
+        *waits += 1;
+        Hurried {
+            waited_for: self,
+            _raised: crate::native::raise(&self.thread).ok(),
+        }
+    }
+
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn waits_now(&self) -> usize {
+        *self.waits()
+    }
+
+    pub fn join(self) -> std::thread::Result<()> {
+        let _raised = crate::native::raise(&self.thread);
+        self.thread.join()
+    }
+
+    fn waits(&self) -> std::sync::MutexGuard<'_, usize> {
+        self.waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Drop for Hurried<'_> {
+    fn drop(&mut self) {
+        let mut waits = self.waited_for.waits();
+        *waits -= 1;
+        if *waits == 0 {
+            let _ = crate::native::lower(&self.waited_for.thread);
+        }
+    }
+}
+
 pub fn drained<T>(work: impl FnOnce() -> T) -> T {
     crate::native::drained(work)
 }
@@ -83,4 +141,27 @@ fn sampling_requires_elevation_and_always_releases_it() {
             verify_sample_priority(granted, captured);
         }
     }
+}
+
+#[test]
+fn a_thread_stays_hurried_until_the_last_wait_for_it_ends_however_it_ends() {
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let thread = BackgroundThread::spawn("waited-for", move || {
+        let _ = ended.recv();
+    })
+    .unwrap();
+    let first = thread.hurried();
+    let second = thread.hurried();
+    drop(first);
+    assert_eq!(thread.waits_now(), 1);
+    drop(second);
+    assert_eq!(thread.waits_now(), 0);
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _hurried = thread.hurried();
+        panic!("the wait stops");
+    }));
+    assert!(stopped.is_err());
+    assert_eq!(thread.waits_now(), 0);
+    end.send(()).unwrap();
+    thread.join().unwrap();
 }

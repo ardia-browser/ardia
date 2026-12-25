@@ -11,16 +11,15 @@ impl AppCoordinator {
             ardia_state::downloads::is_engine_download_id(d.id.as_str())
                 && !crate::webkit::downloads::handles(d.id.as_str())
         });
-        self.remove_all_from_engine(
+        self.remove_from_engine(
             engine_rows.map(|d| (d.profile.as_deref().unwrap_or_default(), d.id.as_str())),
         );
     }
 
-    pub(crate) fn remove_from_engine(&self, profile: &str, id: &str) {
-        self.remove_all_from_engine([(profile, id)]);
-    }
-
-    fn remove_all_from_engine<'a>(&self, rows: impl IntoIterator<Item = (&'a str, &'a str)>) {
+    pub(crate) fn remove_from_engine<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
         let Some(engine) = self.engine() else { return };
         let replies: FuturesUnordered<_> = rows
             .into_iter()

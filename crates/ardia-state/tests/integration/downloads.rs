@@ -2,7 +2,7 @@ use crate::common::World;
 use ardia_state::actions::Action;
 use ardia_state::downloads::{Download, download_visible_in};
 use ardia_state::windows::WindowKind;
-use ardia_state::{ProfileId, WindowId};
+use ardia_state::{DownloadId, ProfileId, WindowId};
 use serde_json::json;
 
 fn download(
@@ -523,7 +523,7 @@ fn removing_or_clearing_hands_back_the_rows_for_the_engine_to_forget() {
         gone(w.act(Action::RemoveDownload { id: "one".into() })),
         ["one"]
     );
-    let listed = ["missing", "hidden", "kept", "three"].map(String::from);
+    let listed = ["missing", "hidden", "kept", "three"].map(DownloadId::new);
     assert_eq!(
         gone(w.act(Action::RemoveDownloads { ids: listed.into() })),
         ["three"],

@@ -563,7 +563,7 @@ pub enum Action {
         id: String,
     },
     RemoveDownloads {
-        ids: Vec<String>,
+        ids: Vec<crate::ids::DownloadId>,
     },
     NoteEngineDownloadsListed(crate::downloads::EngineListing),
     ForgetEngineRemovals {

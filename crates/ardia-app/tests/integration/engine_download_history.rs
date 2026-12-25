@@ -8,7 +8,7 @@ use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, EventBus, MockBrowse
 use ardia_state::DataDir;
 use ardia_state::actions::Action;
 use ardia_state::persistence::session::LoadOptions;
-use ardia_state::{BrowserStore, Interest, Topics};
+use ardia_state::{BrowserStore, Interest, Subscription, Topics};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -85,6 +85,18 @@ fn listed(h: &Harness) -> Vec<String> {
         .iter()
         .map(|d| d.id.to_string())
         .collect()
+}
+
+fn count_list_changes(h: &Harness) -> (Arc<AtomicUsize>, Subscription) {
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counted = changes.clone();
+    let counting = h
+        .app
+        .store()
+        .subscribe(Interest::Topics(Topics::DOWNLOADS), move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+    (changes, counting)
 }
 
 fn relist_after_lost_events(h: &Harness) {
@@ -374,14 +386,7 @@ fn a_clear_forgets_the_answered_removals_at_once_and_keeps_the_refused_and_unans
             matches!(kind, ardia_engine::mock_gate::HeldKind::Service { name, args, .. }
                 if name == "ac_downloads_command" && args["id"] == waits.as_str())
         });
-        let changes = Arc::new(AtomicUsize::new(0));
-        let counted = changes.clone();
-        let _counting = h
-            .app
-            .store()
-            .subscribe(Interest::Topics(Topics::DOWNLOADS), move |_| {
-                counted.fetch_add(1, Ordering::SeqCst);
-            });
+        let (changes, _counting) = count_list_changes(&h);
         h.app
             .dispatch_action(Action::ClearDownloads { window: None })
             .expect("cleared");
@@ -410,6 +415,47 @@ fn a_clear_forgets_the_answered_removals_at_once_and_keeps_the_refused_and_unans
         "the refused removal was never sent again after a restart",
     );
     assert!(listed(&h).is_empty(), "the refused removal came back");
+}
+
+#[test]
+fn a_relist_sends_the_refused_removals_again_and_forgets_them_at_once() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new((0..5).map(row).collect::<Vec<_>>()));
+    let h = launch(dir.path(), &history);
+    settle(
+        &h,
+        |h| listed(h).len() == 5 && !h.state().downloads.engine_listed().is_empty(),
+        "the engine's history never reached the list",
+    );
+    let refusing = Arc::new(AtomicBool::new(true));
+    let (kept, refused) = (history.clone(), refusing.clone());
+    h.engine
+        .set_service_handler("ac_downloads_command", move |_, args| {
+            if refused.load(Ordering::SeqCst) {
+                return Err(ardia_engine::EngineError::failed("profile not loaded"));
+            }
+            kept.lock().retain(|row| row["id"] != args["id"]);
+            Ok(json!({}))
+        });
+    h.app
+        .dispatch_action(Action::ClearDownloads { window: None })
+        .expect("cleared");
+    h.pump();
+    assert_eq!(h.state().downloads.engine_removals().len(), 5);
+    refusing.store(false, Ordering::SeqCst);
+    let (changes, _counting) = count_list_changes(&h);
+    relist_after_lost_events(&h);
+    settle(
+        &h,
+        |h| h.state().downloads.engine_removals().is_empty(),
+        "the refused removals were never sent again",
+    );
+    assert!(history.lock().is_empty() && listed(&h).is_empty());
+    assert_eq!(
+        changes.load(Ordering::SeqCst),
+        1,
+        "the five answered removals are forgotten together"
+    );
 }
 
 #[test]

@@ -670,9 +670,8 @@ impl AppCoordinator {
     }
 }
 
-fn read_token(v: &Value) -> Result<&str, &'static str> {
-    v.get("token")
-        .and_then(Value::as_str)
+fn read_token(v: Option<&Value>) -> Result<&str, &'static str> {
+    v.and_then(Value::as_str)
         .filter(|t| is_token(t))
         .ok_or(UNREADABLE)
 }
@@ -691,7 +690,7 @@ pub fn endpoint_from_engine(
     {
         return Err(UNREADABLE);
     }
-    let token = read_token(reply)?;
+    let token = read_token(reply.get("token"))?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
 }
 
@@ -723,7 +722,7 @@ pub fn endpoint_from_status(status: &Value, pid: u32) -> Result<Value, &'static 
     {
         return Err(STALE);
     }
-    let token = read_token(&file)?;
+    let token = read_token(file.get("token"))?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
 }
 

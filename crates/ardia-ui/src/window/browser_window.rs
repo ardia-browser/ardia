@@ -6357,7 +6357,7 @@ impl BrowserWindowView {
                     .map(|tab| tab.id.clone());
                 if view.boost_key_down(
                     &event.keystroke.key,
-                    event.keystroke.modifiers.platform,
+                    keybindings::primary_held(&event.keystroke.modifiers),
                     window,
                     cx,
                 ) {

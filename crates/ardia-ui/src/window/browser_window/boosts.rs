@@ -247,7 +247,7 @@ impl BrowserWindowView {
                 if tray == BoostTray::Zap && prev != BoostTray::Zap {
                     let level = self.host.boost_session(&tab.id).zap_intensity.clamp(1, 4);
                     self.host.send(HostCommand::Boost(BoostCommand::StartZap {
-                        tab: tab.id.clone(),
+                        tab: tab.id,
                         intensity: level,
                     }));
                 }

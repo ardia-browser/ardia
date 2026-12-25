@@ -62,6 +62,15 @@ impl Tx<'_> {
         copies.iter().map(|t| t.id.clone()).collect()
     }
 
+    pub(super) fn split_half_of_copy(&self, src: &Tab) -> SplitHalf {
+        let marked = src.live.split_half == SplitHalf::Placeholder;
+        if marked && !self.placeholder_copies(&src.id).is_empty() {
+            SplitHalf::Placeholder
+        } else {
+            SplitHalf::Kept
+        }
+    }
+
     pub(super) fn drop_into_pane(&mut self, pane: &TabId, tab: &TabId) -> Result<(), ActionError> {
         let copies = self.placeholder_copies(pane);
         self.put_tab_in_pane(pane, tab)?;

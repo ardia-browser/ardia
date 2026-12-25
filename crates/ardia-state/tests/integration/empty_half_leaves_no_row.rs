@@ -508,24 +508,34 @@ fn a_half_is_kept_if_any_copy_has_a_page_even_with_the_mark_still_on() {
     }
 }
 
+impl Halves {
+    fn page_without_address(&mut self, in_one: bool) -> TabId {
+        let half = if in_one {
+            self.copy_in_one()
+        } else {
+            self.empty.clone()
+        };
+        let tabs = Arc::make_mut(&mut self.w.state.tabs);
+        let tab = Arc::make_mut(tabs.get_mut(&half).expect("the half"));
+        tab.page = TabPage::LOADED;
+        assert!(tab.url.is_empty() && tab.pin_home().is_empty());
+        half
+    }
+}
+
 #[test]
 fn an_empty_copy_with_an_open_page_is_kept_too() {
     for beside in SHARED {
         for in_one in [false, true] {
             for way in WAYS {
                 let mut p = Halves::open(beside);
-                let half = if in_one {
-                    p.copy_in_one()
-                } else {
-                    p.empty.clone()
-                };
-                let tabs = Arc::make_mut(&mut p.w.state.tabs);
-                let tab = Arc::make_mut(tabs.get_mut(&half).expect("the half"));
-                tab.page = TabPage::LOADED;
-                assert!(tab.url.is_empty() && tab.pin_home().is_empty());
+                let half = p.page_without_address(in_one);
                 p.end(way);
                 let why = format!("{beside:?}, page in window one: {in_one}, {way:?}");
                 assert!(p.keeps_its_row(), "{why}");
+                let unloaded = way == Way::Pick && !in_one;
+                let open = p.w.state.tabs[&half].page.has_page();
+                assert!(open || unloaded, "{why}: the page is gone");
             }
         }
     }
@@ -594,6 +604,25 @@ fn a_half_somebody_kept_keeps_its_row_after_that_window_closed() {
             }
         }
     }
+}
+
+#[test]
+fn a_half_with_an_open_page_keeps_its_row_after_that_window_closed() {
+    let mut wrong = Vec::new();
+    for beside in SHARED {
+        for in_one in [false, true] {
+            for way in WAYS {
+                let mut p = Halves::open(beside);
+                p.page_without_address(in_one);
+                p.window_two_closes(Left::InAWindowOpenedLater);
+                p.end(way);
+                if !p.keeps_its_row() {
+                    wrong.push(format!("{beside:?}, page in window one: {in_one}, {way:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "the row is gone: {wrong:#?}");
 }
 
 #[test]

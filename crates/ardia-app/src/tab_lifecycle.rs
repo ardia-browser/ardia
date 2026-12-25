@@ -6,6 +6,8 @@ mod memory_pressure;
 mod menu_sleep;
 mod power_reading;
 pub mod pressure_budget;
+mod typed_text;
+mod woken;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -644,7 +646,7 @@ pub struct LifecycleBook {
     pub(crate) reopening: HashMap<TabId, Option<Consent>>,
     counted_vetoes: HashSet<(TabId, SleepVeto)>,
     counted_in: CountedConsent,
-    pub(crate) history_bound: HashSet<TabId>,
+    pub(crate) history_pages: crate::saved_history::HistoryPages,
     pub(crate) profiles: crate::idle_profiles::ProfileUnloading,
     pub(crate) busy: crate::busy_tabs::BusyBook,
 }
@@ -850,7 +852,7 @@ impl LifecycleBook {
         self.ask_again_at.remove(tab);
         self.kept_at.remove(tab);
         self.menu_sleeps.forget(tab);
-        self.history_bound.remove(tab);
+        self.history_pages.forget(tab);
     }
 
     fn next_sweep_at(&self, rules: &SleepRules) -> Option<Millis> {
@@ -881,7 +883,7 @@ impl LifecycleBook {
         self.kept_at
             .retain(|tab, at| listed(tab) && now - *at < KEPT_RECENTLY_MS);
         self.menu_sleeps.retain(now, listed);
-        self.history_bound.retain(|tab| listed(tab));
+        self.history_pages.retain(listed);
     }
 }
 
@@ -2015,6 +2017,8 @@ pub(crate) mod tests {
     use ardia_state::model::TabPage;
     use ardia_state::{ProfileId, WindowId};
 
+    mod woken_tabs;
+
     fn system(gib: u64) -> SystemState {
         SystemState {
             physical_memory: gib << 30,
@@ -2097,7 +2101,13 @@ pub(crate) mod tests {
         assert_eq!(engine_veto(&[999]), Some(SleepVeto::Other));
         assert_eq!(engine_veto(&[7, 104]), Some(SleepVeto::LiveConnection));
         assert_eq!(engine_veto(&[13, 25, 104]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[7, 106]), Some(SleepVeto::LiveConnection));
+        assert_eq!(engine_veto(&[107]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[108]), Some(SleepVeto::Other));
+        assert_eq!(engine_veto(&[109]), Some(SleepVeto::Other));
         assert!(only_automatic_protections(&[6, 7, 101]));
+        assert!(only_automatic_protections(&[106, 107, 108, 109]));
+        assert!(!only_automatic_protections(&[104, 106]));
         assert!(!only_automatic_protections(&[104]));
         assert!(!only_automatic_protections(&[13, 104]));
         assert!(!only_automatic_protections(&[7, 5]));
@@ -2694,6 +2704,10 @@ pub(crate) mod tests {
 
     impl World {
         pub(crate) fn new(count: usize) -> World {
+            Self::on(ardia_engine::EngineBackend::Mock, count)
+        }
+
+        pub(crate) fn on(backend: ardia_engine::EngineBackend, count: usize) -> World {
             use ardia_state::BrowserStore;
             use ardia_state::actions::NewTab;
             use ardia_state::ids::IdGen;
@@ -2705,7 +2719,8 @@ pub(crate) mod tests {
                 ),
                 IdGen::with_launch("b5"),
             ));
-            let engine = std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+            let engine =
+                std::sync::Arc::new(ardia_engine::MockBrowserEngine::started().reporting(backend));
             let shared: std::sync::Arc<dyn BrowserEngine> = engine.clone();
             let app = AppCoordinator::new(store, shared, crate::CoordinatorConfig::default());
             app.start();
@@ -3322,7 +3337,36 @@ pub(crate) mod tests {
         drop(started);
     }
 
-    fn reopen_with_saved_file(chromium: Option<&'static str>) -> (usize, bool, bool) {
+    #[test]
+    fn only_a_tab_that_never_had_a_page_skips_looking_for_its_saved_history() {
+        let world = World::new(1);
+        let app = &world.app;
+        let mut tab = (*app.store().snapshot().tabs[&world.hidden[0]]).clone();
+        tab.id = app.store().ids().tab();
+        tab.restored_at = None;
+        assert!(app.never_had_a_page(&tab));
+        let reopened = ardia_state::tabs::Tab {
+            restored_at: Some(1),
+            ..tab.clone()
+        };
+        assert!(!app.never_had_a_page(&reopened));
+        let from_an_earlier_launch = ardia_state::tabs::Tab {
+            id: TabId::new("tab-earlier-1"),
+            ..tab.clone()
+        };
+        assert!(!app.never_had_a_page(&from_an_earlier_launch));
+        app.bridge.lock().lifecycle.history_pages.bind(&tab.id);
+        assert!(!app.never_had_a_page(&tab));
+        app.bridge.lock().lifecycle.history_pages.unload(&tab.id);
+        assert!(!app.never_had_a_page(&tab), "its page saved a history");
+        assert!(!app.bridge.lock().lifecycle.history_pages.is_bound(&tab.id));
+    }
+
+    fn reopen_with_saved_file(
+        chromium: Option<&'static str>,
+        reload_before_it_has_a_page: bool,
+    ) -> (usize, bool, bool) {
+        use ardia_ui::{HostCommand, UiHost};
         let world = World::new(1);
         let tab = world.hidden[0].clone();
         let dir = tempfile::tempdir().unwrap();
@@ -3345,7 +3389,9 @@ pub(crate) mod tests {
         engine.set_service_handler("ac_tab_history_generation", move |_, _| {
             Ok(generation.clone())
         });
-        let window = world.app.store().snapshot().tabs[&tab].window_id.clone();
+        let state = world.app.store().snapshot();
+        let window = state.tabs[&tab].window_id.clone();
+        let front = state.active_tab(window.as_str()).unwrap().id.clone();
         let (tabs, last_closes_window) = (vec![tab], false);
         world.app.dispatch_quietly(Action::CloseTabs {
             tabs,
@@ -3355,14 +3401,21 @@ pub(crate) mod tests {
         world.app.dispatch_quietly(Action::ReopenClosed {
             window: Some(window),
         });
-        world.pump();
-        world.pump();
         let state = world.app.store().snapshot();
         let back = state
             .tabs
             .values()
             .find(|t| t.url.contains("hidden-0"))
             .unwrap();
+        if reload_before_it_has_a_page {
+            assert_eq!(world.app.engine_tab(&back.id), None);
+            world
+                .app
+                .dispatch_quietly(Action::ActivateTab { tab: front });
+            world.app.send(HostCommand::Reload(back.id.clone(), false));
+        }
+        world.pump();
+        world.pump();
         let page = world.app.engine_tab(&back.id).expect("the page came back");
         let entries = world.engine.navigation_entries(page).unwrap().len();
         let moved = crate::saved_history::history_file(&folder, &back.id).exists();
@@ -3373,16 +3426,18 @@ pub(crate) mod tests {
     fn a_reopened_tab_takes_chromiums_history_first_and_its_saved_file_only_without_it() {
         let started = crate::telemetry::test_client::start(true);
         let consent = ardia_telemetry::consent_now();
-        let from_file = reopen_with_saved_file(None);
-        assert_eq!(
-            from_file,
-            (2, false, true),
-            "restored from the file, which moves"
-        );
-        let restored = field(&taken(consent.as_ref()), "reopen_history_from_file");
-        assert_eq!(restored, 1);
+        for reload in [false, true] {
+            let from_file = reopen_with_saved_file(None, reload);
+            assert_eq!(
+                from_file,
+                (2, false, true),
+                "restored from the file, which moves; reloaded early: {reload}"
+            );
+            let restored = field(&taken(consent.as_ref()), "reopen_history_from_file");
+            assert_eq!(restored, 1);
+        }
         let chromium = r#"["https://a.example/","https://b.example/","https://hidden-0.example/"]"#;
-        let from_chromium = reopen_with_saved_file(Some(chromium));
+        let from_chromium = reopen_with_saved_file(Some(chromium), false);
         assert_eq!(
             from_chromium,
             (3, false, false),

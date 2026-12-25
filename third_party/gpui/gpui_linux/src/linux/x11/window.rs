@@ -272,7 +272,7 @@ pub struct X11WindowState {
     client: X11ClientStatePtr,
     executor: ForegroundExecutor,
     atoms: XcbAtoms,
-    x_root_window: xproto::Window,
+    pub(crate) x_root_window: xproto::Window,
     x_screen_index: usize,
     visual_id: u32,
     pub(crate) counter_id: sync::Counter,
@@ -1671,6 +1671,7 @@ impl X11Window {
             .shape_window(renderer.viewport_size(), scene.client_corner_radii);
         renderer.set_window_shaped(self.0.native_views.shapes_native_window());
         let drew = renderer.draw(scene);
+        self.0.frame_demand.record_draw(drew);
 
         if renderer.needs_redraw() {
             inner.redraw_requested = true;
@@ -2122,6 +2123,10 @@ impl PlatformWindow for X11Window {
         self.0.frame_demand.request();
     }
 
+    fn awaits_presentation(&self) -> bool {
+        self.0.frame_demand.retries_refused_frame()
+    }
+
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>) {
         self.0.callbacks.borrow_mut().input = Some(callback);
     }
@@ -2452,6 +2457,12 @@ impl PlatformWindow for X11Window {
         let client = state.client.clone();
         drop(state);
         client.update_ime_position(bounds);
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        let state = self.0.state.borrow();
+        let renderer = state.renderer.as_ref();
+        renderer.is_some_and(|renderer| renderer.blurs_painted_frame())
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {

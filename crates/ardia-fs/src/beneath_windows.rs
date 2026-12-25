@@ -449,6 +449,7 @@ pub fn file_stamp(file: &File) -> io::Result<EntryStamp> {
             u64::from(meta.file_attributes()),
             u64::from(crate::fs_modes::mode_of(&meta)),
         ],
+        changed_at: crate::settled_times::newest_of(&meta, basic.ChangeTime),
     })
 }
 

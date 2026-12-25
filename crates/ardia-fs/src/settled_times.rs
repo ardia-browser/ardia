@@ -16,10 +16,10 @@ impl AskedAt {
     }
 
     pub fn sees_every_later_change_to(self, meta: &Metadata) -> bool {
-        self.is_settled(newest_time(meta))
+        self.sees_every_change_after(newest_time(meta))
     }
 
-    fn is_settled(self, newest: Option<SystemTime>) -> bool {
+    pub fn sees_every_change_after(self, newest: Option<SystemTime>) -> bool {
         newest.is_some_and(|newest| {
             self.0
                 .duration_since(newest)
@@ -31,10 +31,30 @@ impl AskedAt {
 #[cfg(unix)]
 fn newest_time(meta: &Metadata) -> Option<SystemTime> {
     use std::os::unix::fs::MetadataExt;
-    let seconds = Duration::from_secs(u64::try_from(meta.ctime()).ok()?);
-    let nanos = Duration::from_nanos(u64::try_from(meta.ctime_nsec()).ok()?);
-    let changed = SystemTime::UNIX_EPOCH + seconds + nanos;
-    Some(meta.modified().ok()?.max(changed))
+    newest_of(
+        (meta.mtime(), meta.mtime_nsec()),
+        (meta.ctime(), meta.ctime_nsec()),
+    )
+}
+
+#[cfg(unix)]
+pub(crate) fn newest_of(modified: (i64, i64), changed: (i64, i64)) -> Option<SystemTime> {
+    let (seconds, nanos) = modified.max(changed);
+    let since = Duration::new(u64::try_from(seconds).ok()?, u32::try_from(nanos).ok()?);
+    SystemTime::UNIX_EPOCH.checked_add(since)
+}
+
+#[cfg(windows)]
+pub(crate) fn newest_of(meta: &Metadata, change_time: i64) -> Option<SystemTime> {
+    const TICKS_A_SECOND: u64 = 10_000_000;
+    const SECONDS_FROM_1601_TO_1970: u64 = 11_644_473_600;
+    let ticks = u64::try_from(change_time).ok()?;
+    let since = Duration::new(
+        (ticks / TICKS_A_SECOND).checked_sub(SECONDS_FROM_1601_TO_1970)?,
+        (ticks % TICKS_A_SECOND) as u32 * 100,
+    );
+    let changed = SystemTime::UNIX_EPOCH.checked_add(since)?;
+    Some(newest_time(meta)?.max(changed))
 }
 
 #[cfg(not(unix))]
@@ -73,13 +93,32 @@ mod tests {
     #[test]
     fn a_file_settles_two_seconds_after_its_newest_time() {
         let newest = SystemTime::UNIX_EPOCH + Duration::new(1_000, 500);
-        let settled = |after: Duration| AskedAt(newest + after).is_settled(Some(newest));
+        let settled =
+            |after: Duration| AskedAt(newest + after).sees_every_change_after(Some(newest));
         assert!(settled(FILE_TIME_STEP));
         assert!(settled(FILE_TIME_STEP * 100));
         assert!(!settled(FILE_TIME_STEP - Duration::from_nanos(100)));
         assert!(!settled(Duration::ZERO));
-        assert!(!AskedAt(SystemTime::UNIX_EPOCH).is_settled(Some(newest)));
-        assert!(!AskedAt(newest).is_settled(None));
+        assert!(!AskedAt(SystemTime::UNIX_EPOCH).sees_every_change_after(Some(newest)));
+        assert!(!AskedAt(newest).sees_every_change_after(None));
+    }
+
+    #[test]
+    fn a_stamp_knows_a_change_that_an_old_modified_time_hides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, "one").unwrap();
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let written = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(written - FILE_TIME_STEP * 100).unwrap();
+        let changed_at = crate::beneath::file_stamp(&file).unwrap().changed_at;
+        assert!(changed_at.is_some_and(|at| at > written - FILE_TIME_STEP));
+        assert!(!AskedAt(written).sees_every_change_after(changed_at));
+        assert!(AskedAt(written + FILE_TIME_STEP * 100).sees_every_change_after(changed_at));
     }
 
     #[test]

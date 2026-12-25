@@ -9,6 +9,10 @@ browser's exit, which closes the pipe it reads, then gives the hosts the same 2 
 It only kills the process it saw at its start, not another one that got the same number since. The browser waits for
 nothing, and a host that is still saving can finish. The list and the script are in ac_native_hosts.h.
 
+On macOS the kill task itself held up the quit for up to 2 seconds once it had started. It is now posted with
+CONTINUE_ON_SHUTDOWN, so the thread pool doesn't wait for it. The task owns the process it waits for and touches nothing
+else of the browser.
+
 Windows isn't covered: it has the same gap, but no such script.
 
 Removable when Chromium itself ends the hosts that stay after a quit.
@@ -76,7 +80,16 @@ Removable when Chromium itself ends the hosts that stay after a quit.
  
  }  // namespace
  
-@@ -99,6 +126,29 @@
+@@ -93,12 +120,37 @@
+ // block, so we have to post a task on the blocking pool.
+ #if BUILDFLAG(IS_MAC)
+     base::ThreadPool::PostTask(
+-        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++        FROM_HERE,
++        {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
++         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+         base::BindOnce(&base::EnsureProcessTerminated, std::move(process_)));
+ #else
      base::EnsureProcessTerminated(std::move(process_));
  #endif
    }
@@ -106,7 +119,7 @@ Removable when Chromium itself ends the hosts that stay after a quit.
  }
  
  // static
-@@ -170,6 +220,10 @@
+@@ -170,6 +222,10 @@
  
    process_ = std::move(process);
  #if BUILDFLAG(IS_POSIX)

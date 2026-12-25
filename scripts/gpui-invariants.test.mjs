@@ -1697,6 +1697,18 @@ test("macOS harness pages never pace the steps a test waits on with a repeating 
     "a harness page is windowless, so WebKit throttles its timers; drive each step from the test with page::evaluate instead of setInterval");
 });
 
+test("every macOS harness check that stands alone can be run by name", () => {
+  const app = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
+  const alone = matches(app, /\bfn (\w+)\(\s*run: &mut Run,\s*base: &str,?(?:\s*server: &Server,?)?\s*\)/g);
+  const groups = matches(app, /groups!\[([^\]]*)\]/g).join("");
+  assert.ok(alone.length >= 8, "the check functions are no longer found");
+  assert.deepEqual(alone.filter((name) => !new RegExp(`\\b${name}\\(`).test(groups)), [], "webkit_native: add the check to a groups! list, so --only can repeat it");
+  const attached = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));
+  const full = functionBody(attached, "run").split("run_only(&wanted)")[1];
+  for (const list of ["FIRST_CHECKS", "LATER_CHECKS"]) assert.match(full, new RegExp(`${list}\\.iter\\(\\)\\.for_each\\(\\|\\(_, check\\)\\| check\\(\\)\\);`), `attached_macos runs ${list}`);
+  assert.deepEqual(matches(full, /^\s*(\w+(?:::\w+)*)\([^;]*\);$/gm).filter((name) => !name.startsWith("std::")), ["layout_observation_hooks_appkits_crash_handler", "attached_launch_leaves_the_host_application_alone"], "attached_macos: add the check to a checks! list, so --only can repeat it");
+});
+
 test("a pending WebKit navigation waits for the request before sampling the document", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
   const upload = functionBody(source, "uploads_reach_the_page");

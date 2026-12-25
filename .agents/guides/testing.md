@@ -438,6 +438,11 @@ elapsed time for the whole chunk. Split suspected outliers before attributing th
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
+To repeat a flaky check without the rest, add `--only=<part of its name>`: `cargo test --locked -p ardia-app --test
+macos_harnesses -- webkit_native --only=early_stop` or `cargo test --locked -p gpui_platform --test attached_macos --
+--only=fades_a_material`. A name that matches nothing fails and lists the names. `webkit_native` can run only its last
+checks this way: the ones written straight into `run()` build on each other. Write a new check as a function in its
+`groups!` list, or in `checks!` for `attached_macos`.
 As Cargo reports linked executables, finish `attached_macos` before starting any test lanes. During the
 build, up to two workers draw from the same weighted libtest queue used after Cargo exits. Up to three
 harness lanes run alongside them. Both engine harnesses stream after the attached barrier. Each runs in

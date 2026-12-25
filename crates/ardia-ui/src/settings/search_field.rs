@@ -13,6 +13,10 @@ use crate::window::caption_buttons::{WindowFrame, captions, maximized_for_button
 
 const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT) / 2.0;
 
+fn slash_hint_ink(p: &crate::look::Palette) -> gpui::Hsla {
+    p.panel_text.supporting
+}
+
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
     let in_toolbar_row = platform != ardia_state::shortcuts::Platform::Mac
@@ -101,7 +105,7 @@ impl SettingsWindowView {
                         .line_height(px(line_height::badge()))
                         .pl(px(THICK_HAIRLINE))
                         .pb(px(space::XXS))
-                        .text_color(p.text.opacity(if p.dark { 0.76 } else { 0.58 })),
+                        .text_color(slash_hint_ink(&p)),
                 )
             });
         let label_start = spacing(space::M) * 2. + PANE_TILE;
@@ -127,5 +131,29 @@ impl SettingsWindowView {
             ))
             .child(field)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slash_hint_ink;
+    use ardia_theme::{ProfileColor, Theme, ThemeFamily};
+
+    #[test]
+    fn slash_hint_ink_raises_contrast_in_high_contrast_mode() {
+        for dark in [false, true] {
+            let base = Theme::preset(ThemeFamily::Preset(ProfileColor::Neutral), dark);
+            let high = base.high_contrast();
+            let base_p =
+                crate::look::Palette::new(&base, &base.treatment(), base.roles.text_primary);
+            let high_p =
+                crate::look::Palette::new(&high, &high.treatment(), high.roles.text_primary);
+            let base_ink = slash_hint_ink(&base_p);
+            let high_ink = slash_hint_ink(&high_p);
+            assert_eq!(base_ink, base_p.panel_text.supporting);
+            assert_eq!(high_ink, high_p.panel_text.supporting);
+            assert!(high_ink.a > base_ink.a);
+            assert!(high_ink.a >= ardia_theme::tokens::HIGH_CONTRAST_INK.secondary - 1e-4);
+        }
     }
 }

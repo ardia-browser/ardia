@@ -311,5 +311,31 @@ int main() {
     pointer.Frame();
     Expect(page.heard.empty(), "a step made just before the pointer entered the page reached it");
   }
+  {
+    Pointer pointer;
+    ui::WaylandWindow page;
+    pointer.Over(&page);
+    for (int step = 0; step < 3; ++step) pointer.Fingers(-20);
+    pointer.Over(nullptr);
+    pointer.LiftBeforeFrame();
+    pointer.Over(&page);
+    pointer.Frame();
+    pointer.Lift();
+    Expect(Total(page, EventType::kScrollFlingStart) == 0, "a scroll that ended just before the pointer came back flung the page later");
+  }
+  {
+    Pointer pointer;
+    ui::WaylandWindow first;
+    ui::WaylandWindow second;
+    pointer.Over(&first);
+    for (int step = 0; step < 3; ++step) pointer.Fingers(-20);
+    pointer.Over(nullptr);
+    pointer.Over(&second);
+    pointer.Lift();
+    Expect(Total(second, EventType::kScrollFlingStart) == 0, "a scroll on one page flung another");
+    for (int step = 0; step < 3; ++step) pointer.Fingers(-20);
+    pointer.Lift();
+    Expect(Total(second, EventType::kScrollFlingStart) < 0, "the second page's own scroll flings it");
+  }
   std::cout << "ok\n";
 }

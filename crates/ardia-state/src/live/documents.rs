@@ -20,7 +20,7 @@ pub const DRIVE_QUERY: [(&str, &str); 7] = [
     ("pageSize", "30"),
     (
         "fields",
-        "files(id,name,mimeType,webViewLink,iconLink,modifiedTime,lastModifyingUser(displayName))",
+        "incompleteSearch,files(id,name,mimeType,webViewLink,iconLink,modifiedTime,viewedByMeTime,modifiedByMeTime,sharedWithMeTime,lastModifyingUser(displayName))",
     ),
 ];
 
@@ -195,6 +195,20 @@ fn drive_kind(mime: &str) -> Option<&'static str> {
     })
 }
 
+fn drive_recency(file: &Value) -> i64 {
+    [
+        "modifiedTime",
+        "viewedByMeTime",
+        "modifiedByMeTime",
+        "sharedWithMeTime",
+    ]
+    .into_iter()
+    .filter_map(|key| text(file, key))
+    .map(parse_time)
+    .max()
+    .unwrap_or(0)
+}
+
 pub fn map_drive(files: &Value) -> Vec<LiveItem> {
     files
         .get("files")
@@ -213,7 +227,7 @@ pub fn map_drive(files: &Value) -> Vec<LiveItem> {
                     .to_owned(),
                 subtitle: kind.unwrap_or("Google Drive").to_owned(),
                 icon: None,
-                updated_at: parse_time(text(f, "modifiedTime").unwrap_or_default()),
+                updated_at: drive_recency(f),
                 section: None,
                 pr: None,
                 doc: Some(DocumentInfo {

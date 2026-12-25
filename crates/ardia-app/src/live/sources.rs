@@ -1642,6 +1642,12 @@ pub fn fetch_drive(net: &Net, state: &LiveState, now: i64) -> Result<Vec<LiveIte
         &[("Authorization", bearer(&token))],
         None,
     )?;
+    if json.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
+        return Err(LiveError::new(
+            LiveErrorKind::Other,
+            "Google Drive returned an incomplete search across shared drives",
+        ));
+    }
     Ok(map_drive(&json))
 }
 
@@ -1811,10 +1817,28 @@ mod tests {
             params.get("supportsAllDrives").map(String::as_str),
             Some("true")
         );
+        assert!(
+            params
+                .get("fields")
+                .is_some_and(|f| f.contains("incompleteSearch") && f.contains("viewedByMeTime"))
+        );
         let saved =
             google_tokens_of(&secrets.get("mock:gdrive").unwrap_or_default()).expect("saved");
         assert_eq!(saved.access_token, "new");
         assert_eq!(saved.expires_at, 61_000);
+        let recency_items = map_drive(&json!({
+            "files": [
+                {"id": "older-mod-recent-view", "name": "Viewed", "mimeType": "application/pdf", "webViewLink": "https://d/1", "modifiedTime": "2026-01-01T00:00:00Z", "viewedByMeTime": "2026-06-01T00:00:00Z"},
+                {"id": "newer-mod", "name": "Modified", "mimeType": "application/pdf", "webViewLink": "https://d/2", "modifiedTime": "2026-02-01T00:00:00Z"}
+            ]
+        }));
+        assert!(recency_items[0].updated_at > recency_items[1].updated_at);
+        let partial = StubTransport::new(Box::new(|_, _, _| {
+            reply(200, json!({"incompleteSearch": true, "files": []}))
+        }));
+        let partial_net = net_with(&partial, &endpoints, &secrets);
+        let err = fetch_drive(&partial_net, &state, 2000).expect_err("incompleteSearch must error");
+        assert_eq!(err.kind, LiveErrorKind::Other);
     }
 
     #[test]

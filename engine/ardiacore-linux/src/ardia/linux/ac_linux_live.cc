@@ -37,7 +37,9 @@ constexpr std::pair<const char*, const char*> kDriveQuery[] = {
     {"includeItemsFromAllDrives", "true"},
     {"supportsAllDrives", "true"},
     {"pageSize", "30"},
-    {"fields", "files(id,name,mimeType,webViewLink,iconLink,modifiedTime,lastModifyingUser(displayName))"},
+    {"fields",
+     "incompleteSearch,files(id,name,mimeType,webViewLink,iconLink,modifiedTime,viewedByMeTime,"
+     "modifiedByMeTime,sharedWithMeTime,lastModifyingUser(displayName))"},
 };
 
 struct Operation {

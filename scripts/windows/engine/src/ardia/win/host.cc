@@ -597,6 +597,10 @@ void Host::Start() {
         Emit("bridge", std::move(event));
       }),
       ProfileDisplayNames());
+  ardia::desktop::InstallDesktopExtensionSidePanel(
+      base::BindRepeating([](base::DictValue event) {
+        Emit("bridge", std::move(event));
+      }));
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;
@@ -650,6 +654,7 @@ void Host::Stop() {
   }
   g_ardia_linux_unhandled_key = nullptr;
   ardia::desktop::UninstallDesktopExtensionInstallPrompt();
+  ardia::desktop::UninstallDesktopExtensionSidePanel();
   while (!parents_.empty()) {
     UnwatchParent(*parents_.begin());
   }

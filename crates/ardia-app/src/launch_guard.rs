@@ -4,23 +4,13 @@ mod adapter;
 
 pub(crate) use adapter::note;
 use ardia_state::DataDir;
-use ardia_state::persistence::Limits;
-use ardia_telemetry::{Client, Consent};
+use ardia_state::persistence::{Limits, PersistError};
+use ardia_telemetry::{Client, Consent, native_crash};
 use serde_json::{Map, Value, json};
 
 const START_FAILURE: &str = "start-failure.json";
 
-fn take_start_failure(dir: &DataDir) -> Option<Map<String, Value>> {
-    let record = dir.read_json(START_FAILURE, Limits::DOCUMENT);
-    match dir.remove(START_FAILURE) {
-        Ok(true) => {}
-        Ok(false) => return None,
-        Err(problem) => {
-            log::warn!("couldn't clear the last failed start, so it isn't sent: {problem}");
-            return None;
-        }
-    }
-    let record = record.ok()??;
+fn start_failure_props(record: &Value) -> Option<Map<String, Value>> {
     let kind = record["kind"]
         .as_str()
         .filter(|kind| ["library", "mismatch", "refused"].contains(kind))?;
@@ -42,20 +32,33 @@ fn written_ms(dir: &DataDir) -> Option<i64> {
         .ok()?
         .modified()
         .ok()?;
-    let since_epoch = written.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let since_epoch = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     i64::try_from(since_epoch.as_millis()).ok()
 }
 
 fn send_start_failure(client: &Client, dir: &DataDir, consent: Option<&Consent>) -> bool {
-    let written = written_ms(dir);
-    let Some(props) = take_start_failure(dir) else {
+    let Some(written) = written_ms(dir) else {
         return false;
     };
-    let since = ardia_telemetry::native_crash::sharing_since(client);
-    let in_this_period = written.zip(since).is_some_and(|(written, since)| {
-        since < written && written <= ardia_telemetry::ids::now_ms()
-    });
-    in_this_period && ardia_telemetry::capture_for("app_start_failed", props, consent)
+    if native_crash::start_failure_is_due(client, written, consent) {
+        let record = match dir.read_json(START_FAILURE, Limits::DOCUMENT) {
+            Ok(record) => record,
+            Err(PersistError::Json(_)) => None,
+            Err(problem) => {
+                log::warn!("couldn't read the last failed start yet: {problem}");
+                return false;
+            }
+        };
+        if let Some(props) = record.as_ref().and_then(start_failure_props) {
+            return native_crash::report_start_failure(client, written, &props, consent);
+        }
+    }
+    if let Err(problem) = dir.remove(START_FAILURE) {
+        log::warn!("couldn't clear the last failed start: {problem}");
+    }
+    false
 }
 
 pub(crate) fn report_start_failure(client: &Client) {
@@ -63,12 +66,15 @@ pub(crate) fn report_start_failure(client: &Client) {
         return;
     }
     let dir = DataDir::new(client.data_dir());
-    let consent = crate::counted::token();
-    client.every(std::time::Duration::ZERO, None, move || {
-        if let Some(client) = ardia_telemetry::client() {
-            send_start_failure(&client, &dir, consent.as_ref());
-        }
-    });
+    client.every(
+        std::time::Duration::ZERO,
+        Some(ardia_telemetry::HOUR),
+        move || {
+            if let Some(client) = ardia_telemetry::client() {
+                send_start_failure(&client, &dir, crate::counted::token().as_ref());
+            }
+        },
+    );
 }
 
 #[cfg(test)]
@@ -80,7 +86,7 @@ mod start_failure_tests {
 
     const BLOCKED: &str = "{\"kind\":\"library\",\"code\":4551,\"blockedByPolicy\":true}\n";
 
-    fn sharing_since_long_ago(sharing: bool) -> Started {
+    pub(super) fn sharing_since_long_ago(sharing: bool) -> Started {
         let started = start_isolated(sharing);
         let since = Map::from_iter([("crashCursor".to_owned(), json!(1))]);
         started.client.save_fields(since);
@@ -93,7 +99,7 @@ mod start_failure_tests {
         dir
     }
 
-    fn send(started: &Started, dir: &DataDir) -> bool {
+    pub(super) fn send(started: &Started, dir: &DataDir) -> bool {
         send_start_failure(
             &started.client,
             dir,
@@ -102,7 +108,7 @@ mod start_failure_tests {
     }
 
     pub(super) fn a_start_removes_the_record() -> bool {
-        let started = sharing_since_long_ago(true);
+        let started = sharing_since_long_ago(false);
         let dir = fail_a_start(&started);
         report_start_failure(&started.client);
         let (done, finished) = std::sync::mpsc::channel();
@@ -114,39 +120,39 @@ mod start_failure_tests {
     }
 
     #[test]
-    fn a_failed_start_is_sent_once_only_while_sharing_is_on_and_always_removed() {
+    fn a_failed_start_is_sent_once_only_while_sharing_is_on_and_removed_after() {
         for sharing in [true, false] {
             let started = sharing_since_long_ago(sharing);
             let dir = fail_a_start(&started);
             assert_eq!(send(&started, &dir), sharing);
-            assert!(!dir.exists(START_FAILURE));
+            assert_eq!(dir.exists(START_FAILURE), sharing);
             assert!(!send(&started, &dir));
+            assert!(!dir.exists(START_FAILURE));
         }
     }
 
     #[test]
     fn a_record_that_could_not_be_removed_never_reaches_a_later_sharing_period() {
         type Change = fn(&Client);
-        let cases: [(bool, Change, bool); 3] = [
-            (true, |_| {}, true),
-            (
-                false,
-                |client| client.set_sharing(true, SharingSource::Settings, None),
-                false,
-            ),
-            (true, |client| drop(client.replace_install_id()), false),
+        let cases: [(bool, Change); 3] = [
+            (true, |_| {}),
+            (false, |client| {
+                client.set_sharing(true, SharingSource::Settings, None)
+            }),
+            (true, |client| drop(client.replace_install_id())),
         ];
-        for (at, (sharing, change, sent)) in cases.into_iter().enumerate() {
+        for (at, (sharing, change)) in cases.into_iter().enumerate() {
             let mut started = sharing_since_long_ago(sharing);
             let stuck = fail_a_start(&started);
             assert!(stuck.fence().close(Duration::ZERO));
+            assert_eq!(send(&started, &stuck), sharing);
             assert!(!send(&started, &stuck));
             assert!(stuck.exists(START_FAILURE));
             change(&started.client);
             started.restart();
             assert!(started.client.is_sharing());
             let dir = DataDir::new(started.client.data_dir());
-            assert_eq!(send(&started, &dir), sent, "case {at}");
+            assert!(!send(&started, &dir), "case {at}");
             assert!(!dir.exists(START_FAILURE));
         }
     }
@@ -174,13 +180,16 @@ mod start_failure_tests {
 
     #[test]
     fn only_the_kind_the_code_and_the_block_leave_the_record() {
-        let folder = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(folder.path());
+        let started = sharing_since_long_ago(true);
+        let dir = DataDir::new(started.client.data_dir());
         let take = |record: &str| {
             dir.write_atomic(START_FAILURE, record.as_bytes()).unwrap();
-            let taken = take_start_failure(&dir);
-            assert!(!dir.exists(START_FAILURE), "{record}");
-            taken.map(Value::Object)
+            let sent = send(&started, &dir);
+            let props = dir.read_json(START_FAILURE, Limits::DOCUMENT);
+            let props = props.ok().flatten().as_ref().and_then(start_failure_props);
+            assert_eq!(sent, props.is_some(), "{record}");
+            assert_eq!(dir.exists(START_FAILURE), sent, "{record}");
+            props.map(Value::Object)
         };
         assert_eq!(
             take(BLOCKED),

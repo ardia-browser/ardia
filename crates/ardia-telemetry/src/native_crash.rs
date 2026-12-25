@@ -8,7 +8,7 @@ mod sending;
 pub use dump_scan::{report_new_dumps, trust_dumps_from_now_on};
 pub use layout::{LayoutWrites, layout_writes_note, save_layout_exception};
 pub use runs::{Ran, note_run, note_still_running};
-pub use sending::{report_new, sharing_since};
+pub use sending::{report_new, report_start_failure, start_failure_is_due};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

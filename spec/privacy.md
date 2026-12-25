@@ -145,9 +145,11 @@ Linux and Windows it reads them only from inside the profile its engine opened, 
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
 
 On Windows, a start that fails before the app runs leaves `start-failure.json` in the data folder, with only the kind of
-failure, the Windows error or refusal code and whether a security policy blocked it. The next start that works removes
-it, and sends it once as `app_start_failed` if sharing is on and has been on, with the same anonymous ID, since before
-the file was written. A file whose time is unknown or in the future is dropped. Other systems never read or remove it.
+failure, the Windows error or refusal code and whether a security policy blocked it. The next start that works
+sends it once as `app_start_failed` if sharing is on and has been on, with the same anonymous ID, since before the file
+was written. Otherwise it removes the file unsent, as it does with one dated in the future. Ardia looks at the file when
+it starts and every hour, like at crash reports: a file it can't read yet or that a full queue refused stays for the
+next look, and one that was sent is removed by the next look. Other systems never read or remove it.
 
 - **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
   use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or
@@ -170,8 +172,9 @@ the file was written. A file whose time is unknown or in the future is dropped. 
   report can name the version an update put in the app's place. When the note has no version and the report's build ID
   isn't the running one, no version is sent.
 
-A crash from while sharing was off, or from before the anonymous ID was reset, is never sent, then or later. If the
-settings don't say when sharing was turned on, it counts from the first time the app looks, so no older crash is sent.
+A crash from while sharing was off is never sent, then or later. Nor is a crash report last written before the anonymous
+ID was reset. If the settings don't say when sharing was turned on, it counts from the first time the app looks, so no
+older crash is sent.
 What's sent is the module and offset of each frame, the signal or exception code, the kind of process, its uptime,
 version and build IDs: never the report itself, memory, folders or an unknown library's name.
 

@@ -9,6 +9,8 @@ HOST = 'ui/views/widget/desktop_aura/desktop_window_tree_host_linux.cc'
 EXTENSION = 'ui/platform_window/extensions/wayland_extension.h'
 WINDOW = 'ui/ozone/platform/wayland/host/wayland_window.'
 TOPLEVEL = 'ui/ozone/platform/wayland/host/wayland_toplevel_window.'
+CONSTRAINTS = 'ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.'
+HOSTED_WINDOW = 'ui/ozone/platform/wayland/host/wayland_hosted_window.cc'
 MOUSE_LOCK_ENTRY_POINTS = ('SupportsMouseLock', 'LockMouse', 'UnlockMouse')
 POINTER_LOCK_DECLARATIONS = ('  virtual bool SupportsPointerLock() = 0;', '  virtual void LockPointer(bool enabled) = 0;')
 
@@ -89,20 +91,33 @@ class HostedPointerLockTests(unittest.TestCase):
                 for code in self.scoped(EXTENSION, toplevel_only):
                     self.assertNotIn(declaration, code)
 
-    def test_each_window_locks_its_own_root_surface(self):
+    def test_each_window_locks_its_root_and_host_surfaces_with_pointer_guard(self):
         header = ''.join(hunk.text('after') for hunk in self.files[WINDOW + 'h'])
         self.assertIn('  bool SupportsPointerLock() override;\n  void LockPointer(bool enabled) override;\n', header)
         source = ''.join(hunk.text('after') for hunk in self.files[WINDOW + 'cc'])
+        self.assertIn('#include "ui/ozone/platform/wayland/host/wayland_hosted_window.h"\n', source)
         self.assertIn('#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"\n', source)
-        self.assertIn('bool WaylandWindow::SupportsPointerLock() {\n'
-                      '  return !!connection()->zwp_pointer_constraints() &&\n'
-                      '         !!connection()->zwp_relative_pointer_manager();\n}\n', source)
+        self.assertIn('connection()->seat() && connection()->seat()->pointer()', source)
         lock = after(source, 'void WaylandWindow::LockPointer(bool enabled) {')
-        self.assertIn('    pointer_constraints->LockPointer(root_surface());\n', lock[:lock.index('\n}\n')])
+        lock_body = lock[:lock.index('\n}\n')]
+        self.assertIn('AsWaylandHostedWindow()', lock_body)
+        self.assertIn('pointer_constraints->LockPointer(root_surface(), host_surface);', lock_body)
         for suffix in ('h', 'cc'):
             with self.subTest(file=TOPLEVEL + suffix):
                 toplevel = ''.join(hunk.text('after') for hunk in self.files[TOPLEVEL + suffix])
                 self.assertNotIn('LockPointer', toplevel)
+
+    def test_constraints_lock_both_surfaces_drop_the_unused_one_and_unlock_on_detach(self):
+        cc = ''.join(hunk.text('after') for hunk in self.files[CONSTRAINTS + 'cc'])
+        self.assertIn('UnlockPointer();', cc)
+        self.assertIn('!connection_->seat() ||', cc)
+        self.assertIn('!connection_->seat()->pointer()', cc)
+        self.assertIn('host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(', cc)
+        self.assertIn('self->host_locked_pointer_.reset();', cc)
+        self.assertIn('self->locked_pointer_.reset();', cc)
+        self.assertIn('void WaylandZwpPointerConstraints::UnlockSurface(wl_surface* surface)', cc)
+        hosted_cc = ''.join(hunk.text('after') for hunk in self.files[HOSTED_WINDOW])
+        self.assertIn('pointer_constraints->UnlockSurface(host_surface_);', hosted_cc)
 
     def test_hosted_pages_keep_the_lock_they_inherit(self):
         hosted = HOSTED.read_text()

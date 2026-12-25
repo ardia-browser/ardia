@@ -3,9 +3,58 @@ zwp_relative_pointer_v1, so the cursor stays on the page and the page gets relat
 through WaylandToplevelExtension, which only an xdg_toplevel window is, but every normal browser window in the Ardia
 host is a WaylandHostedWindow with no shell role. DesktopWindowTreeHostLinux::SupportsMouseLock() was false for every
 page, so a game's pointer lock never reached the compositor: the cursor left the page, reached the sidebar's edge and
-the next monitor. Pointer constraints apply to any wl_surface, so SupportsPointerLock() and LockPointer() move to
-WaylandExtension, which every WaylandWindow is, and lock the window's root surface. Toplevel windows lock as before, and
-hosted pages now lock their own surface.
+the next monitor. SupportsPointerLock() and LockPointer() move to WaylandExtension, which every WaylandWindow is.
+Compositors differ on which surface activates a pointer constraint for a subsurface: Mutter and Hyprland match the
+pointer-focused subsurface (root_surface), while Sway/wlroots and KWin match the keyboard-focused / active toplevel
+(host_surface). For a hosted window, WaylandZwpPointerConstraints requests locks on both surfaces, drops the unused one
+once either activates, unlocks when the hosted window detaches or closes, and guards missing seat/pointer handles so
+touch or mouse-disconnect paths never dereference null.
+--- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
++++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
+@@ -29,6 +29,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_surface.h"
+ #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
++#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
+ 
+ void (*g_ardia_wayland_sync_failed)() = nullptr;
+ void (*g_ardia_wayland_hosted_page_focused)(void* page_surface) = nullptr;
+@@ -153,6 +154,12 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
+     : WaylandWindow(delegate, connection) {}
+ 
+ WaylandHostedWindow::~WaylandHostedWindow() {
++  if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
++    pointer_constraints->UnlockSurface(host_surface_);
++    if (root_surface()) {
++      pointer_constraints->UnlockSurface(root_surface()->surface());
++    }
++  }
+   SetHostedKeyboardFocus(false);
+   if (g_ardia_wayland_hosted_page_gone && root_surface()) {
+     g_ardia_wayland_hosted_page_gone(root_surface()->surface());
+@@ -202,6 +209,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+                                        xdg_toplevel* host_toplevel,
+                                        const gfx::Vector2d& offset_in_host_dip) {
+   if (host_surface_ != host_surface) {
++    if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
++      pointer_constraints->UnlockSurface(host_surface_);
++    }
+     SetHostedKeyboardFocus(false);
+     HideChildPopups();
+   }
+@@ -212,6 +222,12 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+ }
+ 
+ void WaylandHostedWindow::DetachFromHost() {
++  if (auto* pointer_constraints = connection()->zwp_pointer_constraints()) {
++    pointer_constraints->UnlockSurface(host_surface_);
++    if (root_surface()) {
++      pointer_constraints->UnlockSurface(root_surface()->surface());
++    }
++  }
+   pending_activation_ = false;
+   SetHostedKeyboardFocus(false);
+   HideChildPopups();
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 @@ -38,7 +38,6 @@
@@ -49,7 +98,15 @@ hosted pages now lock their own surface.
    void UnsetAppmenu() override;
 --- a/ui/ozone/platform/wayland/host/wayland_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_window.cc
-@@ -59,6 +59,7 @@
+@@ -52,6 +52,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_data_drag_controller.h"
+ #include "ui/ozone/platform/wayland/host/wayland_event_source.h"
+ #include "ui/ozone/platform/wayland/host/wayland_frame_manager.h"
++#include "ui/ozone/platform/wayland/host/wayland_hosted_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_output.h"
+ #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
+ #include "ui/ozone/platform/wayland/host/wayland_popup.h"
+@@ -59,6 +60,7 @@
  #include "ui/ozone/platform/wayland/host/wayland_seat.h"
  #include "ui/ozone/platform/wayland/host/wayland_subsurface.h"
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
@@ -57,19 +114,25 @@ hosted pages now lock their own surface.
  #include "ui/ozone/platform/wayland/mojom/wayland_overlay_config.mojom.h"
  #include "ui/platform_window/common/platform_window_defaults.h"
  #include "ui/platform_window/wm/wm_drag_handler.h"
-@@ -1895,6 +1896,20 @@ void WaylandWindow::SetLatchImmediately(bool latch_immediately) {
+@@ -1895,6 +1897,26 @@ void WaylandWindow::SetLatchImmediately(bool latch_immediately) {
    latch_immediately_for_testing_ = latch_immediately;
  }
  
 +bool WaylandWindow::SupportsPointerLock() {
 +  return !!connection()->zwp_pointer_constraints() &&
-+         !!connection()->zwp_relative_pointer_manager();
++         !!connection()->zwp_relative_pointer_manager() &&
++         connection()->seat() && connection()->seat()->pointer();
 +}
 +
 +void WaylandWindow::LockPointer(bool enabled) {
 +  auto* pointer_constraints = connection()->zwp_pointer_constraints();
++  if (!pointer_constraints) {
++    return;
++  }
 +  if (enabled) {
-+    pointer_constraints->LockPointer(root_surface());
++    auto* hosted = AsWaylandHostedWindow();
++    wl_surface* host_surface = hosted ? hosted->host_surface() : nullptr;
++    pointer_constraints->LockPointer(root_surface(), host_surface);
 +  } else {
 +    pointer_constraints->UnlockPointer();
 +  }
@@ -89,6 +152,155 @@ hosted pages now lock their own surface.
  
    // EventTarget:
    bool CanAcceptEvent(const Event& event) override;
+--- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
++++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
+@@ -57,38 +57,99 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+ 
+ WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
+ 
+-void WaylandZwpPointerConstraints::LockPointer(WaylandSurface* surface) {
+-  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
+-      obj_.get(), surface->surface(),
+-      connection_->seat()->pointer()->wl_object(), nullptr,
+-      ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
+-
++void WaylandZwpPointerConstraints::LockPointer(WaylandSurface* surface,
++                                               wl_surface* host_surface) {
++  UnlockPointer();
++  if (!surface || !surface->surface() || !connection_->seat() ||
++      !connection_->seat()->pointer()) {
++    return;
++  }
++  wl_pointer* pointer = connection_->seat()->pointer()->wl_object();
++  if (!pointer) {
++    return;
++  }
+   static constexpr zwp_locked_pointer_v1_listener kLockedPointerListener = {
+       .locked = &OnLocked,
+       .unlocked = &OnUnlocked,
+   };
++  locked_surface_ = reinterpret_cast<uintptr_t>(surface->surface());
++  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
++      obj_.get(), surface->surface(), pointer, nullptr,
++      ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
+   zwp_locked_pointer_v1_add_listener(locked_pointer_.get(),
+                                      &kLockedPointerListener, this);
++  if (host_surface && host_surface != surface->surface()) {
++    host_locked_surface_ = reinterpret_cast<uintptr_t>(host_surface);
++    host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
++        obj_.get(), host_surface, pointer, nullptr,
++        ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
++    zwp_locked_pointer_v1_add_listener(host_locked_pointer_.get(),
++                                       &kLockedPointerListener, this);
++  }
++  connection_->Flush();
+ }
+ 
+ void WaylandZwpPointerConstraints::UnlockPointer() {
++  const bool had_constraint =
++      locked_pointer_ || host_locked_pointer_ || pointer_locked_;
++  pointer_locked_ = false;
++  locked_surface_ = 0;
++  host_locked_surface_ = 0;
+   locked_pointer_.reset();
+-  connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
++  host_locked_pointer_.reset();
++  if (auto* rel = connection_->zwp_relative_pointer_manager()) {
++    rel->DisableRelativePointer();
++  }
++  if (had_constraint) {
++    connection_->Flush();
++  }
++}
++
++void WaylandZwpPointerConstraints::UnlockSurface(wl_surface* surface) {
++  if (!surface) {
++    return;
++  }
++  const uintptr_t id = reinterpret_cast<uintptr_t>(surface);
++  if (id == locked_surface_ || id == host_locked_surface_) {
++    UnlockPointer();
++  }
+ }
+ 
+ // static
+ void WaylandZwpPointerConstraints::OnLocked(
+     void* data,
+     struct zwp_locked_pointer_v1* locked_pointer) {
+   auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
+-  self->connection_->zwp_relative_pointer_manager()->EnableRelativePointer();
++  if (locked_pointer == self->locked_pointer_.get()) {
++    self->host_locked_pointer_.reset();
++    self->host_locked_surface_ = 0;
++  } else if (locked_pointer == self->host_locked_pointer_.get()) {
++    self->locked_pointer_.reset();
++    self->locked_surface_ = 0;
++  } else {
++    return;
++  }
++  if (self->pointer_locked_) {
++    return;
++  }
++  self->pointer_locked_ = true;
++  if (self->connection_->seat() && self->connection_->seat()->pointer()) {
++    if (auto* rel = self->connection_->zwp_relative_pointer_manager()) {
++      rel->EnableRelativePointer();
++    }
++  }
++  self->connection_->Flush();
+ }
+ 
+ // static
+ void WaylandZwpPointerConstraints::OnUnlocked(
+     void* data,
+     struct zwp_locked_pointer_v1* locked_pointer) {
+   auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
++  if (locked_pointer != self->locked_pointer_.get() &&
++      locked_pointer != self->host_locked_pointer_.get()) {
++    return;
++  }
+   self->UnlockPointer();
+ }
+ 
+--- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
++++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
+@@ -5,9 +5,13 @@
+ #ifndef UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
+ #define UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
+ 
++#include <cstdint>
++
+ #include "base/memory/raw_ptr.h"
+ #include "ui/ozone/platform/wayland/common/wayland_object.h"
+ 
++struct wl_surface;
++
+ namespace ui {
+ 
+ class WaylandConnection;
+@@ -33,8 +37,10 @@ class WaylandZwpPointerConstraints
+       delete;
+   ~WaylandZwpPointerConstraints();
+ 
+-  void LockPointer(WaylandSurface* surface);
++  void LockPointer(WaylandSurface* surface,
++                   wl_surface* host_surface = nullptr);
+   void UnlockPointer();
++  void UnlockSurface(wl_surface* surface);
+ 
+  private:
+   // zwp_locked_pointer_v1_listener callbacks:
+@@ -45,6 +51,10 @@ class WaylandZwpPointerConstraints
+ 
+   wl::Object<zwp_pointer_constraints_v1> obj_;
+   wl::Object<zwp_locked_pointer_v1> locked_pointer_;
++  wl::Object<zwp_locked_pointer_v1> host_locked_pointer_;
++  uintptr_t locked_surface_ = 0;
++  uintptr_t host_locked_surface_ = 0;
++  bool pointer_locked_ = false;
+   const raw_ptr<WaylandConnection> connection_;
+ };
+ 
 --- a/ui/platform_window/extensions/wayland_extension.h
 +++ b/ui/platform_window/extensions/wayland_extension.h
 @@ -33,6 +33,9 @@ class COMPONENT_EXPORT(PLATFORM_WINDOW) WaylandExtension {
@@ -133,13 +345,14 @@ hosted pages now lock their own surface.
      wayland_extension->LockPointer(true /*enabled*/);
    }
  }
-@@ -569,8 +568,7 @@ void DesktopWindowTreeHostLinux::UnlockMouse(aura::Window* window) {
+@@ -568,9 +567,7 @@ void DesktopWindowTreeHostLinux::LockMouse(aura::Window* window) {
+ void DesktopWindowTreeHostLinux::UnlockMouse(aura::Window* window) {
    DesktopWindowTreeHostPlatform::UnlockMouse(window);
  
-   if (SupportsMouseLock()) {
+-  if (SupportsMouseLock()) {
 -    auto* wayland_extension =
 -        ui::GetWaylandToplevelExtension(*platform_window());
-+    auto* wayland_extension = ui::GetWaylandExtension(*platform_window());
++  if (auto* wayland_extension = ui::GetWaylandExtension(*platform_window())) {
      wayland_extension->LockPointer(false /*enabled*/);
    }
  }

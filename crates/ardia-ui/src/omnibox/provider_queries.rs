@@ -13,19 +13,31 @@ use crate::omnibox::{
 };
 
 pub const REMOTE_DEBOUNCE_MS: u64 = 120;
+pub const FULL_TEXT_PROVIDER_ID: &str = "hook:history-full-text";
+const FULL_TEXT_DEBOUNCE_MS: u64 = 60;
+const FULL_TEXT_OMNIBOX_LIMIT: usize = 3;
 
 pub fn discover_providers(
     host: &dyn UiHost,
     state: &BrowserState,
     window: &WindowId,
 ) -> Vec<ActiveProvider> {
-    let plugins: Vec<PluginProvider> = if crate::pages::links::private_window(state, window) {
+    let private = crate::pages::links::private_window(state, window);
+    let mut plugins: Vec<PluginProvider> = if private {
         Vec::new()
     } else {
         host.hook_omnibox_providers()
     };
+    if !private && state.settings.history_full_text_enabled {
+        plugins.push(PluginProvider {
+            id: FULL_TEXT_PROVIDER_ID.to_owned(),
+            title: "Page text".to_owned(),
+            keyword: Some("text".to_owned()),
+            global: true,
+        });
+    }
     active_providers(state, window, &plugins, &|key| {
-        host.automation_approved(key)
+        key == FULL_TEXT_PROVIDER_ID || host.automation_approved(key)
     })
 }
 
@@ -103,6 +115,44 @@ pub fn query_providers<V: 'static>(
     let round = panel.begin_provider_round();
     for (id, query, ask) in panel.provider_requests() {
         let rows: futures::future::LocalBoxFuture<'static, Option<Vec<ProviderRow>>> = match ask {
+            ProviderQuery::Plugin if id == FULL_TEXT_PROVIDER_ID => {
+                let host = Arc::clone(host);
+                let profile = profile.clone();
+                let query = query.clone();
+                let executor = cx.background_executor().clone();
+                async move {
+                    if query.trim().chars().count() < 3 {
+                        return Some(Vec::new());
+                    }
+                    executor
+                        .timer(std::time::Duration::from_millis(FULL_TEXT_DEBOUNCE_MS))
+                        .await;
+                    let hits = host
+                        .search_full_text_history(profile, query, FULL_TEXT_OMNIBOX_LIMIT)
+                        .await
+                        .ok()
+                        .unwrap_or_default();
+                    let rows = hits
+                        .into_iter()
+                        .map(|hit| {
+                            let snippet: String =
+                                hit.snippet.iter().map(|part| part.text.as_str()).collect();
+                            ProviderRow {
+                                title: if hit.title.is_empty() {
+                                    hit.url.clone()
+                                } else {
+                                    hit.title
+                                },
+                                url: hit.url,
+                                subtitle: (!snippet.is_empty()).then_some(snippet),
+                                icon: None,
+                            }
+                        })
+                        .collect();
+                    Some(rows)
+                }
+                .boxed_local()
+            }
             ProviderQuery::Plugin if id.starts_with(HOOK_PROVIDER_PREFIX) => host
                 .query_hook_omnibox_provider(&id, &query)
                 .map(Result::ok)

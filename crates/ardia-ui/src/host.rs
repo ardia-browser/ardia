@@ -707,6 +707,18 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         reply
     }
 
+    fn search_full_text_history(
+        &self,
+        profile_id: ProfileId,
+        query: String,
+        limit: usize,
+    ) -> futures::channel::oneshot::Receiver<Vec<ardia_state::history_index::FullTextHit>> {
+        let _ = (profile_id, query, limit);
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(Vec::new());
+        reply
+    }
+
     fn clear_container_data(
         &self,
         profile_id: ProfileId,

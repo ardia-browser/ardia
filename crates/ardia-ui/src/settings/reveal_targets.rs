@@ -64,6 +64,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::RecentTabs => "tabs.ctrlTab",
         When::SyncOn => "general.sync",
         When::AutomaticEngine | When::WebKitInUse => "general.engineMode",
+        When::HistoryFullText => "general.historyFullText",
         _ => return None,
     })
 }

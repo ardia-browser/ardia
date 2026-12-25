@@ -2688,6 +2688,10 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                 "settings:keptSiteSheet",
             ))))
             .into_any_element(),
+        Custom::HistoryFullTextRetention => crate::settings::history_index::retention_control(view),
+        Custom::HistoryFullTextExcludedSites => {
+            crate::settings::history_index::excluded_sites_control(view)
+        }
         Custom::ShareDiagnostics => {
             let on = view.host.sharing();
             toggle(view, "shareDiagnostics", on, |on| {
@@ -3705,6 +3709,11 @@ pub(super) fn page_blocks(
                                 }
                                 if row.id == "advanced.keepActiveSites" {
                                     shown.extend(kept_site_rows(view));
+                                }
+                                if row.id == "general.historyFullTextExcludedSites" {
+                                    shown.extend(
+                                        crate::settings::history_index::excluded_site_rows(view),
+                                    );
                                 }
                                 if row.id == "advanced.websiteEngines" {
                                     shown.extend(crate::settings::engines::extra_rows(view));

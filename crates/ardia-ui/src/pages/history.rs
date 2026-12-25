@@ -17,6 +17,11 @@ use gpui::{
     deferred, div, prelude::*,
 };
 
+pub use super::history_full_text::ClearRange;
+use super::history_full_text::{
+    HistoryFullText, SNIPPET_ROW_HEIGHT, merge_full_text_layout, native_row_menu, row_title_block,
+    scope_banner, strip_scope, sync_full_text_search,
+};
 use super::history_model::{
     DAY_HEADER, HistoryIndex, HistoryItem, HistoryLayout, ROW_HEIGHT, RowMenuItem, RowSelection,
     all_rows, cleared, history_row_menu, host_label, moved_cursor, searched_rows, shown_rows,
@@ -112,55 +117,6 @@ fn take_clear_request(window: &WindowId) -> bool {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClearRange {
-    Hour,
-    Day,
-    Week,
-    Month,
-    All,
-}
-
-impl ClearRange {
-    pub const ALL: [ClearRange; 5] = [
-        ClearRange::Hour,
-        ClearRange::Day,
-        ClearRange::Week,
-        ClearRange::Month,
-        ClearRange::All,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            ClearRange::Hour => "Last hour",
-            ClearRange::Day => "Last 24 hours",
-            ClearRange::Week => "Last 7 days",
-            ClearRange::Month => "Last 4 weeks",
-            ClearRange::All => "All time",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            ClearRange::Hour => "hour",
-            ClearRange::Day => "day",
-            ClearRange::Week => "week",
-            ClearRange::Month => "month",
-            ClearRange::All => "all",
-        }
-    }
-
-    pub fn span_ms(self) -> Option<i64> {
-        match self {
-            ClearRange::Hour => Some(3_600_000),
-            ClearRange::Day => Some(86_400_000),
-            ClearRange::Week => Some(7 * 86_400_000),
-            ClearRange::Month => Some(28 * 86_400_000),
-            ClearRange::All => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClearDialog {
     pub range: ClearRange,
@@ -210,6 +166,7 @@ pub struct HistoryUi {
     pub hovered: Option<String>,
     pub resting: Option<String>,
     pub last_scroll: Option<Instant>,
+    pub full_text: HistoryFullText,
     settle: Option<Task<()>>,
 }
 
@@ -255,6 +212,7 @@ impl HistoryUi {
             hovered: None,
             resting: None,
             last_scroll: None,
+            full_text: HistoryFullText::default(),
             settle: None,
         }
     }
@@ -300,7 +258,7 @@ impl HistoryUi {
         }));
     }
 
-    fn set_selection(&mut self, next: RowSelection) {
+    pub(super) fn set_selection(&mut self, next: RowSelection) {
         self.cursor_row = next
             .cursor
             .as_deref()
@@ -452,6 +410,7 @@ pub struct HistoryPage {
     history: Option<Arc<History>>,
     url_query: String,
     active: bool,
+    full_text_enabled: bool,
     profile_name: Option<String>,
     host: Arc<dyn UiHost>,
     p: Palette,
@@ -474,6 +433,7 @@ impl HistoryPage {
             history: c.state.history_of(&tab.profile_id).cloned(),
             url_query: url_query.to_owned(),
             active: c.is_active(&tab.id),
+            full_text_enabled: c.state.settings.history_full_text_enabled && !tab.is_incognito(),
             profile_name,
             host: Arc::clone(c.host),
             p: *c.p,
@@ -509,7 +469,12 @@ impl RenderOnce for HistoryPage {
             let now = ardia_state::store::now_ms();
             ui.update(cx, |ui, _| {
                 ui.index.sync(self.history.as_ref());
-                let layout = Rc::new(ui.index.layout(&query, now));
+                let base = ui.index.layout(&query, now);
+                let layout = if self.full_text_enabled && ui.full_text.query == query {
+                    merge_full_text_layout(&base, &query, &ui.full_text.hits, now)
+                } else {
+                    Rc::new(base)
+                };
                 let requeried = ui
                     .last_query
                     .as_deref()
@@ -528,6 +493,14 @@ impl RenderOnce for HistoryPage {
                 ui.last_query = Some(query.clone());
             });
         }
+        sync_full_text_search(
+            &ui,
+            &self.host,
+            &self.profile,
+            &query,
+            self.full_text_enabled,
+            cx,
+        );
         if self.active && take_clear_request(&self.window) {
             let focus = ui.read(cx).dialog_focus.clone();
             ui.update(cx, |ui, _| ui.clear = Some(ClearDialog::default()));
@@ -612,7 +585,7 @@ impl RenderOnce for HistoryPage {
             Some(actions),
             &p,
         );
-        let body = if state.layout.rows.is_empty() {
+        let body_content = if state.layout.rows.is_empty() {
             list::empty_state(
                 Icon::History,
                 if query.is_empty() {
@@ -627,6 +600,23 @@ impl RenderOnce for HistoryPage {
             .into_any_element()
         } else {
             history_list(&ctx, state)
+        };
+        let clear_search = search.clone();
+        let clear_query = query.clone();
+        let banner = scope_banner(&query, &p, move |cx| {
+            let stripped = strip_scope(&clear_query);
+            clear_search.update(cx, |input, cx| input.set_text(stripped, false, cx));
+        });
+        let body = if let Some(banner) = banner {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(banner)
+                .child(div().flex_1().min_h_0().child(body_content))
+                .into_any_element()
+        } else {
+            body_content
         };
         let menu = state.menu.clone().map(|menu| row_menu(&ctx, menu));
         let dialog = state.clear.clone().map(|dialog| {
@@ -658,18 +648,27 @@ fn row_key(at: usize) -> SharedString {
     SharedString::from(format!("row:{at}"))
 }
 
-fn virtual_item(item: &HistoryItem) -> VirtualItem {
+fn virtual_item(item: &HistoryItem, has_snippet: bool) -> VirtualItem {
     match item {
         HistoryItem::Day(day) => {
             VirtualItem::header(SharedString::from(format!("day:{day}")), DAY_HEADER)
         }
-        HistoryItem::Row(at) => VirtualItem::new(row_key(*at), ROW_HEIGHT),
+        HistoryItem::Row(at) => VirtualItem::new(
+            row_key(*at),
+            if has_snippet {
+                SNIPPET_ROW_HEIGHT
+            } else {
+                ROW_HEIGHT
+            },
+        ),
     }
 }
 
 fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
     let layout = Rc::clone(&state.layout);
     let item_layout = Rc::clone(&state.layout);
+    let snippets = Rc::new(state.full_text.snippets.clone());
+    let item_snippets = Rc::clone(&snippets);
     let selection = RowView {
         selection: Rc::clone(&state.selection),
         hovered: state.hovered.clone(),
@@ -680,14 +679,21 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
     let scrolled = ctx.ui.clone();
     let rows = virtual_list(state.list_key.clone(), &state.scroll)
         .items_with(state.items_revision, layout.items.len(), move |index| {
-            virtual_item(&item_layout.items[index])
+            let has_snippet = match &item_layout.items[index] {
+                HistoryItem::Row(at) => item_snippets.contains_key(&item_layout.rows[*at].url),
+                HistoryItem::Day(_) => false,
+            };
+            virtual_item(&item_layout.items[index], has_snippet)
         })
         .small_list_rows(0)
         .overscan(ROW_HEIGHT)
         .keep(state.cursor_key())
         .render(|index, _| match layout.items.get(index) {
             Some(HistoryItem::Day(day)) => day_header(&layout.days[*day], &ctx.p),
-            Some(HistoryItem::Row(at)) => history_row(ctx, &layout, *at, &selection),
+            Some(HistoryItem::Row(at)) => {
+                let snippet = snippets.get(&layout.rows[*at].url).map(Vec::as_slice);
+                history_row(ctx, &layout, *at, &selection, snippet)
+            }
             None => div().into_any_element(),
         });
     div()
@@ -784,7 +790,13 @@ pub struct RowView {
     pub resting: Option<String>,
 }
 
-fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> AnyElement {
+fn history_row(
+    ctx: &Ctx,
+    layout: &HistoryLayout,
+    at: usize,
+    view: &RowView,
+    snippet: Option<&[ardia_state::history_index::SnippetPart]>,
+) -> AnyElement {
     let p = ctx.p;
     let row = &layout.rows[at];
     let selection = &view.selection;
@@ -834,7 +846,11 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                 .id(("history-row-frame", at))
                 .w(px(PAGE_WIDTH))
                 .max_w_full()
-                .h(px(ROW_HEIGHT))
+                .h(px(if snippet.is_some() {
+                    SNIPPET_ROW_HEIGHT
+                } else {
+                    ROW_HEIGHT
+                }))
                 .px(px(ROW_INSET_X))
                 .relative()
                 .on_hover(move |entered: &bool, _, cx| {
@@ -931,24 +947,13 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
                                 open.open(&open_url_of, mode);
                             })
                             .child(render_favicon(&shown, 16., &p))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_shrink(1.)
-                                    .truncate()
-                                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                                    .text_color(p.text)
-                                    .child(SharedString::from(title)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .max_w(px(HOST_MAX_WIDTH))
-                                    .truncate()
-                                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                                    .text_color(p.text_tertiary)
-                                    .child(SharedString::from(label)),
-                            ),
+                            .child(row_title_block(
+                                title,
+                                label,
+                                HOST_MAX_WIDTH,
+                                snippet,
+                                &p,
+                            )),
                         )
                         .child(
                             div()
@@ -993,52 +998,6 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
         .into_any_element()
 }
 
-fn native_row_menu(count: usize) -> Vec<NativeMenuItem> {
-    if count > 1 {
-        return vec![
-            NativeMenuItem::new("openAll", format!("Open {count} in New Tabs"), "plus.app"),
-            NativeMenuItem::new(
-                "openAllWindow",
-                format!("Open {count} in New Window"),
-                "macwindow.badge.plus",
-            ),
-            NativeMenuItem::new(
-                "openAllIncognito",
-                format!("Open {count} in Incognito Window"),
-                "eyeglasses",
-            ),
-            NativeMenuItem::separator(),
-            NativeMenuItem::new("copy", format!("Copy {count} Links"), "link"),
-            NativeMenuItem::new(
-                "copyMarkdown",
-                format!("Copy {count} Links as Markdown"),
-                "link",
-            )
-            .alternate(),
-            NativeMenuItem::separator(),
-            NativeMenuItem::new(
-                "remove",
-                format!("Remove {count} Pages from History…"),
-                "trash",
-            ),
-        ];
-    }
-    vec![
-        NativeMenuItem::new("tab", "Open in New Tab", "plus.app"),
-        NativeMenuItem::new("split", "Open in Split View", "rectangle.split.2x1"),
-        NativeMenuItem::new("openIn", "Open in", "macwindow").children(vec![
-            NativeMenuItem::new("window", "New Window", "macwindow.badge.plus"),
-            NativeMenuItem::new("incognito", "Incognito Window", "eyeglasses"),
-        ]),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("copy", "Copy Link", "link"),
-        NativeMenuItem::new("copyMarkdown", "Copy Link as Markdown", "link").alternate(),
-        NativeMenuItem::new("more", "More from This Site", "magnifyingglass"),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("remove", "Remove from History", "trash"),
-    ]
-}
-
 pub fn row_menu_choice(id: &str) -> Option<RowMenuItem> {
     Some(match id {
         "tab" => RowMenuItem::OpenInNewTab,
@@ -1051,6 +1010,7 @@ pub fn row_menu_choice(id: &str) -> Option<RowMenuItem> {
         "copy" => RowMenuItem::CopyLink,
         "copyMarkdown" => RowMenuItem::CopyLinkAsMarkdown,
         "more" => RowMenuItem::MoreFromThisSite,
+        "searchInPage" => RowMenuItem::SearchTextInPage,
         "remove" => RowMenuItem::Remove,
         _ => return None,
     })
@@ -1138,6 +1098,12 @@ fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
             let search = ctx.ui.read(cx).search.clone();
             search.update(cx, |input, cx| input.set_text(host, false, cx));
         }
+        RowMenuItem::SearchTextInPage => {
+            let scoped = format!("url:{first} ");
+            let search = ctx.ui.read(cx).search.clone();
+            search.update(cx, |input, cx| input.set_text(scoped, false, cx));
+            request_search_focus(&ctx.window);
+        }
         RowMenuItem::Remove if urls.len() > 1 => ctx.remove_after_asking(urls, cx),
         RowMenuItem::Remove => ctx.remove(urls, cx),
     }
@@ -1170,7 +1136,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                     Icon::Incognito
                 }
                 RowMenuItem::CopyLink | RowMenuItem::CopyLinkAsMarkdown => Icon::Link,
-                RowMenuItem::MoreFromThisSite => Icon::Search,
+                RowMenuItem::MoreFromThisSite | RowMenuItem::SearchTextInPage => Icon::Search,
                 RowMenuItem::Remove => Icon::Trash,
             };
             let run = ctx.clone();

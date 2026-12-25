@@ -2532,5 +2532,13 @@
  "Windows couldn't check this update, so it blocked it (error {code}). Your current version still works. Check your connection and update again later.": "Windows 无法检查此更新，因此将其阻止（错误 {code}）。当前版本仍可使用。请检查网络连接，稍后再更新。",
  "Windows blocked this update because of its reputation (error {code}). Your current version still works. The details are in Windows Security > Protection history.": "Windows 因信誉问题阻止了此更新（错误 {code}）。当前版本仍可使用。详情请见“Windows 安全中心 > 保护历史记录”。",
  "Ardia couldn't unpack this update, so nothing was changed. Your current version still works. Free some disk space, then update again.": "Ardia 无法解压此更新，因此未做任何更改。当前版本仍可使用。请释放一些磁盘空间，然后重新更新。",
- "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。"
+ "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。",
+ "Encrypted locally on this device. Never synced. Turning this off wipes the index.": "仅在此设备上本地加密，绝不同步。关闭此项将清空索引。",
+ "Enter a whole number between 1 and 3650 days.": "请输入 1 到 3650 之间的整数天数。",
+ "Excluding a site also removes its existing indexed pages.": "排除网站时也会立即移除该网站已建立的页面索引。",
+ "Index page text for history search": "为历史记录搜索建立网页文本索引",
+ "Keep indexed page text for": "保留已索引的网页文本",
+ "Never index these sites": "永不索引以下网站",
+ "Older entries expire automatically.": "较早的条目会自动过期清除。",
+ "Turn on Index page text for history search to use this": "启用“为历史记录搜索建立网页文本索引”后可使用此项"
 }

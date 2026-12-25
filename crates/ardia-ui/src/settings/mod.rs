@@ -9,6 +9,7 @@ pub mod engines;
 pub mod extras;
 pub mod fitted_menu;
 pub mod general_subpages;
+pub mod history_index;
 pub mod indicator_previews;
 #[cfg(test)]
 mod keyword_phrase_table;
@@ -237,6 +238,7 @@ pub struct SettingsWindowView {
     pub(crate) site_typed: String,
     pub(crate) site_sheet: SiteSheet,
     pub(crate) clean_up_sheet: Option<(&'static str, bool)>,
+    pub(crate) history_index: history_index::HistoryIndexSheet,
     pub(crate) automations: automations::Automations,
     pub(crate) extras: extras::Extras,
     profile_name_for: Option<ardia_state::ProfileId>,
@@ -465,6 +467,7 @@ impl SettingsWindowView {
             site_typed: String::new(),
             site_sheet: SiteSheet::Closed,
             clean_up_sheet: None,
+            history_index: history_index::HistoryIndexSheet::Closed,
             automations,
             extras,
             profile_name_for: None,
@@ -529,6 +532,7 @@ impl SettingsWindowView {
             || self.container_sheet.is_some()
             || self.site_sheet.is_open()
             || self.clean_up_sheet.is_some()
+            || self.history_index.is_open()
         {
             self.close_sheets(window, cx);
         }
@@ -1170,18 +1174,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            InputEvent::Submit(_) => self.add_kept_site(window, cx),
-            InputEvent::Cancel => self.dismiss_top(window, cx),
-            InputEvent::Changed { .. } => {
-                self.site_typed = input.read(cx).text().to_owned();
-                if let SiteSheet::Open(error) = &mut self.site_sheet {
-                    *error = None;
-                }
-                cx.notify();
-            }
-            _ => {}
-        }
+        history_index::on_site_input(self, input, event, window, cx);
     }
 
     pub fn open_kept_site_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1195,7 +1188,7 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    fn add_kept_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add_kept_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.site_sheet.is_open() || self.site_typed.trim().is_empty() {
             return;
         }
@@ -1220,6 +1213,7 @@ impl SettingsWindowView {
         self.site_sheet = SiteSheet::Closed;
         self.container_sheet = None;
         self.clean_up_sheet = None;
+        self.history_index = history_index::HistoryIndexSheet::Closed;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1487,17 +1481,7 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            InputEvent::Submit(_) => self.save_clean_up(window, cx),
-            InputEvent::Cancel => self.dismiss_top(window, cx),
-            InputEvent::Changed { .. } => {
-                if let Some((_, invalid)) = self.clean_up_sheet.as_mut() {
-                    *invalid = false;
-                }
-                cx.notify();
-            }
-            _ => {}
-        }
+        history_index::on_sheet_amount(self, event, window, cx);
     }
 
     pub fn open_clean_up_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1516,7 +1500,7 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    fn save_clean_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn save_clean_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((unit, _)) = self.clean_up_sheet else {
             return;
         };
@@ -1918,6 +1902,7 @@ impl SettingsWindowView {
             "settings:sheetClose" => self.close_sheets(window, cx),
             "settings:keptSiteSheet" => self.open_kept_site_sheet(window, cx),
             "settings:keptSiteAdd" => self.add_kept_site(window, cx),
+            other if history_index::run_command(self, other, window, cx) => {}
             other if other.starts_with("settings:keptSiteRemove:") => {
                 let site = &other["settings:keptSiteRemove:".len()..];
                 let sites: Vec<String> = self
@@ -2256,6 +2241,7 @@ impl SettingsWindowView {
             automations::close_sheet(self, cx);
         } else if (self.clean_up_sheet.is_some()
             || self.site_sheet.is_open()
+            || self.history_index.is_open()
             || self.rename_sheet.is_some()
             || self.container_sheet.is_some())
             && self.menu.is_none()
@@ -2761,6 +2747,7 @@ impl SettingsWindowView {
                 SiteSheet::Open(error) => this.child(panes::kept_site_sheet(self, error)),
                 SiteSheet::Closed => this,
             })
+            .children(history_index::sheet(self))
             .children(automations::sheet(self, cx))
             .when(self.rename_sheet.is_some(), |this| {
                 this.child(panes::rename_sheet(self))

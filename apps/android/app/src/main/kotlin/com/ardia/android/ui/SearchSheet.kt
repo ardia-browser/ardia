@@ -79,7 +79,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
-import com.ardia.android.browse.SearchSession
 import com.ardia.android.reading.BrowseForMeRow
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.SystemTrust
@@ -91,7 +90,6 @@ import com.ardia.design.Radius
 import com.ardia.design.SemanticColors
 import com.ardia.design.Spacing
 import com.ardia.design.TextRole
-import com.ardia.mobile.CancelToken
 import com.ardia.mobile.RemoteSuggestions
 import com.ardia.mobile.SearchScopeInfo
 import com.ardia.mobile.InputKind
@@ -101,8 +99,6 @@ import com.ardia.mobile.SuggestOptions
 import com.ardia.mobile.Suggestion
 import com.ardia.mobile.ViewPinnedTile
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -143,14 +139,12 @@ private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSu
     }
 }
 
-private const val REMOTE_SUGGESTION_PAUSE_MS = 160L
-
 @Composable
-fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit = {}, leaving: Boolean = false) {
+internal fun SearchSheet(browser: Browser, search: OpenSearch, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit, leaving: Boolean) {
+    val (session, incognito) = search
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
     val selected by browser.selectedTab.collectAsState()
     val syncState = syncStateOf(rememberAndroidSync())
@@ -225,42 +219,39 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
         address.endScope()
         warm(address.typed)
     }
-    LaunchedEffect(session.serial, typed, incognito, address.preventInline, searchScope) {
-        val query = typed
-        if (searchScope != null) return@LaunchedEffect
-        if (query.isBlank()) {
+    SuggestWhileOpen(
+        search = search,
+        leaving = leaving,
+        query = typed,
+        preventInline = address.preventInline,
+        scope = searchScope,
+        clear = {
             results = null
             offered = null
-            return@LaunchedEffect
-        }
-        val token = CancelToken()
-        try {
-            if (results?.query != query) {
+        },
+        local = { token ->
+            if (results?.query == typed) {
+                true
+            } else {
                 val local = withContext(Dispatchers.Default) {
                     runCatching {
-                        browser.store.omnibox.suggestWarm(query, options(browser, selected?.id, selected?.url, address.preventInline, noRemote))
+                        browser.store.omnibox.suggestWarm(typed, options(browser, selected?.id, selected?.url, address.preventInline, noRemote))
                     }.getOrNull()
-                } ?: browser.store.suggest(query, options(browser, selected?.id, selected?.url, address.preventInline, noRemote), token)
-                if (!showLocal(query, local.items, local.completion)) return@LaunchedEffect
+                } ?: browser.store.suggest(typed, options(browser, selected?.id, selected?.url, address.preventInline, noRemote), token)
+                showLocal(typed, local.items, local.completion)
             }
-            if (!incognito) {
-                delay(REMOTE_SUGGESTION_PAUSE_MS)
-                val remote = remoteSuggestions(browser, query)
-                if (remote.queries.isNotEmpty() || remote.sites.isNotEmpty()) {
-                    val merged = browser.store.suggest(query, options(browser, selected?.id, selected?.url, address.preventInline, remote), token)
-                    results?.takeIf { it.query == query }?.let { results = it.copy(merged = merged.items) }
-                } else {
-                    results?.takeIf { it.query == query }?.let { results = it.copy(held = emptyList()) }
-                }
+        },
+        remote = { token ->
+            val remote = remoteSuggestions(browser, typed)
+            if (remote.queries.isNotEmpty() || remote.sites.isNotEmpty()) {
+                val merged = browser.store.suggest(typed, options(browser, selected?.id, selected?.url, address.preventInline, remote), token)
+                results?.takeIf { it.query == typed }?.let { results = it.copy(merged = merged.items) }
+            } else {
+                results?.takeIf { it.query == typed }?.let { results = it.copy(held = emptyList()) }
             }
-        } catch (cancelled: CancellationException) {
-            token.cancel()
-            throw cancelled
-        } catch (error: Exception) {
-            token.cancel()
-            results = results?.takeIf { it.query == query }?.copy(held = emptyList())
-        }
-    }
+        },
+        failed = { results = results?.takeIf { it.query == typed }?.copy(held = emptyList()) },
+    )
     val submit = submit@{ text: String ->
         if (browser.search.value?.serial != session.serial) return@submit
         val active = searchScope

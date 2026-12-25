@@ -154,7 +154,7 @@ class LeavesWithItsKeyboardTest {
         val shown = File("src/main/kotlin/com/ardia/android").walkTopDown().filter { it.extension == "kt" }
             .flatMap { it.readLines() }.filter { "SearchSheet(" in it && "fun SearchSheet(" !in it }.toList()
         assertEquals(1, shown.size)
-        assertTrue("Show SearchSheet inside LeavesWithItsKeyboard.", "LeavesWithItsKeyboard(search) {" in shown.single())
+        assertTrue("Show SearchSheet inside LeavesWithItsKeyboard.", "LeavesWithItsKeyboard(search?.let { OpenSearch(it, incognito) }) {" in shown.single())
     }
 
     private companion object {

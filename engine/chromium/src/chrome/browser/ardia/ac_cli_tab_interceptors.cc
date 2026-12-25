@@ -31,6 +31,7 @@
 #include "components/download/public/common/download_interrupt_reasons.h"
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/file_select_listener.h"
@@ -107,11 +108,7 @@ class TabInterceptorHost
   bool IsCurrentAppliedPolicyVersion(uint64_t v) const { return policy_gate_.IsCurrentApplied(v); }
 
   void SetPolicy(TabInterceptorPolicy policy) {
-    const bool dialog_changed =
-        policy_.dialog.mode != policy.dialog.mode ||
-        policy_.dialog.timeout_ms != policy.dialog.timeout_ms ||
-        policy_.dialog.accept != policy.dialog.accept ||
-        policy_.dialog.prompt_text != policy.dialog.prompt_text;
+    const bool dialog_changed = policy_.dialog != policy.dialog;
     policy_ = std::move(policy);
     armed_chooser_ = policy_.file_chooser.mode == FileChooserPolicyMode::kFiles
                          ? CaptureFileChooserBinding(web_contents(), primary_nav_epoch_)
@@ -272,6 +269,12 @@ class TabInterceptorHost
                  std::move(cb));
   }
 
+  bool HandleJavaScriptDialog(content::WebContents*, bool accept,
+                              const std::u16string* prompt_override) override {
+    const std::string text = prompt_override ? base::UTF16ToUTF8(*prompt_override) : std::string();
+    return !pending_.empty() && AnswerDialog(pending_.rbegin()->first, accept, text, nullptr);
+  }
+
   void CancelDialogs(content::WebContents*, bool) override { CancelAllPendingDialogs("cancelled"); }
   void WebContentsDestroyed() override { download_notifier_.reset(); CancelAllPendingDialogs("closed"); }
 
@@ -352,8 +355,8 @@ class TabInterceptorHost
         ClipUtf8Text(default_prompt, kMaxCapturedDialogTextBytes);
     entry.url = ClipUtf8Text(url, kMaxCapturedDialogTextBytes);
     EvictAnsweredDialogIfFull();
-    if (policy_.dialog.mode == DialogPolicyMode::kAuto ||
-        policy_.dialog.mode == DialogPolicyMode::kOff) {
+    if (!policy_.dialog.Queues(
+            content::DevToolsAgentHost::IsDebuggerAttached(web_contents()))) {
       entry.answered = true;
       entry.accepted = policy_.dialog.accept;
       entry.prompt_text =

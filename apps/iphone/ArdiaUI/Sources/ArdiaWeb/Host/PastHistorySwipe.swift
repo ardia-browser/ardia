@@ -206,6 +206,7 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       } else {
         return
       }
+      if pan !== catcher { catcher.isEnabled = false }
       activeAction = action
       begin(view: view, container: container, action: action, isRTL: isRTL)
       let signed = raw * action.sign(isRTL: isRTL)
@@ -261,7 +262,6 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       shade.alpha = 0
       container.insertSubview(shade, belowSubview: view)
     }
-    catcher.isEnabled = false
     view.alpha = 1
     view.layer.shadowColor = UIColor.black.cgColor
     view.layer.shadowOpacity = 0.18
@@ -353,7 +353,6 @@ final class PastHistorySwipe: NSObject, UIGestureRecognizerDelegate {
       view?.alpha = 1
     }
     settle = animator
-    catcher.isEnabled = !commits && mode != .disabled
     animator.startAnimation()
   }
 }

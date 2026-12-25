@@ -357,44 +357,36 @@ impl Store {
     }
 
     pub fn set_spaces(&self, spaces: TabSpaces, now: i64) -> StoreResult<u64> {
-        self.change_spaces(spaces, now, |_| true)
+        check_spaces(&spaces)?;
+        self.change_spaces(|data, delta| data.set_spaces(spaces, now, delta))
     }
 
-    pub fn learn_spaces(
-        &self,
-        default_id: Option<String>,
-        known: Vec<String>,
-        now: i64,
-    ) -> StoreResult<u64> {
-        let spaces = TabSpaces {
+    pub fn learn_spaces(&self, default_id: Option<String>, known: Vec<String>) -> StoreResult<u64> {
+        let mut learned = TabSpaces {
             current: None,
             default_id,
             known,
         };
-        self.change_spaces(spaces, now, |shown| shown.current.is_none())
+        check_spaces(&learned)?;
+        self.change_spaces(|data, _| {
+            learned.current.clone_from(&data.spaces.current);
+            let loses_all = learned.known.is_empty() && learned.current.is_some();
+            if loses_all || data.spaces == learned {
+                return false;
+            }
+            data.spaces = learned;
+            true
+        })
     }
 
     fn change_spaces(
         &self,
-        spaces: TabSpaces,
-        now: i64,
-        replaces: impl FnOnce(&TabSpaces) -> bool,
+        change: impl FnOnce(&mut TabsData, &mut Delta) -> bool,
     ) -> StoreResult<u64> {
-        if spaces.known.len() > tabs::MOST_SPACES {
-            return Err(StoreError::Invalid("spaces"));
-        }
-        for id in spaces
-            .current
-            .iter()
-            .chain(spaces.default_id.iter())
-            .chain(spaces.known.iter())
-        {
-            check_id(id)?;
-        }
         let revision = {
             let mut data = self.tabs.write();
             let mut delta = Delta::default();
-            if !replaces(&data.spaces) || !data.set_spaces(spaces, now, &mut delta) {
+            if !change(&mut data, &mut delta) {
                 return Ok(self.revision.load(Ordering::Acquire));
             }
             self.persist(&delta)?;
@@ -604,4 +596,15 @@ impl Store {
         self.db.writer().flush()?;
         self.db.read(|conn| rows::load_state(conn, id))
     }
+}
+
+fn check_spaces(spaces: &TabSpaces) -> StoreResult<()> {
+    if spaces.known.len() > tabs::MOST_SPACES {
+        return Err(StoreError::Invalid("spaces"));
+    }
+    let ids = spaces.current.iter().chain(spaces.default_id.iter());
+    for id in ids.chain(spaces.known.iter()) {
+        check_id(id)?;
+    }
+    Ok(())
 }

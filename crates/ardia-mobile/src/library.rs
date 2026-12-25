@@ -54,7 +54,7 @@ impl SpaceBook {
             changed
         };
         if changed {
-            let _ = store.learn_spaces(default_id, known, now_ms());
+            let _ = store.learn_spaces(default_id, known);
             self.revision.fetch_add(1, Ordering::AcqRel);
             hub.send(CoreEvent::SpacesChanged);
         }

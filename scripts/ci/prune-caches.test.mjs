@@ -441,7 +441,7 @@ test("the Caches workflow drops Blacksmith-only prefixes and keeps only the newe
     "kani-tool-v1-",
     "kani-cargo-v1-",
     "kani-target-v1-",
-    "gpui-macos-clippy-v2-",
+    "gpui-macos-clippy-v3-",
     "gpui-macos-v3-",
     "gpui-bundle-macos-v2-",
     "gpui-release-target-arm64-v4-",

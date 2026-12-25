@@ -1031,7 +1031,7 @@ impl SyncEngine {
 
     pub fn schedule(&self, delay: Duration) {
         let mut schedule = self.schedule.lock();
-        let due = Instant::now() + delay;
+        let due = schedule.now() + delay;
         schedule.due = Some(schedule.due.map_or(due, |known| known.min(due)));
         self.wake.notify_all();
     }
@@ -1063,11 +1063,9 @@ impl SyncEngine {
         {
             return;
         }
-        if self
-            .schedule
-            .lock()
-            .note_folder_changed(Instant::now(), paths)
-        {
+        let mut schedule = self.schedule.lock();
+        let now = schedule.now();
+        if schedule.note_folder_changed(now, paths) {
             self.wake.notify_all();
         }
     }
@@ -1107,7 +1105,8 @@ impl SyncEngine {
         let result = catch_unwind(AssertUnwindSafe(work));
         let enabled = self.enabled();
         let mut schedule = self.schedule.lock();
-        schedule.finish_run(enabled, Instant::now(), false);
+        let now = schedule.now();
+        schedule.finish_run(enabled, now, false);
         self.wake.notify_all();
         drop(schedule);
         Some(result.unwrap_or_else(|crash| resume_unwind(crash)))
@@ -1222,7 +1221,7 @@ impl SyncEngine {
         if schedule.running {
             schedule.next_wake = NextWake::Immediate;
         }
-        schedule.due = Some(Instant::now());
+        schedule.due = Some(schedule.now());
         self.wake.notify_all();
         true
     }

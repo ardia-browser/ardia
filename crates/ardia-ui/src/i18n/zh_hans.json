@@ -2238,6 +2238,7 @@
  "This search engine no longer exists.": "此搜索引擎已不存在。",
  "This shortcut conflicts with another shortcut:": "此快捷键与另一个快捷键冲突：",
  "This shortcut conflicts with other shortcuts:": "此快捷键与其他快捷键冲突：",
+ "This shortcut doesn't work in other apps, because your desktop didn't allow it. Change it to be asked again.": "此快捷键在其他 App 中无效，因为你的桌面环境未允许使用。更改快捷键后，系统会再次询问。",
  "This site": "此网站",
  "This site search no longer exists.": "此网站搜索已不存在。",
  "This site's protected video doesn't play in Chromium. It plays in WebKit.": "此网站的受保护视频无法在 Chromium 中播放，但可以在 WebKit 中播放。",

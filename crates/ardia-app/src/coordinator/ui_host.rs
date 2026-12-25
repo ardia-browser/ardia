@@ -229,6 +229,10 @@ impl UiHost for AppCoordinator {
         crate::global_hotkey::works_from_other_apps()
     }
 
+    fn desktop_refused_shortcut(&self, command: &str) -> bool {
+        AppCoordinator::desktop_refused_shortcut(self, command)
+    }
+
     fn webkit_passkey_access(&self) -> ardia_ui::settings::engines::PasskeyAccess {
         self.webkit_passkey_access_now()
     }

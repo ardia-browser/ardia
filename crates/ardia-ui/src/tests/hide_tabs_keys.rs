@@ -176,3 +176,37 @@ fn the_auto_hide_row_warns_when_its_shortcut_is_taken(cx: &mut TestAppContext) {
         Some("This shortcut conflicts with another shortcut: New Tab")
     );
 }
+
+#[gpui::test]
+fn settings_say_when_the_desktop_refused_a_shortcut(cx: &mut TestAppContext) {
+    use crate::settings::panes::description;
+    const ROW: &str = "tabs.littleArdiaShortcutFromAnyApp";
+    const REFUSED: &str = "This shortcut doesn't work in other apps, because your desktop didn't allow it. Change it to be asked again.";
+    let (host, handle) = settings(cx);
+    let row = crate::settings::rows::find(ROW).expect("the row");
+    let says = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| {
+            description(view, row).map(|text| text.to_string())
+        })
+    };
+    let marked = |cx: &mut TestAppContext| {
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        visual.debug_bounds("shortcut-refused").is_some()
+    };
+    click(cx, handle, "settings-pane:Shortcuts");
+    assert!(!marked(cx));
+    assert_ne!(says(cx).as_deref(), Some(REFUSED));
+    host.refuse_shortcuts(&["newLittleArdia"]);
+    assert_eq!(says(cx).as_deref(), Some(REFUSED));
+    handle
+        .update(cx, |view, window, cx| {
+            view.shortcut_query = "Little Ardia".into();
+            window.refresh();
+            cx.notify();
+        })
+        .expect("settings");
+    assert!(marked(cx), "the shortcut's own row says it too");
+    host.refuse_shortcuts(&[]);
+    assert!(!marked(cx), "the line goes once the desktop allows it");
+}

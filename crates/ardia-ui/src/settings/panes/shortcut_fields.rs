@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const DESKTOP_REFUSED: &str = "This shortcut doesn't work in other apps, because your desktop didn't allow it. Change it to be asked again.";
+
 pub(super) fn shortcut_label(id: &str, title: &SharedString) -> SharedString {
     if menu_path_id(id) != id {
         return title.clone();
@@ -31,6 +33,7 @@ pub(super) fn shortcut_label(id: &str, title: &SharedString) -> SharedString {
 pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement {
     let p = view.look.p;
     let id: &str = &entry.id;
+    let refused = entry.conflicts.is_empty() && view.host.desktop_refused_shortcut(id);
     let detail = if view.recording.as_deref() == Some(id) {
         Some(
             crate::i18n::t(
@@ -38,6 +41,8 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
             )
             .to_owned(),
         )
+    } else if refused {
+        Some(crate::i18n::t(DESKTOP_REFUSED).to_owned())
     } else if entry.conflicts.is_empty() {
         let also = (!entry.also.is_empty())
             .then(|| crate::i18n::tf("Also {keys}", &[("keys", &entry.also.join(", "))]));
@@ -65,7 +70,12 @@ pub(super) fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> 
         )
         .when_some(detail, |this, text| {
             this.description_element(
-                row_description(text, &p).when(warn, |note| note.text_color(p.destructive)),
+                row_description(text, &p)
+                    .when(warn, |note| note.text_color(p.destructive))
+                    .when(refused && view.recording.as_deref() != Some(id), |note| {
+                        note.debug_selector(|| "shortcut-refused".into())
+                            .text_color(p.panel_text.warning)
+                    }),
             )
         })
         .when(entry.changed, |this| {

@@ -543,6 +543,11 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         {
             Some("Genius opens new tabs next to the current one until you choose here.".to_owned())
         }
+        "tabs.littleArdiaShortcutFromAnyApp"
+            if view.host.desktop_refused_shortcut(Command::NewLittleArdia.id()) =>
+        {
+            return Some(crate::i18n::text(shortcut_fields::DESKTOP_REFUSED));
+        }
         "tabs.openLinksInLittleArdia" if view.state.air_traffic.fallback.is_some() => Some("Link routing in Automations overrides this setting.".to_owned()),
         "tabs.openLinksInLittleArdia" => Some(if settings.open_links_in_little_ardia {
             "A link from Discord, Slack or Mail opens in Little Ardia, a small window of its own. ⌘O moves it into Ardia; closing it throws it away.".to_owned()
@@ -764,6 +769,10 @@ pub(super) fn invalid_tab_address(typed: &str) -> bool {
 
 fn description_warns(view: &SettingsWindowView, row: &Row) -> bool {
     (row.id == "tabs.autoHideTabs" && auto_hide_conflicts(view).is_some())
+        || (row.id == "tabs.littleArdiaShortcutFromAnyApp"
+            && view
+                .host
+                .desktop_refused_shortcut(Command::NewLittleArdia.id()))
         || (row.id == "tabs.newTabUrl" && invalid_tab_address(&view.new_tab_typed))
 }
 

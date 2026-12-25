@@ -60,6 +60,10 @@ impl<A: GlobalShortcut> Driver<A> {
         }
     }
 
+    pub fn refusals(&self) -> [bool; 2] {
+        HotKeyRole::ALL.map(|role| self.registry.refused(role))
+    }
+
     pub fn holds(&self, role: HotKeyRole, handle: A::Handle) -> bool {
         self.registry.holds(role, handle)
     }

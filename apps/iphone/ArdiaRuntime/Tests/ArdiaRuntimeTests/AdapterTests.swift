@@ -254,6 +254,34 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("Closing the page on screen shows the space of the page that takes its place, and closing it from Tabs doesn't")
+  func viewedSpaceFollowsTheReplacementPage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
+    let open = { (space: String) throws -> CoreTab in
+      #expect(source.perform(.selectSpace(id: space)))
+      model.openPage(try runtime.validateExternalUrl("https://\(space).example/", source: .typed))
+      return try #require(model.selectedTab)
+    }
+    let home = try open("home")
+    var work = try open("work")
+    #expect(source.snapshot.currentSpaceId == "work")
+    model.closeTab(id: work.id)
+    #expect(model.tabs.selectedId == home.id)
+    #expect(source.snapshot.currentSpaceId == "home")
+
+    work = try open("work")
+    model.send(.openDeck)
+    model.closeTab(id: work.id)
+    #expect(source.snapshot.currentSpaceId == "work")
+    await runtime.close()
+  }
+
   @Test("Close Duplicates keeps the copy in use and closes the others")
   func closeDuplicatesKeepsTheCopyInUse() async throws {
     let scratch = try Scratch()

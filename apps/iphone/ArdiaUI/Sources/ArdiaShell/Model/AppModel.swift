@@ -160,7 +160,9 @@ public final class AppModel {
   }
 
   private func followSelection(from previous: String?) {
-    if shell.surface == .browsing, tabs.selectedId != previous { followSelectedPage() }
+    guard shell.surface == .browsing, tabs.selectedId != previous else { return }
+    followSpace(tabs.selectedId, false)
+    followSelectedPage()
   }
 
   private func followSelectedPage() {

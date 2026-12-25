@@ -811,3 +811,37 @@ fn an_answer_from_before_a_web_app_moved_on_is_never_offered() {
     pass(60_000);
     assert_eq!(h.offer(&tab), None);
 }
+
+#[test]
+fn an_outdated_check_never_hides_that_the_page_moved_on() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH]);
+    h.loaded(&tab);
+    h.moved_to(&tab, "https://lemonde.fr/one/");
+    pass(1000);
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. }
+            if method == "Runtime.evaluate")
+    });
+    pass(2000);
+    let outdated = h.engine.gate().held()[0].id;
+    h.loaded(&tab);
+    let current = h.engine.gate().held()[1].id;
+    h.moved_to(&tab, "https://lemonde.fr/monde/");
+    h.shows("fr", &[FRENCH]);
+    assert!(h.engine.gate().cancel(outdated));
+    h.pump();
+    let again = h.engine.gate().held()[1].id;
+    assert!(
+        h.engine.gate().cancel(again),
+        "the outdated check tries twice"
+    );
+    h.pump();
+    assert!(h.engine.gate().release(current));
+    h.engine.gate().stop_holding();
+    h.pump();
+    pass(1000);
+    assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+}

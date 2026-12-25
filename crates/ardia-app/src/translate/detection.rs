@@ -227,6 +227,9 @@ impl AppCoordinator {
     }
 
     fn next_check(&self, run: &Run, checks: &mut Checks) -> Option<Duration> {
+        if !self.detection_current(&run.tab, run.generation) {
+            return None;
+        }
         let chars = run.seen.as_ref().map_or(0, Sample::chars);
         checks.next(chars, || {
             self.bridge

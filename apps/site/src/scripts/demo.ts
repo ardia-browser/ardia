@@ -108,6 +108,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   let awake = false;
   let warmed = false;
   let quietTimer = 0;
+  let stirredAt = 0;
   let inView = false;
   let visibleObserver: IntersectionObserver | null = null;
   let heroObserver: MutationObserver | null = null;
@@ -152,11 +153,14 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   };
 
   const stir = () => {
+    const at = performance.now();
+    stirredAt = at;
     clearTimeout(quietTimer);
     if (!warmed) whenHeroSettles(warm);
     if (canRest()) return;
     quietTimer = window.setTimeout(() => {
       whenHeroSettles(() => {
+        if (stirredAt !== at) return;
         awake = true;
         scheduleWhenIdle();
       });
@@ -290,7 +294,7 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   rootEl.addEventListener("ardia-demo:wake", loadNow);
   for (const type of SIGNS_OF_LIFE) addEventListener(type, reach, { passive: true });
   if (location.hash === "#demo") loadNow();
-  if (spareData()) return;
+  if (started || spareData()) return;
   for (const type of SIGNS_OF_LIFE) addEventListener(type, stir, { passive: true });
 }
 

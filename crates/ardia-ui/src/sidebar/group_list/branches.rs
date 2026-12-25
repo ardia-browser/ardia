@@ -37,18 +37,29 @@ pub(super) fn surface(c: &Chrome, group: &TabGroup) -> (Hsla, Hsla, bool) {
     (fill, stroke, at_rest && !row_look::quiet(c))
 }
 
-fn branch_color(c: &Chrome, color: Option<GroupColor>) -> Hsla {
+fn toned(c: &Chrome, color: Option<GroupColor>, strength: f32) -> Hsla {
     let theme = &c.look.theme;
-    hsla(
-        folder_art::cached_palette(
-            group_tint(color),
-            c.look.dark,
-            theme.power_up_hue(),
-            FolderStyle::Neutral,
-            &theme.window_tint,
-        )
-        .stroke,
+    let stroke = folder_art::cached_palette(
+        group_tint(color),
+        c.look.dark,
+        theme.power_up_hue(),
+        FolderStyle::Neutral,
+        &theme.window_tint,
     )
+    .stroke;
+    let strength = shown_strength(c.look.high_contrast, strength);
+    hsla(softened(stroke, theme.window_tint, strength))
+}
+
+fn shown_strength(high_contrast: bool, strength: f32) -> f32 {
+    if high_contrast { 1.0 } else { strength }
+}
+
+fn softened(color: RgbaColor, under: [RgbaColor; 2], strength: f32) -> RgbaColor {
+    under[0]
+        .opaque()
+        .mix(under[1].opaque(), 0.5)
+        .mix(color.opaque(), strength)
 }
 
 pub(super) fn of(c: &Chrome, group: &TabGroup) -> Option<Branches> {
@@ -59,7 +70,7 @@ pub(super) fn of(c: &Chrome, group: &TabGroup) -> Option<Branches> {
             c.points(sidebar::BRANCH_DOT)
         };
         Branches {
-            color: branch_color(c, group.color),
+            color: toned(c, group.color, opacity::TINT_HOVER),
             trunk: trunk(c),
             stub_top: (sidebar::row_height() + marker) / 2.0 + sidebar::BRANCH_CLEARANCE,
         }
@@ -72,7 +83,7 @@ pub(super) fn marker(c: &Chrome, group: &TabGroup, open: bool) -> AnyElement {
         let favicon = c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
         return crate::primitives::favicon::render_favicon(&favicon, side, c.p);
     }
-    let color = branch_color(c, group.color);
+    let color = toned(c, group.color, opacity::MUTED);
     let dot = c.points(sidebar::BRANCH_DOT);
     div()
         .flex_none()
@@ -259,6 +270,20 @@ mod tests {
             ]
         );
         assert_eq!((found.solid_end, found.fading_end), (last, last));
+    }
+
+    #[test]
+    fn a_softened_color_is_solid_and_high_contrast_keeps_it_full() {
+        let under = [RgbaColor::hex(0xE8D0D4), RgbaColor::hex(0xECDCE0)];
+        let blue = RgbaColor::hex(0x2B6BD6);
+        let line = softened(blue, under, opacity::TINT_HOVER);
+        let dot = softened(blue, under, opacity::MUTED);
+        assert_eq!((line.a, dot.a), (1.0, 1.0));
+        assert_eq!(
+            softened(blue, under, shown_strength(true, opacity::MUTED)),
+            blue
+        );
+        assert!(blue.r < dot.r && dot.r < line.r && line.r < under[0].r);
     }
 
     #[test]

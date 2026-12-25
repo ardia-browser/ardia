@@ -48,9 +48,8 @@ What it does to <worktree>:
   - .pnpmfile.cjs blocks pnpm install there (pnpm run and pnpm exec print the block, then still run the script).
     Run tools with node or node_modules/.bin. It and .metadata_never_index go into the repo's info/exclude.
     Setup refuses a worktree that already has its own .pnpmfile.cjs.
-  - node_modules/${MARKER} lists every folder setup manages, written before the first link. apps/browser/metro.config.js
-    reads it to watch and resolve through the links, so Metro, js-bench.mjs bundle and the Xcode bundle phase work
-    unchanged. The cache's ${USERS_DIR}/ records each linked worktree (a git worktree by its git dir, which survives
+  - node_modules/${MARKER} lists every folder setup manages, written before the first link. The cache's
+    ${USERS_DIR}/ records each linked worktree (a git worktree by its git dir, which survives
     git worktree move; anything else by its path) and the caches it claims. Setup holds one kernel lock
     (<cache>/.registry.lock, freed when its holder dies) from its claim until the marker names the new cache, and
     --prune holds it throughout; a build takes the pod lock first and never the other way round.

@@ -1388,6 +1388,10 @@ impl MacWindowState {
             .detach();
     }
 
+    fn cancel_host_button_restore(&mut self) {
+        cancel_pending_host_restore(self.native_window as usize, &mut self.traffic_light_fade);
+    }
+
     fn restore_traffic_light_frames(window: &NSWindow, frames: TrafficLightFrames) {
         if !finite_rect(frames.titlebar)
             || !finite_rect(frames.close)
@@ -5863,6 +5867,14 @@ fn take_host_restore(host: usize, token: Option<u64>) -> Option<TrafficLightFram
     })
 }
 
+fn cancel_pending_host_restore(host: usize, fade: &mut traffic_lights::TrafficLightFade) -> bool {
+    if take_host_restore(host, None).is_some() {
+        fade.adopt();
+        return true;
+    }
+    false
+}
+
 fn sheet_holds_theme_widgets(window: &NSWindow) -> bool {
     let sheet: *mut AnyObject = unsafe { msg_send![window, attachedSheet] };
     if !sheet.is_null() {
@@ -5939,6 +5951,7 @@ extern "C" fn window_did_fail_to_enter_fullscreen(this: &AnyObject, _: Sel, _: *
     let mut lock = window_state.as_ref().lock();
     lock.is_entering_fullscreen = false;
     lock.restore_windowed_titlebar_transparency();
+    lock.cancel_host_button_restore();
     lock.traffic_light_frames = lock.pre_fullscreen_traffic_light_frames.take();
     drop(lock);
     place_traffic_lights(&window_state);
@@ -5950,6 +5963,7 @@ extern "C" fn window_will_exit_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyO
     let mut lock = window_state.as_ref().lock();
     lock.is_exiting_fullscreen = true;
     lock.restore_windowed_titlebar_transparency();
+    lock.cancel_host_button_restore();
     drop(lock);
     place_traffic_lights(&window_state);
     sync_fullscreen_backdrop(&window_state);
@@ -5976,6 +5990,7 @@ extern "C" fn window_did_exit_fullscreen(this: &AnyObject, _: Sel, _: *mut AnyOb
     let mut lock = window_state.as_ref().lock();
     lock.is_entering_fullscreen = false;
     lock.is_exiting_fullscreen = false;
+    lock.cancel_host_button_restore();
     lock.traffic_light_frames = lock.pre_fullscreen_traffic_light_frames.take();
     lock.invalidate_geometry_cache();
     drop(lock);
@@ -7899,5 +7914,28 @@ mod tests {
                 .expect("test screen description ivar")
                 .load::<*mut AnyObject>(screen)
         }
+    }
+
+    #[test]
+    fn cancelling_a_pending_host_restore_prevents_stale_button_writes() {
+        let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(14., 14.));
+        let frames = TrafficLightFrames {
+            titlebar: rect,
+            close: rect,
+            minimize: rect,
+            zoom: rect,
+            alpha: [1.; 3],
+        };
+        let host = 0x13349usize;
+        let token = hold_host_restore(host, frames);
+        assert!(holds_host_restore(host, token));
+        let mut fade = traffic_lights::TrafficLightFade::default();
+        assert!(cancel_pending_host_restore(host, &mut fade));
+        assert!(!holds_host_restore(host, token));
+        assert!(take_host_restore(host, Some(token)).is_none());
+        assert!(fade.is_active());
+        let mut idle = traffic_lights::TrafficLightFade::default();
+        assert!(!cancel_pending_host_restore(host, &mut idle));
+        assert!(!idle.is_active());
     }
 }

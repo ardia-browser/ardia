@@ -1024,6 +1024,9 @@ test("hidden sidebar controls warm after the first frame and stay hidden until p
   assert.match(body(glass, "new_control"), /setHidden\(true\)/);
   assert.match(body(glass, "prepare_control"), /prepare_control_view\([\s\S]*?entries\.is_empty\(\)[\s\S]*?entries\.push\(entry\)/);
   assert.match(body(glass, "prepare_control_view"), /new_control\([\s\S]*?layout_subtree\([\s\S]*?PoolEntry::spare\(/);
+  for (const name of ["window_did_fail_to_enter_fullscreen", "window_will_exit_fullscreen", "window_did_exit_fullscreen"]) {
+    assert.match(body(mac + ".rs", name), /cancel_host_button_restore\(\)/, name);
+  }
 });
 
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {

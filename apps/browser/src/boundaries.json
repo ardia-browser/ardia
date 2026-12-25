@@ -786,7 +786,7 @@
     {
       "id": "auth-session:request",
       "source": "other-app",
-      "guard": "macOS sign-in requests from other apps (ASWebAuthenticationSession): the engine opens only http and https pages with a host, refuses a request with no callback or, before macOS 14.4, one whose callback scheme is invalid or a web scheme, and keeps at most 16 waiting for a profile. The page opens in its own window with a read-only address, never as a tab. Chromium's AuthSessionRequest hands back only an address the request's callback matches, and only to that request; a private request uses a private profile. Hidden instances never register.",
+      "guard": "macOS sign-in requests from other apps (ASWebAuthenticationSession): the engine opens only http and https pages with a host, refuses a request with no callback or, before macOS 14.4, one whose callback scheme is invalid or a web scheme, and keeps at most 16 waiting for a profile. The page opens in its own window with a read-only address, never as a tab. Chromium's AuthSessionRequest hands back only an address the request's callback matches, and only to that request; a private request uses a private profile. Hidden instances never register, and only releases signed with the web browser permission offer it to macOS.",
       "checks": [
         "engine/ardiacore/src/ardia/core/ac_auth_session.mm#OpensAWebPage",
         "engine/ardiacore/src/ardia/core/ac_auth_session.mm#WatchesAnAppScheme",

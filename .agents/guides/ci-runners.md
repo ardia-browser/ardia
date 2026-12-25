@@ -192,7 +192,8 @@ execution environment.
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency
   features. Keep fresh tests for packages used only for feature unification when pruning a scoped cache.
-  Its manifest contributes dev-dependency features without a library or binary target. Focused
+  Its manifest contributes dev-dependency features without a library or binary target. Its empty `unify` example needs
+  the `harnesses` feature on purpose: without that, every local `ardia-ui` check would build `ardia-app` too (#16558). Focused
   Windows app builds enable `focused-windows` to compile the existing `attached_windows` source through
   this package when `gpui_platform` is outside the scope. Cargo applies `--lib` to every selected package.
   Keep the harness dependencies aligned with `gpui_platform` when dependencies change.

@@ -260,6 +260,12 @@ paired real-account check.
 
 Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq] }`.
 
+A computer keeps its replicas in one saved state (`sync/g<n>/snapshot.nns` and the steps after it). Ardia neither saves nor
+loads more than 256 MiB of it. 0.2.50-nightly.2 to nightly.4 could save more, and such a state pauses sync. Turning sync on, by
+folder or by recovery phrase, then starts with a fresh state (#16622). The old one stays until the new setup is saved and is
+removed at the next start. A state that is too big isn't looked into, so this also covers one a newer Ardia saved. Every other
+problem, such as a damaged state or a newer one of normal size, still pauses sync and replaces nothing.
+
 - **Last writer wins per record** by hybrid logical clock. The HLC is
   `wall(ms, base 36, 9 digits).counter(4).device`, fixed width, so string comparison is clock
   comparison and the device id breaks ties. If an entire stamp repeats, a deletion wins over

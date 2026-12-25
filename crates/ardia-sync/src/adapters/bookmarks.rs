@@ -509,7 +509,10 @@ impl Adapter for BookmarksAdapter {
     }
 
     fn apply_waits(&self) -> bool {
+        let state = self.cx.host.state();
         !data_engine::profile_open(&self.cx, &self.profile)
+            || !self.read_from_chrome(&state)
+            || state.bookmarks_of(&self.profile).is_none()
     }
 
     fn apply(

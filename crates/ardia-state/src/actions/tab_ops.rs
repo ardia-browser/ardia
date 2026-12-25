@@ -474,6 +474,7 @@ impl Tx<'_> {
         if !tab.url.is_empty() && !tab.same_link_page(&url) {
             self.forget_openers(&tab.window_id, &tab.profile_id);
         }
+        self.opens_in_placeholder(&tab, Some(&url));
         let switching = crate::engines::typed_navigation_engine(self.s, &tab, &url)
             != crate::engines::tab_engine(self.s, id.as_str());
         let now = self.now;
@@ -558,6 +559,7 @@ impl Tx<'_> {
                     && w.chrome.command_bar.initial_text.is_empty()
             });
         let window_id = tab.window_id.clone();
+        self.opens_in_placeholder(&tab, update.url.as_deref());
         if !tab.live.peek && update.url.as_ref().is_some_and(|u| !same_page(u, &tab.url)) {
             self.settle_peeks(&HashSet::from([id.clone()]));
         }

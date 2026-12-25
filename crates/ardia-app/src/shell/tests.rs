@@ -490,6 +490,25 @@ fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
 }
 
 #[gpui::test]
+fn the_search_bar_keeps_the_global_shortcuts_that_close_it(cx: &mut gpui::TestAppContext) {
+    let ids = ardia_state::ids::IdGen::with_launch("search-bar-in-front");
+    let app = crate::AppCoordinator::new(
+        std::sync::Arc::new(crate::test_fixtures::fresh_store(ids)),
+        std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    let bar = cx
+        .update(|cx| ardia_ui::little_search::open(app, true, cx))
+        .expect("the search bar opens");
+    let window = cx
+        .add_empty_window()
+        .update(|window, _| window.window_handle());
+
+    assert!(!super::in_front(Some(bar)));
+    assert!(super::in_front(Some(window)));
+}
+
+#[gpui::test]
 fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::TestAppContext) {
     use std::sync::Arc;
 
@@ -795,6 +814,20 @@ fn the_downloads_question_names_what_cancels_them() {
             "You have 1 download in progress. If you {verb} now, this download will be canceled."
         )
     );
+}
+
+#[gpui::test]
+fn escape_keeps_the_downloads(cx: &mut gpui::TestAppContext) {
+    cx.update(ardia_ui::alert::install_prompt_builder);
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+    for quitting in [false, true] {
+        let question = DownloadsQuestion::new(1, quitting);
+        let mut answer = cx.update(|window, cx| question.prompt(window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answer.try_recv(), Ok(Some(1)), "{:?}", question.title);
+    }
 }
 
 #[gpui::test]

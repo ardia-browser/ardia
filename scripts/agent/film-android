@@ -16,7 +16,7 @@ HELP = """Films an Android change before and after on an emulator, with no Andro
 recording run on Blacksmith's Ubuntu 24.04 through scripts/agent/run --ci. The two recordings come back and are stitched
 side by side, before in red on the left, after in green on the right.
 
-  scripts/agent/film-android --scenario FILE --out VIDEO.mp4 [--before REF] [--api 29|35] [--dry-run]
+  scripts/agent/film-android --scenario FILE --out VIDEO.mp4 [--before REF] [--api 29|35|36] [--dry-run]
   scripts/agent/film-android --collect RUN --out VIDEO.mp4
 
 The after side is the working tree, uncommitted changes included. The before side is --before, a commit that is on
@@ -34,14 +34,18 @@ A scenario is a text file with one step per line:
   back, home     press Back or Home
   recents        open recent apps. Press home first: straight from an app the launcher shows it live, not its picture
   stop, launch   force-stop Ardia, or start it from its launcher entry
+  theme LOOK     switch Android to dark or light
+  navigation BY  switch Android to gestures, or to the three buttons
   shade          open the notification shade; unshade closes it
   wait SECONDS   hold still
   shot NAME      save a screenshot beside the video
 
 A step that fails on the after side, or a crash there, fails the run. On the before side both are only reported, since
 the bug may be what stops it. A setting the before side doesn't have yet is skipped there. A screen that can't be read,
-a device command that fails and a recording that ends early (at 170 seconds) all count as failed steps.
---api 29 is Android 10 with its original WebView 74; 35 is Android 15.
+a device command that fails and a recording that ends early (at 170 seconds) all count as failed steps. Each side starts
+with the theme and navigation the emulator booted with.
+--api 29 is Android 10 with its original WebView 74; 35 is Android 15; 36 is Android 16, which keeps drawing the keyboard
+while it slides away.
 --dry-run checks the scenario and prints the plan without starting anything.
 
 --collect finishes a run whose local half was interrupted: RUN is the id or address of its GitHub run, printed when it
@@ -57,8 +61,15 @@ PREPARE_SOURCE = pathlib.Path(__file__).resolve().parent / "film-android-prepare
 PORT = "5556"
 BLACKSMITH_RUNNER = "blacksmith-8vcpu-ubuntu-2404"
 ALONE = {"enter", "back", "home", "recents", "stop", "launch", "shade", "unshade"}
-WITH_VALUE = {"setting", "open", "tap", "hold", "drag", "expect", "absent", "type", "wait", "shot"}
-VALUES = {"setting": r"[A-Z][A-Z0-9_]*", "open": r"https?://[^\s'\"\\$`;&|<>()]+", "type": r"[A-Za-z0-9 .,:/@_-]+", "drag": r"(100|\d\d?),(100|\d\d?) (100|\d\d?),(100|\d\d?)", "wait": r"\d+(\.\d+)?", "shot": r"[a-z0-9-]+"}
+WITH_VALUE = {"setting", "open", "tap", "hold", "drag", "expect", "absent", "type", "theme", "navigation", "wait", "shot"}
+VALUES = {"setting": r"[A-Z][A-Z0-9_]*", "open": r"https?://[^\s'\"\\$`;&|<>()]+", "type": r"[A-Za-z0-9 .,:/@_-]+", "drag": r"(100|\d\d?),(100|\d\d?) (100|\d\d?),(100|\d\d?)", "theme": "dark|light", "navigation": "gestures|buttons", "wait": r"\d+(\.\d+)?", "shot": r"[a-z0-9-]+"}
+LOOKS = {
+    "theme": ("cmd uimode night", {"dark": ("Night mode: yes", "cmd uimode night yes"), "light": ("Night mode: no", "cmd uimode night no")}),
+    "navigation": ("settings get secure navigation_mode", {
+        "gestures": ("2", "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural"),
+        "buttons": ("0", "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton"),
+    }),
+}
 LONGEST_FILM = 170
 DRAG_MILLIS = 1200
 TEST_RUNNER = """
@@ -158,6 +169,17 @@ class Device:
         except DeviceError:
             pass
 
+    def look(self, kind):
+        ask, looks = LOOKS[kind]
+        said = self.shell(ask).strip()
+        return next((name for name, (answer, _) in looks.items() if said == answer), None)
+
+    def change_look(self, kind, name):
+        if self.look(kind) == name:
+            return None
+        self.shell(LOOKS[kind][1][name][1])
+        return None if until(lambda: self.look(kind) == name, 10) else f"Android didn't switch its {kind} to {name}"
+
     def find(self, label, tries=6):
         for attempt in range(tries):
             spot = found(self.screen(), label)
@@ -185,6 +207,10 @@ class Device:
                 return "Android didn't say how large the screen is"
             spots = [int(percent) * (int(size) - 1) // 100 for percent, size in zip(re.findall(r"\d+", value), screen.groups() * 2)]
             self.shell(f"input swipe {' '.join(map(str, spots))} {DRAG_MILLIS}")
+        elif verb in LOOKS:
+            problem = self.change_look(verb, value)
+            if problem:
+                return problem
         elif verb == "wait":
             until(lambda: False, float(value))
             return None
@@ -235,7 +261,7 @@ def install_sdk(sdk, api):
 
 
 def graphics(image):
-    return "swangle_indirect" if image.startswith("system-images;android-35;") else "swiftshader_indirect"
+    return "swangle_indirect" if image.startswith(("system-images;android-35;", "system-images;android-36;")) else "swiftshader_indirect"
 
 
 def boot(sdk, image, device):
@@ -323,8 +349,12 @@ def record(device, side, steps):
     return [*problems, f"crashed: {crash}"] if crash else problems
 
 
-def film(device, side, apks, settings, steps):
+def film(device, side, apks, settings, steps, looks):
     try:
+        for kind, name in looks.items():
+            problem = device.change_look(kind, name)
+            if problem:
+                return [problem]
         problems = prepare_app(device, side, apks, settings)
     except DeviceError as error:
         problems = [f"the app couldn't be prepared: {error}"]
@@ -373,8 +403,9 @@ def on_runner(options):
             raise RuntimeError("Android's home screen never came up")
         for verb in ("recents", "home"):
             device.step(verb, "", OUT / "warm-up")
+        looks = {kind: name for kind in LOOKS if (name := device.look(kind))}
         for side in ("before", "after"):
-            result[side] = film(device, side, apks[side], settings, steps)
+            result[side] = film(device, side, apks[side], settings, steps, looks)
         device.adb("emu", "kill", may_fail=True)
         if not until(lambda: emulator.poll() is not None, 60):
             emulator.kill()
@@ -461,7 +492,7 @@ def main():
     parser.add_argument("--collect")
     parser.add_argument("--out")
     parser.add_argument("--before")
-    parser.add_argument("--api", choices=("29", "35"), default="35")
+    parser.add_argument("--api", choices=("29", "35", "36"), default="35")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--on-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steps", help=argparse.SUPPRESS)

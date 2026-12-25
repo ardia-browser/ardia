@@ -44,6 +44,9 @@ test("a mistake in a scenario is named by line before any run starts", (t) => {
     "open https://a.example\nsetting DECK_GRID": /line 2: settings come before the first step/,
     "drag 50,10": /line 1: drag can't take '50,10'/,
     "drag 50,10 50,101": /line 1: drag can't take '50,10 50,101'/,
+    "theme blue": /line 1: theme can't take 'blue'/,
+    theme: /line 1: theme takes a value/,
+    "navigation three": /line 1: navigation can't take 'three'/,
     "wait soon": /line 1: wait can't take 'soon'/,
     "wait 169\nhold Ada": /the waits and holds add up to 170 seconds/,
     "\n\n": /no steps/,
@@ -74,9 +77,60 @@ print(device.step("drag", "${value}", None), calls[-1])`);
   assert.equal(dragged("50,50 50,80", "nothing"), "Android didn't say how large the screen is dumpsys window displays");
 });
 
-test("Android 15 draws with the graphics that survive a playing video", () => {
-  const said = python('print(*(film.graphics(f"system-images;android-{api};google_apis;x86_64") for api in ("29", "35")))');
-  assert.equal(said, "swiftshader_indirect swangle_indirect");
+test("Android 15 and 16 draw with the graphics that survive a playing video", () => {
+  const said = python('print(*(film.graphics(f"system-images;android-{api};google_apis;x86_64") for api in ("29", "35", "36")))');
+  assert.equal(said, "swiftshader_indirect swangle_indirect swangle_indirect");
+});
+
+test("Android 16 can be filmed, and Android 15 stays the default", (t) => {
+  assert.match(plan(t, "home", "--api", "36").stdout, /Android API 36, .*--on-runner --api 36 /s);
+  assert.match(plan(t, "home").stdout, /Android API 35, /);
+  assert.equal(plan(t, "home", "--api", "34").status, 2);
+});
+
+function looks(body, stuck = false) {
+  return python(`import types
+now, asked = [0.0], []
+state = {"night": "Night mode: no", "navigation": "2"}
+def shell(command, *rest, **options):
+    if command == "cmd uimode night": return state["night"] + "\\n"
+    if command == "settings get secure navigation_mode": return state["navigation"] + "\\n"
+    asked.append(command)
+    if ${stuck ? "True" : "False"}: return ""
+    if command.startswith("cmd uimode night "): state["night"] = "Night mode: " + command.split()[-1]
+    if "navbar." in command: state["navigation"] = "0" if command.endswith("threebutton") else "2"
+    return ""
+def sleep(seconds): now[0] += seconds
+film.time = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+device = film.Device()
+device.shell, device.settle = shell, lambda: None
+${body}`);
+}
+
+test("theme and navigation steps switch Android and wait until it says so", () => {
+  const steps = 'for verb, value in (("theme", "dark"), ("navigation", "buttons"), ("theme", "dark"), ("theme", "light"), ("navigation", "gestures")): print(device.step(verb, value, None), device.look("theme"), device.look("navigation"))\nprint(*asked, sep="\\n")';
+  assert.deepEqual(looks(steps).split("\n"), [
+    "None dark gestures",
+    "None dark buttons",
+    "None dark buttons",
+    "None light buttons",
+    "None light gestures",
+    "cmd uimode night yes",
+    "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton",
+    "cmd uimode night no",
+    "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural",
+  ]);
+  const stuck = 'print(device.step("theme", "dark", None), device.step("navigation", "buttons", None), sep="\\n")';
+  assert.equal(looks(stuck, true), "Android didn't switch its theme to dark\nAndroid didn't switch its navigation to buttons");
+});
+
+test("each side starts with the look the emulator booted with", (t) => {
+  const booted = { theme: "light", navigation: "gestures" };
+  const replies = { "cmd uimode night": [0, "Night mode: no"], "settings get secure navigation_mode": [0, "2"] };
+  assert.deepEqual(filmed(t, { looks: booted, replies }), { problems: [], recording: "this side's recording" });
+  const left = filmed(t, { looks: booted, replies: { ...replies, "cmd uimode night": [0, "Night mode: yes"] } });
+  assert.deepEqual(left, { problems: ["Android didn't switch its theme to light"], recording: null });
+  assert.match(readFileSync(script, "utf8"), /looks = \{kind: name for kind in LOOKS .*\n        for side in \("before", "after"\):\n            result\[side\] = film\(.*, looks\)/);
 });
 
 test("a label matches the start of visible text or an accessibility label", () => {
@@ -183,7 +237,7 @@ def sleep(seconds):
 film.subprocess.Popen = launch
 film.time = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
 film.Device.adb = lambda device, *command, **options: adb(device, *command, **{**options, "limit": None})
-said = film.film(film.Device(), ${JSON.stringify(side)}, film.OUT, ["NEW_KEY"], json.loads(${JSON.stringify(JSON.stringify(steps))}))
+said = film.film(film.Device(), ${JSON.stringify(side)}, film.OUT, ["NEW_KEY"], json.loads(${JSON.stringify(JSON.stringify(steps))}), json.loads(${JSON.stringify(JSON.stringify(answers.looks ?? {}))}))
 sys.stdout.write("\\n" + json.dumps(said))`).split("\n").at(-1),
   );
   let recording = null;

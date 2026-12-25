@@ -124,25 +124,31 @@ pub struct CompiledStyle {
     pub hover: Option<StyleRefinement>,
     pub active: Option<StyleRefinement>,
     pub needs_id: bool,
+    pub keeps_scroll: bool,
     pub applied: u32,
     pub unknown: Vec<SharedString>,
 }
 
 impl CompiledStyle {
     pub fn is_empty(&self) -> bool {
-        self.base == StyleRefinement::default() && self.hover.is_none() && self.active.is_none()
+        self.base == StyleRefinement::default()
+            && self.hover.is_none()
+            && self.active.is_none()
+            && !self.keeps_scroll
     }
 
     pub fn retained_bytes(&self) -> usize {
         let refinements = std::iter::once(&self.base)
             .chain(self.hover.as_ref())
             .chain(self.active.as_ref());
-        let shadows = refinements.map(refinement_heap_bytes).sum::<usize>();
+        let shadows = refinements
+            .map(crate::style_size::refinement_heap_bytes)
+            .sum::<usize>();
         let unknown = self.unknown.capacity() * std::mem::size_of::<SharedString>()
             + self
                 .unknown
                 .iter()
-                .map(shared_string_heap_bytes)
+                .map(crate::style_size::shared_string_heap_bytes)
                 .sum::<usize>();
         CACHE_ENTRY_OVERHEAD_BYTES + shadows + unknown
     }
@@ -154,30 +160,6 @@ impl CompiledStyle {
             ));
         }
     }
-}
-
-fn refinement_heap_bytes(refinement: &StyleRefinement) -> usize {
-    let shadows = refinement.box_shadow.as_ref().map_or(0, |layers| {
-        layers.capacity() * std::mem::size_of::<BoxShadow>()
-    });
-    let overflow = match &refinement.text.text_overflow {
-        Some(
-            TextOverflow::Truncate(marker)
-            | TextOverflow::TruncateStart(marker)
-            | TextOverflow::TruncateMiddle(marker),
-        ) => shared_string_heap_bytes(marker),
-        None => 0,
-    };
-    let family = refinement
-        .text
-        .font_family
-        .as_ref()
-        .map_or(0, shared_string_heap_bytes);
-    shadows + overflow + family
-}
-
-fn shared_string_heap_bytes(text: &SharedString) -> usize {
-    text.len() + 2 * std::mem::size_of::<usize>()
 }
 
 fn clip_to(text: &str, limit: usize) -> &str {
@@ -289,6 +271,11 @@ pub fn compile(classes: &str, palette: &ThemePalette) -> CompiledStyle {
     let mut compiled = CompiledStyle::default();
     for token in clip_classes(classes).split_whitespace() {
         let (variant, body) = split_variant(token);
+        if token == crate::wheel::KEEPS_SCROLL {
+            compiled.keeps_scroll = true;
+            compiled.applied += 1;
+            continue;
+        }
         let target = match variant {
             Variant::Base => &mut compiled.base,
             Variant::Hover => compiled.hover.get_or_insert_with(StyleRefinement::default),
@@ -1212,6 +1199,7 @@ pub const KEYWORD_TOKENS: &[&str] = &[
     "relative",
     "absolute",
     "overflow-hidden",
+    "overscroll-contain",
     "overflow-visible",
     "overflow-clip",
     "overflow-scroll",

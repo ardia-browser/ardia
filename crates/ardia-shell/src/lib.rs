@@ -11,9 +11,11 @@ pub mod runtime;
 pub mod scroll_view;
 pub mod snapshot;
 pub mod style;
+mod style_size;
 pub mod transpile;
 pub mod ui_runtime;
 pub mod view;
+pub mod wheel;
 mod widget_module;
 pub mod widgets;
 

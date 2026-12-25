@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::live_zoom::{ANSWER_TIMEOUT, LiveZoom, ZoomAnswer, ZoomGesture, ZoomLimits, magnified};
 use crate::materialize::{gesture_phase, pinch_payload, scroll_payload};
+use crate::wheel::{keep_scroll, keeps_wheel};
 use crate::{Coalesce, NativeWidget, WidgetContext, WidgetEmitter};
 
 pub const MAX_DROPPED_FILES: usize = 64;
@@ -388,19 +389,39 @@ impl NativeWidget for ScrollViewWidget {
         if let Some(style) = cx.style {
             root.style().refine(&style.base);
         }
+        root = keep_scroll(root, cx.style);
+        let (across, down) = (
+            matches!(direction, Some("horizontal" | "both")),
+            direction != Some("horizontal"),
+        );
+        let area = handle.clone();
+        root = root.on_scroll(move |event, window, _| {
+            let delta = event.delta.pixel_delta(window.line_height());
+            if keeps_wheel(delta, area.max_offset(), across, down) {
+                window.take_scroll();
+            }
+        });
         if cx.emitter.listens("wheel") {
             let emitter = cx.emitter;
-            root = root.child(div().absolute().inset_0().on_scroll(move |event, _, app| {
-                if event.modifiers.platform || event.modifiers.control {
-                    app.stop_propagation();
-                }
-                let mut payload = scroll_payload(event);
-                payload["x"] = f32::from(event.position.x).into();
-                payload["y"] = f32::from(event.position.y).into();
-                payload["phase"] = gesture_phase(event.touch_phase).into();
-                localize(&mut payload, event.position, &handle);
-                emitter.emit("wheel", &payload);
-            }));
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .on_scroll(move |event, window, app| {
+                        if window.scroll_is_taken() {
+                            return;
+                        }
+                        if event.modifiers.platform || event.modifiers.control {
+                            app.stop_propagation();
+                        }
+                        let mut payload = scroll_payload(event);
+                        payload["x"] = f32::from(event.position.x).into();
+                        payload["y"] = f32::from(event.position.y).into();
+                        payload["phase"] = gesture_phase(event.touch_phase).into();
+                        localize(&mut payload, event.position, &handle);
+                        emitter.emit("wheel", &payload);
+                    }),
+            );
         }
         if let Some(drops) = drops {
             root = root.child(drops.hover_area());

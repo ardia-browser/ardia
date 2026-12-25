@@ -8,14 +8,23 @@ const SITE = "https://site.example";
 
 function page() {
   class PermissionStatus extends EventTarget {
+    #name;
+    constructor(name) {
+      super();
+      this.#name = name;
+    }
+    get name() {
+      return this.#name;
+    }
     get state() {
       return "prompt";
     }
   }
   class Permissions {
     query(descriptor) {
-      if (!descriptor || typeof descriptor.name !== "string") return Promise.reject(new TypeError("no name"));
-      return Promise.resolve(new PermissionStatus());
+      const name = descriptor?.name;
+      if (typeof name !== "string") return Promise.reject(new TypeError("no name"));
+      return Promise.resolve(new PermissionStatus(name));
     }
   }
   const document = new EventTarget();
@@ -75,4 +84,31 @@ test("an answer meant for another site changes nothing", async () => {
   assert.equal(permission(), "default");
   assert.equal(status.state, "prompt");
   assert.equal(heard, 0);
+});
+
+test("a status the page still holds hears the change after many newer questions", async () => {
+  const { reply, query } = page();
+  const first = await query({ name: "notifications" });
+  let heard = 0;
+  first.addEventListener("change", () => heard++);
+  const newer = [];
+  for (let n = 0; n < 150; n++) newer.push(await query({ name: "notifications" }));
+  reply({ type: "permission", origin: SITE, value: "granted" });
+  assert.equal(heard, 1);
+  assert.equal(newer.length, 150);
+});
+
+test("the permission WebKit was asked for decides, not a name that changes when read again", async () => {
+  const { reply, query } = page();
+  reply({ type: "permission", origin: SITE, value: "granted" });
+  for (const [names, state] of [[["geolocation", "notifications"], "prompt"], [["notifications", "geolocation"], "granted"]]) {
+    let reads = 0;
+    const status = await query({
+      get name() {
+        return names[Math.min(reads++, 1)];
+      },
+    });
+    assert.equal(reads, 1);
+    assert.equal(status.state, state);
+  }
 });

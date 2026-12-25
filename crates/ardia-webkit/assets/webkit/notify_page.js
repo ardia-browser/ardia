@@ -14,10 +14,14 @@
   let permission = "default";
   let next = 0;
   const watched = new Set();
+  const deref = WeakRef.prototype.deref;
+  const collected = new FinalizationRegistry((ref) => watched.delete(ref));
   const setPermission = (value) => {
     if (value === permission) return;
     permission = value;
-    for (const status of [...watched]) {
+    for (const ref of [...watched]) {
+      const status = apply(deref, ref, []);
+      if (!status) continue;
       try {
         apply(dispatch, status, [new Plain("change")]);
       } catch (e) {}
@@ -109,8 +113,8 @@
   Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: Notification });
   const nativeQuery = window.Permissions && window.Permissions.prototype.query;
   const nativeState = window.PermissionStatus && Object.getOwnPropertyDescriptor(window.PermissionStatus.prototype, "state");
-  if (typeof nativeQuery === "function" && nativeState && nativeState.get) {
-    const WATCHED_KEPT = 100;
+  const nativeName = window.PermissionStatus && Object.getOwnPropertyDescriptor(window.PermissionStatus.prototype, "name");
+  if (typeof nativeQuery === "function" && nativeState && nativeState.get && nativeName && nativeName.get) {
     const ours = new WeakSet();
     const states = { default: "prompt", granted: "granted", denied: "denied" };
     Object.defineProperty(window.PermissionStatus.prototype, "state", {
@@ -124,16 +128,12 @@
       ...Object.getOwnPropertyDescriptor(window.Permissions.prototype, "query"),
       value: {
         query(descriptor) {
-          const answer = apply(nativeQuery, this, arguments);
-          let name = "";
-          try {
-            name = String(descriptor.name);
-          } catch (e) {}
-          if (name !== "notifications") return answer;
-          return answer.then((status) => {
+          return apply(nativeQuery, this, arguments).then((status) => {
+            if (apply(nativeName.get, status, []) !== "notifications" || ours.has(status)) return status;
+            const ref = new WeakRef(status);
             ours.add(status);
-            watched.add(status);
-            if (watched.size > WATCHED_KEPT) watched.delete(watched.values().next().value);
+            watched.add(ref);
+            collected.register(status, ref);
             return status;
           });
         },

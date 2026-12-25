@@ -53,9 +53,14 @@ void TestAPageIsCoveredOnlyWhenEverythingIsKnown() {
 }
 
 void TestShowHideAndReorderOfTopLevelWindowsAreRechecked() {
-  assert(RecheckAfter({.is_window_object = true}) == Recheck::kIfCoverChanged);
-  assert(RecheckAfter({.is_window_object = true, .is_child = true}) ==
-         Recheck::kNever);
+  assert(RecheckAfter({.is_window_object = true, .covers_known = true}) ==
+         Recheck::kIfCoverChanged);
+  assert(RecheckAfter({.is_window_object = true}) == Recheck::kAlways);
+  for (bool covers_known : {false, true}) {
+    assert(RecheckAfter({.is_window_object = true,
+                         .is_child = true,
+                         .covers_known = covers_known}) == Recheck::kNever);
+  }
   assert(RecheckAfter({}) == Recheck::kNever);
   for (bool is_window_object : {false, true}) {
     assert(RecheckAfter({.reorder = true,

@@ -69,19 +69,20 @@
      // Reset the map of occluding top-level HWNDs, which will be repopulated
      // by ProcessComputeNativeWindowOcclusionStatusCallback during enumeration.
      occluding_window_rects_.clear();
-@@ -638,9 +665,9 @@
+@@ -637,11 +664,7 @@
+   // filtered against `occluding_window_rects_` in ProcessEventHookCallback to
    // avoid recalculating for unrelated window destruction (menus, tooltips,
    // etc.).
-   if (recalculate_on_window_destroy_) {
+-  if (recalculate_on_window_destroy_) {
 -    RegisterGlobalEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE);
-+    RegisterGlobalEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER);
-   } else {
+-  } else {
 -    RegisterGlobalEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE);
-+    RegisterGlobalEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER);
-   }
+-  }
++  RegisterGlobalEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER);
  
    // Detects object state changes, e.g., enable/disable state, native window
-@@ -736,9 +763,11 @@
+   // maximize and native window restore events.
+@@ -736,9 +759,11 @@
  
    // On Win7, default theme makes root windows have complex regions by
    // default. But we can still check if their bounding rect is occluded.
@@ -93,7 +94,7 @@
        SkRegion window_region(
            SkIRect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom));
  
-@@ -746,7 +775,10 @@
+@@ -746,7 +771,10 @@
        curr_unoccluded_destkop.op(window_region, SkRegion::kDifference_Op);
      }
    }
@@ -105,10 +106,12 @@
      it->second.occlusion_state = Window::OcclusionState::OCCLUDED;
      return true;
    }
-@@ -769,6 +801,31 @@
+@@ -769,6 +797,34 @@
    if (!hwnd)
      return;
  
++  const bool covers_known =
++      recalculate_on_window_destroy_ || filter_location_changes_;
 +  if (event >= EVENT_OBJECT_SHOW && event <= EVENT_OBJECT_REORDER) {
 +    using ardia_win::occlusion_policy::Recheck;
 +    const HWND top_level_hwnd = ::GetAncestor(hwnd, GA_ROOT);
@@ -116,7 +119,8 @@
 +        {.reorder = event == EVENT_OBJECT_REORDER,
 +         .is_desktop = hwnd == ::GetDesktopWindow(),
 +         .is_window_object = id_object == OBJID_WINDOW,
-+         .is_child = top_level_hwnd && top_level_hwnd != hwnd});
++         .is_child = top_level_hwnd && top_level_hwnd != hwnd,
++         .covers_known = covers_known});
 +    if (recheck == Recheck::kAlways) {
 +      task_runner_->PostTask(
 +          FROM_HERE,
@@ -137,7 +141,16 @@
    // We only care about events for window objects. In particular, we don't care
    // about OBJID_CARET, which is spammy.
    if (id_object != OBJID_WINDOW)
-@@ -924,8 +981,19 @@
+@@ -784,7 +840,7 @@
+   // rather than querying the HWND, because Win32 calls like GetWindowLong and
+   // GetWindowThreadProcessId can return zero for an already-destroyed HWND.
+   if (event == EVENT_OBJECT_DESTROY) {
+-    if (!occluding_window_rects_.contains(hwnd)) {
++    if (covers_known && !occluding_window_rects_.contains(hwnd)) {
+       return;
+     }
+     occluding_window_rects_.erase(hwnd);
+@@ -924,8 +980,19 @@
      WindowCanOccludeOtherWindowsOnCurrentVirtualDesktop(
          HWND hwnd,
          gfx::Rect* window_rect) {

@@ -219,8 +219,11 @@ test("both Windows launch paths let covered pages stop drawing, except in a back
 
 test("the window tracker hears show, hide and reorder, and measures real monitors", () => {
   const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).join("\n");
-  assert.match(added, /RegisterGlobalEventHook\(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER\)/);
-  assert.match(added, /RegisterGlobalEventHook\(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER\)/);
+  assert.match(added, /^\+  RegisterGlobalEventHook\(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER\);$/m);
+  assert.doesNotMatch(added, /EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER/);
+  assert.match(added, /covers_known =\s*\+\s*recalculate_on_window_destroy_ \|\| filter_location_changes_;/);
+  assert.match(added, /\.covers_known = covers_known/);
+  assert.match(added, /if \(covers_known && !occluding_window_rects_\.contains\(hwnd\)\)/);
   assert.match(added, /event >= EVENT_OBJECT_SHOW && event <= EVENT_OBJECT_REORDER[\s\S]*RecheckAfter\(/);
   assert.match(added, /EnumDisplayMonitors\(/);
   assert.match(added, /unoccluded_desktop_region_ = ardia_screen_region_;/);

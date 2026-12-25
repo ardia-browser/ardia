@@ -31,6 +31,7 @@ struct WindowEvent {
   bool is_desktop = false;
   bool is_window_object = false;
   bool is_child = false;
+  bool covers_known = false;
 };
 
 enum class Recheck { kNever, kIfCoverChanged, kAlways };
@@ -39,8 +40,10 @@ inline Recheck RecheckAfter(const WindowEvent& event) {
   if (event.reorder) {
     return event.is_desktop ? Recheck::kAlways : Recheck::kNever;
   }
-  return event.is_window_object && !event.is_child ? Recheck::kIfCoverChanged
-                                                   : Recheck::kNever;
+  if (!event.is_window_object || event.is_child) {
+    return Recheck::kNever;
+  }
+  return event.covers_known ? Recheck::kIfCoverChanged : Recheck::kAlways;
 }
 
 }

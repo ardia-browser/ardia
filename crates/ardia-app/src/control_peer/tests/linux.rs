@@ -122,13 +122,12 @@ pub(crate) mod programs {
             .expect("a sleep binary")
     }
 
-    fn shell(script: &str, source: &str, path: &Path) {
+    pub(super) fn shell(script: &str, paths: &[&Path]) {
         let status = Command::new("sh")
             .arg("-c")
             .arg(script)
             .arg("sh")
-            .arg(source)
-            .arg(path)
+            .args(paths)
             .status()
             .expect("sh");
         assert!(status.success(), "{script}");
@@ -145,12 +144,15 @@ pub(crate) mod programs {
     pub(crate) fn copy_as(source: &str, folder: &Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(folder).expect("folder");
         let path = folder.join(name);
-        shell(r#"cp "$1" "$2" && chmod 755 "$2""#, source, &path);
+        shell(
+            r#"cp "$1" "$2" && chmod 755 "$2""#,
+            &[Path::new(source), &path],
+        );
         std::fs::canonicalize(path).expect("canonical")
     }
 
     pub(crate) fn change(path: &Path) {
-        shell(r#"printf '\n' >> "$2""#, system_sleep(), path);
+        shell(r#"printf '\n' >> "$1""#, &[path]);
     }
 
     pub(crate) fn hash_of(path: &Path) -> String {
@@ -337,7 +339,7 @@ fn scripts_run_by_a_renamed_copy_of_an_installed_shell_never_share_an_approval()
     assert!(!acts_for_others(&shown));
     for name in ["a.sh", "b.sh"] {
         let script = dir.path().join(name);
-        std::fs::write(&script, "read line\n").expect("script");
+        programs::shell(r#"printf 'read line\n' > "$1""#, &[&script]);
         let running = programs::run_script(&agent, &script);
         let peer = resolve(&running.token);
         assert_eq!(peer.path.as_deref(), Some(shown.as_str()), "{name}");
@@ -489,7 +491,6 @@ fn a_reused_linux_pid_is_never_keyed_as_the_new_process() {
 
 #[test]
 fn hashing_refuses_special_unlinked_and_oversized_files() {
-    use std::io::Write;
     assert_eq!(
         linux::executable_digest(
             &mut std::fs::File::open("/dev/null").expect("null"),
@@ -499,9 +500,7 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
     );
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("program");
-    let mut file = std::fs::File::create(&path).expect("create");
-    file.write_all(b"abc").expect("write");
-    drop(file);
+    programs::shell(r#"printf abc > "$1""#, &[&path]);
     let digest =
         |limit| linux::executable_digest(&mut std::fs::File::open(&path).expect("open"), limit);
     assert_eq!(
@@ -509,12 +508,7 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
         Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     );
     assert_eq!(digest(2), None);
-    let sparse = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .expect("open");
-    sparse.set_len(4 << 20).expect("grow");
-    drop(sparse);
+    programs::shell(r#"truncate -s 4M "$1""#, &[&path]);
     assert_eq!(digest(1 << 20), None);
     let mut unlinked = std::fs::File::open(&path).expect("open");
     std::fs::remove_file(&path).expect("remove");
@@ -523,20 +517,11 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
 
 #[test]
 fn repeated_linux_peer_resolution_hits_digest_cache() {
-    use std::io::Write;
     use std::time::Instant;
 
     let dir = tempfile::tempdir().expect("dir");
     let path = programs::install(dir.path());
-    let mut padded = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .expect("open");
-    let block = vec![0x90u8; 1024 * 1024];
-    for _ in 0..32 {
-        padded.write_all(&block).expect("pad");
-    }
-    drop(padded);
+    programs::shell(r#"truncate -s +32M "$1""#, &[&path]);
 
     let running = programs::run(&path);
     use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};

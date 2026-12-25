@@ -1259,6 +1259,7 @@ test("Design System lint blocks new violations even when an old one disappears",
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
   git("init", "--quiet");
+  git("config", "diff.mnemonicPrefix", "true");
   mkdirSync(join(cwd, ui), { recursive: true });
   const file = ui + "/panel.rs";
   writeFileSync(join(cwd, file), "old\nstable\nother\nremoved\n");
@@ -3692,6 +3693,14 @@ test("the macOS fork guard only exempts the gated block", () => {
   assert.equal(nonMac.has(`${app}/x/posix.rs`), true);
   assert.equal(nonMac.has(`${app}/x/linux.rs`), true);
   assert.equal(nonMac.has(`${app}/x/shared.rs`), false);
+});
+
+test("Linux control peer fixtures never open writers in the test process", () => {
+  const source = maskLiterals(withoutComments(read("crates/ardia-app/src/control_peer/tests/linux.rs")));
+  const helpers = rustFns(source);
+  const opensWriter = /\b(?:File\s*::\s*create(?:_new)?|fs\s*::\s*(?:write|copy)|O_WRONLY|O_RDWR)\b|\.\s*(?:write|append)\s*\(\s*true\b/;
+  const writers = helpers.filter(({ body }) => opensWriter.test(body)).map(({ name }) => name);
+  assert.deepEqual(writers, [], "write fixture files in a subprocess so concurrent forks cannot inherit writers");
 });
 
 test("macOS app spawns stay off fork and pre_exec in the Chromium process", () => {

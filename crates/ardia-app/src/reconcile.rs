@@ -3134,6 +3134,7 @@ impl crate::coordinator::Bridge {
         self.site.keep_tabs(open);
         self.prompts.keep_popup_tabs(open);
         self.typed_redirects.keep_tabs(open);
+        self.boosts.keep_tabs(open);
         self.tab_pictures.retain_open(&open);
         self.new_tab_pages.keep_tabs(open);
     }

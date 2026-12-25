@@ -240,6 +240,7 @@ pub enum HostCall {
     Trash(String),
     OpenWhenDone(String),
     ToggleReader(TabId),
+    Boost(crate::host::BoostCommand),
     PageEngine(PageEngineCommand),
     PageCommand {
         tab: TabId,
@@ -1910,6 +1911,7 @@ impl UiHost for MockUiHost {
             HostCommand::RefreshSitePanel(tab) => self.record(HostCall::RefreshSitePanel(tab)),
             HostCommand::SiteAnswer(tab, answer) => self.record(HostCall::SiteAnswer(tab, answer)),
             HostCommand::ToggleReader(tab) => self.record(HostCall::ToggleReader(tab)),
+            HostCommand::Boost(cmd) => self.record(HostCall::Boost(cmd)),
             HostCommand::ClearSiteData(_)
             | HostCommand::ExitPageFullScreen(_)
             | HostCommand::RunBookmarklet(..)

@@ -328,10 +328,10 @@ mod tests {
         let run = &run;
         let some = |paths: &[Vec<Step>]| -> Vec<T> {
             std::thread::scope(|scope| {
-                let started: Vec<_> = paths
-                    .iter()
-                    .map(|steps| scope.spawn(move || run(steps)))
-                    .collect();
+                let mut started = Vec::new();
+                for steps in paths {
+                    started.push(scope.spawn(move || run(steps)));
+                }
                 let ended = started.into_iter().map(|one| one.join().unwrap());
                 ended.collect()
             })

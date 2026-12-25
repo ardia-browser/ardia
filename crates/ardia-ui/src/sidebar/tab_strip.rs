@@ -4027,9 +4027,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
     let index = super::paging_index(c);
-    super::pager::with_pager(window_id, |pager| {
-        pager.sync(&c.window.profile_id, index, now)
-    });
+    super::library::sync(c, index, now);
     let swipe: crate::sidebar::SwipeHandler = std::rc::Rc::new(crate::sidebar::swipe_handler(
         c,
         page_width + flare * 2.0,

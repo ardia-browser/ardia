@@ -55,6 +55,7 @@ pub const CHROME_PARTS: [&str; 7] = [
 ];
 const PLACES: [&str; 2] = ["top", "bottom"];
 const SPACE_TINTS: [&str; 2] = ["soft", "full"];
+const LIBRARIES: [&str; 2] = ["off", "swipe"];
 const SCALE: (f32, f32) = (0.85, 1.3);
 const ROW_HEIGHTS: (f32, f32) = (24.0, 56.0);
 const ROW_GAPS: (f32, f32) = (0.0, 12.0);
@@ -98,6 +99,7 @@ pub struct ThemeLook {
     pub address_field_bottom: bool,
     pub new_tab: Option<String>,
     pub full_space_tint: bool,
+    pub sidebar_library: bool,
     pub icons: BTreeMap<String, String>,
 }
 
@@ -118,6 +120,7 @@ impl Default for ThemeLook {
             address_field_bottom: false,
             new_tab: None,
             full_space_tint: false,
+            sidebar_library: false,
             icons: BTreeMap::new(),
         }
     }
@@ -321,7 +324,7 @@ fn parse_layout(
     look: &mut ThemeLook,
     report: &mut dyn FnMut(String),
 ) {
-    let keys = ["hide", "addressField", "newTab", "spaceTint"];
+    let keys = ["hide", "addressField", "newTab", "spaceTint", "library"];
     let places = PLACES.join(", ");
     for (key, value) in block {
         let at = format!("{path}.{key}");
@@ -356,6 +359,10 @@ fn parse_layout(
             "spaceTint" => match value.as_str().filter(|tint| SPACE_TINTS.contains(tint)) {
                 Some(tint) => look.full_space_tint = tint == "full",
                 None => report(format!("{at} must be one of {}", SPACE_TINTS.join(", "))),
+            },
+            "library" => match value.as_str().filter(|library| LIBRARIES.contains(library)) {
+                Some(library) => look.sidebar_library = library == "swipe",
+                None => report(format!("{at} must be one of {}", LIBRARIES.join(", "))),
             },
             _ => report(unknown(path, key, "layout", &keys)),
         }
@@ -573,6 +580,10 @@ pub fn full_space_tint() -> bool {
     with_look(|look| look.is_some_and(|l| l.full_space_tint))
 }
 
+pub fn sidebar_library() -> bool {
+    with_look(|look| look.is_some_and(|l| l.sidebar_library))
+}
+
 pub fn new_tab_at_top() -> Option<bool> {
     with_look(|look| look?.new_tab.as_ref().map(|place| place == "top"))
 }
@@ -603,7 +614,7 @@ mod tests {
         let (look, problems) = parsed(json!({
             "type": {"family": "Avenir Next", "scale": 1.05, "sizes": {"small": 13, "huge": 9}, "weights": {"medium": "600", "bold": 650}},
             "metrics": {"rowHeight": 30, "rowGap": 20, "pinnedGap": 10, "pinnedToList": 60, "sidebarWidth": 240, "radius": {"row": 6, "panel": 40}},
-            "layout": {"hide": ["navButtons", "toolbar"], "addressField": "bottom", "newTab": "middle", "spaceTint": "loud"},
+            "layout": {"hide": ["navButtons", "toolbar"], "addressField": "bottom", "newTab": "middle", "spaceTint": "loud", "library": true},
             "icons": {"plus": "plus.circle", "Bad": "x", "ok": "Not Ok"}
         }));
         let look = look.expect("a look");
@@ -638,6 +649,7 @@ mod tests {
                 "t.json: layout.hide has \"toolbar\", which isn't a part (pinned, newTab, addressField, navButtons, sidebarButton, downloads, profile)",
                 "t.json: layout.newTab must be one of top, bottom",
                 "t.json: layout.spaceTint must be one of soft, full",
+                "t.json: layout.library must be one of off, swipe",
                 "t.json: icons has \"Bad\", which isn't an SF Symbol name (lowercase letters, digits and dots)",
                 "t.json: icons.ok must be an SF Symbol name (lowercase letters, digits and dots)",
             ]

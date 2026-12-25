@@ -18,6 +18,7 @@ pub mod header;
 pub mod header_room;
 pub mod hover_card;
 pub mod icon_picker;
+mod library;
 pub mod list_motion;
 pub mod live_folders;
 pub mod member_icon;
@@ -66,7 +67,6 @@ use crate::content::toolbar::{sidebar_field_accessories, sidebar_field_extension
 use crate::scale::px;
 use crate::window::place_at::PlaceAt;
 use ardia_state::ProfileId;
-use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
     AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
@@ -84,6 +84,7 @@ use crate::sidebar::scroll_edge::{
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
+use near_pages::paging_index;
 use page_snapshots::CachedPageSnapshot;
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
@@ -1449,16 +1450,6 @@ pub(crate) fn page_active<'a>(
         .filter(|tab| tab.window_id == window.id)
 }
 
-fn paging_index(c: &Chrome) -> Option<usize> {
-    if c.window.kind == WindowKind::Incognito {
-        return None;
-    }
-    c.state
-        .profile_order
-        .iter()
-        .position(|id| *id == c.window.profile_id)
-}
-
 fn color_bits(color: gpui::Hsla) -> [u32; 4] {
     [
         color.h.to_bits(),
@@ -1727,7 +1718,7 @@ fn pages(
     let slots: Vec<Option<usize>> = match index {
         Some(index) => {
             let visible = visible_slots(position, order.len());
-            if visible.is_empty() {
+            if visible.is_empty() && position > pager::LIBRARY_POSITION {
                 vec![Some(index)]
             } else {
                 visible.into_iter().map(Some).collect()
@@ -1911,6 +1902,7 @@ fn pages(
         .mt(px(-GLOW_ROOM))
         .when(index.is_some(), |this| this.overflow_hidden())
         .children(children)
+        .children(library::page(c, position))
         .children(shared_player)
         .children(anchored_profile.map(|profile| {
             let inner = sidebar_inner_width(c);
@@ -1951,7 +1943,7 @@ pub(crate) fn swipe_handler(
     let window_id = c.window.id.clone();
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
-    let index = index.filter(|_| order.len() > 1);
+    let index = index.filter(|_| order.len() > 1 || library::available(c));
     let redraw = crate::window::panes::redraw_here_keeping_parts();
     let state = std::sync::Arc::clone(c.state);
     move |event, window, cx| {
@@ -2007,14 +1999,15 @@ pub(crate) fn swipe_handler(
                 outcome.target
             }
             None => {
-                let step_target = |step: i32| {
-                    let next = index as i64 + i64::from(step);
-                    usize::try_from(next).ok().filter(|n| *n < order.len())
-                };
-                with_pager(window_id.as_str(), |pager| {
-                    pager.wheel(dx, dy, lines, now, |step| step_target(step).is_some())
-                })
-                .and_then(step_target)
+                let (target, sliding) = with_pager(window_id.as_str(), |pager| {
+                    let target = pager.wheel_turn((dx, dy), lines, order.len(), now);
+                    (target, pager.animating())
+                });
+                if sliding {
+                    redraw.run(window, cx);
+                    crate::window::root_wake::wake(window_id.as_str(), cx);
+                }
+                target
             }
         };
         let Some(target) = target.filter(|target| *target != index) else {

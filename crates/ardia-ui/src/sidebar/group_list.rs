@@ -31,6 +31,8 @@ use gpui::{
 pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 
 #[cfg(test)]
+pub(crate) use branches::BRANCH_ENDS;
+#[cfg(test)]
 pub(crate) use chevron::CHEVRON_DRAWN;
 use chevron::Chevron;
 pub(crate) use chevron::disclosure;

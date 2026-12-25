@@ -5,6 +5,12 @@ use gpui::{Bounds, point, size};
 use super::*;
 use crate::sidebar::row_look;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BRANCH_ENDS: std::cell::RefCell<Vec<gpui::Pixels>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Branches {
     color: Hsla,
@@ -125,8 +131,13 @@ pub(super) fn joints(members: &[FoldMember], steps: &[f32], shares: &[f32], open
     let mut ends = Vec::with_capacity(members.len());
     let (mut kept_end, mut last_end) = (None, 0.0);
     for ((member, step), share) in members.iter().zip(steps).zip(shares) {
-        let border = (member.height - row).clamp(0.0, sidebar::GROUP_BORDER);
-        let y = top + border + (member.height * share).clamp(0.0, row) / 2.0;
+        let heads_a_group = member.joins >= 1.0 && member.height != row;
+        let (border, height) = if heads_a_group {
+            (sidebar::GROUP_BORDER, member.height.max(row))
+        } else {
+            (0.0, member.height)
+        };
+        let y = top + border + (height * share).clamp(0.0, row) / 2.0;
         top += step;
         if member.joins <= 0.0 {
             continue;
@@ -210,7 +221,7 @@ impl Branches {
             let center = left + stroke / 2.0;
             for (y, opacity) in &joints.ends {
                 let end = snap_to_device(pad_top + y - stroke / 2.0, device) + stroke / 2.0;
-                let start = end - sidebar::BRANCH_RADIUS;
+                let start = (end - sidebar::BRANCH_RADIUS).max(0.0);
                 let reach = Bounds::from_corners(
                     at(left, start),
                     at(center + sidebar::BRANCH_REACH, end + stroke),
@@ -219,10 +230,12 @@ impl Branches {
                     continue;
                 }
                 let mut elbow = gpui::PathBuilder::stroke(px(stroke));
-                elbow.move_to(at(center, start - stroke));
+                elbow.move_to(at(center, (start - stroke).max(0.0)));
                 elbow.line_to(at(center, start));
                 elbow.curve_to(at(center + sidebar::BRANCH_REACH, end), at(center, end));
                 if let Ok(elbow) = elbow.build() {
+                    #[cfg(test)]
+                    BRANCH_ENDS.with_borrow_mut(|ends| ends.push(at(0.0, end).y));
                     window.paint_path(elbow, color.opacity(*opacity));
                 }
             }
@@ -301,6 +314,14 @@ mod tests {
                 "the trunk reaches the last branch at {open}"
             );
         }
+    }
+
+    #[test]
+    fn a_branch_meets_the_middle_of_a_nested_header_listed_apart_from_its_tabs() {
+        let row = sidebar::row_height();
+        let height = sidebar::GROUP_BORDER + row - sidebar::row_gap();
+        let found = joints(&[member(height, false, 1.0)], &[row], &[1.0], 1.0);
+        assert_eq!(found.ends, vec![(sidebar::GROUP_BORDER + row / 2.0, 1.0)]);
     }
 
     #[test]

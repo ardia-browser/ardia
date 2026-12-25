@@ -5,8 +5,9 @@ use ardia_theme::layout::sidebar;
 use gpui::TestAppContext;
 
 use super::nested_fold::{Active, Nested, nested, set_folded};
-use super::support::{SteppedClock, tab_row};
+use super::support::{SteppedClock, id_selector, tab_row};
 use crate::scale::px;
+use crate::sidebar::group_list::{BRANCH_ENDS, folder_art::FOLDER_TARGETS};
 
 fn minimal(cx: &mut TestAppContext, active: Active) -> Nested {
     let nested = nested(cx, 12, active);
@@ -40,6 +41,16 @@ fn settle(nested: &Nested, cx: &mut TestAppContext) {
     nested.browser.redraw(cx);
 }
 
+fn draws_folder(nested: &Nested, cx: &mut TestAppContext) -> bool {
+    FOLDER_TARGETS.take();
+    nested.browser.redraw(cx);
+    FOLDER_TARGETS.with_borrow(|drawn| {
+        drawn
+            .keys()
+            .any(|key| key.contains("group-folder") && key.contains(nested.outer.as_str()))
+    })
+}
+
 #[gpui::test]
 fn minimalism_draws_branches_and_the_standard_sidebar_keeps_its_folder_and_chevron(
     cx: &mut TestAppContext,
@@ -49,7 +60,14 @@ fn minimalism_draws_branches_and_the_standard_sidebar_keeps_its_folder_and_chevr
     let browser = &nested.browser;
     assert!(browser.bounds(cx, "group-dot").is_some());
     assert!(browser.bounds(cx, "group-branches").is_some());
+    assert!(!draws_folder(&nested, cx), "a dot stands in for the folder");
     set_minimal(&nested, cx, false);
+    assert!(draws_folder(&nested, cx), "the standard sidebar keeps it");
+    assert!(
+        browser
+            .bounds(cx, id_selector("group-chevron", nested.outer.as_str()))
+            .is_some()
+    );
     for part in ["group-dot", "group-ring", "group-branches", "group-count"] {
         assert!(browser.bounds(cx, part).is_none(), "{part}");
     }
@@ -81,8 +99,17 @@ fn a_closed_group_keeps_a_branch_to_the_tab_it_still_shows(cx: &mut TestAppConte
     settle(&nested, cx);
     let active = browser.active();
     let row = tab_row(browser, cx, &active);
-    let branches = browser.bounds(cx, "group-branches").expect("a branch");
-    assert!(branches.top() <= row.top() && branches.bottom() >= row.bottom());
+    BRANCH_ENDS.take();
+    browser.redraw(cx);
+    let ends = BRANCH_ENDS.take();
+    assert!(!ends.is_empty(), "the branch is painted");
+    for end in ends {
+        assert!(
+            (end - row.center().y).abs() <= px(1.0),
+            "a branch ends at {end:?}, its row is centered at {:?}",
+            row.center().y
+        );
+    }
 }
 
 #[gpui::test]

@@ -105,6 +105,7 @@ fn open(appearance: &str) -> (Shot, TabId) {
 }
 
 pub(super) fn film_groups_in_minimalism() {
+    let look = ardia_theme::theme_look::active_look();
     golden::pin_the_fonts();
     for appearance in ["light", "dark"] {
         let (mut shot, first) = open(appearance);
@@ -128,4 +129,5 @@ pub(super) fn film_groups_in_minimalism() {
             hold(&mut shot, 35);
         }
     }
+    ardia_theme::theme_look::set_active_look(look);
 }

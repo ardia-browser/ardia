@@ -250,8 +250,6 @@ internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlay
 
 internal fun PageState.trayBackground(): Int? = bottomBarColor ?: backgroundColor ?: themeColor
 
-private const val SEARCH_KEYBOARD_LEAVE_MILLIS = 500L
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowsingScaffold(
@@ -274,15 +272,16 @@ private fun BrowsingScaffold(
     val imeTarget = WindowInsets.imeAnimationTarget
     val search by browser.search.collectAsState()
     val searching = search != null
-    var keyboardIsFromSearch by remember { mutableStateOf(true) }
+    var searchKeyboard by remember { mutableStateOf(SearchKeyboard()) }
     LaunchedEffect(searching) {
+        searchKeyboard = searchKeyboard.searchIs(searching)
         if (!searching) {
-            withTimeoutOrNull(SEARCH_KEYBOARD_LEAVE_MILLIS) { snapshotFlow { imeTarget.getBottom(density) }.first { it == 0 } }
+            withTimeoutOrNull(SearchKeyboard.LEAVE_MILLIS) { snapshotFlow { imeTarget.getBottom(density) }.first { it == 0 } }
+            searchKeyboard = searchKeyboard.left()
         }
-        keyboardIsFromSearch = searching
     }
     val pageHasKeyboard by remember(density, imeTarget) {
-        derivedStateOf { search == null && !keyboardIsFromSearch && imeTarget.getBottom(density) > 0 }
+        derivedStateOf { search == null && searchKeyboard.pageMakesRoomFor(imeTarget.getBottom(density)) }
     }
     val navigationBottom = if (pageHasKeyboard) 0 else navigation.getBottom(density)
     val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)

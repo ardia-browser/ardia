@@ -328,6 +328,32 @@ mod tests {
     }
 
     #[test]
+    fn only_a_bookmarklet_the_person_starts_reaches_a_webkit_pages_own_world() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        let calling = |call: &str| {
+            let mut found: Vec<String> = files
+                .iter()
+                .filter(|file| !file.ends_with("page_script.rs"))
+                .filter(|file| std::fs::read_to_string(file).is_ok_and(|text| text.contains(call)))
+                .map(|file| {
+                    let name = file.strip_prefix(&root).unwrap_or(file);
+                    name.to_string_lossy().replace('\\', "/")
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        assert_eq!(calling("run_bookmarklet("), ["bookmark_actions.rs"]);
+        assert_eq!(
+            calling(".run_bookmarklet_in("),
+            ["coordinator/host_commands.rs", "scripting.rs"],
+            "a bookmark the person opens, and AppleScript behind its own setting"
+        );
+    }
+
+    #[test]
     fn a_script_must_post_its_result_to_be_sent() {
         assert!(super::posts_its_result(r#"post("result", "1")"#));
         assert!(super::posts_its_result("post('result', JSON.stringify(1))"));

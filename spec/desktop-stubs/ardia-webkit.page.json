@@ -46,6 +46,7 @@
     "resolve_external": "desktop-only:webkit-engine-is-macos-only",
     "retiring_tabs": "desktop-only:webkit-engine-is-macos-only",
     "retiring_view": "desktop-only:webkit-engine-is-macos-only",
+    "run_bookmarklet": "desktop-only:webkit-engine-is-macos-only",
     "set_history_dir": "desktop-only:webkit-engine-is-macos-only",
     "set_muted": "desktop-only:webkit-engine-is-macos-only",
     "set_visible": "desktop-only:webkit-engine-is-macos-only",

@@ -227,7 +227,8 @@ impl AppCoordinator {
                     Answer::Stays => false,
                     Answer::Silent(page) if all_or_nothing => {
                         silent.push(page);
-                        true
+                        leaving.push((tab, engine_tab));
+                        continue;
                     }
                     Answer::Silent(page) => {
                         end_silent_pages(&me, &engine, &mut vec![page], |_| true)
@@ -281,6 +282,10 @@ impl AppCoordinator {
             let goes_ahead = staying.is_empty()
                 && (!all_or_nothing || coordinator.still_closes_the_same_pages(&action, &all));
             if goes_ahead {
+                let confirmed = leaving
+                    .iter()
+                    .map(|(_, engine_tab)| (*engine_tab, LeaveState::Confirmed));
+                coordinator.bridge.lock().leave_states.extend(confirmed);
                 coordinator.retire_left(&mut leaving, &engine);
             } else {
                 let mut bridge = coordinator.bridge.lock();

@@ -1829,12 +1829,14 @@ mod tests {
         assert!(recency_items[0].updated_at < recency_items[1].updated_at);
         ardia_state::live::order_items(&mut recency_items);
         assert_eq!(recency_items[0].id, "gdrive:older-mod-recent-view");
-        let partial = StubTransport::new(Box::new(|_, _, _| {
+        let partial = StubTransport::new(Box::new(|_, url, _| {
+            assert!(url.contains("/google/drive/v3/files?"));
             reply(200, json!({"incompleteSearch": true, "files": []}))
         }));
         let partial_net = net_with(&partial, &endpoints, &secrets);
-        let err = fetch_drive(&partial_net, &state, 2000).expect_err("incompleteSearch must error");
+        let err = fetch_drive(&partial_net, &state, 0).expect_err("incompleteSearch must error");
         assert_eq!(err.kind, LiveErrorKind::Other);
+        assert!(err.message.contains("incomplete search"));
     }
 
     #[test]

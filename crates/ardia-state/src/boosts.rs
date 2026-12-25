@@ -266,6 +266,16 @@ impl SiteBoost {
         self
     }
 
+    pub fn has_changes(&self) -> bool {
+        self.theme.is_some()
+            || self.font != BoostFont::System
+            || self.size_pct != DEFAULT_SIZE_PCT
+            || self.text_case != BoostCase::None
+            || !self.zapped.is_empty()
+            || !self.css.trim().is_empty()
+            || !self.js.trim().is_empty()
+    }
+
     pub fn zapped_count(&self) -> usize {
         self.zapped.iter().map(|g| g.selectors.len()).sum()
     }

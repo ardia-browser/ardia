@@ -37,6 +37,16 @@
   },
   "rows": [
     {
+      "id": "boosts:page-runtime-reply",
+      "source": "main-world",
+      "guard": "The Boosts page runtime runs only on canonical http(s) non-incognito origins, verifies a per-process challenge/prove token on Symbol.for('ardia.boosts'), ignores untrusted synthetic pointer/key events, and validates every returned selector, intensity level, label, and JS status before persisting or displaying it.",
+      "checks": [
+        "crates/ardia-app/src/boosts/tests.rs#runtime_call_satisfies_page_script_guard_and_proves_challenge",
+        "crates/ardia-app/src/boosts/tests.rs#parse_zap_and_js_replies_reject_hostile_selectors_and_strip_controls"
+      ],
+      "detected": false
+    },
+    {
       "id": "boosts:origin-and-selector-sanitization",
       "source": "main-world",
       "guard": "Per-site Boosts accept only canonical http:// and https:// web origins without credentials, rejecting ardia://, chrome://, chrome-extension://, about:, devtools://, file://, javascript:, and data: URLs. Zapped selectors reject CSS rule breakouts ({, }, ;, <, >, comments, control chars) and cap lengths and counts; code strings strip NUL bytes and cap size; incognito profiles never persist Boosts.",

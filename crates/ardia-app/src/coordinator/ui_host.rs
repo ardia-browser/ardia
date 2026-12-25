@@ -1130,6 +1130,10 @@ impl UiHost for AppCoordinator {
         self.reader_status_of(tab_id)
     }
 
+    fn boost_session(&self, tab_id: &TabId) -> ardia_ui::host::BoostSessionView {
+        self.boost_session_of(tab_id)
+    }
+
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         self.shown_installed_app(tab_id).map(|app| app.name)
     }

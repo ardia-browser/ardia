@@ -144,10 +144,6 @@ fn validated_unix_socket_path(path: &str) -> Result<std::path::PathBuf, String> 
     Ok(resolved_socket_path(std::path::Path::new(path)))
 }
 
-pub fn unix_socket_refusal(path: &str, _data_dir: Option<&std::path::Path>) -> Option<String> {
-    validated_unix_socket_path(path).err()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,16 +188,10 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         let control = data_dir.join(crate::control_protocol::SOCKET_NAME);
         std::fs::write(&control, b"").unwrap();
-        assert_eq!(
-            unix_socket_refusal(control.to_str().unwrap(), Some(&data_dir)),
-            None
-        );
-        assert!(unix_socket_refusal("", Some(&data_dir)).is_some());
-        assert!(unix_socket_refusal("\0abstract", Some(&data_dir)).is_some());
+        assert!(validated_unix_socket_path(control.to_str().unwrap()).is_ok());
+        assert!(validated_unix_socket_path("").is_err());
+        assert!(validated_unix_socket_path("\0abstract").is_err());
         let external = dir.path().join("plugin-helper.sock");
-        assert_eq!(
-            unix_socket_refusal(external.to_str().unwrap(), Some(&data_dir)),
-            None
-        );
+        assert!(validated_unix_socket_path(external.to_str().unwrap()).is_ok());
     }
 }

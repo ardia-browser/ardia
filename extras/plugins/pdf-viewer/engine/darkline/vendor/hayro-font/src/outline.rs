@@ -32,10 +32,10 @@ pub(crate) enum OutlineFont {
 }
 
 impl OutlineFont {
-    pub(crate) fn program(&self) -> FontProgram {
+    pub(crate) fn program(&self, code: u32) -> FontProgram {
         match self {
-            Self::Type1(t) => t.program(),
-            Self::TrueType(t) => t.program(),
+            Self::Type1(t) => t.program(code as u8),
+            Self::TrueType(t) => t.program(code as u8),
             Self::Type0(t) => t.program(),
         }
     }
@@ -45,8 +45,17 @@ impl OutlineFont {
     pub(crate) fn hides_notdef(&self) -> bool {
         match self {
             Self::Type1(t) => t.is_standard(),
-            Self::TrueType(t) => t.is_standard(),
+            Self::TrueType(t) => t.hides_notdef(),
             Self::Type0(_) => false,
+        }
+    }
+
+    /// Patched: how a substitute's glyph is fitted to its width in the PDF (`Font::glyph_fit`).
+    pub(crate) fn glyph_fit(&self, glyph: crate::GlyphId, char_code: u32) -> kurbo::Affine {
+        match self {
+            Self::Type1(t) => t.glyph_fit(glyph, char_code as u8),
+            Self::TrueType(t) => t.glyph_fit(glyph, char_code as u8),
+            Self::Type0(t) => t.glyph_fit(glyph, char_code),
         }
     }
 
@@ -75,11 +84,22 @@ impl OutlineFont {
         }
     }
 
+    /// Patched: the vertical origin and advance of a glyph set in a vertical CMap.
+    pub(crate) fn vertical_metrics(&self, char_code: u32) -> Option<(kurbo::Vec2, f32)> {
+        match self {
+            Self::Type0(t) if !t.is_horizontal() => Some((
+                -t.origin_displacement(char_code),
+                -t.code_advance(char_code).y as f32,
+            )),
+            _ => None,
+        }
+    }
+
     /// Get raw font bytes and metadata.
     ///
     /// Returns None for Type1 fonts and non-embedded TrueType fonts.
-    pub(crate) fn font_data(&self) -> Option<OutlineFontData> {
-        let cache_key = self.program().content_hash();
+    pub(crate) fn font_data(&self, program: &FontProgram) -> Option<OutlineFontData> {
+        let cache_key = program.content_hash();
 
         match self {
             Self::Type1(_) => None,

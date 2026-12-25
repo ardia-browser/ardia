@@ -1,17 +1,17 @@
 use crate::Docs;
-use crate::image::{Theme, encode_bmp, hex, solid};
+use crate::image::{Look, as_ink, encode_bmp, hex, solid, write_staged};
 use crate::rpc::{self, Out, RpcError};
 use reader_core::{
-    CancelToken, Document, PageRenderer, RenderRequest, TILE, Tile, TileJob, TileKey,
+    CancelToken, Document, PageRenderer, PixelRect, RenderRequest, TILE, Tile, TileJob, TileKey,
 };
+use reader_export::images::{PageImageFormat, encode_rgba};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
-const CACHE_BUDGET: usize = 192 << 20;
+const CACHE_BUDGET: usize = 96 << 20;
 const MAX_TILE_COLS: f32 = 65535.0;
 
 pub struct JobSpec {
@@ -20,7 +20,7 @@ pub struct JobSpec {
     pub col: u32,
     pub row: u32,
     pub preview: bool,
-    pub theme: Theme,
+    pub look: Look,
     pub key: Option<String>,
 }
 
@@ -32,7 +32,7 @@ struct Want {
     name: String,
     client_key: Option<String>,
     path: PathBuf,
-    theme: Theme,
+    look: Look,
     preview: bool,
     pw: u32,
     ph: u32,
@@ -110,7 +110,7 @@ impl Tiler {
             job.page,
             scale_q,
             kind,
-            job.theme.name()
+            job.look.name()
         )
     }
 
@@ -137,7 +137,8 @@ impl Tiler {
             } else {
                 TileKey::tile(view.doc.id(), job.page, scale, job.col, job.row)
             }
-            .with_layers(layers);
+            .with_layers(layers)
+            .with_theme(job.look.theme.page_theme());
             let (pw, ph) = RenderRequest::full_pixels(size, key.scale());
             if !job.preview {
                 let cols = pw.div_ceil(TILE);
@@ -161,7 +162,7 @@ impl Tiler {
                 name,
                 client_key: job.key,
                 path,
-                theme: job.theme,
+                look: job.look,
                 preview: job.preview,
                 pw,
                 ph,
@@ -270,12 +271,7 @@ impl Tiler {
         bytes: &[u8],
         announce: impl FnOnce(),
     ) -> std::io::Result<bool> {
-        let staged = path.with_extension("tmp");
-        let written = std::fs::File::create(&staged).and_then(|mut f| f.write_all(bytes));
-        if let Err(e) = written {
-            let _ = std::fs::remove_file(&staged);
-            return Err(e);
-        }
+        let staged = write_staged(path, bytes)?;
         let mut moved = Ok(());
         let open = self.while_open(doc_id, || {
             moved = std::fs::rename(&staged, path);
@@ -314,7 +310,7 @@ impl Tiler {
                 "col": col,
                 "row": row,
                 "preview": w.preview,
-                "theme": w.theme.name(),
+                "theme": w.look.theme.name(),
                 "path": path.map(|p| p.to_string_lossy().into_owned()),
                 "solid": solid,
                 "x": x,
@@ -332,7 +328,7 @@ impl Tiler {
         let (tw, th) = (tile.bitmap.width, tile.bitmap.height);
         let colour = tile.solid.or_else(|| solid(&tile.bitmap.data));
         if let Some(c) = colour {
-            let color = hex(w.theme.apply_one(c));
+            let color = hex(w.look.apply_one(c));
             self.while_open(&w.doc_id, || {
                 self.remember_solid(&w.name, &color);
                 self.emit(w, None, Some(color.clone()), [tile.x, tile.y, tw, th]);
@@ -340,7 +336,7 @@ impl Tiler {
             return;
         }
         let mut px = tile.bitmap.data.clone();
-        w.theme.apply(&mut px);
+        w.look.apply(&mut px);
         let bmp = encode_bmp(tw, th, &px);
         let announce = || self.emit(w, Some(w.path.clone()), None, [tile.x, tile.y, tw, th]);
         if let Err(e) = self.publish(&w.doc_id, &w.path, &bmp, announce) {
@@ -440,7 +436,7 @@ pub fn thumbnail(
     view: DocView<'_>,
     page: usize,
     max_px: u32,
-    theme: Theme,
+    look: Look,
 ) -> Result<Value, crate::rpc::RpcError> {
     let size = view.doc.page_size(page)?;
     let longest = size.w.max(size.h).max(1.0);
@@ -453,7 +449,7 @@ pub fn thumbnail(
         layers,
         page,
         max_px,
-        theme.name()
+        look.name()
     );
     let path = tiler.cache_dir().join(format!("{name}.bmp"));
     let (w, h) = RenderRequest::full_pixels(size, scale);
@@ -465,12 +461,12 @@ pub fn thumbnail(
             json!({ "key": name, "path": path.to_string_lossy(), "w": w, "h": h, "solid": Value::Null }),
         );
     }
-    let mut bm = view.doc.render(
-        &RenderRequest::page(page, scale).threads(2),
-        &CancelToken::new(),
-    )?;
+    let mut request = RenderRequest::page(page, scale).threads(2);
+    request.theme = look.theme.page_theme();
+    request.no_zoom = false;
+    let mut bm = view.doc.render(&request, &CancelToken::new())?;
     if let Some(c) = solid(&bm.data) {
-        let color = hex(theme.apply_one(c));
+        let color = hex(look.apply_one(c));
         if !tiler.while_open(view.doc_id, || tiler.remember_solid(&name, &color)) {
             return Err(closed(view.doc_id));
         }
@@ -478,7 +474,7 @@ pub fn thumbnail(
             json!({ "key": name, "path": Value::Null, "w": bm.width, "h": bm.height, "solid": color }),
         );
     }
-    theme.apply(&mut bm.data);
+    look.apply(&mut bm.data);
     if !tiler.publish(
         view.doc_id,
         &path,
@@ -490,6 +486,120 @@ pub fn thumbnail(
     Ok(
         json!({ "key": name, "path": path.to_string_lossy(), "w": bm.width, "h": bm.height, "solid": Value::Null }),
     )
+}
+
+pub struct Crop {
+    pub page: usize,
+    pub rect: [f32; 4],
+    pub scale: f32,
+    pub look: Look,
+    pub ink: Option<[u8; 3]>,
+    pub pixels: Option<[u32; 4]>,
+    pub without: Option<u64>,
+    pub whole: Option<Document>,
+}
+
+fn only_added(with: &mut [u8], without: &[u8]) {
+    for (px, under) in with
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(without.as_chunks::<4>().0)
+    {
+        let share = (0..3).fold(0f32, |most, c| {
+            let (to, from) = (f32::from(px[c]), f32::from(under[c]));
+            let room = if to > from { 255.0 - from } else { from };
+            most.max(if room > 0.0 {
+                (to - from).abs() / room
+            } else {
+                0.0
+            })
+        });
+        for c in 0..3 {
+            let (to, from) = (f32::from(px[c]), f32::from(under[c]));
+            px[c] = if share > 0.0 {
+                (from + (to - from) / share).round().clamp(0.0, 255.0) as u8
+            } else {
+                0
+            };
+        }
+        px[3] = (share * 255.0).round() as u8;
+    }
+}
+
+pub fn crop(tiler: &Tiler, view: DocView<'_>, crop: &Crop) -> Result<Value, RpcError> {
+    let size = view.doc.page_size(crop.page)?;
+    let [x0, y0, x1, y1] = crop.rect;
+    let (x0, y0) = (x0.clamp(0.0, size.w), y0.clamp(0.0, size.h));
+    let (x1, y1) = (x1.clamp(x0, size.w), y1.clamp(y0, size.h));
+    if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+        return Err(RpcError::params("`rect` must cover part of the page"));
+    }
+    let scale = RenderRequest::fitting_scale(size, crop.scale);
+    let look = match crop.ink {
+        Some([r, g, b]) => format!("ink{r:02x}{g:02x}{b:02x}"),
+        None => crop.look.name(),
+    };
+    let at = |v: f32| (v * scale).floor().max(0.0) as u32;
+    let area = match crop.pixels {
+        Some([x, y, w, h]) => PixelRect::new(x, y, w.max(1), h.max(1)),
+        None => PixelRect::new(at(x0), at(y0), at(x1 - x0).max(1), at(y1 - y0).max(1)),
+    };
+    let without = crop.without.map_or(String::new(), |op| format!("-w{op:x}"));
+    let name = format!(
+        "{}-r{}-l{}-p{}-crop{}-{}-{}-{}-s{}-{look}{without}",
+        view.doc_id,
+        view.revision,
+        view.doc.layer_generation(),
+        crop.page,
+        area.x,
+        area.y,
+        area.w,
+        area.h,
+        (scale * 1000.0).round() as i64,
+    );
+    let path = tiler.cache_dir().join(format!("{name}.png"));
+    let object = tiler.cache_dir().join(format!("{name}-object.png"));
+    let answer = |w: u32, h: u32| {
+        let mut out = json!({ "key": name, "path": path.to_string_lossy(), "w": w, "h": h });
+        if crop.whole.is_some() {
+            out["object"] = json!(object.to_string_lossy());
+        }
+        out
+    };
+    if path.exists() && (crop.whole.is_none() || object.exists()) {
+        return Ok(answer(area.w, area.h));
+    }
+    let mut request = RenderRequest::page(crop.page, scale)
+        .region(area)
+        .threads(2);
+    request.no_zoom = false;
+    if crop.ink.is_none() {
+        request.theme = crop.look.theme.page_theme();
+    }
+    let draw = |doc: &Document| -> Result<_, RpcError> {
+        let mut bm = doc.render_complete(&request, &CancelToken::new())?;
+        match crop.ink {
+            Some(ink) => as_ink(&mut bm.data, ink),
+            None => crop.look.apply(&mut bm.data),
+        }
+        Ok(bm)
+    };
+    let bm = draw(view.doc)?;
+    let publish = |path: &Path, data: &[u8]| -> Result<(), RpcError> {
+        let bytes = encode_rgba(bm.width, bm.height, data, PageImageFormat::Png, 100)?;
+        match tiler.publish(view.doc_id, path, &bytes, || {})? {
+            true => Ok(()),
+            false => Err(closed(view.doc_id)),
+        }
+    };
+    if let Some(whole) = &crop.whole {
+        let mut with = draw(whole)?;
+        only_added(&mut with.data, &bm.data);
+        publish(&object, &with.data)?;
+    }
+    publish(&path, &bm.data)?;
+    Ok(answer(bm.width, bm.height))
 }
 
 fn closed(doc_id: &str) -> RpcError {

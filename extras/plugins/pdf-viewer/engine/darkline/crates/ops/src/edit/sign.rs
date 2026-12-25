@@ -1,5 +1,4 @@
-//! Signatures for filling and signing (not certificate signatures, which sign a `/Sig` field
-//! and come later; nothing here is in their way): drawn strokes, typed text as glyph outlines,
+//! Visual signatures for stamps and certificate fields: drawn strokes, typed text as glyph outlines,
 //! or an imported image with its paper taken out, placed on a page as a `/Stamp` annotation
 //! whose appearance is the signature, which every reader shows and prints. Moving or resizing
 //! one is a change of its `/Rect` (readers fit the appearance to it), for any stamp.
@@ -160,7 +159,7 @@ pub fn image(name: &str, bytes: &[u8]) -> Result<Signature> {
     let pdf = reader_core::Document::from_bytes(doc.to_bytes(&Default::default())?, None)?;
     let sz = pdf.page_sizes()[0];
     let scale = (1200.0 / sz.w).min(600.0 / sz.h).min(1.0);
-    let b = pdf.render(&reader_core::RenderRequest::page(0, scale), &reader_core::CancelToken::new())?;
+    let b = pdf.render_complete(&reader_core::RenderRequest::page(0, scale), &reader_core::CancelToken::new())?;
     let (w, h) = (b.width as usize, b.height as usize);
     let lum: Vec<f32> = b.data.as_chunks::<4>().0.iter().map(|c| 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32).collect();
     let paper = paper_shade(&b.data, &lum, w, h);
@@ -210,6 +209,56 @@ pub fn image(name: &str, bytes: &[u8]) -> Result<Signature> {
         wr.write_image_data(&crop).map_err(|e| invalid(e.to_string()))?;
     }
     // Drawn at 150 dpi as a starting size.
+    let k = 72.0 / 150.0;
+    Ok(Signature { ink: Ink::Image { png }, size: [cw as f32 * k, ch as f32 * k], color: [0.0; 3] })
+}
+
+/// A GPU-rendered signature: `rgba` straight-alpha sRGB pixels, `width` x `height` (rows top
+/// first), cropped to the ink with a thin transparent margin and stored as a PNG.
+pub fn texture(width: u32, height: u32, rgba: &[u8]) -> Result<Signature> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 {
+        return Err(invalid("the rendered signature is empty"));
+    }
+    let Some(row_len) = w.checked_mul(4) else {
+        return Err(invalid("the rendered signature is too large"));
+    };
+    let Some(len) = row_len.checked_mul(h) else {
+        return Err(invalid("the rendered signature is too large"));
+    };
+    if rgba.len() != len {
+        return Err(invalid("the rendered signature has the wrong number of pixels"));
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (y, row) in rgba.chunks_exact(row_len).enumerate() {
+        for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] != 0 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return Err(invalid("the rendered signature has no ink"));
+    }
+    let m = 4;
+    let (x0, y0, x1, y1) = (x0.saturating_sub(m), y0.saturating_sub(m), (x1 + m).min(w), (y1 + m).min(h));
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    let mut crop = Vec::with_capacity(cw * ch * 4);
+    for y in y0..y1 {
+        crop.extend_from_slice(&rgba[(y * w + x0) * 4..(y * w + x1) * 4]);
+    }
+    let mut png = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut png, cw as u32, ch as u32);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        let mut wr = e.write_header().map_err(|e| invalid(e.to_string()))?;
+        wr.write_image_data(&crop).map_err(|e| invalid(e.to_string()))?;
+    }
+    // At 150 dpi, as an imported signature image starts.
     let k = 72.0 / 150.0;
     Ok(Signature { ink: Ink::Image { png }, size: [cw as f32 * k, ch as f32 * k], color: [0.0; 3] })
 }
@@ -342,9 +391,12 @@ pub(crate) fn content(sig: &Signature) -> Result<(String, Option<Obj>)> {
 
 /// The appearance stream: the signature in its box, turned against the page's rotation so it
 /// stands upright as the page is shown.
-fn appearance(d: &mut EditDoc, sig: &Signature, rotate: i32) -> Result<Obj> {
+pub(super) fn appearance(d: &mut EditDoc, sig: &Signature, rotate: i32) -> Result<Obj> {
     let (body, image) = content(sig)?;
-    let (w, h) = (sig.size[0] as f64, sig.size[1] as f64);
+    Ok(appearance_stream(d, sig.size.map(f64::from), rotate, body, image, Dict::new()))
+}
+
+pub(super) fn appearance_stream(d: &mut EditDoc, [w, h]: [f64; 2], rotate: i32, body: String, image: Option<Obj>, mut res: Dict) -> Obj {
     let mut f = Dict::new();
     f.set("Type", Obj::name(b"XObject"));
     f.set("Subtype", Obj::name(b"Form"));
@@ -358,7 +410,6 @@ fn appearance(d: &mut EditDoc, sig: &Signature, rotate: i32) -> Result<Obj> {
     if let Some(m) = m {
         f.set("Matrix", Obj::Array(m.iter().map(|v| real(*v)).collect()));
     }
-    let mut res = Dict::new();
     if let Some(im) = image {
         // The image (and its mask) as objects of their own.
         let Obj::Stream(mut s) = im else { unreachable!() };
@@ -379,7 +430,7 @@ fn appearance(d: &mut EditDoc, sig: &Signature, rotate: i32) -> Result<Obj> {
     } else {
         data
     };
-    Ok(Obj::Stream(Box::new(StreamObj { dict: f, data: Data::Bytes(data.into()) })))
+    Obj::Stream(Box::new(StreamObj { dict: f, data: Data::Bytes(data.into()) }))
 }
 
 /// Put `sig` on page `page` (0-based) filling `rect` (page space). Returns the annotation.
@@ -450,6 +501,6 @@ pub fn render(sig: &Signature, height: u32) -> Result<(u32, u32, Vec<u8>)> {
     let mut d = super::open(std::sync::Arc::new(crate::Bytes::Owned(out)), None, None)?;
     add(&mut d, 0, [0.0, 0.0, w, h], sig, "preview", "D:20260101000000Z")?;
     let doc = reader_core::Document::from_bytes(d.to_bytes(&Default::default())?, None)?;
-    let b = doc.render(&reader_core::RenderRequest::page(0, height as f32 / h as f32), &reader_core::CancelToken::new())?;
+    let b = doc.render_complete(&reader_core::RenderRequest::page(0, height as f32 / h as f32), &reader_core::CancelToken::new())?;
     Ok((b.width, b.height, b.data))
 }

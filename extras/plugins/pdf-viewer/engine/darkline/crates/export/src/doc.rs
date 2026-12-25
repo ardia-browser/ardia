@@ -426,7 +426,7 @@ pub(crate) fn join(acc: &mut Inline, next: Inline, vocab: &HashSet<String>) {
     let b = next_text.trim_start().chars().next();
     if !(a.is_some_and(is_cjk) && b.is_some_and(is_cjk)) {
         let style = acc.last().cloned().unwrap_or_default();
-        acc.push(Span { text: " ".into(), note: None, sup: false, ..style });
+        acc.push(Span { text: " ".into(), note: None, sup: false, sub: false, ..style });
     }
     acc.extend(next);
 }
@@ -564,6 +564,15 @@ fn slugs(titles: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn carries_over(from: &Src, to: &Src) -> bool {
+    let (Some(last), Some(first)) = (from.lines.last(), to.lines.first()) else { return false };
+    let high = last.rect.height();
+    let beside = from.lines.iter().filter(|l| l.page == last.page && (l.rect.x0 - last.rect.x0).abs() < 2.0 * high);
+    let (n, edge) = beside.fold((0, f32::MIN), |(n, x), l| (n + 1, x.max(l.rect.x1)));
+    let further = first.page > last.page || first.page == last.page && first.rect.y1 < last.rect.y0 && first.rect.x0 >= last.rect.x1;
+    n >= 3 && last.rect.x1 >= edge - 0.5 * high && further && (first.rect.height() - high).abs() <= 0.3 * high && first.rect.width() >= 0.6 * last.rect.width()
+}
+
 /// A heading as matched to lines: level 0 is the title.
 struct H {
     level: u8,
@@ -587,31 +596,45 @@ type ListItem = (f32, f32, bool, Option<u32>, Inline, Src);
 /// of more than eight words, or another caption, across it) or the page's top down to the caption,
 /// as wide as the caption and the figures between. None for a caption with no figure there.
 fn figure_regions(out: &[Pre]) -> Vec<(usize, Rect)> {
+    // The running text's lines and the figures by page, read once: each caption looks only at its
+    // own page's. Reading every block of the document for each caption was 92% of exporting the
+    // Intel manual's 5,364 pages (50 s; 3 s now).
+    let mut text: HashMap<usize, Vec<(&Src, Rect)>> = HashMap::new();
+    let mut figures: HashMap<usize, Vec<Rect>> = HashMap::new();
+    for p in out {
+        match p {
+            Pre::Block(Block::Para(t), _) if crate::model::plain(t).split_whitespace().count() <= 8 => {}
+            Pre::Block(Block::Para(_) | Block::Caption(_), s) => {
+                for l in &s.lines {
+                    text.entry(l.page).or_default().push((s, l.rect));
+                }
+            }
+            Pre::Block(Block::Figure { .. }, s) => {
+                if let Some((page, r)) = s.region {
+                    figures.entry(page).or_default().push(r);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut regions = Vec::new();
     for p in out {
         let Pre::Block(Block::Caption(_), src) = p else { continue };
         let Some(page) = src.lines.first().map(|l| l.page) else { continue };
+        let Some(figures) = figures.get(&page) else { continue };
         let cap = src.lines.iter().filter(|l| l.page == page).fold(Rect::EMPTY, |r, l| r.union(&l.rect));
         let across = |r: &Rect, x0: f32, x1: f32| r.x1.min(x1) > r.x0.max(x0);
-        let top = out
-            .iter()
-            .filter_map(|q| match q {
-                Pre::Block(Block::Para(t), s) if crate::model::plain(t).split_whitespace().count() > 8 => Some(s),
-                Pre::Block(Block::Caption(_), s) if !std::ptr::eq(s, src) => Some(s),
-                _ => None,
-            })
-            .flat_map(|s| s.lines.iter())
-            .filter(|l| l.page == page && l.rect.y1 <= cap.y0 + 0.5 && across(&l.rect, cap.x0, cap.x1))
-            .map(|l| l.rect.y1)
+        let top = text
+            .get(&page)
+            .into_iter()
+            .flatten()
+            .filter(|(s, r)| !std::ptr::eq(*s, src) && r.y1 <= cap.y0 + 0.5 && across(r, cap.x0, cap.x1))
+            .map(|(_, r)| r.y1)
             .fold(0.0, f32::max);
-        let figs = out
+        let figs = figures
             .iter()
-            .filter_map(|q| match q {
-                Pre::Block(Block::Figure { .. }, s) => s.region,
-                _ => None,
-            })
-            .filter(|(pg, f)| *pg == page && f.y0 >= top - 0.5 && f.y1 <= cap.y0 + 1.0 && across(f, cap.x0, cap.x1))
-            .fold(Rect::EMPTY, |r, (_, f)| r.union(&f));
+            .filter(|f| f.y0 >= top - 0.5 && f.y1 <= cap.y0 + 1.0 && across(f, cap.x0, cap.x1))
+            .fold(Rect::EMPTY, |r, f| r.union(f));
         if figs.width() > 0.0 {
             regions.push((page, Rect::new(figs.x0.min(cap.x0), top, figs.x1.max(cap.x1), cap.y0)));
         }
@@ -795,6 +818,7 @@ struct FurnitureBucket {
     exact_pages: HashMap<u64, HashSet<usize>>,
     exact_y: HashMap<u64, HashMap<i64, YBand>>,
     offset_y: HashMap<i64, HashMap<i64, YBand>>,
+    offset_pages: HashMap<i64, HashSet<usize>>,
 }
 
 impl FurnitureBucket {
@@ -853,6 +877,7 @@ impl FurnitureBucket {
         let mut exact_pages: HashMap<u64, HashSet<usize>> = HashMap::new();
         let mut exact_y: HashMap<u64, HashMap<i64, YBand>> = HashMap::new();
         let mut offset_y: HashMap<i64, HashMap<i64, YBand>> = HashMap::new();
+        let mut offset_pages: HashMap<i64, HashSet<usize>> = HashMap::new();
         if total_pages >= 2 {
             let mut seen_place: HashSet<(usize, u32, u32, u32, u8, u64)> = HashSet::new();
             for (page, s, r, b, ex, _, offsets) in entries {
@@ -860,6 +885,7 @@ impl FurnitureBucket {
                 if let Some(gy) = cell_coord(r.y0) {
                     exact_y.entry(ex).or_default().entry(gy).or_default().insert(page, r.y0);
                     for o in offsets {
+                        offset_pages.entry(o).or_default().insert(page);
                         offset_y.entry(o).or_default().entry(gy).or_default().insert(page, r.y0);
                     }
                     if let Some(gx) = cell_coord(r.x0)
@@ -870,7 +896,7 @@ impl FurnitureBucket {
                 }
             }
         }
-        Self { total_pages, edge_pages, size_prefix, masthead_max, spatial, exact_pages, exact_y, offset_y }
+        Self { total_pages, edge_pages, size_prefix, masthead_max, spatial, exact_pages, exact_y, offset_y, offset_pages }
     }
 
     /// Equivalent to `copies(l, h, false) >= need`.
@@ -952,6 +978,10 @@ impl FurnitureBucket {
             }
         }
         true
+    }
+
+    fn numbered_by_page(&self, offsets: &[i64]) -> bool {
+        offsets.iter().any(|o| self.offset_pages.get(o).is_some_and(|ps| ps.len() >= 3 && ps.len() * 2 >= self.total_pages))
     }
 
     /// Equivalent to `masthead(l, page)`.
@@ -1106,8 +1136,8 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
     // one of the document's labels and its number its own, is the article's heading: unless it
     // stands at one place on most pages, as a running head naming the article would. Several
     // articles that happen to end a full page share its last line's place (Art 123, 131, 139, 144).
-    let article = |l: &Line, bucket: Option<&FurnitureBucket>| {
-        label(&l.text).is_some_and(|(w, _)| labels.contains(&w)) && bucket.is_none_or(|b| b.article_places_under(l, most_pages, &scan_ops))
+    let article = |l: &Line, page: usize, bucket: Option<&FurnitureBucket>| {
+        !bucket.is_some_and(|b| b.numbered_by_page(&page_offsets(&l.text, page))) && label(&l.text).is_some_and(|(w, _)| labels.contains(&w)) && bucket.is_none_or(|b| b.article_places_under(l, most_pages, &scan_ops))
     };
     // And copied, not only alike with its numbers folded away: the same text at its height on
     // another page (not an article's date under its title, another article's on a later page), or
@@ -1134,7 +1164,7 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
     let repeated = |l: &Line, h: f32, page: usize| {
         let key = furniture_key(&l.text);
         let bucket = furniture.get(&key);
-        bucket.is_some_and(|b| b.copies_edge_at_least(l, h, need, &scan_ops)) && !article(l, bucket) && !masthead(l, page, bucket) && copied(l, page, bucket)
+        bucket.is_some_and(|b| b.copies_edge_at_least(l, h, need, &scan_ops)) && !article(l, page, bucket) && !masthead(l, page, bucket) && copied(l, page, bucket)
     };
     let title_line = |l: &Line| furniture.get(&furniture_key(&l.text)).is_none_or(|b| b.title_line(l, &scan_ops));
     // Further in, on most pages: a heading or a code line at one place on many pages of a manual
@@ -1395,6 +1425,7 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
                     counts.furniture += 1;
                     left_out.extend(Src::region(page, bbox, lines).lines);
                 }
+                Item::Formula { number, text, bbox, lines } => runs.push(Run::Float(Block::Formula { number, text }, Src::region(page, bbox, lines))),
                 Item::Figure { path, bbox, lines } => runs.push(Run::Float(Block::Figure { path, alt: String::new() }, Src::region(page, bbox, lines))),
                 Item::Lines(lines) => {
                     // A repeated line a title goes on from (`goes_on`, the next line not repeated), as
@@ -1577,7 +1608,8 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
                     for l in &mut ls {
                         let mut spans = Vec::with_capacity(l.spans.len());
                         for mut s in std::mem::take(&mut l.spans) {
-                            if !s.sup {
+                            let exponent = spans.last().is_some_and(|p: &Span| p.sub || p.text.chars().next_back().is_some_and(|c| matches!(c as u32, 0x1D400..=0x1D7FF)));
+                            if !s.sup || exponent {
                                 spans.push(s);
                             } else if let Some(&n) = marks.get(s.text.trim()) {
                                 s.note = Some(n);
@@ -1735,7 +1767,7 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
                         open = (!terminated(&tail(prev, 80))).then_some(i);
                         continue;
                     }
-                    if !terminated(&pt) && (starts_lower(&t) || hyphen_end(&pt)) {
+                    if !terminated(&pt) && (starts_lower(&t) || hyphen_end(&pt) || carries_over(&sources[i], &src)) {
                         join(prev, text, &vocab);
                         sources[i].add(src);
                         if terminated(&tail(prev, 80)) {
@@ -1815,7 +1847,7 @@ pub(crate) fn build(mut drafts: Vec<PageDraft>, tagged: bool, opts: &Options, co
 fn classify(ls: Vec<Line>, page: usize, body: f32, vocab: &HashSet<String>, labels: &HashSet<String>, out: &mut Vec<Pre>) {
     let chars: usize = ls.iter().map(|l| l.text.chars().count()).sum();
     let mono: usize = ls.iter().filter(|l| l.mono).map(|l| l.text.chars().count()).sum();
-    if chars > 0 && mono * 5 >= chars * 4 && ls.len() == 1 && !ls[0].text.trim().contains(' ') && chars <= 80 {
+    if chars > 0 && mono * 5 >= chars * 4 && ls.len() == 1 && (!ls[0].text.trim().contains(' ') || ls[0].text.contains("://")) && chars <= 80 {
         // One word set in a fixed-pitch font (an address, a name): inline code, not a block.
         let spans = ls[0].spans.iter().map(|s| Span { code: true, ..s.clone() }).collect();
         out.push(Pre::Block(Block::Para(spans), Src::of(page, &ls)));
@@ -1880,6 +1912,9 @@ fn classify(ls: Vec<Line>, page: usize, body: f32, vocab: &HashSet<String>, labe
     // Half its lines or more each a label and its value drawn apart (an invoice's numbers and
     // dates, a bank's details): a list of pairs, a line each, not one paragraph.
     let pairs = ls.len() >= 2 && ls.iter().filter(|l| l.pieces).count() * 2 >= ls.len();
+    let indented = |i: usize| ends[i].0 > x0 + 0.6 * ls[i].size;
+    let wraps: Vec<usize> = (1..ls.len()).filter(|&i| indented(i) && !indented(i - 1)).collect();
+    let hanging = wraps.len() >= 2 && wraps.iter().filter(|&&i| terminated(&ls[i - 1].text)).count() * 4 <= wraps.len();
     let mut para: Option<(Inline, Src)> = None;
     let mut items: Vec<ListItem> = Vec::new();
     let flush_para = |para: &mut Option<(Inline, Src)>, out: &mut Vec<Pre>| {
@@ -1944,7 +1979,7 @@ fn classify(ls: Vec<Line>, page: usize, body: f32, vocab: &HashSet<String>, labe
                 // paragraph before when its last line filled the column. Not a sentence's end
                 // wrapped onto a line ("… shown in / Figure 36.", "… ID; / Chapter 66").
                 let label_line = l.bbox.width() < 0.6 * width && terminated(&p.text) && !p.text.trim_end().ends_with(';') && label(&l.text).is_some_and(|(w, _)| labels.contains(&w));
-                short || indent || restyle || label_line || pairs || para.is_none()
+                if hanging { !indented(i) || para.is_none() } else { short || indent || restyle || label_line || pairs || para.is_none() }
             }
         };
         if new_para {

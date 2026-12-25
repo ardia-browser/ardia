@@ -11,6 +11,7 @@ description = "PDF structure and editing: inspect fonts, images, annotations, fo
 doctest = false
 
 [features]
+signing = ["dep:reader-sign"]
 default = ["threads", "system-fonts", "svg"]
 # Saves, compression and inspection on all cores (reader-core's threads).
 threads = ["reader-core/threads", "dep:rayon"]
@@ -19,9 +20,9 @@ system-fonts = ["reader-core/system-fonts"]
 # SVG artwork placed as PDF vectors (edit/artwork.rs). Off in the browser, where its parser is
 # ~400 KB of app_bg.wasm: placing an SVG there says it isn't enabled rather than failing oddly.
 svg = ["dep:usvg"]
-submit = ["dep:ureq"]
 
 [dependencies]
+reader-sign = { path = "../sign", features = ["timestamp"], optional = true }
 # The system's fonts: text the standard fonts can't set (edit/scripts.rs).
 reader-core = { path = "../core", default-features = false, features = ["store", "serde"] }
 # Inspection reads through the same lazy parser and interpreter as reader-core (versions match
@@ -75,7 +76,7 @@ libc = "0.2"
 # form submit uses (action/submit.rs), using ureq's default rustls provider (aws-lc-rs +
 # webpki-roots; wasm uses browser fetch).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 hayro-interpret = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 hayro-font = { version = "0.5", default-features = false, features = ["embed-fonts"] }
 

@@ -12,6 +12,7 @@ use hayro_interpret::{
 };
 use hayro_interpret::hayro_syntax::object::{Array, Dict, Name, Object};
 use kurbo::{Affine, BezPath, PathEl, Rect as KRect};
+use rustc_hash::FxHashMap;
 
 /// Glyph-space box of an em, in the 1000-units-per-em space glyph transforms map from.
 const ASCENT: f64 = 880.0;
@@ -21,6 +22,8 @@ const DESCENT: f64 = -220.0;
 const COVER_CELL: f64 = 24.0;
 
 struct Collect {
+    /// Styled: glyphs' inked areas, the thread's (`RenderCache::glyph_areas`) while a page is read.
+    areas: FxHashMap<u128, f64>,
     /// Styled: glyphs by the cells their boxes touch, and how much of each fills have painted over.
     cells: std::collections::HashMap<(i32, i32), Vec<usize>>,
     painted: Vec<f32>,
@@ -42,6 +45,8 @@ struct Collect {
     /// Font dictionaries' identities by where their bytes are (address, length): each hashed
     /// once, not for every run set in it.
     seen: Vec<((usize, usize), u64)>,
+    /// Type 3 fonts' ems (`type3_em`), by where their dictionaries' bytes are.
+    type3: Vec<((usize, usize), f64)>,
 }
 
 /// Rules kept per page at most (a map draws hundreds of thousands of strokes).
@@ -127,6 +132,23 @@ impl Collect {
         self.out.fonts.push(FontInfo { key, name, bold, italic, mono });
         (key, weight)
     }
+}
+
+/// A Type 3 font's em against the one glyph boxes are set in (1000 units of its glyph
+/// transform): 1 for a font whose widths are an em's. A font whose glyph units are its text
+/// space's (FontMatrix [1 0 0 -1] set at 0.12 points: pdf.js's issue14999_reduced.pdf) has
+/// letters a hundred ems wide, and its characters' boxes were slivers, each word a line of its
+/// own; its widths say how big its em is, a letter being about half of one, as Poppler guesses.
+fn type3_em(dict: &Dict<'_>) -> f64 {
+    // A glyph unit's length along the text: the matrix's first column, turned or not.
+    let scale = dict.get::<[f64; 6]>(b"FontMatrix").map_or(0.001, |m| m[0].hypot(m[1]));
+    let mut widths: Vec<f64> = dict.get::<Array<'_>>(b"Widths").map(|w| w.iter::<f64>().take(256).map(|w| w * scale).filter(|w| w.is_finite() && *w > 0.0).collect()).unwrap_or_default();
+    if widths.is_empty() {
+        return 1.0;
+    }
+    let mid = widths.len() / 2;
+    let typical = *widths.select_nth_unstable_by(mid, f64::total_cmp).1;
+    if (0.1..=3.0).contains(&typical) { 1.0 } else { (typical / 0.5).clamp(1e-3, 1e3) }
 }
 
 /// Straight horizontal and vertical strokes, and thin filled bars, of `path` drawn with `t`.
@@ -231,29 +253,46 @@ impl Collect {
         }
         self.fills += 1;
         let cell = |v: f64| (v / COVER_CELL).floor() as i32;
-        for cx in cell(b.x0)..=cell(b.x1) {
-            for cy in cell(b.y0)..=cell(b.y1) {
-                let Some(ids) = self.cells.get(&(cx, cy)) else { continue };
-                for &i in ids {
-                    if self.stamp[i] == self.fills || self.out.glyphs[i].covered {
-                        continue;
+        let (x0, y0, x1, y1) = (cell(b.x0), cell(b.y0), cell(b.x1), cell(b.y1));
+        let mut cover_ids = |ids: &[usize]| {
+            for &i in ids {
+                if self.stamp[i] == self.fills || self.out.glyphs[i].covered {
+                    continue;
+                }
+                self.stamp[i] = self.fills;
+                let g = self.out.glyphs[i].quad.bbox();
+                let gb = KRect::new(g.x0 as f64, g.y0 as f64, g.x1 as f64, g.y1 as f64);
+                let area = gb.area().max(1e-6);
+                let over = if rect {
+                    b.intersect(gb).area()
+                } else if b.contains(gb.origin()) && b.contains(kurbo::Point::new(gb.x1, gb.y1)) && kurbo::Shape::winding(&shape, gb.center()) != 0 {
+                    area
+                } else {
+                    0.0
+                };
+                if over > 0.0 {
+                    self.painted[i] += over as f32;
+                    if self.painted[i] as f64 >= 0.8 * area {
+                        self.out.glyphs[i].covered = true;
                     }
-                    self.stamp[i] = self.fills;
-                    let g = self.out.glyphs[i].quad.bbox();
-                    let gb = KRect::new(g.x0 as f64, g.y0 as f64, g.x1 as f64, g.y1 as f64);
-                    let area = gb.area().max(1e-6);
-                    let over = if rect {
-                        b.intersect(gb).area()
-                    } else if b.contains(gb.origin()) && b.contains(kurbo::Point::new(gb.x1, gb.y1)) && kurbo::Shape::winding(&shape, gb.center()) != 0 {
-                        area
-                    } else {
-                        0.0
-                    };
-                    if over > 0.0 {
-                        self.painted[i] += over as f32;
-                        if self.painted[i] as f64 >= 0.8 * area {
-                            self.out.glyphs[i].covered = true;
-                        }
+                }
+            }
+        };
+        let area = (i64::from(x1) - i64::from(x0) + 1) as u64;
+        let area = area.saturating_mul((i64::from(y1) - i64::from(y0) + 1) as u64);
+        // A fill may extend billions of points beyond the page. Visit at most the occupied
+        // cells, not every point of an attacker-controlled bounding box.
+        if area > self.cells.len() as u64 {
+            for (&(cx, cy), ids) in &self.cells {
+                if (x0..=x1).contains(&cx) && (y0..=y1).contains(&cy) {
+                    cover_ids(ids);
+                }
+            }
+        } else {
+            for cx in x0..=x1 {
+                for cy in y0..=y1 {
+                    if let Some(ids) = self.cells.get(&(cx, cy)) {
+                        cover_ids(ids);
                     }
                 }
             }
@@ -275,6 +314,19 @@ fn quad(t: Affine, x0: f64, y0: f64, x1: f64, y1: f64) -> Quad {
         Point::new(q.x as f32, q.y as f32)
     };
     Quad { points: [p(x0, y1), p(x1, y1), p(x1, y0), p(x0, y0)] }
+}
+
+/// A glyph set in a vertical CMap: an em wide across the column about its vertical origin
+/// (`origin`, in glyph space), its advance down it, with the text running down the page and its
+/// top to the right, as on a page turned a quarter clockwise, so a column's glyphs make one line
+/// (#467). Set upright, each was a line of its own; about the glyph's own origin, half an em left
+/// of its ink and 0.88 em below.
+fn column_quad(t: Affine, origin: kurbo::Vec2, advance: f64) -> Quad {
+    let p = |x: f64, y: f64| {
+        let q = t * kurbo::Point::new(origin.x + x, origin.y + y);
+        Point::new(q.x as f32, q.y as f32)
+    };
+    Quad { points: [p(500.0, 0.0), p(500.0, -advance), p(-500.0, -advance), p(-500.0, 0.0)] }
 }
 
 impl<'a> Device<'a> for Collect {
@@ -301,17 +353,54 @@ impl<'a> Device<'a> for Collect {
         let mcid = self.marked.iter().rev().find_map(|m| *m);
         // The run's font: its dictionary's name and descriptor, and its program's weight.
         let (font, weight) = if self.styled { self.font_of(run) } else { (0, 0) };
+        let em = match run.font_dict() {
+            Some(dict) if run.glyphs().iter().any(|g| matches!(&**g, Glyph::Type3(_))) => {
+                let bytes = dict.data();
+                let at = (bytes.as_ptr() as usize, bytes.len());
+                match self.type3.iter().find(|t| t.0 == at) {
+                    Some(&(_, em)) => em,
+                    None => {
+                        let em = type3_em(dict);
+                        self.type3.push((at, em));
+                        em
+                    }
+                }
+            }
+            _ => 1.0,
+        };
         for g in run.glyphs() {
-            let t = props.transform * g.transform();
+            // A substitute's glyph is fitted to its width (condensed, or centred): its box is the
+            // cell the PDF gives it, so it's taken from the transform without that fit.
+            let fit = match &**g {
+                Glyph::Outline(o) => o.fit(),
+                Glyph::Type3(_) => Affine::IDENTITY,
+            };
+            let t = props.transform * g.transform() * if fit.determinant().abs() > 1e-9 { fit.inverse() } else { Affine::IDENTITY };
+            // Down a column, the glyph's vertical advance: its width (none in a vertical font,
+            // so half an em) left gaps between a column's Latin letters, read as word breaks.
+            let column = match &**g {
+                Glyph::Outline(o) if vertical => o.vertical_metrics(),
+                _ => None,
+            };
             let advance = match &**g {
+                Glyph::Outline(_) if vertical => column.map(|c| c.1),
                 Glyph::Outline(o) => o.advance_width(),
                 Glyph::Type3(t3) => t3.advance_width(),
             }
             .filter(|a| a.is_finite() && *a > 0.0)
-            .unwrap_or(500.0) as f64;
-            let q = if vertical { quad(t, -500.0, -advance, 500.0, 0.0) } else { quad(t, 0.0, DESCENT, advance, ASCENT) };
+            .unwrap_or(if vertical { 1000.0 } else { 500.0 }) as f64;
+            let em = if matches!(&**g, Glyph::Type3(_)) { em } else { 1.0 };
+            let q = if vertical { column_quad(t, column.map_or(kurbo::Vec2::new(500.0, 880.0), |c| c.0), advance) } else { quad(t, 0.0, DESCENT * em, advance, ASCENT * em) };
+            // Form appearances can place text outside their /BBox. Such text is clipped
+            // from the page, and must not escape a widget's text-export region.
+            if self.clips.last().is_some_and(|clip| {
+                let b = q.bbox();
+                clip.intersect(KRect::new(b.x0 as f64, b.y0 as f64, b.x1 as f64, b.y1 as f64)).area() <= 0.0
+            }) {
+                continue;
+            }
             let [a, b, c, d, ..] = t.as_coeffs();
-            let size = ((a * d - b * c).abs().sqrt() * 1000.0) as f32;
+            let size = ((a * d - b * c).abs().sqrt() * 1000.0 * em) as f32;
             let text = match g.as_unicode() {
                 Some(BfString::Char(c)) => c.to_string(),
                 Some(BfString::String(s)) => s,
@@ -319,7 +408,8 @@ impl<'a> Device<'a> for Collect {
             };
             let ink = match &**g {
                 Glyph::Outline(o) if self.styled && text.chars().next().is_some_and(|c| c.is_alphanumeric()) => {
-                    (kurbo::Shape::area(&o.outline()).abs() / (advance * 1000.0)) as f32
+                    let area = *self.areas.entry(o.identifier().cache_key()).or_insert_with(|| kurbo::Shape::area(&o.outline()).abs());
+                    (area / (advance * 1000.0)) as f32
                 }
                 _ => 0.0,
             };
@@ -366,7 +456,7 @@ pub(crate) fn content_styled(b: &HayroBackend, index: usize) -> PageContent {
 }
 
 fn collect(b: &HayroBackend, index: usize, styled: bool) -> PageContent {
-    let mut dev = Collect { cells: Default::default(), painted: Vec::new(), clips: Vec::new(), groups: Vec::new(), stamp: Vec::new(), fills: 0, out: PageContent::default(), calls: 0, styled, marked: Vec::new(), fonts: Vec::new(), seen: Vec::new() };
+    let mut dev = Collect { areas: Default::default(), cells: Default::default(), painted: Vec::new(), clips: Vec::new(), groups: Vec::new(), stamp: Vec::new(), fills: 0, out: PageContent::default(), calls: 0, styled, marked: Vec::new(), fonts: Vec::new(), seen: Vec::new(), type3: Vec::new() };
     // The thread's render cache holds the document's parsed fonts: a fresh cache per page spent
     // 37% of extraction parsing them again. A stop at the call cap keeps what was collected.
     super::raster::guarded(b, || {
@@ -375,6 +465,8 @@ fn collect(b: &HayroBackend, index: usize, styled: bool) -> PageContent {
             // A detached copy: the shared page would keep its decoded content stream for good,
             // so a pass over every page would hold all of them.
             let page = &page.detached();
+            // Fonts this page shares with the last stay; the rest go (`raster::page`).
+            cache.interpreter_cache.age_fonts();
             let (w, h) = page.render_dimensions();
             // The document's layer state, so text hidden now isn't extracted.
             let mut settings = b.settings.clone();
@@ -386,7 +478,9 @@ fn collect(b: &HayroBackend, index: usize, styled: bool) -> PageContent {
                 page.xref(),
                 settings,
             );
+            dev.areas = cache.glyph_areas.take();
             interpret_page(page, &mut ctx, &mut dev);
+            cache.glyph_areas.replace(std::mem::take(&mut dev.areas));
         })
     });
     dev.out

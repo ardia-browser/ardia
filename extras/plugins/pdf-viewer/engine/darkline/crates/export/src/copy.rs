@@ -112,6 +112,7 @@ pub fn pieces(block: &Block) -> Vec<Piece> {
         Block::Title(t) | Block::Para(t) | Block::Caption(t) | Block::Heading { text: t, .. } => vec![text(plain(t), String::new())],
         Block::Footnote { mark, text: t, .. } => vec![text(plain(t), format!("{mark} "))],
         Block::Code(lines) => vec![text(lines.join("\n"), String::new())],
+        Block::Formula { number, text: t } => vec![text(crate::model::numbered(t, number.as_deref()), String::new())],
         Block::List { ordered, items } => items
             .iter()
             .flat_map(|(_, number, t)| match contents_entry(t) {
@@ -378,6 +379,7 @@ fn cut_block(block: &Block, ps: &[Piece], cuts: &[(usize, usize, usize)]) -> Opt
                 widths: widths.clone(),
             }
         }
+        Block::Formula { .. } => Block::Para(vec![crate::Span::plain(&ps[0].text[a..b])]),
         _ => return None,
     })
 }

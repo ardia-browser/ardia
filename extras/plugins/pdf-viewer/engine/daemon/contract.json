@@ -1,0 +1,159 @@
+{
+  "methods": [
+    "ping",
+    "open",
+    "close",
+    "renderTiles",
+    "dropTiles",
+    "renderThumbnail",
+    "renderRegion",
+    "textPage",
+    "selectText",
+    "find",
+    "cancelFind",
+    "outline",
+    "links",
+    "annots",
+    "annotStyle",
+    "glyphs",
+    "layers",
+    "setLayer",
+    "attachments",
+    "saveAttachment",
+    "forms",
+    "flow",
+    "edit",
+    "undo",
+    "redo",
+    "save",
+    "ocrPage",
+    "export",
+    "mergePdfs",
+    "splitPdf",
+    "extractPages",
+    "organizePages",
+    "compressPdf",
+    "estimateCompression",
+    "repairPdf",
+    "ocrDocument",
+    "protectPdf",
+    "unlockPdf",
+    "imagesToPdf",
+    "pdfToImages",
+    "convertPdfA",
+    "exportDocument",
+    "addPageNumbers",
+    "addWatermark",
+    "cropPages",
+    "insertImage",
+    "placed",
+    "dropRedaction",
+    "insertPdf",
+    "comparePdfs"
+  ],
+  "edits": [
+    "highlight",
+    "underline",
+    "strikeout",
+    "squiggly",
+    "note",
+    "freetext",
+    "ink",
+    "shape",
+    "redact",
+    "signature",
+    "setField",
+    "rotatePages",
+    "deletePages",
+    "reorderPages",
+    "insertBlank",
+    "moveAnnot",
+    "restyle",
+    "resolve",
+    "deleteAnnots",
+    "deleteAnnot",
+    "moveImage",
+    "deleteImage"
+  ],
+  "shapes": [
+    "rect",
+    "circle",
+    "polygon",
+    "arrow",
+    "line"
+  ],
+  "looks": [
+    "paper",
+    "without",
+    "text"
+  ],
+  "options": {
+    "splitPdf.mode": [
+      "ranges",
+      "every",
+      "all"
+    ],
+    "mergePdfs.outlineMode": [
+      "keep",
+      "files",
+      "none"
+    ],
+    "compressPdf.level": [
+      "low",
+      "recommended",
+      "extreme"
+    ],
+    "imagesToPdf.pageSize": [
+      "fit",
+      "letter",
+      "a4"
+    ],
+    "pdfToImages.format": [
+      "jpg",
+      "png"
+    ],
+    "pdfToImages.mode": [
+      "pages",
+      "extract"
+    ],
+    "exportDocument.format": [
+      "docx",
+      "xlsx",
+      "markdown",
+      "text"
+    ],
+    "convertPdfA.level": [
+      "2b"
+    ],
+    "addPageNumbers.position": [
+      "top-left",
+      "top-center",
+      "top-right",
+      "bottom-left",
+      "bottom-center",
+      "bottom-right"
+    ],
+    "addWatermark.position": [
+      "center",
+      "tile",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+    ],
+    "cropPages.unit": [
+      "pt",
+      "percent"
+    ],
+    "selectText.granularity": [
+      "char",
+      "word",
+      "line"
+    ],
+    "renderThumbnail.theme": [
+      "light",
+      "sepia",
+      "dark"
+    ]
+  }
+}

@@ -366,6 +366,21 @@ pub struct Heading {
     pub title: String,
 }
 
+fn known_section(text: &str) -> bool {
+    ["abstract", "introduction", "references", "bibliography", "acknowledgements", "acknowledgments", "acknowledgement", "acknowledgment", "conclusion", "conclusions", "discussion", "data availability"].iter().any(|name| text.eq_ignore_ascii_case(name))
+}
+
+fn continues_heading(above: &Line, line: &Line, body_ink: f32) -> bool {
+    let inset = line.left - above.left;
+    numbering(&above.text).is_some()
+        && above.bold(body_ink)
+        && line.bold(body_ink)
+        && (above.size - line.size).abs() < 0.5
+        && line.top > above.top
+        && line.top - above.bottom < 0.5 * line.size
+        && (-0.5 * line.size..3.0 * line.size).contains(&inset)
+}
+
 /// Lines that look like headings among `pages` (in page order), and the document's title when
 /// it has one (the largest style, used once, on the first page it appears on; not a heading).
 /// What [`generate`] builds its outline from.
@@ -438,13 +453,15 @@ pub fn text_headings(pages: &[HeadingLines]) -> (Vec<Heading>, Option<Heading>) 
                 continue;
             }
             let letters = t.chars().filter(|c| c.is_alphabetic()).count();
-            if letters * 10 < t.chars().count() * 4 {
+            let sectioned = l.bold(body_ink) && letters >= 3 && numbering(t).is_some_and(|(depth, _)| depth >= 2);
+            if letters * 10 < t.chars().count() * 4 && !sectioned {
                 continue; // mostly figures: a table row
             }
             // A table cell: another line on the same baseline beside it. Not for a numbered
             // heading or an abstract's, which can have the other column's text beside it
             // ("2 Method", a two-column paper's "Abstract").
-            if numbering(t).is_none() && !t.eq_ignore_ascii_case("abstract") && ls.iter().any(|o| !std::ptr::eq(o, l) && (o.top - l.top).abs() < 0.3 * l.size && (o.right < l.left - 0.5 * l.size || o.left > l.right + 0.5 * l.size)) {
+            let goes_with_number = i.checked_sub(1).map(|j| &ls[j]).is_some_and(|p| continues_heading(p, l, body_ink));
+            if numbering(t).is_none() && !known_section(t) && !goes_with_number && ls.iter().any(|o| !std::ptr::eq(o, l) && (o.top - l.top).abs() < 0.3 * l.size && (o.right < l.left - 0.5 * l.size || o.left > l.right + 0.5 * l.size)) {
                 continue;
             }
             // A list of names ("Ada Lovelace, Alan Turing, Grace Hopper"): authors, not a title.
@@ -474,7 +491,7 @@ pub fn text_headings(pages: &[HeadingLines]) -> (Vec<Heading>, Option<Heading>) 
                 };
                 above + below >= 2 || (above == 1 && further(true)) || (below == 1 && further(false))
             };
-            let heading = (ratio >= 1.15 && (bold || number.is_some() || ratio >= 1.5 || !stacked())) || (bold && ratio >= 0.9 && (number.is_some() || (isolated && words <= 12)));
+            let heading = (ratio >= 1.15 && (bold || number.is_some() || ratio >= 1.5 || !stacked())) || (bold && ratio >= 0.9 && (number.is_some() || goes_with_number || (isolated && words <= 12)));
             if heading {
                 cands.push(Cand { page: l.page, text: t.to_string(), top: l.top, size: l.size, bold, number, bottom: l.bottom, ratio });
             }

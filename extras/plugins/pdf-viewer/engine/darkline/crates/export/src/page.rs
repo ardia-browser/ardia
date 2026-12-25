@@ -1,11 +1,12 @@
 //! Pass 1, a page at a time (pages in parallel): the page read with styles, its lines as
 //! styled spans, its tables and figures, its lines grouped into blocks, and their reading order.
 
+use crate::formulas::{self, Row};
 use crate::model::{Link, Span, TableMethod};
 use crate::tables::{self, Found};
 use crate::{ImageWriter, Tables};
 use reader_core::outline::HeadingLines;
-use reader_core::{CancelToken, Document, Error, LinkTarget, PageContent, Point, Quad, Rect, Size, TextPage, TextSource};
+use reader_core::{CancelToken, Document, Error, LinkTarget, PageContent, Point, Quad, Rect, Size, TextChar, TextPage, TextSource};
 use std::ops::Range;
 
 /// Per-page heuristic comparison budget for line-joining / grouping scans (T14-003 regression
@@ -54,6 +55,7 @@ pub(crate) enum Item {
     /// each line's characters and box.
     Table { rows: Vec<Vec<String>>, header_rows: usize, method: TableMethod, spans: Vec<crate::model::CellSpan>, widths: Vec<f32>, bbox: Rect, lines: Vec<(Range<usize>, Rect)> },
     Figure { path: Option<String>, bbox: Rect, lines: Vec<(Range<usize>, Rect)> },
+    Formula { number: Option<String>, text: String, bbox: Rect, lines: Vec<(Range<usize>, Rect)> },
 }
 
 /// What pass 1 keeps of a page.
@@ -172,6 +174,21 @@ fn style_flags(tp: &TextPage, hidden: &[u32]) -> Vec<Flags> {
         .collect()
 }
 
+fn thin_space(a: &TextChar, b: &TextChar, size: f32) -> bool {
+    let gap = b.quad.bbox().x0 - a.quad.bbox().x1;
+    if a.synthetic || a.c.is_whitespace() || !(0.1 * size..0.6 * size).contains(&gap) || a.size.min(b.size) < 0.9 * size {
+        return false;
+    }
+    let operator = |c: char| "=+−±×<>≤≥≃≈≪≫∼∝".contains(c);
+    let symbol = |c: char| c.is_ascii_digit() || matches!(c as u32, 0x1D400..=0x1D7FF);
+    let operand = |c: char| c.is_alphanumeric() || "()[]⟨⟩|".contains(c);
+    ",;".contains(a.c) && b.c.is_alphabetic()
+        || operator(a.c) && operand(b.c)
+        || operand(a.c) && operator(b.c)
+        || a.c.is_ascii_lowercase() && symbol(b.c)
+        || a.c.is_ascii_digit() && b.c.is_ascii_alphabetic()
+}
+
 /// A line's characters (within `range`, the page's caret positions) as spans.
 fn read_line(tp: &TextPage, li: usize, flags: &[Flags], links: &[(Rect, Link)], range: Option<&Range<usize>>) -> Option<Line> {
     let l = &tp.lines[li];
@@ -193,6 +210,7 @@ fn read_line(tp: &TextPage, li: usize, flags: &[Flags], links: &[(Rect, Link)], 
     let mono_n = real.iter().filter(|&&i| flag(i).mono).count();
     // Bold over the line's own text: footnote marks after a bold name are set plain.
     let raised = |i: usize| tp.chars[i].size < 0.8 * size && tp.chars[i].quad.points[3].y < base - 0.15 * size;
+    let lowered = |i: usize| tp.chars[i].size < 0.8 * size && tp.chars[i].quad.points[3].y > base + 0.05 * size;
     let own: Vec<usize> = real.iter().copied().filter(|&i| !raised(i)).collect();
     let own = if own.is_empty() { &real } else { &own };
     let bold_n = own.iter().filter(|&&i| flag(i).bold).count();
@@ -200,11 +218,11 @@ fn read_line(tp: &TextPage, li: usize, flags: &[Flags], links: &[(Rect, Link)], 
     let advance = if mono { median(real.iter().map(|&i| tp.chars[i].quad.bbox().width()).collect()) } else { 0.0 };
     let mut spans: Vec<Span> = Vec::new();
     let mut prev = Flags::default();
-    let mut prev_sup = false;
+    let mut prev_shift = 0i8;
     let mut prev_link: Option<usize> = None;
     // The last span's style, to add to it without making a span (or a string) per character.
-    let mut last: Option<(bool, bool, bool, bool, Option<usize>)> = None;
-    let mut push = |spans: &mut Vec<Span>, key: (bool, bool, bool, bool, Option<usize>), text: &str| {
+    let mut last: Option<(bool, bool, bool, i8, Option<usize>)> = None;
+    let mut push = |spans: &mut Vec<Span>, key: (bool, bool, bool, i8, Option<usize>), text: &str| {
         if last == Some(key)
             && let Some(s) = spans.last_mut()
         {
@@ -212,8 +230,8 @@ fn read_line(tp: &TextPage, li: usize, flags: &[Flags], links: &[(Rect, Link)], 
             return;
         }
         last = Some(key);
-        let (bold, italic, code, sup, link) = key;
-        spans.push(Span { text: text.to_string(), bold, italic, code, sup, link: link.map(|j| links[j].1.clone()), note: None });
+        let (bold, italic, code, shift, link) = key;
+        spans.push(Span { text: text.to_string(), bold, italic, code, sup: shift > 0, sub: shift < 0, link: link.map(|j| links[j].1.clone()), note: None });
     };
     for (k, &i) in idx.iter().enumerate() {
         let ch = &tp.chars[i];
@@ -232,26 +250,34 @@ fn read_line(tp: &TextPage, li: usize, flags: &[Flags], links: &[(Rect, Link)], 
             }
             let count = if mono && advance > 0.0 { ((gap / advance).round() as usize).clamp(1, 80) } else { 1 };
             const SPACES: &str = "                                                                                ";
-            push(&mut spans, (prev.bold, prev.italic, prev.mono && !mono, prev_sup, prev_link), &SPACES[..count]);
+            let next_shift = idx[k + 1..].iter().copied().find(|&j| !tp.chars[j].synthetic && !tp.chars[j].c.is_whitespace()).map_or(0, |j| i8::from(raised(j)) - i8::from(lowered(j)));
+            let shift = if next_shift == prev_shift { prev_shift } else { 0 };
+            push(&mut spans, (prev.bold, prev.italic, prev.mono && !mono, shift, prev_link), &SPACES[..count]);
+            continue;
+        }
+        if formulas::variation(ch.c) && ch.c != '\u{FE0F}' {
             continue;
         }
         // A soft hyphen inside a line: drawn (it has width), it's a hyphen the reader sees (TeX's
         // fonts map theirs to U+00AD: the CV's "high-impact"); undrawn, nothing.
         if ch.c == '\u{00AD}' && k + 1 < idx.len() {
             if ch.quad.bbox().width() > 0.15 * ch.size {
-                push(&mut spans, (prev.bold, prev.italic, prev.mono && !mono, prev_sup, prev_link), "-");
+                push(&mut spans, (prev.bold, prev.italic, prev.mono && !mono, prev_shift, prev_link), "-");
             }
             continue;
         }
         let f = flag(i);
         let b = ch.quad.bbox();
-        let sup = raised(i);
+        let shift = i8::from(raised(i)) - i8::from(lowered(i));
         let centre = b.center();
         let link = links.iter().position(|(r, _)| r.contains(centre));
+        if k > 0 && thin_space(&tp.chars[idx[k - 1]], ch, size) {
+            push(&mut spans, (prev.bold, prev.italic, prev.mono && !mono, 0, prev_link), " ");
+        }
         let mut buf = [0u8; 4];
-        push(&mut spans, (f.bold, f.italic, f.mono && !mono, sup, link), ch.c.encode_utf8(&mut buf));
+        push(&mut spans, (f.bold, f.italic, f.mono && !mono, shift, link), ch.c.encode_utf8(&mut buf));
         prev = f;
-        prev_sup = sup;
+        prev_shift = shift;
         prev_link = link;
     }
     // Spaces at a span's edges belong outside its emphasis.
@@ -894,6 +920,26 @@ pub(crate) fn read(doc: &Document, page: usize, range: Option<Range<usize>>, how
             }
         }
     }
+    let mut set_apart: Vec<(formulas::Formula, Vec<Line>, Vec<Line>)> = Vec::new();
+    if range.is_none() && tp.source == TextSource::Pdf && !lines.iter().any(|l| l.text.chars().any(is_rtl)) {
+        let rows: Vec<Row> = lines
+            .iter()
+            .map(|l| {
+                let row = Row::of(&tp, l);
+                Row { plain: row.plain || figures.iter().any(|f| f.contains(l.bbox.center())), ..row }
+            })
+            .collect();
+        let found = formulas::find(&rows);
+        if !found.is_empty() {
+            let mut slots: Vec<Option<Line>> = lines.into_iter().map(Some).collect();
+            for f in found {
+                let mut take = |ids: &[usize]| ids.iter().filter_map(|&i| slots[i].take()).collect::<Vec<Line>>();
+                let (body, labels) = (take(&f.rows), take(&f.labels));
+                set_apart.push((f, body, labels));
+            }
+            lines = slots.into_iter().flatten().collect();
+        }
+    }
     // A footnote's mark set as a line of its own (raised, so the line breaks there) goes at
     // the start of the line it marks.
     // Regression guard (T14-003): index lines by vertical coordinate (y0) and enforce a per-page
@@ -1034,6 +1080,7 @@ pub(crate) fn read(doc: &Document, page: usize, range: Option<Range<usize>>, how
         scan_ops = scan_ops.saturating_add(ops);
         lines = slots.into_iter().flatten().collect();
     }
+    lines = formulas::join_radicals(lines);
     // Lines on a figure: its labels, unless it holds running text (a background). The region
     // keeps their characters, and takes them in whole: a cover's title set large over its picture
     // (the Arabic UDHR's) was cropped to the picture's box.
@@ -1147,6 +1194,7 @@ pub(crate) fn read(doc: &Document, page: usize, range: Option<Range<usize>>, how
         Block(Vec<Line>),
         Table(usize),
         Figure(Rect, Vec<(Range<usize>, Rect)>),
+        Formula(Item),
     }
     let mut raws: Vec<(Raw, Rect, Option<usize>, usize)> = Vec::new(); // item, box, stream order, lines
     for g in groups {
@@ -1161,6 +1209,13 @@ pub(crate) fn read(doc: &Document, page: usize, range: Option<Range<usize>>, how
     }
     for (f, l) in figures.iter().zip(labels) {
         raws.push((Raw::Figure(*f, l), *f, None, 0));
+    }
+    for (f, body, labels) in set_apart {
+        let order = body.iter().map(|l| l.order).min();
+        let lines = body.iter().chain(&labels).flat_map(|l| l.chars.iter().map(move |r| (r.clone(), l.bbox))).collect();
+        let number = f.number.clone().unwrap_or_default();
+        let text = in_rows(body, |l| l.bbox).into_iter().map(|l| l.text.trim_end().strip_suffix(number.as_str()).unwrap_or(&l.text).trim().to_string()).collect::<Vec<_>>().join(" ");
+        raws.push((Raw::Formula(Item::Formula { number: f.number, text, bbox: f.bbox, lines }), f.bbox, order, 1));
     }
     // The page's own order, when it reads top to bottom within each column: no paragraph
     // comes after one that it sits above.
@@ -1318,6 +1373,7 @@ pub(crate) fn read(doc: &Document, page: usize, range: Option<Range<usize>>, how
                 let path = saved.iter().filter(|(r, _)| r.intersect(&bbox).area() > 0.5 * bbox.area().min(r.area())).max_by(|a, b| a.0.intersect(&bbox).area().total_cmp(&b.0.intersect(&bbox).area())).map(|(_, p)| p.clone());
                 items.push(Item::Figure { path, bbox, lines });
             }
+            Some(Raw::Formula(item)) => items.push(item),
             None => {}
         }
     }

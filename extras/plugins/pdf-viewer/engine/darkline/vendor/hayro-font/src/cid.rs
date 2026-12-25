@@ -5,7 +5,8 @@ use crate::generated::glyph_names;
 use crate::program::{FontProgram, ProgramKind};
 use crate::standard_font::select_standard_font;
 use crate::{
-    FallbackFontQuery, FontFlags, FontQuery, read_to_unicode, stretch_factor, strip_subset_prefix,
+    FallbackFontQuery, FontFlags, FontQuery, glyph_fit, mac_glyph_char, read_to_unicode,
+    strip_subset_prefix, to_unicode_lookup,
 };
 use hayro_cmap::{BfString, CMap, CharacterCollection, CidFamily, WritingMode};
 use hayro_syntax::object;
@@ -50,6 +51,10 @@ pub(crate) struct Type0Font {
     /// The encoding is a Unicode CMap (`UniJIS-UCS2-H`, `UniGB-UTF16-H`, ...): each code is its
     /// character, in UCS-2 or UTF-16.
     unicode_encoding: bool,
+    /// Patched: a non-embedded CID TrueType font of no collection but Adobe-Identity, set in a
+    /// CMap that isn't Unicode: a code its ToUnicode map doesn't explain is the original font's
+    /// glyph ID, read in the standard Macintosh order (`mac_glyph_char`).
+    mac_glyph_codes: bool,
 }
 
 impl Type0Font {
@@ -76,25 +81,42 @@ impl Type0Font {
             .clone()
             .filter(|cc| cc.family != CidFamily::AdobeIdentity)
             .or_else(|| read_cid_system_info(&descendant_font));
+        let is_cjk_collection = character_collection
+            .as_ref()
+            .is_some_and(|cc| cc.family.ucs2_cmap().is_some());
 
-        let (program, fallback, _is_standard_fallback) =
+        let mut to_unicode = read_to_unicode(dict, cmap_resolver);
+
+        let (program, fallback, is_standard_fallback) =
             match load_program(&font_descriptor, loader) {
                 Some(program) => (program, false, false),
                 None => {
-                    let (query, is_standard) =
-                        if let Some((standard, _)) = select_standard_font(dict, &font_descriptor) {
-                            (FontQuery::Standard(standard), true)
+                    // Patched: a CID font of a CJK character collection (Adobe-GB1, CNS1,
+                    // Japan1, Korea1) must ask the resolver for a collection fallback rather
+                    // than matching a Latin standard-14 font by substring (`Sans`, `Serif`,
+                    // `Mono`, `Arial`, `Times` in names such as `QBDroidSansFallBack` or
+                    // `NotoSansCJKsc`): the standard 14 have no CJK glyphs. Build the query
+                    // from `descendant_font` so its `/FontDescriptor` flags and weight are
+                    // preserved, degrading to standard only if the resolver declines Fallback.
+                    let standard = select_standard_font(dict, &font_descriptor).map(|(s, _)| s);
+                    if !is_cjk_collection
+                        && let Some(standard) = standard
+                    {
+                        (loader.programs.resolve(&FontQuery::Standard(standard))?, true, true)
+                    } else {
+                        let query =
+                            fallback_query(dict, &descendant_font, character_collection.clone());
+                        if let Some(program) =
+                            loader.programs.resolve(&FontQuery::Fallback(query.clone()))
+                        {
+                            (program, true, false)
                         } else {
-                            let mut query = FallbackFontQuery::new(dict);
-                            query.character_collection = character_collection.clone();
-
-                            (FontQuery::Fallback(query), false)
-                        };
-
-                    (loader.programs.resolve(&query)?, true, is_standard)
+                            let standard = standard.unwrap_or_else(|| query.pick_standard_font());
+                            (loader.programs.resolve(&FontQuery::Standard(standard))?, true, true)
+                        }
+                    }
                 }
             };
-
         let default_width = descendant_font.get::<f32>(DW).unwrap_or(1000.0);
         let dw2 = descendant_font
             .get::<[f32; 2]>(DW2)
@@ -109,10 +131,40 @@ impl Type0Font {
             .get::<Array<'_>>(W2)
             .and_then(|a| read_widths2(&a))
             .unwrap_or_default();
+        let program = match &to_unicode {
+            Some(to_unicode) if fallback && !is_cjk_collection => {
+                // The codes it maps, and in an Identity encoding (whose codes are its CIDs)
+                // the ones /W gives widths: a `/ToUnicode /Identity-H` maps no range of its own.
+                let identity = cmap
+                    .metadata()
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n == b"Identity-H" || n == b"Identity-V");
+                let codes = to_unicode
+                    .bf_codes()
+                    .flat_map(|(first, last)| first..=last)
+                    .chain(widths.cids().filter(|_| identity));
+                let query = fallback_query(dict, &descendant_font, character_collection.clone());
+                covering_substitute(
+                    program,
+                    is_standard_fallback,
+                    to_unicode,
+                    codes,
+                    &query,
+                    loader,
+                )
+            }
+            _ => program,
+        };
         let needs_inverse = program.kind() == ProgramKind::Cff && program.is_cid_keyed();
         let cid_to_gid_map = CidToGIdMap::new(&descendant_font, needs_inverse).unwrap_or_default();
-        let mut to_unicode = read_to_unicode(dict, cmap_resolver);
         let mut to_unicode_is_cid_indexed = false;
+        let mac_glyph_codes = fallback
+            && !unicode_encoding
+            && descendant_font.get::<Name<'_>>(SUBTYPE).as_deref() == Some(CID_FONT_TYPE2)
+            && character_collection
+                .as_ref()
+                .is_none_or(|cc| cc.family == CidFamily::AdobeIdentity);
 
         // If there is no ToUnicode map, try to get the UCS2 CMap.
         // Patched: for an embedded font too, whose text is otherwise lost (an Adobe-Japan1
@@ -154,6 +206,7 @@ impl Type0Font {
             fallback,
             to_unicode_is_cid_indexed,
             unicode_encoding,
+            mac_glyph_codes,
             glyph_chars: OnceCell::new(),
             vertical_substitutes: OnceCell::new(),
         })
@@ -188,6 +241,26 @@ impl Type0Font {
             return glyph;
         }
 
+        // Patched: a character the ToUnicode map gives the code that the substitute lacks is
+        // drawn as nothing, not as the substitute's glyph of that ID, which is another one
+        // (pdf.js's issue9084.pdf drew its soft hyphens as `Ë`); a code it doesn't explain,
+        // in a font whose codes are glyph IDs, through the standard Macintosh glyph order
+        // (issue4722.pdf drew `DESCRIPTION` as `89G7 F=DHCB`).
+        if self.fallback && !self.to_unicode_is_cid_indexed {
+            let said = self
+                .to_unicode
+                .as_ref()
+                .and_then(|to_unicode| to_unicode_lookup(to_unicode, code));
+            if matches!(said, Some(BfString::Char(_))) {
+                return GlyphId::NOTDEF;
+            }
+            if said.is_none()
+                && let Some(glyph) = self.mac_glyph(cid).and_then(|c| self.char_glyph(c))
+            {
+                return glyph;
+            }
+        }
+
         // At this point, not much we can do anymore. Just hope that the
         // selected font has the right glyph order, and map via that.
 
@@ -219,23 +292,11 @@ impl Type0Font {
     fn map_via_unicode(&self, key: u32) -> Option<GlyphId> {
         let to_unicode = self.to_unicode.as_ref()?;
 
-        let character = to_unicode
-            .lookup_bf_string(key)
-            .or_else(|| {
-                for len in 0..4 {
-                    if let Some(code) = to_unicode.lookup_cid_code(key, len)
-                        && let Some(code) = char::from_u32(code)
-                    {
-                        return Some(BfString::Char(code));
-                    }
-                }
-
-                None
-            })
-            .and_then(|bf| match bf {
-                BfString::Char(c) => Some(c),
-                BfString::String(_) => None,
-            })?;
+        // Patched: read as the text is (`to_unicode_lookup`), so the two agree.
+        let character = match to_unicode_lookup(to_unicode, key)? {
+            BfString::Char(c) => c,
+            BfString::String(_) => return None,
+        };
 
         self.char_glyph(character)
     }
@@ -294,11 +355,16 @@ impl Type0Font {
 
     /// A character's glyph through the font's cmap or glyph names, as set horizontally.
     fn horizontal_glyph(&self, character: char) -> Option<GlyphId> {
-        match self.program.kind() {
-            ProgramKind::Sfnt => self.program.cmap_glyph(character),
-            ProgramKind::Cff | ProgramKind::Type1 => glyph_names::get_reverse(character)
-                .and_then(|name| self.program.glyph_by_name(name)),
+        program_glyph(&self.program, character)
+    }
+
+    /// Patched: the character of CID `cid` of a font whose codes are glyph IDs
+    /// (`mac_glyph_codes`): its original glyph's, through its `/CIDToGIDMap`.
+    fn mac_glyph(&self, cid: u32) -> Option<char> {
+        if !self.mac_glyph_codes {
+            return None;
         }
+        mac_glyph_char(self.cid_to_gid_map.map(u16::try_from(cid).ok()?).to_u32())
     }
 
     /// The character an embedded font's own Unicode `cmap` maps to `glyph`: of a glyph
@@ -362,7 +428,7 @@ impl Type0Font {
         self.program.clone()
     }
 
-    pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: u32) -> f64 {
+    pub(crate) fn glyph_fit(&self, glyph: GlyphId, code: u32) -> Affine {
         if self.fallback
             && let Some(cid) = self.code_to_cid(code)
             && let Some(actual_width) = self.program.advance_width(glyph)
@@ -370,10 +436,10 @@ impl Type0Font {
             // not the default width, as it leads to weird results from my testing.
             && let Some(expected_width) = self.widths.get(cid)
         {
-            return stretch_factor(expected_width, actual_width);
+            return glyph_fit(expected_width, actual_width);
         }
 
-        1.0
+        Affine::IDENTITY
     }
 
     pub(crate) fn font_data(&self) -> Option<crate::FontData> {
@@ -477,11 +543,16 @@ impl Type0Font {
 
     pub(crate) fn char_code_to_unicode(&self, code: u32) -> Option<BfString> {
         // The document's own ToUnicode map comes first; without it, a Unicode encoding's code
-        // is its character.
+        // is its character. Patched: the map is an override, as Poppler and pdf.js read it: a
+        // code it leaves out is read from the next source, not lost (pdf.js's issue2537r.pdf
+        // maps none, its font's own `cmap` names every glyph).
         if !self.to_unicode_is_cid_indexed
-            && let Some(to_unicode) = &self.to_unicode
+            && let Some(found) = self
+                .to_unicode
+                .as_ref()
+                .and_then(|to_unicode| to_unicode_lookup(to_unicode, code))
         {
-            return to_unicode.lookup_bf_string(code);
+            return Some(found);
         }
         if let Some(c) = self.code_char(code) {
             return Some(BfString::Char(c));
@@ -495,7 +566,13 @@ impl Type0Font {
         {
             return Some(BfString::Char(c));
         }
-        if let Some(to_unicode) = &self.to_unicode {
+        // Patched: a glyph ID's character, as it's drawn (`map_code`).
+        if let Some(c) = self.code_to_cid(code).and_then(|cid| self.mac_glyph(cid)) {
+            return Some(BfString::Char(c));
+        }
+        if self.to_unicode_is_cid_indexed
+            && let Some(to_unicode) = &self.to_unicode
+        {
             let key = if self.to_unicode_is_cid_indexed {
                 self.code_to_cid(code).unwrap_or(0)
             } else {
@@ -569,6 +646,246 @@ impl CidToGIdMap {
     }
 }
 
+/// A character's glyph in `program` through its cmap or glyph names, as set horizontally.
+/// Patched: a soft hyphen's or no-break space's, for want of its own, its plain one's, as
+/// Poppler draws them (the standard fonts name only those).
+fn program_glyph(program: &FontProgram, character: char) -> Option<GlyphId> {
+    let find = |c: char| match program.kind() {
+        ProgramKind::Sfnt => program.cmap_glyph(c),
+        ProgramKind::Cff | ProgramKind::Type1 => {
+            glyph_names::get_reverse(c).and_then(|name| program.glyph_by_name(name))
+        }
+    };
+    find(character).or_else(|| match character {
+        '\u{00AD}' => find('-'),
+        '\u{00A0}' => find(' '),
+        _ => None,
+    })
+}
+
+/// Patched: build a `FallbackFontQuery` for a Type 0 font from its descendant CIDFont
+/// (where `/FontDescriptor` lives), falling back to the Type 0 dict's `/BaseFont` if needed.
+fn fallback_query(
+    dict: &Dict<'_>,
+    descendant_font: &Dict<'_>,
+    character_collection: Option<CharacterCollection>,
+) -> FallbackFontQuery {
+    let mut query = FallbackFontQuery::new(descendant_font);
+    if query.post_script_name.is_none()
+        && let Some(name) = dict
+            .get::<Name<'_>>(BASE_FONT)
+            .map(|n| strip_subset_prefix(n.as_str()).to_string())
+    {
+        query.is_italic |= name.contains("Italic") || name.contains("Oblique");
+        query.is_bold |= name.contains("Bold");
+        query.post_script_name = Some(name);
+    }
+    query.character_collection = character_collection;
+    query
+}
+
+/// Patched: return CJK character collections ordered best-first when a non-embedded
+/// Identity/Custom CID font's `ToUnicode` map asks for CJK characters that its current
+/// substitute lacks. Counts script frequencies (excluding shared punctuation like `・` and `ー`)
+/// and honors normalized font-name hints so per-script fallback platforms (such as CoreText on
+/// macOS) pick the collection that covers the most characters.
+fn infer_cjk_families(missing: &[char], query: &FallbackFontQuery) -> Vec<CidFamily> {
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut bopomofo = 0usize;
+    let mut han = 0usize;
+    for &c in missing {
+        match c as u32 {
+            // Shared CJK punctuation in Kana blocks (`゠`, `・`, `ー`, `･`) do not uniquely
+            // identify Japanese.
+            0x30A0 | 0x30FB | 0x30FC | 0xFF65 => {}
+            // Hiragana, Katakana, Katakana Phonetic Extensions, Halfwidth Katakana.
+            0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => kana += 1,
+            // Hangul Jamo, Compatibility Jamo, Hangul Syllables.
+            0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => hangul += 1,
+            // Bopomofo.
+            0x3100..=0x312F | 0x31A0..=0x31BF => bopomofo += 1,
+            // CJK Unified Ideographs (BMP + Ext A + Compatibility + Ext B..F).
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F => han += 1,
+            _ => {}
+        }
+    }
+    if kana == 0 && hangul == 0 && bopomofo == 0 && han == 0 {
+        return Vec::new();
+    }
+
+    let mut name_hint = None;
+    for name in [&query.post_script_name, &query.font_name, &query.font_family]
+        .into_iter()
+        .flatten()
+    {
+        let key: String = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if [
+            "cjkkr", "serifkr", "sanskr", "monokr", "korea", "malgun", "batang", "dotum",
+            "gulim", "gungsuh", "myeong", "myungjo", "nanum", "applesdgothic",
+        ]
+        .iter()
+        .any(|k| key.contains(k))
+        {
+            name_hint = Some(CidFamily::AdobeKorea1);
+            break;
+        }
+        if [
+            "cjktc", "cjkhk", "seriftc", "sanstc", "monotc", "serifhk", "sanshk", "monohk",
+            "pingfangtc", "pingfanghk", "mingliu", "pmingliu", "jhenghei", "big5", "cns",
+            "taipei", "biaukai", "dfkai",
+        ]
+        .iter()
+        .any(|k| key.contains(k))
+        {
+            name_hint = Some(CidFamily::AdobeCNS1);
+            break;
+        }
+        if [
+            "cjkjp", "serifjp", "sansjp", "monojp", "jis", "japan", "mincho", "hiragino",
+            "meiryo", "kozmin", "kozgoth", "ryumin", "heisei", "yumin", "yugoth", "msgothic",
+            "mspgothic", "ipagothic", "vlgothic", "takao",
+        ]
+        .iter()
+        .any(|k| key.contains(k))
+        {
+            name_hint = Some(CidFamily::AdobeJapan1);
+            break;
+        }
+        if [
+            "cjksc", "serifsc", "sanssc", "monosc", "cjkcn", "serifcn", "sanscn", "monocn",
+            "pingfangsc", "simsun", "simhei", "yahei", "stsong", "stheiti", "stkaiti",
+            "fangsong", "songtisc", "heitisc", "droidsansfallback",
+        ]
+        .iter()
+        .any(|k| key.contains(k))
+        {
+            name_hint = Some(CidFamily::AdobeGB1);
+            break;
+        }
+    }
+
+    let mut out = Vec::with_capacity(4);
+    let mut push = |f: CidFamily| {
+        if !out.contains(&f) {
+            out.push(f);
+        }
+    };
+
+    // Order script-exclusive families by observed frequency first, then font-name hint, then
+    // remaining CJK collections so per-script platforms can find the best covering face.
+    let mut script_ranks = [
+        (kana, CidFamily::AdobeJapan1),
+        (hangul, CidFamily::AdobeKorea1),
+        (bopomofo, CidFamily::AdobeCNS1),
+    ];
+    script_ranks.sort_by(|a, b| b.0.cmp(&a.0));
+    for (count, family) in script_ranks {
+        if count > 0 {
+            push(family);
+        }
+    }
+    if let Some(hint) = name_hint {
+        push(hint);
+    }
+    for family in [
+        CidFamily::AdobeGB1,
+        CidFamily::AdobeCNS1,
+        CidFamily::AdobeJapan1,
+        CidFamily::AdobeKorea1,
+    ] {
+        push(family);
+    }
+    out
+}
+
+/// Patched: a standard font stands in for a non-embedded CID font named like one (Arial,
+/// Times New Roman), and has the characters of the Latin encodings only: the Cyrillic and Polish
+/// its ToUnicode map says it shows were drawn as nothing (pdf.js's issue2840.pdf, issue5244.pdf).
+/// Likewise an Identity/Custom CID font whose family isn't installed locally (SimSun,
+/// QBDroidSansFallBack) falls through to a standard font and drops CJK characters. Ask the
+/// resolver for the named family first (when starting from standard) and then for inferred
+/// CJK collections if CJK characters remain uncovered, comparing coverage symmetrically across
+/// the full sampled window.
+fn covering_substitute(
+    initial: FontProgram,
+    is_standard_fallback: bool,
+    to_unicode: &CMap,
+    codes: impl Iterator<Item = u32>,
+    query: &FallbackFontQuery,
+    loader: &FontLoader<'_>,
+) -> FontProgram {
+    let mut covered = Vec::new();
+    let mut missing = Vec::new();
+    for code in codes.take(4096) {
+        let Some(BfString::Char(c)) = to_unicode_lookup(to_unicode, code) else {
+            continue;
+        };
+        if c.is_whitespace() || c.is_control() {
+            continue;
+        }
+        if program_glyph(&initial, c).is_some() {
+            covered.push(c);
+        } else {
+            missing.push(c);
+        }
+    }
+    if missing.is_empty() {
+        return initial;
+    }
+    let total = covered.len() + missing.len();
+    let has = |program: &FontProgram| {
+        covered
+            .iter()
+            .chain(missing.iter())
+            .filter(|&&c| program_glyph(program, c).is_some())
+            .count()
+    };
+    let mut best = initial;
+    let mut best_has = covered.len();
+
+    if is_standard_fallback
+        && let Some(other) = loader.programs.resolve(&FontQuery::Fallback(query.clone()))
+    {
+        let other_has = has(&other);
+        if other_has > best_has {
+            best = other;
+            best_has = other_has;
+            if best_has == total {
+                return best;
+            }
+        }
+    }
+
+    let still_missing: Vec<char> = missing
+        .iter()
+        .copied()
+        .filter(|&c| program_glyph(&best, c).is_none())
+        .collect();
+    for family in infer_cjk_families(&still_missing, query) {
+        let mut cjk_query = query.clone();
+        cjk_query.character_collection = Some(CharacterCollection {
+            family,
+            supplement: 0,
+        });
+        if let Some(other) = loader.programs.resolve(&FontQuery::Fallback(cjk_query)) {
+            let other_has = has(&other);
+            if other_has > best_has {
+                best = other;
+                best_has = other_has;
+                if best_has == total {
+                    return best;
+                }
+            }
+        }
+    }
+    best
+}
+
 fn load_program(descriptor: &Dict<'_>, loader: &FontLoader<'_>) -> Option<FontProgram> {
     // PDF has a distinction between CIDFontType0 and CIDFontType 2, with
     // specific requirements what font type can appear where. However, some
@@ -605,6 +922,14 @@ impl<T: Copy> CidValues<T> {
         match self {
             Self::Map(map) => map.get(&cid).copied(),
             Self::Runs(runs) => runs.get(cid),
+        }
+    }
+
+    /// Patched: the CIDs given a value.
+    fn cids(&self) -> Box<dyn Iterator<Item = u32> + '_> {
+        match self {
+            Self::Map(map) => Box::new(map.keys().copied()),
+            Self::Runs(runs) => Box::new(runs.runs.iter().flat_map(|(&first, &(last, _))| first..=last)),
         }
     }
 }

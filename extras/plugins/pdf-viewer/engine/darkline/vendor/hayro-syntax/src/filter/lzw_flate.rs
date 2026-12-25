@@ -5,6 +5,111 @@ use crate::object::dict::keys::{BITS_PER_COMPONENT, COLORS, COLUMNS, EARLY_CHANG
 use alloc::vec;
 use alloc::vec::Vec;
 
+// Patched: BrotliDecode filter (PDF 2.0, ISO/TS 32001) with PNG/TIFF predictors.
+pub(crate) mod brotli {
+    use super::{PredictorParams, apply_predictor};
+    use crate::object::Dict;
+    use alloc::boxed::Box;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use brotli_decompressor::{
+        Allocator, BrotliDecompressStream, BrotliResult, BrotliState, SliceWrapper,
+        SliceWrapperMut,
+    };
+
+    const CHUNK_SIZE: usize = 4096;
+
+    struct VecBuf<T>(Box<[T]>);
+
+    impl<T> Default for VecBuf<T> {
+        fn default() -> Self {
+            Self(Box::new([]))
+        }
+    }
+
+    impl<T> SliceWrapper<T> for VecBuf<T> {
+        fn slice(&self) -> &[T] {
+            &self.0
+        }
+    }
+
+    impl<T> SliceWrapperMut<T> for VecBuf<T> {
+        fn slice_mut(&mut self) -> &mut [T] {
+            &mut self.0
+        }
+    }
+
+    #[derive(Default)]
+    struct VecAlloc;
+
+    impl<T: Clone + Default> Allocator<T> for VecAlloc {
+        type AllocatedMemory = VecBuf<T>;
+
+        fn alloc_cell(&mut self, len: usize) -> VecBuf<T> {
+            VecBuf(vec![T::default(); len].into_boxed_slice())
+        }
+
+        fn free_cell(&mut self, _data: VecBuf<T>) {}
+    }
+
+    pub(crate) fn decode(data: &[u8], params: &Dict<'_>) -> Option<Vec<u8>> {
+        let decoded = decompress(data)?;
+        let params = PredictorParams::from_params(params);
+        apply_predictor(decoded, &params)
+    }
+
+    fn decompress(data: &[u8]) -> Option<Vec<u8>> {
+        // Strict RFC 7932 decoding (`large_window = false`): caps the window at 16 MiB
+        // per ISO/TS 32001 and prevents giant ringbuffer allocations from crafted headers.
+        let mut state = BrotliState::new_strict(VecAlloc, VecAlloc, VecAlloc);
+        let max = crate::max_decoded_len();
+        let mut out = Vec::new();
+        let mut available_in = data.len();
+        let mut input_offset = 0;
+        let mut total_out = 0;
+        let mut buf = vec![0_u8; CHUNK_SIZE];
+
+        loop {
+            let remaining = max.saturating_sub(out.len());
+            if remaining == 0 {
+                return Some(out);
+            }
+            let chunk_len = remaining.min(buf.len());
+            let mut available_out = chunk_len;
+            let mut output_offset = 0;
+            let prev_in = input_offset;
+
+            let result = BrotliDecompressStream(
+                &mut available_in,
+                &mut input_offset,
+                data,
+                &mut available_out,
+                &mut output_offset,
+                &mut buf[..chunk_len],
+                &mut total_out,
+                &mut state,
+            );
+
+            if output_offset > 0 {
+                out.extend_from_slice(&buf[..output_offset]);
+            }
+
+            match result {
+                BrotliResult::ResultSuccess => return Some(out),
+                BrotliResult::NeedsMoreOutput => {
+                    if out.len() >= max {
+                        return Some(out);
+                    }
+                    if output_offset == 0 && input_offset == prev_in {
+                        return None;
+                    }
+                }
+                BrotliResult::NeedsMoreInput | BrotliResult::ResultFailure => return None,
+            }
+        }
+    }
+}
+
 pub(crate) mod flate {
     use super::*;
     use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
@@ -12,7 +117,9 @@ pub(crate) mod flate {
 
     #[cfg(feature = "unsafe")]
     pub(crate) fn decode(data: &[u8], params: &Dict<'_>) -> Option<Vec<u8>> {
-        use flate2::read::{DeflateDecoder, ZlibDecoder};
+        // The stream slice already implements BufRead. The Read adapters
+        // would allocate a 32 KiB buffer and copy all the compressed bytes.
+        use flate2::bufread::{DeflateDecoder, ZlibDecoder};
         use std::io::Read;
 
         // Patched: stop at the decode limit.
@@ -40,6 +147,1506 @@ pub(crate) mod flate {
         let decoded = fallback::decode(data)?;
         let params = PredictorParams::from_params(params);
         apply_predictor(decoded, &params)
+    }
+
+    #[cfg(all(
+        feature = "unsafe",
+        target_pointer_width = "64",
+        not(target_arch = "wasm32")
+    ))]
+    // Speculate only on dynamic blocks. Each piece must end on the exact bit
+    // where the next worker started; guessing a header inside a code or literal
+    // cannot make it into the output. A symbol above 255 indexes the preceding
+    // 32 KiB window. Copying symbols also propagates references through matches.
+    pub(crate) mod parallel {
+        std::thread_local! {
+            pub(super) static CHECK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        use crate::PdfData;
+        use std::collections::VecDeque;
+        use std::io::Read;
+        use std::ops::Range;
+        use std::sync::{Arc, Mutex, mpsc};
+        use std::thread;
+
+        const WINDOW: usize = 1 << 15;
+        // Schedule by input offset, never by untrusted image dimensions.
+        // These are workspace sizes, not format limits: a block that does
+        // not fit, or runs of highly compressed blocks, go to zlib-rs.
+        const STEP: usize = 112 * 1024;
+        const LOOK: usize = 40 * 1024;
+        const USUAL: usize = 384 * 1024;
+        const MAX: usize = 2 * 1024 * 1024;
+
+        struct Bits<'a> {
+            bytes: &'a [u8],
+            pos: usize,
+        }
+
+        impl Bits<'_> {
+            #[inline(always)]
+            fn peek(&self) -> Option<u64> {
+                let word = self.bytes.get(self.pos / 8..)?.first_chunk::<8>()?;
+                Some(u64::from_le_bytes(*word) >> (self.pos % 8))
+            }
+
+            #[inline(always)]
+            fn take(&mut self, n: usize) -> Option<usize> {
+                let bits = self.peek()?;
+                self.pos += n;
+                Some(bits as usize & ((1 << n) - 1))
+            }
+        }
+
+        // RFC 1951 canonical codes in wire order. Require a complete tree:
+        // degenerate alphabets can use the normal reader. Double the previous
+        // lookup table at each depth, then install codes of that length.
+        // Entries pack the base value, extra-bit count and total bit count.
+        fn table(
+            lengths: &[u8],
+            dst: &mut [u32],
+            base: impl Fn(usize) -> (usize, usize),
+        ) -> Option<usize> {
+            let mut counts = [0usize; 16];
+            for &len in lengths {
+                counts[usize::from(len)] += 1;
+            }
+            let max = counts.iter().rposition(|&n| n != 0)?;
+            let size = 1 << max;
+            if max == 0 || size > dst.len() {
+                return None;
+            }
+            let mut next = [0usize; 16];
+            let mut code = 0;
+            for i in 1..=max {
+                code *= 2;
+                next[i] = code;
+                code += counts[i];
+            }
+            if code != size {
+                return None;
+            }
+            let mut order = [0u16; 286];
+            let mut starts = [0; 16];
+            for n in 2..=max {
+                starts[n] = starts[n - 1] + counts[n - 1];
+            }
+            for (i, &len) in lengths.iter().enumerate() {
+                if len != 0 {
+                    let pos = &mut starts[usize::from(len)];
+                    order[*pos] = i as u16;
+                    *pos += 1;
+                }
+            }
+            let mut pos = 0;
+            for n in 1..=max {
+                let half = 1 << (n - 1);
+                dst.copy_within(..half, half);
+                for &sym in &order[pos..starts[n]] {
+                    let (value, extra) = base(sym as usize);
+                    let index = next[n].reverse_bits() >> (usize::BITS - n as u32);
+                    next[n] += 1;
+                    dst[index] = ((value << 16) | (extra << 8) | (n + extra)) as u32;
+                }
+                pos = starts[n];
+            }
+            Some(size - 1)
+        }
+
+        // Two-level Huffman tables keep the hot lit/dist lookups in L1D.
+        // Bit 31 of a primary entry marks a pointer into the secondary area:
+        // 0x8000_0000 | (sub_mask << 16) | sub_offset. All leaf values fit
+        // below bit 31 (512 max for lit, 24577 for dist), so a leaf needs no
+        // type tag and decodes without an extra branch on the fast path.
+        const LIT_BITS: usize = 10;
+        const LIT_MASK: usize = (1 << LIT_BITS) - 1;
+        const LIT_TABLE: usize = 4096;
+        const DIST_BITS: usize = 9;
+        const DIST_MASK: usize = (1 << DIST_BITS) - 1;
+        const DIST_TABLE: usize = 2048;
+
+        // RFC 1951 canonical codes in wire order, split at root_bits.
+        // Require a complete tree and return the number of entries used.
+        fn table_2level(
+            lengths: &[u8],
+            dst: &mut [u32],
+            base: impl Fn(usize) -> (usize, usize),
+            root_bits: usize,
+        ) -> Option<usize> {
+            let root_size = 1 << root_bits;
+            if dst.len() < root_size {
+                return None;
+            }
+            let mut counts = [0usize; 16];
+            for &len in lengths {
+                counts[usize::from(len)] += 1;
+            }
+            let max = counts.iter().rposition(|&n| n != 0)?;
+            let size = 1 << max;
+            if max == 0 || max > 15 {
+                return None;
+            }
+            let mut next = [0usize; 16];
+            let mut code = 0;
+            for i in 1..=max {
+                code *= 2;
+                next[i] = code;
+                code += counts[i];
+            }
+            if code != size {
+                return None;
+            }
+            let mut order = [0u16; 286];
+            let mut starts = [0; 16];
+            for n in 2..=max {
+                starts[n] = starts[n - 1] + counts[n - 1];
+            }
+            for (i, &len) in lengths.iter().enumerate() {
+                if len != 0 {
+                    let pos = &mut starts[usize::from(len)];
+                    order[*pos] = i as u16;
+                    *pos += 1;
+                }
+            }
+            let root_mask = root_size - 1;
+            let mut sub_bits = [0u8; 1 << 10];
+            if max > root_bits {
+                let mut codes = next;
+                let mut pos = 0;
+                for n in 1..=max {
+                    let end = starts[n];
+                    if n > root_bits {
+                        for _ in &order[pos..end] {
+                            let index = codes[n].reverse_bits() >> (usize::BITS - n as u32);
+                            codes[n] += 1;
+                            let p = index & root_mask;
+                            let need = (n - root_bits) as u8;
+                            if need > sub_bits[p] {
+                                sub_bits[p] = need;
+                            }
+                        }
+                    } else {
+                        codes[n] += end - pos;
+                    }
+                    pos = end;
+                }
+            }
+            let mut total = root_size;
+            for p in 0..root_size {
+                let sb = sub_bits[p];
+                if sb != 0 {
+                    let len = 1usize << sb;
+                    if total + len > dst.len() {
+                        return None;
+                    }
+                    dst[p] = 0x8000_0000 | (((len - 1) as u32) << 16) | total as u32;
+                    total += len;
+                }
+            }
+            let mut pos = 0;
+            for n in 1..=max {
+                let end = starts[n];
+                for &sym in &order[pos..end] {
+                    let (value, extra) = base(sym as usize);
+                    let entry = ((value << 16) | (extra << 8) | (n + extra)) as u32;
+                    let index = next[n].reverse_bits() >> (usize::BITS - n as u32);
+                    next[n] += 1;
+                    if n <= root_bits {
+                        let step = 1 << n;
+                        let mut j = index;
+                        while j < root_size {
+                            dst[j] = entry;
+                            j += step;
+                        }
+                    } else {
+                        let p = index & root_mask;
+                        let ptr = dst[p] as usize;
+                        let off = ptr & 0xffff;
+                        let sub_len = (ptr >> 16) & 0x7fff;
+                        let stride = 1 << (n - root_bits);
+                        let mut j = off + (index >> root_bits);
+                        let end = off + sub_len + 1;
+                        while j < end {
+                            dst[j] = entry;
+                            j += stride;
+                        }
+                    }
+                }
+                pos = end;
+            }
+            Some(total)
+        }
+
+        fn lengths(bits: &mut Bits<'_>, out: &mut [u8; 316]) -> Option<(usize, usize)> {
+            let hlit = bits.take(5)? + 257;
+            let hdist = bits.take(5)? + 1;
+            let hclen = bits.take(4)? + 4;
+            if hlit > 286 || hdist > 30 {
+                return None;
+            }
+            let mut alphabet = [0u8; 19];
+            for &i in &[
+                16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+            ][..hclen]
+            {
+                alphabet[i] = bits.take(3)? as u8;
+            }
+            let mut codes = [0; 128];
+            let mask = table(&alphabet, &mut codes, |i| (i, 0))?;
+            let mut i = 0usize;
+            let end = hlit + hdist;
+            while i < end {
+                let code = codes[bits.peek()? as usize & mask];
+                bits.pos += (code & 255) as usize;
+                let (value, count) = match code >> 16 {
+                    16 => (out[i.checked_sub(1)?], 3 + bits.take(2)?),
+                    17 => (0, 3 + bits.take(3)?),
+                    18 => (0, 11 + bits.take(7)?),
+                    n => (n as u8, 1),
+                };
+                out.get_mut(i..i + count)?.fill(value);
+                i += count;
+            }
+            (i == end && out[256] != 0).then_some((hlit, end))
+        }
+
+        // Look for a full-window dynamic block. Test 48 bit positions at
+        // once: BTYPE=10 and HDIST=29 (last distance code covers 32768).
+        fn locate(data: &[u8]) -> Option<usize> {
+            for at in (0..LOOK.min(data.len().saturating_sub(8))).step_by(6) {
+                let v = u64::from_le_bytes(*data[at..].first_chunk::<8>()?);
+                let mut candidates = !((v >> 1) | (v >> 9))
+                    & (v >> 2)
+                    & (v >> 8)
+                    & (v >> 10)
+                    & (v >> 11)
+                    & (v >> 12)
+                    & ((1 << 48) - 1);
+                while candidates != 0 {
+                    let bit = candidates.trailing_zeros() as usize;
+                    candidates &= candidates - 1;
+                    let pos = at * 8 + bit;
+                    let mut b = Bits {
+                        bytes: data,
+                        pos: pos + 3,
+                    };
+                    let bits = b.peek()? >> 10;
+                    let count = 4 + ((bits & 15) as usize);
+                    let mut code = Bits {
+                        bytes: data,
+                        pos: pos + 17,
+                    }
+                    .peek()?;
+                    // A complete code-length tree occupies all 128 leaves
+                    // at depth seven. Reject most false starts before building it.
+                    let mut left = 128i32;
+                    for _ in 0..count {
+                        let n = code & 7;
+                        if n != 0 {
+                            left -= 128 >> n;
+                        }
+                        code >>= 3;
+                    }
+                    if left != 0 {
+                        continue;
+                    }
+                    let mut lens = [0; 316];
+                    if let Some((n, end)) = lengths(&mut b, &mut lens) {
+                        let complete = |ls: &[u8]| {
+                            ls.iter()
+                                .filter(|&&n| n != 0)
+                                .map(|&n| 32768u32 >> n)
+                                .sum::<u32>()
+                                == 32768
+                        };
+                        if complete(&lens[..n]) && complete(&lens[n..end]) {
+                            return Some(pos);
+                        }
+                    }
+                }
+            }
+            None
+        }
+
+        type Overflow = Arc<Mutex<Vec<(Vec<u16>, Vec<u8>)>>>;
+
+        struct Scratch {
+            step: usize,
+            capacity: usize,
+            content: bool,
+            input: Vec<u8>,
+            symbols: Vec<u16>,
+            lit: Vec<u32>,
+            dist: Vec<u32>,
+            window: Vec<u8>,
+            tail: Vec<u8>,
+            spare: Overflow,
+            small: Option<(Vec<u16>, Vec<u8>)>,
+        }
+
+        // RFC 1951 §3.2.5: length codes get four bases per extra bit,
+        // distances get two. Keep 0..=256 for literals and end-of-block;
+        // a match of length three starts at table value 257.
+        fn literal(i: usize) -> (usize, usize) {
+            match i {
+                0..=264 => (i, 0),
+                285 => (256 + 258 - 2, 0),
+                _ => {
+                    let extra = (i - 261) / 4;
+                    (257 + ((4 + ((i - 261) % 4)) << extra), extra)
+                }
+            }
+        }
+
+        fn distance(i: usize) -> (usize, usize) {
+            if i < 4 {
+                return (i + 1, 0);
+            }
+            let extra = i / 2 - 1;
+            (1 + ((2 + i % 2) << extra), extra)
+        }
+
+        impl Scratch {
+            fn new(spare: Overflow, step: usize, capacity: usize, content: bool) -> Self {
+                let mut symbols = vec![0; WINDOW + capacity + 258];
+                for (i, s) in symbols[..WINDOW].iter_mut().enumerate() {
+                    *s = (i + 256) as u16;
+                }
+                Self {
+                    step,
+                    capacity,
+                    content,
+                    input: vec![0; step + LOOK + 16],
+                    symbols,
+                    lit: vec![0; LIT_TABLE],
+                    dist: vec![0; DIST_TABLE],
+                    window: alphabet(),
+                    tail: vec![0; WINDOW],
+                    spare,
+                    small: None,
+                }
+            }
+
+            fn expand(
+                &mut self,
+                source: &PdfData,
+                range: Range<usize>,
+                offset: usize,
+                checkpoints: &mut VecDeque<(usize, usize)>,
+            ) -> Option<Piece> {
+                let n = (range.len() - offset).min(self.step + LOOK);
+                let start = range.start + offset;
+                source
+                    .reader(start..start + n)
+                    .read_exact(&mut self.input[..n])
+                    .ok()?;
+                let bytes = &self.input[..n + 16];
+                let safe_bits = bytes.len().saturating_sub(16) * 8;
+                let first = if offset == 0 {
+                    16
+                } else {
+                    locate(&bytes[..n])?
+                };
+                let mut bits = Bits { bytes, pos: first };
+                let mut written = WINDOW;
+                checkpoints.clear();
+                let mut entries = 0;
+                loop {
+                    let header = bits.take(3)?;
+                    if header >> 1 != 2 {
+                        return None;
+                    }
+                    let mut lens = [0; 316];
+                    let (nl, end) = lengths(&mut bits, &mut lens)?;
+                    let lm =
+                        table_2level(&lens[..nl], &mut self.lit, literal, LIT_BITS)?;
+                    let dm =
+                        table_2level(&lens[nl..end], &mut self.dist, distance, DIST_BITS)?;
+                    // An unproductive sequence of very long Huffman codes is
+                    // cheaper to decode with the regular two-level tables.
+                    entries += lm + dm + 2;
+                    if entries > 2 * (n + written) {
+                        return None;
+                    }
+                    // Keep upcoming bits in a register. A Huffman code and
+                    // its extra bits use at most 20 bits; a length and
+                    // distance pair uses at most 48. Padding aids lookahead
+                    // only: verify the block end against n below.
+                    let lit: &[u32; LIT_TABLE] = self.lit.as_slice().try_into().unwrap();
+                    let dist: &[u32; DIST_TABLE] = self.dist.as_slice().try_into().unwrap();
+                    let mut hold = bits.peek()?;
+                    let mut pos = bits.pos;
+                    let mut avail = 64 - (pos & 7);
+                    'symbols: loop {
+                        if written + 258 > self.symbols.len() {
+                            if written >= WINDOW + MAX {
+                                return None;
+                            }
+                            if self.content {
+                                // Content mode has no shared overflow slots.
+                                // Grow a rare piece up to MAX, then shrink it
+                                // after the piece is resolved.
+                                let limit = WINDOW + MAX + 258;
+                                let size = self.symbols.len().saturating_mul(2).min(limit);
+                                self.symbols.resize(size.max(written + 258), 0);
+                            } else {
+                                // Large runs can span many scanlines. Share overflow
+                                // buffers across the pool, never wait for it while a
+                                // preceding job might need this worker's window.
+                                let (mut large, bytes) = self.spare.lock().ok()?.pop()?;
+                                large[..written].copy_from_slice(&self.symbols[..written]);
+                                self.small =
+                                    Some((std::mem::replace(&mut self.symbols, large), bytes));
+                            }
+                        }
+                        let sym_len = self.symbols.len();
+                        let sym_ptr = self.symbols.as_mut_ptr();
+                        let sym_limit = sym_len - 258;
+                        let in_ptr = bytes.as_ptr();
+                        let mut eob = false;
+                        // The current 64-bit window sits in hold. Load the
+                        // next eight bytes unconditionally on the fast path:
+                        // two literals use at most 30 bits and a match at
+                        // most 48, so neither needs a data-dependent refill.
+                        // Only the final 16 bytes take the fallback below.
+                        while pos < safe_bits && written <= sym_limit {
+                            debug_assert!((pos >> 3) + 16 <= bytes.len());
+                            debug_assert!(written + 258 <= sym_len);
+                            let byte_pos = pos >> 3;
+                            // SAFETY: pos < safe_bits = (bytes.len() - 16) * 8,
+                            // so byte_pos + 16 <= bytes.len(); an unaligned read
+                            // at byte_pos + 8 reads within the slice.
+                            let ahead = u64::from_le(unsafe {
+                                core::ptr::read_unaligned(in_ptr.add(byte_pos + 8) as *const u64)
+                            });
+                            debug_assert!(((hold as usize) & LIT_MASK) < LIT_TABLE);
+                            let mut l =
+                                unsafe { *lit.get_unchecked((hold as usize) & LIT_MASK) } as usize;
+                            if l & 0x8000_0000 != 0 {
+                                let off = l & 0xffff;
+                                let mask = (l >> 16) & 0x7fff;
+                                let index = off + (((hold >> LIT_BITS) as usize) & mask);
+                                debug_assert!(index < LIT_TABLE);
+                                l = unsafe { *lit.get_unchecked(index) } as usize;
+                            }
+                            let sym = l >> 16;
+                            let lbits = l & 255;
+                            if sym < 256 {
+                                // SAFETY: written <= sym_limit = sym_len - 258,
+                                // so written and written + 1 are in bounds.
+                                unsafe { *sym_ptr.add(written) = sym as u16; }
+                                written += 1;
+                                let pos1 = pos + lbits;
+                                let bits1 = hold >> lbits;
+                                debug_assert!(((bits1 as usize) & LIT_MASK) < LIT_TABLE);
+                                let mut l2 =
+                                    unsafe { *lit.get_unchecked((bits1 as usize) & LIT_MASK) }
+                                        as usize;
+                                if l2 & 0x8000_0000 != 0 {
+                                    let off = l2 & 0xffff;
+                                    let mask = (l2 >> 16) & 0x7fff;
+                                    let index = off + (((bits1 >> LIT_BITS) as usize) & mask);
+                                    debug_assert!(index < LIT_TABLE);
+                                    l2 = unsafe { *lit.get_unchecked(index) } as usize;
+                                }
+                                let sym2 = l2 >> 16;
+                                let lbits2 = l2 & 255;
+                                if sym2 < 256 {
+                                    // SAFETY: written <= sym_len - 257 after the
+                                    // increment above.
+                                    unsafe { *sym_ptr.add(written) = sym2 as u16; }
+                                    written += 1;
+                                    let total = lbits + lbits2;
+                                    pos = pos1 + lbits2;
+                                    hold = (bits1 >> lbits2) | (ahead << (avail - total));
+                                    avail = 64 - (pos & 7);
+                                    continue;
+                                }
+                                pos = pos1;
+                                hold = bits1 | (ahead << (avail - lbits));
+                                avail = 64 - (pos & 7);
+                                continue;
+                            }
+                            if sym == 256 {
+                                bits.pos = pos + lbits;
+                                eob = true;
+                                break;
+                            }
+                            let extra = (l >> 8) & 255;
+                            let len = sym - 254
+                                + (((hold >> (lbits - extra)) & ((1 << extra) - 1)) as usize);
+                            let bits1 = hold >> lbits;
+                            debug_assert!(((bits1 as usize) & DIST_MASK) < DIST_TABLE);
+                            let mut d =
+                                unsafe { *dist.get_unchecked((bits1 as usize) & DIST_MASK) }
+                                    as usize;
+                            if d & 0x8000_0000 != 0 {
+                                let off = d & 0xffff;
+                                let mask = (d >> 16) & 0x7fff;
+                                let index = off + (((bits1 >> DIST_BITS) as usize) & mask);
+                                debug_assert!(index < DIST_TABLE);
+                                d = unsafe { *dist.get_unchecked(index) } as usize;
+                            }
+                            let dbits = d & 255;
+                            let de = (d >> 8) & 255;
+                            let back =
+                                (d >> 16) + (((bits1 >> (dbits - de)) & ((1 << de) - 1)) as usize);
+                            let total = lbits + dbits;
+                            pos += total;
+                            hold = (bits1 >> dbits) | (ahead << (avail - total));
+                            avail = 64 - (pos & 7);
+                            if offset == 0 && back > written - WINDOW {
+                                return None;
+                            }
+                            if back > written {
+                                return None;
+                            }
+                            let from = written - back;
+                            // At least 258 slots remain. Short non-repeating
+                            // matches can copy fixed vectors and commit just len.
+                            // Require the full vector distance so the copies never
+                            // overlap and lower to inline loads/stores, not memmove.
+                            let src = unsafe { sym_ptr.add(from) };
+                            let dst = unsafe { sym_ptr.add(written) };
+                            if len <= 8 && back >= 8 {
+                                unsafe {
+                                    core::ptr::copy_nonoverlapping(src, dst, 8);
+                                }
+                            } else if len <= 16 && back >= 16 {
+                                unsafe {
+                                    core::ptr::copy_nonoverlapping(src, dst, 16);
+                                }
+                            } else if len <= 32 && back >= 32 {
+                                unsafe {
+                                    core::ptr::copy_nonoverlapping(src, dst, 32);
+                                }
+                            } else if back >= len {
+                                let mut k = 0;
+                                while k + 8 <= len {
+                                    unsafe {
+                                        core::ptr::copy_nonoverlapping(
+                                            src.add(k),
+                                            dst.add(k),
+                                            8,
+                                        );
+                                    }
+                                    k += 8;
+                                }
+                                while k < len {
+                                    unsafe {
+                                        *dst.add(k) = *src.add(k);
+                                    }
+                                    k += 1;
+                                }
+                            } else {
+                                for j in 0..len {
+                                    unsafe {
+                                        *dst.add(j) = *src.add(j);
+                                    }
+                                }
+                            }
+                            written += len;
+                            continue;
+                        }
+                        if eob {
+                            break 'symbols;
+                        }
+                        bits.pos = pos;
+                        if written > sym_limit {
+                            continue 'symbols;
+                        }
+                        // Last 16 bytes: fall back to a checked reload when
+                        // fewer bits remain.
+                        if avail < 20 {
+                            hold = u64::from_le_bytes(
+                                *bytes.get(pos >> 3..)?.first_chunk::<8>()?,
+                            ) >> (pos & 7);
+                            avail = 64 - (pos & 7);
+                        }
+                        let mut l = self.lit[(hold as usize) & LIT_MASK] as usize;
+                        if l & 0x8000_0000 != 0 {
+                            let off = l & 0xffff;
+                            let mask = (l >> 16) & 0x7fff;
+                            l = self.lit[off + (((hold >> LIT_BITS) as usize) & mask)] as usize;
+                        }
+                        let sym = l >> 16;
+                        let lbits = l & 255;
+                        if sym < 256 {
+                            self.symbols[written] = sym as u16;
+                            written += 1;
+                            hold >>= lbits;
+                            pos += lbits;
+                            avail -= lbits;
+                            continue 'symbols;
+                        }
+                        if sym == 256 {
+                            bits.pos = pos + lbits;
+                            break 'symbols;
+                        }
+                        let extra = (l >> 8) & 255;
+                        let len = sym - 254
+                            + (((hold >> (lbits - extra)) & ((1 << extra) - 1)) as usize);
+                        hold >>= lbits;
+                        pos += lbits;
+                        avail -= lbits;
+                        // A distance code and its extra bits use at most 28 bits.
+                        if avail < 28 {
+                            hold = u64::from_le_bytes(
+                                *bytes.get(pos >> 3..)?.first_chunk::<8>()?,
+                            ) >> (pos & 7);
+                            avail = 64 - (pos & 7);
+                        }
+                        let mut d = self.dist[(hold as usize) & DIST_MASK] as usize;
+                        if d & 0x8000_0000 != 0 {
+                            let off = d & 0xffff;
+                            let mask = (d >> 16) & 0x7fff;
+                            d = self.dist[off + (((hold >> DIST_BITS) as usize) & mask)] as usize;
+                        }
+                        let dbits = d & 255;
+                        let de = (d >> 8) & 255;
+                        let back = (d >> 16)
+                            + (((hold >> (dbits - de)) & ((1 << de) - 1)) as usize);
+                        hold >>= dbits;
+                        pos += dbits;
+                        avail -= dbits;
+                        if offset == 0 && back > written - WINDOW {
+                            return None;
+                        }
+                        if back > written {
+                            return None;
+                        }
+                        let from = written - back;
+                        // At least 258 slots remain. Short non-repeating
+                        // matches can copy fixed vectors and commit just len.
+                        // Require the full vector distance so the copies never
+                        // overlap and lower to inline loads/stores, not memmove.
+                        let sym_ptr = self.symbols.as_mut_ptr();
+                        let src = unsafe { sym_ptr.add(from) };
+                        let dst = unsafe { sym_ptr.add(written) };
+                        if len <= 8 && back >= 8 {
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(src, dst, 8);
+                            }
+                        } else if len <= 16 && back >= 16 {
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(src, dst, 16);
+                            }
+                        } else if len <= 32 && back >= 32 {
+                            unsafe {
+                                core::ptr::copy_nonoverlapping(src, dst, 32);
+                            }
+                        } else if back >= len {
+                            let mut k = 0;
+                            while k + 8 <= len {
+                                unsafe {
+                                    core::ptr::copy_nonoverlapping(src.add(k), dst.add(k), 8);
+                                }
+                                k += 8;
+                            }
+                            while k < len {
+                                unsafe {
+                                    *dst.add(k) = *src.add(k);
+                                }
+                                k += 1;
+                            }
+                        } else {
+                            for j in 0..len {
+                                unsafe {
+                                    *dst.add(j) = *src.add(j);
+                                }
+                            }
+                        }
+                        written += len;
+                        continue 'symbols;
+                    }
+                    if bits.pos > n * 8 {
+                        return None;
+                    }
+                    checkpoints.push_back((written - WINDOW, offset + bits.pos / 8));
+                    if header & 1 != 0 {
+                        let trailer = bytes[..n].get(bits.pos.div_ceil(8)..)?.first_chunk::<4>()?;
+                        return Some(Piece {
+                            start: offset * 8 + first,
+                            end: offset * 8 + bits.pos,
+                            len: written - WINDOW,
+                            trailer: Some(u32::from_be_bytes(*trailer)),
+                            checkpoints: std::mem::take(checkpoints),
+                        });
+                    }
+                    if bits.pos >= self.step * 8 && (bits.peek()? & 0x1f06) == 0x1d04 {
+                        // A compressed offset alone says nothing about available
+                        // history (there may be empty blocks). Don't seed the
+                        // next worker until all 32 KiB are real decoded bytes.
+                        if offset == 0 && written - WINDOW < WINDOW {
+                            return None;
+                        }
+                        return Some(Piece {
+                            start: offset * 8 + first,
+                            end: offset * 8 + bits.pos,
+                            len: written - WINDOW,
+                            trailer: None,
+                            checkpoints: std::mem::take(checkpoints),
+                        });
+                    }
+                }
+            }
+        }
+
+        struct Piece {
+            start: usize,
+            end: usize,
+            len: usize,
+            trailer: Option<u32>,
+            checkpoints: VecDeque<(usize, usize)>,
+        }
+
+        // Independent Adler-32 contribution, starting with both sums zero.
+        // 5552 bytes is the largest group safe for the running u32 sum.
+        // Vector paths process 16 bytes per step, accumulating per-lane
+        // totals and local weights, then combine them once per block.
+        #[cfg(not(any(
+            all(target_arch = "aarch64", target_endian = "little"),
+            all(target_arch = "x86_64", target_endian = "little")
+        )))]
+        fn checksum(bytes: &[u8]) -> (u32, u32) {
+            checksum_scalar(bytes)
+        }
+
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        fn checksum(bytes: &[u8]) -> (u32, u32) {
+            // SAFETY: the callee enables NEON, which aarch64 provides.
+            unsafe { checksum_neon(bytes) }
+        }
+
+        #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+        fn checksum(bytes: &[u8]) -> (u32, u32) {
+            checksum_sse2(bytes)
+        }
+
+        #[cfg(any(
+            test,
+            not(any(
+                all(target_arch = "aarch64", target_endian = "little"),
+                all(target_arch = "x86_64", target_endian = "little")
+            ))
+        ))]
+        fn checksum_scalar(bytes: &[u8]) -> (u32, u32) {
+            let (mut a, mut b) = (0u32, 0u32);
+            for block in bytes.chunks(5552) {
+                let (groups, tail) = block.as_chunks::<32>();
+                let mut sum = [0u16; 32];
+                let mut weighted = [0u32; 32];
+                for group in groups {
+                    for i in 0..32 {
+                        weighted[i] += u32::from(sum[i]);
+                        sum[i] += u16::from(group[i]);
+                    }
+                }
+                b += a * (groups.len() as u32 * 32);
+                for i in 0..32 {
+                    b += weighted[i] * 32 + u32::from(sum[i]) * (32 - i as u32);
+                    a += u32::from(sum[i]);
+                }
+                for &v in tail {
+                    a += u32::from(v);
+                    b += a;
+                }
+                a %= 65521;
+                b %= 65521;
+            }
+            (a, b)
+        }
+
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        #[target_feature(enable = "neon")]
+        unsafe fn checksum_neon(bytes: &[u8]) -> (u32, u32) {
+            use core::arch::aarch64::*;
+            let (mut a, mut b) = (0u32, 0u32);
+            unsafe {
+                let weights_hi: [u8; 8] = [16, 15, 14, 13, 12, 11, 10, 9];
+                let weights_lo: [u8; 8] = [8, 7, 6, 5, 4, 3, 2, 1];
+                let w_hi = vld1_u8(weights_hi.as_ptr());
+                let w_lo = vld1_u8(weights_lo.as_ptr());
+                for block in bytes.chunks(5552) {
+                    let chunks = block.len() / 16;
+                    let mut prefix = vdupq_n_u32(0);
+                    let mut weighted = vdupq_n_u32(0);
+                    let mut local = vdupq_n_u32(0);
+                    for chunk in block[..chunks * 16].chunks_exact(16) {
+                        let v = vld1q_u8(chunk.as_ptr());
+                        let quad = vpaddlq_u16(vpaddlq_u8(v));
+                        weighted = vaddq_u32(weighted, prefix);
+                        prefix = vaddq_u32(prefix, quad);
+                        let prod = vaddq_u16(
+                            vmull_u8(vget_low_u8(v), w_hi),
+                            vmull_u8(vget_high_u8(v), w_lo),
+                        );
+                        local = vpadalq_u16(local, prod);
+                    }
+                    let s_chunks = vaddvq_u32(prefix);
+                    let w_chunks = vaddvq_u32(weighted);
+                    let l_chunks = vaddvq_u32(local);
+                    let mut block_a = a + s_chunks;
+                    let mut block_b =
+                        b + (chunks as u32 * 16) * a + 16 * w_chunks + l_chunks;
+                    for &v in &block[chunks * 16..] {
+                        block_a += u32::from(v);
+                        block_b += block_a;
+                    }
+                    a = block_a % 65521;
+                    b = block_b % 65521;
+                }
+            }
+            (a, b)
+        }
+
+        #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+        fn checksum_sse2(bytes: &[u8]) -> (u32, u32) {
+            use core::arch::x86_64::*;
+            let (mut a, mut b) = (0u32, 0u32);
+            unsafe {
+                let zero = _mm_setzero_si128();
+                let w_lo = _mm_setr_epi16(16, 15, 14, 13, 12, 11, 10, 9);
+                let w_hi = _mm_setr_epi16(8, 7, 6, 5, 4, 3, 2, 1);
+                let ones = _mm_set1_epi16(1);
+                for block in bytes.chunks(5552) {
+                    let chunks = block.len() / 16;
+                    let mut prefix = zero;
+                    let mut weighted = zero;
+                    let mut local = zero;
+                    for chunk in block[..chunks * 16].chunks_exact(16) {
+                        let v = _mm_loadu_si128(chunk.as_ptr().cast());
+                        let sad = _mm_sad_epu8(v, zero);
+                        weighted = _mm_add_epi64(weighted, prefix);
+                        prefix = _mm_add_epi64(prefix, sad);
+                        let prod = _mm_add_epi16(
+                            _mm_mullo_epi16(_mm_unpacklo_epi8(v, zero), w_lo),
+                            _mm_mullo_epi16(_mm_unpackhi_epi8(v, zero), w_hi),
+                        );
+                        local = _mm_add_epi32(local, _mm_madd_epi16(prod, ones));
+                    }
+                    let s_chunks = sum_u64x2(prefix) as u32;
+                    let w_chunks = sum_u64x2(weighted) as u32;
+                    let l_chunks = sum_u32x4(local);
+                    let mut block_a = a + s_chunks;
+                    let mut block_b =
+                        b + (chunks as u32 * 16) * a + 16 * w_chunks + l_chunks;
+                    for &v in &block[chunks * 16..] {
+                        block_a += u32::from(v);
+                        block_b += block_a;
+                    }
+                    a = block_a % 65521;
+                    b = block_b % 65521;
+                }
+            }
+            (a, b)
+        }
+
+        #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+        fn sum_u64x2(v: core::arch::x86_64::__m128i) -> u64 {
+            use core::arch::x86_64::*;
+            unsafe {
+                let lo = _mm_cvtsi128_si64(v) as u64;
+                let hi = _mm_cvtsi128_si64(_mm_unpackhi_epi64(v, v)) as u64;
+                lo + hi
+            }
+        }
+
+        #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+        fn sum_u32x4(v: core::arch::x86_64::__m128i) -> u32 {
+            use core::arch::x86_64::*;
+            unsafe {
+                let lo = _mm_cvtsi128_si64(v) as u64;
+                let hi = _mm_cvtsi128_si64(_mm_unpackhi_epi64(v, v)) as u64;
+                (lo as u32) + ((lo >> 32) as u32) + (hi as u32) + ((hi >> 32) as u32)
+            }
+        }
+
+        fn resolve(out: &mut [u8], symbols: &[u16], history: &[u8]) {
+            let map: &[u8; 65536] = history.try_into().unwrap();
+            for (d, &v) in out.iter_mut().zip(symbols) {
+                *d = map[usize::from(v)];
+            }
+        }
+
+        fn resolve_extend(out: &mut Vec<u8>, symbols: &[u16], history: &[u8]) {
+            let map: &[u8; 65536] = history.try_into().unwrap();
+            let len = symbols.len();
+            out.reserve(len);
+            let old = out.len();
+            let dst = &mut out.spare_capacity_mut()[..len];
+            let mut i = 0;
+            let n4 = len & !3;
+            while i < n4 {
+                dst[i].write(map[usize::from(symbols[i])]);
+                dst[i + 1].write(map[usize::from(symbols[i + 1])]);
+                dst[i + 2].write(map[usize::from(symbols[i + 2])]);
+                dst[i + 3].write(map[usize::from(symbols[i + 3])]);
+                i += 4;
+            }
+            while i < len {
+                dst[i].write(map[usize::from(symbols[i])]);
+                i += 1;
+            }
+            // SAFETY: we reserved `len` bytes and initialized all `len` entries in `spare_capacity_mut()[..len]`.
+            unsafe {
+                out.set_len(old + len);
+            }
+        }
+
+        // All u16 indices are safe, with literals mapping to themselves.
+        // The following WINDOW entries are supplied by the preceding job.
+        fn alphabet() -> Vec<u8> {
+            let mut dict = vec![0; 65536];
+            for (i, byte) in dict[..256].iter_mut().enumerate() {
+                *byte = i as u8;
+            }
+            dict
+        }
+
+        struct History {
+            end: usize,
+            window: Vec<u8>,
+        }
+
+        struct Job {
+            offset: usize,
+            before: mpsc::Receiver<History>,
+            after: mpsc::Sender<History>,
+            result: mpsc::Sender<Output>,
+            buf: Vec<u8>,
+            checkpoints: VecDeque<(usize, usize)>,
+        }
+
+        struct Output {
+            data: Vec<u8>,
+            sum: (u32, u32),
+            piece: Piece,
+            spill: Option<(Vec<u16>, Vec<u8>)>,
+        }
+
+        impl Job {
+            fn run(mut self, scratch: &mut Scratch, file: &PdfData, range: Range<usize>) -> Option<()> {
+                let piece = scratch.expand(file, range, self.offset, &mut self.checkpoints)?;
+                if let Some((_, bytes)) = &mut scratch.small {
+                    std::mem::swap(bytes, &mut self.buf);
+                }
+                let symbols = &scratch.symbols[WINDOW..WINDOW + piece.len];
+                // Only the last window is serial. Pass it down the chain
+                // before resolving the rest of this job and its checksum.
+                let History { end, window } = self.before.recv().ok()?;
+                if end != piece.start {
+                    return None;
+                }
+                let split = piece.len.saturating_sub(WINDOW);
+                let count = piece.len.min(WINDOW);
+                resolve(&mut scratch.tail[..count], &symbols[split..], &window);
+                if piece.trailer.is_none() {
+                    let mut next = std::mem::take(&mut scratch.window);
+                    next[256..256 + WINDOW - count].copy_from_slice(&window[256 + count..256 + WINDOW]);
+                    next[256 + WINDOW - count..256 + WINDOW].copy_from_slice(&scratch.tail[..count]);
+                    self.after
+                        .send(History {
+                            end: piece.end,
+                            window: next,
+                        })
+                        .ok()?;
+                }
+                self.buf.clear();
+                self.buf.reserve(piece.len);
+                resolve_extend(&mut self.buf, &symbols[..split], &window);
+                self.buf.extend_from_slice(&scratch.tail[..count]);
+                scratch.window = window;
+                let sum = checksum(&self.buf);
+                let spill = scratch
+                    .small
+                    .take()
+                    .map(|(small, bytes)| (std::mem::replace(&mut scratch.symbols, small), bytes));
+                let baseline = WINDOW + scratch.capacity + 258;
+                if scratch.symbols.len() > WINDOW + 1024 * 1024 + 258 {
+                    scratch.symbols.truncate(baseline);
+                    scratch.symbols.shrink_to_fit();
+                }
+                let _ = self.result.send(Output {
+                    data: self.buf,
+                    sum,
+                    piece,
+                    spill,
+                });
+                Some(())
+            }
+        }
+
+        // A fixed number of in-flight pieces, each with a one-shot result.
+        // Jobs enter the shared queue in order, so a job can only wait on
+        // one already running. Failure drops its window sender, waking its
+        // successor; dropping the pool closes the queue and joins every worker.
+        pub(crate) struct Pool {
+            workers: Vec<thread::JoinHandle<()>>,
+            spare: Overflow,
+            jobs: Option<mpsc::Sender<Job>>,
+            pending: VecDeque<mpsc::Receiver<Output>>,
+            history: Option<mpsc::Receiver<History>>,
+            next: usize,
+            step: usize,
+            length: usize,
+            current: Option<Output>,
+            used: usize,
+            a: u32,
+            b: u32,
+            pub(super) consumed: usize,
+            content: bool,
+        }
+
+        impl Drop for Pool {
+            fn drop(&mut self) {
+                self.jobs.take();
+                self.pending.clear();
+                self.history.take();
+                for worker in self.workers.drain(..) {
+                    let _ = worker.join();
+                }
+            }
+        }
+
+        impl Pool {
+            pub(crate) fn content(file: &PdfData, range: Range<usize>) -> Option<Self> {
+                // Only a 32 KiB zlib window with a valid check and no preset dictionary.
+                if range.len() < 2 * 1024 * 1024 {
+                    return None;
+                }
+                let head = file
+                    .as_ref()
+                    .get(range.start..range.start.checked_add(2)?)?;
+                if head[0] != 0x78 || !matches!(head[1], 0x01 | 0x5e | 0x9c | 0xda) {
+                    return None;
+                }
+                Self::new(file, range, true)
+            }
+
+            pub(super) fn image(
+                file: &PdfData,
+                range: Range<usize>,
+            ) -> Option<(Self, std::rc::Rc<dyn Fn()>)> {
+                let check = CHECK.with_borrow(Clone::clone)?;
+                Some((Self::new(file, range, false)?, check))
+            }
+
+            fn new(file: &PdfData, range: Range<usize>, content: bool) -> Option<Self> {
+                // Page operators usually expand to a few hundred KiB per
+                // piece. Start small and grow only a rare piece that needs
+                // more, then shrink the scratch back after resolving it.
+                let (workers, step, capacity, overflow) = if content {
+                    (5, STEP / 2, 512 * 1024, 0)
+                } else {
+                    (8, STEP, USUAL, 2)
+                };
+                if range.len() < step * 4 || *file.as_ref().get(range.start)? != 0x78 {
+                    return None;
+                }
+                let threads = thread::available_parallelism()
+                    .ok()?
+                    .get()
+                    .saturating_sub(1)
+                    .min(workers);
+                if threads < 2
+                    || range.len() < step * threads * 2
+                    || range.len().checked_mul(8).is_none()
+                {
+                    return None;
+                }
+                let (jobs, queue) = mpsc::channel::<Job>();
+                let queue = Arc::new(Mutex::new(queue));
+                let (start, history) = mpsc::channel();
+                start
+                    .send(History {
+                        end: 16,
+                        window: alphabet(),
+                    })
+                    .ok()?;
+                let spare: Overflow = Arc::new(Mutex::new(
+                    (0..overflow)
+                        .map(|_| (vec![0; WINDOW + MAX + 258], Vec::with_capacity(MAX + 258)))
+                        .collect(),
+                ));
+                let mut pool = Self {
+                    spare: spare.clone(),
+                    workers: Vec::new(),
+                    jobs: Some(jobs),
+                    pending: VecDeque::new(),
+                    history: Some(history),
+                    next: 0,
+                    step,
+                    length: range.len(),
+                    current: None,
+                    used: 0,
+                    a: 1,
+                    b: 0,
+                    consumed: 2,
+                    content,
+                };
+
+                for _ in 0..threads {
+                    let spare = spare.clone();
+                    let queue = queue.clone();
+                    let file = file.clone();
+                    let range = range.clone();
+                    pool.workers.push(
+                        thread::Builder::new()
+                            .spawn(move || {
+                                let mut scratch = Scratch::new(spare, step, capacity, content);
+                                loop {
+                                    let Ok(job) = queue.lock().unwrap().recv() else {
+                                        break;
+                                    };
+                                    if job.run(&mut scratch, &file, range.clone()).is_none() {
+                                        break;
+                                    }
+                                }
+                            })
+                            .ok()?,
+                    );
+                }
+                let (inflight, initial) = if content {
+                    (threads + 3, 320 * 1024)
+                } else {
+                    (threads + 2, capacity)
+                };
+                for _ in 0..inflight {
+                    pool.schedule(Vec::with_capacity(initial), VecDeque::new())?;
+                }
+                Some(pool)
+            }
+
+            fn schedule(
+                &mut self,
+                buf: Vec<u8>,
+                checkpoints: VecDeque<(usize, usize)>,
+            ) -> Option<()> {
+                if self.next >= self.length {
+                    return Some(());
+                }
+                let (tx, rx) = mpsc::channel();
+                let (result, ready) = mpsc::channel();
+                if self.jobs
+                    .as_ref()?
+                    .send(Job {
+                        offset: self.next,
+                        before: self.history.replace(rx)?,
+                        after: tx,
+                        result,
+                        buf,
+                        checkpoints,
+                    })
+                    .is_err()
+                {
+                    // The final block can precede trailing bytes. Workers
+                    // beyond it have already exited; still drain ready results.
+                    self.next = self.length;
+                    return Some(());
+                }
+                self.pending.push_back(ready);
+                self.next += self.step;
+                Some(())
+            }
+
+            fn advance(&mut self) -> Option<()> {
+                if let Some(output) = self.current.take() {
+                    let Output {
+                        data,
+                        piece,
+                        spill,
+                        ..
+                    } = output;
+                    let mut buf = if let Some((large, small)) = spill {
+                        self.spare.lock().ok()?.push((large, data));
+                        small
+                    } else {
+                        data
+                    };
+                    if self.content && buf.capacity() > 1024 * 1024 {
+                        buf.clear();
+                        buf.shrink_to(512 * 1024);
+                    }
+                    self.schedule(buf, piece.checkpoints)?;
+                }
+                let output = self.pending.pop_front()?.recv().ok()?;
+                self.b = (self.b + self.a * (output.data.len() % 65521) as u32 + output.sum.1) % 65521;
+                self.a = (self.a + output.sum.0) % 65521;
+                if let Some(trailer) = output.piece.trailer
+                    && trailer != (self.b << 16 | self.a)
+                {
+                    return None;
+                }
+                self.used = 0;
+                self.current = Some(output);
+                Some(())
+            }
+
+            // A short read means a verified end of stream. None invalidates the
+            // entire request, including any bytes copied before a failed seam.
+            pub(crate) fn read(&mut self, mut out: &mut [u8]) -> Option<usize> {
+                let requested = out.len();
+                while !out.is_empty() {
+                    if self
+                        .current
+                        .as_ref()
+                        .is_none_or(|c| c.data.len() == self.used)
+                    {
+                        if self.current.as_ref().is_some_and(|c| c.piece.trailer.is_some()) {
+                            break;
+                        }
+                        self.advance()?;
+                    }
+                    let current = self.current.as_mut()?;
+                    let n = out.len().min(current.data.len() - self.used);
+                    out[..n].copy_from_slice(&current.data[self.used..self.used + n]);
+                    self.used += n;
+                    out = &mut out[n..];
+                    // Consume each boundary once, even for one-byte rows
+                    // following a long sequence of empty blocks.
+                    while let Some(&(end, pos)) = current.piece.checkpoints.front() {
+                        if end >= self.used {
+                            break;
+                        }
+                        self.consumed = pos;
+                        current.piece.checkpoints.pop_front();
+                    }
+                }
+                Some(requested - out.len())
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::{checksum, checksum_scalar};
+
+            fn check(bytes: &[u8]) {
+                assert_eq!(checksum(bytes), checksum_scalar(bytes));
+            }
+
+            #[test]
+            fn checksum_matches_scalar() {
+                check(&[]);
+                for len in 0..=64 {
+                    let data: Vec<u8> = (0..len)
+                        .map(|i| (i as u8).wrapping_mul(37).wrapping_add(len as u8))
+                        .collect();
+                    check(&data);
+                }
+                for len in [5551, 5552, 5553, 11104, 11105] {
+                    let data: Vec<u8> = (0..len)
+                        .map(|i| (i as u8).wrapping_mul(131).wrapping_add((i >> 8) as u8))
+                        .collect();
+                    check(&data);
+                }
+                let mut seed = 0x1234_5678u32;
+                let mut random = Vec::with_capacity(256 * 1024);
+                for _ in 0..256 * 1024 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    random.push(seed as u8);
+                }
+                check(&random);
+                check(&vec![0xff; 256 * 1024]);
+                check(&vec![0; 256 * 1024]);
+            }
+        }
+    }
+
+    /// A replayable row source. A shading outlives its stream dictionary; retain
+    /// the file and byte range rather than copying the (possibly very large) stream.
+    #[cfg(feature = "unsafe")]
+    #[derive(Debug)]
+    pub struct FlateRows {
+        file: crate::PdfData,
+        range: core::ops::Range<usize>,
+        stride: usize,
+        predictor: Option<(BytesPerPixel, bool)>,
+    }
+
+    #[cfg(feature = "unsafe")]
+    impl FlateRows {
+        pub(crate) fn new(
+            file: crate::PdfData,
+            range: core::ops::Range<usize>,
+            params: &Dict<'_>,
+            stride: usize,
+        ) -> Option<Self> {
+            // Raw DEFLATE and damaged streams need the ordinary decoder's fallbacks.
+            let &[cmf, flg] = file.as_ref().get(range.clone())?.first_chunk::<2>()?;
+            if cmf & 15 != 8 || cmf >> 4 > 7 || flg & 32 != 0 || !u16::from_be_bytes([cmf, flg]).is_multiple_of(31) {
+                return None;
+            }
+            if stride == 0 || stride > crate::max_decoded_len() || stride > range.len().saturating_mul(258 * 4) {
+                return None;
+            }
+            let p = PredictorParams::from_params(params);
+            let predictor = match p.predictor {
+                1 => None,
+                2 if p.bits_per_component == 8 => Some(false),
+                10..=15 if matches!(p.bits_per_component, 1 | 2 | 4 | 8 | 16) => Some(true),
+                _ => return None,
+            };
+            let predictor = if let Some(png) = predictor {
+                if p.row_length_in_bytes()? != stride {
+                    return None;
+                }
+                Some((BytesPerPixel::from_row_len(stride, p.bits_per_pixel().div_ceil(8))?, png))
+            } else {
+                None
+            };
+            Some(Self { file, range, stride, predictor })
+        }
+
+        /// Reject impossible dimensions before planning a reduction. A DEFLATE
+        /// length/distance pair emits at most 258 bytes for at least two bits.
+        pub fn fits_image(&self, width: u32, height: u32) -> bool {
+            let bytes = (self.stride as u64).saturating_mul(u64::from(height));
+            let input = self.range.len() as u64;
+            if bytes > crate::max_decoded_len() as u64 {
+                return self.row_cost(width).saturating_mul(u64::from(height)) <= input;
+            }
+            bytes <= input.saturating_mul(258 * 4)
+        }
+
+        fn row_cost(&self, width: u32) -> u64 {
+            u64::from(width).max(self.stride.div_ceil(3) as u64)
+        }
+
+        /// Allow bounded speculative inflation during a synchronous image
+        /// reduction. Opt in only on the rendering thread; nested scopes and
+        /// cancellation restore the previous setting even on unwind.
+        pub fn parallel_reduction<T>(_check: impl Fn() + 'static, run: impl FnOnce() -> T) -> T {
+            #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+            let _reset = {
+                struct Reset(Option<std::rc::Rc<dyn Fn()>>);
+                impl Drop for Reset {
+                    fn drop(&mut self) {
+                        parallel::CHECK.replace(self.0.take());
+                    }
+                }
+                Reset(parallel::CHECK.replace(Some(std::rc::Rc::new(_check))))
+            };
+            run()
+        }
+
+        /// Begin decoding at the first row.
+        pub fn reader(&self) -> FlateReader<'_> {
+            FlateReader {
+                source: self,
+                decoder: flate2::bufread::ZlibDecoder::new(self.file.reader(self.range.clone())),
+                #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+                parallel: if self.predictor.is_none() {
+                    parallel::Pool::image(&self.file, self.range.clone())
+                } else {
+                    None
+                },
+                #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+                emitted: 0,
+                previous: Vec::new(),
+                limit: crate::max_decoded_len() as u64,
+            }
+        }
+    }
+
+    /// A forward-only Flate decoder retaining at most one predictor row.
+    #[cfg(feature = "unsafe")]
+    pub struct FlateReader<'a> {
+        source: &'a FlateRows,
+        decoder: flate2::bufread::ZlibDecoder<Box<dyn std::io::BufRead + 'a>>,
+        #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+        parallel: Option<(parallel::Pool, std::rc::Rc<dyn Fn()>)>,
+        #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+        emitted: u64,
+        previous: Vec<u8>,
+        limit: u64,
+    }
+
+    #[cfg(feature = "unsafe")]
+    impl FlateReader<'_> {
+        /// Read one complete row within the usual stream limit.
+        /// `false` is the end of the rows or the budget. On a format error,
+        /// the caller can retry with the ordinary decoder's recovery paths.
+        pub fn read_row(&mut self, row: &mut [u8]) -> std::io::Result<bool> {
+            match self.read(row, 0) {
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+                result => result,
+            }
+        }
+
+        /// For immediate reduction only: past the ordinary stream budget allow
+        /// one RGB pixel per *consumed* input byte. Thus a large file can be
+        /// reduced in strips but neither dimensions nor trailing padding give
+        /// a small compressed bomb unbounded work. Never retain these pixels.
+        pub fn read_image_row(&mut self, row: &mut [u8], width: u32) -> Option<()> {
+            self.read(row, self.source.row_cost(width)).ok()?.then_some(())
+        }
+
+        fn read(&mut self, row: &mut [u8], width: u64) -> std::io::Result<bool> {
+            use std::io::Read;
+            let stride = self.source.stride;
+            if row.len() != stride {
+                return Ok(false);
+            }
+            #[cfg(all(target_pointer_width = "64", not(target_arch = "wasm32")))]
+            if let Some((pool, check)) = self.parallel.as_mut() {
+                let end = self.emitted.saturating_add(stride as u64);
+                let cost = (end / stride as u64).saturating_mul(width);
+                if end > self.limit && (width == 0 || cost > self.source.range.len() as u64) {
+                    return Ok(false);
+                }
+                // Only complete blocks count towards the expansion allowance.
+                // If that lower bound is inconclusive, or a seam fails to
+                // validate, replay through the usual decoder at this row.
+                if pool.read(row) == Some(stride)
+                    && (end <= self.limit || cost <= pool.consumed as u64)
+                {
+                    self.emitted = end;
+                    return Ok(true);
+                }
+                let check = check.clone();
+                self.parallel = None;
+                // Replay can span gigabytes. Reuse the caller's row, checking
+                // for cancellation at least as often as normal reduction.
+                let mut remaining = self.emitted;
+                while remaining != 0 {
+                    check();
+                    let n = remaining.min(stride as u64).min(64 * 1024) as usize;
+                    self.decoder.read_exact(&mut row[..n])?;
+                    remaining -= n as u64;
+                }
+            }
+            let png = matches!(self.source.predictor, Some((_, true)));
+            let bytes = stride as u64 + u64::from(png);
+            let end = self.decoder.total_out().saturating_add(bytes);
+            if end > self.limit {
+                let rows = end / bytes;
+                if width == 0 || rows.saturating_mul(width) > self.source.range.len() as u64 {
+                    return Ok(false);
+                }
+            }
+            let mut tag = [1]; // TIFF horizontal differencing is PNG Sub for 8-bit components.
+            if png {
+                self.decoder.read_exact(&mut tag)?;
+            }
+            self.decoder.read_exact(row)?;
+            if end > self.limit && (end / bytes) * width > self.decoder.total_in() {
+                return Ok(false);
+            }
+            if let Some((bpp, _)) = self.source.predictor {
+                if let Some(filter) = RowFilter::from_u8(tag[0]) {
+                    png::unfilter(filter, bpp, &self.previous, row);
+                }
+                if png {
+                    self.previous.clear();
+                    self.previous.extend_from_slice(row);
+                }
+            }
+            Ok(true)
+        }
     }
 
     /// Ported from <https://github.com/mozilla/pdf.js/blob/master/src/core/flate_stream.js>

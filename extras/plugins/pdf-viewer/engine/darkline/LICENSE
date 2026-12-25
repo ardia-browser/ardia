@@ -5,5 +5,5 @@ Darkline is dual-licensed under either of
 
 at your option. SPDX-License-Identifier: MIT OR Apache-2.0
 
-This directory is a fork of Darkline (crates core, pdf3d, ops, export, ocr and the patched
-hayro and zune-jpeg crates under vendor/), carried by Ardia for the PDF Viewer plugin.
+This directory is a fork of Darkline (crates core, pdf3d, ops, sign, export, ocr and the patched
+hayro, zune-jpeg, vello and keystore crates under vendor/), carried by Ardia for the PDF Viewer plugin.

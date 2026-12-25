@@ -92,7 +92,14 @@ impl CacheKey for StencilImage<'_, '_> {
 /// A raster image.
 pub struct RasterImage<'a>(pub(crate) ImageXObject<'a>);
 
-impl RasterImage<'_> {
+pub use crate::x_object::ImageRows;
+
+impl<'a> RasterImage<'a> {
+    /// Opaque, single-Flate images can be colour-converted one scanline at a time.
+    pub fn flate_rows(&self) -> Option<ImageRows<'_, 'a>> {
+        ImageRows::new(&self.0)
+    }
+
     /// Perform some operation with the RGB and alpha channel of the image.
     ///
     /// The second argument allows you to give the image decoder a hint for
@@ -115,6 +122,13 @@ impl RasterImage<'_> {
     /// This allows you to get access to the raw encoded image data, without doing any decoding.
     pub fn stream(&self) -> &Stream<'_> {
         self.0.stream()
+    }
+
+    /// Patched: whether what `with_rgba` gives depends only on the image object and the target
+    /// size (`cache_key` and the size key it), so a device can keep it for another draw: no
+    /// transfer function from the graphics state, and not an inline image.
+    pub fn reusable(&self) -> bool {
+        self.0.transfer_function.is_none() && self.0.stream.dict().obj_id().is_some()
     }
 
     // These are hidden since clients are supposed to call get the

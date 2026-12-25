@@ -4,7 +4,7 @@ use crate::generated::{glyph_names, metrics, standard, symbol, win_ansi, zapf_di
 use crate::program::FontProgram;
 use crate::true_type::{Width, read_encoding, read_widths};
 use crate::{
-    Encoding, FontQuery, glyph_name_to_unicode, normalized_glyph_name, stretch_factor,
+    Encoding, FallbackFontQuery, FontQuery, glyph_fit, glyph_name_to_unicode, normalized_glyph_name,
     strip_subset_prefix,
 };
 use hayro_cmap::BfString;
@@ -50,6 +50,20 @@ pub enum StandardFont {
 /// [`StandardFont`]'s order.
 #[cfg(all(feature = "external-fonts", not(feature = "embed-fonts")))]
 static EXTERNAL: std::sync::OnceLock<[crate::FontData; 14]> = std::sync::OnceLock::new();
+
+// A Differences array can name the same character differently from the bundled
+// font and its metrics. Keep the original name for text extraction.
+fn standard_name(name: &str) -> &str {
+    match name {
+        "verticalbar" => "bar",
+        "overscore" => "macron",
+        "mu1" => "mu",
+        "middot" => "periodcentered",
+        "nonbreakingspace" => "space",
+        "softhyphen" => "hyphen",
+        _ => normalized_glyph_name(name),
+    }
+}
 
 impl StandardFont {
     /// Its place in `assets/`'s packed order (`install_standard_fonts`).
@@ -216,7 +230,7 @@ impl StandardFont {
             return Some(250.0);
         }
 
-        name = normalized_glyph_name(name);
+        name = standard_name(name);
 
         match self {
             Self::Helvetica => metrics::HELVETICA.get(name).copied(),
@@ -278,13 +292,20 @@ impl StandardFont {
 #[derive(Debug)]
 pub(crate) struct StandardKind {
     base_font: StandardFont,
-    pub(crate) program: FontProgram,
+    program: FontProgram,
+    supplement: Option<Box<Supplement>>,
     encoding: Encoding,
     widths: Vec<Width>,
     missing_width: f32,
     fallback: bool,
     code_to_glyph: Box<[GlyphId; 256]>,
     encodings: FxHashMap<u8, String>,
+}
+
+#[derive(Debug)]
+struct Supplement {
+    program: FontProgram,
+    codes: [bool; 256],
 }
 
 impl StandardKind {
@@ -315,6 +336,7 @@ impl StandardKind {
         let mut kind = Self {
             base_font,
             program,
+            supplement: None,
             widths,
             missing_width,
             encodings: encoding_map,
@@ -324,7 +346,47 @@ impl StandardKind {
         };
         kind.code_to_glyph = Box::new(std::array::from_fn(|code| kind.lookup_glyph(code as u8)));
 
+        // A Differences name can have a Unicode value but no outline in the
+        // standard face. Ask the host once, only for those missing letters.
+        if !matches!(base_font, StandardFont::Symbol | StandardFont::ZapfDingBats) {
+            let substitute = std::cell::OnceCell::new();
+            for (&code, name) in &kind.encodings {
+                if kind.map_code(code) != GlyphId::NOTDEF {
+                    continue;
+                }
+                let Some(BfString::Char(ch)) = glyph_name_to_unicode(name, false) else {
+                    continue;
+                };
+                let font = substitute.get_or_init(|| {
+                    let mut query = FallbackFontQuery::new(dict);
+                    query.is_bold |= base_font.is_bold();
+                    query.is_italic |= base_font.is_italic();
+                    query.is_serif |= base_font.is_serif();
+                    query.is_fixed_pitch |= base_font.is_monospace();
+                    loader.resolve(&FontQuery::Fallback(query))
+                });
+                if let Some(program) = font
+                    && let Some(id) = program.cmap_glyph(ch)
+                    && id != GlyphId::NOTDEF
+                {
+                    let extra = kind.supplement.get_or_insert_with(|| Box::new(Supplement {
+                        program: program.clone(),
+                        codes: [false; 256],
+                    }));
+                    extra.codes[code as usize] = true;
+                    kind.code_to_glyph[code as usize] = id;
+                }
+            }
+        }
         Some(kind)
+    }
+
+    fn supplement(&self, code: u8) -> Option<&FontProgram> {
+        self.supplement.as_ref().filter(|s| s.codes[code as usize]).map(|s| &s.program)
+    }
+
+    pub(crate) fn program(&self, code: u8) -> &FontProgram {
+        self.supplement(code).unwrap_or(&self.program)
     }
 
     fn code_to_ps_name(&self, code: u8) -> Option<&str> {
@@ -346,24 +408,28 @@ impl StandardKind {
     fn lookup_glyph(&self, code: u8) -> GlyphId {
         self.code_to_ps_name(code)
             .and_then(|c| {
-                self.program.glyph_by_name(c).or_else(|| {
-                    // If the font doesn't have a POST table, try to map via unicode instead.
-                    glyph_names::get(c)
-                        .and_then(|c| c.chars().next())
-                        .and_then(|c| self.program.cmap_glyph(c))
+                let lookup = |name: &str| {
+                    self.program.glyph_by_name(name).or_else(|| {
+                        let ch = glyph_names::get(name)?.chars().next()?;
+                        self.program.cmap_glyph(ch)
+                    })
+                };
+                lookup(c).or_else(|| {
+                    let alias = standard_name(c);
+                    if alias == c { None } else { lookup(alias) }
                 })
             })
             .unwrap_or(GlyphId::NOTDEF)
     }
 
     // The substitute font might have different metrics than the standard font it
-    // replaces, so its glyphs need to be stretched to the expected widths.
-    pub(crate) fn glyph_stretch(&self, glyph: GlyphId, code: u8) -> f64 {
-        let Some(actual_width) = self.program.advance_width(glyph).or_else(|| {
+    // replaces, so its glyphs need to be fitted to the expected widths.
+    pub(crate) fn glyph_fit(&self, glyph: GlyphId, code: u8) -> kurbo::Affine {
+        let Some(actual_width) = self.program(code).advance_width(glyph).or_else(|| {
             self.code_to_ps_name(code)
                 .and_then(|name| self.base_font.get_width(name))
         }) else {
-            return 1.0;
+            return kurbo::Affine::IDENTITY;
         };
 
         // From my experiments: Most PDF viewers, if they detect a font is a
@@ -374,7 +440,7 @@ impl StandardKind {
         let expected_width = if self.fallback {
             match self.widths.get(code as usize).copied() {
                 Some(Width::Value(w)) => w,
-                _ => return 1.0,
+                _ => return kurbo::Affine::IDENTITY,
             }
         } else if let Some(w) = self
             .code_to_ps_name(code)
@@ -382,10 +448,10 @@ impl StandardKind {
         {
             w
         } else {
-            return 1.0;
+            return kurbo::Affine::IDENTITY;
         };
 
-        stretch_factor(expected_width, actual_width)
+        glyph_fit(expected_width, actual_width)
     }
 
     pub(crate) fn glyph_width(&self, code: u8) -> Option<f32> {
@@ -394,7 +460,8 @@ impl StandardKind {
             Some(Width::Missing) => Some(self.missing_width),
             None => self
                 .code_to_ps_name(code)
-                .and_then(|c| self.base_font.get_width(c)),
+                .and_then(|c| self.base_font.get_width(c))
+                .or_else(|| self.supplement(code)?.advance_width(self.map_code(code))),
         }
     }
 

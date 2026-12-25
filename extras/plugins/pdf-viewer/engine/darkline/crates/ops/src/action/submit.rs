@@ -462,12 +462,12 @@ impl SubmitLookup for SystemLookup {
 
 /// A send through `ureq`, with rustls and the system's trust roots; no cookies, no proxy
 /// credentials, no ambient headers, no redirects of its own and a 30-second ceiling.
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct UreqTransport {
     lookup: std::sync::Arc<dyn SubmitLookup>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl UreqTransport {
     pub fn new(lookup: std::sync::Arc<dyn SubmitLookup>) -> UreqTransport {
         UreqTransport { lookup }
@@ -479,7 +479,7 @@ impl UreqTransport {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl SubmitTransport for UreqTransport {
     fn send(&self, request: &SubmitRequest<'_>) -> Result<SubmitResponse, TransportError> {
         // The transport checks the destination itself too: no caller reaches the network with a
@@ -546,20 +546,20 @@ impl SubmitTransport for UreqTransport {
 /// Resolves a name and refuses every answer that is local or private: `ureq` connects to the
 /// exact address returned, so a name that resolves to `127.0.0.1` or a LAN address never gets a
 /// connection (DNS rebinding), while TLS still checks the certificate against the name.
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 struct SafeResolver {
     lookup: std::sync::Arc<dyn SubmitLookup>,
     refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Debug for SafeResolver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SafeResolver").finish_non_exhaustive()
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl ureq::unversioned::resolver::Resolver for SafeResolver {
     fn resolve(
         &self,
@@ -606,7 +606,7 @@ impl ureq::unversioned::resolver::Resolver for SafeResolver {
 
 /// Send a prepared submit, re-checking every destination (including each redirect) inside this
 /// call: a caller cannot bypass a rule by preparing its own request.
-#[cfg(all(not(target_arch = "wasm32"), feature = "submit"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn send_submit(request: &PreparedSubmit) -> SubmitOutcome {
     send_submit_with(request, &UreqTransport::system())
 }
@@ -1010,7 +1010,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "submit")]
     #[test]
     fn a_name_resolving_to_a_private_address_never_connects() {
         struct Rebinding;

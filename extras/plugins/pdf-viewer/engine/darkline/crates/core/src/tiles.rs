@@ -7,7 +7,7 @@
 
 use crate::document::Document;
 use crate::geom::PixelRect;
-use crate::render::{Bitmap, CancelToken, RenderRequest};
+use crate::render::{Bitmap, CancelToken, PageTheme, RenderRequest};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -28,6 +28,7 @@ pub struct TileKey {
     pub page: u32,
     pub scale_q: u32,
     pub kind: TileKind,
+    pub theme: PageTheme,
     /// The document's layer generation the tile was drawn for (`0`: unversioned, or no layers).
     pub layers: u64,
 }
@@ -42,19 +43,26 @@ impl TileKey {
         self.scale_q as f32 / 256.0
     }
     pub fn tile(doc: u64, page: usize, scale: f32, col: u32, row: u32) -> Self {
-        Self { doc, page: page as u32, scale_q: Self::quantize(scale), kind: TileKind::Tile { col: col as u16, row: row as u16 }, layers: 0 }
+        Self { doc, theme: PageTheme::Original, page: page as u32, scale_q: Self::quantize(scale), kind: TileKind::Tile { col: col as u16, row: row as u16 }, layers: 0 }
     }
     pub fn preview(doc: u64, page: usize, scale: f32) -> Self {
-        Self { doc, page: page as u32, scale_q: Self::quantize(scale), kind: TileKind::Preview, layers: 0 }
+        Self { doc, theme: PageTheme::Original, page: page as u32, scale_q: Self::quantize(scale), kind: TileKind::Preview, layers: 0 }
     }
     /// The key of a tile drawn for layer generation `generation` ([`Document::layer_generation`]).
     pub fn with_layers(mut self, generation: u64) -> Self {
         self.layers = generation;
         self
     }
+    pub fn with_theme(mut self, theme: PageTheme) -> Self {
+        self.theme = theme;
+        self
+    }
     fn request(&self) -> RenderRequest {
         let mut req = RenderRequest::page(self.page as usize, self.scale());
+        req.theme = self.theme;
         req.provisional_ok = true;
+        // The viewer draws notes itself, as markers of one size at any zoom.
+        req.no_zoom = false;
         match self.kind {
             TileKind::Preview => req,
             TileKind::Tile { col, row } => req.region(PixelRect::new(col as u32 * TILE, row as u32 * TILE, TILE, TILE)),
@@ -113,6 +121,8 @@ struct Entry {
 }
 
 struct State {
+    #[cfg(not(feature = "threads"))]
+    last_preview: Option<(u64, PageTheme)>,
     queue: VecDeque<TileJob>,
     in_flight: HashMap<TileKey, CancelToken>,
     cache: HashMap<TileKey, Entry>,
@@ -126,19 +136,44 @@ struct State {
 }
 
 impl State {
-    fn evict(&mut self, keep: &HashSet<TileKey>) {
+    /// The first queued job whose tile isn't being drawn (`only`: that job, if it's first),
+    /// taken off the queue and marked in flight. A tile asked for again while its cancelled
+    /// render still runs waits in the queue until that render ends: two renders of one tile
+    /// would share its in-flight entry, and the cancelled one would drop the other's.
+    fn start(&mut self, only: Option<TileKey>) -> Option<(TileJob, CancelToken)> {
+        let at = match only {
+            Some(k) => (self.queue.front()?.key == k && !self.in_flight.contains_key(&k)).then_some(0)?,
+            None => self.queue.iter().position(|j| !self.in_flight.contains_key(&j.key))?,
+        };
+        let job = self.queue.remove(at)?;
+        let cancel = CancelToken::new();
+        self.in_flight.insert(job.key, cancel.clone());
+        Some((job, cancel))
+    }
+
+    /// Whether a queued job can start now (see `start`).
+    #[cfg(feature = "threads")]
+    fn startable(&self) -> bool {
+        self.queue.iter().any(|j| !self.in_flight.contains_key(&j.key))
+    }
+
+    fn evict(&mut self, keep: Option<TileKey>) {
         while self.bytes > self.budget {
             // Tiles go before previews: a preview is the fallback everything else draws on.
             let victim = self
                 .cache
                 .iter()
-                .filter(|(k, _)| !keep.contains(k))
+                .filter(|(k, _)| Some(**k) != keep)
                 .min_by_key(|(k, e)| (matches!(k.kind, TileKind::Preview), e.tick))
                 .map(|(k, _)| *k);
             let Some(k) = victim else { break };
             if let Some(e) = self.cache.remove(&k) {
                 self.bytes -= e.tile.bitmap.byte_len();
                 self.evicted += 1;
+                #[cfg(target_arch = "wasm32")]
+                if let Ok(tile) = Arc::try_unwrap(e.tile) {
+                    crate::hayro::raster::recycle(tile.bitmap.data);
+                }
             }
         }
     }
@@ -181,6 +216,8 @@ impl PageRenderer {
         };
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
+                #[cfg(not(feature = "threads"))]
+                last_preview: None,
                 queue: VecDeque::new(),
                 in_flight: HashMap::new(),
                 cache: HashMap::new(),
@@ -281,30 +318,44 @@ impl PageRenderer {
         let tick = s.tick;
         let tile = Tile { key, bitmap: Bitmap { data, ..lent.bitmap.clone() }, x: lent.x, y: lent.y, ms: lent.ms, solid: lent.solid };
         s.cache.insert(key, Entry { tile: Arc::new(tile), tick });
-        s.evict(&[key].into_iter().collect());
+        s.evict(Some(key));
     }
 
     /// Replace the queue with `jobs` (highest priority first). Jobs already cached or in
-    /// flight are skipped; in-flight jobs no longer wanted are told to cancel. Cached entries
-    /// for these jobs are kept out of eviction.
+    /// flight are skipped; in-flight jobs no longer wanted are told to cancel. A job whose
+    /// render was told to cancel (scrolled away and back before it noticed) is queued again: that
+    /// render ends without pixels. Cached entries for these jobs are kept out of eviction.
     pub fn want(&self, jobs: Vec<TileJob>) {
         let mut s = self.shared.state.lock().unwrap();
-        let wanted: HashSet<TileKey> = jobs.iter().map(|j| j.key).collect();
-        for (k, c) in &s.in_flight {
-            if !wanted.contains(k) {
-                c.cancel();
+        // With no workers a queued preview lands several browser frames after the paper
+        // changes. On a switch, draw just the leading visible preview in the same turn.
+        #[cfg(not(feature = "threads"))]
+        let switching = jobs.first().filter(|j| j.key.kind == TileKind::Preview).and_then(|j| {
+            let (doc, theme) = s.last_preview.replace((j.key.doc, j.key.theme))?;
+            (doc == j.key.doc && theme != j.key.theme).then_some(j.key)
+        });
+        // On a single-threaded browser there is no concurrent draw. Don't build a
+        // second copy of the viewport's key set on every scroll event.
+        if !s.in_flight.is_empty() {
+            let wanted: HashSet<TileKey> = jobs.iter().map(|j| j.key).collect();
+            for (k, c) in &s.in_flight {
+                if !wanted.contains(k) {
+                    c.cancel();
+                }
             }
         }
         s.tick += 1;
         let tick = s.tick;
-        let mut queue = VecDeque::with_capacity(jobs.len());
+        let mut queue = std::mem::take(&mut s.queue);
+        queue.clear();
         let mut redo = Vec::new();
         for j in jobs {
             let exact = s.cache.get_mut(&j.key).map(|e| {
                 e.tick = tick;
                 !e.tile.provisional()
             });
-            if exact == Some(true) || s.in_flight.contains_key(&j.key) || s.failed.contains(&j.key) {
+            let drawing = s.in_flight.get(&j.key).is_some_and(|c| !c.is_cancelled());
+            if exact == Some(true) || drawing || s.failed.contains(&j.key) {
                 continue;
             }
             // Provisional tiles are asked for again, after every tile without pixels: the exact
@@ -317,7 +368,20 @@ impl PageRenderer {
         }
         queue.extend(redo);
         s.queue = queue;
+        #[cfg(not(feature = "threads"))]
+        let preview = s.queue.front().filter(|j| switching == Some(j.key)).map(|j| (j.doc.clone(), j.key));
+        if s.queue.is_empty() {
+            return;
+        }
         drop(s);
+        #[cfg(not(feature = "threads"))]
+        if let Some((doc, key)) = preview
+            && let Ok(size) = doc.page_size(key.page as usize)
+            && size.w.max(size.h) * key.scale() <= 1024.0
+            && let Some((job, cancel)) = next_job(&self.shared, Some(key))
+        {
+            draw(&self.shared, job, cancel);
+        }
         self.shared.work.notify_all();
         #[cfg(not(feature = "threads"))]
         kick(&self.shared);
@@ -327,6 +391,7 @@ impl PageRenderer {
     pub fn forget(&self, doc: u64) {
         let mut s = self.shared.state.lock().unwrap();
         s.queue.retain(|j| j.key.doc != doc);
+        s.failed.retain(|k| k.doc != doc);
         let keys: Vec<TileKey> = s.cache.keys().filter(|k| k.doc == doc).copied().collect();
         for k in keys {
             if let Some(e) = s.cache.remove(&k) {
@@ -368,28 +433,35 @@ impl PageRenderer {
     /// for `old` is dropped (the view asks again). A tile's `key` stays the one it was
     /// rendered for.
     pub fn replace_doc(&self, old: u64, new: u64, pages: &[(usize, usize)]) {
-        let to: HashMap<u32, Vec<u32>> = pages.iter().fold(HashMap::new(), |mut m, &(a, b)| {
-            m.entry(a as u32).or_default().push(b as u32);
-            m
-        });
         let mut s = self.shared.state.lock().unwrap();
         s.queue.retain(|j| j.key.doc != old);
-        let keys: Vec<TileKey> = s.cache.keys().filter(|k| k.doc == old).copied().collect();
-        for k in keys {
-            let Some(e) = s.cache.remove(&k) else { continue };
-            s.bytes -= e.tile.bitmap.byte_len();
-            for &p in to.get(&k.page).into_iter().flatten() {
+        // Index the small resident set, not every page of a long document. A page
+        // may map to several destinations (duplicate) or move within the same id.
+        let mut resident: HashMap<u32, Vec<(TileKey, Entry)>> = HashMap::new();
+        let mut removed = 0;
+        for (k, e) in s.cache.extract_if(|k, _| k.doc == old) {
+            removed += e.tile.bitmap.byte_len();
+            resident.entry(k.page).or_default().push((k, e));
+        }
+        s.bytes -= removed;
+        for &(from, to) in pages {
+            let Some(entries) = resident.get(&(from as u32)) else { continue };
+            for &(key, ref e) in entries {
+                let k = TileKey { doc: new, page: to as u32, ..key };
                 s.bytes += e.tile.bitmap.byte_len();
-                s.cache.insert(TileKey { doc: new, page: p, ..k }, Entry { tile: e.tile.clone(), tick: e.tick });
+                if let Some(replaced) = s.cache.insert(k, Entry { tile: e.tile.clone(), tick: e.tick }) {
+                    s.bytes -= replaced.tile.bitmap.byte_len();
+                }
             }
         }
+        s.evict(None);
         s.failed.retain(|k| k.doc != old);
     }
 
     pub fn set_budget(&self, bytes: usize) {
         let mut s = self.shared.state.lock().unwrap();
         s.budget = bytes;
-        s.evict(&HashSet::new());
+        s.evict(None);
     }
 
     pub fn stats(&self) -> CacheStats {
@@ -410,7 +482,7 @@ impl PageRenderer {
         let t0 = crate::par::Instant::now();
         // No workers: the queue is drawn here.
         #[cfg(not(feature = "threads"))]
-        while let Some((job, cancel)) = next_job(&self.shared) {
+        while let Some((job, cancel)) = next_job(&self.shared, None) {
             draw(&self.shared, job, cancel);
         }
         while self.busy() {
@@ -450,16 +522,14 @@ fn worker(shared: Arc<Shared>) {
                 if s.shutdown {
                     return;
                 }
-                if let Some(job) = s.queue.pop_front() {
-                    let cancel = CancelToken::new();
-                    s.in_flight.insert(job.key, cancel.clone());
-                    break (job, cancel);
+                if let Some(started) = s.start(None) {
+                    break started;
                 }
                 // Idle: let go of closed documents' render caches (`forget` wakes us for it).
                 drop(s);
                 crate::hayro::raster::trim_thread_caches();
                 s = shared.state.lock().unwrap();
-                if s.shutdown || !s.queue.is_empty() {
+                if s.shutdown || s.startable() {
                     continue;
                 }
                 s = shared.work.wait(s).unwrap();
@@ -487,7 +557,10 @@ fn draw(shared: &Shared, job: TileJob, cancel: CancelToken) {
     let result = job.doc.render(&req, &cancel).map(|mut bitmap| {
         let solid = solid_colour(&bitmap.data);
         if solid.is_some() {
-            bitmap.data = Vec::new();
+            #[cfg(target_arch = "wasm32")]
+            crate::hayro::raster::recycle(std::mem::take(&mut bitmap.data));
+            #[cfg(not(target_arch = "wasm32"))]
+            { bitmap.data = Vec::new(); }
         }
         (bitmap, solid)
     });
@@ -508,6 +581,10 @@ fn draw(shared: &Shared, job: TileJob, cancel: CancelToken) {
                     s.queue.push_back(job.clone());
                     shared.work.notify_one();
                 }
+                // A cancelled render that finished anyway: the tile asked for again is here.
+                if !bitmap.provisional && cancel.is_cancelled() {
+                    s.queue.retain(|j| j.key != job.key);
+                }
                 let (x, y) = match job.key.kind {
                     TileKind::Preview => (0, 0),
                     TileKind::Tile { col, row } => (col as u32 * TILE, row as u32 * TILE),
@@ -519,13 +596,13 @@ fn draw(shared: &Shared, job: TileJob, cancel: CancelToken) {
                 if let Some(old) = s.cache.insert(job.key, Entry { tile: Arc::new(Tile { key: job.key, bitmap, x, y, ms, solid }), tick }) {
                     s.bytes -= old.tile.bitmap.byte_len();
                 }
-                let keep: HashSet<TileKey> = [job.key].into_iter().collect();
-                s.evict(&keep);
+                s.evict(Some(job.key));
                 true
             }
             Err(e) if e.kind == crate::error::ErrorKind::Cancelled => false,
             Err(_) => {
                 s.failed.insert(job.key);
+                s.queue.retain(|j| j.key != job.key);
                 false
             }
         }
@@ -537,12 +614,8 @@ fn draw(shared: &Shared, job: TileJob, cancel: CancelToken) {
 
 /// The next job, marked in flight.
 #[cfg(not(feature = "threads"))]
-fn next_job(shared: &Shared) -> Option<(TileJob, CancelToken)> {
-    let mut s = shared.state.lock().unwrap();
-    let job = s.queue.pop_front()?;
-    let cancel = CancelToken::new();
-    s.in_flight.insert(job.key, cancel.clone());
-    Some((job, cancel))
+fn next_job(shared: &Shared, only: Option<TileKey>) -> Option<(TileJob, CancelToken)> {
+    shared.state.lock().unwrap().start(only)
 }
 
 /// Queues a step with the spawner unless one is queued; with no spawner, draws the queue now.
@@ -551,7 +624,7 @@ fn kick(shared: &Arc<Shared>) {
     use std::sync::atomic::Ordering;
     let spawn = shared.spawn.lock().unwrap().clone();
     let Some(spawn) = spawn else {
-        while let Some((job, cancel)) = next_job(shared) {
+        while let Some((job, cancel)) = next_job(shared, None) {
             draw(shared, job, cancel);
         }
         return;
@@ -571,10 +644,14 @@ fn step(shared: Arc<Shared>) {
     if shared.state.lock().unwrap().shutdown {
         return;
     }
-    match next_job(&shared) {
+    match next_job(&shared, None) {
         Some((job, cancel)) => {
             draw(&shared, job, cancel);
-            kick(&shared);
+            if shared.state.lock().unwrap().queue.is_empty() {
+                crate::hayro::raster::trim_thread_caches();
+            } else {
+                kick(&shared);
+            }
         }
         // Idle: let go of closed documents' render caches.
         None => crate::hayro::raster::trim_thread_caches(),

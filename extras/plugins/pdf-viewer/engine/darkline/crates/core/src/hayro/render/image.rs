@@ -1,8 +1,9 @@
-use super::Renderer;
+use super::{Renderer, reduce};
 use fearless_simd::{Level, Select, Simd, SimdBase, SimdInto, mask8x32, u8x32, u16x16};
 use hayro_interpret::util::x_y_advances;
-use hayro_interpret::{FillRule, ImageData, ImageDrawProps, LumaData, Paint, RgbData};
+use hayro_interpret::{CacheKey, FillRule, ImageData, ImageDrawProps, LumaData, Paint, RgbData};
 use kurbo::{Affine, BezPath, Rect};
+use rustc_hash::FxHashMap;
 use pic_scale::{
     ImageSize, ImageStore, ImageStoreMut, PicScaleError, Resampling, ResamplingFunction, Scaler,
 };
@@ -35,7 +36,7 @@ struct SolidColorImage {
 
 enum RenderImageData {
     Rgb(RgbData),
-    Luma(LumaData),
+    Luma(LumaData, bool),
     Solid(SolidColorImage),
 }
 
@@ -43,7 +44,7 @@ impl From<ImageData> for RenderImageData {
     fn from(value: ImageData) -> Self {
         match value {
             ImageData::Rgb(rgb) => Self::Rgb(rgb),
-            ImageData::Luma(luma) => Self::Luma(luma),
+            ImageData::Luma(luma) => Self::Luma(luma, false),
         }
     }
 }
@@ -58,7 +59,7 @@ impl RenderImageData {
     fn width(&self) -> u32 {
         match self {
             Self::Rgb(d) => d.width,
-            Self::Luma(d) => d.width,
+            Self::Luma(d, _) => d.width,
             Self::Solid(d) => d.width,
         }
     }
@@ -66,7 +67,7 @@ impl RenderImageData {
     fn height(&self) -> u32 {
         match self {
             Self::Rgb(d) => d.height,
-            Self::Luma(d) => d.height,
+            Self::Luma(d, _) => d.height,
             Self::Solid(d) => d.height,
         }
     }
@@ -74,10 +75,30 @@ impl RenderImageData {
     fn interpolate(&self) -> bool {
         match self {
             Self::Rgb(d) => d.interpolate,
-            Self::Luma(d) => d.interpolate,
+            Self::Luma(d, _) => d.interpolate,
             Self::Solid(d) => d.interpolate,
         }
     }
+}
+
+/// Raster images a render draws more than once, decoded for a target size: kept from the
+/// second draw (an image drawn once isn't copied), at most `DECODED_IMAGES_BYTES` of them. A
+/// slide drew one 2x2 image with a 34862x4332 1-bit soft mask 40 times, each decoding and
+/// reducing the mask's 151 M pixels again: 16 ms a draw, 0.65 s for the page.
+#[derive(Default)]
+pub(super) struct DecodedImages {
+    images: FxHashMap<(u128, u32, u32), Option<(ImageData, Option<LumaData>)>>,
+    bytes: usize,
+}
+
+const DECODED_IMAGES_BYTES: usize = 32 << 20;
+
+fn decoded_bytes(image: &ImageData, alpha: Option<&LumaData>) -> usize {
+    let color = match image {
+        ImageData::Luma(l) => l.data.len(),
+        ImageData::Rgb(r) => r.data.len(),
+    };
+    color + alpha.map_or(0, |a| a.data.len())
 }
 
 impl Renderer<'_> {
@@ -124,10 +145,7 @@ impl Renderer<'_> {
         let cur_transform = *self.ctx.transform();
         let mut additional_transform = Affine::IDENTITY;
 
-        let (x_scale, y_scale) = {
-            let (x, y) = x_y_advances(&cur_transform);
-            (x.length() as f32, y.length() as f32)
-        };
+        let (x, y) = x_y_advances(&cur_transform);
         let mut img_width = image_data.width();
         let mut img_height = image_data.height();
         let interpolate = image_data.interpolate() || self.global.force_image_interpolation;
@@ -148,16 +166,12 @@ impl Renderer<'_> {
 
         let has_alpha = alpha_data.is_some();
         let mut may_have_transparency = has_alpha;
-        let needs_resize = x_scale < 1.0 || y_scale < 1.0;
+        let width = reduce::extent(img_width, x.length());
+        let height = reduce::extent(img_height, y.length());
+        let needs_resize = width < f64::from(img_width) || height < f64::from(img_height);
         let (new_width, new_height) = if needs_resize {
-            let w = (img_width as f32 * x_scale)
-                .ceil()
-                .max(1.0)
-                .min((u16::MAX / 2) as f32) as u32;
-            let h = (img_height as f32 * y_scale)
-                .ceil()
-                .max(1.0)
-                .min((u16::MAX / 2) as f32) as u32;
+            let w = (width.ceil() as u32).clamp(1, u32::from(u16::MAX / 2));
+            let h = (height.ceil() as u32).clamp(1, u32::from(u16::MAX / 2));
             if self.in_type3_glyph {
                 quality = ImageQuality::High;
             }
@@ -201,9 +215,9 @@ impl Renderer<'_> {
                 .iter()
                 .flat_map(|a| [r, g, b, *a])
                 .collect::<Vec<_>>()
-        } else if matches!(&image_data, RenderImageData::Luma(_)) && !has_alpha {
+        } else if matches!(&image_data, RenderImageData::Luma(..)) && !has_alpha {
             // We cannot lift this up due to borrowing issues.
-            let RenderImageData::Luma(luma) = image_data else {
+            let RenderImageData::Luma(luma, night) = image_data else {
                 unreachable!()
             };
 
@@ -230,11 +244,11 @@ impl Renderer<'_> {
 
             let mut out = vec![0; luma_data.len() * 4];
             for (out, g) in out.as_chunks_mut::<4>().0.iter_mut().zip(&luma_data) {
-                *out = [*g, *g, *g, 255];
+                *out = [*g, *g, *g + if night { 2 } else { 0 }, 255];
             }
             out
-        } else if matches!(&image_data, RenderImageData::Luma(_)) && has_alpha {
-            let RenderImageData::Luma(luma) = image_data else {
+        } else if matches!(&image_data, RenderImageData::Luma(..)) && has_alpha {
+            let RenderImageData::Luma(luma, night) = image_data else {
                 unreachable!()
             };
             let alpha = alpha_data.unwrap();
@@ -243,10 +257,10 @@ impl Renderer<'_> {
                 luma.data
                     .iter()
                     .zip(&alpha.data)
-                    .flat_map(|(g, a)| [*g, *g, *g, *a])
+                    .flat_map(|(g, a)| [*g, *g, *g + if night { 2 } else { 0 }, *a])
                     .collect::<Vec<_>>()
             } else {
-                let resized = downscale_with_alpha::<1>(
+                let mut resized = downscale_with_alpha::<1>(
                     self.global.level,
                     &self.global.scaler,
                     luma.data,
@@ -256,6 +270,11 @@ impl Renderer<'_> {
                     new_width,
                     new_height,
                 );
+                if night {
+                    for px in resized.as_chunks_mut::<4>().0 {
+                        px[2] = px[2].saturating_add(((2 * u16::from(px[3]) + 127) / 255) as u8).min(px[3]);
+                    }
+                }
                 additional_transform = Affine::scale_non_uniform(
                     img_width as f64 / new_width as f64,
                     img_height as f64 / new_height as f64,
@@ -309,10 +328,10 @@ impl Renderer<'_> {
         } else {
             let (rgb_data, alpha_data) = match image_data {
                 RenderImageData::Rgb(rgb) => (rgb.data, alpha_data.map(|a| a.data)),
-                RenderImageData::Luma(luma) => {
+                RenderImageData::Luma(luma, night) => {
                     let mut rgb = vec![0; luma.data.len() * 3];
                     for (rgb, g) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(&luma.data) {
-                        *rgb = [*g, *g, *g];
+                        *rgb = [*g, *g, *g + if night { 2 } else { 0 }];
                     }
                     (rgb, alpha_data.map(|a| a.data))
                 }
@@ -375,16 +394,16 @@ impl Renderer<'_> {
         // a transparent pixel when reaching the border. Thus, we wrap glyphs in a transparent frame
         // of pixel width 2.
         if self.in_type3_glyph {
-            let mut padded_image = vec![];
-            padded_image.extend(vec![0; (4 * img_width as usize + 16) * 2]);
-
-            for row in rgba_data.chunks_exact(img_width as usize * 4) {
-                padded_image.extend([0; 8]);
-                padded_image.extend(row);
-                padded_image.extend([0; 8]);
+            let row_bytes = img_width as usize * 4;
+            let padded_row = row_bytes + 16;
+            let mut padded_image = vec![0; padded_row * (img_height as usize + 4)];
+            for (dst, src) in padded_image
+                .chunks_exact_mut(padded_row)
+                .skip(2)
+                .zip(rgba_data.chunks_exact(row_bytes))
+            {
+                dst[8..8 + row_bytes].copy_from_slice(src);
             }
-
-            padded_image.extend(vec![0; (4 * img_width as usize + 16) * 2]);
             img_width += 4;
             img_height += 4;
             additional_transform *= Affine::translate((-2.0, -2.0));
@@ -407,11 +426,47 @@ impl Renderer<'_> {
             Arc::new(pixmap),
             quality,
             cur_transform * additional_transform,
+            Rect::new(0.0, 0.0, img_width as f64, img_height as f64),
         );
     }
 
-    fn draw_pixmap(&mut self, pixmap: Arc<Pixmap>, quality: ImageQuality, transform: Affine) {
-        let (width, height) = (pixmap.width(), pixmap.height());
+    /// Draws a reduced image 1:1 on the device pixel grid (`reduce`), with its soft mask or colour
+    /// key, rather than resizing it and then filtering the result again. A mask of another size
+    /// is reduced on its own and applied as `draw_image_with_alpha_mask` applies it.
+    fn draw_on_grid(&mut self, image: &mut ImageData, alpha: &mut Option<LumaData>, transform: Affine, night: bool) -> bool {
+        let level = self.global.level;
+        let (width, height) = (image.width(), image.height());
+        let Some(mask) = alpha.as_ref().filter(|a| (a.width, a.height) != (width, height)) else {
+            let Some((pixmap, at, bounds)) = reduce::on_grid(image, alpha.as_ref(), transform, night, level) else {
+                return false;
+            };
+            self.ctx.scale_bound();
+            self.draw_pixmap(Arc::new(pixmap), ImageQuality::Low, at, bounds);
+            return true;
+        };
+        let Some((pixmap, at, bounds)) = reduce::on_grid(image, None, transform, night, level) else {
+            return false;
+        };
+        let mask_transform = transform
+            * Affine::scale_non_uniform(width as f64 / mask.width as f64, height as f64 / mask.height as f64);
+        self.ctx.scale_bound();
+        self.ctx.push_layer(None, None, None, None, None);
+        self.draw_pixmap(Arc::new(pixmap), ImageQuality::Low, at, bounds);
+        self.ctx.push_layer(None, Some(peniko::BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
+        if let Some((pixmap, at, bounds)) = reduce::mask_on_grid(mask, mask_transform, level) {
+            self.draw_pixmap(Arc::new(pixmap), ImageQuality::Low, at, bounds);
+        } else if let Some(mask) = alpha.take() {
+            // An enlarged mask goes through the scaler.
+            self.ctx.set_transform(mask_transform);
+            let solid = SolidColorImage { color: [0; 3], width: mask.width, height: mask.height, interpolate: mask.interpolate };
+            self.draw_image(RenderImageData::Solid(solid), Some(mask));
+        }
+        self.ctx.pop_layer();
+        self.ctx.pop_layer();
+        true
+    }
+
+    fn draw_pixmap(&mut self, pixmap: Arc<Pixmap>, quality: ImageQuality, transform: Affine, bounds: Rect) {
         let image = Image {
             image: ImageSource::Pixmap(pixmap),
             sampler: ImageSampler {
@@ -424,8 +479,7 @@ impl Renderer<'_> {
 
         self.ctx.set_transform(transform);
         self.ctx.set_paint(image);
-        self.ctx
-            .fill_rect(&Rect::new(0.0, 0.0, width as f64, height as f64));
+        self.ctx.fill_rect(&bounds);
     }
 
     /// The part of an image (`local`, in its pixels) that `transform` puts on the target, two
@@ -441,16 +495,14 @@ impl Renderer<'_> {
         &mut self,
         image: hayro_interpret::Image<'a, '_>,
         props: ImageDrawProps<'a>,
+        full_charge: bool,
     ) {
         let local = Rect::new(0.0, 0.0, image.width() as f64, image.height() as f64);
-        if self.misses_target(props.transform.transform_rect_bbox(local)) {
-            return;
-        }
-
-        let mut transform = props.transform;
-        let (x, y) = x_y_advances(&transform);
-        let target_width = (x.length() * image.width() as f64).ceil() as u32;
-        let target_height = (y.length() * image.height() as f64).ceil() as u32;
+        let (x, y) = x_y_advances(&props.transform);
+        let extent_w = reduce::extent(image.width(), x.length());
+        let extent_h = reduce::extent(image.height(), y.length());
+        let target_width = extent_w.ceil() as u32;
+        let target_height = extent_h.ceil() as u32;
         // A recording that can't keep the decoded image gives up before decoding it (a map's
         // 24765x29060 stencil is 720 MB, more than a list is kept to).
         let channels = if matches!(image, hayro_interpret::Image::Stencil(_)) { 1 } else { 4 };
@@ -458,15 +510,34 @@ impl Renderer<'_> {
         if self.ctx.cannot_hold(bytes) {
             return;
         }
+        // Keep decoder hints and the decoded-image cache keyed to the original placement;
+        // snap the drawing transform onto whole device pixels for raster images and reduced
+        // stencils (enlarged 1-bit stencils such as small inline glyphs keep their exact grid
+        // so outward snapping cannot widen thin strokes).
+        let fit = !self.in_type3_glyph
+            && (!matches!(image, hayro_interpret::Image::Stencil(_))
+                || extent_w < f64::from(image.width())
+                || extent_h < f64::from(image.height()));
+        let mut transform = if fit {
+            reduce::gridfit(props.transform, image.width(), image.height())
+        } else {
+            props.transform
+        };
 
         self.apply_image_props(&props);
         self.ctx.set_paint_transform(Affine::IDENTITY);
         self.ctx.set_aliasing_threshold(Some(1));
-        // Decoded or resized for this scale's pixels: a list keeps its scale.
-        if self.ctx.recording() && (image.width() > target_width || image.height() > target_height) {
+        // Decoded, resized, or grid-fitted for this scale's pixels: a list keeps its scale
+        // so zooming in never stretches a baked snap or skips grid-fitting on a later fractional zoom.
+        let [a, b, c, d, ..] = props.transform.as_coeffs();
+        let rectilinear = (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0);
+        if self.ctx.recording()
+            && (image.width() > target_width || image.height() > target_height || (fit && rectilinear))
+        {
             self.ctx.scale_bound();
         }
 
+        let mut decoded = false;
         match image {
             hayro_interpret::Image::Stencil(s) => {
                 // A colour stencil decodes only what this target shows: a tile of a zoomed-in
@@ -474,12 +545,17 @@ impl Renderer<'_> {
                 let window = matches!(s.paint(), Paint::Color(_)).then(|| self.visible_window(transform, local)).flatten();
                 s.with_stencil_window(
                     |stencil, paint, origin| {
+                        decoded = true;
                         transform *= Affine::translate((origin.0 as f64, origin.1 as f64))
                             * Affine::scale_non_uniform(stencil.scale_factors.0 as f64, stencil.scale_factors.1 as f64);
 
                         match paint {
                             Paint::Color(c) => {
-                                let color = c.to_rgba().to_rgba8();
+                                let color = if self.shape != 0 {
+                                    [0, 0, 0, 255]
+                                } else {
+                                    self.theme.ink(c.to_rgba().to_rgba8(), false)
+                                };
                                 let alpha = color[3];
 
                                 let blend_mode = self.ctx.blend_mode();
@@ -531,7 +607,7 @@ impl Renderer<'_> {
                                 if push_layer {
                                     self.ctx.push_layer(None, Some(blend_mode), None, None, None);
                                 }
-                                let clip_path = self.set_paint(paint, || stencil_rect, false);
+                                let clip_path = self.set_paint(paint, || stencil_rect, None);
                                 if let Some(clip_path) = clip_path.as_ref() {
                                     self.push_clip_path_inner(clip_path, FillRule::NonZero);
                                 }
@@ -590,7 +666,7 @@ impl Renderer<'_> {
                                 );
                                 self.ctx.set_transform(transform);
 
-                                let clip_path = self.set_paint(paint, || stencil_rect, false);
+                                let clip_path = self.set_paint(paint, || stencil_rect, None);
                                 if let Some(clip_path) = clip_path.as_ref() {
                                     self.push_clip_path_inner(clip_path, FillRule::NonZero);
                                 }
@@ -607,19 +683,85 @@ impl Renderer<'_> {
                     window,
                 );
             }
+            // Stream reductions that wouldn't fit the decoded image cache. Night mode
+            // classifies the whole source before changing its colours.
+            hayro_interpret::Image::Raster(ref r)
+                if full_charge && !self.in_type3_glyph && self.theme == crate::PageTheme::Original
+                && u64::from(r.width()) * u64::from(r.height()) > (DECODED_IMAGES_BYTES.min(hayro_interpret::hayro_syntax::max_decoded_len()) / 3) as u64
+                && let Some((pixmap, at, bounds)) = reduce::streamed(r, transform, self.global.level, &self.global.guard) =>
+            {
+                decoded = true;
+                self.ctx.scale_bound();
+                self.draw_pixmap(Arc::new(pixmap), ImageQuality::Low, at, bounds);
+            }
             hayro_interpret::Image::Raster(r) => {
-                r.with_rgba(
-                    |image, alpha| {
+                let key = r.reusable().then(|| (r.cache_key(), target_width, target_height));
+                let kept = key.and_then(|k| self.decoded_images.images.get(&k).cloned());
+                let hit = matches!(kept, Some(Some(_)));
+                let room = DECODED_IMAGES_BYTES - self.decoded_images.bytes;
+                let mut keep = None;
+                let mut draw =
+                    |mut image: ImageData, mut alpha: Option<LumaData>| {
+                        decoded = true;
+                        let night = self.theme == crate::PageTheme::Night && {
+                            // Scanners can split one page into full-width or full-height bands.
+                            // Compare with the whole crop, not with the tile being rendered.
+                            let area = props.transform.determinant().abs() * local.width() * local.height();
+                            let bounds = props.transform.transform_rect_bbox(local);
+                            let (w, h) = self.page_extent;
+                            let paper_sized = area >= self.page_area * 0.35 || bounds.width() >= w * 0.90 || bounds.height() >= h * 0.90;
+                            super::night::adapt(&mut image, alpha.as_ref(), paper_sized, self.in_type3_glyph)
+                        };
+                        // An image and its mask are one picture, and a soft mask often holds the
+                        // shapes (labels, outlines): enlarging the colours smoothly and the mask
+                        // with nearest-neighbour drew some mask rows twice, so 4 pt bars of a
+                        // 60x40 picture at 1.25x came out 3.25 to 5.25 pt (#660). So an image
+                        // with /Interpolate smooths its mask too, whether the mask leaves the
+                        // flag out or says false (as image tools write it, /Matte or not:
+                        // un-premultiplying needs both filtered alike).
+                        if let Some(alpha) = alpha.as_mut() {
+                            alpha.interpolate |= image.interpolate();
+                        }
                         let (sx, sy) = image.scale_factors();
                         transform *= Affine::scale_non_uniform(sx as f64, sy as f64);
+                        if !self.in_type3_glyph && self.draw_on_grid(&mut image, &mut alpha, transform, night) {
+                            return;
+                        }
                         self.ctx.set_transform(transform);
-                        self.draw_image(image, alpha);
-                    },
-                    Some((target_width, target_height)),
-                );
+                        let source = match image {
+                            ImageData::Luma(gray) => RenderImageData::Luma(gray, night),
+                            ImageData::Rgb(rgb) => RenderImageData::Rgb(rgb),
+                        };
+                        self.draw_image(source, alpha);
+                    };
+                match kept {
+                    Some(Some((image, alpha))) => draw(image, alpha),
+                    seen => r.with_rgba(
+                        |image, alpha| {
+                            if seen.is_some() && decoded_bytes(&image, alpha.as_ref()) <= room {
+                                keep = Some((image.clone(), alpha.clone()));
+                            }
+                            draw(image, alpha);
+                        },
+                        Some((target_width, target_height)),
+                    ),
+                }
+                if let Some(key) = key
+                    && !hit
+                {
+                    if let Some((image, alpha)) = &keep {
+                        self.decoded_images.bytes += decoded_bytes(image, alpha.as_ref());
+                    }
+                    self.decoded_images.images.insert(key, keep);
+                }
             }
         }
 
+        // The decoder can decline a reduced allocation without invoking
+        // its callback. That's a budget stop, not a successful blank image.
+        if !full_charge && !decoded {
+            self.global.guard.stop();
+        }
         self.ctx
             .set_aliasing_threshold(self.global.aliasing_threshold);
     }
@@ -757,7 +899,7 @@ fn downscale_with_alpha<const N: usize>(
         .collect()
 }
 
-fn premultiply_with_alpha<const N: usize>(level: Level, color: &mut [u8], alpha: &[u8]) {
+pub(super) fn premultiply_with_alpha<const N: usize>(level: Level, color: &mut [u8], alpha: &[u8]) {
     let simd_pixels = alpha.len() / 32 * 32;
     let (simd_color, tail_color) = color.split_at_mut(simd_pixels * N);
     let (simd_alpha, tail_alpha) = alpha.split_at(simd_pixels);

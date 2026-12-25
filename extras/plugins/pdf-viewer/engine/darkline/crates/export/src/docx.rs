@@ -90,7 +90,7 @@ pub(crate) fn write(flow: &Flow, doc: &Document, opts: &Options, cancel: &Cancel
                 let _ = write!(body, "<w:p>{}{runs}</w:p>", ppr("Code", None, false, None));
             }
             Block::Table { rows, header_rows, spans, widths, .. } => w.table(&mut body, rows, *header_rows, spans, widths),
-            Block::Figure { alt, .. } => {
+            Block::Figure { alt, .. } | Block::Formula { text: alt, .. } => {
                 let Some((page, rect)) = region else { continue };
                 if let Some(p) = w.figure(doc, *page, *rect, alt, cancel)? {
                     let _ = write!(body, r#"<w:p>{}{p}</w:p>"#, ppr("Normal", None, false, Some("center")));
@@ -241,6 +241,8 @@ impl Writer {
         }
         if s.sup {
             rpr.push_str(r#"<w:vertAlign w:val="superscript"/>"#);
+        } else if s.sub {
+            rpr.push_str(r#"<w:vertAlign w:val="subscript"/>"#);
         }
         run(&s.text, &rpr, s.text.chars().any(is_rtl))
     }
@@ -338,7 +340,7 @@ impl Writer {
         // Drawn directly: a page's display list would be kept for one figure (progit's 186 took
         // 585 MB with them, 255 MB without).
         let bmp = match doc.render(&RenderRequest { region: Some(region), display_list: false, ..RenderRequest::page(page, scale) }, cancel) {
-            Ok(b) => b,
+            Ok(b) => b.require_complete(page)?,
             Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
             // A figure that won't draw is left out, as an image that won't save is.
             Err(_) => return Ok(None),

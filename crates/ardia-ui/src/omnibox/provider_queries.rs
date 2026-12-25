@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use ardia_state::history_index::is_url_indexable;
 use ardia_state::omnibox::SuggestRequest;
 use ardia_state::omnibox::providers::{PluginProvider, ProviderRow};
 use ardia_state::{BrowserState, ProfileId, WindowId};
@@ -16,6 +18,31 @@ pub const REMOTE_DEBOUNCE_MS: u64 = 120;
 pub const FULL_TEXT_PROVIDER_ID: &str = "builtin:history-full-text";
 const FULL_TEXT_DEBOUNCE_MS: u64 = 60;
 const FULL_TEXT_OMNIBOX_LIMIT: usize = 3;
+
+pub fn allows_provider_answer(id: &str, state: &BrowserState) -> bool {
+    id != FULL_TEXT_PROVIDER_ID || state.settings.history_full_text_enabled
+}
+
+pub fn prune_disabled_provider_rows(
+    state: &BrowserState,
+    provider_rows: &mut HashMap<String, (String, Vec<ProviderRow>)>,
+) {
+    if !state.settings.history_full_text_enabled {
+        provider_rows.remove(FULL_TEXT_PROVIDER_ID);
+        return;
+    }
+    if let Some((_, rows)) = provider_rows.get_mut(FULL_TEXT_PROVIDER_ID)
+        && !state.settings.history_full_text_excluded_sites.is_empty()
+    {
+        rows.retain(|row| {
+            is_url_indexable(
+                &row.url,
+                false,
+                &state.settings.history_full_text_excluded_sites,
+            )
+        });
+    }
+}
 
 pub fn discover_providers(
     host: &dyn UiHost,
@@ -131,6 +158,7 @@ pub fn query_providers<V: 'static>(
                         .search_full_text_history(profile, query, FULL_TEXT_OMNIBOX_LIMIT)
                         .await
                         .ok()
+                        .flatten()
                         .unwrap_or_default();
                     let rows = hits
                         .into_iter()

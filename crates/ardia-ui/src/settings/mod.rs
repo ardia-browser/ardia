@@ -1492,8 +1492,10 @@ impl SettingsWindowView {
             .map_or(24 * 60, |minutes| minutes.round() as i64);
         let (amount, unit) = panes::duration_parts(minutes);
         self.clean_up_sheet = Some((unit, false));
-        self.sheet_amount
-            .update(cx, |input, cx| input.set_text(amount.to_string(), true, cx));
+        self.sheet_amount.update(cx, |input, cx| {
+            input.set_label(crate::i18n::t("Close unused tabs after"));
+            input.set_text(amount.to_string(), true, cx);
+        });
         cx.defer_in(window, |view, window, cx| {
             crate::primitives::text_input::focus_input(&view.sheet_amount, window, cx);
         });
@@ -2100,7 +2102,9 @@ impl SettingsWindowView {
                 window.focus(&self.focus, cx);
             }
             "findInPage" | "focusCommandBar" | "searchTabs" => {
-                crate::primitives::text_input::focus_input(&self.search, window, cx);
+                if !self.history_index.is_open() {
+                    crate::primitives::text_input::focus_input(&self.search, window, cx);
+                }
             }
             other => {
                 let main = self.state.main_window_for(None).cloned();

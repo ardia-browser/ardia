@@ -39,7 +39,7 @@ pub fn retention_label(days: u32) -> String {
     if days == 1 {
         crate::i18n::t("1 day").to_string()
     } else {
-        crate::i18n::tf("{days} days", &[("days", &days.to_string())]).to_string()
+        crate::i18n::tf("{days} days", &[("days", &days.to_string())])
     }
 }
 
@@ -378,7 +378,8 @@ pub fn run_command(
         let current = view.state.settings.history_full_text_retention_days;
         view.history_index = HistoryIndexSheet::Retention { invalid: false };
         view.sheet_amount.update(cx, |input, cx| {
-            input.set_text(current.to_string(), true, cx)
+            input.set_label(crate::i18n::t("Keep indexed page text for"));
+            input.set_text(current.to_string(), true, cx);
         });
         cx.defer_in(window, |view, window, cx| {
             crate::primitives::text_input::focus_input(&view.sheet_amount, window, cx);

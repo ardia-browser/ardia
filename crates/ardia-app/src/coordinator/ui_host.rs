@@ -856,7 +856,7 @@ impl UiHost for AppCoordinator {
         profile_id: ProfileId,
         query: String,
         limit: usize,
-    ) -> futures::channel::oneshot::Receiver<Vec<ardia_state::history_index::FullTextHit>> {
+    ) -> ardia_ui::host::FullTextSearchReply {
         AppCoordinator::search_full_text_history(self, profile_id, query, limit)
     }
 

@@ -563,20 +563,20 @@ impl AppCoordinator {
         profile: ProfileId,
         query: String,
         limit: usize,
-    ) -> oneshot::Receiver<Vec<FullTextHit>> {
+    ) -> oneshot::Receiver<Option<Vec<FullTextHit>>> {
         let (answer, reply) = oneshot::channel();
         if profile.is_incognito() || limit == 0 {
-            let _ = answer.send(Vec::new());
+            let _ = answer.send(Some(Vec::new()));
             return reply;
         }
         let ns = self.history_namespace(&profile);
         let parsed = parse_full_text_query(&query);
-        let (worker, retention_days) = {
+        let (worker, epoch, retention_days) = {
             let host = self.history_index.lock();
-            (host.worker.clone(), host.retention_days)
+            (host.worker.clone(), host.epoch, host.retention_days)
         };
         let Some(worker) = worker else {
-            let _ = answer.send(Vec::new());
+            let _ = answer.send(None);
             return reply;
         };
         let now = ardia_state::store::now_ms();
@@ -588,9 +588,31 @@ impl AppCoordinator {
             "ardia-history-index-search",
             crate::counted::token(),
             move || {
-                let mut hits = rx.recv().ok().and_then(Result::ok).unwrap_or_default();
-                hits.retain(|hit| hit.visited_ms >= cutoff);
-                let _ = answer.send(hits);
+                let result = rx.recv().ok().and_then(Result::ok).and_then(|mut hits| {
+                    if let Some(app) = wake.upgrade() {
+                        let (enabled, current_epoch, excluded) = {
+                            let host = app.history_index.lock();
+                            let sites: Vec<String> = host.excluded_sites.iter().cloned().collect();
+                            (host.enabled, host.epoch, sites)
+                        };
+                        if current_epoch != epoch {
+                            return None;
+                        }
+                        if !enabled {
+                            hits.clear();
+                        } else {
+                            hits.retain(|hit| {
+                                hit.visited_ms >= cutoff
+                                    && (excluded.is_empty()
+                                        || is_url_indexable(&hit.url, false, &excluded))
+                            });
+                        }
+                    } else {
+                        hits.retain(|hit| hit.visited_ms >= cutoff);
+                    }
+                    Some(hits)
+                });
+                let _ = answer.send(result);
                 if let Some(app) = wake.upgrade() {
                     app.wake();
                 }
@@ -675,7 +697,7 @@ mod tests {
             5,
         ))
         .unwrap();
-        assert!(empty.is_empty());
+        assert!(empty.is_none());
 
         let mut settings = Settings {
             history_full_text_enabled: true,
@@ -709,7 +731,8 @@ mod tests {
             "url:https://docs.example.com/guide encrypted".to_owned(),
             5,
         ))
-        .unwrap();
+        .unwrap()
+        .expect("ready");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].url, "https://docs.example.com/guide");
 
@@ -721,7 +744,8 @@ mod tests {
             "encrypted".to_owned(),
             5,
         ))
-        .unwrap();
+        .unwrap()
+        .expect("ready");
         assert!(after_exclude.is_empty());
 
         drop(worker);

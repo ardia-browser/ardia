@@ -19,8 +19,8 @@ use gpui::{
 
 pub use super::history_full_text::ClearRange;
 use super::history_full_text::{
-    HistoryFullText, SNIPPET_ROW_HEIGHT, merge_full_text_layout, native_row_menu, row_title_block,
-    scope_banner, strip_scope, sync_full_text_search,
+    FullTextConfig, HistoryFullText, SNIPPET_ROW_HEIGHT, lookup_snippet, merge_full_text_layout,
+    native_row_menu, row_title_block, scope_banner, strip_scope, sync_full_text_search,
 };
 use super::history_model::{
     DAY_HEADER, HistoryIndex, HistoryItem, HistoryLayout, ROW_HEIGHT, RowMenuItem, RowSelection,
@@ -415,7 +415,7 @@ pub struct HistoryPage {
     history: Option<Arc<History>>,
     url_query: String,
     active: bool,
-    full_text_enabled: bool,
+    full_text: FullTextConfig,
     profile_name: Option<String>,
     host: Arc<dyn UiHost>,
     p: Palette,
@@ -438,7 +438,11 @@ impl HistoryPage {
             history: c.state.history_of(&tab.profile_id).cloned(),
             url_query: url_query.to_owned(),
             active: c.is_active(&tab.id),
-            full_text_enabled: c.state.settings.history_full_text_enabled && !tab.is_incognito(),
+            full_text: FullTextConfig {
+                enabled: c.state.settings.history_full_text_enabled && !tab.is_incognito(),
+                retention_days: c.state.settings.history_full_text_retention_days,
+                excluded_sites: c.state.settings.history_full_text_excluded_sites.clone(),
+            },
             profile_name,
             host: Arc::clone(c.host),
             p: *c.p,
@@ -481,7 +485,7 @@ impl RenderOnce for HistoryPage {
                 }
                 ui.index.sync(self.history.as_ref());
                 let base = ui.index.layout(&query, now);
-                let layout = if self.full_text_enabled && ui.full_text.query == query {
+                let layout = if self.full_text.enabled && ui.full_text.query == query {
                     merge_full_text_layout(&base, &query, &ui.full_text.hits, now)
                 } else {
                     Rc::new(base)
@@ -504,14 +508,7 @@ impl RenderOnce for HistoryPage {
                 ui.last_query = Some(query.clone());
             });
         }
-        sync_full_text_search(
-            &ui,
-            &self.host,
-            &self.profile,
-            &query,
-            self.full_text_enabled,
-            cx,
-        );
+        sync_full_text_search(&ui, &self.host, &self.profile, &query, &self.full_text, cx);
         if self.active && take_clear_request(&self.window) {
             let focus = ui.read(cx).dialog_focus.clone();
             ui.update(cx, |ui, _| ui.clear = Some(ClearDialog::default()));
@@ -695,7 +692,9 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
     let rows = virtual_list(state.list_key.clone(), &state.scroll)
         .items_with(state.items_revision, layout.items.len(), move |index| {
             let has_snippet = match &item_layout.items[index] {
-                HistoryItem::Row(at) => item_snippets.contains_key(&item_layout.rows[*at].url),
+                HistoryItem::Row(at) => {
+                    lookup_snippet(&item_snippets, &item_layout.rows[*at].url).is_some()
+                }
                 HistoryItem::Day(_) => false,
             };
             virtual_item(&item_layout.items[index], has_snippet)
@@ -706,7 +705,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi) -> AnyElement {
         .render(|index, _| match layout.items.get(index) {
             Some(HistoryItem::Day(day)) => day_header(&layout.days[*day], &ctx.p),
             Some(HistoryItem::Row(at)) => {
-                let snippet = snippets.get(&layout.rows[*at].url).map(Vec::as_slice);
+                let snippet = lookup_snippet(&snippets, &layout.rows[*at].url);
                 history_row(ctx, &layout, *at, &selection, snippet)
             }
             None => div().into_any_element(),

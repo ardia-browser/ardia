@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use ardia_state::ProfileId;
 use ardia_state::history::HistoryEntry;
-use ardia_state::history_index::{FullTextHit, QueryScope, SnippetPart, parse_full_text_query};
+use ardia_state::history_index::{
+    FullTextHit, QueryScope, SnippetPart, canonical_url, parse_full_text_query,
+};
 use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Styled, Task, div, prelude::*};
 
 use crate::host::{NativeMenuItem, UiHost};
@@ -71,9 +73,18 @@ pub const SNIPPET_ROW_HEIGHT: f32 = 56.0;
 pub const SEARCH_DEBOUNCE_MS: u64 = 80;
 pub const FULL_TEXT_SEARCH_LIMIT: usize = 50;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FullTextConfig {
+    pub enabled: bool,
+    pub retention_days: u32,
+    pub excluded_sites: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct HistoryFullText {
     pub query: String,
+    pub retention_days: u32,
+    pub excluded_sites: Vec<String>,
     pub round: u64,
     pub hits: Vec<FullTextHit>,
     pub snippets: HashMap<String, Vec<SnippetPart>>,
@@ -93,7 +104,8 @@ impl HistoryFullText {
         self.snippets.clear();
         for hit in &hits {
             if !hit.snippet.is_empty() {
-                self.snippets.insert(hit.url.clone(), hit.snippet.clone());
+                self.snippets
+                    .insert(canonical_url(&hit.url).to_owned(), hit.snippet.clone());
             }
         }
         self.hits = hits;
@@ -101,8 +113,15 @@ impl HistoryFullText {
 
     #[cfg(test)]
     fn snippet_for(&self, url: &str) -> Option<&[SnippetPart]> {
-        self.snippets.get(url).map(Vec::as_slice)
+        lookup_snippet(&self.snippets, url)
     }
+}
+
+pub fn lookup_snippet<'a>(
+    snippets: &'a HashMap<String, Vec<SnippetPart>>,
+    url: &str,
+) -> Option<&'a [SnippetPart]> {
+    snippets.get(canonical_url(url)).map(Vec::as_slice)
 }
 
 pub fn merge_full_text_layout(
@@ -123,7 +142,7 @@ pub fn merge_full_text_layout(
     if !scoped {
         for row in &base.rows {
             by_url.insert(
-                row.url.clone(),
+                canonical_url(&row.url).to_owned(),
                 HistoryEntry {
                     url: row.url.clone(),
                     title: row.title.clone(),
@@ -137,7 +156,7 @@ pub fn merge_full_text_layout(
     }
     for hit in hits {
         by_url
-            .entry(hit.url.clone())
+            .entry(canonical_url(&hit.url).to_owned())
             .or_insert_with(|| HistoryEntry {
                 url: hit.url.clone(),
                 title: hit.title.clone(),
@@ -156,12 +175,11 @@ pub fn merge_full_text_layout(
 pub fn scope_label(query: &str) -> Option<String> {
     match parse_full_text_query(query).scope {
         QueryScope::Global => None,
-        QueryScope::Site(site) => {
-            Some(crate::i18n::tf("Searching text on {site}", &[("site", &site)]).to_string())
-        }
-        QueryScope::Url(url) => {
-            Some(crate::i18n::tf("Searching text in {url}", &[("url", &url)]).to_string())
-        }
+        QueryScope::Site(site) => Some(crate::i18n::tf(
+            "Searching text on {site}",
+            &[("site", &site)],
+        )),
+        QueryScope::Url(url) => Some(crate::i18n::tf("Searching text in {url}", &[("url", &url)])),
     }
 }
 
@@ -429,10 +447,10 @@ pub fn sync_full_text_search(
     host: &Arc<dyn UiHost>,
     profile: &ProfileId,
     query: &str,
-    enabled: bool,
+    config: &FullTextConfig,
     cx: &mut App,
 ) {
-    if !enabled {
+    if !config.enabled {
         let had_state = {
             let state = ui.read(cx);
             !state.full_text.query.is_empty()
@@ -451,6 +469,27 @@ pub fn sync_full_text_search(
             });
         }
         return;
+    }
+    let settings_changed = {
+        let state = ui.read(cx);
+        state.full_text.retention_days != config.retention_days
+            || state.full_text.excluded_sites != config.excluded_sites
+    };
+    if settings_changed {
+        let now = ardia_state::store::now_ms();
+        ui.update(cx, |ui, _| {
+            let had_hits = !ui.full_text.hits.is_empty() || !ui.full_text.snippets.is_empty();
+            ui.full_text.clear();
+            ui.full_text.retention_days = config.retention_days;
+            ui.full_text.excluded_sites = config.excluded_sites.clone();
+            if had_hits {
+                let base = ui.index.layout(query, now);
+                ui.layout = Rc::new(base);
+                let next = shown_rows(&ui.layout.rows, &ui.selection);
+                ui.set_selection(next);
+                ui.items_revision = ui.items_revision.wrapping_add(1);
+            }
+        });
     }
     if query.trim().is_empty() {
         if !ui.read(cx).full_text.query.is_empty() {
@@ -478,12 +517,16 @@ pub fn sync_full_text_search(
                 .search_full_text_history(profile, search_query.clone(), FULL_TEXT_SEARCH_LIMIT)
                 .await
                 .ok()
-                .unwrap_or_default();
+                .flatten();
             let now = ardia_state::store::now_ms();
             let _ = this.update(cx, |ui, cx| {
                 if ui.full_text.round != round {
                     return;
                 }
+                let Some(hits) = hits else {
+                    ui.full_text.query.clear();
+                    return;
+                };
                 ui.full_text.apply_hits(hits);
                 let base = ui.index.layout(&search_query, now);
                 ui.layout = merge_full_text_layout(&base, &search_query, &ui.full_text.hits, now);

@@ -1,4 +1,4 @@
-use gpui::Corners;
+use gpui::{Corners, Div, Hsla, ParentElement as _, Styled as _, div};
 
 use super::{ChromeLayout, Rect};
 
@@ -77,6 +77,15 @@ impl ChromeLayout {
         }
     }
 
+    pub fn top_fill(&self, height: f32, corners: Corners<f32>) -> TopFill {
+        let height = if self.frame.rounds_frameless_cards() {
+            height.max(2.0 * corners.top_left.max(corners.top_right))
+        } else {
+            height
+        };
+        TopFill { height, corners }
+    }
+
     pub fn corners_in_window(&self, pane: Rect) -> Corners<f32> {
         let page = self.page();
         self.corners_under_toolbar(Rect {
@@ -84,6 +93,24 @@ impl ChromeLayout {
             y: pane.y - page.y,
             ..pane
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct TopFill {
+    height: f32,
+    corners: Corners<f32>,
+}
+
+impl TopFill {
+    pub fn paint(self, fill: Hsla) -> Div {
+        div().absolute().inset_0().overflow_hidden().child(
+            div()
+                .w_full()
+                .h(crate::scale::px(self.height))
+                .round_top(self.corners)
+                .bg(fill),
+        )
     }
 }
 

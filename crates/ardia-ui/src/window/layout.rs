@@ -6,7 +6,7 @@ pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
 pub use docked_sidebar::FloatMorph;
-pub use page_corners::RoundEach;
+pub use page_corners::{RoundEach, TopFill};
 
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;

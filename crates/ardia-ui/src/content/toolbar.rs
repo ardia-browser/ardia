@@ -24,7 +24,7 @@ use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
-use crate::window::layout::{Rect, RoundEach};
+use crate::window::layout::{Rect, TopFill};
 
 mod actions;
 mod edge_motion;
@@ -1425,7 +1425,7 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
 struct Band {
     key: SharedString,
     color: Option<Hsla>,
-    corners: gpui::Corners<f32>,
+    shape: TopFill,
 }
 
 impl gpui::RenderOnce for Band {
@@ -1474,11 +1474,7 @@ impl gpui::RenderOnce for Band {
         if shown.1 {
             window.request_animation_frame();
         }
-        div()
-            .absolute()
-            .inset_0()
-            .round_top(self.corners)
-            .bg(shown.0)
+        self.shape.paint(shown.0)
     }
 }
 
@@ -1920,7 +1916,7 @@ fn stock_pane_bar(
         .child(Band {
             key: SharedString::from(format!("toolbar-band:{key}")),
             color: bar.ink.fill,
-            corners,
+            shape: c.layout.top_fill(row.height, corners),
         })
         .child(Dimmed {
             key: SharedString::from(format!("toolbar-dim:{key}")),
@@ -2127,9 +2123,6 @@ mod tests {
                 < 1e-4
         );
     }
-
-    #[test]
-    fn the_site_color_band_rounds_only_the_corners_that_touch_the_card() {}
 
     #[test]
     fn urls_split_into_a_bright_host_and_a_dim_path() {

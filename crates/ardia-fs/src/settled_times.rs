@@ -8,10 +8,11 @@ pub struct AskedAt(SystemTime);
 
 impl AskedAt {
     pub fn now() -> Self {
-        let now = SystemTime::now();
         #[cfg(any(test, feature = "test-hooks"))]
-        let now = now + ahead::by();
-        Self(now)
+        if let Some(set) = clock::time() {
+            return Self(set);
+        }
+        Self(SystemTime::now())
     }
 
     pub fn sees_every_later_change_to(self, meta: &Metadata) -> bool {
@@ -42,22 +43,25 @@ fn newest_time(meta: &Metadata) -> Option<SystemTime> {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-pub mod ahead {
+pub mod clock {
     use std::cell::Cell;
-    use std::time::Duration;
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
 
     thread_local! {
-        static BY: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+        static TIME: Cell<Option<SystemTime>> = const { Cell::new(None) };
     }
 
-    pub(super) fn by() -> Duration {
-        BY.get()
+    pub(super) fn time() -> Option<SystemTime> {
+        TIME.get()
     }
 
-    pub fn during<T>(by: Duration, run: impl FnOnce() -> T) -> T {
-        let before = BY.replace(by);
+    pub fn after_the_last_change<T>(path: &Path, by: Duration, run: impl FnOnce() -> T) -> T {
+        let meta = std::fs::metadata(path).unwrap();
+        let newest = super::newest_time(&meta).unwrap();
+        let before = TIME.replace(Some(newest + by));
         let out = run();
-        BY.set(before);
+        TIME.set(before);
         out
     }
 }
@@ -83,13 +87,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file");
         std::fs::write(&path, "one").unwrap();
-        let settled =
-            || AskedAt::now().sees_every_later_change_to(&std::fs::metadata(&path).unwrap());
-        assert!(!settled());
-        assert!(ahead::during(FILE_TIME_STEP * 2, settled));
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let settled = || {
+            let meta = std::fs::metadata(&path).unwrap();
+            AskedAt::now().sees_every_later_change_to(&meta)
+        };
+        let settled_after = |by| clock::after_the_last_change(&path, by, settled);
+        assert!(!settled_after(Duration::ZERO));
+        assert!(settled_after(FILE_TIME_STEP));
         let file = std::fs::File::options().write(true).open(&path).unwrap();
-        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000))
-            .unwrap();
-        assert_eq!(settled(), cfg!(not(unix)), "its change time is new");
+        file.set_modified(written - FILE_TIME_STEP * 100).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        assert_eq!(
+            AskedAt(written).sees_every_later_change_to(&meta),
+            cfg!(not(unix)),
+            "its change time is newer"
+        );
     }
 }

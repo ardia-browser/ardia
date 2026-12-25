@@ -539,8 +539,8 @@ fn repeated_linux_peer_resolution_hits_digest_cache() {
     drop(padded);
 
     let running = programs::run(&path);
-    let later = ardia_fs::settled_times::FILE_TIME_STEP * 2;
-    ardia_fs::settled_times::ahead::during(later, || {
+    use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};
+    after_the_last_change(&path, FILE_TIME_STEP, || {
         let cold_start = Instant::now();
         let first = linux::resolve_checking(&running.token, &|_, _| Some(false));
         let cold_us = cold_start.elapsed().as_micros();

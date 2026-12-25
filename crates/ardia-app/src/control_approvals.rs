@@ -412,16 +412,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_is_only_remembered_once_a_later_change_would_show_in_its_times() {
-        use ardia_fs::settled_times::{FILE_TIME_STEP, ahead};
+        use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};
         let dir = tempfile::tempdir().expect("dir");
-        write(dir.path(), "[]");
+        write(
+            dir.path(),
+            r#"[{"key":"a","name":"n","signedBy":"x","added":1}]"#,
+        );
         let path = dir.path().join(FILE_NAME);
         let remembered = || {
             assert_eq!(load(dir.path(), 50.0).entries.len(), 1);
             let meta = std::fs::metadata(&path).expect("meta");
             cached_entries(&path, &meta).is_some()
         };
-        assert!(!remembered(), "it just changed");
-        assert!(ahead::during(FILE_TIME_STEP * 2, remembered));
+        for (after, kept) in [(std::time::Duration::ZERO, false), (FILE_TIME_STEP, true)] {
+            assert_eq!(after_the_last_change(&path, after, remembered), kept);
+        }
     }
 }

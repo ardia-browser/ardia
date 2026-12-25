@@ -879,7 +879,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_scanned_again_until_its_times_settle() {
-        use ardia_fs::settled_times::{FILE_TIME_STEP, ahead};
+        use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};
         let scratch = tempfile::tempdir().unwrap();
         write_shim(
             scratch.path(),
@@ -892,8 +892,10 @@ mod tests {
             let first = Reading::of(&f, None);
             Reading::of(&f, Some(first.seen)).apps.is_some()
         };
-        assert!(scanned_twice(), "it just changed");
-        assert!(!ahead::during(FILE_TIME_STEP * 2, scanned_twice));
+        for (after, again) in [(Duration::ZERO, true), (FILE_TIME_STEP, false)] {
+            let scanned = after_the_last_change(scratch.path(), after, scanned_twice);
+            assert_eq!(scanned, again, "asked {after:?} after the last change");
+        }
     }
 
     #[cfg(unix)]

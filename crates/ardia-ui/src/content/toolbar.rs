@@ -5,7 +5,7 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::sidebar::motion_clock;
-use ardia_state::omnibox::url::{breadcrumb_host, display_url, strip_trailing_path_slash};
+use ardia_state::omnibox::url::{breadcrumb_host, strip_trailing_path_slash};
 use ardia_state::settings::AddressBarButtons;
 use ardia_state::tabs::{SecurityState, Tab};
 use ardia_state::windows::Popover;
@@ -180,18 +180,6 @@ pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bo
     tab.is_some_and(|tab| {
         home.is_some_and(|home| ardia_state::new_tab_extensions::same_page_address(&tab.url, home))
     })
-}
-
-pub fn split_url(url: &str) -> (String, String) {
-    let shown = display_url(url);
-    let host = breadcrumb_host(url);
-    match shown.find(host.as_str()) {
-        Some(at) if !host.is_empty() => {
-            let end = at + host.len();
-            (shown[..end].to_owned(), shown[end..].to_owned())
-        }
-        _ => (shown, String::new()),
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2139,18 +2127,6 @@ mod tests {
     }
 
     #[test]
-    fn urls_split_into_a_bright_host_and_a_dim_path() {
-        assert_eq!(
-            split_url("https://www.example.com/docs/page?q=1"),
-            ("example.com".to_owned(), "/docs/page?q=1".to_owned())
-        );
-        assert_eq!(
-            split_url("https://news.ycombinator.com/"),
-            ("news.ycombinator.com".to_owned(), String::new())
-        );
-    }
-
-    #[test]
     fn full_url_does_not_repeat_an_unparseable_host_label() {
         let url = "bad host/";
         assert_eq!(page_host_label(url), url);
@@ -2168,7 +2144,6 @@ mod tests {
             ("https://a.example/?q=/", "/?q=/"),
         ] {
             assert_eq!(url_trail(url, "", false, true), trail, "{url}");
-            assert_eq!(split_url(url), ("a.example".into(), trail.into()));
         }
         assert_eq!(url_trail("file:///x?q=/", "", false, true), " /x?q=/");
         assert_eq!(url_trail("file:///x%3Fy/", "", false, true), " /x?y");

@@ -146,13 +146,6 @@ pub fn caption_text() -> gpui::Div {
     TextRole::Caption.apply(div())
 }
 
-pub fn small_text() -> gpui::Div {
-    use crate::primitives::tokens::{line_height, type_size};
-    div()
-        .text_size(px(type_size::small()))
-        .line_height(px(line_height::body()))
-}
-
 pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
     let stepped = if step > 0.0 {
         ((value - min) / step).round() * step + min

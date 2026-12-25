@@ -1624,13 +1624,6 @@ impl BrowserWindowView {
             }
             Msg::ClearUnpinned => self.clear_unpinned(window, cx),
             Msg::CleanUpTabs => self.clean_up_tabs(window, cx),
-            Msg::UndoClear => self.dispatch(
-                Action::UndoClear {
-                    window: self.window_id.clone(),
-                },
-                window,
-                cx,
-            ),
             Msg::DismissToast(id) => self.dispatch(
                 Action::DismissToast {
                     window: self.window_id.clone(),

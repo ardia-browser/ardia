@@ -8,15 +8,30 @@ fn base_value(base: &[BaseEntry]) -> Value {
     serde_json::to_value(base).unwrap_or(Value::Array(Vec::new()))
 }
 
-pub fn load_folders(data_dir: &Path) -> HashMap<(String, String), Folder> {
-    let text = std::fs::read_to_string(data_dir.join(DOC)).unwrap_or_default();
-    let doc: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String), Folder>> {
+    use std::io::{Error, ErrorKind};
+    let recovered = crate::state_files::read_recovering(
+        &data_dir.join(DOC),
+        MAX_DOC_BYTES,
+        crate::state_files::json_object,
+        crate::state_files::Restore::NowUnderCallersLock,
+    )?;
+    let doc: Value = match recovered.bytes {
+        Some(bytes) => serde_json::from_slice(&bytes)?,
+        None if recovered.primary_broken => {
+            return Err(Error::new(ErrorKind::InvalidData, "it is damaged"));
+        }
+        None => return Ok(HashMap::new()),
+    };
     if doc
         .get("version")
         .and_then(Value::as_u64)
         .is_some_and(|v| v > DOC_VERSION)
     {
-        return HashMap::new();
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "a newer version of Ardia wrote it",
+        ));
     }
     let mut out = HashMap::new();
     for (profile, by_key) in doc
@@ -53,7 +68,7 @@ pub fn load_folders(data_dir: &Path) -> HashMap<(String, String), Folder> {
             );
         }
     }
-    out
+    Ok(out)
 }
 
 pub fn save_folders(
@@ -82,8 +97,13 @@ pub fn save_folders(
         .collect();
     let text = json!({"folders": folders, "version": DOC_VERSION}).to_string();
     let target = data_dir.join(DOC);
-    let replace =
-        || ardia_fs::durable::replace(&target, text.as_bytes(), ardia_fs::durable::Options::PLAIN);
+    let replace = || {
+        ardia_fs::durable::replace(
+            &target,
+            text.as_bytes(),
+            ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
+        )
+    };
     match store {
         Some(store) => store.write_fenced(replace),
         None => replace(),

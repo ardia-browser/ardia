@@ -656,8 +656,8 @@ private fun DownloadList(browser: Browser, confirmDeleteAll: Boolean, onConfirme
                     onClick = { },
                     onLongClick = { scope.launch { runCatching { browser.store.downloads.remove(listOf(record.id)) } } },
                     trailingContent = {
-                        if (!lacksItsForm) FilledTonalButton(onClick = {
-                            if (record.sourceUrl.isEmpty()) {
+                        FilledTonalButton(onClick = {
+                            if (lacksItsForm || record.sourceUrl.isEmpty()) {
                                 browser.notice("Ardia can’t retry this one. Download it again from its page.")
                             } else {
                                 browser.openTab(record.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)

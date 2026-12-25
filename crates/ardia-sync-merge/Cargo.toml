@@ -17,10 +17,6 @@ indexmap = { version = "2", features = ["serde"] }
 parking_lot.workspace = true
 thiserror.workspace = true
 
-[dev-dependencies]
-proptest = "1"
-tempfile = "3"
-
 [lints]
 workspace = true
 

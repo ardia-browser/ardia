@@ -35,22 +35,6 @@ pub const CONTROL_METHODS: &[&str] = &[
     "bookmarks.tree",
     "history.search",
 ];
-pub const PAGE_METHODS: &[&str] = &[
-    "tabs.snapshot",
-    "tabs.pageDelta",
-    "tabs.networkDelta",
-    "tabs.act",
-    "tabs.waitSettled",
-    "tabs.hitTest",
-    "tabs.click",
-    "tabs.screenshot",
-    "tabs.diagnostics",
-    "tabs.input",
-    "tabs.setInterceptors",
-    "tabs.getInterceptors",
-    "tabs.answerDialog",
-    "offscreen",
-];
 
 pub fn call_refusal(method: &str) -> Option<String> {
     if crate::control_ops::debug::socket_only(method) {
@@ -465,10 +449,6 @@ pub fn plugin_openable_url(url: &str) -> Result<String, String> {
         Some(parts) if parts.scheme == "http" || parts.scheme == "https" => Ok(resolved),
         _ => Err("plugins can't open local or privileged URLs".into()),
     }
-}
-
-pub fn plugin_may_open(url: &str) -> bool {
-    plugin_openable_url(url).is_ok()
 }
 
 #[cfg(test)]
@@ -993,6 +973,23 @@ mod tests {
     use super::*;
     use ardia_state::windows::WindowKind;
 
+    const PAGE_METHODS: &[&str] = &[
+        "tabs.snapshot",
+        "tabs.pageDelta",
+        "tabs.networkDelta",
+        "tabs.act",
+        "tabs.waitSettled",
+        "tabs.hitTest",
+        "tabs.click",
+        "tabs.screenshot",
+        "tabs.diagnostics",
+        "tabs.input",
+        "tabs.setInterceptors",
+        "tabs.getInterceptors",
+        "tabs.answerDialog",
+        "offscreen",
+    ];
+
     #[test]
     fn browser_call_allows_known_control_methods_and_rejects_unknown_ones() {
         for method in [
@@ -1089,7 +1086,7 @@ mod tests {
             "search words",
         ] {
             assert!(
-                !plugin_may_open(fixed_up),
+                plugin_openable_url(fixed_up).is_err(),
                 "{fixed_up} resolves to a local, privileged or non-web destination"
             );
             assert!(checked_url(&[json!(fixed_up)]).is_err(), "{fixed_up}");
@@ -1103,7 +1100,11 @@ mod tests {
             ("example.com", "https://example.com"),
             ("example.com/path?q=1", "https://example.com/path?q=1"),
         ] {
-            assert!(plugin_may_open(allowed), "{allowed} should be allowed");
+            assert_eq!(
+                plugin_openable_url(allowed).as_deref(),
+                Ok(expected),
+                "{allowed}"
+            );
             assert!(!disallowed_url(allowed), "{allowed} should be allowed");
             assert_eq!(
                 checked_url(&[json!(allowed)]).as_deref(),

@@ -32,7 +32,7 @@
 //            it to .reclaiming-*. A moved folder is never put back: this or a later reclaim deletes it, when that record
 //            names it and nothing uses it. warm-main --sync runs this first; ARDIA_BUILD_FOLDER_IDLE_HOURS=0 turns that
 //            off, and --install-launchd keeps the setting.
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BusyTargetError, DEFAULT_IDLE_HOURS, describePrune, formatGiB, isCargoTarget, listFolders, measureBlocks, pruneIncremental, pruneStaleObjects, withIdleTarget } from "./build-folders-lib.mjs";
 import { KEEP_HOURS, mayPruneVersions, oldVersions, ownCrates, pruneOldVersions } from "./old-versions.mjs";

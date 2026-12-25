@@ -1951,17 +1951,6 @@ impl BrowserEngine for MockBrowserEngine {
             .collect())
     }
 
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32> {
-        let mut state = self.state.lock();
-        state.window(window)?;
-        state.profile(profile)?;
-        Ok((window.get() * 1000 + profile.get()) as i32)
-    }
-
     fn execute_chrome_command(
         &self,
         window: EngineWindowId,

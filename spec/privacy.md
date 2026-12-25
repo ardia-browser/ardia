@@ -105,8 +105,7 @@ document. The Incognito rules below are the same.
   favicon database. Every icon drawn inside a private window uses it, including the rows (bookmarks, history) that
   name a regular profile. The answers stay in that window's own icon cache, which leaves with the window, and never
   enter the regular profiles' caches. On Windows, until its engine has the call (#3881), the read falls back to `ac_favicons_get`
-  and still marks the icon used, as on main, so private windows there keep their icons. `packages/ardiacore/scripts/favicon-peek-check.mjs` checks on a hidden instance that the regular
-  profile's `Favicons` file keeps its size, modification time and `last_requested`.
+  and still marks the icon used, as on main, so private windows there keep their icons.
 - A private window's own icons, and the themes and accents worked out from them, leave Ardia's icon caches when it
   closes, even an icon that already left the cache before; a theme or accent asked for one after the close is never
   requested. The native process-wide image caches (the Mac's icon cache of images Chromium reported, artwork, the

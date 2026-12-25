@@ -512,9 +512,9 @@ mod tests {
         assert_eq!(seen.keys, 0);
         assert!(!seen.pressed_since);
         let untouched = crate::control_scope::ControlScope::fresh();
-        assert!(mine.run(|| crate::link_clicks::may_hold_activation(at)));
+        assert!(mine.run(|| crate::link_clicks::since_input(at).is_some()));
         assert!(
-            !untouched.run(|| crate::link_clicks::may_hold_activation(at)),
+            !untouched.run(|| crate::link_clicks::since_input(at).is_some()),
             "input noted in one scope isn't seen in another"
         );
     }

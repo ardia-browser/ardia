@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -12,7 +11,7 @@ use serde_json::json;
 use super::super::discovery;
 use super::super::grants;
 use super::super::host::{self, PluginCtx, ThemeInfo};
-use super::super::manifest::{MANIFEST_FILE, valid_id};
+use super::super::manifest::valid_id;
 use super::super::pillars::Pillars;
 use super::super::ui::{DockMount, ShortcutBind, SlotMount, UiOp, ViewMount};
 use super::{
@@ -147,28 +146,6 @@ impl Manager {
             }
         }
         self.refresh_hot();
-    }
-
-    pub fn install_from(self: &Arc<Self>, source: &Path) -> Result<String, String> {
-        let text = discovery::read_manifest_text(source)
-            .ok_or_else(|| format!("{} has no readable {MANIFEST_FILE}", source.display()))?;
-        let mut manifest =
-            super::super::manifest::parse(&text).map_err(|problems| problems.join("; "))?;
-        super::super::extension_access::load(source, &mut manifest)?;
-        let target = self.roots()[0].0.join(&manifest.id);
-        let _serial = self.lifecycle.lock();
-        self.stop_locked(&manifest.id, false);
-        let staged = target.with_extension("installing");
-        let _ = std::fs::remove_dir_all(&staged);
-        super::super::staging::copy_tree(source, &staged).inspect_err(|_| {
-            let _ = std::fs::remove_dir_all(&staged);
-        })?;
-        let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&staged, &target).map_err(|error| error.to_string())?;
-        self.discover_locked();
-        self.retire_leftovers(&manifest.id);
-        self.env.changed();
-        Ok(manifest.id)
     }
 
     pub fn uninstall(&self, id: &str) -> Result<(), String> {

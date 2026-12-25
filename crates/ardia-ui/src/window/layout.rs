@@ -357,8 +357,16 @@ pub fn chrome_layout(input: LayoutInput) -> ChromeLayout {
 }
 
 pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
+    chrome_layout_for_window(input, morph, false)
+}
+
+pub(super) fn chrome_layout_for_window(
+    input: LayoutInput,
+    morph: FloatMorph,
+    incognito: bool,
+) -> ChromeLayout {
     if !input.page_full_screen {
-        return docked_layout(input, morph);
+        return docked_layout(input, morph, incognito);
     }
     let mut out = docked_layout(
         LayoutInput {
@@ -368,6 +376,7 @@ pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLa
             ..input
         },
         FloatMorph::default(),
+        incognito,
     );
     out.card = Rect::new(0.0, 0.0, out.width, out.height);
     out.unreserved_card = out.card;
@@ -384,7 +393,7 @@ pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLa
     out
 }
 
-fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
+fn docked_layout(input: LayoutInput, morph: FloatMorph, incognito: bool) -> ChromeLayout {
     let width = input.width.max(1.0);
     let height = input.height.max(1.0);
     let window_radius = input.window_radius.max(0.0);
@@ -402,7 +411,8 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = caption_row_height(arc, window_frame);
+    let needs_nav_row = input.address != AddressChrome::Bare || incognito;
+    let caption_row = caption_row_height(arc && needs_nav_row, window_frame);
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {
@@ -1045,6 +1055,52 @@ mod tests {
         });
         assert!(!docked.sidebar_field);
         crate::window::caption_buttons::draw_as(None);
+    }
+
+    #[test]
+    fn linux_minimalism_keeps_controls_without_an_empty_navigation_row() {
+        use crate::window::caption_buttons as buttons;
+        use ardia_state::settings::WindowButtons;
+        use ardia_state::shortcuts::Platform;
+
+        let original = buttons::style();
+        buttons::draw_as(Some(Platform::Linux));
+        buttons::lay_out_as(Some(None));
+        for style in [WindowButtons::Native, WindowButtons::TrafficLights] {
+            buttons::set_style(style);
+            for trailing in [false, true] {
+                let base = LayoutInput {
+                    trailing,
+                    sidebar_width: 270.0,
+                    address: AddressChrome::Bare,
+                    ..input(EffectiveLayout::ArcSidebar, 0.0)
+                };
+                let minimal = chrome_layout(base);
+                let themed = chrome_layout(LayoutInput {
+                    address: AddressChrome::FieldHidden,
+                    ..base
+                });
+                let private = chrome_layout_for_window(base, FloatMorph::default(), true);
+                let normal = chrome_layout(LayoutInput {
+                    address: AddressChrome::Field,
+                    ..base
+                });
+                assert!(minimal.controls.is_some());
+                assert_eq!(minimal.controls, normal.controls);
+                assert_eq!(minimal.card, normal.card);
+                assert_eq!(minimal.header, sidebar::HEADER);
+                assert_eq!(minimal.first_row_top, sidebar::PINNED_TOP);
+                assert_eq!(
+                    themed.first_row_top,
+                    sidebar::PINNED_TOP + buttons::CAPTION_ROW_HEIGHT
+                );
+                assert_eq!(private.first_row_top, themed.first_row_top);
+                assert!(normal.first_row_top > themed.first_row_top);
+            }
+        }
+        buttons::set_style(original);
+        buttons::lay_out_as(None);
+        buttons::draw_as(None);
     }
 
     #[test]

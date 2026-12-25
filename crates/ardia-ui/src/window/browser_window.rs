@@ -49,7 +49,9 @@ use crate::sidebar::{floating_sidebar, tab_strip};
 use crate::store_link::{StoreChange, StoreLink};
 use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
-use crate::window::layout::{ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_morphing};
+use crate::window::layout::{
+    ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_for_window,
+};
 use crate::window::motion::{DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::page_full_screen::entry_kind;
@@ -4324,7 +4326,7 @@ impl BrowserWindowView {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
         };
-        let computed = chrome_layout_morphing(
+        let computed = chrome_layout_for_window(
             LayoutInput {
                 width,
                 height,
@@ -4354,6 +4356,9 @@ impl BrowserWindowView {
                 window_edge_radius: corner.current,
             },
             morph,
+            self.state
+                .window(id)
+                .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::Incognito),
         );
         self.layout = Some(computed);
         computed

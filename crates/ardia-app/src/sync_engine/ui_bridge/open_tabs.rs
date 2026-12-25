@@ -1,4 +1,5 @@
 use ardia_state::ProfileId;
+use ardia_ui::sync_api::SyncState;
 
 use super::{running, status};
 use crate::coordinator::AppCoordinator;
@@ -7,11 +8,12 @@ pub(crate) fn open_tabs_sync(coordinator: &AppCoordinator) -> impl Fn(&ProfileId
     let status = status(coordinator);
     let runs = running(coordinator).is_some();
     let chosen = status.data_types.get("tabs").copied();
-    let assumed = status.enabled && status.folder.is_none() && chosen != Some(false);
+    let state = status.engine.state;
+    let pausing = !runs && matches!(state, SyncState::Paused | SyncState::Starting);
+    let assumed = pausing && status.enabled && status.folder.is_none() && chosen != Some(false);
     let unread =
         !runs && (!status.loaded || assumed || !status.enabled && !status.errors.is_empty());
-    let failed =
-        runs && !status.enabled && status.engine.state != ardia_ui::sync_api::SyncState::Off;
+    let failed = !status.enabled && !pausing && state != SyncState::Off;
     let tabs = status.enabled && chosen.unwrap_or(status.joining);
     move |profile| {
         let mut links = status.profiles.iter();
@@ -27,7 +29,7 @@ mod tests {
 
     use ardia_ui::UiHost;
     use ardia_ui::host::SyncCommand;
-    use ardia_ui::sync_api::{SyncAction, SyncState};
+    use ardia_ui::sync_api::SyncAction;
     use serde_json::json;
 
     use super::super::shared_folders;

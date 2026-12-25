@@ -7,8 +7,8 @@ That toolbar window exists only in full screen, so the comparison now runs only 
 it is attached to, is in full screen, and once more after leaving it: on the first move at which the page may change the
 cursor. A move at which it may not, because typing hid the cursor or the mouse is outside the page, doesn't use that up.
 
---- a/a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
-+++ b/b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
+--- a/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
++++ b/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm
 @@ -283,6 +283,7 @@ @implementation RenderWidgetHostViewCocoa {
  
    // The cursor for the page. This is passed up from the renderer.

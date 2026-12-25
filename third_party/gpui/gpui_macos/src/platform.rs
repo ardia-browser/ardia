@@ -1274,6 +1274,14 @@ impl Platform for MacPlatform {
         process_info::power_mode()
     }
 
+    fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
+        renderer::gpu_specs().log_err()
+    }
+
+    fn gpu_frame_failures(&self) -> Option<gpui::GpuFrameFailures> {
+        Some(renderer::gpu_frame_failures())
+    }
+
     fn show_system_notification(&self, notification: gpui::SystemNotification) {
         let mut state = self.0.lock();
         let foreground_executor = state.foreground_executor.clone();

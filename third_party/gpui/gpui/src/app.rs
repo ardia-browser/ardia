@@ -2183,6 +2183,16 @@ impl App {
         self.platform.thermal_state()
     }
 
+    #[allow(missing_docs)]
+    pub fn gpu_specs(&self) -> Option<crate::GpuSpecs> {
+        self.platform.gpu_specs()
+    }
+
+    #[allow(missing_docs)]
+    pub fn gpu_frame_failures(&self) -> Option<crate::GpuFrameFailures> {
+        self.platform.gpu_frame_failures()
+    }
+
     pub(crate) fn cached_thermal_state(&self) -> ThermalState {
         self.thermal_state
     }

@@ -107,6 +107,7 @@ mod macos {
     ];
 
     const FIRST_CHECKS: &[Check] = checks![
+        the_app_names_the_graphics_card_without_a_window,
         a11y_window_teardown_preserves_kvo_observers,
         layout_cycle = layout_cycle::run,
         appearance_change_defers_traffic_light_layout,
@@ -684,6 +685,13 @@ mod macos {
         );
         post(c"NSTextInputContextKeyboardSelectionDidChangeNotification");
         assert_eq!(layout_changes.get(), 1);
+    }
+
+    fn the_app_names_the_graphics_card_without_a_window() {
+        let platform = MacPlatform::new_attached();
+        let graphics = platform.gpu_specs().expect("the graphics card");
+        assert!(!graphics.device_name.is_empty());
+        assert!(platform.gpu_frame_failures().is_some());
     }
 
     fn attached_application_runs_embedded() {

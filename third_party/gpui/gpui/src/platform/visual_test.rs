@@ -69,6 +69,14 @@ impl Platform for VisualTestPlatform {
         self.platform.platform_info()
     }
 
+    fn gpu_specs(&self) -> Option<crate::GpuSpecs> {
+        self.platform.gpu_specs()
+    }
+
+    fn gpu_frame_failures(&self) -> Option<crate::GpuFrameFailures> {
+        self.platform.gpu_frame_failures()
+    }
+
     fn background_executor(&self) -> BackgroundExecutor {
         self.background_executor.clone()
     }

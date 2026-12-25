@@ -1028,8 +1028,17 @@ fn copied_diagnostics_end_with_the_graphics_line(cx: &mut gpui::TestAppContext) 
         .into_iter()
         .find(|effect| matches!(effect, crate::ShellEffect::CopyDiagnostics(_)))
         .expect("the copy");
-    let expected = format!("{}\ngraphics: unknown", app.diagnostics());
+    let card = gpui::GpuSpecs {
+        device_name: "Apple M2 Pro".to_owned(),
+        ..Default::default()
+    };
+    cx.set_gpu(Some(card), gpui::GpuFrameFailures::default());
+    let expected = format!(
+        "{}\ngraphics: Apple M2 Pro\nfailed frames: none",
+        app.diagnostics()
+    );
     let mut shell = super::Shell::new(app, super::ShellMode::Standalone);
+    assert!(cx.windows().is_empty());
     cx.update(|cx| shell.apply(copied, cx));
     let text = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text, Some(expected));

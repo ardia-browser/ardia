@@ -28,6 +28,8 @@ use std::{
 /// TestPlatform implements the Platform trait for use in tests.
 pub(crate) struct TestPlatform {
     pub(crate) platform_info: Cell<crate::PlatformInfo>,
+    pub(crate) gpu: RefCell<(Option<crate::GpuSpecs>, Option<crate::GpuFrameFailures>)>,
+    pub(crate) window_gpu: RefCell<Option<crate::GpuSpecs>>,
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
 
@@ -243,6 +245,8 @@ impl TestPlatform {
                     _ => { compile_error!("unsupported test platform target") }
                 },
             }),
+            gpu: Default::default(),
+            window_gpu: Default::default(),
             background_executor: executor,
             foreground_executor,
             #[cfg(any(test, feature = "test-support"))]
@@ -475,6 +479,14 @@ impl TestPlatform {
 impl Platform for TestPlatform {
     fn platform_info(&self) -> crate::PlatformInfo {
         self.platform_info.get()
+    }
+
+    fn gpu_specs(&self) -> Option<crate::GpuSpecs> {
+        self.gpu.borrow().0.clone()
+    }
+
+    fn gpu_frame_failures(&self) -> Option<crate::GpuFrameFailures> {
+        self.gpu.borrow().1.clone()
     }
 
     fn background_executor(&self) -> BackgroundExecutor {

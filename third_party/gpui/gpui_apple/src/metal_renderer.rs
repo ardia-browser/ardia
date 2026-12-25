@@ -26,8 +26,8 @@ thread_local! {
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
-    Bounds, ContentMask, Corners, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
-    ScaledPixels, Scene, SceneBatch, Size, point, size,
+    Bounds, ContentMask, Corners, DevicePixels, GpuSpecs, PaintSurface, PaintedPath,
+    PrimitiveBatch, ScaledPixels, Scene, SceneBatch, Size, point, size,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use image::{Rgba32FImage, RgbaImage};
@@ -642,6 +642,14 @@ fn prewarm_command_queue(
         }
         drop(buffers);
     });
+}
+
+#[allow(missing_docs)]
+pub fn gpu_specs() -> Result<GpuSpecs> {
+    Ok(GpuSpecs {
+        device_name: SharedMetal::get()?.device.name().to_string(),
+        ..Default::default()
+    })
 }
 
 #[allow(missing_docs)]
@@ -1685,11 +1693,6 @@ impl MetalRenderer {
 
     pub fn destroy(&self) {
         // nothing to do
-    }
-
-    #[allow(missing_docs)]
-    pub fn device_name(&self) -> String {
-        self.device.name().to_string()
     }
 
     #[allow(missing_docs)]
@@ -5943,7 +5946,7 @@ mod tests {
     fn every_window_frame_is_watched_for_a_gpu_failure_however_it_is_presented() -> Result<()> {
         let watched = Arc::new(AtomicU64::new(0));
         let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
-        assert!(!renderer.device_name().is_empty());
+        assert_eq!(gpu_specs()?.device_name, renderer.device.name().to_string());
         renderer.failed_frame_observer = RcBlock::new({
             let watched = watched.clone();
             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {

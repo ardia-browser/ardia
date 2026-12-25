@@ -57,9 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
@@ -329,7 +327,6 @@ internal class TonalAlternate(val title: String, val onClick: () -> Unit)
 @Composable
 internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, alternate: TonalAlternate? = null, onClick: () -> Unit) {
     val colors = ButtonDefaults.filledTonalButtonColors()
-    val haptics = LocalHapticFeedback.current
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         Column(
@@ -342,12 +339,7 @@ internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier,
                     enabled = enabled,
                     role = Role.Button,
                     onLongClickLabel = alternate?.title,
-                    onLongClick = alternate?.let {
-                        {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menu = true
-                        }
-                    },
+                    onLongClick = alternate?.let { { menu = true } },
                     onClick = onClick,
                 )
                 .padding(horizontal = 4.dp, vertical = 10.dp),

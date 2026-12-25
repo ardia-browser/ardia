@@ -73,6 +73,24 @@ impl BrowserWindowView {
         });
     }
 
+    pub(super) fn take_back_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.focused_element_left_the_frame() || self.natives.holds_focus(window, cx) {
+            return;
+        }
+        cx.defer_in(window, |view, window, cx| {
+            let focus_came_back = window
+                .focused(cx)
+                .is_some_and(|focused| focused == view.focus || focused.is_rendered(window));
+            if view.removed || focus_came_back {
+                return;
+            }
+            ardia_telemetry::counts::count("window_took_back_lost_focus");
+            window.focus(&view.focus, cx);
+            view.focus_tab = None;
+            view.restore_page_focus(window, cx);
+        });
+    }
+
     pub(crate) fn retain_split_empty_panes(
         &mut self,
         kept: &[TabId],

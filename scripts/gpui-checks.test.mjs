@@ -73,13 +73,13 @@ function tool(name, body) {
   writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
   chmodSync(join(bin, name), 0o755);
 }
-tool("cargo", 'echo "cargo $*" >> "$FAKE_LOG"\nif [ "$1" = metadata ]; then [ -z "$FAKE_METADATA_FAILS" ] || exit 101; cat "$FAKE_METADATA"; fi\nif [ "$1" = test ] && [ -n "$FAKE_BUILD" ]; then cat "$FAKE_BUILD"; fi\nexit 0');
+tool("cargo", 'echo "cargo $*" >> "$FAKE_LOG"\nif [ -n "$ARDIA_GOLDENS" ]; then echo "pictures $ARDIA_GOLDENS $ARDIA_GOLDENS_OUT $FONTCONFIG_FILE for $*" >> "$FAKE_LOG"; fi\nif [ "$1" = metadata ]; then [ -z "$FAKE_METADATA_FAILS" ] || exit 101; cat "$FAKE_METADATA"; fi\nif [ "$1" = test ] && [ -n "$FAKE_BUILD" ]; then cat "$FAKE_BUILD"; fi\nexit 0');
 tool("uname", 'if [ "$1" = -s ]; then echo "$FAKE_UNAME"; else exec /usr/bin/uname "$@"; fi');
 tool("xcrun", 'echo "xcrun $*" >> "$FAKE_LOG"\nif [ -n "$FAKE_METAL" ]; then echo "Apple metal version 32023.922"; exit 0; fi\necho \'xcrun: error: unable to find utility "metal", not a developer tool or in PATH\' >&2\nexit 72');
 
 function hostEnv() {
   const env = { ...process.env };
-  for (const name of ["CI", "AGENT_NONCE", "NODE_TEST_CONTEXT", "GPUI_CHECKS_RUNTIME_SHADERS", "GPUI_CHECKS_CI", "GPUI_CHECKS_OUT", "ARDIA_REQUIRE_TRANSLATE_SHIM", "GITHUB_ACTIONS", "SDKROOT"]) delete env[name];
+  for (const name of ["CI", "AGENT_NONCE", "NODE_TEST_CONTEXT", "GPUI_CHECKS_RUNTIME_SHADERS", "GPUI_CHECKS_CI", "GPUI_CHECKS_OUT", "ARDIA_REQUIRE_TRANSLATE_SHIM", "GITHUB_ACTIONS", "SDKROOT", "ARDIA_GOLDENS", "ARDIA_GOLDENS_OUT", "ARDIA_SHOTS", "FONTCONFIG_FILE"]) delete env[name];
   return env;
 }
 
@@ -157,6 +157,25 @@ test("the test step builds and runs with the same runtime shader features", () =
   const state = run(["--crates", "ardia-state", "test"]);
   assert.equal(state.status, 0, state.stderr);
   for (const line of state.cargo.filter((entry) => entry.startsWith("cargo test"))) assert.doesNotMatch(line, /--features/, line);
+});
+
+test("the test step compares ardia-ui's reference images in CI, where the shots harness refuses to draw nothing (#16503)", () => {
+  const pictures = (result) => {
+    assert.equal(result.status, 0, result.stderr);
+    return result.calls.filter((line) => line.startsWith("pictures "));
+  };
+  const env = { CI: "true", RUNNER_TEMP: root };
+  for (const os of ["Linux", "Darwin"]) {
+    const result = run(["--crates", "ardia-ui", "test"], { os, metal: true, env });
+    const compared = pictures(result);
+    assert.equal(compared.length, 1, result.calls.join("\n"));
+    assert.ok(compared[0].startsWith(`pictures check ${root}/ui-goldens ${tree}/third_party/gpui/gpui_linux/src/linux/test-fonts.conf for test `), compared[0]);
+    assert.match(compared[0], /--no-fail-fast .*--bins/);
+    for (const line of result.cargo.filter((entry) => entry.startsWith("cargo test"))) assert.equal(line.includes("--features gpui_platform/x11"), os === "Linux", line);
+  }
+  assert.deepEqual(pictures(run(["--crates", "ardia-ui", "test"], { os: "Linux" })), [], "outside CI the harness prints its hint and passes");
+  assert.deepEqual(pictures(run(["--crates", "ardia-state", "test"], { os: "Linux", env })), []);
+  assert.ok(pictures(run(["--crates", "ardia-ui", "test"], { os: "Linux", env: { ...env, ARDIA_GOLDENS: "update" } })).every((line) => line.startsWith("pictures update ")), "a chosen mode is kept");
 });
 
 test("the macOS app test group runs the built dispatcher once per case and keeps the other targets", () => {

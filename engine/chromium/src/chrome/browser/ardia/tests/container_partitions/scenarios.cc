@@ -329,9 +329,6 @@ void EveryEntryForALivingContainerIsAUse() {
       {"clearing it", [&](Profile& profile, content::WebContents*) {
          ardia::ClearContainer(&profile, "work", cookies, [](bool) {});
        }},
-      {"clearing the profile", [&](Profile& profile, content::WebContents*) {
-         ardia::ClearContainerPartitions(&profile, content::BrowsingDataRemover::DATA_TYPE_COOKIES, base::Time(), "", [] {});
-       }},
   };
   for (const auto& [name, enter] : kEntries) {
     StartWithoutNotes();
@@ -343,9 +340,6 @@ void EveryEntryForALivingContainerIsAUse() {
     Expect(!IsNoted("work"), name, "the note is gone afterwards");
   }
   for (const auto& [name, enter] : kEntries) {
-    if (std::string(name) == "clearing the profile") {
-      continue;
-    }
     StartWithoutNotes();
     Profile profile;
     const auto page = ardia::NewContainerContents(&profile, "work", url);
@@ -438,6 +432,117 @@ void ClearDataSkipsNotedContainersThatArentLoaded() {
   Expect(IsLoaded(profile, "home"), scenario, "the living container is cleared");
 }
 
+struct DeletedAndStillLoaded {
+  DeletedAndStillLoaded() {
+    StartWithoutNotes();
+    page = ardia::NewContainerContents(&profile, "work", GURL("https://a.test/"));
+    Delete(profile, "work");
+    storage = profile.GetStoragePartition(*ardia::ContainerPartitionConfig(&profile, "work"), false);
+    storage->cleared = 0;
+  }
+  void ClearData(const std::string& site = "",
+                 uint64_t kinds = content::BrowsingDataRemover::DATA_TYPE_COOKIES |
+                                  content::BrowsingDataRemover::DATA_TYPE_CACHE) {
+    ardia::ClearContainerPartitionsWithOutcome(&profile, kinds, base::Time(), site,
+                                               [this](bool ok) { answers.push_back(ok); });
+  }
+  void Use() { ardia::ContainerSiteInstance(&profile, "work", GURL("https://a.test/")); }
+
+  Profile profile;
+  std::unique_ptr<content::WebContents> page;
+  content::StoragePartition* storage = nullptr;
+  std::vector<bool> answers;
+};
+
+void ClearDataKeepsTheNoteOfAContainerNobodyUsed() {
+  const std::string scenario = "clearing a profile whose deleted container is still loaded";
+  for (const std::string& site : {std::string(), std::string("https://a.test")}) {
+    DeletedAndStillLoaded work;
+    work.ClearData(site, content::BrowsingDataRemover::DATA_TYPE_COOKIES);
+    Expect(work.storage->cleared == content::StoragePartition::REMOVE_DATA_MASK_COOKIES, scenario,
+           "what a closing page wrote late is cleared too");
+    Expect(IsNoted("work") && work.answers == std::vector{true}, scenario,
+           "the note stays, also when only one site or kind is cleared");
+  }
+  DeletedAndStillLoaded twice;
+  fake::ClearsWait() = true;
+  twice.ClearData();
+  twice.ClearData();
+  fake::FinishWaitingClears();
+  Expect(IsNoted("work") && twice.answers == std::vector{true, true}, scenario, "the note stays after two clears at once");
+}
+
+void AUseAroundClearDataStillRemovesTheNote() {
+  const std::string scenario = "using a deleted container again around a clear";
+  {
+    DeletedAndStillLoaded before;
+    before.Use();
+    before.ClearData();
+    Expect(!IsNoted("work"), scenario, "a use before the clear counts");
+  }
+  {
+    DeletedAndStillLoaded listed;
+    fake::AfterNextListing() = [&listed] { listed.Use(); };
+    listed.ClearData();
+    Expect(!IsNoted("work") && listed.answers == std::vector{true}, scenario, "a use right after the folders were listed counts");
+  }
+  for (const int clears : {1, 2}) {
+    DeletedAndStillLoaded during;
+    fake::ClearsWait() = true;
+    during.ClearData();
+    during.Use();
+    if (clears == 2) {
+      during.ClearData();
+    }
+    Expect(!IsNoted("work"), scenario, "a use during the clear counts at once");
+    fake::FinishWaitingClears();
+    Expect(!IsNoted("work") && during.answers.size() == static_cast<size_t>(clears), scenario, "and the finished clear doesn't undo it");
+  }
+  DeletedAndStillLoaded after;
+  after.ClearData();
+  after.Use();
+  Expect(!IsNoted("work"), scenario, "a use right after the clear counts");
+}
+
+void AFailedClearDataDropsTheNote() {
+  const std::string scenario = "a clear that fails for a deleted container";
+  {
+    DeletedAndStillLoaded work;
+    fake::NetworkServiceDropsReplies() = true;
+    work.ClearData();
+    fake::NetworkServiceDropsReplies() = false;
+    Expect(!IsNoted("work") && work.answers == std::vector{false}, scenario, "it is no longer noted");
+  }
+  for (const bool first_fails : {true, false}) {
+    DeletedAndStillLoaded twice;
+    fake::ClearsWait() = true;
+    fake::NetworkServiceDropsReplies() = first_fails;
+    twice.ClearData();
+    fake::NetworkServiceDropsReplies() = !first_fails;
+    twice.ClearData();
+    fake::NetworkServiceDropsReplies() = false;
+    fake::FinishWaitingClears();
+    Expect(!IsNoted("work") && twice.answers == std::vector{!first_fails, first_fails}, scenario, "one failure of two clears at once is enough");
+  }
+}
+
+void ClearDataNeverNotesALivingContainer() {
+  const std::string scenario = "clearing a profile with a living container";
+  for (const bool came_back : {false, true}) {
+    DeletedAndStillLoaded work;
+    if (came_back) {
+      work.Use();
+    } else {
+      StartWithoutNotes();
+      work.Use();
+    }
+    const int uses = NoteOf("work").uses;
+    work.ClearData();
+    Expect(!IsNoted("work") && work.storage->cleared, scenario, "it is cleared and gets no note");
+    Expect(NoteOf("work").uses > uses, scenario, "the clear counts as a use of it");
+  }
+}
+
 void AnOldNoteThatStaysLeavesOnlyTheDataToClear() {
   for (const bool loaded : {true, false}) {
     const std::string scenario = std::string("deleting again a ") + (loaded ? "loaded" : "unloaded") + " container whose old note stays";
@@ -455,6 +560,42 @@ void AnOldNoteThatStaysLeavesOnlyTheDataToClear() {
     const content::StoragePartition* storage =
         profile.GetStoragePartition(*ardia::ContainerPartitionConfig(&profile, "work"), false);
     Expect(storage && (storage->cleared | content::StoragePartition::REMOVE_DATA_MASK_SHADER_CACHE) == ~0u, scenario, "all of its data is cleared");
+  }
+}
+
+void ADeletionThatCantTouchTheOldNoteLoadsNothing() {
+  const GURL url("https://a.test/");
+  for (const bool loaded : {false, true}) {
+    const std::string scenario = std::string("deleting again a ") + (loaded ? "loaded" : "unloaded") +
+                                 " container whose old note and mark can't be changed";
+    DeletedAndStillLoaded earlier;
+    Profile later;
+    Profile& profile = loaded ? earlier.profile : later;
+    ardia::NewContainerContents(&profile, "home", url);
+    const content::StoragePartition* home =
+        profile.GetStoragePartition(*ardia::ContainerPartitionConfig(&profile, "home"), false);
+    const content::StoragePartition* regular =
+        profile.GetStoragePartition(content::StoragePartitionConfig::CreateDefault(&profile));
+    const std::set<std::string> folders = fake::ContainerFoldersOnDisk();
+    NoteOf("work").note_stays = true;
+    NoteOf("work").mark_fails = true;
+    Expect(Delete(profile, "work") == false, scenario, "it reports a failure");
+    const content::StoragePartitionConfig config = *ardia::ContainerPartitionConfig(&profile, "work");
+    const content::StoragePartition* storage = profile.GetStoragePartition(config, false);
+    if (loaded) {
+      Expect(storage == earlier.storage && storage->cleared, scenario, "what is loaded is still cleared");
+    } else {
+      Expect(!storage, scenario, "no storage is loaded, not even beside the folder");
+    }
+    Expect(!home->cleared && !regular->cleared, scenario, "nothing else is cleared");
+    Expect(fake::ContainerFoldersOnDisk() == folders && IsNoted("work"), scenario, "the folder and its note stay");
+    Expect(!ardia::ContainerSiteInstance(&profile, "work", url), scenario, "it still can't be opened");
+    NoteOf("work").note_stays = false;
+    NoteOf("work").mark_fails = false;
+    const auto page = ardia::NewContainerContents(&profile, "work", url);
+    const content::StoragePartition* back = profile.GetStoragePartition(config, false);
+    Expect(page && back && !back->unsaved && !IsNoted("work"), scenario,
+           "once the disk works again it opens in its own folder, without a note");
   }
 }
 
@@ -594,7 +735,12 @@ int main() {
   ClosingOrMovingPagesOutIsNoUse();
   AContainerWhoseNoteStaysValidIsRefused();
   ClearDataSkipsNotedContainersThatArentLoaded();
+  ClearDataKeepsTheNoteOfAContainerNobodyUsed();
+  AUseAroundClearDataStillRemovesTheNote();
+  AFailedClearDataDropsTheNote();
+  ClearDataNeverNotesALivingContainer();
   AnOldNoteThatStaysLeavesOnlyTheDataToClear();
+  ADeletionThatCantTouchTheOldNoteLoadsNothing();
   ALinkInPlaceOfAFolderIsLeftAlone();
   DeletingALoadedContainerClearsOnlyItsOwnNetworkData();
   DeletingAnUnloadedContainerNeverLoadsIt();

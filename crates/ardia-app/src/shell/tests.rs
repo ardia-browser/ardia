@@ -526,7 +526,7 @@ fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::
         .cloned()
         .expect("a fresh session has a window");
     assert_eq!(
-        app.present_window(&focused),
+        app.window_presentation(&focused),
         crate::coordinator::Presentation::Activate
     );
     let mut shell = super::Shell::new(app, super::ShellMode::Standalone);

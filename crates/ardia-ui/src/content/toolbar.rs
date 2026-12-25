@@ -5,7 +5,7 @@ use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::sidebar::motion_clock;
-use ardia_state::omnibox::url::{breadcrumb_host, display_url, strip_trailing_path_slash};
+use ardia_state::omnibox::url::{breadcrumb_host, strip_trailing_path_slash};
 use ardia_state::settings::AddressBarButtons;
 use ardia_state::tabs::{SecurityState, Tab};
 use ardia_state::windows::Popover;
@@ -180,18 +180,6 @@ pub fn shows_extension_new_tab_page(tab: Option<&Tab>, home: Option<&str>) -> bo
     tab.is_some_and(|tab| {
         home.is_some_and(|home| ardia_state::new_tab_extensions::same_page_address(&tab.url, home))
     })
-}
-
-pub fn split_url(url: &str) -> (String, String) {
-    let shown = display_url(url);
-    let host = breadcrumb_host(url);
-    match shown.find(host.as_str()) {
-        Some(at) if !host.is_empty() => {
-            let end = at + host.len();
-            (shown[..end].to_owned(), shown[end..].to_owned())
-        }
-        _ => (shown, String::new()),
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1239,13 +1227,15 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
+    menu || !trailing::dock_panel_edges(c).is_empty()
+        || feed.casting.contains(&tab.id)
+        || !feed.actions_of(&c.window.profile_id).is_empty()
 }
 
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
-    room: impl FnOnce(f32) -> f32,
+    room: impl Fn(f32) -> f32,
     pressed: Option<&'static str>,
     menu: bool,
 ) -> Option<AnyElement> {
@@ -1264,20 +1254,36 @@ pub fn sidebar_field_accessories(
         .as_ref()
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
+    let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
-    let room = room(items_width(row, actions.len() + usize::from(casting)));
-    let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0).map(|tab| {
-        let bar = Bar {
-            c,
-            ink: ink_for(c, None),
-            row,
-            pressed,
-        };
-        trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
+    let (dock_slots, dock_overflow, remaining_room) =
+        trailing::sidebar_dock_budget(row, dock_count, casting, actions.len(), menu, room);
+    let items = sidebar_field_items(
+        row,
+        remaining_room,
+        casting,
+        actions.len(),
+        menu || dock_overflow,
+    );
+    tab.filter(|_| items.count() > 0 || dock_slots > 0)
+        .map(|tab| {
+            let bar = Bar {
+                c,
+                ink: ink_for(c, None),
+                row,
+                pressed,
+            };
+            trailing_row(
+                &bar,
+                tab,
+                actions,
+                items,
+                Some(dock_slots),
+                "sidebar-field-extensions",
+            )
             .flex_none()
             .into_any_element()
-    })
+        })
 }
 
 pub struct ToolbarPlan {
@@ -1677,6 +1683,7 @@ fn stock_pane_bar(
     });
     let targets = edge_motion::EdgeTargets {
         reserve: plan.trailing.field_right,
+        docks: trailing::dock_panel_edges(c).len(),
         update: update_fit.is_some() && !(tabs_shown && c.state.sidebar_shown(window_id)),
         incognito: shows_incognito_badge(c, pane.owns_incognito),
     };
@@ -2120,18 +2127,6 @@ mod tests {
     }
 
     #[test]
-    fn urls_split_into_a_bright_host_and_a_dim_path() {
-        assert_eq!(
-            split_url("https://www.example.com/docs/page?q=1"),
-            ("example.com".to_owned(), "/docs/page?q=1".to_owned())
-        );
-        assert_eq!(
-            split_url("https://news.ycombinator.com/"),
-            ("news.ycombinator.com".to_owned(), String::new())
-        );
-    }
-
-    #[test]
     fn full_url_does_not_repeat_an_unparseable_host_label() {
         let url = "bad host/";
         assert_eq!(page_host_label(url), url);
@@ -2149,7 +2144,6 @@ mod tests {
             ("https://a.example/?q=/", "/?q=/"),
         ] {
             assert_eq!(url_trail(url, "", false, true), trail, "{url}");
-            assert_eq!(split_url(url), ("a.example".into(), trail.into()));
         }
         assert_eq!(url_trail("file:///x?q=/", "", false, true), " /x?q=/");
         assert_eq!(url_trail("file:///x%3Fy/", "", false, true), " /x?y");

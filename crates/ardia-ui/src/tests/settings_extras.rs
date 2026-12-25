@@ -753,7 +753,6 @@ fn a_plugin_that_failed_to_start_reads_on_can_be_turned_off_and_says_why(cx: &mu
 fn the_plugins_pane_has_no_second_access_switch_but_keeps_the_inspector(cx: &mut TestAppContext) {
     let (_, handle) = plugins_pane(cx);
     assert!(!shown(cx, handle.into(), "plugins-access"));
-    assert!(!shown(cx, handle.into(), "access-card:cli"));
     assert!(shown(cx, handle.into(), "plugins-inspector"));
 }
 

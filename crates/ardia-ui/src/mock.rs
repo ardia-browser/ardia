@@ -111,10 +111,6 @@ pub enum HostCall {
         hard: bool,
     },
     Stop(TabId),
-    Mute {
-        tab: TabId,
-        muted: bool,
-    },
     Zoom {
         tab: TabId,
         factor: f64,
@@ -417,6 +413,7 @@ struct Recorded {
     extension_new_tab_page: Option<String>,
     extension_new_tab_tabs: HashMap<TabId, String>,
     popups: HashMap<WindowId, PopupRecord>,
+    last_popup_limit: Option<u32>,
     last_extension_anchor: Option<crate::window::layout::Rect>,
     side_panels: HashMap<WindowId, SidePanelRecord>,
     casts: HashMap<TabId, CastPanel>,
@@ -1819,13 +1816,6 @@ impl UiHost for MockUiHost {
             HostCommand::RecoverCrashedPage(tab) => {
                 self.record(HostCall::Reload { tab, hard: false })
             }
-            HostCommand::SetMuted(tab, muted) => {
-                self.record(HostCall::Mute {
-                    tab: tab.clone(),
-                    muted,
-                });
-                self.act(Action::SetMuted { tab, muted });
-            }
             HostCommand::SetZoom(tab, factor) => {
                 self.record(HostCall::Zoom {
                     tab: tab.clone(),
@@ -2124,6 +2114,9 @@ impl UiHost for MockUiHost {
                     self.signal.emit(HostTopics::EXTENSIONS);
                 }
             }
+            ExtensionCommand::LimitPopupHeight { height, .. } => {
+                self.recorded.lock().last_popup_limit = Some(height);
+            }
             ExtensionCommand::FocusExtensionView(on, view) => {
                 self.record(HostCall::FocusExtensionView(on, view))
             }
@@ -2131,15 +2124,7 @@ impl UiHost for MockUiHost {
                 window,
                 extension_id,
             } => {
-                self.record(HostCall::RemoveExtension {
-                    window,
-                    extension: extension_id.clone(),
-                });
-                self.recorded
-                    .lock()
-                    .extensions
-                    .retain(|item| item.id != extension_id);
-                self.signal.emit(HostTopics::EXTENSIONS);
+                self.remove_extension(window, extension_id);
             }
             ExtensionCommand::InstallCrx { window, path } => {
                 self.record(HostCall::InstallCrx { window, path });
@@ -3007,7 +2992,10 @@ mod tests {
             .read(|s| s.active_tab(window.as_str()).map(|t| t.id.clone()))
             .expect("a tab");
         host.send(HostCommand::ZoomStep(tab.clone(), 1));
-        host.send(HostCommand::SetMuted(tab.clone(), true));
+        host.act(Action::SetMuted {
+            tab: tab.clone(),
+            muted: true,
+        });
         host.send(HostCommand::FindInPage {
             tab: tab.clone(),
             query: "ardia".into(),
@@ -3019,7 +3007,7 @@ mod tests {
             (shown.zoom, shown.muted, shown.live.find.count),
             (1.1, true, Some(3))
         );
-        assert_eq!(host.calls().len(), 3);
+        assert_eq!(host.calls().len(), 2);
         host.request_window_close(window.clone());
         assert!(host.store().snapshot().window(window.as_str()).is_none());
     }

@@ -570,7 +570,11 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
                 url: url.then(|| SITES[usize::from(*w) % SITES.len()].to_owned()),
                 opener: opener.as_ref().and_then(tab),
                 background: *background,
-                ..NewTab::default()
+                ..if *url {
+                    NewTab::default()
+                } else {
+                    NewTab::by_command()
+                }
             },
         },
         Op::Activate(t) => Action::ActivateTab { tab: tab(t)? },

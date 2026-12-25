@@ -270,6 +270,7 @@ impl Manager {
         shown
     }
 
+    #[cfg(test)]
     pub fn show_officials(&self, shown: &mut [OfficialPlugin]) {
         let catalog = self.official_catalog();
         self.show_officials_with_catalog(&catalog, shown);

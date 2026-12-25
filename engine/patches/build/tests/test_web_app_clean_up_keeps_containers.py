@@ -16,6 +16,7 @@ FIXTURE = Path(__file__).resolve().parent / 'fixtures/storage-clean-up'
 SOURCE = 'content/browser/storage_partition_impl_map.cc'
 HEADER = 'content/public/browser/ardia_container_note.h'
 COMPILER = shutil.which('clang++') or shutil.which('g++')
+GIVEN_DRIVER = os.environ.get('ARDIA_STORAGE_DRIVER')
 NOTE, MARK = 'ardia-deleted', 'ardia-used-again'
 KILLED = 9
 
@@ -70,7 +71,7 @@ class NamesAndPlatforms(unittest.TestCase):
         self.assertIn(f'kPrefix.size() + {hash_bytes * 2} ', patch)
 
 
-@unittest.skipUnless(COMPILER, 'needs a C++ compiler')
+@unittest.skipUnless(COMPILER or GIVEN_DRIVER, 'needs a C++ compiler or ARDIA_STORAGE_DRIVER')
 class DeletedContainers(unittest.TestCase):
     X, Y = container('0A'), container('1B')
     LOOKALIKES = ('ardia-container-', 'ardia-container-notes', 'ardia-container-' + '0A' * 15,
@@ -82,8 +83,7 @@ class DeletedContainers(unittest.TestCase):
         cls.scratch = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.scratch.cleanup)
         folder = Path(cls.scratch.name)
-        given = os.environ.get('ARDIA_STORAGE_DRIVER')
-        cls.driver = Path(given) if given else build(folder / 'build', *patched(folder / 'patched'), cls.change)
+        cls.driver = Path(GIVEN_DRIVER) if GIVEN_DRIVER else build(folder / 'build', *patched(folder / 'patched'), cls.change)
 
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(dir=self.scratch.name)).resolve()
@@ -220,6 +220,18 @@ class DeletedContainers(unittest.TestCase):
         self.assertEqual(self.cookies(self.X), 'living')
         self.assertEqual(self.session(f'get:{self.X}', *self.deleting(self.X), f'noted:{self.X}')[1:], ['start folder', 'noted 1'])
         self.assertFalse((self.folder(self.X) / MARK).exists())
+
+    def test_a_container_that_comes_back_once_the_disk_works_again_keeps_its_data(self):
+        for loaded in (False, True):
+            with self.subTest(loaded=loaded):
+                self.setUp()
+                self.session(*self.deleted_while_loaded(self.X))
+                first = self.deleted_while_loaded(self.X) if loaded else []
+                self.assertEqual(self.session(*first, f'keep:{NOTE}', f'refuse:{MARK}', f'start:{self.X}', f'use:{self.X}', 'repair',
+                                              f'use:{self.X}', f'write:{self.X}', 'run')[-3:], ['start data', 'use 0', 'use 1'])
+                self.assertFalse(self.folder(self.X + '-unsaved').exists())
+                self.session('clean', 'run')
+                self.assertEqual(self.cookies(self.X), 'living')
 
     def test_links_are_never_followed(self):
         self.session(f'write:{self.Y}', *self.deleted_while_loaded(self.X))

@@ -3262,6 +3262,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
           ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
+    if (op == "setPopupMaxHeight") {
+      const int height = args.FindInt("height").value_or(0);
+      reply.SendDict(hosted.view->SetMaximumHeight(height)
+                         ? OkDict()
+                         : ardia::desktop::ErrorDict("bad arguments"));
+      return;
+    }
     reply.SendError("unsupported");
   }
 

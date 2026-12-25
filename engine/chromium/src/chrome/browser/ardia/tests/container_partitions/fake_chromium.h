@@ -52,6 +52,28 @@ inline bool& NetworkServiceDropsReplies() {
   return drops;
 }
 
+inline bool& ClearsWait() {
+  static bool wait = false;
+  return wait;
+}
+
+inline std::vector<std::function<void()>>& WaitingClears() {
+  static std::vector<std::function<void()>> waiting;
+  return waiting;
+}
+
+inline void FinishWaitingClears() {
+  ClearsWait() = false;
+  for (const std::function<void()>& finish : std::exchange(WaitingClears(), {})) {
+    finish();
+  }
+}
+
+inline std::function<void()>& AfterNextListing() {
+  static std::function<void()> next;
+  return next;
+}
+
 struct NetworkOutage {
   int answered_before = 0;
   bool comes_back = false;
@@ -359,7 +381,11 @@ struct ThreadPool {
                                          TaskTraits,
                                          Task task,
                                          Reply reply) {
-    reply(task());
+    auto result = task();
+    if (const auto next = std::exchange(fake::AfterNextListing(), nullptr)) {
+      next();
+    }
+    reply(std::move(result));
   }
 };
 
@@ -690,6 +716,11 @@ class StoragePartition {
                  base::Time,
                  base::OnceClosure done) {
     cleared |= mask;
+    if (fake::ClearsWait()) {
+      fake::WaitingClears().push_back(
+          [done]() mutable { std::move(done).Run(); });
+      return;
+    }
     std::move(done).Run();
   }
   uint32_t cleared = 0;

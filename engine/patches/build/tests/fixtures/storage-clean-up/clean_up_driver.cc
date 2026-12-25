@@ -54,6 +54,9 @@ int main(int, char** argv) {
       fake::kept_by_disk.insert(what);
     } else if (verb == "refuse") {
       fake::refused_by_disk.insert(what);
+    } else if (verb == "repair") {
+      fake::kept_by_disk.clear();
+      fake::refused_by_disk.clear();
     } else if (verb == "use") {
       std::cout << "use " << content::ArdiaUseContainer(&session->context, what) << "\n";
     } else if (verb == "get" || verb == "write") {

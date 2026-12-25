@@ -156,7 +156,7 @@ impl Manager {
             config,
             env,
             ui,
-            theme: Arc::new(RwLock::new(theme_info(&ThemePalette::default(), true, 0))),
+            theme: Arc::new(RwLock::new(ops::default_theme())),
             palette: RwLock::new(PushedPalette::default()),
             book: Mutex::new(book),
             plugins: Mutex::new(BTreeMap::new()),

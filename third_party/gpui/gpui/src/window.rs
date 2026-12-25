@@ -4569,6 +4569,14 @@ impl Window {
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
 
+    #[allow(missing_docs)]
+    pub fn focused_element_left_the_frame(&self) -> bool {
+        self.focus_lost_path.last().is_some_and(|leaf| {
+            let still_drawn = self.rendered_frame.dispatch_tree.focusable_node_id(*leaf);
+            still_drawn.is_none() && self.focus.is_none_or(|focused| focused == *leaf)
+        })
+    }
+
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
     /// previously focused element that can still receive focus, making it a suitable target
     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
@@ -7909,6 +7917,17 @@ impl Window {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn with_rounded_clip<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        crate::fast::rounded_clip::paint_isolated(bounds, corner_radii, self, f)
+    }
+
     /// Updates the global element offset relative to the current offset. This is used to implement
     /// scrolling. This method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
@@ -8503,12 +8522,31 @@ impl Window {
         self.invalidator.debug_assert_paint();
         if (top <= Pixels::ZERO && bottom <= Pixels::ZERO)
             || radius <= Pixels::ZERO
-            || !self.platform_window.composites_opacity_groups()
             || self.next_frame.scene.is_capturing()
         {
             return paint(self);
         }
         let scale = self.scale_factor();
+        if !self.platform_window.composites_opacity_groups() {
+            let result = paint(self);
+            if self.platform_window.blurs_painted_frame() {
+                let radius = f32::from(radius) * scale;
+                let reach = px(crate::Background::frame_blur_reach(radius) / scale);
+                for (y, depth, radius) in [
+                    (bounds.top(), top, radius),
+                    (bounds.bottom() - bottom - reach, bottom, -radius),
+                ] {
+                    if depth > Pixels::ZERO {
+                        let strip = Bounds::new(
+                            point(bounds.left(), y),
+                            size(bounds.size.width, depth + reach),
+                        );
+                        self.paint_quad(crate::fill(strip, crate::frame_blur(radius)));
+                    }
+                }
+            }
+            return result;
+        }
         self.next_frame.scene.push_scroll_blur(crate::ScrollBlur {
             bounds: bounds.scale(scale),
             top: top.scale(scale),

@@ -89,6 +89,21 @@ pub fn refuse_display_links(window: &dyn gpui::PlatformWindow) -> anyhow::Result
 
 #[doc(hidden)]
 #[cfg(feature = "test-support")]
+pub fn keep_link_drawables(
+    window: &dyn gpui::PlatformWindow,
+    count: usize,
+) -> anyhow::Result<()> {
+    window::keep_link_drawables(window, count)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn kept_link_drawables(window: &dyn gpui::PlatformWindow) -> anyhow::Result<usize> {
+    window::kept_link_drawables(window)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
 pub fn switch_off_frame_fallback(window: &dyn gpui::PlatformWindow) -> anyhow::Result<()> {
     window::switch_off_frame_fallback(window)
 }

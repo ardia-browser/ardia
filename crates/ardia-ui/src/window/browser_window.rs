@@ -93,6 +93,7 @@ use store_draw::{StoreDiff, StoreDraw};
 pub enum Destination {
     Active,
     NewTab,
+    NewTabCommand,
     Group(GroupId),
     Into(TabId),
 }
@@ -102,7 +103,7 @@ impl Destination {
         match target {
             Some(NewTabTarget::Into(tab)) => Destination::Into(tab),
             Some(NewTabTarget::Group(group)) => Destination::Group(group),
-            Some(NewTabTarget::List) => Destination::NewTab,
+            Some(NewTabTarget::List) => Destination::NewTabCommand,
             None if alternate => Destination::NewTab,
             None => Destination::Active,
         }
@@ -434,6 +435,7 @@ impl BrowserWindowView {
                 this.commit_rename(window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
+            cx.on_focus_lost(window, Self::take_back_lost_focus),
             cx.observe_self(|this, cx| {
                 this.sidebar_pane.redraw_keeping_parts(cx);
                 this.strip_pane.redraw_keeping_parts(cx);
@@ -1622,13 +1624,6 @@ impl BrowserWindowView {
             }
             Msg::ClearUnpinned => self.clear_unpinned(window, cx),
             Msg::CleanUpTabs => self.clean_up_tabs(window, cx),
-            Msg::UndoClear => self.dispatch(
-                Action::UndoClear {
-                    window: self.window_id.clone(),
-                },
-                window,
-                cx,
-            ),
             Msg::DismissToast(id) => self.dispatch(
                 Action::DismissToast {
                     window: self.window_id.clone(),
@@ -2488,7 +2483,7 @@ impl BrowserWindowView {
         let target = match &destination {
             Destination::Active => self.active_tab().map(|t| t.id.clone()),
             Destination::Into(tab) => self.state.tab(tab.as_str()).map(|t| t.id.clone()),
-            Destination::NewTab | Destination::Group(_) => None,
+            Destination::NewTab | Destination::NewTabCommand | Destination::Group(_) => None,
         };
         if let Some(tab) = target {
             self.host
@@ -2501,7 +2496,7 @@ impl BrowserWindowView {
             window: self.window_id.clone(),
             tab: NewTab {
                 url: Some(url),
-                ..NewTab::default()
+                ..destination.new_tab()
             },
         });
         if let Destination::Group(group) = destination {
@@ -4624,7 +4619,7 @@ impl BrowserWindowView {
         let background = self.look.page_background();
         let mut views = HashMap::new();
         let mut docked = HashMap::new();
-        for (tab, radius) in frame.mounted {
+        for (tab, corners) in frame.mounted {
             if stock.contains_key(&tab) {
                 continue;
             }
@@ -4669,7 +4664,7 @@ impl BrowserWindowView {
             };
             view.set_round_visible_clip(true);
             view.set_resting_offset(gpui::Point::default());
-            let shape = gpui::Corners::all(crate::scale::px(radius));
+            let shape = corners.map(|radius| crate::scale::px(*radius));
             let layout = layout.map(|(_, layout, container)| (layout, container));
             match (devtools, layout) {
                 (Some(devtools), Some((layout, container))) => {
@@ -6071,8 +6066,19 @@ impl BrowserWindowView {
                 Some(tab_strip::uncovered_above(view, &layout, spec, strip_cover))
             }
         });
-        let [card_under, card_over] =
-            self.cover_page(card_view, &chrome, page, strip_cover, window, cx);
+        let (strip_under, strip_over) = if stock_shown && strip_cover > card.y {
+            (None, strip_view)
+        } else {
+            (strip_view, None)
+        };
+        let [card_under, card_over] = self.cover_page(
+            (card_view, strip_over),
+            &chrome,
+            page,
+            strip_cover,
+            window,
+            cx,
+        );
         self.publish_viewport_drawn_pages(&chrome, page, &natives);
         let dock_elements: Vec<AnyElement> = dock_plans
             .iter()
@@ -6145,7 +6151,7 @@ impl BrowserWindowView {
             .inset_0()
             .children(sidebar_view)
             .children(embedded)
-            .children(strip_view)
+            .children(strip_under)
             .when(stock_shown, |this| {
                 let under = this
                     .children(docked_resize.map(&resize_handle))
@@ -6171,7 +6177,8 @@ impl BrowserWindowView {
                     .children(card_over)
                     .children(capture_scene.map(|scene| self.capture_layer(&chrome, scene, cx)))
                     .children(crate::content::toolbar::floating_incognito_overlay(
-                        &chrome, card,
+                        &chrome,
+                        tab_strip::peeked_card(card, strip_cover),
                     ))
                     .when_some(collapsed_toolbar, |this, height| {
                         this.child(gpui::hot_call!(

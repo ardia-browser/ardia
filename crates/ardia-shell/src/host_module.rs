@@ -59,7 +59,6 @@ pub struct HostExport {
     pub name: String,
     pub kind: HostExportKind,
     pub signature: Signature,
-    pub doc: Option<String>,
 }
 
 #[derive(Clone)]
@@ -93,7 +92,6 @@ impl HostModule {
             name: name.into(),
             kind: HostExportKind::Sync(Arc::new(function)),
             signature,
-            doc: None,
         });
         self
     }
@@ -108,7 +106,6 @@ impl HostModule {
             name: name.into(),
             kind: HostExportKind::Async(Arc::new(function)),
             signature,
-            doc: None,
         });
         self
     }
@@ -118,15 +115,7 @@ impl HostModule {
             name: name.into(),
             kind: HostExportKind::Event,
             signature: Signature::new().param("payload", payload_ts),
-            doc: None,
         });
-        self
-    }
-
-    pub fn with_doc(mut self, export: &str, text: impl Into<String>) -> Self {
-        if let Some(found) = self.exports.iter_mut().find(|item| item.name == export) {
-            found.doc = Some(text.into());
-        }
         self
     }
 

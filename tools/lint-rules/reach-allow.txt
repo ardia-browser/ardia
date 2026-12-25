@@ -186,11 +186,15 @@ crates/ardia-app/src/plugins/v3/discovery.rs::listed from discover is_dir+read_d
 crates/ardia-app/src/plugins/v3/discovery.rs::read_manifest_text from broken read_regular_capped removing a plugin, after the person confirms it (#13501)
 crates/ardia-app/src/plugins/v3/discovery.rs::read_manifest_text from crates/ardia-app/src/plugins/v3/manager_catalog.rs::user_removal_identity_with read_regular_capped the plugin manifest, read when the person asks to remove it (#13501)
 crates/ardia-app/src/plugins/v3/discovery.rs::read_manifest_text from load read_regular_capped the plugin's own files, read when the person changes its access (#13501)
-crates/ardia-app/src/plugins/v3/event_journal.rs::flush_until from crates/ardia-app/src/plugins/v3/manager_ops.rs::shutdown recv_timeout at quit, waits for plugins within a 4 s budget
+crates/ardia-app/src/plugins/v3/event_journal.rs::flush_until from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::finish_by recv_timeout at quit, waits for plugins within a 4 s budget
 crates/ardia-app/src/plugins/v3/event_journal.rs::open from crates/ardia-app/src/plugins/v3/manager.rs::prepare metadata+open plugin files read at launch, or behind the loader thread launch waits for (#13501)
+crates/ardia-app/src/plugins/v3/event_journal/disk.rs::removed from save_whole remove_file at quit, and only when no thread can start: the last chance to save the plugin journal
+crates/ardia-app/src/plugins/v3/event_journal/disk.rs::save_whole from save_owed_here create_dir_all+replace at quit, and only when no thread can start: the last chance to save the plugin journal
 crates/ardia-app/src/plugins/v3/extension_access.rs::permissions from load metadata+open+read_to_end the plugin's own files, read when the person changes its access (#13501)
 crates/ardia-app/src/plugins/v3/grants.rs::read from load read_saved_object plugin files read at launch, or behind the loader thread launch waits for (#13501)
 crates/ardia-app/src/plugins/v3/grants.rs::read from loaded read_saved_object removing a plugin, after the person confirms it, and only when the first read failed (#13501)
+crates/ardia-app/src/plugins/v3/host/storage.rs::set_private_dir from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::save_whole set_permissions at quit, and only when no thread can start: the last chance to save the plugin journal
+crates/ardia-app/src/plugins/v3/host/storage.rs::wipe_profile_storage from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::retry_pending_wipes read_dir+remove_dir_all at quit, and only when no thread can start: the last chance to save the plugin journal
 crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes from crates/ardia-app/src/plugins/v3/image_loader.rs::load metadata+open+read_to_end runs inside the future Asset::load returns, which GPUI polls on its background executor
 crates/ardia-app/src/plugins/v3/inspector/proc_stats/linux.rs::sample from crates/ardia-app/src/plugins/v3/inspector/proc_stats/mod.rs::sample read_lossy*2 /proc answers from memory, not from a disk
 crates/ardia-app/src/plugins/v3/journal.rs::load from crates/ardia-app/src/plugins/v3/pillars_shared.rs::new read_regular_capped user script records read at launch (#13501)
@@ -249,7 +253,7 @@ crates/ardia-state/src/ntp_extras.rs::inspect_release_notes from inspect_ntp_ext
 crates/ardia-state/src/ntp_extras.rs::load_check_in from ntp_extras_with_release_notes load_onboarding the new tab page records, only when nothing loaded them at launch (#13501)
 crates/ardia-state/src/ntp_extras.rs::load_telemetry_doc from load_telemetry read_versioned the new tab page records, only when nothing loaded them at launch (#13501)
 crates/ardia-sync/src/host.rs::answer_unless_quitting from on_main recv_timeout only reached through the edit closure of queue_setting_edit, which runs on the sync settings thread
-crates/ardia-sync/src/lib.rs::shutdown_by from crates/ardia-app/src/sync_engine/ui_bridge.rs::shutdown_saving_choices_by sleep at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)
+crates/ardia-sync/src/quit.rs::stop_by from crates/ardia-app/src/sync_engine/ui_bridge.rs::stop_saving_choices_by sleep at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)
 crates/ardia-sync/src/store/migrate.rs::archived_input_matches from verified_torn_stub list+read_regular opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::check_absent_legacy_profile from crates/ardia-sync/src/choices.rs::write_unmigrated read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::committed_marker from consumed read at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)

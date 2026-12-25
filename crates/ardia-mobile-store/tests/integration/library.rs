@@ -613,6 +613,91 @@ fn legacy_removals_are_scoped_and_roll_back_with_their_receipt() {
 }
 
 #[test]
+fn deleting_a_site_takes_every_page_the_row_calls_by_that_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, seen) = watched_store(dir.path());
+    let of_site = [
+        "https://news.example/",
+        "https://news.example/a?b=c#d",
+        "https://www.news.example/a",
+        "http://news.example/a",
+        "https://news.example:8443/a",
+        "https://NEWS.example/upper",
+        "https://me:secret@news.example/signed-in",
+        "https://news.example./dot",
+        "https://www.www.news.example/twice",
+        r"https://news.example\@evil.example/backslash",
+    ];
+    let others = [
+        "https://mail.news.example/",
+        "https://news.example.evil.example/",
+        "https://badnews.example/",
+        "https://news.example@evil.example/",
+        r"https://evil.example\@news.example/",
+        "https://evil.example/news.example/",
+        "https://evil.example/?u=https://news.example/",
+        "https://news%example/",
+        "https://news.example ",
+        "https://news_example/",
+    ];
+    for start in of_site {
+        for (at, url) in (1..).zip(of_site.iter().chain(&others)) {
+            for space in [None, Some("work")] {
+                let mut input = visit(url, at);
+                input.space_id = space.map(str::to_owned);
+                store.record_visit(&input).unwrap().unwrap();
+            }
+        }
+        seen.lock().clear();
+        let removed = store.delete_history_site(start.to_owned()).unwrap();
+        assert_eq!(removed, 2 * of_site.len() as u64, "from {start}");
+        let left = store.history_page(None, "", 100).unwrap();
+        assert_eq!(left.len(), 2 * others.len(), "from {start}");
+        assert!(left.iter().all(|visit| others.contains(&&*visit.url)));
+        let gone = store.take_gone_pages().unwrap();
+        for space in [None, Some("work")] {
+            assert!(of_site.iter().all(|url| gone.covers(url, space)));
+            assert!(!others.iter().any(|url| gone.covers(url, space)));
+        }
+        let events = std::mem::take(&mut *seen.lock());
+        let [
+            StoreEvent::HistoryChanged {
+                change: HistoryChange::RemovedUrls { urls },
+            },
+        ] = events.as_slice()
+        else {
+            panic!("from {start}: {events:?}");
+        };
+        let mut told: Vec<&str> = urls.iter().map(String::as_str).collect();
+        let mut expected = of_site.to_vec();
+        told.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(told, expected);
+        store.clear_history().unwrap();
+        store.take_gone_pages().unwrap();
+    }
+}
+
+#[test]
+fn a_site_with_more_pages_than_an_event_lists_goes_in_one_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, seen) = watched_store(dir.path());
+    for page in 0..1001 {
+        let url = format!("https://news.example/{page}");
+        store.record_visit(&visit(&url, page)).unwrap().unwrap();
+    }
+    store
+        .record_visit(&visit("https://other.example/", 1))
+        .unwrap();
+    seen.lock().clear();
+    let removed = store.delete_history_site("https://news.example/0".to_owned());
+    assert_eq!(removed.unwrap(), 1001);
+    let change = HistoryChange::Reset;
+    assert_eq!(*seen.lock(), [StoreEvent::HistoryChanged { change }]);
+    assert_eq!(store.history_page(None, "", 10).unwrap().len(), 1);
+}
+
+#[test]
 fn only_rows_the_phone_still_shows_list_an_icon() {
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = watched_store(dir.path());

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ardia_state::ProfileId;
 pub use ardia_sync::choices::{ChoiceAck, SyncChoice};
 use ardia_sync::choices::{WriteChoices, write_choices_each};
+use ardia_sync::quit::Stop;
 use ardia_ui::host_data::{HostTopics, SyncDevice, SyncFolderState, SyncStatus, SyncedProfile};
 use ardia_ui::sync_api::{SyncAction, SyncAnswer, SyncReply};
 
@@ -12,12 +13,16 @@ use crate::coordinator::AppCoordinator;
 use crate::shared_folders::SharedFolders;
 
 mod folders;
+mod no_thread;
 pub(crate) use folders::start_shared_folders;
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
 mod at_quit;
-pub use at_quit::{save_returned_choices_by, shutdown_by, stop_before_returned_choices_by};
+pub use at_quit::{
+    save_returned_choices_by, shutdown_by, stop_before_returned_choices_by,
+    stop_with_another_to_follow_by,
+};
 
 pub struct HeldChoice {
     choice: SyncChoice,
@@ -67,6 +72,7 @@ pub struct SyncInit {
     choices: Vec<HeldChoice>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
+    no_thread: no_thread::NoThread,
     pub(crate) folder_watch: super::folder_watch::SyncFolderWatch,
 }
 
@@ -291,6 +297,10 @@ fn warm(coordinator: &AppCoordinator) {
     let me = coordinator.weak();
     let consent = ardia_telemetry::counts::consent_in_scope();
     let finish = FinishColdStart(cold_start);
+    #[cfg(test)]
+    if no_thread::is_refused(coordinator) {
+        return no_thread::gave_up(coordinator, &std::io::Error::other("no thread"));
+    }
     let spawned = std::thread::Builder::new()
         .name("ardia-sync-init".into())
         .spawn(move || {
@@ -322,14 +332,7 @@ fn warm(coordinator: &AppCoordinator) {
             }
         });
     if let Err(problem) = spawned {
-        log::warn!("[sync] sync couldn't start in the background: {problem}");
-        let mut bridge = coordinator.bridge.lock();
-        bridge.sync_init.building = false;
-        bridge.sync_init.cold_start = None;
-        drop(bridge);
-        let held = take_choices(coordinator);
-        save_choices(coordinator, held);
-        answer_waiters(coordinator, None);
+        no_thread::gave_up(coordinator, &problem);
     }
 }
 
@@ -389,6 +392,15 @@ pub fn shutdown_saving_choices_by(
     choices_by: std::time::Instant,
     deadline: std::time::Instant,
 ) -> ardia_state::settled::Settled {
+    stop_saving_choices_by(coordinator, choices_by, deadline, Stop::Last)
+}
+
+fn stop_saving_choices_by(
+    coordinator: &AppCoordinator,
+    choices_by: std::time::Instant,
+    deadline: std::time::Instant,
+    stop: Stop,
+) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
     let (cold_start, drain_save, folder_watcher) = {
         let mut bridge = coordinator.bridge.lock();
@@ -430,7 +442,8 @@ pub fn shutdown_saving_choices_by(
     if let Some(shared) = &shared {
         shared.stop();
     }
-    let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
+    let engine =
+        running(coordinator).map_or(Settled::DONE, |engine| engine.stop_by(stop, deadline));
     let folders = shared.map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let came_back = !coordinator.bridge.lock().sync_init.choices.is_empty();
     choices_saved

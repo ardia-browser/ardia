@@ -347,10 +347,6 @@ pub fn offers_tidy_tabs(state: &BrowserState, window: &str, profile: Option<&Pro
     can_tidy(state, window, Some(profile))
 }
 
-pub fn tidied_by(state: &BrowserState, window: &str, plan: &TidyPlan) -> Option<Tidied> {
-    tidied_in(state, window, plan, TidyScope::Tabs)
-}
-
 pub fn tidied_in(
     state: &BrowserState,
     window: &str,
@@ -658,7 +654,7 @@ mod tests {
         let before = order(&store, &window);
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
-        let tidied = tidied_by(&state, window.as_str(), &plan).expect("a record");
+        let tidied = tidied_in(&state, window.as_str(), &plan, TidyScope::Tabs).expect("a record");
         assert_eq!(tidied.moved.len(), 4);
         assert_eq!(tidied.groups, 2);
         assert_eq!(tidied_message(&tidied), "Tidied 4 Tabs into 2 Groups");
@@ -685,7 +681,7 @@ mod tests {
         let (store, window, ids) = store_with(&["https://github.com/a", "https://github.com/b"]);
         let state = store.snapshot();
         let plan = tidy_plan(&state, window.as_str(), None).expect("a plan");
-        let tidied = tidied_by(&state, window.as_str(), &plan).expect("a record");
+        let tidied = tidied_in(&state, window.as_str(), &plan, TidyScope::Tabs).expect("a record");
         store
             .dispatch(Action::TidyTabs {
                 window,

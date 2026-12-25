@@ -344,6 +344,7 @@ impl MockState {
             tab: id,
             loading: true,
         });
+        let moved = tab.info.url != entry.url;
         tab.info.url = entry.url.clone();
         tab.info.committed_url = entry.url.clone();
         let origin = origin_of(&entry.url);
@@ -351,10 +352,12 @@ impl MockState {
         tab.info.document_origin = origin;
         tab.info.committed_document_count += 1;
         tab.info.committed_http_status = 200;
-        out.push(EngineEvent::UrlChanged {
-            tab: id,
-            url: entry.url.clone(),
-        });
+        if moved {
+            out.push(EngineEvent::UrlChanged {
+                tab: id,
+                url: entry.url.clone(),
+            });
+        }
         out.push(EngineEvent::DocumentCommitted { tab: id });
         tab.info.title = entry.title.clone();
         out.push(EngineEvent::TitleChanged {
@@ -1946,17 +1949,6 @@ impl BrowserEngine for MockBrowserEngine {
                     .is_some_and(|tab| tab.info.profile == Some(profile))
             })
             .collect())
-    }
-
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32> {
-        let mut state = self.state.lock();
-        state.window(window)?;
-        state.profile(profile)?;
-        Ok((window.get() * 1000 + profile.get()) as i32)
     }
 
     fn execute_chrome_command(

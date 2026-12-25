@@ -75,7 +75,7 @@ def rust_files_built_off_macos(planner, root):
         reached[path] = previous | effective
         modules = [(found, planner.attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, gpui.brace_end(text, found.end() - 1), (found.group(1), attributes), planner.attr_allowed_os(attributes))
+            (found.end() - 1, planner.brace_end(text, found.end() - 1), (found.group(1), attributes), planner.attr_allowed_os(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -1258,7 +1258,7 @@ class DiscoveryTest(unittest.TestCase):
             },
         }
         with patch.object(gpui, "capture", return_value=json.dumps(fake)):
-            data, expected, ignored, _, allowed = gpui.list_nextest(
+            _, expected, ignored, _, allowed = gpui.list_nextest(
                 ["--locked"],
                 allowed_packages={"ardia-app"},
                 custom_harnesses=[("ardia-app", "refusal_dialog_attached")],
@@ -1266,7 +1266,6 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(expected, {"ardia-app/ardia_app/a"})
         self.assertEqual(ignored, set())
         self.assertEqual(allowed, ["ardia-app"])
-        self.assertEqual(gpui.binary_filter_expr(data, allowed), "binary_id(=ardia-app)")
         flt = gpui.standard_nextest_filter(["ardia-app", "ardia-engine"])
         self.assertIn("package(=ardia-app)", flt)
         self.assertIn("package(=ardia-engine)", flt)
@@ -1381,7 +1380,7 @@ class DiscoveryTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 body = "{ inner { " + fragment + " } }"
                 self.assertEqual(gpui.brace_body("fn f() " + body + " fn next() {}", 7), body)
-        self.assertEqual(gpui.brace_end("{ incomplete", 0), len("{ incomplete"))
+        self.assertEqual(gpui.planner_cfg_helpers().brace_end("{ incomplete", 0), len("{ incomplete"))
 
     def test_brace_end_keeps_inline_mod_open_past_escaped_apostrophe_and_brace_chars(self):
         source = (
@@ -1392,7 +1391,7 @@ class DiscoveryTest(unittest.TestCase):
             '}\n'
         )
         open_pos = source.index("{")
-        end_pos = gpui.brace_end(source, open_pos)
+        end_pos = gpui.planner_cfg_helpers().brace_end(source, open_pos)
         self.assertGreater(end_pos, source.index("mod inner_macos;"))
         self.assertEqual(source[open_pos:end_pos], source[open_pos:].rstrip("\n"))
 
@@ -4594,7 +4593,7 @@ class ScopeTest(unittest.TestCase):
                 git("add", "-A")
                 git("commit", "-qm", str(value))
             tree = set(expected) | {f"{src}/lib.rs", f"{src}/desktop.rs"}
-            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree, self.planner.brace_end)
+            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree)
             changes = self.planner.code_changes("HEAD^", expected)
         with self.subTest("module paths"):
             self.assertEqual(reached, {f"{src}/lib.rs": self.planner.ALL_OS, **expected})
@@ -4639,7 +4638,7 @@ class ScopeTest(unittest.TestCase):
                 git("add", "-A")
                 git("commit", "-qm", str(value))
             tree = set(expected) | {f"{src}/lib.rs"}
-            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree, self.planner.brace_end)
+            reached = self.planner.module_allowed_os("HEAD", "crates/ardia-app", tree)
             changes = self.planner.code_changes("HEAD^", expected)
         for path, (reachable, platforms) in expected.items():
             with self.subTest(path=path, check="reachability"):
@@ -5034,7 +5033,7 @@ class ScopeTest(unittest.TestCase):
             "src/shared/mod.rs": "mod child;",
             "src/shared/child.rs": "",
         }
-        reached = self.planner.module_allowed_os("HEAD", "", list(sources), self.planner.brace_end, contents=sources)
+        reached = self.planner.module_allowed_os("HEAD", "", list(sources), contents=sources)
         for path in list(sources)[1:]:
             self.assertEqual(reached.get(path), {"macos"}, path)
 
@@ -5044,7 +5043,7 @@ class ScopeTest(unittest.TestCase):
         adapters = {f"{harness}/{os}.rs": {os} for os in ("linux", "windows")}
         paths = [f"{harness}/main.rs", f"{harness}/hosted.rs", f"{harness}/first_start.rs", f"{harness}/unsupported.rs", *adapters]
         sources = {path: (gpui.REPO / path).read_text() for path in paths}
-        reached = self.planner.module_allowed_os("HEAD", crate, paths, self.planner.brace_end, contents=sources)
+        reached = self.planner.module_allowed_os("HEAD", crate, paths, contents=sources)
         for path, expected in adapters.items():
             self.assertEqual(reached.get(path), expected, path)
 

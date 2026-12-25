@@ -1288,12 +1288,19 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             && commits(&theme, &|| page::load(tab, &theme));
         page::go_back(tab);
         page::stop(tab);
-        let stayed = wait(5, || settled_on(&theme));
+        let history_is_back_on = |address: &str| {
+            wait(5, || {
+                settled_on(address)
+                    && page::web_of(tab).is_some_and(|web| history_address(&web) == address)
+            })
+        };
+        let stayed = history_is_back_on(&theme);
+        if !stayed {
+            eprintln!("after a stopped Back: {}", load_state(tab));
+        }
         run.check(
             "a stopped Back leaves the history on the page still there",
-            prepared
-                && stayed
-                && page::web_of(tab).is_some_and(|web| history_address(&web) == theme),
+            prepared && stayed,
         );
         run.check(
             "Back after a stopped Back goes to the page before",

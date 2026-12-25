@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
 use gpui::{
-    AnyElement, App, ElementId, EntityId, Hsla, IntoElement, SharedString, Styled, Window, WindowId,
+    AnyElement, App, ElementId, EntityId, IntoElement, SharedString, Styled, Window, WindowId,
 };
 use smallvec::SmallVec;
 
+use crate::content::load_color::LoadColors;
 use crate::content::load_fill::{FieldLoadFill, Pace};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,11 +83,11 @@ struct LiveFill {
     shown: FieldLoad,
     width: f32,
     height: f32,
-    color: Hsla,
+    colors: LoadColors,
     radius: f32,
 }
 
-pub fn fill(tab: &Tab, width: f32, height: f32, color: Hsla, radius: f32) -> AnyElement {
+pub fn fill(tab: &Tab, width: f32, height: f32, colors: LoadColors, radius: f32) -> AnyElement {
     let style = gpui::StyleRefinement::default().absolute().inset_0();
     crate::primitives::ambient::isolated(
         ElementId::Name(SharedString::from(format!("sidebar-field-live:{}", tab.id))),
@@ -95,7 +96,7 @@ pub fn fill(tab: &Tab, width: f32, height: f32, color: Hsla, radius: f32) -> Any
             shown: FieldLoad::of(tab),
             width,
             height,
-            color,
+            colors,
             radius,
         },
         draw,
@@ -132,7 +133,7 @@ fn draw(fill: &LiveFill, window: &mut Window, _cx: &mut App) -> AnyElement {
         },
         width: fill.width,
         height: fill.height,
-        color: fill.color,
+        colors: fill.colors,
         radius: fill.radius,
     }
     .into_any_element()

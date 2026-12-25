@@ -13,12 +13,13 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux_host {
     use gpui::{
-        AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FocusHandle,
-        Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-        NativeView, NativeViewId, NativeViewInputStep, PaintNativeView, ParentElement as _, Pixels,
-        Platform, PlatformInput, PlatformWindow, Point, Quad, Render, ScaledPixels, Scene,
-        Styled as _, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId,
-        WindowKind, WindowOptions, WindowParams, div, point, px, rgba, size,
+        AppContext as _, Bounds, ContentMask, Context, Corners, DispatchEventResult, FileDropEvent,
+        FocusHandle, Focusable as _, HitboxId, Hsla, InteractiveElement as _, IntoElement,
+        MouseButton, NativeView, NativeViewId, NativeViewInputStep, PaintNativeView,
+        ParentElement as _, Pixels, Platform, PlatformInput, PlatformWindow, Point, Quad, Render,
+        ScaledPixels, Scene, Styled as _, Window, WindowBackgroundAppearance, WindowBounds,
+        WindowHandle, WindowId, WindowKind, WindowOptions, WindowParams, div, point, px, rgba,
+        size,
     };
     use gpui_platform::{ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch};
     use raw_window_handle::RawWindowHandle;
@@ -446,6 +447,7 @@ mod linux_host {
             a_pointer_move_between_two_window_moves_lands_where_the_pointer_was(
                 &host, &platform, &engine,
             );
+            a_file_drag_lands_where_its_source_reported_it(&host, &platform, &engine);
             a_window_move_no_window_manager_takes_follows_the_pointer(&host, &platform, &engine);
             an_extra_press_neither_ends_the_move_nor_keeps_the_pointer(&host, &platform, &engine);
             unmapping_the_window_ends_the_move(&host, &platform, &engine);
@@ -2950,6 +2952,97 @@ mod linux_host {
             )
             .unwrap();
         engine.sync().unwrap();
+    }
+
+    fn a_file_drag_lands_where_its_source_reported_it(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        for display in platform.displays() {
+            a_file_drag_on_a_screen_lands_where_its_source_reported_it(
+                host,
+                platform,
+                engine,
+                display.id(),
+            );
+        }
+    }
+
+    fn a_file_drag_on_a_screen_lands_where_its_source_reported_it(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+        display: gpui::DisplayId,
+    ) {
+        let (window, xid) = open_window_with(
+            platform,
+            47,
+            WindowParams {
+                display_id: Some(display),
+                ..window_params()
+            },
+        );
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let start = [100, 100, 400, 300];
+        place(engine, xid, start);
+        host.pump_until(
+            || device_bounds(window.as_ref()) == start,
+            "the window to settle where it was placed",
+        );
+        let positions = Rc::new(RefCell::new(Vec::new()));
+        window.on_input(Box::new({
+            let positions = positions.clone();
+            move |input| {
+                if let PlatformInput::FileDrop(FileDropEvent::Pending { position }) = input {
+                    positions.borrow_mut().push(position);
+                }
+                DispatchEventResult::default()
+            }
+        }));
+
+        let source = create_page(engine);
+        let send = |kind: &[u8], data: [u32; 5]| {
+            let event = xproto::ClientMessageEvent::new(32, xid, atom(engine, kind), data);
+            engine
+                .send_event(false, xid, xproto::EventMask::NO_EVENT, event)
+                .unwrap();
+            engine.sync().unwrap();
+        };
+        engine
+            .set_selection_owner(source, atom(engine, b"XdndSelection"), x11rb::CURRENT_TIME)
+            .unwrap();
+        fake_pointer(engine, xproto::MOTION_NOTIFY_EVENT, 0, Some((120, 120)));
+        send(
+            b"XdndEnter",
+            [source, 5 << 24, atom(engine, b"text/uri-list"), 0, 0],
+        );
+        send(
+            b"XdndPosition",
+            [
+                source,
+                0,
+                (340 << 16) | 240,
+                0,
+                atom(engine, b"XdndActionCopy"),
+            ],
+        );
+        host.pump_until(
+            || !positions.borrow().is_empty(),
+            "the drag to reach the window",
+        );
+        let scale = window.scale_factor();
+        assert_eq!(
+            positions.borrow()[0],
+            point(px(240. / scale), px(140. / scale)),
+            "the drag is where its source said, not where the pointer is now"
+        );
+        send(b"XdndLeave", [source, 0, 0, 0, 0]);
+        host.pump_for(Duration::from_millis(20));
+        engine.destroy_window(source).unwrap();
+        engine.sync().unwrap();
+        drop(window);
+        host.pump_for(Duration::from_millis(20));
     }
 
     fn window_that_moves_on_press(

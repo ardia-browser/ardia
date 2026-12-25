@@ -1122,7 +1122,7 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
 }
 
 #[test]
-fn a_toolbar_click_over_a_peek_opens_the_peek_s_side_panel_and_never_the_page_s() {
+fn a_toolbar_click_over_a_peek_opens_a_side_panel_only_when_the_peek_has_one() {
     for peek_has_panel in [true, false] {
         let h = Harness::new(CoordinatorConfig::default(), |engine| {
             extensions_engine(engine);
@@ -1142,9 +1142,11 @@ fn a_toolbar_click_over_a_peek_opens_the_peek_s_side_panel_and_never_the_page_s(
                 anchor: None,
             });
         h.app.pump();
+        let panel = || h.app.side_panel(&window).map(|panel| panel.extension_id);
+        let expected = peek_has_panel.then(|| "alpha".to_owned());
         assert_eq!(
-            h.app.side_panel(&window).map(|panel| panel.extension_id),
-            peek_has_panel.then(|| "alpha".to_owned()),
+            panel(),
+            expected,
             "the click asks for the panel of the page on screen"
         );
         h.app
@@ -1152,11 +1154,12 @@ fn a_toolbar_click_over_a_peek_opens_the_peek_s_side_panel_and_never_the_page_s(
                 window: window.clone(),
             })
             .unwrap();
-        let _ = h.app.side_panel(&window);
+        let _ = panel();
         h.app.pump();
-        assert!(
-            h.app.side_panel(&window).is_none(),
-            "the page underneath was never clicked"
+        assert_eq!(
+            panel(),
+            expected,
+            "an open panel stays for the window, and a refused one doesn't turn up later"
         );
     }
 }

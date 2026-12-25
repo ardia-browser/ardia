@@ -71,6 +71,13 @@
 #include "components/url_formatter/url_fixer.h"
 #include "content/public/common/content_switches.h"
 #include "media/base/media_switches.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/mojom/ui_base_types.mojom.h"
+#include "ui/base/ui_base_types.h"
+#include "ui/gfx/native_ui_types.h"
+#include "ui/views/controls/message_box_view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
 
 extern void (*g_ardia_linux_page_host_binder)(
@@ -394,11 +401,21 @@ void WriteLaunchLog(const std::string& line) {
   fclose(file);
 }
 
-void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
+void SaveInAppData(const std::wstring& name, const std::string& json) {
   const std::wstring data_dir = AppDataDirectory();
   if (data_dir.empty()) {
     return;
   }
+  FILE* file = nullptr;
+  if (_wfopen_s(&file, (data_dir + L"\\" + name).c_str(), L"wb") != 0 ||
+      !file) {
+    return;
+  }
+  fwrite(json.data(), 1, json.size(), file);
+  fclose(file);
+}
+
+void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
   const std::string json =
       "{\"waitedForPreviousMs\":" +
       std::to_string(facts.predecessor_wait_ms < 0 ? 0
@@ -409,14 +426,7 @@ void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
       (facts.recovered_to.empty() ? "false" : "true") +
       ",\"profileHeldByAnother\":" +
       (facts.profile_held_by_another ? "true" : "false") + "}\n";
-  FILE* file = nullptr;
-  if (_wfopen_s(&file, (data_dir + L"\\launch-guard.json").c_str(), L"wb") !=
-          0 ||
-      !file) {
-    return;
-  }
-  fwrite(json.data(), 1, json.size(), file);
-  fclose(file);
+  SaveInAppData(L"launch-guard.json", json);
 }
 
 void NoteLaunchGuard() {
@@ -531,13 +541,17 @@ void ShowStartFailureAndQuit(const std::wstring& reason,
   QuitApp();
 }
 
-void FailStart(const std::wstring& reason,
-               const std::wstring& advice = start_failure::kInstallAgain) {
+void FailStart(start_failure::Kind kind,
+               int64_t code,
+               const std::wstring& reason) {
   MarkStartSettled();
+  SaveInAppData(start_failure::kRecordFile,
+                start_failure::Record(kind, code));
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason, advice));
+      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason,
+                                start_failure::Advice(kind, code)));
 }
 
 std::wstring AppRefusal(HMODULE module, int result) {
@@ -562,6 +576,20 @@ std::wstring AppRefusal(HMODULE module, int result) {
   return reason + L" (code " + std::to_wstring(result) + L").";
 }
 
+struct RecoveryNotice {
+  views::DialogDelegate delegate;
+  std::unique_ptr<views::Widget> widget;
+};
+
+std::unique_ptr<RecoveryNotice>& OpenRecoveryNotice() {
+  static base::NoDestructor<std::unique_ptr<RecoveryNotice>> notice;
+  return *notice;
+}
+
+void CloseRecoveryNotice(views::Widget::ClosedReason) {
+  OpenRecoveryNotice().reset();
+}
+
 void ShowRecoveryNotice(const std::wstring& folder) {
   if (IsBackgroundLaunch()) {
     return;
@@ -571,8 +599,21 @@ void ShowRecoveryNotice(const std::wstring& folder) {
       L"without your last session.\n\nYour bookmarks, history and "
       L"passwords are untouched. The session it set aside is in " +
       folder + L".";
-  ::MessageBoxW(nullptr, text.c_str(), L"Ardia",
-                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+  auto& notice = OpenRecoveryNotice();
+  notice = std::make_unique<RecoveryNotice>();
+  views::DialogDelegate& delegate = notice->delegate;
+  delegate.SetOwnershipOfNewWidget(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  delegate.SetTitle(u"Ardia");
+  delegate.SetModalType(ui::mojom::ModalType::kNone);
+  delegate.SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
+  delegate.SetContentsView(
+      std::make_unique<views::MessageBoxView>(base::WideToUTF16(text)));
+  notice->widget.reset(views::DialogDelegate::CreateDialogWidget(
+      &delegate, gfx::NativeWindow(), gfx::NativeView()));
+  notice->widget->MakeCloseSynchronous(base::BindOnce(&CloseRecoveryNotice));
+  notice->widget->SetZOrderLevel(ui::ZOrderLevel::kFloatingWindow);
+  notice->widget->ShowInactive();
 }
 
 void ClaimGuardUntilOwned(int attempts_left) {
@@ -597,8 +638,8 @@ bool StartApp() {
                    : ::LoadLibraryExW(path.c_str(), nullptr, load_flags);
   if (!app.module) {
     const DWORD error = path.empty() ? ERROR_MOD_NOT_FOUND : ::GetLastError();
-    FailStart(start_failure::LibraryReason(error),
-              start_failure::LibraryAdvice(error));
+    FailStart(start_failure::Kind::kLibrary, error,
+              start_failure::LibraryReason(error));
     return false;
   }
   auto start = reinterpret_cast<ArdiaAppStartFunction>(
@@ -610,12 +651,14 @@ bool StartApp() {
   app.stop = reinterpret_cast<ArdiaAppStopFunction>(
       ::GetProcAddress(app.module, ARDIA_APP_STOP_SYMBOL));
   if (!start) {
-    FailStart(L"Ardia's app library doesn't match its engine.");
+    FailStart(start_failure::Kind::kMismatch, 0,
+              L"Ardia's app library doesn't match its engine.");
     return false;
   }
   const uint32_t app_abi = abi_version ? abi_version() : 1u;
   if (app_abi < ARDIA_ENGINE_API_MIN_VERSION) {
-    FailStart(L"Ardia's app library doesn't match its engine.");
+    FailStart(start_failure::Kind::kMismatch, 0,
+              L"Ardia's app library doesn't match its engine.");
     return false;
   }
   std::wstring traced = Environment(L"ARDIA_INPUT_TRACE");
@@ -626,7 +669,8 @@ bool StartApp() {
   const int32_t result = start(app_abi == 1u ? EngineApiV1() : EngineApi());
   if (result != ARDIA_APP_START_OK) {
     FinishApiStart(false);
-    FailStart(AppRefusal(app.module, result));
+    FailStart(start_failure::Kind::kRefused, result,
+              AppRefusal(app.module, result));
     return false;
   }
   FinishApiStart(true);
@@ -685,6 +729,7 @@ class MainParts : public ChromeBrowserMainExtraParts {
   }
 
   void PostMainMessageLoopRun() override {
+    OpenRecoveryNotice().reset();
     MarkExiting();
     StopApp();
     KeepAlive().reset();

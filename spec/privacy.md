@@ -144,6 +144,10 @@ With sharing on, the next launch reads the crash reports the system or Ardia's c
 Linux and Windows it reads them only from inside the profile its engine opened, so a launch with its own data folder
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
 
+On Windows, a start that fails before the app runs leaves `start-failure.json` in the data folder, with only the kind of
+failure, the Windows error or refusal code and whether a security policy blocked it. The next start that works removes
+it, and sends it once as `app_start_failed` if sharing is on.
+
 - **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
   use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or
   that names two data folders or an empty one, leaves its crashes in `Crash Reports`, which the app never reads. A test

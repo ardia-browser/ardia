@@ -7396,6 +7396,19 @@ test("the app renames the very file in which Windows' launch guard counts starts
   assert.match(guard, /int ReadUnfinishedStarts\([^)]*\) \{\s*FILE\* file = nullptr;\s*if \(_wfopen_s\(&file, path\.c_str\(\), L"rb"\) != 0 \|\| !file\) \{\s*return 0;/);
 });
 
+test("the app reads the very record of a failed start that the Windows launcher writes", () => {
+  const launcher = read("scripts/windows/engine/src/ardia/win/start_failure.h");
+  const app = read("crates/ardia-app/src/launch_guard.rs");
+  const file = launcher.match(/kRecordFile\[\] = L"([^"]+)"/)?.[1];
+  assert.ok(file, "start_failure.h names no file for its record");
+  assert.equal(app.match(/START_FAILURE: &str = "([^"]+)"/)?.[1], file);
+  const kinds = (source, block) => [...(source.match(block)?.[0] ?? "").matchAll(/"([a-z]+)"/g)].map((kind) => kind[1]);
+  const written = kinds(launcher, /const std::string name =[\s\S]*?;/);
+  assert.equal(written.length, 3);
+  assert.deepEqual(kinds(app, /\["library"[^\]]*\]/), written);
+  assert.ok(read("packages/core-rs/crates/ardia-shell-migration/src/names.rs").includes(`"${file}"`), "a move to another shell leaves the record behind");
+});
+
 test("every Settings call goes through the one gate that opens a profile the engine closed", () => {
   const gate = read("crates/ardia-app/src/reconcile/service_profile.rs").match(/fn run_settings_call\([\s\S]*?\n    }\n/)?.[0] ?? "";
   assert.match(gate, /call\.profile\(\)/);

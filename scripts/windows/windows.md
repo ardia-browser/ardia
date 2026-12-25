@@ -255,7 +255,13 @@ The bullets below that name the React Native app describe what it did, for an up
   the engine shows why in a message box (none in a hidden instance), writes it to the launch log as
   `app start failed: <reason>`, and quits from inside the run loop, so the process exits 0. It used to call
   `QuitApp()` before the run loop and CHECK-crash at `browser_process_impl.cc:1959` with nothing on screen (#2044).
-  The app hands back its reason through `ArdiaAppStartFailure`.
+  The app hands back its reason through `ArdiaAppStartFailure`, and that box doesn't suggest installing Ardia again.
+  The engine also writes `start-failure.json` in the data folder, with only the kind, the Windows error or refusal code
+  and whether a security policy blocked it. The next start that works removes it, and sends it as `app_start_failed` if
+  sharing is on (`crates/ardia-app/src/launch_guard.rs`).
+- The "opened without your last session" message is a window of the engine that nothing waits for, so the start
+  still settles and Ardia still quits while it is open. It opens on top without taking the keyboard focus, and closes
+  when Ardia quits.
 - A start that crashes or fails before it has run for 15 s counts as unfinished (`launch-starts.txt` in the data
   folder; a quit before then counts as finished). After two unfinished starts in a row, the next one moves the
   state Ardia restores at launch (`session.json`, `launch-look.json`, `switches-cache.json`, `bookmarks-cache.json`)

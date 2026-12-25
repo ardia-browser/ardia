@@ -64,7 +64,7 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.leave_engine_new_tab(tab);
             bridge.clear_tab_icon(tab);
-            bridge.take_theme_stale(tab);
+            bridge.leave_page_theme(tab);
         }
         self.dispatch_quietly(Action::UpdatePage {
             tab: tab.clone(),

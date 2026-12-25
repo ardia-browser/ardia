@@ -218,6 +218,13 @@ impl Bridge {
             .get_mut(tab)
             .is_some_and(|runtime| std::mem::take(&mut runtime.engine.theme.stale))
     }
+
+    pub(crate) fn leave_page_theme(&mut self, tab: &TabId) {
+        if let Some(runtime) = self.tab_runtime.get_mut(tab) {
+            runtime.engine.theme.stale = false;
+            runtime.engine.theme.drop_picture();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

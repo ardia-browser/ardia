@@ -332,7 +332,7 @@ impl FullTextStore {
                 }
             }
         }
-        let mut sql = String::from("SELECT d.url_tag, d.visited_ms, d.nonce, d.ciphertext FROM ");
+        let mut sql = String::from("SELECT d.doc_id FROM ");
         let mut args: Vec<SqlValue> = Vec::new();
         let mut conds: Vec<String> = Vec::new();
         let mut push_blob = |bytes: &[u8]| -> usize {
@@ -382,13 +382,26 @@ impl FullTextStore {
         sql.push_str(&conds.join(" AND "));
         sql.push_str(" ORDER BY d.visited_ms DESC, d.doc_id DESC");
         let mut stmt = self.conn.prepare(&sql)?;
+        let mut fetch_stmt = self.conn.prepare_cached(
+            "SELECT url_tag, visited_ms, nonce, ciphertext FROM documents WHERE doc_id = ?1",
+        )?;
         let mut rows = stmt.query(params_from_iter(args.iter()))?;
         let mut hits = Vec::new();
         while let Some(row) = rows.next()? {
-            let url_tag_vec: Vec<u8> = row.get(0)?;
-            let visited_ms: i64 = row.get(1)?;
-            let nonce: Vec<u8> = row.get(2)?;
-            let ciphertext: Vec<u8> = row.get(3)?;
+            let doc_id: i64 = row.get(0)?;
+            let Some((url_tag_vec, visited_ms, nonce, ciphertext)) = fetch_stmt
+                .query_row([doc_id], |doc_row| {
+                    Ok((
+                        doc_row.get::<_, Vec<u8>>(0)?,
+                        doc_row.get::<_, i64>(1)?,
+                        doc_row.get::<_, Vec<u8>>(2)?,
+                        doc_row.get::<_, Vec<u8>>(3)?,
+                    ))
+                })
+                .optional()?
+            else {
+                continue;
+            };
             let url_tag: [u8; TAG_BYTES] =
                 url_tag_vec.try_into().map_err(|_| StorageError::Crypto)?;
             let aad = build_aad(&profile_tag, &url_tag);

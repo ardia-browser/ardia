@@ -1436,6 +1436,13 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "transparentWindow": {
+      "macos": "not-applicable:linux-wayland-window-transparency",
+      "windows": "not-applicable:linux-wayland-window-transparency",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
     "undoReopensClosedTab": {
       "macos": "implemented",
       "windows": "implemented",
@@ -1529,6 +1536,13 @@
     "windowButtons": {
       "macos": "not-applicable:macos-draws-its-own-window-buttons",
       "windows": "tracked:#12612",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
+    },
+    "windowTransparency": {
+      "macos": "not-applicable:linux-wayland-window-transparency",
+      "windows": "not-applicable:linux-wayland-window-transparency",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing"

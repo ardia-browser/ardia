@@ -6464,3 +6464,37 @@ test("linux-update-verify restores core-rs rustup cache read-only and skips rust
     ["toolchain install", "target add x86_64-unknown-linux-musl"],
   );
 });
+
+test("Tier 3 low-catch workflows gate routine PRs to land/full-ci while keeping scoped and direct checks", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "tier3-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const fixturesDoc = YAML.parse(workflow("linux-engine-fixtures.yml"));
+  assert.ok(fixturesDoc.on.pull_request.types.includes("labeled"));
+  const shardsRun = fixturesDoc.jobs.scope.steps.find((step) => step.id === "shards").run;
+  const runShards = (env) => {
+    const out = join(dir, `shards-${Math.random()}`);
+    writeFileSync(out, "");
+    const res = spawnSync("bash", ["-c", shardsRun], { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: out, ...env } });
+    assert.equal(res.status, 0, res.stderr);
+    return readFileSync(out, "utf8").trim();
+  };
+  assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["bug"]' }), "shards=[]");
+  assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["land"]' }), "shards=[1,2,3,4,5]");
+  assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "", LABELS: '["full-ci"]' }), "shards=[1,2,3,4,5]");
+  assert.equal(runShards({ GITHUB_EVENT_NAME: "pull_request", ONLY: "test_cast.py", LABELS: '["bug"]' }), "shards=[1]");
+
+  const kaniDoc = YAML.parse(workflow("kani.yml"));
+  assert.ok(kaniDoc.on.pull_request.types.includes("labeled"));
+  const kaniPlan = kaniDoc.jobs.plan.steps.find((step) => step.id === "plan").run;
+  assert.match(kaniPlan, /--pr-blocking/);
+
+  const perfDoc = YAML.parse(workflow("perf-gate.yml"));
+  assert.deepEqual(Object.keys(perfDoc.on), ["workflow_dispatch"]);
+
+  const rustDoc = YAML.parse(workflow("rust.yml"));
+  assert.ok(rustDoc.on.pull_request.types.includes("labeled"));
+  assert.match(rustDoc.jobs.changes.outputs.core_boringssl, /crypto_or_boringssl/);
+  assert.match(rustDoc.jobs.changes.outputs.core_macos, /apple_ffi/);
+  assert.match(rustDoc.jobs["core-linux-boringssl"].if, /needs\.changes\.outputs\.core_boringssl == 'true'/);
+});

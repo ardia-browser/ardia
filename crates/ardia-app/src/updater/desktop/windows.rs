@@ -124,18 +124,10 @@ pub(crate) fn deliver(
     channel: UpdateChannel,
     session_id: u64,
     session: updates::Session,
-    install_after: bool,
 ) {
     use crate::updater::lifecycle::UpdateInstaller as _;
     let install = backend.installer.install();
-    super::deliver_outcome::<WindowsDriver>(
-        backend,
-        channel,
-        session_id,
-        install,
-        session,
-        install_after,
-    );
+    super::deliver_outcome::<WindowsDriver>(backend, channel, session_id, install, session);
 }
 
 pub(super) use WindowsDriver as ActiveDriver;
@@ -232,6 +224,10 @@ impl DesktopUpdateDriver for WindowsDriver {
 
     fn record_offer(channel: UpdateChannel, _install: Install, offer: &Offer) {
         OFFERED.with(|offered| offered.set(Some((channel, offer.build))));
+    }
+
+    fn installing() -> bool {
+        INSTALLING.with(Cell::get)
     }
 
     fn install_ready(

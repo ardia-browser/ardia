@@ -8,7 +8,13 @@ use crate::net::stub::StubTransport;
 
 #[test]
 fn every_staged_slot_transition_keeps_channels_apart() {
-    let befores = [None, Some((false, 1)), Some((false, 2)), Some((true, 1)), Some((true, 2))];
+    let befores = [
+        None,
+        Some((false, 1)),
+        Some((false, 2)),
+        Some((true, 1)),
+        Some((true, 2)),
+    ];
     for before in befores {
         for channel in [false, true] {
             for pick in 0..4 {
@@ -69,6 +75,7 @@ struct Scripted {
     reports: Vec<u64>,
     staged: Result<u8, Failure>,
     stages: Arc<Mutex<u32>>,
+    feed: Arc<Mutex<()>>,
 }
 
 impl Scripted {
@@ -78,6 +85,7 @@ impl Scripted {
             reports: vec![2, 1, 5, 9, 5],
             staged,
             stages: Arc::default(),
+            feed: Arc::default(),
         }
     }
 }
@@ -102,6 +110,7 @@ impl UpdateInstaller for Scripted {
         _install: &(),
         _channel: UpdateChannel,
     ) -> Result<Checked<u8>, Failure> {
+        let _answers = self.feed.lock();
         self.checked.clone()
     }
 
@@ -141,13 +150,17 @@ fn offline() -> Arc<dyn Transport> {
 }
 
 fn run(installer: &Scripted, fetch: bool) -> (Session<u8, u8>, Vec<u64>) {
+    run_over(None, installer, fetch)
+}
+
+fn run_over(staged: Option<u8>, installer: &Scripted, fetch: bool) -> (Session<u8, u8>, Vec<u64>) {
     let mut seen = Vec::new();
     let session = run_session(
         installer,
         &*offline(),
-        &(),
+        installer.checked.clone(),
+        staged.as_ref(),
         Path::new("/nonexistent"),
-        UpdateChannel::Stable,
         fetch,
         &mut |_, received, _| seen.push(received),
     );
@@ -162,8 +175,17 @@ fn a_session_stages_only_a_requested_download_and_reports_monotonic_progress() {
 
     let sized = Scripted::offering(SIZED, Ok(SIZED));
     assert_eq!(run(&sized, false), (Session::Found(SIZED), vec![]));
-    assert_eq!(*sized.stages.lock(), 0, "a check without download never stages");
+    assert_eq!(
+        *sized.stages.lock(),
+        0,
+        "a check without download never stages"
+    );
     assert_eq!(run(&sized, true), (Session::Ready(SIZED), vec![0, 2, 5, 7]));
+    assert_eq!(
+        run_over(Some(SIZED), &sized, true).1,
+        vec![2, 5, 7],
+        "a release that is already downloaded never shows an empty download"
+    );
 
     let rejected = Scripted::offering(SIZED, Err(Failure::Checksum));
     assert_eq!(
@@ -198,7 +220,10 @@ fn finish_on(backend: &DesktopBackend<Scripted>, channel: UpdateChannel) -> Sess
 fn a_backend_keeps_its_staged_update_per_channel_and_drops_it_only_for_its_own_release() {
     let staged = Scripted::offering(SIZED, Ok(SIZED));
     let backend = DesktopBackend::with_installer(staged, PathBuf::new(), offline());
-    assert_eq!(finish_on(&backend, UpdateChannel::Nightly), Session::Ready(SIZED));
+    assert_eq!(
+        finish_on(&backend, UpdateChannel::Nightly),
+        Session::Ready(SIZED)
+    );
     assert!(!backend.busy());
     assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));
     assert_eq!(backend.ready(UpdateChannel::Stable), None);
@@ -212,7 +237,10 @@ fn a_backend_keeps_its_staged_update_per_channel_and_drops_it_only_for_its_own_r
         finish_on(&failing, UpdateChannel::Nightly),
         Session::Failed(Failure::Checksum)
     );
-    assert!(!failing.busy(), "a failed download never leaves the worker stuck");
+    assert!(
+        !failing.busy(),
+        "a failed download never leaves the worker stuck"
+    );
     assert_eq!(
         failing.ready(UpdateChannel::Nightly),
         Some(SIZED),
@@ -233,11 +261,70 @@ fn a_backend_keeps_its_staged_update_per_channel_and_drops_it_only_for_its_own_r
         "an offer of another release retires the stale staged one"
     );
 
-    assert_eq!(finish_on(&backend, UpdateChannel::Nightly), Session::Ready(SIZED));
+    assert_eq!(
+        finish_on(&backend, UpdateChannel::Nightly),
+        Session::Ready(SIZED)
+    );
     backend.forget_ready_where(UpdateChannel::Stable, |_| true);
     assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));
     backend.forget_ready_where(UpdateChannel::Nightly, |offer| *offer == UNSIZED);
     assert_eq!(backend.ready(UpdateChannel::Nightly), Some(SIZED));
     backend.forget_ready_where(UpdateChannel::Nightly, |offer| *offer == SIZED);
     assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+}
+
+#[test]
+fn a_click_ends_a_slow_read_and_makes_a_plain_check_download() {
+    let slow = Scripted::offering(SIZED, Ok(SIZED));
+    let backend = DesktopBackend::with_installer(slow.clone(), PathBuf::new(), offline());
+    assert_eq!(
+        finish_on(&backend, UpdateChannel::Stable),
+        Session::Ready(SIZED)
+    );
+
+    let (done, wait) = mpsc::channel();
+    let start = |fetch| {
+        let done = done.clone();
+        backend
+            .begin_with_progress(
+                UpdateChannel::Stable,
+                fetch,
+                |_, _, _| {},
+                move |_, _, session| {
+                    done.send(session).ok();
+                },
+            )
+            .expect("the backend is idle")
+    };
+    let limit = std::time::Duration::from_secs(20);
+    let held = slow.feed.lock();
+    let session = start(true);
+    while backend.reading.lock().0 != session {
+        std::thread::yield_now();
+    }
+    backend.stop_reading(session - 1);
+    assert!(
+        wait.recv_timeout(std::time::Duration::from_millis(50))
+            .is_err()
+    );
+    backend.stop_reading(session);
+    assert_eq!(
+        wait.recv_timeout(limit).unwrap(),
+        Session::Failed(Failure::Unreachable("no answer in time".to_owned()))
+    );
+    assert!(!backend.busy());
+    assert_eq!(backend.ready(UpdateChannel::Stable), Some(SIZED));
+
+    let stages = *slow.stages.lock();
+    let session = start(false);
+    backend.want_package(session);
+    drop(held);
+    assert_eq!(wait.recv_timeout(limit).unwrap(), Session::Ready(SIZED));
+    start(false);
+    assert_eq!(wait.recv_timeout(limit).unwrap(), Session::Found(SIZED));
+    assert_eq!(
+        *slow.stages.lock(),
+        stages + 1,
+        "only the asked session downloads"
+    );
 }

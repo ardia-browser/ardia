@@ -1,11 +1,15 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak, mpsc};
 
 use ardia_ui::host::UpdateChannel;
+use parking_lot::Mutex;
 
 use crate::desktop_update_worker::{UpdateWorker, WorkerActivity};
 use crate::net::Transport;
 use crate::windows_updates::Failure;
+
+type Answer<O> = Option<Result<Checked<O>, Failure>>;
+type Reading<O> = (u64, Weak<mpsc::Sender<Answer<O>>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Checked<O> {
@@ -94,13 +98,13 @@ pub(crate) fn plan(fetch_package: bool, package_bytes: Option<u64>) -> Plan {
 pub(crate) fn run_session<A: UpdateInstaller>(
     installer: &A,
     transport: &dyn Transport,
-    install: &A::Install,
+    checked: Result<Checked<A::Offer>, Failure>,
+    staged: Option<&A::Ready>,
     downloads: &Path,
-    channel: UpdateChannel,
     fetch_package: bool,
     progress: &mut dyn FnMut(&A::Offer, u64, u64),
 ) -> Session<A::Offer, A::Ready> {
-    let offer = match installer.check(transport, install, channel) {
+    let offer = match checked {
         Err(failure) => return Session::Failed(failure),
         Ok(Checked::UpToDate { newer_than_latest }) => {
             return Session::UpToDate { newer_than_latest };
@@ -111,7 +115,9 @@ pub(crate) fn run_session<A: UpdateInstaller>(
         return Session::Found(offer);
     };
     let mut meter = ProgressMeter::start(total);
-    progress(&offer, 0, total);
+    if !staged.is_some_and(|ready| A::same_release(A::staged_offer(ready), &offer)) {
+        progress(&offer, 0, total);
+    }
     let staged = installer.stage(transport, &offer, downloads, &mut |received, _| {
         if let Some((received, total)) = meter.advance(received) {
             progress(&offer, received, total);
@@ -193,6 +199,8 @@ pub struct DesktopBackend<A: UpdateInstaller> {
     downloads: PathBuf,
     transport: Arc<dyn Transport>,
     pub(crate) worker: UpdateWorker<A::Ready>,
+    wants_package: Arc<Mutex<Option<u64>>>,
+    reading: Arc<Mutex<Reading<A::Offer>>>,
 }
 
 impl<A: UpdateInstaller> Clone for DesktopBackend<A> {
@@ -202,6 +210,8 @@ impl<A: UpdateInstaller> Clone for DesktopBackend<A> {
             downloads: self.downloads.clone(),
             transport: self.transport.clone(),
             worker: self.worker.clone(),
+            wants_package: self.wants_package.clone(),
+            reading: self.reading.clone(),
         }
     }
 }
@@ -226,6 +236,10 @@ pub trait SessionBackend: Clone + Send + 'static {
     fn ready_offer(ready: &Self::Ready) -> &Self::Offer;
 
     fn same_release(staged: &Self::Offer, offered: &Self::Offer) -> bool;
+
+    fn want_package(&self, session: u64);
+
+    fn stop_reading(&self, session: u64);
 
     fn begin_with_progress(
         &self,
@@ -258,10 +272,37 @@ impl<A: UpdateInstaller> DesktopBackend<A> {
             downloads,
             transport,
             worker: UpdateWorker::default(),
+            wants_package: Arc::default(),
+            reading: Arc::new(Mutex::new((0, Weak::new()))),
         }
     }
 
-    pub fn forget_ready_where(&self, channel: UpdateChannel, staged: impl FnOnce(&A::Offer) -> bool) {
+    fn read_feed(
+        &self,
+        install: &A::Install,
+        channel: UpdateChannel,
+    ) -> Result<Checked<A::Offer>, Failure> {
+        let (answer, answers) = mpsc::channel();
+        let answer = Arc::new(answer);
+        *self.reading.lock() = (self.worker.current_session(), Arc::downgrade(&answer));
+        let (me, install) = (self.clone(), install.clone());
+        crate::counted::utility_under(A::THREAD, crate::counted::token(), move || {
+            let checked = me.installer.check(&*me.transport, &install, channel);
+            answer.send(Some(checked)).ok();
+        })
+        .map_err(|problem| Failure::Unreachable(problem.to_string()))?;
+        answers
+            .recv()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| Err(Failure::Unreachable("no answer in time".to_owned())))
+    }
+
+    pub fn forget_ready_where(
+        &self,
+        channel: UpdateChannel,
+        staged: impl FnOnce(&A::Offer) -> bool,
+    ) {
         self.worker
             .forget_ready(|from, ready| from == channel && staged(A::staged_offer(ready)));
     }
@@ -304,6 +345,19 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
         A::same_release(staged, offered)
     }
 
+    fn want_package(&self, session: u64) {
+        *self.wants_package.lock() = Some(session);
+    }
+
+    fn stop_reading(&self, session: u64) {
+        let (reading, answer) = &*self.reading.lock();
+        if *reading == session
+            && let Some(answer) = answer.upgrade()
+        {
+            answer.send(None).ok();
+        }
+    }
+
     fn begin_with_progress(
         &self,
         channel: UpdateChannel,
@@ -317,13 +371,15 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
             A::START_FAILURE,
             move || {
                 let install = me.installer.install();
+                let checked = me.read_feed(&install, channel);
+                let wanted = *me.wants_package.lock() == Some(me.worker.current_session());
                 let session = run_session(
                     &me.installer,
                     &*me.transport,
-                    &install,
+                    checked,
+                    me.worker.ready(channel).as_ref(),
                     &me.downloads,
-                    channel,
-                    fetch_package,
+                    fetch_package || wanted,
                     &mut progress,
                 );
                 (install, session)

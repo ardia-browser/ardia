@@ -9,7 +9,6 @@ use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready};
 use crate::net::Transport;
-use crate::updater::{display_version, pending_update};
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",
@@ -61,14 +60,14 @@ impl DesktopUpdateDriver for LinuxDriver {
         kind::set_found(channel, install, offer.clone());
     }
 
-    fn should_count_download(version: &str) -> bool {
-        !pending_update().is_some_and(|pending| {
-            pending.downloaded && pending.version == display_version(version)
-        })
+    fn on_found_install_after(install: &Install, offer: &Offer) {
+        if offer.package.is_none() {
+            kind::show_offer(install, offer);
+        }
     }
 
-    fn on_found_install_after(install: &Install, offer: &Offer) {
-        kind::show_offer(install, offer);
+    fn installing() -> bool {
+        false
     }
 
     fn installed_awaiting_relaunch() -> bool {
@@ -127,16 +126,8 @@ mod tests {
         session_id: u64,
         install: Install,
         session: updates::Session,
-        install_after: bool,
     ) {
-        deliver_outcome::<LinuxDriver>(
-            backend,
-            channel,
-            session_id,
-            install,
-            session,
-            install_after,
-        );
+        deliver_outcome::<LinuxDriver>(backend, channel, session_id, install, session);
     }
 
     fn keep_offer(
@@ -544,7 +535,6 @@ mod tests {
             session_a,
             install.clone(),
             updates::Session::Found(offer),
-            false,
         );
         deliver(
             &backend,
@@ -554,7 +544,6 @@ mod tests {
             updates::Session::UpToDate {
                 newer_than_latest: false,
             },
-            false,
         );
         deliver(
             &backend,
@@ -562,7 +551,6 @@ mod tests {
             session_a,
             install,
             updates::Session::Failed(crate::windows_updates::Failure::Status(503)),
-            false,
         );
         assert_eq!(updater::pending_update(), Some(downloading));
         assert!(updater::install_when_ready());
@@ -621,7 +609,6 @@ mod tests {
             session_a,
             install,
             updates::Session::Ready(ready_in(downloads.path())),
-            false,
         );
         assert!(updater::install_when_ready_for(Some(session_b)));
         assert!(updater::take_install_when_ready_for(Some(session_b)));
@@ -675,7 +662,6 @@ mod tests {
             session_a,
             install,
             updates::Session::Ready(ready_in(&downloads)),
-            false,
         );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while backend.busy() && std::time::Instant::now() < deadline {

@@ -1278,9 +1278,9 @@ pub(crate) mod tests {
         lifecycle::run_session(
             &installer,
             transport,
-            install,
+            installer.check(transport, install, channel),
+            None,
             downloads,
-            channel,
             fetch_installer,
             &mut |_, _, _| {},
         )

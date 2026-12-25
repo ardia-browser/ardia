@@ -61,7 +61,7 @@ mod tests {
             let launcher = LAUNCHER.replace("/proc/sys/", &settings);
             for (name, body) in [("ardia-launch", launcher.as_str()), ("ardia", ENGINE)] {
                 let file = machine.path("lib").join(name);
-                crate::test_fixtures::programs::write(&file, body);
+                crate::control_peer::linux_tests::programs::write(&file, body);
             }
             machine
         }

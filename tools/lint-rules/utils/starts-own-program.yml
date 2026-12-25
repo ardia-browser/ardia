@@ -14,12 +14,56 @@ rule:
               - kind: string_literal
               - kind: raw_string_literal
     - not:
+        has:
+          field: arguments
+          regex: \bcurrent_exe\(
+    - not:
         inside:
           stopBy: end
-          kind: function_item
+          kind: call_expression
           has:
-            stopBy: end
-            kind: call_expression
-            has:
-              field: function
-              regex: (^|::)(spawn::spawn|spawn::spawn_pausing|retry_busy|run_helper|current_exe)$
+            field: function
+            regex: (^|::)(spawn::spawn|spawn::spawn_pausing|retry_busy|run_helper)$
+    - not:
+        inside:
+          stopBy: end
+          kind: let_declaration
+          all:
+            - has:
+                field: pattern
+                pattern: $COMMAND
+            - precedes:
+                stopBy: end
+                has:
+                  stopBy: end
+                  kind: call_expression
+                  all:
+                    - has:
+                        field: function
+                        regex: (^|::)(spawn::spawn|spawn::spawn_pausing|retry_busy|run_helper)$
+                    - has:
+                        field: arguments
+                        has:
+                          stopBy: end
+                          pattern: $COMMAND
+    - not:
+        all:
+          - has:
+              field: arguments
+              has:
+                stopBy: end
+                kind: identifier
+                pattern: $EXE
+          - inside:
+              stopBy: end
+              kind: function_item
+              has:
+                stopBy: end
+                kind: let_declaration
+                all:
+                  - has:
+                      field: pattern
+                      pattern: $EXE
+                  - has:
+                      field: value
+                      regex: \bcurrent_exe\(

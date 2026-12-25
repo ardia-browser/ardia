@@ -94,8 +94,9 @@ fn linux_names_its_own_executable_by_path_without_reading_it() {
 }
 
 pub(crate) mod programs {
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
     use sha2::{Digest, Sha256};
@@ -153,17 +154,35 @@ pub(crate) mod programs {
         shell(r#"printf '\n' >> "$2""#, system_sleep(), path);
     }
 
+    fn write_in_a_child(script: &str, path: &Path, input: &[u8]) {
+        let mut child = Command::new("sh")
+            .args(["-c", script, "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let mut stdin = child.stdin.take().expect("its input");
+        stdin.write_all(input).expect("write");
+        drop(stdin);
+        assert!(child.wait().expect("wait").success(), "{script}");
+    }
+
+    pub(crate) fn write(path: &Path, body: &str) {
+        write_in_a_child(r#"cat > "$1" && chmod 755 "$1""#, path, body.as_bytes());
+    }
+
+    pub(crate) fn append(path: &Path, bytes: &[u8]) {
+        write_in_a_child(r#"cat >> "$1""#, path, bytes);
+    }
+
     pub(crate) fn hash_of(path: &Path) -> String {
         format!("{:x}", Sha256::digest(std::fs::read(path).expect("read")))
     }
 
     pub(crate) fn run_script(interpreter: &Path, script: &Path) -> Program {
-        let child = crate::spawn::spawn(
-            Command::new(interpreter)
-                .arg(script)
-                .stdin(std::process::Stdio::piped()),
-        )
-        .expect("spawn");
+        let child =
+            crate::spawn::spawn(Command::new(interpreter).arg(script).stdin(Stdio::piped()))
+                .expect("spawn");
         program(child)
     }
 
@@ -524,7 +543,7 @@ fn repeated_linux_peer_resolution_hits_digest_cache() {
 
     let dir = tempfile::tempdir().expect("dir");
     let path = programs::install(dir.path());
-    crate::test_fixtures::programs::append(&path, &vec![0x90u8; 32 << 20]);
+    programs::append(&path, &vec![0x90u8; 32 << 20]);
 
     let running = programs::run(&path);
     use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};

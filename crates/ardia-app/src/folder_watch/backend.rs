@@ -17,6 +17,9 @@ mod content;
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod platform;
 
+const TRY_AGAIN_AFTER: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
+
 pub(super) const FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct State {
@@ -64,10 +67,13 @@ fn recheck() -> crate::counted::Counted<Delivery> {
 type Deliveries = mpsc::Sender<crate::counted::Counted<Delivery>>;
 
 struct Shared {
+    on_change: Mutex<Option<OnChange>>,
+    #[cfg(test)]
+    refuses_threads: std::sync::atomic::AtomicBool,
     roots: Mutex<Vec<Root>>,
     state: Mutex<State>,
     deliveries: Mutex<Option<Deliveries>>,
-    delivery_alive: Arc<std::sync::atomic::AtomicBool>,
+    delivery_alive: std::sync::atomic::AtomicBool,
     report_changed_paths: bool,
     seen_content: Mutex<content::SeenContent>,
     clock: crate::clock::Clock,
@@ -79,11 +85,72 @@ fn deliver(shared: &Shared, delivery: crate::counted::Counted<Delivery>) {
     }
 }
 
-struct DeliveryAlive(Arc<std::sync::atomic::AtomicBool>);
+struct DeliveryAlive(Weak<Shared>);
 
 impl Drop for DeliveryAlive {
     fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(shared) = self.0.upgrade() {
+            shared
+                .delivery_alive
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+fn start_delivering(shared: &Arc<Shared>) -> std::io::Result<()> {
+    use std::sync::atomic::Ordering;
+    let mut deliveries = shared.deliveries.lock();
+    if deliveries.is_some() {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if shared.refuses_threads.load(Ordering::Acquire) {
+        return Err(std::io::Error::other("no thread"));
+    }
+    let (sender, receiver) = mpsc::channel();
+    let weak = Arc::downgrade(shared);
+    shared.delivery_alive.store(true, Ordering::Release);
+    let started =
+        crate::counted::thread_under("ardia-folder-watch", crate::counted::token(), move || {
+            let _alive = DeliveryAlive(weak.clone());
+            let on_change = weak
+                .upgrade()
+                .and_then(|shared| shared.on_change.lock().take());
+            if let Some(on_change) = on_change {
+                deliver_each(on_change, weak, receiver);
+            }
+        });
+    if started.is_err() {
+        shared.delivery_alive.store(false, Ordering::Release);
+    } else {
+        *deliveries = Some(sender);
+    }
+    started
+}
+
+fn deliver_later(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared);
+    let timed = crate::counted::schedule_under("folder watch", TRY_AGAIN_AFTER, move || {
+        let Some(shared) = weak.upgrade() else { return };
+        if start_delivering(&shared).is_err() {
+            deliver_later(&shared);
+            return;
+        }
+        let roots = shared.roots.lock();
+        let hits = roots.iter().map(|root| root.watched.clone()).collect();
+        drop(roots);
+        deliver(
+            &shared,
+            crate::counted::Counted::new(Delivery::Changes {
+                hits,
+                refresh: true,
+                reopen: false,
+                rescan: false,
+            }),
+        );
+    });
+    if !timed {
+        log::warn!("[watch] folder changes aren't delivered until Ardia starts again");
     }
 }
 
@@ -253,12 +320,13 @@ impl FolderWatcher {
     }
 
     fn build(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
-        let (sender, receiver) = mpsc::channel();
-        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let shared = Arc::new(Shared {
+            on_change: Mutex::new(Some(on_change)),
+            #[cfg(test)]
+            refuses_threads: tests::REFUSES_THREADS.get().into(),
             roots: Mutex::new(Vec::new()),
             deliveries: Mutex::new(None),
-            delivery_alive: Arc::clone(&alive),
+            delivery_alive: std::sync::atomic::AtomicBool::new(false),
             report_changed_paths,
             seen_content: Mutex::new(content::SeenContent::default()),
             clock: crate::clock::Clock::default(),
@@ -272,21 +340,10 @@ impl FolderWatcher {
                 backoff: Default::default(),
             }),
         });
-        let weak = Arc::downgrade(&shared);
-        let guard_alive = Arc::clone(&alive);
-        let started = crate::counted::thread_under(
-            "ardia-folder-watch",
-            crate::counted::token(),
-            move || {
-                let _alive = DeliveryAlive(guard_alive);
-                deliver_each(on_change, weak, receiver);
-            },
-        );
-        if let Err(problem) = &started {
-            alive.store(false, std::sync::atomic::Ordering::Release);
-            log::warn!("[watch] folder changes can't be delivered: {problem}");
+        if let Err(problem) = start_delivering(&shared) {
+            log::warn!("[watch] folder changes are delivered once a thread can start: {problem}");
+            deliver_later(&shared);
         }
-        *shared.deliveries.lock() = started.ok().map(|()| sender);
         FolderWatcher { shared }
     }
 

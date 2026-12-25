@@ -7,6 +7,8 @@ use crate::coordinator::AppCoordinator;
 use crate::folder_watch::FolderWatcher;
 use crate::sync_engine::SyncEngine;
 
+const TRY_AGAIN_AFTER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
+
 #[derive(Default)]
 struct RequestState {
     asked: u64,
@@ -17,6 +19,8 @@ struct RequestState {
     ended: bool,
     #[cfg(test)]
     watched: Option<String>,
+    #[cfg(test)]
+    refuses_threads: bool,
 }
 
 #[derive(Default)]
@@ -163,16 +167,39 @@ fn serve(
 impl SyncFolderWatch {
     pub(crate) fn start(&self, engine: &Arc<SyncEngine>) {
         let watched = Arc::downgrade(engine);
-        self.start_with(engine, move || Self::watcher(&watched));
+        if !self.start_with(engine, move || Self::watcher(&watched)) {
+            self.start_later(engine);
+        }
+    }
+
+    fn start_later(&self, engine: &Arc<SyncEngine>) {
+        let owner = Arc::downgrade(&self.owner);
+        let engine = Arc::downgrade(engine);
+        let timed =
+            crate::counted::schedule_under("sync folder watch", TRY_AGAIN_AFTER, move || {
+                let (Some(owner), Some(engine)) = (owner.upgrade(), engine.upgrade()) else {
+                    return;
+                };
+                if !owner.0.state.lock().closed {
+                    Self { owner }.start(&engine);
+                }
+            });
+        if !timed {
+            log::warn!("[sync] the sync folder is only checked now and then until Ardia restarts");
+        }
     }
 
     fn start_with(
         &self,
         engine: &Arc<SyncEngine>,
         build: impl FnMut() -> Arc<FolderWatcher> + Send + 'static,
-    ) {
+    ) -> bool {
         let requests = Arc::clone(&self.owner.0);
         requests.ask();
+        #[cfg(test)]
+        if requests.state.lock().refuses_threads {
+            return false;
+        }
         let read = Arc::downgrade(engine);
         let noted = Arc::downgrade(engine);
         let started = crate::counted::utility_under(
@@ -191,9 +218,10 @@ impl SyncFolderWatch {
                 );
             },
         );
-        if let Err(problem) = started {
-            log::warn!("[sync] the sync folder can't be watched: {problem}");
+        if let Err(problem) = &started {
+            log::warn!("[sync] the sync folder can't be watched yet: {problem}");
         }
+        started.is_ok()
     }
 
     fn watcher(engine: &std::sync::Weak<SyncEngine>) -> Arc<FolderWatcher> {
@@ -536,6 +564,25 @@ mod tests {
         watch.settle();
         assert_eq!(builds.try_iter().count(), 1);
         assert!(!watcher.watching());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_watch_without_a_thread_starts_by_itself_once_one_can() {
+        let data = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let (_store, engine) = enabled_engine(data.path(), folder.path());
+        let watch = SyncFolderWatch::default();
+        let refuse = |refuses| watch.owner.0.state.lock().refuses_threads = refuses;
+        refuse(true);
+        watch.start(&engine);
+        assert_eq!(watch.owner.0.state.lock().served, 0);
+        assert_eq!(watch.watched(), None);
+        refuse(false);
+        watch.settle();
+        assert_eq!(watch.watched().as_deref(), folder.path().to_str());
+        SyncFolderWatch::stop(watch.stop_handle());
+        watch.wait_for_end();
     }
 
     #[cfg(unix)]

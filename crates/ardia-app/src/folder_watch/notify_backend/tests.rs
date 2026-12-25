@@ -12,6 +12,28 @@ fn to_s(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
 
+thread_local! {
+    pub(super) static REFUSES_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn a_watcher_without_a_thread_starts_by_itself_and_reports_what_it_missed() {
+    let dir = tempfile::tempdir().unwrap();
+    REFUSES_THREADS.set(true);
+    let (watcher, rx, roots) = watch_channel(&[dir.path().to_path_buf()]);
+    REFUSES_THREADS.set(false);
+    assert!(!watcher.watching());
+    std::fs::write(dir.path().join("missed"), "1").unwrap();
+    assert!(rx.try_recv().is_err());
+    let shared = &watcher.shared;
+    shared
+        .refuses_threads
+        .store(false, std::sync::atomic::Ordering::Release);
+    let hit = rx.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert_eq!(hit, roots);
+    assert!(watcher.watching());
+}
+
 fn rescan_event() -> notify::Event {
     notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan)
 }

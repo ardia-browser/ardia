@@ -6285,6 +6285,13 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_ui-1"})
         self.assertTrue((saved / "ardia_ui-1/session/new.bin").is_file())
         self.assertFalse(fresh.exists())
+        shutil.rmtree(self.target / "incremental", ignore_errors=True)
+        empty = subprocess.run(
+            [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "prune-lint"],
+            env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, capture_output=True, text=True,
+        )
+        self.assertNotEqual(empty.returncode, 0)
+        self.assertIn("CARGO_INCREMENTAL=1", empty.stdout + empty.stderr)
 
     def test_windows_incremental_state_keeps_the_newest_sessions_of_the_slowest_crates(self):
         profile, now = "x86_64-pc-windows-msvc/ci-package", time.time()

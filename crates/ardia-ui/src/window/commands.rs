@@ -1290,17 +1290,18 @@ impl BrowserWindowView {
                     .filter(|w| w.kind != WindowKind::LittleArdia)
                 {
                     let private = browser.kind == WindowKind::Incognito;
-                    if let Some(edge) =
-                        crate::window::dock_rails::primary_edge(&browser.docks, private)
-                    {
-                        self.dispatch(
-                            Action::Dock {
-                                window: window_id,
-                                op: ardia_state::docks::DockOp::Toggle { edge },
-                            },
-                            window,
-                            cx,
-                        );
+                    let ops = crate::window::dock_rails::toggle_ops(&browser.docks, private);
+                    if !ops.is_empty() {
+                        for op in ops {
+                            self.dispatch(
+                                Action::Dock {
+                                    window: window_id.clone(),
+                                    op,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
                     } else if self.host.side_panel(&window_id).is_some() {
                         self.host
                             .extension_command(crate::host::ExtensionCommand::CloseSidePanel(

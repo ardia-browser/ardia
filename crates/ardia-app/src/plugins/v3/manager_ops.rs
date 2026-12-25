@@ -306,7 +306,8 @@ impl Manager {
     }
 
     pub fn set_theme(&self, palette: ThemePalette, dark: bool) -> bool {
-        self.set_theme_with_glass(palette, dark, self.theme.read().glass)
+        let glass = self.theme.read().glass;
+        self.set_theme_with_glass(palette, dark, glass)
     }
 
     pub fn set_theme_with_glass(&self, palette: ThemePalette, dark: bool, glass: bool) -> bool {

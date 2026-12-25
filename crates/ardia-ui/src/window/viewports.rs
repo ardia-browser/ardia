@@ -388,17 +388,10 @@ impl TabViewport {
 
     fn effective_corners(&self) -> Corners<f32> {
         let host = crate::primitives::plugin_surface::current_host_corners();
-        match (self.explicit_corners, host) {
-            (true, Some(host)) => Corners {
-                top_left: self.corners.top_left.max(host.top_left),
-                top_right: self.corners.top_right.max(host.top_right),
-                bottom_right: self.corners.bottom_right.max(host.bottom_right),
-                bottom_left: self.corners.bottom_left.max(host.bottom_left),
-            },
-            (true, None) => self.corners,
-            (false, Some(host)) => host,
-            (false, None) => Corners::default(),
-        }
+        crate::primitives::plugin_surface::merge_corners(
+            self.explicit_corners.then_some(self.corners),
+            host,
+        )
     }
 
     fn keep_across_reuse(&self, window: gpui::WindowId, corners: Corners<f32>) {

@@ -280,8 +280,7 @@ impl NativeWidget for LiquidGlassWidget {
         let p = crate::alert::window_palette(window, app);
         let surface = color(&cx, "surface");
         let channels = gpui::Rgba::from(surface);
-        let use_glass =
-            p.glass && window.liquid_glass_available() && crate::look::glass_permitted();
+        let use_glass = p.glass && crate::look::glass_permitted();
         let fill = ardia_theme::RgbaColor::new(
             channels.r,
             channels.g,

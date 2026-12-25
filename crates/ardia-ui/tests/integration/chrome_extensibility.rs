@@ -3517,15 +3517,16 @@ export default function Panel(props: { tabId: string }) {
 }
 "##,
     );
-    let runtime = ShellRuntime::spawn(RuntimeConfig::memory(source).with_widgets(
-        ardia_ui::shell_widgets::plugin_widgets(&WidgetPolicy {
+    let runtime = ShellRuntime::spawn(RuntimeConfig::memory(source).widgets(Arc::new(
+        ardia_ui::shell_widgets::plugin_widgets(&ardia_ui::shell_widgets::WidgetPolicy {
             tab_viewport: true,
             webview_origins: Vec::new(),
         }),
-    ));
+    )))
+    .expect("plugin runtime starts");
     let view = cx.update(|cx| {
         cx.new(|cx| {
-            ShellView::new(
+            ShellView::manual(
                 runtime.clone(),
                 MountSpec::new("panel.tsx").props(json!({ "tabId": second.as_str() })),
                 cx,
@@ -3549,9 +3550,9 @@ export default function Panel(props: { tabId: string }) {
             cx,
         )
     });
-    cx.in_window(opened.handle.into(), |_, window, _| {
-        window.set_composites_liquid_glass(true);
-    });
+    let previous_glass = ardia_ui::look::liquid_glass_available();
+    opened.visual(cx).set_composites_liquid_glass(true);
+    opened.visual(cx).set_composites_visual_effects(true);
     ardia_ui::look::note_liquid_glass_available(true);
     opened.act(
         cx,
@@ -3563,8 +3564,9 @@ export default function Panel(props: { tabId: string }) {
     opened.settle(cx);
 
     let dock_bounds = opened.drawn(cx, "dock-rail-right");
-    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on) =
-        cx.in_window(opened.handle.into(), |_, window, cx| {
+    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on) = opened
+        .handle
+        .update(cx, |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -3601,7 +3603,8 @@ export default function Panel(props: { tabId: string }) {
                 clip.zip(border).is_some_and(|(c, b)| b.order > c.order),
                 dock_glass,
             )
-        });
+        })
+        .expect("window updates");
     assert!(
         has_clip_on_glass,
         "dock plugin body must emit a GPU rounded clip group with bottom corners even when Liquid Glass is on"
@@ -3624,8 +3627,9 @@ export default function Panel(props: { tabId: string }) {
     );
     opened.settle(cx);
 
-    let (has_clip_off_glass, glass_in_dock_when_off) =
-        cx.in_window(opened.handle.into(), |_, window, cx| {
+    let (has_clip_off_glass, glass_in_dock_when_off) = opened
+        .handle
+        .update(cx, |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -3646,7 +3650,8 @@ export default function Panel(props: { tabId: string }) {
                 })
                 .count();
             (has_clip, dock_glass)
-        });
+        })
+        .expect("window updates");
     assert!(
         has_clip_off_glass,
         "dock plugin body keeps GPU rounded clip when Liquid Glass is off"
@@ -3656,6 +3661,7 @@ export default function Panel(props: { tabId: string }) {
         "dock surface and LiquidGlass widget emit zero native glass regions when Liquid Glass is off"
     );
 
+    ardia_ui::look::note_liquid_glass_available(previous_glass);
     cx.update(|cx| assert!(handle.dispose(cx)));
     runtime.shutdown(Duration::from_secs(2));
 }
@@ -3673,7 +3679,7 @@ fn plugin_dock_panel_can_be_closed_reopened_and_toggled_from_ui_and_command(
     cx: &mut TestAppContext,
 ) {
     let opened = Opened::open(cx, |_| {});
-    let handle = cx.update(|cx| {
+    let right_handle = cx.update(|cx| {
         let panel_view = cx.new(|_| DockBlank);
         chrome_slots::register_dock_panel(
             DockEdge::Right,
@@ -3686,36 +3692,62 @@ fn plugin_dock_panel_can_be_closed_reopened_and_toggled_from_ui_and_command(
             cx,
         )
     });
+    let left_handle = cx.update(|cx| {
+        let panel_view = cx.new(|_| DockBlank);
+        chrome_slots::register_dock_panel(
+            DockEdge::Left,
+            DockPanel {
+                id: "notes".into(),
+                title: "Notes".into(),
+                owner: "plugin:notes".into(),
+                view: panel_view.into(),
+            },
+            cx,
+        )
+    });
     opened.settle(cx);
 
     assert!(opened.bounds(cx, "dock-rail-right").is_some());
-    let close = opened.drawn(cx, "dock-close-right");
-    let toggle = opened.drawn(cx, "toolbar-dock-panel");
+    assert!(opened.bounds(cx, "dock-rail-left").is_some());
+
+    let close_left = opened.drawn(cx, "dock-close-left");
     opened
         .visual(cx)
-        .simulate_click(close.center(), Modifiers::none());
+        .simulate_click(close_left.center(), Modifiers::none());
+    opened.settle(cx);
+    assert!(
+        opened.bounds(cx, "dock-rail-left").is_none(),
+        "clicking dock-close-left collapses the left dock rail"
+    );
+    let toggle_left = opened.drawn(cx, "toolbar-dock-panel-left");
+    opened
+        .visual(cx)
+        .simulate_click(toggle_left.center(), Modifiers::none());
+    opened.settle(cx);
+    assert!(
+        opened.bounds(cx, "dock-rail-left").is_some(),
+        "clicking toolbar-dock-panel-left reopens a collapsed secondary dock rail"
+    );
+
+    let close_right = opened.drawn(cx, "dock-close-right");
+    opened
+        .visual(cx)
+        .simulate_click(close_right.center(), Modifiers::none());
     opened.settle(cx);
     assert!(
         opened.bounds(cx, "dock-rail-right").is_none(),
-        "clicking dock-close-right collapses the dock rail"
+        "clicking dock-close-right collapses the right dock rail"
     );
-    let toggle_after_close = opened.drawn(cx, "toolbar-dock-panel");
+    let toggle_right = opened.drawn(cx, "toolbar-dock-panel-right");
     opened
         .visual(cx)
-        .simulate_click(toggle_after_close.center(), Modifiers::none());
+        .simulate_click(toggle_right.center(), Modifiers::none());
     opened.settle(cx);
     assert!(
         opened.bounds(cx, "dock-rail-right").is_some(),
-        "clicking toolbar-dock-panel reopens a collapsed dock rail"
+        "clicking toolbar-dock-panel-right reopens a collapsed right dock rail"
     );
-    opened
-        .visual(cx)
-        .simulate_click(toggle.center(), Modifiers::none());
-    opened.settle(cx);
-    assert!(
-        opened.bounds(cx, "dock-rail-right").is_none(),
-        "clicking toolbar-dock-panel again collapses the dock rail"
-    );
+
     let shortcut = if ardia_state::platform::Platform::current().is_mac() {
         "cmd-alt-e"
     } else {
@@ -3724,16 +3756,21 @@ fn plugin_dock_panel_can_be_closed_reopened_and_toggled_from_ui_and_command(
     opened.visual(cx).simulate_keystrokes(shortcut);
     opened.settle(cx);
     assert!(
-        opened.bounds(cx, "dock-rail-right").is_some(),
-        "toggleSidePanel shortcut opens the collapsed dock rail"
+        opened.bounds(cx, "dock-rail-right").is_none()
+            && opened.bounds(cx, "dock-rail-left").is_none(),
+        "toggleSidePanel shortcut closes all open dock rails"
     );
     opened.visual(cx).simulate_keystrokes(shortcut);
     opened.settle(cx);
     assert!(
-        opened.bounds(cx, "dock-rail-right").is_none(),
-        "toggleSidePanel shortcut closes the open dock rail"
+        opened.bounds(cx, "dock-rail-right").is_some()
+            && opened.bounds(cx, "dock-rail-left").is_some(),
+        "toggleSidePanel shortcut reopens all collapsed dock rails"
     );
-    cx.update(|cx| assert!(handle.dispose(cx)));
+    cx.update(|cx| {
+        assert!(right_handle.dispose(cx));
+        assert!(left_handle.dispose(cx));
+    });
 }
 
 mod customization;

@@ -9,13 +9,13 @@ use gpui::{
 use crate::look::Palette;
 use crate::scale::px;
 
-pub const HOST_BORDER: f32 = 1.0;
+pub(crate) const HOST_BORDER: f32 = 1.0;
 
 thread_local! {
     static HOST_CORNERS: RefCell<Vec<Corners<f32>>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn inner_radius(radius: f32) -> f32 {
+pub(crate) fn inner_radius(radius: f32) -> f32 {
     if radius.is_finite() {
         (radius - HOST_BORDER).max(0.0)
     } else {
@@ -23,7 +23,7 @@ pub fn inner_radius(radius: f32) -> f32 {
     }
 }
 
-pub fn bottom_corners(radius: f32) -> Corners<f32> {
+pub(crate) fn bottom_corners(radius: f32) -> Corners<f32> {
     let r = if radius.is_finite() {
         radius.clamp(0.0, 64.0)
     } else {
@@ -37,33 +37,29 @@ pub fn bottom_corners(radius: f32) -> Corners<f32> {
     }
 }
 
-pub fn current_host_corners() -> Option<Corners<f32>> {
+pub(crate) fn current_host_corners() -> Option<Corners<f32>> {
     HOST_CORNERS.with_borrow(|stack| stack.last().copied())
 }
 
-pub fn merge_corners(explicit: Option<f32>, inherited: Option<Corners<f32>>) -> Corners<f32> {
+pub(crate) fn merge_corners(
+    explicit: Option<Corners<f32>>,
+    inherited: Option<Corners<f32>>,
+) -> Corners<f32> {
+    let clamp = |value: f32| {
+        if value.is_finite() {
+            value.clamp(0.0, 64.0)
+        } else {
+            0.0
+        }
+    };
     match (explicit, inherited) {
-        (Some(raw), Some(host)) => {
-            let r = if raw.is_finite() {
-                raw.clamp(0.0, 64.0)
-            } else {
-                0.0
-            };
-            Corners {
-                top_left: r.max(host.top_left),
-                top_right: r.max(host.top_right),
-                bottom_right: r.max(host.bottom_right),
-                bottom_left: r.max(host.bottom_left),
-            }
-        }
-        (Some(raw), None) => {
-            let r = if raw.is_finite() {
-                raw.clamp(0.0, 64.0)
-            } else {
-                0.0
-            };
-            Corners::all(r)
-        }
+        (Some(raw), Some(host)) => Corners {
+            top_left: clamp(raw.top_left).max(host.top_left),
+            top_right: clamp(raw.top_right).max(host.top_right),
+            bottom_right: clamp(raw.bottom_right).max(host.bottom_right),
+            bottom_left: clamp(raw.bottom_left).max(host.bottom_left),
+        },
+        (Some(raw), None) => raw.map(|r| clamp(*r)),
         (None, Some(host)) => host,
         (None, None) => Corners::default(),
     }
@@ -146,7 +142,7 @@ impl IntoElement for RoundedClipFrame {
     }
 }
 
-pub fn rounded_clip_frame(corners: Corners<f32>, child: AnyElement) -> AnyElement {
+pub(crate) fn rounded_clip_frame(corners: Corners<f32>, child: AnyElement) -> AnyElement {
     let wrapped = div()
         .size_full()
         .min_h_0()
@@ -165,7 +161,7 @@ pub fn rounded_clip_frame(corners: Corners<f32>, child: AnyElement) -> AnyElemen
     .into_any_element()
 }
 
-pub fn host_surface_backing(
+pub(crate) fn host_surface_backing(
     glass_id: SharedString,
     radius: f32,
     p: &Palette,
@@ -182,7 +178,7 @@ pub fn host_surface_backing(
     })
 }
 
-pub fn host_border_overlay(radius: f32, p: &Palette) -> AnyElement {
+pub(crate) fn host_border_overlay(radius: f32, p: &Palette) -> AnyElement {
     div()
         .absolute()
         .inset_0()
@@ -192,7 +188,7 @@ pub fn host_border_overlay(radius: f32, p: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-pub fn dock_card(
+pub(crate) fn dock_card(
     glass_id: SharedString,
     radius: f32,
     p: &Palette,
@@ -233,7 +229,7 @@ mod tests {
         let host = bottom_corners(11.0);
         assert_eq!(merge_corners(None, Some(host)), host);
         assert_eq!(
-            merge_corners(Some(0.0), Some(host)),
+            merge_corners(Some(Corners::all(0.0)), Some(host)),
             Corners {
                 top_left: 0.0,
                 top_right: 0.0,
@@ -241,8 +237,14 @@ mod tests {
                 bottom_right: 11.0,
             }
         );
-        assert_eq!(merge_corners(Some(14.0), Some(host)), Corners::all(14.0));
-        assert_eq!(merge_corners(Some(8.0), None), Corners::all(8.0));
+        assert_eq!(
+            merge_corners(Some(Corners::all(14.0)), Some(host)),
+            Corners::all(14.0)
+        );
+        assert_eq!(
+            merge_corners(Some(Corners::all(8.0)), None),
+            Corners::all(8.0)
+        );
         assert_eq!(merge_corners(None, None), Corners::default());
         assert_eq!(inner_radius(12.0), 11.0);
         assert_eq!(inner_radius(0.5), 0.0);

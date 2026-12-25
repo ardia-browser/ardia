@@ -1238,7 +1238,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || trailing::dock_panel_edge(c).is_some()
+    menu || !trailing::dock_panel_edges(c).is_empty()
         || feed.casting.contains(&tab.id)
         || !feed.actions_of(&c.window.profile_id).is_empty()
 }
@@ -1265,24 +1265,25 @@ pub fn sidebar_field_accessories(
         .as_ref()
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
-    let has_dock = trailing::dock_panel_edge(c).is_some();
+    let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
     let room = room(items_width(
         row,
-        actions.len() + usize::from(casting) + usize::from(has_dock),
+        actions.len() + usize::from(casting) + dock_count,
     ));
     let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0 || has_dock).map(|tab| {
-        let bar = Bar {
-            c,
-            ink: ink_for(c, None),
-            row,
-            pressed,
-        };
-        trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
-            .flex_none()
-            .into_any_element()
-    })
+    tab.filter(|_| items.count() > 0 || dock_count > 0)
+        .map(|tab| {
+            let bar = Bar {
+                c,
+                ink: ink_for(c, None),
+                row,
+                pressed,
+            };
+            trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
+                .flex_none()
+                .into_any_element()
+        })
 }
 
 pub struct ToolbarPlan {

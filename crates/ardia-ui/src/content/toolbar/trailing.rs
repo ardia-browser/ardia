@@ -16,12 +16,12 @@ use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::toolbar;
 use gpui::{AnyElement, MouseButton, div, prelude::*};
 
-pub(super) fn dock_panel_edge(c: &Chrome) -> Option<DockEdge> {
+pub(super) fn dock_panel_edges(c: &Chrome) -> Vec<DockEdge> {
     if c.window.kind == WindowKind::LittleArdia {
-        return None;
+        return Vec::new();
     }
     let private = c.window.kind == WindowKind::Incognito;
-    crate::window::dock_rails::primary_edge(&c.window.docks, private)
+    crate::window::dock_rails::available_edges(&c.window.docks, private)
 }
 
 pub(super) fn slot_needed(slot: SlotId, window: &str, key: Option<&str>) -> bool {
@@ -66,7 +66,7 @@ impl ToolbarPlan {
         if tab.is_some() {
             let mut extra = inline(SlotId::ToolbarExtensions)
                 + inline(SlotId::ToolbarTrailing)
-                + usize::from(dock_panel_edge(c).is_some());
+                + dock_panel_edges(c).len();
             if extra == 0
                 && self.items.count() == 0
                 && [SlotId::ToolbarTrailing, SlotId::ToolbarExtensions]
@@ -293,9 +293,11 @@ pub(super) fn trailing_row(
                 append(target)
             }
         })
-        .when_some(dock_panel_edge(c), |this, edge| {
-            this.child(dock_panel_button(bar, edge))
-        })
+        .children(
+            dock_panel_edges(c)
+                .into_iter()
+                .map(|edge| dock_panel_button(bar, edge)),
+        )
 }
 
 fn dock_panel_button(bar: &Bar, edge: DockEdge) -> AnyElement {
@@ -315,9 +317,14 @@ fn dock_panel_button(bar: &Bar, edge: DockEdge) -> AnyElement {
         &label,
         crate::keybindings::hint(c.state, "toggleSidePanel"),
     );
+    let icon = match edge {
+        DockEdge::Left => Icon::SidebarLeft,
+        DockEdge::Right | DockEdge::Top | DockEdge::Bottom => Icon::SidebarRight,
+    };
+    let id = format!("toolbar-dock-panel-{}", edge.as_str());
     let window = c.window.id.clone();
-    IconButton::new("toolbar-dock-panel", Icon::SidebarRight, c.p)
-        .selector("toolbar-dock-panel")
+    IconButton::new(id.clone(), icon, c.p)
+        .selector(id)
         .square(row.extension_button, row.button_radius)
         .glyph(EXTENSION_GLYPH)
         .color(if open { c.p.accent } else { ink.icon })

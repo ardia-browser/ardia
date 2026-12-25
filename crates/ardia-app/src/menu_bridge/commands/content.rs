@@ -123,13 +123,15 @@ impl AppCoordinator {
                     .filter(|w| w.kind != ardia_state::windows::WindowKind::LittleArdia)
                 {
                     let private = browser.kind == ardia_state::windows::WindowKind::Incognito;
-                    if let Some(edge) =
-                        ardia_ui::window::dock_rails::primary_edge(&browser.docks, private)
-                    {
-                        return act(Action::Dock {
-                            window,
-                            op: ardia_state::docks::DockOp::Toggle { edge },
-                        });
+                    let ops = ardia_ui::window::dock_rails::toggle_ops(&browser.docks, private);
+                    if !ops.is_empty() {
+                        for op in ops {
+                            act(Action::Dock {
+                                window: window.clone(),
+                                op,
+                            })?;
+                        }
+                        return ran;
                     }
                     if self.side_panel_view(&window).is_some() {
                         self.close_side_panel_on_tab(&window);

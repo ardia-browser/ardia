@@ -18,6 +18,7 @@ use crate::{
 pub(crate) struct Shape {
     pub(crate) bounds: Bounds<ScaledPixels>,
     pub(crate) radii: Corners<Size<ScaledPixels>>,
+    pub(crate) force_with_effects: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,7 @@ impl ClipOperation {
                 ] {
                     hasher.write_u32(value.0.to_bits());
                 }
+                hasher.write_u8(u8::from(shape.force_with_effects));
             }
             Self::End => hasher.write_u8(4),
         }
@@ -88,6 +90,7 @@ impl Shape {
                 bottom_right: corner(clamped.bottom_right),
                 bottom_left: corner(clamped.bottom_left),
             },
+            force_with_effects: true,
         })
     }
 
@@ -126,6 +129,7 @@ impl Shape {
                 bottom_right: inner(radii.bottom_right, widths.right, widths.bottom),
                 bottom_left: inner(radii.bottom_left, widths.left, widths.bottom),
             },
+            force_with_effects: false,
         })
     }
 
@@ -230,6 +234,7 @@ pub(crate) struct SceneClips {
     pub(crate) scopes: Vec<Scope>,
     active: Vec<usize>,
     pub(crate) compiled: bool,
+    pub(crate) has_forced: bool,
     pub(crate) native_batches: Option<Box<super::rounded_clip_scene::NativeBatches>>,
     /// The bounds trees `compile` orders the clip scenes with, kept from one
     /// frame to the next so each is replayed rather than built from scratch.
@@ -239,6 +244,7 @@ pub(crate) struct SceneClips {
 impl SceneClips {
     fn begin(&mut self, operation: usize, shape: Shape) -> usize {
         let index = self.scopes.len();
+        self.has_forced |= shape.force_with_effects;
         self.scopes.push(Scope {
             operations: operation..operation,
             shape,
@@ -260,6 +266,7 @@ pub(crate) fn clear(scene: &mut Scene) {
     scene.fast_rounded_clip.scopes.clear();
     scene.fast_rounded_clip.active.clear();
     scene.fast_rounded_clip.compiled = false;
+    scene.fast_rounded_clip.has_forced = false;
 }
 
 /// The continuation paints descendants; the element's own border and drop
@@ -299,28 +306,15 @@ pub(crate) fn paint_isolated<R>(
 ) -> R {
     let mask = Some(crate::ContentMask { bounds });
     let scale = window.scale_factor();
-    if !window.next_frame.scene.can_isolate_rounded_clip() {
+    if window.next_frame.scene.effects_active() {
         return window.with_content_mask(mask, paint);
     }
     let Some(shape) = Shape::from_corners(bounds, corner_radii, scale) else {
         return window.with_content_mask(mask, paint);
     };
-    let visible_mask = shape
-        .bounds
-        .intersect(&window.content_mask().bounds.scale(scale));
-    if visible_mask.is_empty() {
-        return window.with_content_mask(mask, paint);
-    }
-    let purpose = window.next_frame.scene.fast_purpose;
-    let mut fresh = Scene::default();
-    fresh.fast_purpose = purpose;
-    let parent = std::mem::replace(&mut window.next_frame.scene, fresh);
+    record(&mut window.next_frame.scene, ClipOperation::Begin(shape));
     let result = window.with_content_mask(mask, paint);
-    let child = std::mem::replace(&mut window.next_frame.scene, parent);
-    window
-        .next_frame
-        .scene
-        .attach_isolated_rounded_clip(shape, visible_mask, child);
+    record(&mut window.next_frame.scene, ClipOperation::End);
     result
 }
 
@@ -704,7 +698,7 @@ mod tests {
     #[test]
     fn isolated_rounded_clip_preserves_clip_group_with_liquid_glass_in_parent_scene() {
         let mut parent = Scene::default();
-        parent.liquid_glass_regions.push(crate::LiquidGlassRegion {
+        parent.insert_liquid_glass(crate::LiquidGlassRegion {
             id: 42,
             order: 0,
             bounds: shape().bounds,
@@ -717,30 +711,66 @@ mod tests {
             group_id: None,
             triangle: None,
         });
-        let mut child = Scene::default();
-        child.insert_primitive(quad());
-        parent.attach_isolated_rounded_clip(shape(), shape().bounds, child);
+        let forced = Shape {
+            force_with_effects: true,
+            ..shape()
+        };
+        record(&mut parent, ClipOperation::Begin(forced));
+        let child_start = parent.len();
+        parent.insert_primitive(quad());
+        let child_end = parent.len();
+        record(&mut parent, ClipOperation::End);
+        parent.insert_primitive(quad());
+        parent.finish();
+
+        assert_eq!(parent.liquid_glass_regions.len(), 1);
         let clip_order = parent
             .polychrome_sprites
             .iter()
             .find(|sprite| sprite.tile.texture_id.index >= 0xF100_0000)
-            .expect("isolated clip sprite")
+            .expect("rounded clip sprite survives finish alongside liquid glass")
             .order;
-        parent.insert_primitive(quad());
         let border_order = parent.quads.last().expect("border quad").order;
-        parent.finish();
-
-        assert_eq!(parent.liquid_glass_regions.len(), 1);
-        assert!(
-            parent
-                .polychrome_sprites
-                .iter()
-                .any(|sprite| sprite.tile.texture_id.index >= 0xF100_0000),
-            "rounded clip sprite survives finish alongside liquid glass"
-        );
         assert!(
             border_order > clip_order,
             "border painted after clip group stays above clipped children"
+        );
+
+        let mut replayed = Scene::default();
+        replayed.insert_liquid_glass(crate::LiquidGlassRegion {
+            id: 42,
+            order: 0,
+            bounds: shape().bounds,
+            content_mask: shape().bounds,
+            corner_radius: ScaledPixels(12.),
+            continuous: false,
+            alpha: 1.0,
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            group_id: None,
+            triangle: None,
+        });
+        record(&mut replayed, ClipOperation::Begin(forced));
+        replayed.replay(child_start..child_end, &parent);
+        record(&mut replayed, ClipOperation::End);
+        replayed.finish();
+
+        assert_eq!(replayed.liquid_glass_regions.len(), 1);
+        assert!(
+            replayed
+                .polychrome_sprites
+                .iter()
+                .any(|sprite| sprite.tile.texture_id.index >= 0xF100_0000),
+            "replaying a retained child range inside a forced rounded clip keeps the clip group intact"
+        );
+        assert_eq!(
+            replayed.layers.frames[0]
+                .content
+                .scene()
+                .expect("clip child scene")
+                .quads
+                .len(),
+            1
         );
     }
 }

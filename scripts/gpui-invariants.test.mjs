@@ -7174,7 +7174,7 @@ test("every promisor stdin blob fetch disables negotiation and blob filtering", 
 test("plugin host containers clip plugin children with GPU rounded clips, paint borders above children, and follow live Liquid Glass", () => {
   const surface = read("crates/ardia-ui/src/primitives/plugin_surface.rs");
   assert.match(surface, /window\.with_rounded_clip\(/, "plugin_surface must apply GPU rounded clipping");
-  const dockCard = block(surface, /pub fn dock_card\(([\s\S]*?)\n\}/, "dock_card");
+  const dockCard = block(surface, /pub\(crate\) fn dock_card\(([\s\S]*?)\n\}/, "dock_card");
   const clipPos = dockCard.indexOf("rounded_clip_frame(");
   const borderPos = dockCard.indexOf("host_border_overlay(");
   assert.ok(clipPos > 0 && borderPos > clipPos, "dock_card must paint host_border_overlay after rounded_clip_frame");
@@ -7183,6 +7183,10 @@ test("plugin host containers clip plugin children with GPU rounded clips, paint 
   const dockRails = read("crates/ardia-ui/src/window/dock_rails.rs");
   assert.match(dockRails, /plugin_surface::dock_card\(/, "dock_rails::rail must use plugin_surface::dock_card");
   assert.match(dockRails, /CloseButton::new\([\s\S]*?DockOp::Collapse/, "dock_rails header must provide a close button");
+  assert.match(dockRails, /pub fn toggle_ops\(/, "dock_rails must expose toggle_ops covering every registered edge");
+
+  const trailing = read("crates/ardia-ui/src/content/toolbar/trailing.rs");
+  assert.match(trailing, /dock_panel_edges\(c\)\s*\.into_iter\(\)\s*\.map\(\|edge\| dock_panel_button\(bar, edge\)\)/, "toolbar must render a reopen/toggle button for every registered dock edge");
 
   const webSlot = read("crates/ardia-ui/src/content/web_slot.rs");
   assert.match(webSlot, /plugin_surface::rounded_clip_frame\([\s\S]*?internal/, "web_slot internal/plugin pages must use rounded_clip_frame");

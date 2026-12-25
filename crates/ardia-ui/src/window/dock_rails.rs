@@ -54,19 +54,26 @@ pub fn available_edges(docks: &Docks, private: bool) -> Vec<DockEdge> {
         .collect()
 }
 
-pub fn primary_edge(docks: &Docks, private: bool) -> Option<DockEdge> {
+pub fn toggle_ops(docks: &Docks, private: bool) -> Vec<DockOp> {
     let edges = available_edges(docks, private);
-    for preferred in [
-        DockEdge::Right,
-        DockEdge::Left,
-        DockEdge::Bottom,
-        DockEdge::Top,
-    ] {
-        if edges.contains(&preferred) {
-            return Some(preferred);
-        }
+    if edges.is_empty() {
+        return Vec::new();
     }
-    None
+    let open: Vec<DockEdge> = edges
+        .iter()
+        .copied()
+        .filter(|&edge| !docks.rail(edge).collapsed)
+        .collect();
+    if open.is_empty() {
+        edges
+            .into_iter()
+            .map(|edge| DockOp::Open { edge })
+            .collect()
+    } else {
+        open.into_iter()
+            .map(|edge| DockOp::Collapse { edge })
+            .collect()
+    }
 }
 
 pub fn primary_panel_title(docks: &Docks, edge: DockEdge, private: bool) -> Option<SharedString> {

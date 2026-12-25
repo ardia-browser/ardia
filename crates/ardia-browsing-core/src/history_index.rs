@@ -432,7 +432,7 @@ mod proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(12)]
+    #[kani::unwind(20)]
     fn private_and_non_http_urls_are_never_indexable() {
         let excluded: [String; 0] = [];
         let raw: [u8; 8] = kani::any();

@@ -2097,9 +2097,10 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
     let window = || Op::OpenWindow(0, false);
     let page = |w, background| Op::NewTab(w, true, None, background);
     let empty_list: Forget = |s| Arc::make_mut(&mut s.closed).tabs.clear();
-    let cases: [(&str, Forget, Vec<Op>); 4] = [
+    let cases: [(&str, &str, Forget, Vec<Op>); 4] = [
         (
             "moving a pin onto a copy that is at its pinned address",
+            "tab-test-4",
             |s| {
                 for tab in Arc::make_mut(&mut s.tabs).values_mut() {
                     Arc::make_mut(tab).pinned_url = Some("https://moved.example/".into());
@@ -2117,6 +2118,7 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
         ),
         (
             "closing a window after the page was listed by the pin's other copy",
+            "tab-test-c",
             empty_list,
             vec![
                 Op::OpenWindow(2, false),
@@ -2139,6 +2141,7 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
         ),
         (
             "closing a tab after the page was listed by the pin's other copy",
+            "tab-test-9",
             empty_list,
             vec![
                 Op::Pin(0, 1),
@@ -2156,10 +2159,11 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
         ),
         (
             "a shared tab that went on to its next page in one window",
+            "tab-test-2",
             |s| {
-                for tab in Arc::make_mut(&mut s.tabs).values_mut() {
-                    Arc::make_mut(tab).url = "https://elsewhere.example/".into();
-                }
+                let tabs = Arc::make_mut(&mut s.tabs);
+                let tab = tabs.get_mut(&TabId::new("tab-test-2")).unwrap();
+                Arc::make_mut(tab).url = "https://elsewhere.example/".into();
             },
             vec![
                 Op::Navigate(2),
@@ -2174,7 +2178,7 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
             ],
         ),
     ];
-    for (name, forget, ops) in cases {
+    for (name, page, forget, ops) in cases {
         let checked = keeps_the_state_consistent(&ops);
         assert!(checked.is_ok(), "{name}: {checked:?}");
         let mut w = World::new();
@@ -2190,6 +2194,10 @@ fn a_page_that_can_still_be_reached_is_not_reported_as_lost() {
         w.act(last.clone());
         forget(&mut w.state);
         let lost = lost_for_good(&before, &last, &w.state, w.now);
-        assert!(!lost.is_empty(), "{name}: a page that is gone is lost");
+        assert_eq!(
+            lost,
+            [TabId::new(page)],
+            "{name}: a page that is gone is lost"
+        );
     }
 }

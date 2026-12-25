@@ -461,7 +461,9 @@ pub fn lost_pages(
             || listed_with_it
             || kept.get(&family(tab)).is_some_and(|copies| {
                 copies.iter().any(|copy| {
-                    let same_home = at_home && copy.pinned_url == tab.pinned_url;
+                    let same_home = at_home
+                        && copy.pinned_url == tab.pinned_url
+                        && after.in_pinned_container(copy.id.as_str());
                     copy.url == tab.url
                         || ((leads_back || same_home) && !is_blank_address(&copy.url))
                 })

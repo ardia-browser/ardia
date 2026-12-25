@@ -751,10 +751,10 @@ fn tile(
     let close_emit = c.emit.clone();
     let close_id = tab.id.clone();
     let drop_ctx = drops.clone();
-    let double_click = click::refresh_shown(tab, active);
+    let presses = click::TilePresses::on(tab, active);
     let single_tile = folder_press.is_none();
     let defer_pick = (c.layout.peek.is_some()
-        || crate::sidebar::tab_row::shows_another_split(c, &tab.id))
+        || crate::window::active_switch::picks_on_release(c, &tab.id))
         && single_tile;
     let row = tile_face(
         row_id("tile", tab.id.as_str()),
@@ -790,11 +790,7 @@ fn tile(
         if click::pop_out_press(event) {
             return;
         }
-        let clicks = crate::click_chain::down(
-            &crate::sidebar::tab_row::tab_press_target(&pick_id),
-            event,
-            window,
-        );
+        let clicks = presses.count(event, window);
         let deferred = defer_pick && crate::sidebar::tab_row::plain_press(event, clicks);
         crate::press_telemetry::note_press_started(
             pick_id.as_str(),
@@ -805,12 +801,7 @@ fn tile(
             return;
         }
         if clicks == 2 {
-            crate::press_telemetry::note_tile_double_click(match &double_click {
-                Some(Msg::Store(_)) => crate::press_telemetry::TileDoubleClick::Return,
-                Some(_) => crate::press_telemetry::TileDoubleClick::Reload,
-                None => crate::press_telemetry::TileDoubleClick::Fresh,
-            });
-            if let Some(msg) = double_click.clone() {
+            if let Some(msg) = presses.double_click(event, window) {
                 pick_emit.send(msg, window, cx);
             }
             return;

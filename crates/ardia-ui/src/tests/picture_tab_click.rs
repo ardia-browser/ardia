@@ -1,0 +1,291 @@
+use std::sync::Arc;
+
+use ardia_state::actions::PageUpdate;
+use ardia_state::model::{PageKind, TabPin};
+use ardia_state::settings::SettingsPatch;
+use ardia_state::tabs::Tab;
+use ardia_state::windows::WindowKind;
+use ardia_state::{TabId, WindowId};
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, point, px,
+};
+
+use super::support::{Browser, CLICK_REACH, tab_selector};
+use crate::mock::HostCall;
+use crate::msg::RenameTarget;
+
+const HOME: &str = "https://home.example/";
+const OTHER: &str = "https://other.example/";
+const AWAY: &str = "https://home.example/reading";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Row,
+    Tile,
+    InFolder,
+    Shared,
+}
+
+const KINDS: [Kind; 4] = [Kind::Row, Kind::Tile, Kind::InFolder, Kind::Shared];
+
+struct Shown {
+    browser: Browser,
+    kind: Kind,
+    page: TabId,
+}
+
+impl Shown {
+    fn open(cx: &mut TestAppContext, kind: Kind) -> Shown {
+        let browser = Browser::open(cx);
+        if kind == Kind::Shared {
+            let patch = SettingsPatch::new().set("shareTabsAcrossWindows", true);
+            browser.patch(cx, patch);
+        }
+        browser.new_tab(cx, OTHER);
+        let page = browser.new_tab(cx, HOME);
+        match kind {
+            Kind::Row => browser.set_pin(cx, &page, Some(TabPin::Row)),
+            Kind::Tile => browser.set_pin(cx, &page, Some(TabPin::TILE)),
+            Kind::InFolder => browser.group_tabs(cx, vec![page.clone()], "Folder", true),
+            Kind::Shared => {}
+        }
+        let shown = Shown {
+            browser,
+            kind,
+            page,
+        };
+        shown.settle(cx);
+        shown
+    }
+
+    fn settle(&self, cx: &mut TestAppContext) {
+        self.browser.redraw(cx);
+        self.browser.settle_rows(cx);
+        self.browser.settle_tiles(cx);
+        cx.executor().advance_clock(CLICK_REACH);
+    }
+
+    fn go_to(&self, cx: &mut TestAppContext, url: &str) {
+        let update = PageUpdate {
+            url: Some(url.into()),
+            ..PageUpdate::default()
+        };
+        self.browser.update_page(cx, &self.page, update);
+    }
+
+    fn page_leaves_for_another_window(&self, cx: &mut TestAppContext) {
+        let host = &self.browser.host;
+        let url = Some("https://beside.example/");
+        let there = host.open_window(WindowKind::Main, url).expect("a window");
+        cx.run_until_parked();
+        let state = self.browser.state();
+        let key = state.tabs[&self.page].pin_key().to_owned();
+        let mut tabs = state.tabs.values();
+        let copy = tabs.find(|t| t.window_id == there && t.pin_key() == key);
+        let copy = copy.expect("the other window has the tab too").id.clone();
+        self.browser.activate_tab(cx, &copy);
+        self.settle(cx);
+        assert_eq!(self.browser.state().tabs[&self.page].window_id, there);
+        assert!(self.shows_a_picture(), "{:?}: only a picture", self.kind);
+        host.take_calls();
+    }
+
+    fn selected(&self) -> Arc<Tab> {
+        Arc::clone(&self.browser.state().tabs[&self.browser.active()])
+    }
+
+    fn shows_a_picture(&self) -> bool {
+        matches!(self.selected().page.kind, PageKind::Frozen { .. })
+    }
+
+    fn copy_here(&self) -> Arc<Tab> {
+        let state = self.browser.state();
+        let key = state.tabs[&self.page].pin_key();
+        let mut tabs = state.tabs.values();
+        let copy = tabs.find(|t| t.window_id == self.browser.window && t.pin_key() == key);
+        Arc::clone(copy.expect("this window has the tab"))
+    }
+
+    fn select_another_tab(&self, cx: &mut TestAppContext) {
+        let state = self.browser.state();
+        let mut tabs = state.tabs.values();
+        let other = tabs.find(|t| t.window_id == self.browser.window && t.url == OTHER);
+        let other = other.expect("another tab").id.clone();
+        self.browser.activate_tab(cx, &other);
+        self.settle(cx);
+        assert_eq!(self.browser.active(), other, "{:?}", self.kind);
+        assert!(!self.copy_here().page.has_page(), "{:?}", self.kind);
+        self.browser.host.take_calls();
+    }
+
+    fn place(&self, cx: &mut TestAppContext) -> Point<Pixels> {
+        let prefix = if self.kind == Kind::Tile {
+            "tile"
+        } else {
+            "tab-row"
+        };
+        let selector = tab_selector(prefix, &self.copy_here().id);
+        self.browser.drawn(cx, selector).center()
+    }
+
+    fn press(&self, cx: &mut TestAppContext, presses: usize) {
+        let position = self.place(cx);
+        let button = MouseButton::Left;
+        let modifiers = Modifiers::none();
+        for click_count in 1..=presses {
+            let mut visual = self.browser.visual(cx);
+            visual.simulate_event(MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            });
+            visual.simulate_event(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            });
+            visual.run_until_parked();
+            self.browser.redraw(cx);
+        }
+    }
+
+    fn reloads(&self) -> usize {
+        let calls = self.browser.host.calls();
+        let reloads = calls
+            .iter()
+            .filter(|c| matches!(c, HostCall::Reload { .. }));
+        reloads.count()
+    }
+
+    fn assert_page_is_here(&self, window: &WindowId) {
+        let why = format!("{:?}", self.kind);
+        assert_eq!(self.browser.active(), self.page, "{why}: the page came");
+        assert_eq!(self.selected().window_id, *window, "{why}");
+        assert!(self.selected().page.has_page(), "{why}: it's live");
+        assert_eq!(self.reloads(), 0, "{why}: and wasn't loaded again");
+    }
+}
+
+#[gpui::test]
+fn a_click_on_the_selected_tab_brings_its_page_from_another_window(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let shown = Shown::open(cx, kind);
+        shown.go_to(cx, AWAY);
+        shown.page_leaves_for_another_window(cx);
+        let before = shown.browser.state().tabs[&shown.page].page.clone();
+        shown.press(cx, 1);
+        shown.assert_page_is_here(&shown.browser.window);
+        let now = shown.selected();
+        assert_eq!((now.url.as_str(), &now.page), (AWAY, &before), "{kind:?}");
+    }
+}
+
+#[gpui::test]
+fn a_click_on_the_selected_tab_changes_nothing_if_its_page_is_here(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let shown = Shown::open(cx, kind);
+        let before = shown.browser.state();
+        shown.browser.host.take_calls();
+        shown.press(cx, 1);
+        let after = shown.browser.state();
+        assert!(Arc::ptr_eq(&before.tabs, &after.tabs), "{kind:?}");
+        shown.assert_page_is_here(&shown.browser.window);
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_a_top_app_brings_its_page_without_reloading_it(cx: &mut TestAppContext) {
+    let shown = Shown::open(cx, Kind::Tile);
+    shown.page_leaves_for_another_window(cx);
+    shown.press(cx, 2);
+    shown.assert_page_is_here(&shown.browser.window);
+    assert_eq!(shown.selected().url, HOME);
+}
+
+#[gpui::test]
+fn a_double_click_on_a_top_app_with_its_page_here_still_reloads_it(cx: &mut TestAppContext) {
+    let shown = Shown::open(cx, Kind::Tile);
+    shown.browser.host.take_calls();
+    shown.press(cx, 2);
+    assert_eq!(shown.reloads(), 1);
+}
+
+#[gpui::test]
+fn a_double_click_on_a_top_app_still_goes_to_its_pinned_address(cx: &mut TestAppContext) {
+    for page_is_here in [true, false] {
+        let shown = Shown::open(cx, Kind::Tile);
+        shown.go_to(cx, AWAY);
+        shown.settle(cx);
+        if !page_is_here {
+            shown.page_leaves_for_another_window(cx);
+        }
+        shown.press(cx, 2);
+        shown.assert_page_is_here(&shown.browser.window);
+        assert_eq!(shown.selected().url, HOME, "page here: {page_is_here}");
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_a_row_brings_its_page_and_still_renames(cx: &mut TestAppContext) {
+    for kind in [Kind::Row, Kind::InFolder, Kind::Shared] {
+        let shown = Shown::open(cx, kind);
+        shown.page_leaves_for_another_window(cx);
+        shown.press(cx, 2);
+        shown.assert_page_is_here(&shown.browser.window);
+        let renaming = shown.browser.view(cx, |view| view.ui.rename.clone());
+        assert_eq!(renaming, Some(RenameTarget::Tab(shown.page)), "{kind:?}");
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_a_row_that_isnt_selected_brings_its_page_and_renames(cx: &mut TestAppContext) {
+    for kind in [Kind::Row, Kind::InFolder, Kind::Shared] {
+        let shown = Shown::open(cx, kind);
+        shown.page_leaves_for_another_window(cx);
+        shown.select_another_tab(cx);
+        shown.press(cx, 2);
+        shown.assert_page_is_here(&shown.browser.window);
+        let renaming = shown.browser.view(cx, |view| view.ui.rename.clone());
+        assert_eq!(renaming, Some(RenameTarget::Tab(shown.page)), "{kind:?}");
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_a_top_app_that_isnt_selected_ends_at_its_pinned_address(
+    cx: &mut TestAppContext,
+) {
+    for left_from in [HOME, AWAY] {
+        let shown = Shown::open(cx, Kind::Tile);
+        shown.go_to(cx, left_from);
+        shown.page_leaves_for_another_window(cx);
+        shown.select_another_tab(cx);
+        shown.press(cx, 2);
+        shown.assert_page_is_here(&shown.browser.window);
+        assert_eq!(shown.selected().url, HOME, "the page was on {left_from}");
+    }
+}
+
+#[gpui::test]
+fn a_selected_tab_with_only_a_picture_can_still_be_dragged(cx: &mut TestAppContext) {
+    for kind in KINDS {
+        let shown = Shown::open(cx, kind);
+        shown.page_leaves_for_another_window(cx);
+        let at = shown.place(cx);
+        let mut visual = shown.browser.visual(cx);
+        let button = MouseButton::Left;
+        visual.simulate_mouse_down(at, button, Modifiers::none());
+        visual.run_until_parked();
+        for step in [6., 12., 18.] {
+            visual.simulate_mouse_move(at + point(px(0.), px(step)), button, Modifiers::none());
+            visual.run_until_parked();
+        }
+        let dragged = crate::sidebar::drag::live_drag(shown.browser.window.as_str());
+        assert_eq!(dragged, Some(shown.browser.active()), "{kind:?}");
+        assert!(shown.shows_a_picture(), "{kind:?}: the page stays there");
+        visual.simulate_mouse_up(at, button, Modifiers::none());
+        visual.run_until_parked();
+    }
+}

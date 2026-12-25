@@ -557,7 +557,7 @@ class ACViewDelegate : public ChromeWebContentsViewDelegateViewsMac {
     waiting_menu_.reset();
     content::RenderFrameHost* frame =
         content::RenderFrameHost::FromID(waiting.frame_id);
-    if (!frame) {
+    if (!frame || !frame->IsActive()) {
       std::move(waiting.callback).Run(nullptr);
       return;
     }

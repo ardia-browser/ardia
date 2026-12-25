@@ -1504,6 +1504,26 @@ class LinuxAppHost : public BrowserCollectionObserver,
           return true;
         },
         host, page);
+    hooks.theme = base::BindRepeating(
+        [](base::WeakPtr<LinuxAppHost> host,
+           base::WeakPtr<content::WebContents> page,
+           std::optional<LinuxTheme::Sample> sample,
+           content::WeakDocumentPtr document) {
+          AppTabObserver* observer =
+              host && page ? AppTabObserver::FromWebContents(page.get())
+                           : nullptr;
+          if (!observer || observer->key().empty()) {
+            return false;
+          }
+          std::optional<ardia::desktop::DesktopTabThemeSample> shown;
+          if (sample) {
+            shown = ardia::desktop::DesktopTabThemeSample{
+                std::move(sample->first), std::move(sample->second)};
+          }
+          observer->SetSampledTheme(std::move(shown), std::move(document));
+          return true;
+        },
+        host, page);
     LinuxPageChannel::GetOrCreate(contents)->Attach(std::move(hooks));
   }
 

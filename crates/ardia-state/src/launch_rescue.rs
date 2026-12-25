@@ -232,10 +232,12 @@ pub struct Opened {
 }
 
 pub fn open(dir: DataDir, options: LoadOptions, note: Option<GuardNote>) -> io::Result<Opened> {
-    let had_a_session = dir.exists(SESSION);
+    let after_a_crash = note.is_some_and(|note| !note.settled_before);
     let prepared = note.map_or(Ok(false), |note| prepare(&dir, note));
-    let brought_back = !had_a_session && dir.exists(SESSION);
-    let tabs_unloaded = brought_back || matches!(prepared, Ok(true));
+    let tabs_unloaded = match prepared {
+        Ok(tabs_unloaded) => tabs_unloaded,
+        Err(_) => after_a_crash && dir.exists(SESSION),
+    };
     let problem = prepared.err();
     if note.is_some() && dir.exists(TRIED) {
         let _ = forget_later(dir.clone(), GUARD_HAS_SETTLED_AFTER);

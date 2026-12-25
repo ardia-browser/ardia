@@ -92,3 +92,13 @@ fn a_session_in_place_after_a_failed_flush_opens_unloaded_and_keeps_its_note() {
     assert!(prepare_with(&dir, UNFINISHED, |_| Err(no_space())).is_err());
     assert!(dir.exists(TRIED));
 }
+
+#[test]
+fn a_usual_start_that_cant_clear_an_old_note_opens_its_tabs_as_usual() {
+    let (_folder, dir) = data_dir();
+    dir.write_atomic(SESSION, SAVED.as_bytes()).unwrap();
+    fs::create_dir(dir.root().join(TRIED)).unwrap();
+    let opened = open(dir, LoadOptions::default(), Some(SETTLED)).unwrap();
+    assert!(opened.problem.is_some());
+    assert!(!opened.tabs_unloaded);
+}

@@ -750,6 +750,22 @@ fn a_file_moved_on_a_drive_without_the_newer_rename_comes_back_to_be_flushed() {
 
 #[cfg(windows)]
 #[test]
+fn a_new_name_that_cant_be_flushed_is_reported() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_READ};
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
+    std::fs::write(&from, b"new").unwrap();
+    let cant_flush = std::fs::OpenOptions::new()
+        .access_mode(DELETE | FILE_GENERIC_READ)
+        .open(&from)
+        .unwrap();
+    assert!(super::publish(cant_flush, &from, &to).unwrap().is_err());
+    assert_eq!(std::fs::read(&to).unwrap(), b"new");
+}
+
+#[cfg(windows)]
+#[test]
 fn a_reader_holding_the_file_never_fails_its_replacement() {
     use std::io::Read;
     for options in [

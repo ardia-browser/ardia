@@ -1,7 +1,9 @@
 mod client;
 mod clipboard;
 mod display;
+mod drag_source;
 mod event;
+mod file_drag;
 mod frame_timer;
 mod kept_above_family;
 mod native_views;

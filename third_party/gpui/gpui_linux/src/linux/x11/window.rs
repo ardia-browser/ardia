@@ -39,6 +39,7 @@ x11rb::atom_manager! {
     pub XcbAtoms: AtomsCookie {
         XA_ATOM,
         XdndAware,
+        XdndProxy,
         XdndStatus,
         XdndEnter,
         XdndLeave,
@@ -48,7 +49,9 @@ x11rb::atom_manager! {
         XdndFinished,
         XdndTypeList,
         XdndActionCopy,
+        XdndActionPrivate,
         TextUriList: b"text/uri-list",
+        TARGETS,
         UTF8_STRING,
         TEXT,
         STRING,
@@ -1398,7 +1401,8 @@ impl X11WindowStatePtr {
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
-        if self.is_blocked() {
+        let ends_a_drag = matches!(input, PlatformInput::FileDrop(gpui::FileDropEvent::Ended));
+        if self.is_blocked() && !ends_a_drag {
             return;
         }
         let callback = self.callbacks.borrow_mut().input.take();
@@ -2321,6 +2325,15 @@ impl PlatformWindow for X11Window {
     fn start_held_window_move(&self) {
         crate::fast::x11_window_move::disarm(&self.0);
         self.0.begin_window_move();
+    }
+
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &gpui::ExternalDragPayload) -> bool {
+        let client = self.0.state.borrow().client.get_client();
+        client.is_some_and(|client| client.start_external_drag(&self.0, payload))
     }
 
     fn start_window_resize(&self, edge: ResizeEdge) {

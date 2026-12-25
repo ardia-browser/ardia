@@ -366,7 +366,7 @@ PY
       ;;
     attached)
       case "$(uname -s)" in
-        Linux) GPUI_ATTACHED_REQUIRE_DISPLAY=1 xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked -p gpui_platform --features x11 --test attached_linux ;;
+        Linux) GPUI_ATTACHED_REQUIRE_DISPLAY=1 xvfb-run -a -s "-screen 0 1280x1024x24 -screen 1 1280x1024x24 -noreset" cargo test --locked -p gpui_platform --features x11 --test attached_linux ;;
         MINGW* | MSYS* | CYGWIN*) cargo test --locked -p gpui_platform --test attached_windows ;;
         Darwin)
           set_shader_flags gpui_platform

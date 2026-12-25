@@ -7263,6 +7263,22 @@ test("the content blocker's state read asks uBlock for its version and never ope
   assert.match(read(`${blocker}/scripts.rs`), /pub const STATE: &str = [\s\S]*?chrome\.runtime\.getManifest\(\)[\s\S]*?version: versionName \|\| version/);
 });
 
+const windowsThatDragFilesOut = {
+  "third_party/gpui/gpui_macos/src/window.rs": true,
+  "third_party/gpui/gpui_linux/src/linux/wayland/window.rs": true,
+  "third_party/gpui/gpui_linux/src/linux/x11/window.rs": true,
+  "third_party/gpui/gpui_windows/src/window.rs": false,
+};
+
+test("a desktop window that can't drag a file out is listed, since the trait's default refuses without a word (#13162)", () => {
+  for (const [path, drags] of Object.entries(windowsThatDragFilesOut)) {
+    const window = production(read(path)).split(/impl PlatformWindow for \w+ \{/)[1] ?? "";
+    for (const name of ["can_start_external_drag", "start_external_drag"]) {
+      assert.equal(new RegExp(`\\bfn ${name}\\(`).test(window), drags, `${path}: ${name}`);
+    }
+  }
+});
+
 test("finding an X11 screen never waits for the X server", () => {
   const display = read("third_party/gpui/gpui_linux/src/linux/x11/display.rs");
   assert.doesNotMatch(functionBody(display, "new"), /\.reply(_unchecked)?\(|check_reply|get_reply/, "every draw in full screen and every new window looks a screen up");

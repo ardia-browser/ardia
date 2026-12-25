@@ -1,0 +1,425 @@
+use std::{rc::Rc, time::Duration};
+
+use gpui::{ExternalDragPayload, ExternalPaths, FileDropEvent, PlatformInput, point, px};
+use gpui_util::ResultExt as _;
+use x11rb::{
+    connection::Connection as _,
+    protocol::{
+        Event,
+        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
+        xinput,
+        xproto::{
+            self, AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask,
+            Grab, GrabMode, KeyButMask, ModMask, NotifyMode, PropMode, SelectionNotifyEvent,
+            SelectionRequestEvent, WindowClass,
+        },
+    },
+    wrapper::ConnectionExt as _,
+    xcb_ffi::XCBConnection,
+};
+use xkbcommon::xkb::Keysym;
+
+use super::{
+    X11Client, X11ClientState, X11WindowStatePtr, XcbAtoms, check_reply,
+    file_drag::{App, FileDrag, Message, Outside, Over, PointerAt, Target, drag_asked_for},
+    get_reply, xcb_flush,
+};
+use crate::{fast::composition::x11::pointer_window, linux::file_uri_list};
+
+const XDND_VERSION: u32 = 5;
+const OLDEST_XDND_VERSION: u32 = 3;
+const LEFT_BUTTON: u32 = 1;
+
+pub(super) type DragSource = FileDrag<Wire>;
+
+pub(super) struct Wire {
+    xcb: Rc<XCBConnection>,
+    atoms: XcbAtoms,
+    source: xproto::Window,
+    x_window: xproto::Window,
+    uri_list: Vec<u8>,
+}
+
+fn roots(xcb: &XCBConnection) -> impl Iterator<Item = xproto::Window> {
+    xcb.setup().roots.iter().map(|screen| screen.root)
+}
+
+fn grab_escape(state: &X11ClientState) {
+    let xcb = &state.xcb_connection;
+    let keymap = state.xkb.get_keymap();
+    let (caps, num, mode) = (ModMask::LOCK, ModMask::M2, GrabMode::ASYNC);
+    let mut grabs = Vec::new();
+    for code in 8..=xproto::Keycode::MAX {
+        let key = u32::from(code).into();
+        let symbols = keymap.key_get_syms_by_level(key, state.xkb.key_get_layout(key), 0);
+        if symbols.contains(&Keysym::Escape) {
+            for root in roots(xcb) {
+                for locks in [ModMask::default(), caps, num, caps | num] {
+                    grabs.push(xcb.grab_key(false, root, locks, code, mode, mode));
+                }
+            }
+        }
+    }
+    let refused = grabs
+        .into_iter()
+        .map(|grab| check_reply(|| "X11: grabbing Escape failed", grab))
+        .filter(Result::is_err)
+        .count();
+    if refused > 0 {
+        log::warn!("X11: another program keeps Escape, so it may not cancel this drag");
+    }
+}
+
+impl Outside for Wire {
+    type Window = X11WindowStatePtr;
+
+    fn id(window: &X11WindowStatePtr) -> xproto::Window {
+        window.x_window
+    }
+
+    fn app(&self, window: xproto::Window) -> App {
+        let (client, mask) = (window, ClientIdMask::LOCAL_CLIENT_PID);
+        let asked = [ClientIdSpec { client, mask }];
+        let cookie = self.xcb.res_query_client_ids(&asked);
+        let reply = get_reply(|| "X11: finding a window's app failed", cookie).ok();
+        App {
+            ids: window & !self.xcb.setup().resource_id_mask,
+            process: reply.and_then(|reply| reply.ids.first()?.value.first().copied()),
+        }
+    }
+
+    fn exists(&self, window: xproto::Window) -> bool {
+        let cookie = self.xcb.get_window_attributes(window);
+        get_reply(|| "X11: a drop's window is gone", cookie).is_ok()
+    }
+
+    fn send(&self, target: Target, message: Message) {
+        let atoms = &self.atoms;
+        let (kind, [a, b, c, d]) = match message {
+            Message::Enter => (
+                atoms.XdndEnter,
+                [target.version << 24, atoms.TextUriList, 0, 0],
+            ),
+            Message::Position(at) => (
+                atoms.XdndPosition,
+                [0, at.packed(), at.time, atoms.XdndActionCopy],
+            ),
+            Message::Leave => (atoms.XdndLeave, [0; 4]),
+            Message::Drop(time) => (atoms.XdndDrop, [0, time, 0, 0]),
+        };
+        let message = ClientMessageEvent::new(32, target.window, kind, [self.source, a, b, c, d]);
+        self.xcb
+            .send_event(false, target.deliver_to, EventMask::NO_EVENT, message)
+            .log_err();
+        xcb_flush(&self.xcb);
+    }
+
+    fn tell(&self, window: &X11WindowStatePtr, event: FileDropEvent) {
+        window.handle_input(PlatformInput::FileDrop(event));
+    }
+
+    fn free_escape(&self) {
+        for root in roots(&self.xcb) {
+            self.xcb.ungrab_key(Grab::ANY, root, ModMask::ANY).log_err();
+        }
+        xcb_flush(&self.xcb);
+    }
+}
+
+impl Wire {
+    fn number(&self, window: xproto::Window, property: xproto::Atom) -> Option<u32> {
+        let cookie = self
+            .xcb
+            .get_property(false, window, property, AtomEnum::ANY, 0, 1);
+        let reply = get_reply(|| "X11: reading a drag property failed", cookie).ok()?;
+        reply.value32()?.next()
+    }
+
+    fn target(&self, window: xproto::Window) -> Option<Target> {
+        let deliver_to = self
+            .number(window, self.atoms.XdndProxy)
+            .filter(|&proxy| self.number(proxy, self.atoms.XdndProxy) == Some(proxy))
+            .unwrap_or(window);
+        let version = self.number(deliver_to, self.atoms.XdndAware)?;
+        (version >= OLDEST_XDND_VERSION)
+            .then(|| Target::new(window, deliver_to, version.min(XDND_VERSION)))
+    }
+
+    fn under(&self, client: &X11Client, at: PointerAt) -> Over<Self> {
+        let translated = |window| {
+            let cookie = self.xcb.translate_coordinates(at.root, window, at.x, at.y);
+            get_reply(|| "X11: finding the window under a drag failed", cookie)
+        };
+        let mut own = None;
+        let mut window = at.root;
+        while let Ok(reply) = translated(window)
+            && reply.child != x11rb::NONE
+        {
+            window = reply.child;
+            if let Some(found) = client.get_window(window).or_else(|| pointer_window(window)) {
+                own = Some(found);
+            } else if let Some(target) = self.target(window) {
+                let earlier = &mut client.0.borrow_mut().drags;
+                earlier.iter_mut().for_each(|drag| drag.make_way_in(window));
+                return Over::Other(target);
+            }
+        }
+        if let Some(own) = own
+            && let Ok(reply) = translated(own.x_window)
+        {
+            let scale = client.0.borrow().scale_factor;
+            let [x, y] = [reply.dst_x, reply.dst_y].map(|value| px(f32::from(value) / scale));
+            return Over::Own(own, point(x, y));
+        }
+        Over::Nothing
+    }
+
+    fn button_is_held(&self) -> bool {
+        let cookie = self.xcb.query_pointer(self.source);
+        get_reply(|| "X11: asking for the pointer's buttons failed", cookie)
+            .is_ok_and(|pointer| pointer.mask.contains(KeyButMask::BUTTON1))
+    }
+
+    fn write_to(&self, request: &SelectionRequestEvent, property: xproto::Atom) -> bool {
+        let (mode, to, atoms) = (PropMode::REPLACE, request.requestor, &self.atoms);
+        let written = if request.target == atoms.TextUriList {
+            self.xcb
+                .change_property8(mode, to, property, atoms.TextUriList, &self.uri_list)
+        } else if request.target == atoms.TARGETS {
+            let offered = [atoms.TARGETS, atoms.TextUriList];
+            self.xcb
+                .change_property32(mode, to, property, AtomEnum::ATOM, &offered)
+        } else {
+            return false;
+        };
+        check_reply(|| "X11: handing over the dragged files failed", written)
+            .log_err()
+            .is_some()
+    }
+}
+
+fn answer_request(state: &X11ClientState, request: &SelectionRequestEvent) {
+    let property = match request.property {
+        x11rb::NONE => request.target,
+        property => property,
+    };
+    let xcb = &state.xcb_connection;
+    let written = drag_asked_for(&state.drags, request.time, request.requestor)
+        .is_some_and(|drag| drag.outside.write_to(request, property));
+    let answer = SelectionNotifyEvent {
+        response_type: xproto::SELECTION_NOTIFY_EVENT,
+        sequence: 0,
+        time: request.time,
+        requestor: request.requestor,
+        selection: request.selection,
+        target: request.target,
+        property: if written { property } else { x11rb::NONE },
+    };
+    xcb.send_event(false, request.requestor, EventMask::NO_EVENT, answer)
+        .log_err();
+    xcb_flush(xcb);
+}
+
+fn create_source(state: &X11ClientState, root: xproto::Window) -> anyhow::Result<xproto::Window> {
+    let xcb = &state.xcb_connection;
+    let source = xcb.generate_id()?;
+    let kind = WindowClass::INPUT_ONLY;
+    let unmanaged = CreateWindowAux::new().override_redirect(1);
+    let created = xcb.create_window(0, source, root, -1, -1, 1, 1, 0, kind, 0, &unmanaged);
+    check_reply(|| "X11: creating a drag's window failed", created)?;
+    let owned = xcb.set_selection_owner(source, state.atoms.XdndSelection, x11rb::CURRENT_TIME);
+    check_reply(|| "X11: taking the drag selection failed", owned)?;
+    Ok(source)
+}
+
+impl X11ClientState {
+    pub(super) fn end_drag_from(&self, x_window: xproto::Window) {
+        let last = self.drags.last().map(|drag| &drag.outside);
+        let Some(drag) = last.filter(|drag| drag.x_window == x_window) else {
+            return;
+        };
+        self.later(drag.source, Duration::ZERO, DragSource::lost_its_button);
+    }
+
+    fn later(&self, source: xproto::Window, wait: Duration, act: fn(&mut DragSource)) {
+        let (client, common) = (self.this.clone(), self.common.borrow());
+        let timer = common.background_executor.timer(wait);
+        let acts = async move {
+            timer.await;
+            if let Some(client) = client.get_client() {
+                client.with_drag(source, act);
+            }
+        };
+        common.foreground_executor.spawn(acts).detach();
+    }
+}
+
+impl X11Client {
+    pub(super) fn start_external_drag(
+        &self,
+        window: &X11WindowStatePtr,
+        payload: &ExternalDragPayload,
+    ) -> bool {
+        let ExternalDragPayload::Files(files) = payload else {
+            return false;
+        };
+        let uri_list = file_uri_list(files).into_bytes();
+        if uri_list.is_empty() {
+            return false;
+        }
+        let root = window.state.borrow().x_root_window;
+        let mut state = self.0.borrow_mut();
+        let Some(source) = create_source(&state, root).log_err() else {
+            return false;
+        };
+        grab_escape(&state);
+        let paths = files.entries().iter().map(|(path, _)| path.clone());
+        let wire = Wire {
+            xcb: state.xcb_connection.clone(),
+            atoms: state.atoms,
+            source,
+            x_window: window.x_window,
+            uri_list,
+        };
+        let drag = DragSource::new(wire, window.clone(), ExternalPaths(paths.collect()));
+        state.drags.push(drag);
+        let (client, common) = (state.this.clone(), state.common.borrow());
+        let background = common.background_executor.clone();
+        let checks = async move {
+            while let Some(client) = client.get_client()
+                && let Some(wait) = client.check_external_drag(source)
+            {
+                drop(client);
+                background.timer(wait).await;
+            }
+        };
+        common.foreground_executor.spawn(checks).detach();
+        true
+    }
+
+    fn with_drag<R>(
+        &self,
+        source: xproto::Window,
+        act: impl FnOnce(&mut DragSource) -> R,
+    ) -> Option<R> {
+        let mut state = self.0.borrow_mut();
+        let index = state
+            .drags
+            .iter()
+            .position(|drag| drag.outside.source == source)?;
+        let mut drag = state.drags.remove(index);
+        drop(state);
+        let result = act(&mut drag);
+        let drags = &mut self.0.borrow_mut().drags;
+        drags.insert(index.min(drags.len()), drag);
+        Some(result)
+    }
+
+    fn with_held_drag<R>(&self, act: impl FnOnce(&mut DragSource) -> R) -> Option<R> {
+        let state = self.0.borrow();
+        let held = state.drags.last().filter(|drag| drag.is_held())?;
+        let source = held.outside.source;
+        drop(state);
+        self.with_drag(source, act)
+    }
+
+    pub(super) fn external_drag_takes(&self, event: &Event) -> bool {
+        let atoms = self.0.borrow().atoms;
+        match event {
+            Event::SelectionRequest(request) if request.selection == atoms.XdndSelection => {
+                answer_request(&self.0.borrow(), request);
+                true
+            }
+            Event::ClientMessage(message) if message.type_ == atoms.XdndStatus => {
+                let [from, flags, _, _, action] = message.data.as_data32();
+                let copies = [atoms.XdndActionCopy, atoms.XdndActionPrivate].contains(&action);
+                let accepts = flags & 1 != 0 && copies;
+                let wait = self.with_drag(message.window, |drag| drag.answered(from, accepts));
+                if let Some(wait) = wait.flatten() {
+                    let state = self.0.borrow();
+                    state.later(message.window, wait, DragSource::takes_the_last_word);
+                }
+                true
+            }
+            Event::ClientMessage(message) if message.type_ == atoms.XdndFinished => {
+                let [from, ..] = message.data.as_data32();
+                self.with_drag(message.window, |drag| drag.finished(from));
+                true
+            }
+            Event::KeyPress(key) | Event::KeyRelease(key) => {
+                let grabbed = roots(&self.0.borrow().xcb_connection).any(|root| root == key.event);
+                if grabbed && matches!(event, Event::KeyPress(_)) {
+                    self.with_held_drag(DragSource::cancel);
+                }
+                grabbed
+            }
+            Event::FocusIn(focus) if focus.mode == NotifyMode::GRAB => {
+                self.external_drag_has_the_pointer()
+            }
+            Event::FocusOut(focus)
+                if [NotifyMode::GRAB, NotifyMode::UNGRAB].contains(&focus.mode) =>
+            {
+                self.external_drag_has_the_pointer()
+            }
+            Event::XinputMotion(event) => {
+                let at = PointerAt::new(event.root, event.root_x, event.root_y, event.time);
+                self.0.borrow_mut().pointer_at = Some(at);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn external_drag_follows_the_pointer(&self) {
+        self.with_held_drag(|drag| {
+            let latest = self.0.borrow_mut().pointer_at.take();
+            if let Some(at) = latest {
+                drag.moved(at, |wire| wire.under(self, at));
+            }
+        });
+    }
+
+    pub(super) fn external_drag_takes_press(&self, event: &xinput::ButtonPressEvent) -> bool {
+        self.0.borrow_mut().pointer_at = None;
+        let starts_afresh = event.detail == LEFT_BUTTON;
+        let ends = |drag: &mut DragSource| {
+            if starts_afresh {
+                drag.lost_its_button();
+            }
+        };
+        self.with_held_drag(ends).is_some() && !starts_afresh
+    }
+
+    pub(super) fn external_drag_takes_release(&self, event: &xinput::ButtonReleaseEvent) -> bool {
+        self.with_held_drag(|drag| {
+            if event.detail == LEFT_BUTTON {
+                let at = PointerAt::new(event.root, event.root_x, event.root_y, event.time);
+                drag.released(at, |wire| wire.under(self, at));
+            }
+        })
+        .is_some()
+    }
+
+    pub(super) fn external_drag_has_the_pointer(&self) -> bool {
+        let state = self.0.borrow();
+        state.drags.last().is_some_and(DragSource::is_held)
+    }
+
+    fn check_external_drag(&self, source: xproto::Window) -> Option<Duration> {
+        self.external_drag_follows_the_pointer();
+        let released = |drag: &mut DragSource| drag.is_held() && !drag.outside.button_is_held();
+        if self.with_drag(source, released)? {
+            let xcb = self.0.borrow().xcb_connection.clone();
+            self.process_x11_events(&xcb).log_err();
+            self.with_drag(source, DragSource::lost_its_button);
+        }
+        let left = self.with_drag(source, DragSource::time_left)?;
+        if left.is_none() {
+            let mut state = self.0.borrow_mut();
+            state.drags.retain(|drag| drag.outside.source != source);
+            state.xcb_connection.destroy_window(source).log_err();
+            xcb_flush(&state.xcb_connection);
+        }
+        left
+    }
+}

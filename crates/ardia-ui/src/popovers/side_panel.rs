@@ -1,31 +1,41 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use ardia_theme::tokens::{TypeSize, space};
+use ardia_theme::tokens::{icon_button, space};
 use gpui::{
-    AnyElement, Corners, FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, SharedString,
+    AnyElement, Corners, Image, IntoElement, ObjectFit, ParentElement, Pixels, SharedString,
     Styled, div, img, prelude::*,
 };
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::TabId;
-use ardia_theme::motion::ease_out_cubic;
+use ardia_theme::motion::{duration, ease};
 
-use crate::host_data::SidePanelView;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::{EmptyDrag, IconButton};
+use crate::primitives::controls::{CloseButton, EmptyDrag, IconButton};
 use crate::primitives::icons::Icon;
+use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
+
+pub const PANEL_SLOT: &str = "extension-side-panel";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidePanelView {
+    pub extension_id: String,
+    pub title: String,
+    pub icon: Option<Arc<Image>>,
+    pub view: Option<ardia_engine::NativeViewHandle>,
+    pub opened: u64,
+}
 
 pub const MIN_WIDTH: f32 = 320.0;
 pub const MAX_WIDTH: f32 = 600.0;
 pub const DEFAULT_WIDTH: f32 = 360.0;
 pub const HEADER: f32 = 40.0;
-pub const GLYPH: f32 = 13.0;
-pub const HEADER_PAD_RIGHT: f32 = space::XS;
+pub const HEADER_PAD_RIGHT: f32 = space::M;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SidePanelResize;
@@ -50,7 +60,7 @@ pub fn room(saved: f64, gap: f32) -> f32 {
     panel_width(saved) + gap
 }
 
-pub const APPEAR_MS: f32 = 150.0;
+pub const APPEAR_MS: f32 = duration::ms(duration::BASE);
 
 #[derive(Clone, Debug)]
 struct Appear {
@@ -77,7 +87,7 @@ impl Appear {
         if t >= 1.0 {
             return (self.to, false);
         }
-        let eased = ease_out_cubic(f64::from(t)) as f32;
+        let eased = ease::out_cubic(t);
         (self.from + (self.to - self.from) * eased, true)
     }
 }
@@ -150,13 +160,12 @@ pub fn appear(
 }
 
 fn width_msg(width: f32) -> Msg {
-    Msg::Store(Action::UpdateSettings {
-        patch: SettingsPatch::new().set(
+    Msg::Store(crate::settings::panes::update_settings(
+        SettingsPatch::new().set(
             "extensionSidePanelWidth",
             serde_json::json!(f64::from(width.clamp(MIN_WIDTH, MAX_WIDTH).round())),
         ),
-        from_sync: false,
-    })
+    ))
 }
 
 pub fn side_panel(
@@ -175,6 +184,10 @@ pub fn side_panel(
     let extension = panel.extension_id.clone();
     let resize_emit = c.emit.clone();
     let reset_emit = c.emit.clone();
+    let radius = c.layout.frame.radius;
+    let inner = crate::primitives::plugin_surface::bottom_corners(
+        crate::primitives::plugin_surface::inner_radius(radius),
+    );
     let panel_card = div()
         .id("extension-side-panel")
         .debug_selector(|| "extension-side-panel".into())
@@ -184,11 +197,16 @@ pub fn side_panel(
         .w(px(width))
         .h(px(card.h))
         .opacity(appear)
-        .rounded(px(c.layout.frame.radius))
+        .rounded(px(radius))
         .overflow_hidden()
-        .bg(p.card)
+        .when(!p.glass, |this| this.bg(p.card))
         .flex()
         .flex_col()
+        .children(crate::primitives::plugin_surface::host_surface_backing(
+            SharedString::new_static("extension-side-panel-glass"),
+            radius,
+            p,
+        ))
         .child(
             div()
                 .h(px(HEADER))
@@ -207,18 +225,17 @@ pub fn side_panel(
                     )
                 })
                 .child(
-                    div()
+                    TextRole::BodyEmphasis
+                        .apply(div())
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(TypeSize::Body.points()))
-                        .font_weight(FontWeight::MEDIUM)
                         .child(SharedString::from(panel.title.clone())),
                 )
                 .child(
                     div().debug_selector(|| "side-panel-more".into()).child(
                         IconButton::new("side-panel-more", Icon::Ellipsis, p)
-                            .glyph(GLYPH)
+                            .size(icon_button::S)
                             .tooltip("More", p)
                             .on_click({
                                 let emit = c.emit.clone();
@@ -236,16 +253,26 @@ pub fn side_panel(
                     ),
                 )
                 .child(
-                    div().debug_selector(|| "side-panel-close".into()).child(
-                        IconButton::new("side-panel-close", Icon::XMark, p)
-                            .glyph(GLYPH)
-                            .tooltip("Close Side Panel", p)
-                            .on_click(c.emit.click(Msg::CloseSidePanel)),
-                    ),
+                    div()
+                        .flex_none()
+                        .debug_selector(|| "side-panel-close".into())
+                        .child(
+                            CloseButton::new("side-panel-close", p)
+                                .tooltip("Close Side Panel")
+                                .on_click(c.emit.click(Msg::CloseSidePanel)),
+                        ),
                 ),
         )
-        .child(div().h(px(0.5)).flex_none().bg(p.divider))
-        .child(div().flex_1().min_h_0().children(body))
+        .child(crate::primitives::shapes::Divider::horizontal(p))
+        .child(div().flex_1().min_h_0().min_w_0().relative().child(
+            crate::primitives::plugin_surface::rounded_clip_frame(
+                inner,
+                div().size_full().children(body).into_any_element(),
+            ),
+        ))
+        .child(crate::primitives::plugin_surface::host_border_overlay(
+            radius, p,
+        ))
         .child(
             div()
                 .id("side-panel-resize")
@@ -298,6 +325,7 @@ mod tests {
             title: "Panel".into(),
             icon: None,
             view: None,
+            opened: 0,
         }
     }
 

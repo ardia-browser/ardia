@@ -34,19 +34,21 @@ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
-use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
+use crate::linux::{
+    Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
+};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, NativeViewInputStep, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
-    WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    TouchEvent, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControls, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
     px, size,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRenderer, WgpuSurfaceConfig, wgpu};
+use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
 #[derive(Default)]
 pub(crate) struct Callbacks {
@@ -102,6 +104,31 @@ struct InProgressConfigure {
     tiling: Tiling,
 }
 
+impl InProgressConfigure {
+    fn resolve_size(
+        &mut self,
+        was_maximized: bool,
+        was_fullscreen_or_tiled: bool,
+        inset: Pixels,
+        normal: &mut Bounds<Pixels>,
+    ) {
+        if self.fullscreen || self.maximized {
+            return;
+        }
+        let restore_normal = was_maximized || (self.size.is_none() && was_fullscreen_or_tiled);
+        self.size = if restore_normal && !self.tiling.is_tiled() {
+            Some(normal.size)
+        } else {
+            compute_outer_size(inset, self.size, self.tiling)
+        };
+        if let Some(size) = self.size
+            && !self.tiling.is_tiled()
+        {
+            *normal = Bounds::new(Point::default(), size);
+        }
+    }
+}
+
 pub struct WaylandWindowState {
     surface_state: WaylandSurfaceState,
     parent: Option<WaylandWindowStatePtr>,
@@ -138,6 +165,7 @@ pub struct WaylandWindowState {
     active: bool,
     hovered: bool,
     redraw_requested: bool,
+    recovery_wait: Option<Duration>,
     presentation: PresentationState,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
@@ -177,7 +205,7 @@ impl WaylandSurfaceState {
                 &surface,
                 target_output.as_ref(),
                 super::layer_shell::wayland_layer(options.layer),
-                options.namespace.clone(),
+                truncate_wayland_wire_string(&options.namespace),
                 &globals.qh,
                 surface.id(),
             );
@@ -268,6 +296,18 @@ impl WaylandSurfaceState {
             .get_xdg_surface(&surface, &globals.qh, surface.id());
 
         let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
+
+        if let Some(title) = params
+            .titlebar
+            .as_ref()
+            .and_then(|titlebar| titlebar.title.as_ref())
+        {
+            toplevel.set_title(truncate_wayland_wire_string(title.as_ref()));
+        }
+        if let Some(app_id) = params.app_id.as_ref() {
+            toplevel.set_app_id(truncate_wayland_wire_string(app_id));
+        }
+
         let xdg_parent = parent.as_ref().and_then(|w| w.toplevel());
 
         let role = crate::linux::toplevel_role::ToplevelRole::of(&params.kind);
@@ -602,14 +642,6 @@ impl WaylandWindowState {
         };
 
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
-            if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
-                xdg_state.toplevel.set_title(title.to_string());
-            }
-
-            if let Some(app_id) = options.app_id.as_ref() {
-                xdg_state.toplevel.set_app_id(app_id.clone());
-            }
-
             // Set max window size based on the GPU's maximum texture dimension.
             // This prevents the window from being resized larger than what the GPU can render.
             let max_texture_size = renderer.max_texture_size() as i32;
@@ -657,6 +689,7 @@ impl WaylandWindowState {
             active: false,
             hovered: false,
             redraw_requested: false,
+            recovery_wait: None,
             presentation: PresentationState::Unpresented,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
@@ -737,6 +770,71 @@ impl PresentationState {
         match self {
             Self::Unpresented | Self::RetryBeforeFirstPresent => Self::RetryBeforeFirstPresent,
             Self::Presented | Self::RetryAfterPresent => Self::RetryAfterPresent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn leaving_fullscreen_or_tiling_without_a_size_restores_the_normal_frame() {
+        let original = gpui::size(px(960.), px(630.));
+        for constrained in [false, true] {
+            let mut normal = Bounds::new(Point::default(), original);
+            let mut configure = InProgressConfigure {
+                size: None,
+                fullscreen: false,
+                maximized: false,
+                resizing: false,
+                visibility: WindowVisibility::Visible,
+                tiling: Tiling::default(),
+            };
+            configure.resolve_size(false, constrained, px(8.), &mut normal);
+            assert_eq!(configure.size, constrained.then_some(original));
+            assert_eq!(normal.size, original);
+        }
+    }
+
+    #[test]
+    fn tiling_keeps_the_normal_size_even_when_leaving_maximized() {
+        let original = gpui::size(px(1064.), px(684.));
+        let requested = gpui::size(px(840.), px(1050.));
+        for edges in 0u32..16 {
+            let tiling = Tiling {
+                top: edges & 1 != 0,
+                bottom: edges & 2 != 0,
+                left: edges & 4 != 0,
+                right: edges & 8 != 0,
+            };
+            for unmaximized in [false, true] {
+                for inset in [0., 8.] {
+                    let mut normal = Bounds::new(Point::default(), original);
+                    let mut configure = InProgressConfigure {
+                        size: Some(requested),
+                        fullscreen: false,
+                        maximized: false,
+                        resizing: false,
+                        visibility: WindowVisibility::Visible,
+                        tiling,
+                    };
+                    configure.resolve_size(unmaximized, false, px(inset), &mut normal);
+                    let horizontal = 2 - (edges & 12).count_ones();
+                    let vertical = 2 - (edges & 3).count_ones();
+                    let outer = gpui::size(
+                        requested.width + px(inset * horizontal as f32),
+                        requested.height + px(inset * vertical as f32),
+                    );
+                    let expected = if unmaximized && edges == 0 {
+                        original
+                    } else {
+                        outer
+                    };
+                    assert_eq!(configure.size, Some(expected));
+                    assert_eq!(normal.size, if edges == 0 { expected } else { original });
+                }
+            }
         }
     }
 }
@@ -868,6 +966,10 @@ impl<T: PartialEq> FrameCallbacks<T> {
         true
     }
 
+    fn forget(&mut self) {
+        *self = Self::default();
+    }
+
     fn done(&mut self, callback: &T) -> bool {
         if self.pending.as_ref() != Some(callback) && self.delayed.as_ref() != Some(callback) {
             return false;
@@ -907,6 +1009,24 @@ mod frame_callback_tests {
         callbacks.pending = Some(2);
         assert!(callbacks.demand(deadline, TIMEOUT).is_none());
         assert!(!callbacks.recover(deadline + delay, Some(TIMEOUT)));
+    }
+
+    #[test]
+    fn a_recovered_device_can_wake_every_frame_a_later_loss_drops() {
+        let mut now = Instant::now();
+        let mut callbacks = FrameCallbacks::default();
+        for lost in 1..=3 {
+            callbacks.pending = Some(lost);
+            let (delay, timer) = callbacks
+                .demand(now, TIMEOUT)
+                .unwrap_or_else(|| panic!("loss {lost} arms the watchdog"));
+            now += delay;
+            assert!(callbacks.should_wake(&timer), "loss {lost}");
+            assert!(callbacks.recover(now, Some(TIMEOUT)), "loss {lost}");
+            callbacks.forget();
+            assert!(!callbacks.should_wake(&timer), "loss {lost}");
+            assert!(!callbacks.done(&lost), "loss {lost}");
+        }
     }
 
     #[test]
@@ -1188,14 +1308,22 @@ impl WaylandWindow {
             super::remember_shell(shell);
         }
 
-        // Kick things off
-        surface.commit();
-
         Ok((this, surface.id()))
     }
 }
 
 impl WaylandWindowStatePtr {
+    pub(crate) fn begin_window_move(&self, press: Option<u32>) {
+        let state = self.state.borrow();
+        let serial =
+            press.unwrap_or_else(|| state.client.get_serial(SerialKind::MousePress).as_raw());
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
+            toplevel._move(&seat, serial);
+        }
+    }
+
     pub(crate) fn is_floating(&self) -> bool {
         self.state.borrow().role.parented
     }
@@ -1226,6 +1354,13 @@ impl WaylandWindowStatePtr {
             toplevel.set_parent(Some(&parent_toplevel));
         }
         state.parent = Some(parent);
+    }
+
+    pub(crate) fn pointer_target(&self, position: Point<Pixels>) -> Option<gpui::PointerTarget> {
+        let state = self.state.borrow();
+        Bounds::new(Point::default(), state.bounds.size)
+            .contains(&position)
+            .then_some((state.handle, position))
     }
 
     pub fn handle(&self) -> AnyWindowHandle {
@@ -1359,6 +1494,12 @@ impl WaylandWindowStatePtr {
     }
 
     fn complete_frame(&self) {
+        let delay = self
+            .state
+            .borrow_mut()
+            .recovery_wait
+            .take()
+            .unwrap_or(crate::linux::wayland::client::FRAME_RETRY_INTERVAL);
         let state = self.state.borrow();
 
         let frame_loop = self.frame_loop.get();
@@ -1388,7 +1529,7 @@ impl WaylandWindowStatePtr {
             let surface_id = state.surface.id();
             let client = state.client.clone();
             drop(state);
-            client.schedule_frame_retry(&surface_id);
+            client.schedule_frame_retry(&surface_id, delay);
             return;
         }
 
@@ -1397,7 +1538,7 @@ impl WaylandWindowStatePtr {
             let surface_id = state.surface.id();
             let client = state.client.clone();
             drop(state);
-            client.schedule_frame_retry(&surface_id);
+            client.schedule_frame_retry(&surface_id, delay);
             return;
         }
 
@@ -1564,9 +1705,12 @@ impl WaylandWindowStatePtr {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
-                    let got_unmaximized = state.maximized && !configure.maximized;
+                    let was_maximized = state.maximized;
+                    let was_fullscreen_or_tiled = state.fullscreen || state.tiling.is_tiled();
                     let fullscreen_changed = state.fullscreen != configure.fullscreen;
-                    let mode_changed = fullscreen_changed || state.maximized != configure.maximized;
+                    let mode_changed = fullscreen_changed
+                        || state.maximized != configure.maximized
+                        || state.tiling != configure.tiling;
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;
                     state.tiling = configure.tiling;
@@ -1581,19 +1725,12 @@ impl WaylandWindowStatePtr {
                         if configure.resizing {
                             state.resize_throttle = true;
                         }
-                        if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else {
-                                compute_outer_size(state.inset(), configure.size, state.tiling)
-                            };
-                            if let Some(size) = configure.size {
-                                state.window_bounds = Bounds {
-                                    origin: Point::default(),
-                                    size,
-                                };
-                            }
-                        }
+                        configure.resolve_size(
+                            was_maximized,
+                            was_fullscreen_or_tiled,
+                            state.inset(),
+                            &mut state.window_bounds,
+                        );
                     }
                     let resized = configure.size.is_some_and(|size| size != state.bounds.size);
                     drop(state);
@@ -1630,6 +1767,7 @@ impl WaylandWindowStatePtr {
             .map(|v| f32::from(v) as i32)
             .map_size(|v| if v <= 0 { 1 } else { v });
 
+            self.native_views.stage_parent_geometry();
             state.surface_state.set_geometry(
                 window_geometry.origin.x,
                 window_geometry.origin.y,
@@ -1988,6 +2126,7 @@ impl WaylandWindowStatePtr {
             {
                 return;
             }
+            self.native_views.stage_parent_geometry();
             if let Some(size) = size {
                 state.bounds.size = size;
             }
@@ -2069,9 +2208,18 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn handle_input(&self, input: PlatformInput) {
-        if self.is_blocked() {
-            return;
-        }
+        let input = match input {
+            input if !self.is_blocked() => input,
+            PlatformInput::Touch(touch)
+                if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) =>
+            {
+                PlatformInput::Touch(TouchEvent {
+                    phase: TouchPhase::Cancelled,
+                    ..touch
+                })
+            }
+            _ => return,
+        };
         let callback = self.callbacks.borrow_mut().input.take();
         if let Some(mut fun) = callback {
             let result = fun(input.clone());
@@ -2213,6 +2361,11 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn map_window(&mut self) -> anyhow::Result<()> {
+        self.borrow().surface.commit();
+        Ok(())
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.borrow().bounds
     }
@@ -2227,9 +2380,10 @@ impl PlatformWindow for WaylandWindow {
             WindowBounds::Fullscreen(state.window_bounds)
         } else if state.maximized {
             WindowBounds::Maximized(state.window_bounds)
+        } else if state.tiling.is_tiled() {
+            WindowBounds::Windowed(state.window_bounds)
         } else {
-            drop(state);
-            WindowBounds::Windowed(self.bounds())
+            WindowBounds::Windowed(state.bounds)
         }
     }
 
@@ -2285,6 +2439,9 @@ impl PlatformWindow for WaylandWindow {
         .map(|v| f32::from(v) as i32)
         .map_size(|v| if v <= 0 { 1 } else { v });
 
+        if size != state.bounds.size || state.redraw_requested {
+            self.0.native_views.stage_parent_geometry();
+        }
         state.surface_state.set_geometry(
             window_geometry.origin.x,
             window_geometry.origin.y,
@@ -2367,12 +2524,14 @@ impl PlatformWindow for WaylandWindow {
                 &state.globals.qh,
                 PendingActivation::Window(state.surface.id()),
             );
-            token.set_app_id(app_id);
+            token.set_app_id(truncate_wayland_wire_string(&app_id));
             // Without a recent press the compositor won't grant focus, but still request a
             // token: KWin and Mutter mark the window as demanding attention and end their
             // launch feedback once the token is passed to `activate`.
             if let Some(context) = state.client.activation_context() {
-                token.set_serial(context.serial.as_raw(), &state.globals.seat);
+                if let Some(seat) = state.globals.seat.get() {
+                    token.set_serial(context.serial.as_raw(), &seat);
+                }
                 token.set_surface(&context.requesting_surface);
             } else {
                 token.set_surface(&state.surface);
@@ -2383,9 +2542,11 @@ impl PlatformWindow for WaylandWindow {
 
     fn activate_with_token(&self, token: &str) {
         let state = self.borrow();
-        if let Some(activation) = &state.globals.activation {
-            activation.activate(token.to_owned(), &state.surface);
-        }
+        super::client::activate_surface(
+            state.globals.activation.as_ref(),
+            token.to_owned(),
+            &state.surface,
+        );
     }
 
     fn request_attention(&self) {}
@@ -2404,14 +2565,14 @@ impl PlatformWindow for WaylandWindow {
 
     fn set_title(&mut self, title: &str) {
         if let Some(toplevel) = self.borrow().surface_state.toplevel() {
-            toplevel.set_title(title.to_string());
+            toplevel.set_title(truncate_wayland_wire_string(title));
         }
     }
 
     fn set_app_id(&mut self, app_id: &str) {
         let mut state = self.borrow_mut();
         if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel.set_app_id(app_id.to_owned());
+            toplevel.set_app_id(truncate_wayland_wire_string(app_id));
         }
         state.app_id = Some(app_id.to_owned());
     }
@@ -2526,6 +2687,10 @@ impl PlatformWindow for WaylandWindow {
         self.0.set_focused_native_view(id);
     }
 
+    fn native_view_frame_shown(&self, id: gpui::NativeViewId) -> Option<bool> {
+        self.0.native_views.frame_shown(id)
+    }
+
     fn native_view_placements_shown(&self) -> bool {
         self.0.native_views.placements_shown()
     }
@@ -2540,9 +2705,6 @@ impl PlatformWindow for WaylandWindow {
 
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
         self.0.callbacks.borrow_mut().close = Some(callback);
-    }
-
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
     }
 
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
@@ -2584,14 +2746,13 @@ impl PlatformWindow for WaylandWindow {
                     .cast::<std::ffi::c_void>(),
             };
             match renderer.recover(&raw_window) {
-                Ok(()) => {
+                DeviceRecovery::Recovered => {
+                    self.0.frame_callbacks.borrow_mut().forget();
                     crate::fast::composition::wayland::Composition::renderers_lost(
                         &state.fast_composition,
                     );
                 }
-                Err(err) => {
-                    log::warn!("GPU recovery failed, will retry on next frame: {err}");
-                }
+                DeviceRecovery::RetryIn(wait) => state.recovery_wait = Some(wait),
             }
 
             state.redraw_requested = true;
@@ -2634,15 +2795,20 @@ impl PlatformWindow for WaylandWindow {
                 renderer.render_acquired(frame, scene)
             },
             |_| {
+                native_views.place(scene);
                 if let Some(steps) = staged_input.take() {
                     apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
                     *applied_input = steps;
                 }
-                native_views.place(scene);
             },
             |renderer, frame| renderer.present_rendered(frame),
             || native_views.after_commit(),
         );
+        if renderer.device_lost() {
+            state.redraw_requested = true;
+            self.0.frame_loop.set(FrameLoop::RescheduleRequested);
+            return false;
+        }
         if drew {
             state.presentation = PresentationState::Presented;
             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
@@ -2657,7 +2823,7 @@ impl PlatformWindow for WaylandWindow {
         drew
     }
 
-    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
+    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) -> bool {
         crate::fast::composition::wayland::draw_composed(self, scene)
     }
 
@@ -2696,9 +2862,11 @@ impl PlatformWindow for WaylandWindow {
     fn show_window_menu(&self, position: Point<Pixels>) {
         let state = self.borrow();
         let serial = state.client.get_serial(SerialKind::MousePress);
-        if let Some(toplevel) = state.surface_state.toplevel() {
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
             toplevel.show_window_menu(
-                &state.globals.seat,
+                &seat,
                 serial.as_raw(),
                 f32::from(position.x) as i32,
                 f32::from(position.y) as i32,
@@ -2707,11 +2875,20 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn start_window_move(&self) {
-        let state = self.borrow();
-        let serial = state.client.get_serial(SerialKind::MousePress);
-        if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel._move(&state.globals.seat, serial.as_raw());
+        let client = self.borrow().client.clone();
+        if let WindowMoveStart::Now(press) = client.window_move_start() {
+            self.0.begin_window_move(press);
         }
+    }
+
+    fn start_held_window_move(&self) {
+        let client = self.borrow().client.clone();
+        self.0.begin_window_move(client.held_window_move_press());
+    }
+
+    fn start_tab_drag(&self) -> Option<Receiver<Option<gpui::PointerTarget>>> {
+        let state = self.borrow();
+        state.client.start_tab_drag(&state.surface)
     }
 
     fn can_start_external_drag(&self) -> bool {
@@ -2725,9 +2902,14 @@ impl PlatformWindow for WaylandWindow {
 
     fn start_window_resize(&self, edge: gpui::ResizeEdge) {
         let state = self.borrow();
-        if let Some(toplevel) = state.surface_state.toplevel() {
+        if state.client.lifting_touch() {
+            return;
+        }
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
             toplevel.resize(
-                &state.globals.seat,
+                &seat,
                 state.client.get_serial(SerialKind::MousePress).as_raw(),
                 edge.to_xdg(),
             )
@@ -2873,6 +3055,12 @@ impl PlatformWindow for WaylandWindow {
             return;
         }
         state.client.update_ime_position(bounds);
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        let state = self.borrow();
+        let renderer = state.renderer.as_ref();
+        renderer.is_some_and(|renderer| renderer.blurs_painted_frame())
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
@@ -3456,4 +3644,69 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+const MAX_WAYLAND_WIRE_STRING_BYTES: usize = 2048;
+
+fn truncate_wayland_wire_string(value: &str) -> String {
+    if value.len() <= MAX_WAYLAND_WIRE_STRING_BYTES {
+        return value.to_owned();
+    }
+    let mut end = MAX_WAYLAND_WIRE_STRING_BYTES;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    value[..end].to_owned()
+}
+
+#[cfg(test)]
+mod wayland_wire_string_tests {
+    use super::{MAX_WAYLAND_WIRE_STRING_BYTES, truncate_wayland_wire_string};
+
+    const WAYLAND_MAX_MESSAGE_BYTES: usize = 4096;
+
+    fn wayland_string_message_bytes(value: &str) -> usize {
+        let payload_with_nul = value.len() + 1;
+        let padded_payload = (payload_with_nul + 3) & !3;
+        8 + 4 + padded_payload
+    }
+
+    #[test]
+    fn normal_title_is_untouched() {
+        let title = "Ardia — New Tab";
+        assert_eq!(truncate_wayland_wire_string(title), title);
+        assert!(
+            wayland_string_message_bytes(&truncate_wayland_wire_string(title))
+                <= WAYLAND_MAX_MESSAGE_BYTES
+        );
+    }
+
+    #[test]
+    fn ascii_title_over_4096_bytes_is_truncated_below_wire_limit() {
+        let title = "a".repeat(4096);
+        assert_eq!(wayland_string_message_bytes(&title), 4112);
+
+        let truncated = truncate_wayland_wire_string(&title);
+        assert_eq!(truncated.len(), MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert!(wayland_string_message_bytes(&truncated) < WAYLAND_MAX_MESSAGE_BYTES);
+        assert!(title.starts_with(&truncated));
+    }
+
+    #[test]
+    fn multibyte_utf8_boundary_truncates_cleanly() {
+        let prefix = "x".repeat(MAX_WAYLAND_WIRE_STRING_BYTES - 1);
+        let title = format!("{prefix}🦀🎉");
+
+        let truncated = truncate_wayland_wire_string(&title);
+        assert_eq!(truncated, prefix);
+        assert!(truncated.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert!(wayland_string_message_bytes(&truncated) < WAYLAND_MAX_MESSAGE_BYTES);
+
+        let all_cjk = "漢".repeat(2000);
+        let truncated_cjk = truncate_wayland_wire_string(&all_cjk);
+        assert!(truncated_cjk.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+        assert_eq!(truncated_cjk.len() % 3, 0);
+        assert!(all_cjk.starts_with(&truncated_cjk));
+        assert!(wayland_string_message_bytes(&truncated_cjk) < WAYLAND_MAX_MESSAGE_BYTES);
+    }
 }

@@ -129,6 +129,33 @@ void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
          "MemoryMeasurementInFreezingPolicy");
 }
 
+void TestCanvas2dDeferredFlushRespectsExplicitDisableOverrides() {
+  assert(kCanvas2dDeferredFlush == "Canvas2dDeferredFlush");
+  assert(Merged(kEnableFeatures, "WebContentsDiscard", kCanvas2dDeferredFlush,
+                kDisableFeatures, "") ==
+         "WebContentsDiscard,Canvas2dDeferredFlush");
+  assert(Merged(kEnableFeatures, "WebContentsDiscard", kCanvas2dDeferredFlush,
+                kDisableFeatures, "Canvas2dDeferredFlush") ==
+         "WebContentsDiscard");
+  assert(Merged(kEnableFeatures, "", kCanvas2dDeferredFlush, kDisableFeatures,
+                "Example,Canvas2dDeferredFlush<Trial")
+             .empty());
+  assert(Merged(kEnableFeatures, "WebContentsDiscard", kCanvas2dDeferredFlush,
+                kDisableFeatures, "Canvas2dDeferredFlushExtra") ==
+         "WebContentsDiscard,Canvas2dDeferredFlush");
+}
+
+void TestEachRustParserIsOnUnlessExplicitlyDisabled() {
+  assert(Merged(kEnableFeatures, "", kRustParsers, kDisableFeatures, "") ==
+         "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+  assert(Merged(kEnableFeatures, "", kRustParsers, kDisableFeatures,
+                "UseRustCborParser") ==
+         "UseRustCborWriter,HttpChunkedDecoderInRust");
+  assert(Merged(kEnableFeatures, "Example", kRustParsers, kDisableFeatures,
+                "HttpChunkedDecoderInRust<Trial,UseRustCborWriter") ==
+         "Example,UseRustCborParser");
+}
+
 }
 
 int main() {
@@ -138,6 +165,8 @@ int main() {
   TestDisableFeaturesKeepParametersDistinctAndTrialsAlike();
   TestOtherListsCompareWholeEntries();
   TestFrozenTabMemoryPollRespectsExplicitEnableOverrides();
+  TestCanvas2dDeferredFlushRespectsExplicitDisableOverrides();
+  TestEachRustParserIsOnUnlessExplicitlyDisabled();
   std::cout << "launch_features_test passed\n";
   return 0;
 }

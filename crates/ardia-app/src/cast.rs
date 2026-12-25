@@ -34,10 +34,14 @@ pub fn panel_of(tab: &TabId, dialog: &CastDialog, screen: bool) -> CastPanel {
 
 impl AppCoordinator {
     fn open_cast_dialogs(&self) -> Vec<(Option<EngineTabId>, CastDialog)> {
-        self.held_prompts()
-            .into_iter()
+        self.bridge
+            .lock()
+            .prompts
+            .held()
             .filter_map(|event| match event {
-                EngineEvent::CastDialog { tab, dialog } if dialog.open => Some((tab, dialog)),
+                EngineEvent::CastDialog { tab, dialog } if dialog.open => {
+                    Some((*tab, dialog.clone()))
+                }
                 _ => None,
             })
             .collect()
@@ -114,6 +118,17 @@ impl AppCoordinator {
         };
         if let Err(problem) = engine.start_casting(dialog.id, &sink.id, mode) {
             log::warn!("casting to {device} didn't start: {problem}");
+        }
+    }
+
+    pub(crate) fn stop_cast_route(&self, route_id: &str) {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        if let Err(problem) = engine.global(GlobalCommand::TerminateCastRoute {
+            route_id: route_id.to_owned(),
+        }) {
+            log::warn!("casting to {route_id} didn't stop: {problem}");
         }
     }
 

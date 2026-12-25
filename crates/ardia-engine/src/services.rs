@@ -236,6 +236,7 @@ domain!(Extensions, extensions);
 domain!(Search, search);
 domain!(Permissions, permissions);
 domain!(Sites, sites);
+domain!(WebApps, web_apps);
 domain!(Media, media);
 domain!(EngineServices, engine);
 
@@ -371,7 +372,7 @@ impl<E: BrowserEngine + ?Sized> Passwords<'_, E> {
         password: Zeroizing<String>,
     ) -> Reply<SecretValue> {
         let mut args =
-            json!({ "origin": origin, "username": username, "password": password.as_str() });
+            json!({ "origin": origin, "username": username, "newPassword": password.as_str() });
         if let Some(new_username) = new_username {
             args["newUsername"] = json!(new_username);
         }
@@ -466,6 +467,7 @@ pub enum DownloadCommand {
     Pause,
     Resume,
     Keep,
+    Remove,
 }
 
 impl DownloadCommand {
@@ -475,6 +477,7 @@ impl DownloadCommand {
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Keep => "keep",
+            Self::Remove => "remove",
         }
     }
 }
@@ -484,11 +487,6 @@ mod extensions;
 impl<E: BrowserEngine + ?Sized> Search<'_, E> {
     pub fn engines(&self) -> Reply<Value> {
         self.0.call("ac_search_engines_list", json!({}))
-    }
-
-    pub fn suggest(&self, url: &str, id: u32) -> Reply<Value> {
-        self.0
-            .call("ac_search_suggest", json!({ "url": url, "id": id }))
     }
 }
 
@@ -502,6 +500,13 @@ impl<E: BrowserEngine + ?Sized> Permissions<'_, E> {
             "ac_external_apps_remove",
             json!({ "origin": origin, "scheme": scheme }),
         )
+    }
+}
+
+impl<E: BrowserEngine + ?Sized> WebApps<'_, E> {
+    pub fn launch(&self, app_id: &str, url: &str) -> Reply<Value> {
+        self.0
+            .call("ac_web_apps_launch", json!({ "appId": app_id, "url": url }))
     }
 }
 
@@ -651,6 +656,10 @@ impl<E: BrowserEngine + ?Sized> EngineServices<'_, E> {
     pub fn battery_saver(&self, mode: &str) -> Reply<Value> {
         self.0.call("ac_battery_saver", json!({ "mode": mode }))
     }
+
+    pub fn confirm_sync_owner(&self) -> Reply<Value> {
+        self.0.call("ac_sync_owner_confirm", json!({}))
+    }
 }
 
 #[cfg(test)]
@@ -747,6 +756,7 @@ mod tests {
             "ac_extensions_list",
             "ac_history_query",
             "ac_passwords_reveal",
+            "ac_sync_owner_confirm",
             "ac_tab_diagnostics",
             "ac_tasks_list",
         ] {

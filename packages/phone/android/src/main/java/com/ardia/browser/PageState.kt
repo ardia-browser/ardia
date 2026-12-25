@@ -30,6 +30,8 @@ data class PageState(
     val favicon: Bitmap? = null,
     val themeColor: Int? = null,
     val backgroundColor: Int? = null,
+    val hasBottomBar: Boolean = false,
+    val bottomBarColor: Int? = null,
     val security: PageSecurity = PageSecurity.None,
     val failure: PageLoadFailure? = null,
     val pageZoom: Double = 1.0,
@@ -79,7 +81,12 @@ interface FullscreenPlayback {
     fun setRate(rate: Double): Boolean = false
 }
 
-class FullscreenVideo internal constructor(val view: View, val playback: FullscreenPlayback? = null, private val onExit: () -> Unit) {
+class FullscreenVideo internal constructor(
+    val view: View,
+    val playback: FullscreenPlayback? = null,
+    val endsWhenTyping: Boolean = false,
+    private val onExit: () -> Unit,
+) {
     private var watcher: ((Boolean) -> Unit)? = null
 
     var held = false

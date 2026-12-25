@@ -4,9 +4,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 vendor="${UBOL_VENDOR_DIR:?set UBOL_VENDOR_DIR}"
 
-UBOL_VERSION="2026.1210.1510"
-UBOL_SHA256="d6f9cb5c2a72015495d78e7ea241a753765397fb5c3054438d134506aea62b5b"
-UBOL_CHROMIUM_SHA256="6e2ed87cd6b6eb7570105260a705dd365a7ce082f7087bc52997b530b5d1f13c"
+UBOL_VERSION="2026.1223.54"
+UBOL_SHA256="53a276b05d2e1201ba235427c2ebbf4a0b55f6c15e63b390407fe751a00a075f"
+UBOL_CHROMIUM_SHA256="23786d6edc047dbb0705bfa23b1abaea564e0569baa8868599f858c35450ebb5"
 ubol="$vendor"
 stamp="$UBOL_VERSION-$(shasum -a 256 "$here/ubol-webkit.py" | cut -c1-16)"
 installed() { [ -f "$ubol/.version" ] && [ "$(cat "$ubol/.version")" = "$stamp" ]; }

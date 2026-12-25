@@ -4,6 +4,7 @@ use ardia_state::model::TabPin;
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::support::Browser;
+use crate::msg::MenuTarget;
 use crate::popovers::context_menu::{MenuEntry, find};
 use crate::popovers::menu_items::tab_or_selection;
 
@@ -35,6 +36,7 @@ fn with_pinned_tab(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 }
 
 fn right_click(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
+    browser.settle_rows(cx);
     let at = browser
         .bounds(cx, row_of(tab))
         .expect("the pinned tab is on screen")
@@ -47,6 +49,14 @@ fn right_click(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
     assert!(
         browser.bounds(cx, "context-menu").is_some(),
         "right-clicking the pinned tab opens its menu"
+    );
+    let target = browser.view(cx, |view| {
+        view.ui().menu.as_ref().map(|(target, _)| target.clone())
+    });
+    assert_eq!(
+        target,
+        Some(MenuTarget::Tab(tab.clone())),
+        "the menu belongs to the pinned tab"
     );
 }
 

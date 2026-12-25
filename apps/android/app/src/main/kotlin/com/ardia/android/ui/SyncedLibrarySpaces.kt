@@ -24,13 +24,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +54,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -74,8 +75,10 @@ import com.ardia.android.sync.SyncState
 import com.ardia.android.sync.syncStatusWords
 import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
+import com.ardia.mobile.IconFace
 import com.ardia.mobile.ViewPinnedTile
 import com.ardia.mobile.ViewProfile
+import com.ardia.mobile.iconFace
 import kotlinx.coroutines.launch
 import com.ardia.design.Corners
 
@@ -84,6 +87,7 @@ private val spaceOpenMemory = mutableStateMapOf<String, SpaceOpen>()
 private val tileMinWidth = 76.dp
 private val tileFaceHeight = 56.dp
 private val spaceIndent = 20.dp
+private const val EMOJI_SHARE = 0.85f
 
 @Composable
 fun rememberAndroidSync(): AndroidSync? {
@@ -117,11 +121,28 @@ private fun syncBanner(state: SyncState?): Pair<String, Boolean>? {
 private fun headerSymbol(icon: SpaceHeaderIcon): ImageVector = when (icon) {
     SpaceHeaderIcon.Star -> ArdiaSymbols.star
     SpaceHeaderIcon.Laptop -> ArdiaSymbols.macbook
-    SpaceHeaderIcon.Desktop -> ArdiaSymbols.laptopcomputer
+    SpaceHeaderIcon.Desktop -> ArdiaSymbols.desktopcomputer
     SpaceHeaderIcon.Phone -> ArdiaSymbols.iphone
 }
 
-private fun namedSymbol(name: String?): ImageVector? = name?.takeIf { it.isNotBlank() }?.let(ArdiaSymbols::named)
+@Composable
+internal fun PickedIcon(icon: String?, size: Dp, tint: Color, otherwise: @Composable () -> Unit) {
+    val face = remember(icon) { icon?.let(::iconFace) }
+    val symbol = (face as? IconFace.Symbol)?.let { ArdiaSymbols.named(it.name) }
+    when {
+        symbol != null -> Symbol(symbol, size = size, tint = tint)
+        face is IconFace.Emoji -> EmojiIcon(face.text, size)
+        else -> otherwise()
+    }
+}
+
+@Composable
+private fun EmojiIcon(emoji: String, size: Dp) {
+    val fontSize = with(LocalDensity.current) { (size * EMOJI_SHARE).toSp() }
+    Box(Modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Text(emoji, modifier = Modifier.wrapContentSize(unbounded = true), fontSize = fontSize, maxLines = 1, softWrap = false)
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -197,7 +218,7 @@ private fun SpacesUnavailable(isOff: Boolean, onSync: () -> Unit) {
 }
 
 @Composable
-private fun SpaceSwitcher(profiles: List<ViewProfile>, selected: String, onChoose: (String) -> Unit) {
+internal fun SpaceSwitcher(profiles: List<ViewProfile>, selected: String, onChoose: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Row(
@@ -218,7 +239,8 @@ private fun SpaceSwitcher(profiles: List<ViewProfile>, selected: String, onChoos
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Symbol(namedSymbol(item.icon) ?: ArdiaSymbols.squareStack, size = 20.dp, tint = if (isSelected) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+                    val tint = if (isSelected) scheme.onSecondaryContainer else scheme.onSurfaceVariant
+                    PickedIcon(item.icon, 20.dp, tint) { Symbol(ArdiaSymbols.squareStack, size = 20.dp, tint = tint) }
                 }
             }
         }
@@ -277,8 +299,8 @@ private fun SpacePage(browser: Browser, sync: AndroidSync?, profile: ViewProfile
                 when (row) {
                     is SpaceRow.Tiles -> PinnedTiles(row.tiles, menu, { menu = it }, actions)
                     is SpaceRow.Link -> LinkRow(row, menu, { menu = it }, actions)
-                    is SpaceRow.Group -> DisclosureRow(row.title, row.depth, row.isOpen, namedSymbol(row.icon) ?: ArdiaSymbols.folderFill, spaceGroupColor(row.color)?.let(::parseTone)?.let { Color(it) }) { toggle(row.key) }
-                    is SpaceRow.Folder -> DisclosureRow(row.title, row.depth, row.isOpen, ArdiaSymbols.folderFill, null) { toggle(row.key) }
+                    is SpaceRow.Group -> DisclosureRow(row.title, row.depth, row.isOpen, row.icon, spaceGroupColor(row.color)?.let(::parseTone)?.let { Color(it) }) { toggle(row.key) }
+                    is SpaceRow.Folder -> DisclosureRow(row.title, row.depth, row.isOpen, null, null) { toggle(row.key) }
                     is SpaceRow.Header -> SpaceHeader(row)
                     is SpaceRow.ShowAll -> TextButton(onClick = { showAll(row.deviceId) }, modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
                         Text("Show All ${row.count}", style = MaterialType.labelLarge)
@@ -299,12 +321,12 @@ private class LinkActions(
 
 @Composable
 private fun LinkMenu(expanded: Boolean, url: String, title: String, pinnedKey: String?, actions: LinkActions, onDismiss: () -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Corners.field) {
-        DropdownMenuItem(text = { Text("Open") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUpForward) }, onClick = { onDismiss(); actions.open(url, title, pinnedKey) })
-        DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); actions.openInBackground(url, title, pinnedKey) })
+    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        menuItem(text = { Text("Open") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUpForward) }, onClick = { onDismiss(); actions.open(url, title, pinnedKey) })
+        menuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); actions.openInBackground(url, title, pinnedKey) })
         if (isWebUrl(url)) {
-            DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onDismiss(); actions.copy(url) })
-            DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Symbol(ArdiaSymbols.squareAndArrowUp) }, onClick = { onDismiss(); actions.share(url, title) })
+            menuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onDismiss(); actions.copy(url) })
+            menuItem(text = { Text("Share") }, leadingIcon = { Symbol(ArdiaSymbols.squareAndArrowUp) }, onClick = { onDismiss(); actions.share(url, title) })
         }
     }
 }
@@ -324,8 +346,7 @@ private fun LinkRow(row: SpaceRow.Link, menu: String?, onMenu: (String?) -> Unit
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(Bar.icon), contentAlignment = Alignment.Center) {
-                val symbol = namedSymbol(row.icon)
-                if (symbol != null) Symbol(symbol, size = 20.dp, tint = scheme.onSurfaceVariant) else Favicon(null, row.url, 22.dp)
+                PickedIcon(row.icon, 20.dp, scheme.onSurfaceVariant) { Favicon(null, row.url, 22.dp) }
             }
             Text(row.title, modifier = Modifier.weight(1f), style = MaterialType.bodyLarge.copy(fontWeight = FontWeight.Medium), color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -334,7 +355,7 @@ private fun LinkRow(row: SpaceRow.Link, menu: String?, onMenu: (String?) -> Unit
 }
 
 @Composable
-private fun DisclosureRow(title: String, depth: Int, isOpen: Boolean, symbol: ImageVector, color: Color?, onToggle: () -> Unit) {
+private fun DisclosureRow(title: String, depth: Int, isOpen: Boolean, icon: String?, color: Color?, onToggle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val turn by animateFloatAsState(if (isOpen) 90f else 0f, tween(150), label = "disclosure")
     Row(
@@ -347,7 +368,10 @@ private fun DisclosureRow(title: String, depth: Int, isOpen: Boolean, symbol: Im
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(Bar.icon), contentAlignment = Alignment.Center) { Symbol(symbol, size = 20.dp, tint = color ?: scheme.onSurfaceVariant) }
+        val tint = color ?: scheme.onSurfaceVariant
+        Box(Modifier.size(Bar.icon), contentAlignment = Alignment.Center) {
+            PickedIcon(icon, 20.dp, tint) { Symbol(ArdiaSymbols.folderFill, size = 20.dp, tint = tint) }
+        }
         Text(title, modifier = Modifier.weight(1f), style = MaterialType.bodyLarge.copy(fontWeight = FontWeight.Medium), color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Symbol(ArdiaSymbols.chevronRight, modifier = Modifier.rotate(turn), size = 14.dp, tint = scheme.onSurfaceVariant)
     }
@@ -419,10 +443,10 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
             Text(title, style = MaterialType.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (folder != null) {
-            DropdownMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }, shape = Corners.field) {
+            ExpressiveMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }) {
                 folder.forEach { inner ->
                     val innerTitle = remoteTitle(inner.title, inner.url)
-                    DropdownMenuItem(
+                    menuItem(
                         text = { Text(innerTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { TileIcon(inner.icon, inner.url, 20.dp) },
                         onClick = {
@@ -440,7 +464,5 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
 
 @Composable
 private fun TileIcon(icon: String?, url: String, size: Dp) {
-    val symbol = namedSymbol(icon)
-    if (symbol != null) Symbol(symbol, size = size, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    else Favicon(icon?.takeIf { isWebUrl(it) }, url, size)
+    PickedIcon(icon, size, MaterialTheme.colorScheme.onSurfaceVariant) { Favicon(icon?.takeIf { isWebUrl(it) }, url, size) }
 }

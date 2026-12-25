@@ -2,6 +2,7 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::profile_folder::windows_profile_directory;
 use super::*;
 use crate::wire_engine::{field_desktop as field, kept_by, typed_desktop as typed};
 
@@ -40,24 +41,6 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
         Some(tab) if tab.as_i64().is_some_and(|tab| i32::try_from(tab).is_ok()) => Ok(true),
         _ => Err(format!("opening a tab answered {answer}")),
     }
-}
-
-fn windows_profile_directory(wire_name: &str) -> String {
-    if wire_name.is_empty() {
-        return "Default".to_owned();
-    }
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut dir = String::from("Ardia ");
-    for byte in wire_name.bytes() {
-        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
-            dir.push(byte as char);
-        } else {
-            dir.push('_');
-            dir.push(HEX[(byte >> 4) as usize] as char);
-            dir.push(HEX[(byte & 0xf) as usize] as char);
-        }
-    }
-    dir
 }
 
 fn normalize_profile_info_path(
@@ -522,11 +505,16 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         window: EngineWindowId,
         command: WindowCommand,
     ) -> EngineResult<()> {
-        self.now(
-            "window.op",
-            self.window_target(window, payload_of(&command)?),
-        )
-        .map(|_| ())
+        self.window_op_payload(window, payload_of(&command)?)
+    }
+
+    pub(super) fn window_op_payload(
+        &self,
+        window: EngineWindowId,
+        payload: Value,
+    ) -> EngineResult<()> {
+        self.now("window.op", self.window_target(window, payload))
+            .map(|_| ())
     }
 
     fn open_by_op(
@@ -586,12 +574,14 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     pub(super) fn open_extension_view_op(
         &self,
         window: EngineWindowId,
+        source: EngineTabId,
         url: &str,
         profile: EngineProfileId,
         kind: ExtensionViewKind,
     ) -> EngineResult<Option<EngineTabId>> {
-        let payload =
-            json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": kind });
+        let payload = json!({
+            "op": "openExtensionView", "source": source, "url": url, "profile": profile, "kind": kind
+        });
         self.open_by_op(window, profile, true, payload)
     }
 
@@ -675,7 +665,11 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub(super) fn tab_op_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()> {
-        self.now("tab.op", self.tab_target(tab, payload_of(&command)?))
+        let payload = match command {
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
+            command => payload_of(&command)?,
+        };
+        self.now("tab.op", self.tab_target(tab, payload))
             .map(|_| ())
     }
 
@@ -954,12 +948,19 @@ mod tests {
             }
         }
 
-        fn engine_call(&self, name: &ServiceName, profile: &str, _: ServiceArgs) -> Reply<Value> {
+        fn engine_call(
+            &self,
+            name: &ServiceName,
+            profile: &str,
+            args: ServiceArgs,
+        ) -> Reply<Value> {
             self.0
                 .calls
                 .lock()
                 .push((name.as_str().into(), json!({ "profile": profile }), 0));
-            Reply::ok(json!({ "ok": true }))
+            let call = format!("{} {}", name.as_str(), args.as_str());
+            let answer = self.0.answers.lock().get(&call).cloned();
+            Reply::ok(answer.unwrap_or_else(|| json!({ "ok": true })))
         }
 
         fn engine_call_secret(
@@ -1236,7 +1237,7 @@ mod tests {
             last(&s.host),
             (
                 "tab.op".into(),
-                json!({ "op": "setZoom", "factor": 1.5, "key": key }),
+                json!({ "op": "setZoom", "zoom": 1.5, "key": key }),
                 WINDOW
             )
         );
@@ -1546,6 +1547,33 @@ mod tests {
     }
 
     #[test]
+    fn zoom_in_out_and_reset_reach_the_desktop_host_in_the_shape_it_reads() {
+        let s = setup(true);
+        let key = key_of(&s);
+        for direction in [1, -1, 0] {
+            s.engine
+                .tab_command(s.tab, TabCommand::ZoomStep { direction })
+                .unwrap();
+            let (verb, args, window) = last(&s.host);
+            assert_eq!((verb.as_str(), window), ("tab.call", WINDOW));
+            assert_eq!(args["method"], json!("zoomStep"));
+            assert_eq!(args["direction"], json!(direction));
+        }
+        s.engine
+            .tab_command(s.tab, TabCommand::SetZoom { factor: 1.25 })
+            .unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "tab.op".into(),
+                json!({ "op": "setZoom", "zoom": 1.25, "key": key }),
+                WINDOW
+            ),
+            "Linux and Windows hosts read an absolute zoom from `zoom`"
+        );
+    }
+
+    #[test]
     fn profile_folders_map_to_desktop_names() {
         let s = setup(true);
         let default = s.engine.default_profile().unwrap();
@@ -1810,16 +1838,41 @@ mod tests {
     }
 
     #[test]
+    fn tracing_is_one_engine_service_on_every_backend() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            answer(&s.host, "ac_tracing_begin {}", json!({ "started": true }));
+            answer(
+                &s.host,
+                r#"ac_tracing_end {"keep":true}"#,
+                json!({ "path": "/trace.json" }),
+            );
+            answer(
+                &s.host,
+                r#"ac_tracing_end {"keep":false}"#,
+                json!({ "path": null }),
+            );
+            assert_eq!(s.engine.begin_tracing().block(), Ok(true));
+            assert_eq!(
+                s.engine.end_tracing(true).block(),
+                Ok(Some("/trace.json".to_owned()))
+            );
+            assert_eq!(s.engine.end_tracing(false).block(), Ok(None));
+            assert_eq!(s.engine.unsupported_ops(), 0);
+        }
+    }
+
+    #[test]
     fn unsupported_ops_are_counted_once_per_hit_on_v1_and_v2() {
         let v1 = setup(false);
         assert_eq!(v1.engine.unsupported_ops(), 0);
         assert!(matches!(
-            v1.engine.query(EngineQuery::IsTracing),
+            v1.engine.query(EngineQuery::PictureInPictureCloses),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 1);
         assert!(matches!(
-            v1.engine.delete_profile(v1.profile).block(),
+            v1.engine.off_the_record_profile(v1.profile).block(),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 2);
@@ -1881,14 +1934,18 @@ mod tests {
 
         let v2 = setup(true);
         let unsupported = json!({ "error": "unsupported" });
-        answer(&v2.host, "engine.op isTracing", unsupported.clone());
+        answer(
+            &v2.host,
+            "engine.op pictureInPictureCloses",
+            unsupported.clone(),
+        );
         answer(&v2.host, "profile.op info", unsupported.clone());
         answer(&v2.host, "profile.op fetchIcon", unsupported.clone());
         answer(&v2.host, "tab.op askBeforeLeaving", unsupported.clone());
         answer(&v2.host, "tab.call ", unsupported);
 
         assert!(matches!(
-            v2.engine.query(EngineQuery::IsTracing),
+            v2.engine.query(EngineQuery::PictureInPictureCloses),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v2.engine.unsupported_ops(), 1);
@@ -1966,6 +2023,7 @@ mod tests {
             .engine
             .open_extension_view(
                 s.window,
+                s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
                 s.profile,
                 ExtensionViewKind::Popup,
@@ -1976,6 +2034,7 @@ mod tests {
         assert_eq!((verb.as_str(), native), ("window.op", WINDOW));
         assert_eq!(args["op"], "openExtensionView");
         assert_eq!(args["kind"], "popup");
+        assert_eq!(args["source"], key_of(&s));
         let popup_key = args["key"].as_str().unwrap().to_owned();
 
         answer(&s.host, "tab.op nativeView", json!({ "handle": "65536" }));
@@ -1991,18 +2050,36 @@ mod tests {
         assert_eq!(last(&s.host).1["key"], popup_key);
         assert_eq!(last(&s.host).1["op"], "nativeView");
 
+        let limit = TabCommand::SetPopupMaxHeight { height: 380 };
+        answer(&s.host, "tab.op setPopupMaxHeight", json!({ "ok": true }));
+        s.engine.tab_command(popup, limit.clone()).unwrap();
+        assert_eq!(
+            last(&s.host).1,
+            json!({ "key": popup_key, "op": "setPopupMaxHeight", "height": 380 })
+        );
+        answer(
+            &s.host,
+            "tab.op setPopupMaxHeight",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(matches!(
+            s.engine.tab_command(popup, limit),
+            Err(EngineError::Unsupported(_))
+        ));
+
         let sink = s.host.sink.lock().clone().unwrap();
         sink(
             "bridge",
             HostPayload::Json(
-                &json!({ "event": "preferredSize", "key": popup_key, "width": 360.0, "height": 420.0 })
+                &json!({ "event": "preferredSize", "key": popup_key, "width": 360.0, "height": 420.0, "scale": 1.25 })
                     .to_string(),
             ),
         );
         assert!(events.drain().iter().any(|event| matches!(
             event,
-            EngineEvent::PreferredSizeChanged { tab, size }
+            EngineEvent::PreferredSizeChanged { tab, size, content_scale }
                 if *tab == popup && size.width == 360.0 && size.height == 420.0
+                    && *content_scale == Some(1.25)
         )));
 
         answer(&s.host, "window.op openExtensionView", json!({ "tab": 42 }));
@@ -2010,6 +2087,7 @@ mod tests {
             .engine
             .open_extension_view(
                 s.window,
+                s.tab,
                 "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html",
                 s.profile,
                 ExtensionViewKind::SidePanel,

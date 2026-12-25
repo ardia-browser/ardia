@@ -25,6 +25,8 @@ pub mod bookmarks;
 pub mod db;
 pub mod downloads;
 pub mod error;
+mod fetched;
+pub mod gone_pages;
 pub mod hidden_elements;
 pub mod history;
 pub mod ids;
@@ -35,10 +37,14 @@ pub mod reading_list;
 pub mod rows;
 pub mod schema;
 pub mod settings;
+mod store_groups;
 mod store_library;
 mod store_sites;
 mod store_tabs;
+pub mod tab_groups;
 pub mod tabs;
+#[cfg(feature = "wait-probe")]
+pub mod wait_probe;
 mod writer;
 
 use std::path::{Path, PathBuf};
@@ -61,12 +67,23 @@ pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
-    TabsChanged { revision: u64 },
-    HistoryChanged { change: history::HistoryChange },
+    TabsChanged {
+        revision: u64,
+        change: Option<Box<TabsOutcome>>,
+    },
+    HistoryChanged {
+        change: history::HistoryChange,
+    },
     BookmarksChanged,
-    DownloadsChanged { change: downloads::DownloadsChange },
-    SettingsChanged { keys: Vec<SettingKey> },
-    Problem { error: StoreError },
+    DownloadsChanged {
+        change: downloads::DownloadsChange,
+    },
+    SettingsChanged {
+        keys: Vec<SettingKey>,
+    },
+    Problem {
+        error: StoreError,
+    },
 }
 
 pub type Listener = Arc<dyn Fn(StoreEvent) + Send + Sync>;
@@ -99,6 +116,7 @@ pub enum TabAction {
     ReopenLastClosed,
     RestoreArchived {
         id: String,
+        selecting: bool,
     },
     DeleteArchived {
         ids: Vec<String>,
@@ -118,6 +136,7 @@ pub enum TabAction {
     },
     RunAutoArchive {
         interval: AutoArchiveInterval,
+        in_use: Vec<String>,
     },
 }
 
@@ -130,6 +149,7 @@ pub struct TabsOutcome {
     pub selected_id: Option<String>,
     pub archived_count: u64,
     pub can_reopen: bool,
+    pub spaces: Option<TabSpaces>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,6 +167,7 @@ pub struct TabsSnapshot {
 pub struct TabsDeck {
     pub revision: u64,
     pub order: Vec<Tab>,
+    pub stack: Vec<String>,
     pub selected_id: Option<String>,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
@@ -157,10 +178,14 @@ pub struct Store {
     db: Database,
     data_dir: PathBuf,
     tabs: RwLock<TabsData>,
+    groups: RwLock<tab_groups::GroupsData>,
+    groups_revision: AtomicU64,
     settings: RwLock<settings::Settings>,
     revision: AtomicU64,
     next_visit_id: AtomicI64,
     commits: Mutex<navigation::Commits>,
+    fetched: Mutex<fetched::FetchedTabs>,
+    gone_pages: Mutex<gone_pages::GonePages>,
     listener: Listener,
 }
 
@@ -191,36 +216,49 @@ impl Store {
                 });
             });
         let db = Database::open(&path, quick_check, on_error)?;
+        let groups = db.read(tab_groups::load)?;
         let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
             Ok((
                 rows::open_tabs(conn)?,
                 rows::archived_count(conn)?,
                 rows::received_receipts(conn)?,
                 history::max_id(conn)?,
-                settings::Settings::load(conn)?,
+                settings::load(conn)?,
             ))
         })?;
         let now = now_ms();
         db.writer().enqueue(move |tx| {
             downloads::interrupt_running(tx, now)?;
+            tab_groups::prune_stored(tx)?;
             Ok(())
         })?;
+        db.writer().enqueue(downloads::shorten_finished_addresses)?;
         let mut tabs_data = TabsData::launch(open, archived);
         tabs_data.received_keys.extend(received);
         Ok(Self {
             db,
             data_dir: data_dir.to_path_buf(),
             tabs: RwLock::new(tabs_data),
+            groups: RwLock::new(groups),
+            groups_revision: AtomicU64::new(1),
             settings: RwLock::new(loaded),
             revision: AtomicU64::new(1),
             next_visit_id: AtomicI64::new(max_visit_id),
             commits: Mutex::new(navigation::Commits::default()),
+            fetched: Mutex::default(),
+            gone_pages: Mutex::default(),
             listener,
         })
     }
 
     pub fn with_tabs<R>(&self, f: impl FnOnce(&TabsData) -> R) -> R {
         f(&self.tabs.read())
+    }
+
+    #[cfg(feature = "wait-probe")]
+    #[must_use]
+    pub fn tabs_are_locked(&self) -> bool {
+        self.tabs.is_locked()
     }
 
     #[must_use]

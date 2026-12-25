@@ -1,7 +1,7 @@
 #include "ardia/win/kept_pages.h"
 
+#include "ardia/desktop/ac_desktop_page_in_use.h"
 #include "ardia/win/host.h"
-#include "ardia/win/page_links.h"
 #include "ardia/win/tab_calls.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/scoped_refptr.h"
@@ -34,9 +34,6 @@ bool InspectedByAnotherClient(content::WebContents* contents) {
     return true;
   }
   std::vector<const content::DevToolsAgentHostClient*> ours;
-  if (const PageLinks* links = PageLinks::FromWebContents(contents)) {
-    ours.push_back(links);
-  }
   if (const content::DevToolsAgentHostClient* caller =
           EngineDevToolsClient(contents)) {
     ours.push_back(caller);
@@ -99,6 +96,12 @@ std::vector<int> KeptBy(const PageNode* page) {
     });
   }
   base::WeakPtr<content::WebContents> contents = page->GetWebContents();
+  if (contents && ardia::desktop::PageAnswersForm(contents.get())) {
+    codes.push_back(kAnswersForm);
+  }
+  if (contents && ardia::desktop::PageRunsDownload(contents.get())) {
+    codes.push_back(kRunsDownload);
+  }
   if (contents && Host::Get()->OpensLivePage(contents.get())) {
     codes.push_back(kOpensLivePage);
   }

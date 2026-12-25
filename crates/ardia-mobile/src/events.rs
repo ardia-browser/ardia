@@ -8,19 +8,26 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::cancel::CancelToken;
+use crate::core::TabsChange;
 use crate::error::{CoreError, StorageCode};
 use crate::sync::SyncAttention;
 
 const EVENT_BACKLOG: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "UniFFI cannot box a record, and a one-tab change spares clients a full snapshot read"
+)]
 pub enum CoreEvent {
     TabsChanged {
         revision: u64,
+        change: Option<TabsChange>,
     },
     HistoryChanged {
         change: HistoryChange,
     },
+    IconsUnlisted,
     BookmarksChanged,
     DownloadsChanged {
         change: DownloadsChange,
@@ -55,17 +62,35 @@ pub enum CoreEvent {
 }
 
 impl CoreEvent {
-    pub(crate) fn from_store(event: StoreEvent) -> Option<Self> {
-        Some(match event {
-            StoreEvent::TabsChanged { revision } => Self::TabsChanged { revision },
+    pub(crate) fn announced(event: StoreEvent) -> impl Iterator<Item = Self> {
+        let unlists_icons = matches!(
+            &event,
+            StoreEvent::HistoryChanged { change }
+                if !matches!(change, HistoryChange::Added { .. } | HistoryChange::Amended { .. })
+        );
+        let icons = unlists_icons.then_some(Self::IconsUnlisted);
+        std::iter::once(Self::from_store(event)).chain(icons)
+    }
+
+    pub(crate) fn from_store(event: StoreEvent) -> Self {
+        match event {
+            StoreEvent::TabsChanged { revision, change } => Self::TabsChanged {
+                revision,
+                change: change.map(|outcome| TabsChange::from(*outcome)),
+            },
             StoreEvent::HistoryChanged { change } => Self::HistoryChanged { change },
             StoreEvent::BookmarksChanged => Self::BookmarksChanged,
             StoreEvent::DownloadsChanged { change } => Self::DownloadsChanged { change },
             StoreEvent::SettingsChanged { keys } => Self::SettingsChanged { keys },
-            StoreEvent::Problem { error } => Self::StorageProblem {
-                code: CoreError::from(error).storage_code()?,
+            StoreEvent::Problem { error } if error.can_never_succeed() => Self::StorageProblem {
+                code: StorageCode::ChangeDropped,
             },
-        })
+            StoreEvent::Problem { error } => Self::StorageProblem {
+                code: CoreError::from(error)
+                    .storage_code()
+                    .unwrap_or(StorageCode::Io),
+            },
+        }
     }
 }
 

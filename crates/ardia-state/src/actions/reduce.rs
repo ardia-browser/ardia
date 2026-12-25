@@ -8,6 +8,13 @@ impl Tx<'_> {
             return Ok(());
         }
         let clear_origins = self.affected_origin_tabs(&action);
+        if matches!(
+            action,
+            Action::MoveGroupToProfile { .. } | Action::MoveGroupToWindow { .. }
+        ) {
+            self.clear_split_origins_for(&clear_origins);
+            return self.run(action);
+        }
         self.run(action)?;
         self.clear_split_origins_for(&clear_origins);
         Ok(())
@@ -20,7 +27,9 @@ impl Tx<'_> {
             ));
         }
         let inserted = match &action {
-            Action::NewTab { window, tab } if tab.background && tab.opener.is_none() => {
+            Action::NewTab { window, tab }
+                if tab.background && tab.opener.is_none() && tab.group.is_none() =>
+            {
                 Some(window.clone())
             }
             _ => None,
@@ -66,7 +75,7 @@ impl BrowserState {
         tx.run_with_split_origins(action)?;
         let out = std::mem::take(&mut tx.out);
         if activation && out.changes.tabs.len() == 1 && out.changes.cosmetic_only {
-            let out = next.finish_settling(self, now, out, true);
+            let out = next.finish_settling(self, now, out, None);
             return Ok((next, out));
         }
         let moved = std::mem::take(&mut tx.sidebar_moves);

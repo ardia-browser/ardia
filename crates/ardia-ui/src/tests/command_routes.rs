@@ -12,10 +12,7 @@ use crate::msg::RenameTarget;
 use crate::window::command_home::{CommandHome, home};
 
 fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.run_command(id, window, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
     cx.run_until_parked();
 }
 
@@ -90,7 +87,8 @@ fn assert_commands_run_where_their_home_says(cx: &mut TestAppContext, shard: usi
                 | Command::Minimize
                 | Command::Zoom
                 | Command::ToggleFullScreen
-        ) {
+        ) || command.refusal().is_some()
+        {
             continue;
         }
         let browser = Browser::open(cx);
@@ -107,6 +105,39 @@ fn assert_commands_run_where_their_home_says(cx: &mut TestAppContext, shard: usi
         wrong.is_empty(),
         "commands whose window handling disagrees with their home: {wrong:?}"
     );
+}
+
+#[gpui::test]
+fn each_platform_refuses_its_missing_commands_with_a_reason_and_no_effect(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://routes.example/page");
+    for platform in crate::platform::Platform::ALL {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        for command in Command::ALL {
+            let Some(reason) = command.refusal_on(platform) else {
+                continue;
+            };
+            let before = browser.state();
+            browser.host.take_calls();
+            run(&browser, cx, command.id());
+            let after = browser.state();
+            let toasts = |state: &ardia_state::BrowserState| {
+                state
+                    .window(browser.window.as_str())
+                    .map(|w| w.chrome.toasts.clone())
+                    .unwrap_or_default()
+            };
+            assert_eq!(
+                toasts(&after).back().map(|toast| toast.message.clone()),
+                Some(crate::i18n::t(reason).to_owned()),
+                "{platform:?} {}",
+                command.id()
+            );
+            assert_eq!(app_commands_sent(&browser), Vec::<String>::new());
+            assert_eq!(after.settings, before.settings, "{platform:?} {command:?}");
+            assert_eq!(after.tabs, before.tabs, "{platform:?} {command:?}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -166,14 +197,7 @@ fn jump_to_selection_asks_the_page(cx: &mut TestAppContext) {
 fn move_to_profile_from_the_menu_moves_the_tab(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://routes.example/page");
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     let work = browser
         .state()
         .profile_order
@@ -186,14 +210,11 @@ fn move_to_profile_from_the_menu_moves_the_tab(cx: &mut TestAppContext) {
         })
         .cloned()
         .expect("a work profile");
-    browser.act(
+    browser.set_popover(
         cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(ardia_state::windows::Popover::Custom(format!(
-                "command:moveTabToProfile:{work}"
-            ))),
-        },
+        Some(ardia_state::windows::Popover::Custom(format!(
+            "command:moveTabToProfile:{work}"
+        ))),
     );
     let moved = browser
         .state()
@@ -216,22 +237,10 @@ fn move_to_window_runs_in_the_window(cx: &mut TestAppContext) {
 
 fn selected_pair(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId, TabId) {
     let tile = browser.new_tab(cx, "https://tile.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![tile.clone(), a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![tile.clone(), a.clone(), b.clone()]);
     (tile, a, b)
 }
 
@@ -278,14 +287,7 @@ fn a_new_group_with_tabs_in_the_top_strip_skips_the_inline_rename(cx: &mut TestA
 fn new_tab_in_group_opens_the_new_tab_bar_aimed_at_the_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.example/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![a.clone()],
-            name: "Reading".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![a.clone()], "Reading", false);
     let group = browser
         .state()
         .group_of(a.as_str())
@@ -312,4 +314,93 @@ fn new_tab_in_group_opens_the_new_tab_bar_aimed_at_the_group(cx: &mut TestAppCon
         .window(browser.window.as_str())
         .is_some_and(|w| w.chrome.command_bar.open);
     assert!(!open, "the shortcut toggles the bar closed again");
+}
+
+fn new_tab_enter() -> &'static str {
+    if ardia_state::shortcuts::Platform::current().is_mac() {
+        "cmd-enter"
+    } else {
+        "alt-enter"
+    }
+}
+
+fn folder_with_a_current_tab(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    opens: &str,
+) -> (TabId, ardia_state::GroupId) {
+    settings(
+        browser,
+        cx,
+        SettingsPatch::new()
+            .set("newTabOpens", opens)
+            .set("newTabPosition", "nextToCurrent"),
+    );
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.group_tabs(cx, vec![a.clone(), b], "Reading", false);
+    browser.activate_tab(cx, &a);
+    let state = browser.state();
+    let group = state.group_of(a.as_str()).expect("a folder").id.clone();
+    (a, group)
+}
+
+fn sits_below_in_the_folder(browser: &Browser, current: &TabId, group: &ardia_state::GroupId) {
+    let new = browser.active();
+    let state = browser.state();
+    let tabs = &state.windows[&browser.window].tab_ids;
+    let at = tabs.iter().position(|t| t == current).expect("listed");
+    assert_eq!(tabs.get(at + 1), Some(&new));
+    assert_eq!(state.group_of(new.as_str()).map(|g| &g.id), Some(group));
+}
+
+#[gpui::test]
+fn new_tab_below_the_current_tab_opens_inside_its_folder(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (current, group) = folder_with_a_current_tab(&browser, cx, "page");
+    browser.keys(cx, "cmd-t");
+    sits_below_in_the_folder(&browser, &current, &group);
+}
+
+#[gpui::test]
+fn a_new_tab_bar_pick_below_the_current_tab_opens_inside_its_folder(cx: &mut TestAppContext) {
+    for keys in ["enter", new_tab_enter()] {
+        let browser = Browser::open(cx);
+        let (current, group) = folder_with_a_current_tab(&browser, cx, "commandBar");
+        browser.keys(cx, "cmd-t");
+        browser.typed(cx, "https://picked.example/");
+        browser.keys(cx, keys);
+        assert_ne!(browser.active(), current, "{keys}");
+        sits_below_in_the_folder(&browser, &current, &group);
+    }
+}
+
+#[gpui::test]
+fn a_second_tab_from_a_blank_new_tab_opens_inside_the_same_folder(cx: &mut TestAppContext) {
+    for opens in ["page", "commandBar"] {
+        let browser = Browser::open(cx);
+        let (_, group) = folder_with_a_current_tab(&browser, cx, "page");
+        browser.keys(cx, "cmd-t");
+        let blank = browser.active();
+        if opens == "commandBar" {
+            settings(&browser, cx, SettingsPatch::new().set("newTabOpens", opens));
+            browser.keys(cx, "cmd-t");
+        }
+        browser.typed(cx, "https://second.example/");
+        browser.keys(cx, new_tab_enter());
+        assert_ne!(browser.active(), blank, "{opens}");
+        sits_below_in_the_folder(&browser, &blank, &group);
+    }
+}
+
+#[gpui::test]
+fn a_new_tab_asked_for_from_the_address_field_stays_out_of_the_folder(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let (current, _) = folder_with_a_current_tab(&browser, cx, "commandBar");
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "https://typed.example/");
+    browser.keys(cx, new_tab_enter());
+    let new = browser.active();
+    assert_ne!(new, current);
+    assert!(browser.state().group_of(new.as_str()).is_none());
 }

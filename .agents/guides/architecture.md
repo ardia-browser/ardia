@@ -16,9 +16,10 @@ Ardia is a desktop and mobile browser aiming for full feature and visual parity 
   - `ardia-profile`: timing probes and profiler helpers.
   - `ardia-shell`: Plugins v3 programmable shell, standalone of `ardia-ui`/`ardia-app`: a QuickJS VM per runtime on its own worker thread (100 ms turn watchdog, heap limit), in-process `oxc` TS/TSX transpile, the interned class-string/fluent style compiler, owned `Snapshot` arenas, the total `Snapshot` -> GPUI materializer (`ShellView`), `HostModule`s, the `NativeWidgetRegistry`, and the `ardia-shell.d.ts` generator.
   - `ardia-engine`: bridge to ArdiaCore (`build.rs` compiles `src/macos/bridge.mm` against `engine/ardiacore/src/ardia/core/public/ArdiaCore.h`; `commands.rs` call table; `events.rs` events; `src/page_script.js` Chromium page script). `--mock-engine` (`ARDIA_MOCK_ENGINE=1`) runs the UI without Chromium.
+  - `ardia-engine-ipc`: phase 1 of running Chromium out of process ([`spec/engine/out-of-process-architecture.md`](../../spec/engine/out-of-process-architecture.md)): binary framing, typed commands/events and `SurfaceHandle`s, `EngineEpoch` fencing, the `Supervisor` state machine, the process-group/Job-Object adapter and the non-blocking `EngineClient` (no blocking call exists on it; `engine-ipc-client-blocking` ast-grep rule). Not wired into the app yet.
 - **ArdiaCore (`engine/`)**: Chromium framework with Ardia's native layer linked in. Chromium owns the process (`NSApp` is `BrowserCrApplication`) and the app runs inside its run loop. Passwords, autofill, extensions, zoom, and search engines call Chrome's services directly through `//chrome/browser/ardia` (`engine/chromium`), exported as plain C (`ac_*`); ArdiaCore's window/tab layer is `//ardia/core` (`engine/ardiacore`). Never script `chrome://` pages.
-- **Shared cores**: `packages/core` (pure TS omnibox parsing and suggestions, shared with phone), `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
-- **Phone (`apps/phone`, `packages/phone`)**: Expo app for iPhone and Android with its own lockfile and native Swift/Kotlin modules. See `apps/phone/AGENTS.md`.
+- **Shared cores**: `packages/core` (the bang and TLD lists the Rust omnibox embeds, plus the small TS helpers the site, dashboard and release scripts import), `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
+- **Mobile (`apps/iphone`, `apps/android`, `packages/phone`)**: native SwiftUI iPhone app and native Compose Android app backed by the shared Rust core (`crates/ardia-mobile`). See `apps/iphone/AGENTS.md` and `apps/android/README.md`.
 - **Site, docs, dashboard, videos**: `apps/site` (ardia.dev, Astro), `apps/docs` (ardia.dev/docs, Doccupine), `apps/dashboard` (telemetry and triage), `apps/videos` (Remotion), `infra/` (deploy configs), `extras/` (Raycast extension).
 - **CLI**: the `ardia` command lives in `ardia-browser/plugins` (`plugins/cli`), pinned in `apps/browser/official-plugins.json` as the Command Line plugin.
 - **Patched npm dependencies**: live in `patches/` (`patchedDependencies` in `pnpm-workspace.yaml`). To edit one: `pnpm patch <pkg>@<version> --edit-dir <scratch>`, edit, then `scripts/agent/locked pod -- pnpm patch-commit <scratch>` and inspect the diff (drop bogus `deleted file` entries if pnpm emits them, then reinstall under the same lock).
@@ -30,9 +31,10 @@ Engine files live in `engine/ardiacore/src/ardia/core` (desktop calls through `c
 | Concern | Engine | Desktop (GPUI) |
 | --- | --- | --- |
 | Windows, tab ownership | `ac_browser.h` (`WindowHost` in `ac_window_host*.mm`, `ACWebContentsDelegate` in `ac_web_contents_delegate.mm`, `TabBridge` in `ac_tab_bridge*.mm`), `ac_browser_window*.mm` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-app/src/tab_lifecycle.rs` |
+| Profile lifetime | `ac_window_host.mm` `HoldActiveProfile`: a regular profile's empty Chromium `Browser` closes with its last tab, so each user `WindowHost` holds a `kBrowserWindow` `ScopedProfileKeepAlive` for its active profile, or Chromium's `DestroyProfileOnBrowserClose` unloads the profile and stops its extension service workers; idle unload, profile deletion and engine shutdown release it with `WindowHost::ReleaseProfileKeepAlives` (`engine/patches/build/tests/test_browser_lifetime.py`) | `crates/ardia-app/src/idle_profiles.rs` |
 | Tab activation | `ardiacore_window.mm` `-activateTab:`, `ac_window_host_tabs.mm` `ActiveTabChanged` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-engine/src/commands.rs` |
-| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/ardia-app/src/cli.rs`, `crates/ardia-app/src/boot.rs` |
-| Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `crates/ardia-app/src/acted_full_screen.rs`, `crates/ardia-app/src/full_screen_menu_bar.rs` |
+| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/ardia-app/src/cli/mod.rs`, `crates/ardia-app/src/boot.rs` |
+| Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `crates/ardia-app/src/acted_full_screen.rs`, `crates/ardia-app/src/full_screen_menu_bar/mod.rs` |
 | Picture in Picture | `ac_picture_in_picture.mm`; background instances hide in-process PiP windows with `ac_invisible_window.mm`, whose `alphaValue` KVO pin unregisters on `NSWindowWillCloseNotification`; Dia controls in `engine/chromium/.../ardia/pip/`; auto-PiP hook in `engine/ardiacore/apply.sh` | `crates/ardia-app/src/media/pip.rs`, `crates/ardia-app/src/pip_activation.rs`, `crates/ardia-engine/src/macos/pip/ArdiaPiPController.mm` |
 | Passwords and autofill | `ac_password_prompt.mm`, `ac_browser_window.h` (`ACAutofillBubbleHandler`), `ac_autofill_trigger.mm` | `crates/ardia-app/src/prompts.rs`, `crates/ardia-app/src/webkit/autofill.rs` |
 | Screen and tab sharing | `ardiacore_tab_media.mm` (`TabSharingDelegateFor`), `ac_desktop_capture.mm` | `crates/ardia-app/src/screen_share.rs`, `crates/ardia-app/src/screen_share/bar.rs`, `crates/ardia-app/src/screen_share/popups.rs` |
@@ -48,11 +50,62 @@ Engine files live in `engine/ardiacore/src/ardia/core` (desktop calls through `c
 - **Adding to `ArdiaCore.h`**: one form per call; declare category methods in that category; new exported classes must match `ArdiaCore*` (`ardiacore.exports`). App and engine ship together so call new selectors directly (no `respondsToSelector:`).
 - **Adding an `ac_*` engine call**:
   1. Write `AC_PROFILE_CALL(ac_<domain>_<verb>)` (or `AC_ARGS_CALL`) in `engine/chromium/src/chrome/browser/ardia/ac_<domain>.cc` (add new files to `BUILD.gn`; `ac_engine.exports` exports every `ac_*`). Private-window calls carry `offTheRecord: true` and are refused unless marked `ardia::OffTheRecord::kAllow`.
-  2. Verify patch series (`scripts/engine/series-zero-fuzz.py --platform all`) and validate on Engine CI (`.agents/guides/engine.md`; optional local rebuild via `scripts/agent/engine-build`).
+  2. Verify patch series (`scripts/engine/series-zero-fuzz.py --platform all`) and validate on Engine CI (`.agents/guides/engine.md`).
   3. Wire into `crates/ardia-engine` (`commands.rs`, `src/macos/bridge.mm`, `desktop.rs`, `mock.rs`).
-- **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-webkit/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
+- **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-webkit/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input). When the macOS script starts, Chromium hasn't added the objects only secure pages get yet (`MediaKeySystemAccess`, `Notification`, `ServiceWorkerRegistration`): read them later, like `watchKeys` and `installNotifications` do (#14949). `page_script.test.mjs` fails when the script reads one of its listed objects at the start.
 - **Keyboard shortcuts**: macOS menu and defaults live in `crates/ardia-state/src/commands.rs`, `crates/ardia-ui/src/keybindings.rs`, and `crates/ardia-app/src/app_commands.rs`.
 - **High-contention shared files**: re-read right before editing and keep edits small and additive in `crates/ardia-app/src/app_commands.rs`, `crates/ardia-app/src/control_protocol.rs`, `crates/ardia-state/src/settings.rs`, `crates/ardia-theme/src/tokens.rs`, `ArdiaCore.h`, `ardiacore_*.mm`, `ac_browser*.mm`.
+
+## Adding a feature once
+
+A feature is written once and works on macOS, Linux and Windows. Only a system call or a file format of the OS may differ.
+
+**Where the code goes**
+1. Rules, state, timing and wording go in shared code: `ardia-state`, `ardia-ui`, or a module of `ardia-app` with no OS in it.
+2. Something the OS must do or tell us goes in an adapter: one small file per OS with the same functions. It reads or calls, and decides nothing.
+3. What an OS offers is a named capability in `crates/ardia-platform` or `crates/ardia-state/src/platform.rs`. Wording per OS is in `platform_copy.rs`, keys are in `shortcuts.rs`. Shared code asks these and never asks which OS it runs on.
+
+**First check that you need an adapter.** Importing the search engine from another browser (#13515) had a macOS file and an empty file for the others. It only read an SQLite file, which works everywhere. The fix is one shared function and no adapter.
+
+**When you do need one**, busy tab warnings (#13514) show the shape. When a tab counts as busy is shared, in `busy_tabs.rs`. Each OS only answers "how much processor time did each page process use?", in `child_cpu/{macos,linux,windows}.rs`: from `libproc` on macOS, `/proc` on Linux and `GetProcessTimes` on Windows.
+
+In `ardia-app`, `src/platform/{macos,linux,windows}.rs` each name their own file:
+
+```rust
+#[path = "../child_cpu/linux.rs"]
+pub(crate) mod child_cpu;
+```
+
+In other crates, choose the file on the module, and name all three:
+
+```rust
+#[cfg_attr(target_os = "macos", path = "reading/macos.rs")]
+#[cfg_attr(target_os = "linux", path = "reading/linux.rs")]
+#[cfg_attr(windows, path = "reading/windows.rs")]
+mod reading;
+```
+
+A function missing from one file is then a compile error, which is the point. So:
+- No shared empty file for "the other systems".
+- No default methods or constants in a trait written once per OS.
+
+**When an OS can't do it**
+- Set its column in `spec/feature-matrix.json` to `tracked:#N`, or `not-applicable:<reason>` if it never can. Name what is missing under `needs`.
+- Don't offer it there, or refuse with a message the person sees. Never return quietly. Commands have a table for this, `crates/ardia-state/src/commands/availability.rs`: Share isn't offered on Linux (#13739).
+- If an empty function is really harmless, list it in `spec/desktop-stubs/` with the reason.
+
+**Tests** for the shared rules pass readings in and run on every OS. Each adapter has one small test that makes the real call.
+
+**What fails if you forget**
+
+| You wrote | Check | Fix |
+| --- | --- | --- |
+| `cfg(unix)`, `cfg!(windows)`, `OsKind::current()`, `.is_mac()` or `PLATFORM` in shared code | `os-split-outside-adapter` in `scripts/lint-patterns.sh` | adapter file or named capability |
+| a default in a trait written once per OS | `adapter-trait-default` in the same script | write it for every OS |
+| an empty function for Linux or Windows | "Un-baselined non-macOS stub" from `scripts/parity-check.mjs` | implement it, or list it with a reason |
+| a matrix row that claims a stub works | "Silent no-op" from the same script | set `tracked:#N` |
+
+Old cases are held in `tools/lint-rules/ratchet.txt` (`native`: needs the OS, `history`: could be shared today) and `tools/lint-rules/adapter-traits.json`. Both only shrink.
 
 ## Product Design Decisions
 

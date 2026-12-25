@@ -195,11 +195,16 @@ impl AppCoordinator {
             return;
         }
         let tab = tab.clone();
+        let reread = move |me: &AppCoordinator| me.reread_picture_theme(&tab, me.engine_tab(&tab));
+        #[cfg(test)]
+        if crate::held_clock_tests::holds() {
+            return crate::held_clock_tests::hold_for(self.weak(), SHOWN_PICTURE_DELAY, reread);
+        }
         self.later_under(
             "ardia-picture-theme",
             crate::counted::token(),
             SHOWN_PICTURE_DELAY,
-            move |me| me.reread_picture_theme(&tab, me.engine_tab(&tab)),
+            reread,
         );
     }
 
@@ -403,6 +408,13 @@ mod tests {
             theme.picture
         }
 
+        fn generation(&self) -> u64 {
+            self.world.app.bridge.lock().tab_runtime[&self.tab]
+                .engine
+                .theme
+                .picture
+        }
+
         fn picture_arrives(&self, generation: u64) {
             let hero = strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]);
             self.world
@@ -448,22 +460,31 @@ mod tests {
     #[test]
     fn a_page_that_comes_back_from_under_an_internal_page_has_its_picture_read_again() {
         let covered = Covered::reporting(PICTURE);
+        let clock = crate::held_clock_tests::HeldClock::start();
         let before = covered.starts_reading();
         covered.opens_history();
         covered.opens_history();
         covered.picture_arrives(before);
         assert!(!covered.has_picture());
+        let others = clock.waiting();
         assert!(covered.world.app.back_from_internal_page(&covered.tab));
         assert!(covered.has_picture());
+        let back = covered.generation();
+        assert_ne!(back, before);
+        let reads = usize::from(AppCoordinator::USES_PAGE_SCRIPT_TINT);
+        assert_eq!(clock.waiting(), others + reads, "the read is scheduled");
+        clock.advance(SHOWN_PICTURE_DELAY);
+        assert_eq!(covered.generation() != back, reads == 1, "and it starts");
         let again = covered.starts_reading();
-        assert_ne!(again, before);
         covered.picture_arrives(again);
         assert_eq!(covered.color(), Some(HERO));
 
         let plain = Covered::reporting(r##"{"color":"#1a2081"}"##);
         plain.opens_history();
+        let others = clock.waiting();
         assert!(plain.world.app.back_from_internal_page(&plain.tab));
         assert!(!plain.has_picture(), "a page without a picture gets none");
+        assert_eq!(clock.waiting(), others, "and no read");
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
 use ardia_fs::opened_file::{self, Links, Opened};
-use ardia_state::BrowserState;
 use ardia_state::sync_engine::sync_core::new_file_id;
+use ardia_state::{BrowserState, BrowserStore};
 use ardia_sync_protocol::local_files::{
     FileRecord, FileType, MAX_FILE_BYTES, clean_name, is_blob_id, shareable_place,
 };
@@ -209,23 +209,34 @@ pub fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
         .collect()
 }
 
-pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
+pub fn remove_unused_copies(data_dir: &Path, store: &BrowserStore) {
     let Ok(folders) = std::fs::read_dir(data_dir.join(CACHE_FOLDER)) else {
         return;
     };
-    let wanted = blobs_in_use(state);
-    for folder in folders.flatten() {
-        for file in std::fs::read_dir(folder.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let name = file.file_name();
-            let blob = name.to_str().and_then(|name| name.split('.').next());
-            if !blob.is_some_and(|blob| wanted.contains(blob)) {
-                let _ = std::fs::remove_file(file.path());
+    let folders: Vec<PathBuf> = folders.flatten().map(|folder| folder.path()).collect();
+    let wanted = blobs_in_use(&store.snapshot());
+    let unused: Vec<PathBuf> = folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|files| files.flatten().map(|file| file.path()))
+        .filter(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            !name
+                .and_then(|name| name.split('.').next())
+                .is_some_and(|blob| wanted.contains(blob))
+        })
+        .collect();
+    if unused.is_empty() {
+        return;
+    }
+    store.when_session_saved(move |saved| {
+        if saved {
+            for path in &unused {
+                let _ = std::fs::remove_file(path);
+            }
+            for folder in &folders {
+                let _ = std::fs::remove_dir(folder);
             }
         }
-        let _ = std::fs::remove_dir(folder.path());
-    }
+    });
 }

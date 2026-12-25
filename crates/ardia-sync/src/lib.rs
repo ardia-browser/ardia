@@ -778,7 +778,7 @@ impl SyncEngine {
                     });
             }
             self.settle_settings_without_sync();
-            local_files::remove_unused_copies(&self.data_dir, &self.host.state());
+            local_files::remove_unused_copies(&self.data_dir, self.host.store());
             self.publish(None);
         }
     }
@@ -1913,7 +1913,7 @@ impl SyncEngine {
                 }
             }
         }
-        local_files::remove_unused_copies(&self.data_dir, &self.host.state());
+        local_files::remove_unused_copies(&self.data_dir, self.host.store());
         Ok(pending)
     }
 

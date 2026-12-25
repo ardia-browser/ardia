@@ -949,6 +949,9 @@ impl<'a> Tx<'a> {
             }
             Action::ForgetEngineRemovals { ids } => self.forget_engine_removals(ids),
             Action::ClearDownloads { window } => self.clear_downloads(window),
+            Action::ClearDownloadAddresses { profile, since } => {
+                self.clear_download_addresses(&profile, since)
+            }
             Action::RecordVisit {
                 profile,
                 url,

@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+mod addresses;
 #[cfg(unix)]
 #[path = "downloads/unix.rs"]
 mod platform;

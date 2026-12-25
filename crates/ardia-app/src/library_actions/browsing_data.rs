@@ -12,6 +12,7 @@ pub fn browsing_data_kinds(request: &ClearBrowsingData) -> Vec<BrowsingDataKind>
     let mut kinds = Vec::new();
     if request.history {
         kinds.push(BrowsingDataKind::History);
+        kinds.push(BrowsingDataKind::Downloads);
     }
     if request.site_data {
         kinds.push(BrowsingDataKind::SiteData);
@@ -113,6 +114,14 @@ impl AppCoordinator {
         }
     }
 
+    fn forget_download_addresses(&self, profile: &ProfileId, since: Option<ardia_state::Millis>) {
+        self.dispatch_quietly(Action::ClearDownloadAddresses {
+            profile: profile.clone(),
+            since,
+        });
+        self.store().flush_soon();
+    }
+
     pub fn clear_browsing_data_for(
         &self,
         profile: ProfileId,
@@ -178,6 +187,11 @@ impl AppCoordinator {
                 Some(settled) => settled.await,
                 None => true,
             };
+            if request.history
+                && let Some(me) = me.upgrade()
+            {
+                me.forget_download_addresses(&profile, request.since);
+            }
             let cleared = engine_side.map(|(engine, engine_profile)| {
                 engine.clear_browsing_data(engine_profile, &kinds, since)
             });

@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use ardia_app::CoordinatorConfig;
 use ardia_engine::mock::MockCall;
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId, EventBus, MockBrowserEngine};
+use ardia_engine::{
+    BrowserEngine, DownloadEvent, EngineEvent, EngineTabId, EventBus, MockBrowserEngine,
+};
 use ardia_state::DataDir;
 use ardia_state::actions::Action;
 use ardia_state::persistence::session::LoadOptions;
@@ -588,4 +590,118 @@ fn opening_the_downloads_page_asks_the_engine_again() {
         |h| listed(h).len() == 4,
         "the panel opened beside the page never asked again",
     );
+}
+
+fn addresses(h: &Harness) -> Vec<(String, bool)> {
+    h.state()
+        .downloads
+        .items()
+        .iter()
+        .map(|d| (d.id.to_string(), !d.url.is_empty()))
+        .collect()
+}
+
+fn clear_history_since(h: &Harness, since: Option<i64>) {
+    let mut reply = ardia_ui::UiHost::clear_browsing_data(
+        h.app.as_ref(),
+        h.profile(),
+        ardia_ui::ClearBrowsingData {
+            history: true,
+            site_data: false,
+            since,
+            started_at: ardia_state::store::now_ms(),
+        },
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        h.pump();
+        match reply.try_recv() {
+            Ok(Some(cleared)) => break assert!(cleared, "the clear failed"),
+            Ok(None) => assert!(Instant::now() < deadline, "the clear never ended"),
+            Err(gone) => panic!("the clear was dropped: {gone}"),
+        }
+    }
+    for _ in 0..4 {
+        h.pump();
+    }
+}
+
+fn saved_list(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("downloads.json")).expect("the saved list")
+}
+
+#[test]
+fn clearing_history_forgets_download_addresses_in_both_lists_and_keeps_the_rows() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new((0..4).map(row).collect::<Vec<_>>()));
+    let expected = [
+        (guid(3), false),
+        (guid(2), false),
+        (guid(1), true),
+        (guid(0), true),
+    ];
+    {
+        let h = launch(dir.path(), &history);
+        settle(&h, |h| listed(h).len() == 4, "the history never came");
+        clear_history_since(&h, Some(1_795_614_276_483));
+        assert_eq!(addresses(&h), expected);
+        assert_eq!(
+            *history.lock(),
+            [row(0), row(1)],
+            "the engine keeps only what started before the chosen time"
+        );
+        relist_after_lost_events(&h);
+        assert_eq!(addresses(&h), expected, "a relist changes nothing");
+        assert!(h.app.store().flush(Duration::from_secs(5)));
+    }
+    let saved = saved_list(dir.path());
+    assert!(saved.contains("files.example/1.bin"));
+    assert!(!saved.contains("files.example/2.bin"), "{saved}");
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| lists(h) > 0, "never listed");
+    assert_eq!(addresses(&h), expected, "the next launch shows the same");
+}
+
+#[test]
+fn a_running_download_loses_its_address_at_once_and_its_engine_record_when_it_ends() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut running = row(0);
+    running["state"] = json!("downloading");
+    let history = Arc::new(Mutex::new(vec![running.clone()]));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| listed(h).len() == 1, "the download never came");
+    clear_history_since(&h, None);
+    assert_eq!(addresses(&h), [(guid(0), false)]);
+    assert_eq!(history.lock().len(), 1, "a running download keeps running");
+    let report = |state: &str| {
+        let mut item = running.clone();
+        item["state"] = json!(state);
+        *history.lock() = vec![item.clone()];
+        h.engine.emit(EngineEvent::Download(DownloadEvent::Changed {
+            profile: Some("/mock/Default".into()),
+            item: Box::new(serde_json::from_value(item).expect("an item")),
+        }));
+        for _ in 0..4 {
+            h.pump();
+        }
+    };
+    report("downloading");
+    assert_eq!(addresses(&h), [(guid(0), false)]);
+    assert_eq!(history.lock().len(), 1);
+    report("finished");
+    settle(
+        &h,
+        |_| history.lock().is_empty(),
+        "the engine kept the address of a download that ended",
+    );
+    h.engine.emit(EngineEvent::Download(DownloadEvent::Removed {
+        profile: Some("/mock/Default".into()),
+        id: guid(0),
+        off_the_record: false,
+    }));
+    for _ in 0..4 {
+        h.pump();
+    }
+    assert_eq!(addresses(&h), [(guid(0), false)], "the row stays");
+    assert!(h.state().downloads.engine_removals().is_empty());
 }

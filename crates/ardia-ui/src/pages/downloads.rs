@@ -17,8 +17,8 @@ use gpui::{
     div, img, prelude::*,
 };
 
-use super::history_model::{host_label, matches_query};
-use super::links::{OpenMode, open_url};
+use super::history_model::matches_query;
+use super::links::site_link;
 use super::shell::{PAGE_WIDTH, page_frame_with, page_header};
 use crate::host::{HostCommand, NativeMenuItem, UiHost};
 use crate::look::Palette;
@@ -251,7 +251,9 @@ pub fn download_menu(
         ]
     };
     items.push(NativeMenuItem::separator());
-    items.push(NativeMenuItem::new("copy", "Copy Link", "link"));
+    items.push(
+        NativeMenuItem::new("copy", "Copy Link", "link").enabled(!download.address_cleared()),
+    );
     items.push(NativeMenuItem::separator());
     items.push(
         NativeMenuItem::new("remove", "Remove from List", "minus.circle").enabled(!downloading),
@@ -536,8 +538,15 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
     } else {
         SharedString::from(download.filename.clone())
     };
-    let opened = ctx.clone();
-    let source = download.url.clone();
+    let source_id = SharedString::from(format!("download-source:{id}"));
+    let source = site_link(
+        source_id,
+        &download.url,
+        &p,
+        &ctx.host,
+        &ctx.window,
+        &ctx.tab,
+    );
     let file_icon = ctx.host.file_icon(
         if download.path.is_empty() {
             if download.filename.is_empty() {
@@ -706,23 +715,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
                         .when(!exists, |this| this.line_through())
                         .child(filename.truncate()),
                 )
-                .child(
-                    PushButton::subtle_link(
-                        SharedString::from(format!("download-source:{id}")),
-                        SharedString::from(host_label(&download.url)),
-                        &p,
-                        move |_, _, _| {
-                            open_url(
-                                &opened.host,
-                                &opened.window,
-                                &opened.tab,
-                                &source,
-                                OpenMode::Foreground,
-                            )
-                        },
-                    )
-                    .truncate(),
-                )
+                .children(source)
                 .when(downloading && !blocked, |this| {
                     this.child(
                         div()
@@ -997,6 +990,52 @@ mod tests {
             kept.last().unwrap().title,
             crate::platform_copy::MOVE_TO_TRASH
         );
+    }
+
+    #[gpui::test]
+    fn a_download_without_its_address_keeps_its_card_and_offers_no_link(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::InWindow;
+        use gpui::accesskit::Role;
+
+        let copy_link = |download: &Download| {
+            let menu = download_menu(download, true, false);
+            menu.iter()
+                .find(|item| item.id == "copy")
+                .expect("the menu keeps its item")
+                .enabled
+        };
+        let browser = crate::tests::support::Browser::open(cx);
+        for (name, url) in [
+            ("kept.zip", "https://files.example/kept.zip"),
+            ("forgotten.zip", ""),
+        ] {
+            let mut item = download(DownloadState::Finished);
+            item.id = DownloadId::new(name);
+            item.filename = name.into();
+            item.url = url.into();
+            assert_eq!(copy_link(&item), !url.is_empty());
+            browser.upsert_download(cx, item);
+        }
+        browser.new_tab(cx, "ardia://downloads");
+        browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+        browser.redraw(cx);
+        cx.in_window(browser.handle.into(), |_, window, _| {
+            let tree = window.a11y_tree_for_tests().expect("downloads tree");
+            let count = |role: Role, label: &str| {
+                tree.nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.role() == role && node.label().unwrap_or_default() == label
+                    })
+                    .count()
+            };
+            assert_eq!(count(Role::Group, "kept.zip"), 1);
+            assert_eq!(count(Role::Group, "forgotten.zip"), 1);
+            assert_eq!(count(Role::Link, "files.example"), 1);
+            assert_eq!(count(Role::Link, ""), 0, "an empty link nobody can see");
+        });
     }
 
     #[test]

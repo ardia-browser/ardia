@@ -792,7 +792,7 @@ impl SyncEngine {
         let Some(keys) = self.keys.keys() else {
             return false;
         };
-        let Some(handle) = self.store.clone() else {
+        let Some(handle) = self.store_in_use() else {
             return false;
         };
         let mut inner = self.inner.lock();
@@ -2301,9 +2301,8 @@ impl SyncEngine {
 
     fn confirm_saved(&self) -> Result<(), String> {
         let confirmed = || {
-            let inner = self.inner.lock();
-            let store = inner.writer.handle().or(self.store.as_ref());
-            store.is_none_or(|store| store.lock().synced())
+            self.store_in_use()
+                .is_none_or(|store| store.lock().synced())
         };
         if confirmed() {
             return Ok(());

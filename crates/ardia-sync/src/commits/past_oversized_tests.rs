@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::settings_commit_tests::{CappedReads, engine, pend_a_bulk_scope_change};
-use crate::store::store_root;
+use crate::store::{OpenError, SyncStore, store_root};
 use crate::{Durable, RealFs, SyncEngine, SyncState};
 
 const CAP: u64 = 64 * 1024;
@@ -169,4 +169,55 @@ fn turning_recovered_sync_off_twice_says_so_while_the_disk_has_not_confirmed_it(
     }
     grown.fs.confirm_only_the_state_now_in(None);
     on.stop_checked(false).unwrap();
+}
+
+#[test]
+fn quitting_after_a_recovery_lets_go_of_the_state() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let on = stuck(&grown);
+    on.turn_on(&path(&grown.folder)).unwrap();
+    let open = || SyncStore::open(grown.data.path(), grown.fs.clone());
+    assert!(matches!(open(), Err(OpenError::Busy)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    assert!(on.shutdown_by(deadline).succeeded);
+    assert!(open().is_ok_and(|store| store.initialized()));
+}
+
+#[test]
+fn recovered_sync_can_be_unlocked_again_without_a_relaunch() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let on = stuck(&grown);
+    on.turn_on(&path(&grown.folder)).unwrap();
+    let device = on.doc.lock().device_id.clone().unwrap();
+    assert!(on.unlock(&device));
+    on.run_cycle_now(false, false);
+    assert_eq!(on.status().state, SyncState::Updated);
+}
+
+#[test]
+fn of_two_engines_past_the_same_state_only_the_first_replaces_it() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let (first, second) = (stuck(&grown), stuck(&grown));
+    let ready = |engine: &SyncEngine| {
+        let mut inner = engine.inner.lock();
+        inner
+            .writer
+            .ready_for_setup(grown.data.path(), grown.fs.clone())
+    };
+    ready(&first).unwrap();
+    let refused = ready(&second).unwrap_err();
+    assert!(refused.contains("another copy of Ardia"), "{refused}");
+    assert!(second.turn_on(&path(&grown.folder)).is_err());
+    let handle = first.inner.lock().writer.handle().cloned().unwrap();
+    assert!(!handle.lock().closed());
+    drop(handle);
+    first.inner.lock().writer.settle_past_oversized(false);
+
+    first.turn_on(&path(&grown.folder)).unwrap();
+    assert!(second.turn_on(&path(&grown.folder)).is_err());
+    drop(second);
+    works_and_survives_a_relaunch(&grown, first, &path(&grown.folder));
 }

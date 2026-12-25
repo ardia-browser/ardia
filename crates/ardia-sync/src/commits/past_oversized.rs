@@ -1,8 +1,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::store::{Durable, OpenError, shared_past_oversized};
+use super::super::SyncEngine;
+use super::super::store::{Durable, OpenError, StoreHandle, shared_past_oversized};
 use super::{Based, Writer};
+
+impl SyncEngine {
+    pub(crate) fn store_in_use(&self) -> Option<StoreHandle> {
+        let in_use = self.inner.lock().writer.handle().cloned();
+        in_use.or_else(|| self.store.clone())
+    }
+}
 
 impl Writer {
     pub fn problem(&self) -> Option<String> {

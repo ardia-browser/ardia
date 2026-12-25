@@ -40,25 +40,29 @@ fn registry_key(data_dir: &Path) -> PathBuf {
 }
 
 pub fn shared(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<StoreHandle, OpenError> {
-    shared_from(data_dir, || SyncStore::open(data_dir, fs))
+    shared_from(data_dir, true, || SyncStore::open(data_dir, fs))
 }
 
 pub fn shared_past_oversized(
     data_dir: &Path,
     fs: Arc<dyn Durable>,
 ) -> Result<StoreHandle, OpenError> {
-    shared_from(data_dir, || SyncStore::open_past_oversized(data_dir, fs))
+    shared_from(data_dir, false, || {
+        SyncStore::open_past_oversized(data_dir, fs)
+    })
 }
 
 fn shared_from(
     data_dir: &Path,
+    joins: bool,
     open_store: impl FnOnce() -> Result<SyncStore, OpenError>,
 ) -> Result<StoreHandle, OpenError> {
     let key = registry_key(data_dir);
     let mut open = OPEN.lock();
     let registry = open.get_or_insert_with(HashMap::new);
     registry.retain(|_, (store, _)| store.strong_count() > 0);
-    if let Some((store, closed)) = registry.get(&key)
+    if joins
+        && let Some((store, closed)) = registry.get(&key)
         && !closed.load(std::sync::atomic::Ordering::Acquire)
         && let Some(store) = store.upgrade()
     {

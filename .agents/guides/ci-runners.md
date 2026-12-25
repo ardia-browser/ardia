@@ -193,8 +193,8 @@ execution environment.
   `ardia-state` edit took 105 to 116 seconds to build on 8 vCPUs instead of 39 to 41, and restoring the older 1 GB cache was only
   about 15 seconds faster (#16548).
 - Pull requests restore the Windows test cache that `main` saved, so a push to `main` that changes shared or Windows code
-  runs every Windows test when the last `GPUI Windows (x64)` run on `main` is 30 minutes old or more (`windows-cache` in
-  `gpui.yml`, `--refresh-windows` in `gpui-plan.py`). Before that, most pushes skipped Windows. Pull request builds took
+  runs every Windows test when `main` last saved that cache 30 minutes ago or more (`windows-cache` in
+  `gpui.yml`, `--refresh-windows` in `gpui-plan.py`). The age comes from the `gpui-windows-cache-saved` artifact, uploaded after the save. Before that, most pushes skipped Windows. Pull request builds took
   a median of 144 seconds after 30 minutes or more without a Windows run on `main`, and 95 before that (#16548).
 - On a warm macOS or Windows test build, select `ardia-test-features` alongside the requested packages.
   Focused Windows pushes also need it on a lockfile miss so the next full PR can reuse the saved dependency

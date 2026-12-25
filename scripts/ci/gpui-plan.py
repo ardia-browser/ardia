@@ -1033,7 +1033,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
         if (full or land)
         else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
-    windows_refresh = refresh_windows and any(only[path] in (None, "windows") for path in build_paths)
+    windows_refresh = refresh_windows and any(impacts_platform(path, only, changes, "windows") for path in build_paths)
     windows_tests_run = windows_tests_run or windows_refresh
     windows_any = windows_lint or windows_tests_run
     run_linux_clippy = linux or clippy_only or checks_script
@@ -1107,6 +1107,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None, 
         "windows_unify_crates_csv": ",".join(sorted(windows_unify_names)),
         "windows_lint_crates_csv": lint_crates_csv(windows_lint_names),
         "windows_tests": windows_tests,
+        "windows_refresh": windows_refresh,
         "crates": sorted(packages[p]["name"] for p in selected),
         "crates_csv": lint_crates_csv(linux_lint_names),
         "full": workspace,

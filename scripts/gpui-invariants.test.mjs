@@ -903,7 +903,8 @@ test("a macOS window shows a renewed layer only together with its first frame, a
   const fns = rustFns(maskLiterals(production(read(`${folder}.rs`))));
   const body = (name, has) => fns.find((fn) => fn.name === name && has.test(fn.body)).body;
   assert.match(body("recover_frame_source", /needs_new_layer/), /^[^;]*show_renewed_layer\(&self\.0\);[^]*release_chrome_surfaces\(\)[^]*lock\.stop_display_link\(\);\s*if lock\s*\.silent_links\s*\.needs_new_layer\([^]*?lock\.renew_layer\(\);\s*\}\s*lock\.start_display_link\(&self\.0\);/);
-  assert.match(body("show_renewed_layer", /setLayer/), /layer\.retain\(\)\)\s*\};\s*liquid_glass::with_disabled_actions\([^]*addSublayer\([^]*setLayer: &\*renewed\][^]*if link_can_start \{\s*lock\.start_display_link\(window_state\);/, "setLayer: can call back into the view, which takes the window lock");
+  assert.match(body("show_renewed_layer", /setLayer/), /layer\.retain\(\)\)\s*\};\s*liquid_glass::with_disabled_actions\([^]*addSublayer\([^]*setLayer: &\*renewed\]/, "setLayer: can call back into the view, which takes the window lock");
+  assert.match(body("renew_layer", /forget_layer/), /self\.present_mode\.is_direct\(\)\s*&& self\.renderer\.renew_layer\(\)/, "without direct drawing nothing could draw the first frame while no link may start");
   assert.match(body("draw_scene", /chrome_transaction/), /let material_changes = needs_full_layout\s*\|\| this\.renewed_layer_unseen\b/, "the first frame of a renewed layer presents with the transaction that shows the layer, also when nothing in the scene changed");
   assert.match(body("present_and_place", /show_renewed_layer/), /drop\(this\);\s*show_renewed_layer\(&self\.0\);\s*native_views::apply_layout\(/);
   assert.match(maskLiterals(production(read(`${folder}/deferred_presents.rs`))), /super::show_renewed_layer\(window_state\);\s*super::liquid_glass::with_disabled_actions\(\|\| \{\s*present\.present\(\);/);
@@ -1709,11 +1710,45 @@ test("macOS harness pages never pace the steps a test waits on with a repeating 
     "a harness page is windowless, so WebKit throttles its timers; drive each step from the test with page::evaluate instead of setInterval");
 });
 
+test("every macOS harness check that stands alone can be run by name", () => {
+  const app = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
+  const groups = matches(app, /groups!\[([^\]]*)\]/g).join("");
+  const alone = matches(app, /\bfn (\w+)\(\s*\w+: &mut Run,\s*\w+: &str,?(?:\s*\w+: &Server,?)?\s*\)/g);
+  assert.ok(alone.length >= 8, "the check functions are no longer found");
+  assert.deepEqual(alone.filter((name) => !new RegExp(`\\b${name}\\(`).test(groups)), [], "webkit_native: add the check to a groups! list, so --only can repeat it");
+  const everything = functionBody(app.slice(app.search(/\bpub fn run\(\) -> i32\b/)), "run");
+  const reached = (name, source, macro, runs) => {
+    const lists = matches(source, new RegExp(`\\bconst (\\w+): [^=]+= ${macro}!\\[`, "g"));
+    assert.ok(lists.length >= 2 && lists.length === matches(source, new RegExp(`(\\b${macro}!\\[)`, "g")).length, `${name}: keep every ${macro}! list in a const`);
+    const picked = matches(functionBody(source, "run_only"), /\[([\w\s,]+)\]\s*\.concat\(\)/g).join(",").split(/[\s,]+/);
+    assert.deepEqual(lists.filter((list) => !picked.includes(list)), [], `${name}: add the list to run_only, so --only can repeat its checks`);
+    assert.deepEqual(lists.filter((list) => !runs(list)), [], `${name}: the full run leaves out this list`);
+  };
+  reached("webkit_native", app, "groups", (list) => new RegExp(`\\bin ${list} \\{\\s*group\\(`).test(everything));
+  assert.deepEqual(matches(everything, /\b(\w+)\(\s*&mut run(?:,\s*&(?:base|server))*,?\s*\)/g).filter((name) => name !== "group"), [],
+    "webkit_native: run the check from a groups! list, so --only can repeat it");
+  const attached = withoutComments(read("third_party/gpui/gpui_platform/tests/attached_macos.rs"));
+  const lists = matches(attached, /checks!\[([^\]]*)\]/g).join("");
+  const full = functionBody(attached, "run").split("run_only(&wanted)")[1];
+  reached("attached_macos", attached, "checks", (list) => list === "OWN_THREAD_CHECKS" || full.includes(`${list}.iter().for_each(|(_, check)| check());`));
+  assert.doesNotMatch(full, /\.spawn\(\s*(?:move\s*)?\|/, "attached_macos: give a check that runs on its own thread a name, so --only can repeat it");
+  const direct = [...matches(full, /^\s*(\w+(?:::\w+)*)\([^;]*\);$/gm).filter((name) => !name.startsWith("std::")), ...matches(full, /\.spawn\(\s*(\w+(?:::\w+)*)\s*\)/g)];
+  assert.ok(direct.length >= 6, "the checks outside the lists are no longer found");
+  assert.deepEqual(direct.filter((name) => !new RegExp(`(?<![\\w:])${name}\\s*,`).test(lists)), [], "attached_macos: add the check to a checks! list, so --only can repeat it");
+  const own = matches(attached, /\bconst OWN_THREAD_CHECKS: [^=]+= checks!\[([^\]]*)\]/g)[0].split(",").map((entry) => entry.split("=").at(-1).trim()).filter(Boolean);
+  assert.deepEqual(own.filter((name) => !direct.includes(name)), [], "attached_macos: the full run leaves out this check");
+});
+
 test("a pending WebKit navigation waits for the request before sampling the document", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/webkit_native.rs")));
   const upload = functionBody(source, "uploads_reach_the_page");
   assert.match(upload, /\bwait\([^;]*\bserver\s*\.\s*pending\b[^;]*;[^]*?\bpage::committed_document\(tab\)[^]*?\bpage::stop\(tab\)/,
     "wait for the held request because isLoading can be true before it reaches the server");
+});
+
+test("a launch starts the thread that saves files before anything else, while threads can still start (#16455)", () => {
+  const boot = functionBody(production(read(`${app}/coordinator/launch.rs`)), "boot_session") ?? "";
+  assert.match(boot, /^\{\s*if !ardia_fs::durable::start_saving\(\) \{/, "without a thread, a save writes the file on its caller's thread, which can be the main thread");
 });
 
 function linkTestsStartedWithoutTheRules(text) {

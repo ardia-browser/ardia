@@ -484,6 +484,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_new_watch_starts_a_sync_cycle_long_before_the_regular_one() {
+        let data = tempfile::tempdir().unwrap();
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("Ardia Sync");
+        let (_store, engine) = test_engine(data.path(), "Watcher");
+        engine.turn_on(&folder.to_string_lossy()).unwrap();
+        engine.run_cycle_now(false, false);
+        engine.hold_the_clock();
+        engine.start_loop();
+        let mut quiet = engine.once_the_loop_rests();
+        for _ in 0..20 {
+            engine.move_the_clock(quiet.wakes_in.expect("sync is on"));
+            let before = std::mem::replace(&mut quiet, engine.once_the_loop_rests());
+            if quiet.wakes_in == before.wakes_in && quiet.cycles == before.cycles + 1 {
+                break;
+            }
+        }
+        let regular = quiet.wakes_in.expect("sync is on");
+        assert_eq!(engine.once_the_loop_rests(), quiet, "nothing else asks");
+
+        let watch = SyncFolderWatch::default();
+        watch.start_with(&engine, silent_watcher);
+        watch.settle();
+        assert_eq!(watch.watched(), engine.watched_folder());
+        let looking = engine.once_the_loop_rests();
+        assert_eq!(looking.cycles, quiet.cycles);
+        let soon = looking.wakes_in.expect("the watch asks for a look");
+        assert!(soon < regular, "{soon:?} is no sooner than {regular:?}");
+        engine.move_the_clock(soon);
+        assert_eq!(engine.once_the_loop_rests().cycles, quiet.cycles + 1);
+
+        SyncFolderWatch::stop(watch.stop_handle());
+        watch.wait_for_end();
+        engine.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn disabled_sync_watches_nothing_and_builds_once() {
         let data = tempfile::tempdir().unwrap();
         let (_store, engine) = test_engine(data.path(), "Disabled");

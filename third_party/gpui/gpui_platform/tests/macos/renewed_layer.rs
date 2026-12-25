@@ -65,7 +65,10 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
     let (window, view) = open_hosted(&platform, 152, &host, None);
     let window: Rc<dyn PlatformWindow> = window.into();
     set_host_visible(&host, true);
-    if window.debug_state()["frame_source"]["kind"] != "CAMetalDisplayLink" {
+    let state = window.debug_state();
+    if state["frame_source"]["kind"] != "CAMetalDisplayLink"
+        || state["present_mode"]["direct_present"] != true
+    {
         return;
     }
     let pages = [page_beneath(view), page_beneath(view)];

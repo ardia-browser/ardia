@@ -1393,8 +1393,7 @@ impl MacWindowState {
     }
 
     fn presents_directly(&self) -> bool {
-        matches!(self.frame_source, FrameSource::Metal(_))
-            && (self.renewed_layer_unseen || !self.present_mode.wants_link())
+        matches!(self.frame_source, FrameSource::Metal(_)) && !self.present_mode.wants_link()
     }
 
     fn request_direct_frame(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
@@ -1641,7 +1640,10 @@ impl MacWindowState {
     }
 
     fn renew_layer(&mut self) {
-        if matches!(self.frame_source, FrameSource::Metal(_)) && self.renderer.renew_layer() {
+        if matches!(self.frame_source, FrameSource::Metal(_))
+            && self.present_mode.is_direct()
+            && self.renderer.renew_layer()
+        {
             self.drawable_acquisition.forget_layer();
             self.renewed_layer_unseen = true;
         }
@@ -1772,16 +1774,6 @@ fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) {
         }
         let _: () = msg_send![view.as_ref(), setLayer: &*renewed];
     });
-    let mut lock = window_state.lock();
-    let link_can_start = !lock.in_commit_frame
-        && lock.present_mode.wants_link()
-        && matches!(
-            &lock.frame_source,
-            FrameSource::Metal(frames) if !frames.is_attached() && !frames.is_in_gesture_mode()
-        );
-    if link_can_start {
-        lock.start_display_link(window_state);
-    }
 }
 
 fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {

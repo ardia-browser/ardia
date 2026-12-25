@@ -4284,6 +4284,8 @@ def main():
 def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
+        if not any(sticky_children(target_root() / "debug" / "incremental")):
+            raise ValueError("Clippy left no incremental state to cache; set CARGO_INCREMENTAL=1, because Cargo ignores per-package overrides on CI")
         stage_incremental("clippy-incremental", CLIPPY_INCREMENTAL_UNITS)
     elif args.command == "stage-windows-incremental":
         stage_incremental("windows-incremental", WINDOWS_INCREMENTAL_UNITS, args.profile, time.time() - 2 * 86400)

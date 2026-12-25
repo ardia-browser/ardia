@@ -260,9 +260,7 @@ pub fn local_signature(s: &BrowserState, group: &GroupId, base: &[BaseEntry]) ->
 pub(super) fn run(me: Weak<SharedFolders>) {
     run_rounds(&me);
     if let Some(folders) = me.upgrade() {
-        folders.watcher.stop();
-        folders.plan.lock().running = false;
-        folders.wake.notify_all();
+        folders.with_the_watcher(Worker::Gone, || folders.watcher.stop());
     }
 }
 
@@ -279,7 +277,7 @@ fn run_rounds(me: &Weak<SharedFolders>) {
             }
             if std::mem::take(&mut plan.rewatch) {
                 drop(plan);
-                folders.watch_current_folders();
+                folders.with_the_watcher(Worker::Syncing, || folders.watch_current_folders());
                 continue;
             }
             if !has_folders && plan.due.is_empty() && plan.check_local_at.is_none() {

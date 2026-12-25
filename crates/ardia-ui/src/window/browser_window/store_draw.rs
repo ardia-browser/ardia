@@ -206,7 +206,7 @@ impl BrowserWindowView {
     }
 
     pub(super) fn restyle_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cfg!(target_os = "macos")
+        if crate::platform::Platform::current().is_mac()
             && window.is_window_active()
             && self
                 .host

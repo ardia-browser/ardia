@@ -28,6 +28,14 @@ impl Drop for MutationPass<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Worker {
+    #[default]
+    Gone,
+    Syncing,
+    AtTheWatcher,
+}
+
 #[derive(Default)]
 pub(crate) struct Plan {
     pub(crate) due: HashMap<Ref, Instant>,
@@ -35,7 +43,7 @@ pub(crate) struct Plan {
     next_poll: Option<Instant>,
     rewatch: bool,
     stop: bool,
-    running: bool,
+    worker: Worker,
 }
 
 pub struct SharedFolders {
@@ -55,6 +63,8 @@ pub struct SharedFolders {
     saving: Mutex<()>,
     #[cfg(test)]
     pub(crate) after_save_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) at_the_watcher: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     wake: Condvar,
     ubiquity: Arc<dyn crate::sync_engine::vault::Ubiquity>,
     confirmed_removals: Mutex<HashSet<GroupId>>,
@@ -111,6 +121,8 @@ impl SharedFolders {
             saving: Mutex::new(()),
             #[cfg(test)]
             after_save_snapshot: Mutex::new(None),
+            #[cfg(test)]
+            at_the_watcher: Mutex::new(None),
             wake: Condvar::new(),
             ubiquity: crate::sync_engine::vault::ubiquity(),
             confirmed_removals: Mutex::new(HashSet::new()),
@@ -156,23 +168,24 @@ impl SharedFolders {
         let me = Arc::downgrade(self);
         {
             let mut plan = self.plan.lock();
-            plan.running = true;
+            plan.worker = Worker::Syncing;
             plan.rewatch = true;
         }
         let spawned = std::thread::Builder::new()
             .name("ardia-shared-folders".into())
             .spawn(move || run(me));
         if spawned.is_err() {
-            self.plan.lock().running = false;
+            self.plan.lock().worker = Worker::Gone;
         }
         self.sync_all(Duration::ZERO);
     }
 
     pub fn stop(&self) {
+        self.mutations.lock().closed = true;
         let worker_stops_the_watcher = {
             let mut plan = self.plan.lock();
             plan.stop = true;
-            plan.running
+            plan.worker != Worker::Gone
         };
         self.wake.notify_all();
         if !worker_stops_the_watcher {
@@ -217,7 +230,6 @@ impl SharedFolders {
         self.stop();
         let settled = {
             let mut mutations = self.mutations.lock();
-            mutations.closed = true;
             while mutations.in_flight > 0 {
                 if self
                     .mutations_settled
@@ -230,12 +242,12 @@ impl SharedFolders {
             mutations.in_flight == 0
         };
         let mut plan = self.plan.lock();
-        while plan.running {
+        while plan.worker == Worker::Syncing {
             if self.wake.wait_until(&mut plan, deadline).timed_out() {
                 break;
             }
         }
-        let stopped = !plan.running;
+        let stopped = plan.worker != Worker::Syncing;
         drop(plan);
         ardia_state::settled::Settled::of(settled && stopped, !self.save_failed())
     }
@@ -303,6 +315,20 @@ impl SharedFolders {
     pub(crate) fn rewatch(&self) {
         self.plan.lock().rewatch = true;
         self.wake.notify_all();
+    }
+
+    fn with_the_watcher(&self, then: Worker, work: impl FnOnce()) {
+        let now_the_worker_is = |worker| {
+            self.plan.lock().worker = worker;
+            self.wake.notify_all();
+        };
+        now_the_worker_is(Worker::AtTheWatcher);
+        #[cfg(test)]
+        let held = self.at_the_watcher.lock().take();
+        #[cfg(test)]
+        held.into_iter().for_each(|held| held());
+        work();
+        now_the_worker_is(then);
     }
 
     pub(crate) fn watch_current_folders(&self) {

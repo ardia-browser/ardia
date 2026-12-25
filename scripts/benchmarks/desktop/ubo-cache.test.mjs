@@ -105,6 +105,16 @@ test("waitForUboEngine keeps waiting if the snapshot is invalidated during the q
       waitForUboEngine({ port: 0, dataDir: data, deadlineMs: 80, quietMs: 10, pollMs: 5, probe: async () => legacyAfterDrop.shift() ?? legacyAfterDrop[0] }),
       /didn't save its compiled engine/,
     );
+
+    const nullThenValid = [valid, null, republished, republished];
+    const confirmed = await waitForUboEngine({ port: 0, dataDir: data, deadlineMs: 500, quietMs: 10, pollMs: 5, probe: async () => (nullThenValid.length ? nullThenValid.shift() : republished) });
+    assert.deepEqual(confirmed.selfies, republished);
+
+    const nullAfterQuiet = [valid, null];
+    await assert.rejects(
+      waitForUboEngine({ port: 0, dataDir: data, deadlineMs: 80, quietMs: 10, pollMs: 5, probe: async () => (nullAfterQuiet.length ? nullAfterQuiet.shift() : null) }),
+      /didn't save its compiled engine/,
+    );
   } finally {
     rmSync(data, { recursive: true, force: true });
   }

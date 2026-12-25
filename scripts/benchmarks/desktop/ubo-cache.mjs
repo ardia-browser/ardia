@@ -135,12 +135,13 @@ export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, qu
       const now = uboSignature(dataDir);
       if (now !== signature) (signature = now), (still = Date.now());
     }
-    const final = (await probe(port)) ?? stored;
-    if (ready(final)) {
+    const final = await probe(port);
+    if (final && ready(final)) {
       const secs = (Date.now() - start) / 1000;
       log(`uBO saved its compiled engine and its storage is settled (${Math.round(storeBytes(uboStoreDir(dataDir)) / 1048576)} MB store, ${Math.round(storeBytes(uboBlobDir(dataDir), true) / 1048576)} MB blobs, ${secs.toFixed(1)} s)`);
       return { secs, selfies: final };
     }
     stored = final;
+    if (!final && Date.now() < end) await sleep(pollMs);
   }
 }

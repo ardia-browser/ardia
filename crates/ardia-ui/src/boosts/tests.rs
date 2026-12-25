@@ -28,7 +28,13 @@ fn snippets_cover_css_and_js_tabs() {
 fn can_boost_tab_allows_only_http_https_non_incognito_tabs() {
     let default = ProfileId::default_profile();
     let incog = ProfileId::incognito(&WindowId::new("w1"), &default);
-    let mut tab = Tab::new(TabId::new("t1"), default, "https://meridian.press/essays");
+    let mut tab = Tab::new(
+        TabId::new("t1"),
+        WindowId::new("w1"),
+        default,
+        "https://meridian.press/essays",
+        0,
+    );
     assert!(can_boost_tab(&tab));
 
     tab.url = "ardia://settings".into();

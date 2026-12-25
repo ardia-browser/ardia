@@ -6,7 +6,7 @@ use ardia_state::boosts::{
     BoostCase, BoostFont, MAX_SIZE_PCT, MIN_SIZE_PCT, SiteBoost, canonical_origin,
 };
 use ardia_theme::{ProfileColor, ProfileTheme, ThemeMode, ThemeTexture};
-use gpui::{AnyElement, App, Context, Entity, Window};
+use gpui::{AnyElement, App, AppContext, Context, Entity, Window};
 
 use crate::primitives::text_input::TextInput;
 use crate::window::chrome::Chrome;
@@ -168,7 +168,7 @@ pub(crate) fn render_overlay(
 
 pub(crate) fn active_theme_or_default(boost: &SiteBoost) -> ProfileTheme {
     boost.theme.clone().unwrap_or_else(|| {
-        crate::theme_editor::preset_starting_theme(ProfileColor::Teal.spec().swatch)
+        crate::theme_editor::preset_starting_theme(ProfileColor::Blue.spec().swatch)
     })
 }
 

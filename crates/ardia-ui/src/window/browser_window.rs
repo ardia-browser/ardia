@@ -6468,7 +6468,7 @@ impl BrowserWindowView {
             .children(finds.iter().map(|(tab, rect, live)| {
                 self.find_bar_on(&chrome, tab, *rect, find_plate, *live, true)
             }))
-            .children(self.boost_overlay(&chrome, active.as_ref(), page, window, cx))
+            .children(self.boost_overlay(&chrome, active.as_deref(), page, window, cx))
             .children(
                 self.viewport_prompts(&chrome, active.as_ref(), &layout, |tab| {
                     stock_shown && (natives.contains_key(tab) || active_id.as_ref() == Some(tab))

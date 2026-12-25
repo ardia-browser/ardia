@@ -1,6 +1,6 @@
 use ardia_state::Action;
 use ardia_state::boosts::{SiteBoost, canonical_origin};
-use ardia_theme::{ProfileColor, ThemeMode};
+use ardia_theme::ThemeMode;
 use gpui::{AnyElement, Context, Entity, Window};
 
 use crate::boosts::{
@@ -69,7 +69,7 @@ impl BrowserWindowView {
         if self.boosts.is_open_for(&tab.id) {
             self.boost_msg(BoostMsg::Close, window, cx);
         } else {
-            self.boost_msg(BoostMsg::Open(tab.id), window, cx);
+            self.boost_msg(BoostMsg::Open(tab.id.clone()), window, cx);
         }
     }
 
@@ -142,6 +142,7 @@ impl BrowserWindowView {
             .as_ref()
             .and_then(|id| self.state.tab(id.as_str()))
             .or_else(|| self.state.active_tab(self.window_id.as_str()))?
+            .as_ref()
             .clone();
         if !can_boost_tab(&tab) {
             return None;
@@ -162,14 +163,18 @@ impl BrowserWindowView {
         profile: ardia_state::ProfileId,
         origin: String,
         boost: SiteBoost,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dispatch(Action::UpsertBoost {
-            profile,
-            origin,
-            boost,
-        });
+        self.dispatch(
+            Action::UpsertBoost {
+                profile,
+                origin,
+                boost,
+            },
+            window,
+            cx,
+        );
         cx.notify();
     }
 
@@ -429,10 +434,14 @@ impl BrowserWindowView {
                         .send(HostCommand::Boost(BoostCommand::StopZap(tab.id.clone())));
                     self.host
                         .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
-                    self.dispatch(Action::RemoveBoost {
-                        profile: tab.profile_id,
-                        origin: origin.clone(),
-                    });
+                    self.dispatch(
+                        Action::RemoveBoost {
+                            profile: tab.profile_id,
+                            origin: origin.clone(),
+                        },
+                        window,
+                        cx,
+                    );
                     self.boosts.synced_key = None;
                     if self.boosts.tray == BoostTray::Code {
                         self.sync_code_editor(&origin, &SiteBoost::default(), true, cx);

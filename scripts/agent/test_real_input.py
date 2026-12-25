@@ -18,10 +18,11 @@ WINDOW = (100, 50, 1100, 750)
 
 
 class FakeScreen:
-    def __init__(self, rects=(WINDOW,), front=7, comes_forward=True, pointer_moves=True, taken_after=None, fails_at=None):
+    def __init__(self, rects=(WINDOW,), front=7, comes_forward=True, pointer_moves=True, taken_after=None, fails_before=None, fails_after=None):
         self.rects, self.front, self.comes_forward, self.pointer_moves = list(rects), front, comes_forward, pointer_moves
         self.at, self.posted, self.activated = (0, 0), [], []
-        self.taken_after, self.fails_at, self.pressed_elsewhere = taken_after, fails_at, []
+        self.taken_after, self.fails_before, self.fails_after = taken_after, fails_before, fails_after
+        self.delivered, self.pressed_elsewhere = [], []
 
     def windows(self, pid):
         rect = self.rects.pop(0) if len(self.rects) > 1 else self.rects[0]
@@ -43,8 +44,11 @@ class FakeScreen:
 
     def post(self, event):
         self.posted.append(event)
-        if len(self.posted) == self.fails_at:
+        if len(self.posted) == self.fails_before:
             raise real_input.Miss('the system refused')
+        self.delivered.append(event)
+        if len(self.posted) == self.fails_after:
+            raise real_input.Miss('the system failed late')
         if event.get('down') and self.front != 7:
             self.pressed_elsewhere.append(event)
         if len(self.posted) == self.taken_after:
@@ -173,7 +177,7 @@ class HandTest(unittest.TestCase):
 
     def down(self, screen):
         held = []
-        for event in screen.posted:
+        for event in screen.delivered:
             if event['do'] != 'move':
                 name = event['do'], event.get('code'), event.get('button')
                 held.append(name) if event['down'] else name in held and held.remove(name)
@@ -184,11 +188,11 @@ class HandTest(unittest.TestCase):
             quiet = FakeScreen()
             hand(quiet)[0].do(step)
             for at in range(1, len(quiet.posted) + 1):
-                for trouble in ('taken_after', 'fails_at'):
+                for trouble in ('taken_after', 'fails_before', 'fails_after'):
                     screen = FakeScreen(**{trouble: at})
                     with self.subTest(step=step, at=at, trouble=trouble):
                         still_to_press = any(event.get('down') for event in quiet.posted[at:])
-                        with self.assertRaises(real_input.Miss) if trouble == 'fails_at' or still_to_press else contextlib.nullcontext():
+                        with self.assertRaises(real_input.Miss) if trouble != 'taken_after' or still_to_press else contextlib.nullcontext():
                             hand(screen)[0].do(step)
                         self.assertEqual(screen.pressed_elsewhere, [])
                         self.assertEqual(self.down(screen), [])

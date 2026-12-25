@@ -185,6 +185,45 @@ fn quitting_after_a_recovery_lets_go_of_the_state() {
 }
 
 #[test]
+fn quitting_after_a_recovery_lets_go_of_the_state_even_while_a_round_is_stuck() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let on = stuck(&grown);
+    on.turn_on(&path(&grown.folder)).unwrap();
+    let stuck_round = on.inner.lock();
+    assert!(!on.shutdown_by(std::time::Instant::now()).finished);
+    assert!(SyncStore::open(grown.data.path(), grown.fs.clone()).is_ok());
+    drop(stuck_round);
+}
+
+#[test]
+fn nobody_joins_a_recovery_before_its_setup_is_saved() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let current = store_root(grown.data.path()).join("CURRENT");
+    let before = std::fs::read(&current).unwrap();
+    let on = stuck(&grown);
+    let join = || crate::store::shared(grown.data.path(), grown.fs.clone());
+    on.inner
+        .lock()
+        .writer
+        .ready_for_setup(grown.data.path(), grown.fs.clone())
+        .unwrap();
+    assert!(matches!(join(), Err(OpenError::Busy)));
+    let other = engine(grown.data.path(), grown.fs.clone());
+    assert_eq!(other.status().state, SyncState::Stalled);
+    assert_eq!(std::fs::read(&current).unwrap(), before);
+    drop(other);
+    on.inner.lock().writer.settle_past_oversized(false);
+    assert!(matches!(join(), Err(OpenError::Oversized(_))));
+    assert_eq!(std::fs::read(&current).unwrap(), before);
+
+    on.turn_on(&path(&grown.folder)).unwrap();
+    let in_use = on.store_in_use().unwrap();
+    assert!(Arc::ptr_eq(&join().unwrap(), &in_use));
+}
+
+#[test]
 fn recovered_sync_can_be_unlocked_again_without_a_relaunch() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let grown = grown_past_the_limit();
@@ -206,6 +245,7 @@ fn of_two_engines_past_the_same_state_only_the_first_replaces_it() {
         inner
             .writer
             .ready_for_setup(grown.data.path(), grown.fs.clone())
+            .map(drop)
     };
     ready(&first).unwrap();
     let refused = ready(&second).unwrap_err();

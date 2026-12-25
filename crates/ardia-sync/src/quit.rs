@@ -48,7 +48,6 @@ impl SyncEngine {
             .inner
             .try_lock_for(deadline.saturating_duration_since(Instant::now()));
         let inner_taken = inner.is_some();
-        let mut in_use = None;
         if let Some(mut inner) = inner {
             let Inner {
                 doc,
@@ -57,7 +56,6 @@ impl SyncEngine {
                 clock,
                 ..
             } = &mut *inner;
-            in_use = writer.handle().cloned();
             note_session_writes(&mut doc.lock(), scopes, writer);
             let step = Step {
                 deltas: scopes.keys().cloned().collect(),
@@ -77,8 +75,7 @@ impl SyncEngine {
         }
         settled &= inner_taken;
         let tried_again = stop == Stop::AnotherFollows && !(settled && committed);
-        let store = in_use.as_ref().or(self.store.as_ref());
-        if let Some(store) = store.filter(|_| !tried_again) {
+        if let Some(store) = self.store_in_use().filter(|_| !tried_again) {
             match store.try_lock_for(deadline.saturating_duration_since(Instant::now())) {
                 Some(mut store) => store.close(),
                 None => {
@@ -182,7 +179,7 @@ mod tests {
                         m.cycles(1);
                     }
                     change(&m, false);
-                    let store = m.engine.store.clone().expect("sync's store");
+                    let store = m.engine.store_in_use().expect("sync's store");
 
                     let stopped = stop_as(&m, &disk, Stop::AnotherFollows, first);
                     let done = stopped.finished && stopped.succeeded;

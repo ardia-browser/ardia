@@ -134,7 +134,7 @@ pub struct SyncEngine {
     keys: Arc<KeyState>,
     key_store: Arc<dyn KeyStore>,
     fs: Arc<dyn Durable>,
-    store: Option<StoreHandle>,
+    store: Mutex<Option<StoreHandle>>,
     data_dir: PathBuf,
     local_folders: bool,
     policy: Mutex<SyncPlatformPolicy>,
@@ -449,7 +449,7 @@ impl SyncEngine {
             keys,
             key_store,
             fs,
-            store: handle,
+            store: Mutex::new(handle),
             data_dir: data_dir.to_path_buf(),
             local_folders,
             policy: Mutex::new(SyncPlatformPolicy::current()),
@@ -1983,7 +1983,7 @@ impl SyncEngine {
             if let Some(head) = writer.head() {
                 commits::carry_legacy_markers(&head.doc, &mut fresh);
             }
-            writer.ready_for_setup(&self.data_dir, self.fs.clone())?;
+            let recovering = self.ready_for_setup(writer)?;
             let here = self.host.state();
             session_marks::mark_new_sync(&mut fresh, writer, here.sync_mark());
             writer.outside().using(Some(device), Some(folder));
@@ -2005,7 +2005,7 @@ impl SyncEngine {
                     })
                 }
             });
-            match writer.regenerated(made) {
+            match self.setup_made(writer, recovering, made) {
                 Ok(_) => {}
                 Err(CommitError::Unsynced(problem)) => {
                     log::warn!("[sync] the new setup isn't confirmed on disk yet: {problem}")
@@ -2225,8 +2225,7 @@ impl SyncEngine {
             let target = delete_data.then(|| folder.clone().or(shown)).flatten();
             let unmigrated = writer.deferred();
             let stalled = self
-                .store
-                .clone()
+                .store_in_use()
                 .filter(|_| unmigrated && writer.handle().is_none());
             let made = match writer.handle().cloned().or_else(|| stalled.clone()) {
                 Some(handle) if unmigrated => store::migrate::stop_unmigrated(

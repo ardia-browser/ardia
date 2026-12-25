@@ -123,7 +123,9 @@ impl AppCoordinator {
             LinkRoute::LittleArdia if page::holds(held) => {
                 self.little_ardia_takes_webkit_popup(opener, held, url)
             }
-            LinkRoute::TryExisting if self.shows_existing_tab(opener, &url) => {
+            LinkRoute::TryExisting
+                if page::holds(held) && self.shows_existing_tab(opener, &url) =>
+            {
                 spend_mouse_up();
                 page::drop_held(held);
             }
@@ -447,6 +449,10 @@ mod tests {
         let _scope = crate::control_scope::ControlScope::isolated();
         let opener = opener("switchToExistingTab", "sameWindow");
         let app = &opener.world.app;
+        app.dispatch_quietly(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("newTabLinksOpenIn", "tab"),
+            from_sync: false,
+        });
         assert!(
             !app.shows_existing_tab(&opener.tab, OTHER),
             "nothing shows it yet"
@@ -466,7 +472,22 @@ mod tests {
         app.dispatch_quietly(Action::ActivateTab {
             tab: opener.tab.id.clone(),
         });
-        let before = app.store().snapshot().tabs.len();
+        let state = app.store().snapshot();
+        let before = state.tabs.len();
+        assert_eq!(
+            popup_route(&state, &opener.tab, OTHER, false, Some(0)),
+            LinkRoute::TryExisting
+        );
+        app.adopt_webkit_popup(&opener.tab, "held-gone", OTHER.into(), false, Some(0));
+        let state = app.store().snapshot();
+        assert_eq!(state.tabs.len(), before);
+        assert_eq!(
+            state
+                .active_tab(opener.tab.window_id.as_str())
+                .map(|tab| &tab.id),
+            Some(&opener.tab.id),
+            "a page that already closed itself switches nothing"
+        );
         assert!(app.shows_existing_tab(&opener.tab, OTHER));
         let state = app.store().snapshot();
         assert_eq!(state.tabs.len(), before);

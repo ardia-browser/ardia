@@ -68,6 +68,7 @@ const HEAVY_SECONDS = {
   "scripts/benchmarks/desktop/processes.test.mjs": 10,
   "scripts/agent/ci-status-runs.test.mjs": 9,
   "scripts/agent/film-android.test.mjs": 9,
+  "scripts/agent/film-gnome.test.mjs": 7,
   "scripts/agent/guard-git.test.mjs": 9,
   "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 9,
   "scripts/release/windows-feeds.test.mjs": 9,

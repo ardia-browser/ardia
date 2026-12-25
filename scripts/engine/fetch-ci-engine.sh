@@ -66,8 +66,9 @@ archive=""
 ranges() {
   local path=$1
   shift
-  GH_TOKEN=$(gh auth token) python3 -I -B "$root/scripts/engine/fetch_ranges.py" --path "$path" "$@" || {
+  GH_TOKEN=$(gh auth token --hostname github.com) python3 -I -B "$root/scripts/engine/fetch_ranges.py" --path "$path" "$@" || {
     local code=$?
+    [ "$code" != 130 ] || exit 130
     [ "$code" = 4 ] || echo "fetch-ci-engine: the parallel download failed (exit $code, see above); using one slower gh download" >&2
     return "$code"
   }

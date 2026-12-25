@@ -289,11 +289,11 @@ test("--pr still takes the newest manifest from the engines repo and checks ever
 const MB = 1048576;
 const ranged = join(here, "fetch_ranges.py");
 
-async function storage(t, body, { ranges = true, fail = () => null } = {}) {
+async function storage(t, body, { ranges = true, fail = () => null, wait = () => null } = {}) {
   const seen = [];
   let open = 0;
   const lab = { seen, most: 0, links: 0 };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     if (request.url.startsWith("/repos/")) {
       lab.links += 1;
       lab.api = { path: request.url, token: request.headers.authorization, accept: request.headers.accept };
@@ -302,6 +302,7 @@ async function storage(t, body, { ranges = true, fail = () => null } = {}) {
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "") ?? [];
     seen.push({ from: Number(from), to: Number(to), token: request.headers.authorization });
     const wrong = fail(seen.at(-1), lab, seen.length);
+    await wait({ from: Number(from), to: Number(to) });
     if (wrong?.status) return response.writeHead(wrong.status).end();
     if (!ranges || from === undefined) return response.writeHead(200, { "Content-Length": body.length }).end(body);
     const part = body.subarray(Number(from), Number(to) + 1);
@@ -319,7 +320,7 @@ async function storage(t, body, { ranges = true, fail = () => null } = {}) {
 }
 
 function run(command, args, env) {
-  const child = spawn(command, args, { env: { ...process.env, ...env } });
+  const child = spawn(command, args, { env: { ...process.env, ...env }, detached: true });
   const said = { stdout: "", stderr: "" };
   for (const name of ["stdout", "stderr"]) child[name].on("data", (data) => { said[name] += data; });
   const done = new Promise((ready) => child.on("close", (status) => ready({ status, ...said })));
@@ -334,7 +335,7 @@ function folder(t) {
 
 function download(t, server, args = []) {
   const dir = folder(t);
-  const started = run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), ...args], { GH_TOKEN: "secret-token", GITHUB_API_URL: server.api_url });
+  const started = run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--api", server.api_url, ...args], { GH_TOKEN: "secret-token", GITHUB_API_URL: "http://127.0.0.1:9" });
   return { dir, ...started };
 }
 
@@ -392,7 +393,7 @@ test("a wrong file, a refused range and an interrupt each leave nothing behind",
     const waiting = new Promise((ready) => { reached = ready; });
     const stopped = download(t, await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }));
     await waiting;
-    assert.deepEqual(readdirSync(stopped.dir), ["engine.part"]);
+    assert.match(readdirSync(stopped.dir).join(), /^\.engine\.\w+\.part$/);
     stopped.child.kill(signal);
     assert.equal((await stopped.done).status, 130, signal);
     assert.deepEqual(readdirSync(stopped.dir), [], signal);
@@ -411,8 +412,16 @@ function engineOnStorage(t) {
   const list = (digest) => writeFileSync(join(l.fixtures, "artifact.txt"), `91 ${body.length} ${digest}\n`);
   list(sha256(zip));
   const out = join(l.dir, "engine");
-  const start = (server, ...args) => run("bash", [script, ...args, "--platform", "linux-x64", "--out", out],
-    { PATH: `${join(l.dir, "bin")}:${process.env.PATH}`, FAKE_GH_DIR: l.fixtures, XDG_CACHE_HOME: join(l.dir, "cache"), TMPDIR: join(l.dir, "tmp"), GITHUB_API_URL: server.api_url }).done;
+  const copy = join(l.dir, "scripts/engine");
+  mkdirSync(join(copy, "ci"), { recursive: true });
+  for (const file of ["fetch_ranges.py", "ci/artifact_store.py", "ci/snapshot_index.py", "ci/tree_scan.py"]) cpSync(join(here, file), join(copy, file));
+  const start = (server, ...args) => {
+    const shipped = readFileSync(script, "utf8");
+    assert.equal(shipped.split('fetch_ranges.py" --path').length, 2);
+    writeFileSync(join(copy, "fetch-ci-engine.sh"), shipped.replace('fetch_ranges.py" --path', `fetch_ranges.py" --api ${server.api_url} --path`));
+    return run("bash", [join(copy, "fetch-ci-engine.sh"), ...args, "--platform", "linux-x64", "--out", out],
+    { PATH: `${join(l.dir, "bin")}:${process.env.PATH}`, FAKE_GH_DIR: l.fixtures, XDG_CACHE_HOME: join(l.dir, "cache"), TMPDIR: join(l.dir, "tmp"), GITHUB_API_URL: "http://127.0.0.1:9" });
+  };
   const calls = () => readFileSync(join(l.fixtures, "calls.log"), "utf8");
   return { l, body, out, list, start, calls };
 }
@@ -420,14 +429,14 @@ function engineOnStorage(t) {
 test("--run takes a large artifact in ranges, and falls back to gh when storage refuses", async (t) => {
   const { l, body, out, start, calls } = engineOnStorage(t);
   const server = await storage(t, body);
-  const fetched = await start(server, "--run", String(RUN));
+  const fetched = await start(server, "--run", String(RUN)).done;
   assert.equal(fetched.status, 0, fetched.stderr);
   assert.equal(fetched.stdout.trim(), out);
   assert.ok(existsSync(join(out, "Chromium Framework.framework/Resources/Info.plist")));
   assert.equal(server.api.path, "/repos/ardia-browser/ardia/actions/artifacts/91/zip");
   assert.ok(server.seen.length > 2);
   assert.doesNotMatch(calls(), /run download/);
-  const refused = await start(await storage(t, body, { fail: () => ({ status: 404 }) }), "--run", String(RUN));
+  const refused = await start(await storage(t, body, { fail: () => ({ status: 404 }) }), "--run", String(RUN)).done;
   assert.equal(refused.status, 0, refused.stderr);
   assert.match(refused.stderr, /the parallel download failed \(exit 1, see above\); using one slower gh download/);
   assert.match(calls(), /run download/);
@@ -437,12 +446,66 @@ test("--run takes a large artifact in ranges, and falls back to gh when storage 
 test("--run stops when the artifact isn't the one GitHub lists, without asking gh for it again", async (t) => {
   const { l, body, out, list, start, calls } = engineOnStorage(t);
   list("0".repeat(64));
-  const { status, stderr } = await start(await storage(t, body), "--run", String(RUN));
+  const { status, stderr } = await start(await storage(t, body), "--run", String(RUN)).done;
   assert.equal(status, 1);
   assert.match(stderr, /engine-dev-linux-x64 artifact doesn't match the SHA-256 GitHub lists for it/);
   assert.doesNotMatch(calls(), /run download/);
   assert.ok(!existsSync(out));
   assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("the token only ever goes to GitHub's API unless --api names another", () => {
+  const source = readFileSync(ranged, "utf8");
+  assert.match(source, /^API = "https:\/\/api\.github\.com"$/m);
+  assert.match(source, /add_argument\("--api", default=API\)[^]*store\.API = options\.api/);
+  assert.doesNotMatch(source, /os\.environ|getenv/);
+  assert.doesNotMatch(readFileSync(script, "utf8"), /--api|GITHUB_API_URL/);
+});
+
+test("Ctrl-C stops --run instead of starting the slow download", async (t) => {
+  const { l, body, start, calls } = engineOnStorage(t);
+  let reached;
+  const waiting = new Promise((ready) => { reached = ready; });
+  const { child, done } = start(await storage(t, body, { fail: ({ to }) => (to > 0 ? (reached(), { hang: true }) : null) }), "--run", String(RUN));
+  await waiting;
+  process.kill(-child.pid, "SIGINT");
+  assert.notEqual((await done).status, 0);
+  assert.doesNotMatch(calls(), /run download/);
+  assert.deepEqual(readdirSync(join(l.dir, "tmp")), []);
+});
+
+test("a second download to the same name that fails leaves the first one alone", async (t) => {
+  const body = randomBytes(20 * MB);
+  let reached;
+  let finish;
+  const halfway = new Promise((ready) => { reached = ready; });
+  const held = new Promise((ready) => { finish = ready; });
+  const slow = await storage(t, body, { wait: ({ from }) => (from === 16 * MB ? (reached(), held) : null) });
+  const { dir, done } = download(t, slow);
+  await halfway;
+  const second = await run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/releases/assets/7", "--out", join(dir, "engine"), "--sha256", "0".repeat(64), "--api", (await storage(t, body)).api_url], { GH_TOKEN: "secret-token" }).done;
+  assert.equal(second.status, 4);
+  finish();
+  const { status, stderr } = await done;
+  assert.equal(status, 0, stderr);
+  assert.ok(readFileSync(join(dir, "engine")).equals(body));
+  assert.deepEqual(readdirSync(dir), ["engine"]);
+});
+
+test("--unzip fills its folder in one step, and never mixes with what is there", async (t) => {
+  const zipped = (names) => spawnSync("python3", ["-I", "-c", "import io, sys, zipfile\nb = io.BytesIO()\nz = zipfile.ZipFile(b, 'w')\nfor n in sys.argv[1:]: z.writestr(n, n)\nz.close()\nsys.stdout.buffer.write(b.getvalue())", ...names]).stdout;
+  const into = async (body, prepare = () => {}) => {
+    const dir = folder(t);
+    prepare(join(dir, "files"));
+    const { status } = await run("python3", ["-I", "-B", ranged, "--path", "/repos/o/r/actions/artifacts/7/zip", "--out", join(dir, "zip"), "--unzip", join(dir, "files"), "--api", (await storage(t, body)).api_url], { GH_TOKEN: "secret-token" }).done;
+    return [status, readdirSync(dir), existsSync(join(dir, "files")) ? readdirSync(join(dir, "files")) : null];
+  };
+  assert.deepEqual(await into(zipped(["a", "b"])), [0, ["files"], ["a", "b"]]);
+  assert.deepEqual(await into(zipped(["a"]), (at) => mkdirSync(at)), [0, ["files"], ["a"]]);
+  assert.deepEqual(await into(zipped(["a"]), (at) => { mkdirSync(at); writeFileSync(join(at, "old"), ""); }), [1, ["files"], ["old"]]);
+  const broken = zipped(["a", "b"]);
+  broken[broken.lastIndexOf("b", broken.indexOf("PK\x01\x02"))] ^= 1;
+  assert.deepEqual(await into(broken), [1, [], null]);
 });
 
 test("--pr takes a large release asset in ranges and still checks it against the manifest", async (t) => {
@@ -459,13 +522,13 @@ test("--pr takes a large release asset in ranges and still checks it against the
     files: [{ name: "ArdiaCore-linux-x64.tar.xz", asset: "asset.tar.xz", sha256: sha256(archive), size: body.length }] }));
   writeFileSync(join(release, "assets.txt"), "manifest-linux-x64-77-1.json https://api.github.com/repos/ardia-browser/engines/releases/assets/6\nasset.tar.xz https://api.github.com/repos/ardia-browser/engines/releases/assets/7\n");
   const server = await storage(t, body);
-  const fetched = await start(server, "--pr", "12");
+  const fetched = await start(server, "--pr", "12").done;
   assert.equal(fetched.status, 0, fetched.stderr);
   assert.equal(server.api.path, "/repos/ardia-browser/engines/releases/assets/7");
   assert.doesNotMatch(calls(), /-p asset\.tar\.xz/);
   const other = Buffer.from(body);
   other[body.length - 1] ^= 1;
-  const tampered = await start(await storage(t, other), "--pr", "12");
+  const tampered = await start(await storage(t, other), "--pr", "12").done;
   assert.equal(tampered.status, 1);
   assert.match(tampered.stderr, /ArdiaCore-linux-x64\.tar\.xz doesn't match its SHA-256/);
 });

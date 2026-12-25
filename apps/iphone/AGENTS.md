@@ -377,6 +377,10 @@ always the replacement identity.
   `crates/ardia-app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
   enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
   the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
+- WebKit refuses a whole group for one bad rule, so `ContentBlocker` finds the bad ones, builds the group again without
+  them and Settings shows how many were left out (#15501). `manifest.json` keeps their hashes until the iOS version changes.
+  Blocking rules a search had no checks left for are left out of their own list until the next list edit. Exceptions it
+  didn't get to stay in, because every list needs them.
 - `ios-release.yml` takes `app: native | expo` (default `native`) for `dry-run`, `upload`, `device`, `listing` and
   `app-store`. `release.yml` passes only `mode`, so the nightly and stable pipeline archives the native app by default
   (pass `app: expo` explicitly as a fallback).

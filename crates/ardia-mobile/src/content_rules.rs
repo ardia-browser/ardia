@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ardia_content_rules::phone::{self, Chunk, ListProblem, ListText, PhoneList};
+use ardia_content_rules::phone::{self, Built, ListProblem, ListText, PhoneList};
+use ardia_content_rules::refused::Search;
+use parking_lot::Mutex;
 
 use crate::core::{Core, checked_dir};
 use crate::error::CoreResult;
@@ -60,6 +62,30 @@ pub struct ContentRules {
     chunks: Vec<ContentRuleChunk>,
     json: HashMap<String, String>,
     skipped: Vec<SkippedFilterList>,
+    left_out: HashMap<String, u64>,
+}
+
+#[derive(uniffi::Object)]
+pub struct RuleSearch {
+    search: Mutex<Search>,
+}
+
+#[uniffi::export]
+impl RuleSearch {
+    #[must_use]
+    pub fn step(&self, compiled: Option<bool>) -> Option<String> {
+        self.search.lock().step(compiled)
+    }
+
+    #[must_use]
+    pub fn refused(&self) -> Vec<String> {
+        self.search.lock().refused()
+    }
+
+    #[must_use]
+    pub fn untested(&self) -> Vec<String> {
+        self.search.lock().untested()
+    }
 }
 
 #[uniffi::export]
@@ -78,6 +104,18 @@ impl ContentRules {
     pub fn skipped(&self) -> Vec<SkippedFilterList> {
         self.skipped.clone()
     }
+
+    #[must_use]
+    pub fn left_out(&self) -> HashMap<String, u64> {
+        self.left_out.clone()
+    }
+
+    #[must_use]
+    pub fn search(&self, identifier: String) -> Option<Arc<RuleSearch>> {
+        let json = self.json.get(&identifier)?;
+        let search = Mutex::new(Search::new(json));
+        Some(Arc::new(RuleSearch { search }))
+    }
 }
 
 #[uniffi::export]
@@ -92,6 +130,8 @@ impl Core {
         &self,
         bundled_dir: Option<String>,
         lists: Vec<FilterListInput>,
+        refused: Vec<String>,
+        untested: HashMap<String, Vec<String>>,
     ) -> CoreResult<Arc<ContentRules>> {
         let bundled = bundled_dir
             .as_deref()
@@ -108,14 +148,19 @@ impl Core {
                     },
                 })
                 .collect();
-            let built = phone::build(bundled.as_deref(), &lists);
-            Ok(Arc::new(collect(built.chunks, built.skipped)))
+            let built = phone::build_without(bundled.as_deref(), &lists, &refused, &untested);
+            Ok(Arc::new(collect(built)))
         })
         .await
     }
 }
 
-fn collect(chunks: Vec<Chunk>, skipped: Vec<(String, ListProblem)>) -> ContentRules {
+fn collect(built: Built) -> ContentRules {
+    let Built {
+        chunks,
+        skipped,
+        left_out,
+    } = built;
     let mut json = HashMap::with_capacity(chunks.len());
     let chunks = chunks
         .into_iter()
@@ -132,6 +177,7 @@ fn collect(chunks: Vec<Chunk>, skipped: Vec<(String, ListProblem)>) -> ContentRu
     ContentRules {
         chunks,
         json,
+        left_out,
         skipped: skipped
             .into_iter()
             .map(|(id, problem)| SkippedFilterList {

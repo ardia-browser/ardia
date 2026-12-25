@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
 use std::path::Path;
 
@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::FORMAT;
 use crate::packer::{self, NetworkRule};
+use crate::refused::{drop_lines, drop_rules};
 use crate::user_filters;
 
 pub const PHONE_PREFIX: &str = "ardia-phone-";
@@ -50,6 +51,7 @@ pub struct Chunk {
 pub struct Built {
     pub chunks: Vec<Chunk>,
     pub skipped: Vec<(String, ListProblem)>,
+    pub left_out: HashMap<String, u64>,
 }
 
 struct Loaded {
@@ -144,6 +146,16 @@ fn version_of(json: &str) -> String {
 
 #[must_use]
 pub fn build(bundled_dir: Option<&Path>, lists: &[PhoneList]) -> Built {
+    build_without(bundled_dir, lists, &[], &HashMap::new())
+}
+
+#[must_use]
+pub fn build_without(
+    bundled_dir: Option<&Path>,
+    lists: &[PhoneList],
+    refused: &[String],
+    untested: &HashMap<String, Vec<String>>,
+) -> Built {
     let mut built = Built::default();
     let mut wanted: BTreeMap<&str, &PhoneList> = BTreeMap::new();
     for list in lists {
@@ -162,8 +174,22 @@ pub fn build(bundled_dir: Option<&Path>, lists: &[PhoneList]) -> Built {
     let mut allows = Vec::new();
     let mut loaded = Vec::new();
     for (id, list) in wanted {
-        match load(bundled_dir, list, &mut allows) {
-            Ok(list) => loaded.push((id, list)),
+        let mut own = Vec::new();
+        match load(bundled_dir, list, &mut own) {
+            Ok(mut list) => {
+                let untested = untested.get(id).into_iter().flatten();
+                let out: HashSet<&str> =
+                    refused.iter().chain(untested).map(String::as_str).collect();
+                if !out.is_empty() {
+                    let dropped = drop_lines(&mut list.lines, &out)
+                        + drop_rules(&mut list.blocks, &out)
+                        + drop_rules(&mut own, &out);
+                    let count = (dropped > 0).then(|| (id.to_owned(), dropped as u64));
+                    built.left_out.extend(count);
+                }
+                allows.append(&mut own);
+                loaded.push((id, list));
+            }
             Err(problem) => built.skipped.push((id.to_owned(), problem)),
         }
     }

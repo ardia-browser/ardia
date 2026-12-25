@@ -1214,7 +1214,8 @@ const log = (name: string) => (event: any) => console.log({name, event});
 export default function Document() {
   return <div class="size-full" onKeyDown={log("key")} onScroll={log("scroll")} onPinch={log("outerPinch")}>
     <ScrollView direction="both" scrollNonce={1} scrollLeft={12} scrollTop={20}
-      onViewport={log("viewport")} onWheel={log("wheel")} onPinch={log("pinch")}>
+      onViewport={log("viewport")} onWheel={log("wheel")} onPinch={log("pinch")}
+      onFileDrag={log("fileDrag")} onFileDrop={log("fileDrop")}>
       <div class="w-[3000px] h-[4000px]">
         <Canvas class="w-[200px] h-[200px]" onClick={log("click")} onPointerDown={log("down")}
           onPointerMove={log("move")} onPointerUp={log("up")} />
@@ -1351,6 +1352,50 @@ fn document_shell_routes_viewport_gestures_drag_and_keyboard_input(cx: &mut Test
     assert_eq!(last("scroll")["modifiers"]["shift"], true);
     assert_eq!(last("viewport")["scrollTop"], 28.0);
     assert_eq!(last("viewport")["scrollLeft"], 16.0);
+
+    let dir = std::env::temp_dir().join(format!("ardia-shell-drop-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let photo = dir.join("photo.PNG");
+    std::fs::write(&photo, b"x").unwrap();
+    let files = gpui::ExternalPaths([photo.clone(), dir.clone()].into_iter().collect());
+    let tabs = opened.state().tabs.len();
+    visual.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: files.clone(),
+    });
+    visual.simulate_event(gpui::FileDropEvent::Pending { position });
+    let held = last("fileDrag");
+    assert_eq!(held["phase"], "over");
+    assert_eq!(held["count"], 2);
+    assert_eq!(held["extensions"][0], "png");
+    assert_eq!(held["localX"], 60.0);
+    assert!(
+        !held.to_string().contains("photo"),
+        "a drag names no file before it lands"
+    );
+    visual.simulate_event(gpui::FileDropEvent::Exited);
+    assert_eq!(last("fileDrag")["phase"], "left");
+    assert!(events("fileDrop").is_empty());
+    visual.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: files,
+    });
+    visual.simulate_event(gpui::FileDropEvent::Submit { position });
+    visual.run_until_parked();
+    let dropped = last("fileDrop");
+    assert_eq!(
+        dropped["paths"],
+        serde_json::json!([photo.to_str().unwrap()]),
+        "only real files are handed over"
+    );
+    assert_eq!(dropped["localX"], 60.0);
+    assert_eq!(dropped["localY"], 70.0);
+    assert_eq!(
+        opened.state().tabs.len(),
+        tabs,
+        "a drop the plugin took opens no tab"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
     cx.update(|cx| assert!(root.dispose(cx)));
     assert!(runtime.shutdown(SHELL_TIMEOUT));
 }
@@ -1373,6 +1418,7 @@ fn generated_types_declare_every_ardia_widget() {
     assert!(dts.contains("onChange?: Handler<string>"));
     assert!(dts.contains("onCancel?: Handler<string>"));
     assert!(dts.contains("multiline?: boolean"));
+    assert!(dts.contains("onFileDrop?: Handler<{ paths: string[];"));
     assert!(dts.contains("const events: readonly string[]"));
     assert!(dts.contains("edge: \"left\" | \"right\" | \"top\" | \"bottom\""));
     assert!(dts.contains("unreadCount?: number"));
@@ -3881,6 +3927,7 @@ export default function Panel(props: { tabId: string }) {
         ardia_ui::shell_widgets::plugin_widgets(&ardia_ui::shell_widgets::WidgetPolicy {
             tab_viewport: true,
             webview_origins: Vec::new(),
+            dropped_files: false,
         }),
     )))
     .expect("plugin runtime starts");

@@ -3245,6 +3245,18 @@
       "detected": false
     },
     {
+      "id": "rust-external-drop:ardia-shell/src/scroll_view.rs",
+      "source": "other-app",
+      "guard": "Files dragged from another app onto a plugin's ScrollView reach the plugin only when its manifest has the fs capability (WidgetPolicy.dropped_files) and the view listens for fileDrop; otherwise the widget neither lists nor takes the drop and the window opens the files as tabs. While the drag is held the plugin gets only a count, a position and at most 64 lowercased ASCII extensions of up to 16 bytes, never a name or path. The paths follow only once the user lets go over the view: at most 64, absolute, valid UTF-8, at most 4096 bytes, without control characters, and regular files, checked off the main thread. Dragged links and text are never taken",
+      "checks": [
+        "crates/ardia-shell/src/scroll_view.rs#pub fn dropped_file_paths",
+        "crates/ardia-shell/src/scroll_view.rs#a_drop_hands_over_only_real_files_and_a_drag_only_their_kinds",
+        "crates/ardia-ui/src/shell_widgets.rs#plugin_widgets_follow_the_policy",
+        "crates/ardia-ui/tests/integration/chrome_extensibility.rs#document_shell_routes_viewport_gestures_drag_and_keyboard_input"
+      ],
+      "count": 8
+    },
+    {
       "id": "shell-style:classes",
       "source": "plugin",
       "guard": "Class strings and fluent style calls compile through one parser that reads at most 4,096 bytes of a class string (clipped at a token boundary), drops non-finite numbers, clamps lengths to plus or minus 100,000 px, sizes, padding, gaps, radii and borders to zero or more, colours to the unit range (percentage rgb() channels as fractions of full intensity), opacity to 0..1 and line-clamp to 1,000, keeps at most 16 unknown-token diagnostics of 64 bytes each, and evicts its cache once it holds 8,192 strings or 2 MiB of retained bytes, counting each compiled style's own size, its box-shadow layers, diagnostic and shared strings, and its key",

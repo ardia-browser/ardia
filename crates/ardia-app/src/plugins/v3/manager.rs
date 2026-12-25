@@ -10,12 +10,11 @@ use ardia_ui::shell_widgets::{WidgetPolicy, plugin_widgets};
 use parking_lot::{Mutex, RwLock};
 
 use super::discovery::{self, Source};
-use super::env::V3Env;
 use super::grants::{self, GrantBook};
 use super::host::{self, CtxParts, PluginCtx, ThemeInfo};
-use super::manifest::ManifestV3;
 use super::pillars::{self, Pillars};
 use super::ui::{UiOp, UiSink};
+use super::{env::V3Env, manifest::ManifestV3};
 
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -563,6 +562,7 @@ impl Manager {
             } else {
                 Vec::new()
             },
+            dropped_files: manifest.capabilities.fs.is_some(),
         });
         let image_budget = Arc::clone(
             self.image_budgets

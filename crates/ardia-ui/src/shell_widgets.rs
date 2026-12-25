@@ -171,6 +171,7 @@ pub fn webview_url_allowed(url: &str, origins: &[String]) -> bool {
 pub struct WidgetPolicy {
     pub tab_viewport: bool,
     pub webview_origins: Vec<String>,
+    pub dropped_files: bool,
 }
 
 fn color(cx: &WidgetContext<'_>, name: &str) -> Hsla {
@@ -1477,6 +1478,7 @@ pub fn register_ardia_widgets(registry: &mut NativeWidgetRegistry) -> Result<(),
         registry,
         TabViewportWidget { allowed: true },
         WebViewWidget { origins: None },
+        ScrollViewWidget { takes_files: true },
     )
 }
 
@@ -1498,6 +1500,9 @@ pub fn register_plugin_widgets(
         },
         WebViewWidget {
             origins: Some(origins.into()),
+        },
+        ScrollViewWidget {
+            takes_files: policy.dropped_files,
         },
     )
 }
@@ -1538,6 +1543,7 @@ fn register_widgets(
     registry: &mut NativeWidgetRegistry,
     viewport: TabViewportWidget,
     webview: WebViewWidget,
+    scroll_view: ScrollViewWidget,
 ) -> Result<(), String> {
     registry.register("NativeSlot", Arc::new(NativeSlotWidget))?;
     registry.register(
@@ -1551,7 +1557,7 @@ fn register_widgets(
     registry.register("VirtualList", Arc::new(VirtualListWidget))?;
     registry.register("Markdown", Arc::new(MarkdownWidget))?;
     registry.register("WebView", Arc::new(webview))?;
-    registry.register("ScrollView", Arc::new(ScrollViewWidget))?;
+    registry.register("ScrollView", Arc::new(scroll_view))?;
     registry.register("Icon", Arc::new(IconWidget))?;
     registry.register("Canvas", Arc::new(CanvasWidget))?;
     registry.register("Favicon", Arc::new(FaviconWidget))?;
@@ -1802,7 +1808,18 @@ mod tests {
         let open = plugin_widgets(&WidgetPolicy {
             tab_viewport: true,
             webview_origins: vec!["https://example.com".into(), "javascript:x".into()],
+            dropped_files: true,
         });
+        let takes_files = |registry: &NativeWidgetRegistry| {
+            registry
+                .get("ScrollView")
+                .unwrap()
+                .events()
+                .iter()
+                .any(|(event, _)| *event == "fileDrop")
+        };
+        assert!(!takes_files(&closed), "files need the plugin's fs grant");
+        assert!(takes_files(&open));
         for registry in [&closed, &open] {
             for widget in ardia_shell::STANDARD_WIDGETS {
                 assert!(registry.get(widget).is_some(), "{widget}");

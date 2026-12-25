@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID, UBO_SNAPSHOT_KEYS, UBO_SNAPSHOT_POINTER } from "./ubo-cache.mjs";
+import { STORED_KEYS, engineSaved, storeBytes, uboStoreDir, waitForUboEngine, UBO_ENGINE_KEY_SETS, UBO_ENGINE_KEYS, UBO_ID, UBO_SNAPSHOT_KEYS, UBO_SNAPSHOT_POINTER } from "./ubo-cache.mjs";
 
 test("the engine counts as saved only when all three selfies are in both storage.local and uBO's IndexedDB", () => {
   assert.equal(engineSaved(), false);
@@ -88,4 +88,28 @@ test("a snapshot stored once counts as saved only when the browser would load it
     assert.equal(await saved("g2", current, { older }), false);
     assert.equal(await saved("g2", current, { local: older, older }), false);
   }
+});
+
+test("a snapshot lost while the storage settles is waited for again, and never certified from the earlier read", async (t) => {
+  const whole = { local: [], indexedDB: [], pointer: "b", generations: ["b", "b", "b"] };
+  const lost = { local: [], indexedDB: [], generations: [null, null, null] };
+  let left = [];
+  t.mock.method(globalThis, "fetch", async () => ({ json: async () => [{ url: `chrome-extension://${UBO_ID}/background.html`, webSocketDebuggerUrl: "ws://bench" }] }));
+  t.mock.property(globalThis, "WebSocket", class {
+    constructor() { setImmediate(() => this.onopen()); }
+    send() {
+      const value = left.length > 1 ? left.shift() : left[0];
+      setImmediate(() => this.onmessage({ data: JSON.stringify({ result: { result: { value } } }) }));
+    }
+    close() {}
+  });
+  const wait = (replies, deadlineMs) => {
+    left = [...replies];
+    return waitForUboEngine({ port: 1, dataDir: "/nowhere", deadlineMs, quietMs: 0, pollMs: 1 });
+  };
+  assert.deepEqual((await wait([whole], 5000)).selfies, whole);
+  const older = { ...whole, pointer: "a", generations: ["a", "a", "a"] };
+  const again = await wait([older, lost, null, { ...whole, generations: ["b"] }, whole], 5000);
+  assert.deepEqual([again.selfies, left.length], [whole, 1]);
+  await assert.rejects(wait([whole, lost], 50), /didn't save its compiled engine/);
 });

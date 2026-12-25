@@ -138,7 +138,7 @@ test("--download refuses other places to run and anything but RUN_ID/NAME", notW
   }
 });
 
-function fetchArtifact(FAKE_DOWNLOAD) {
+function fetchArtifact(FAKE_DOWNLOAD, { keeps = false } = {}) {
   const tries = join(scratch, "tries");
   rmSync(tries, { force: true });
   rmSync(join(repo, "sent"), { recursive: true, force: true });
@@ -148,7 +148,10 @@ function fetchArtifact(FAKE_DOWNLOAD) {
   execFileSync("tar", ["-czf", packed, "-C", source, "."]);
   const result = agentRun({ FAKE_DOWNLOAD: `echo try >> "${tries}"; first() { [ "$(grep -c "" "${tries}")" = 1 ]; }; send() { cp "${packed}" "$1/artifact.tgz"; }; ${FAKE_DOWNLOAD}`, AC_RUN_DOWNLOAD_TIMEOUT: "2" }, "--runner", "ubuntu", "--artifact", "sent", "--", "true");
   const out = join(repo, "sent", "out.txt");
-  for (const folder of result.downloads) assert.equal(existsSync(folder), false, `${folder} is left behind`);
+  for (const folder of result.downloads) {
+    assert.equal(existsSync(folder), keeps, `${folder} is ${keeps ? "gone" : "left behind"}`);
+    rmSync(folder, { recursive: true, force: true });
+  }
   assert.equal(new Set(result.downloads).size, result.downloads.length, "each try gets its own folder");
   return { ...result, out: existsSync(out) && readFileSync(out, "utf8") };
 }
@@ -173,6 +176,20 @@ test("a failed artifact download is tried once more, and only once", notWindows,
   assert.equal(never.downloads.length, 2);
   assert.match(never.stderr, /the run passed but its artifact didn't download: gh run download 5150 -n agent-check-/);
   assert.equal(never.out, false);
+});
+
+test("an artifact that can't be unpacked isn't called in place, and its download is kept", notWindows, () => {
+  const broken = {
+    "a cut-off archive": 'head -c 60 "$0.whole" > "$1/artifact.tgz"',
+    "a file where the folder goes": `send "$1"; echo mine > "${join(repo, "sent")}"`,
+  };
+  for (const [what, download] of Object.entries(broken)) {
+    const { stderr, downloads } = fetchArtifact(download.replace("$0.whole", packed), { keeps: true });
+    assert.equal(downloads.length, 1, `${what}: ${stderr}`);
+    assert.ok(stderr.includes(`couldn't unpack the artifact into ${join(repo, "sent")}, so what is there may be incomplete; the download is in ${downloads[0]}/artifact.tgz`) || stderr.includes(`couldn't unpack the artifact into ${repo},`), `${what}: ${stderr}`);
+    assert.doesNotMatch(stderr, /artifact in /, what);
+  }
+  rmSync(join(repo, "sent"), { recursive: true, force: true });
 });
 
 test("an artifact that downloads at once isn't fetched again, and one that doesn't exist isn't asked for twice", notWindows, () => {

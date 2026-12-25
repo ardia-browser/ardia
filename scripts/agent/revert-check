@@ -27,11 +27,24 @@ if [ "$status" != 0 ]; then
   say "NOT PROVEN: the command already fails with the fix (exit $status), so nothing was reverted"
   exit "$status"
 fi
+present=()
+for word in "$@"; do [ ! -e "$word" ] || present+=("$word"); done
+removed=$(git apply --summary "$kept/patch" | sed -n 's/^ delete mode [0-9]* //p')
 if ! git apply --whitespace=nowarn "$kept/patch"; then
   say "NOT PROVEN: the fix couldn't be reverted; did the command change these files?"
   exit 70
 fi
 printf '%s\n' "$files" | while IFS= read -r file; do say "reverted $file"; done
+
+names() {
+  local word=$1 path=$2 before after
+  while [[ "$word" == *"$path"* ]]; do
+    before=${word%%"$path"*} after=${word#*"$path"}
+    [[ "${before%./}" == *[A-Za-z0-9_./-] || "$after" == [A-Za-z0-9_./-]* ]] || return 0
+    word=$after
+  done
+  return 1
+}
 
 say "2 of 2: the command without the fix ($lines lines reverted); it has to fail"
 "$@" 2>&1 | tee "$kept/output"
@@ -41,13 +54,32 @@ if [ "$status" = 0 ]; then
   exit 1
 fi
 case $status in
+  124)
+    say "NOT PROVEN: without the fix the command ran out of time (exit 124), which isn't a failing test"
+    exit 1
+    ;;
   126 | 127 | 137 | 143)
     say "NOT PROVEN: without the fix the command didn't run to its end (exit $status)"
     exit 1
     ;;
 esac
-if grep -qE '^error(\[E[0-9]+\])?: could not compile|^error\[E[0-9]+\]' "$kept/output"; then
-  say "NOT PROVEN: without the fix the code doesn't compile, so the test never ran. Revert fewer files, or have the test use what was there before"
+lost() {
+  grep -iE "no such file|can.?t open|(cannot|could not) (find|open|load)|not found|no module named" "$kept/output" | grep -F -- "${2#./}" >/dev/null || return 0
+  say "NOT PROVEN: the revert removes $1, and without it the command couldn't start its test. Revert fewer files"
+  exit 1
+}
+for word in ${present[@]+"${present[@]}"}; do [ -e "$word" ] || lost "$word" "$word"; done
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
+  module=${file%.py}
+  for word in "$@"; do
+    ! names "$word" "$file" || lost "$file" "$file"
+    [ "$module" = "$file" ] || ! names "$word" "${module//\//.}" || lost "$file" "${module//\//.}"
+  done
+done <<<"$removed"
+if grep -qE '^error: (could not compile|failed to run custom build command)|^error\[E[0-9]+\]' "$kept/output" ||
+  { [ "$status" = 101 ] && grep -qE '^error: ' "$kept/output" && ! grep -qE '^error: (test failed|doctest failed|bench failed|[0-9]+ targets? failed)' "$kept/output"; }; then
+  say "NOT PROVEN: without the fix the code doesn't build, so the test never ran. Revert fewer files, or have the test use what was there before"
   exit 1
 fi
 say "PROVEN: the command passes with the fix and fails without it (exit $status, $lines lines reverted)"

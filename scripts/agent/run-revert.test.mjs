@@ -148,7 +148,10 @@ test("a command that fails with the fix, can't run, or no longer compiles proves
   const cases = [
     ["exit 3\n", /already fails with the fix \(exit 3\)/],
     ['[ "$(cat src/limit.txt)" = 20 ] || no-such-program\n', /didn't run to its end \(exit 127\)/],
-    ['[ "$(cat src/limit.txt)" = 20 ] || { echo "error: could not compile \\`demo\\` (lib test) due to 1 previous error" >&2; exit 101; }\n', /doesn't compile, so the test never ran/],
+    ['[ "$(cat src/limit.txt)" = 20 ] || { echo "error: could not compile \\`demo\\` (lib test) due to 1 previous error" >&2; exit 101; }\n', /doesn't build, so the test never ran/],
+    ['[ "$(cat src/limit.txt)" = 20 ] || { echo "error: failed to run custom build command for \`demo v0.1.0\`" >&2; exit 101; }\n', /doesn't build, so the test never ran/],
+    ['[ "$(cat src/limit.txt)" = 20 ] || { echo "error: no test target named \`one\` in default-run packages" >&2; exit 101; }\n', /doesn't build, so the test never ran/],
+    ['[ "$(cat src/limit.txt)" = 20 ] || exec scripts/agent/deadline --timeout 1 -- sleep 60\n', /ran out of time \(exit 124\)/],
   ];
   for (const [script, expected] of cases) {
     fresh({ ...FIX, "test.sh": script });
@@ -156,6 +159,42 @@ test("a command that fails with the fix, can't run, or no longer compiles proves
     assert.equal(status, 1, said);
     assert.match(said, expected);
     assert.doesNotMatch(said, /: PROVEN/);
+  }
+});
+
+test("a failing cargo test is proof, although it exits like a failed build", notWindows, () => {
+  for (const last of ["error: test failed, to rerun pass \\`--lib\\`", "error: 2 targets failed:"]) {
+    fresh({ ...FIX, "test.sh": `[ "$(cat src/limit.txt)" = 20 ] || { echo "error: the page said no"; echo "${last}" >&2; exit 101; }\n` });
+    const { status, said } = agentRun("--fail-on-revert", "src", "--", ...TEST_COMMAND);
+    assert.equal(status, 0, said);
+    assert.match(said, /: PROVEN: .*\(exit 101,/);
+  }
+});
+
+test("a revert that takes the test itself away proves nothing", notWindows, () => {
+  const added = "import pathlib, sys\nsys.exit(pathlib.Path('src/limit.txt').read_text() != '20\\n')\n";
+  for (const command of [
+    ["python3", "src/test_fix.py"],
+    ["python3", "./src/test_fix.py"],
+    ["bash", "-c", "true && python3 src/test_fix.py"],
+    ["env", "PYTHONPATH=.", "python3", "-m", "src.test_fix"],
+    ["bash", "-c", 'python3 "$0/test_fix.py"', "src/tests"],
+  ]) {
+    fresh({ "src/limit.txt": "20\n", [command.at(-1) === "src/tests" ? "src/tests/test_fix.py" : "src/test_fix.py"]: added });
+    const { status, said } = agentRun("--fail-on-revert", "src", "--", ...command);
+    assert.equal(status, 1, `${command.join(" ")}: ${said}`);
+    assert.match(said, /NOT PROVEN: the revert removes (?:\.\/)?src\/(?:tests|test_fix\.py), and without it the command couldn't start its test/, command.join(" "));
+    assert.doesNotMatch(said, /: PROVEN/);
+  }
+});
+
+test("a command that checks for a removed file itself, or whose test misses another one, still proves the fix", notWindows, () => {
+  const missing = 'cat src/fix.txt.bak >&2; [ -e src/fix.txt ]\n';
+  for (const command of [["bash", "-c", "[ -e src/fix.txt ]"], ["test", "-e", "src/fix.txt"], [...TEST_COMMAND, "src/fix.txt.bak"], TEST_COMMAND]) {
+    fresh({ "src/fix.txt": "new\n", "test.sh": missing });
+    const { status, said } = agentRun("--fail-on-revert", "src/fix.txt", "--", ...command);
+    assert.equal(status, 0, `${command.join(" ")}: ${said}`);
+    assert.match(said, /: PROVEN/);
   }
 });
 

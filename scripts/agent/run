@@ -57,7 +57,8 @@
 #                    once per path. In a scratch checkout it runs the command twice: first as it is, which has to pass,
 #                    then with PATH as it was where this branch left origin/main, which has to fail. The run passes only
 #                    then. A path that reverts no line stops it before anything is sent. A cargo build that fails without
-#                    the fix proves nothing, and neither does a test inside a reverted file, since it goes too.
+#                    the fix proves nothing, and neither does one that runs out of time or can't open its test
+#                    because the revert took it away, nor a test inside a reverted file, since it goes too.
 #                    It goes to CI, or to --host, and can't take --local:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src -- cargo test -p ardia-app --lib replaced
 #   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.
@@ -926,12 +927,16 @@ fetch_artifact() {
 if [[ -n "$artifact" ]]; then
   if fetch_artifact; then
     if tar -tzf "$fetched/artifact.tgz" | awk 'NR == 1 && /^\.\// { found = 1 } END { exit !found }'; then
-      mkdir -p "$top/$artifact" && tar -xzf "$fetched/artifact.tgz" -C "$top/$artifact"
+      into="$top/$artifact"
     else
-      mkdir -p "$(dirname "$top/$artifact")" && tar -xzf "$fetched/artifact.tgz" -C "$(dirname "$top/$artifact")"
+      into=$(dirname "$top/$artifact")
     fi
-    say "artifact in $top/$artifact"
-    rm -rf "${fetched:?}"
+    if mkdir -p "$into" && tar -xzf "$fetched/artifact.tgz" -C "$into"; then
+      say "artifact in $top/$artifact"
+      rm -rf "${fetched:?}"
+    else
+      say "couldn't unpack the artifact into $into, so what is there may be incomplete; the download is in $fetched/artifact.tgz"
+    fi
   elif [[ "$conclusion" == success ]]; then
     say "the run passed but its artifact didn't download: gh run download $run_id -n agent-check-$nonce"
   else

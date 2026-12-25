@@ -888,7 +888,15 @@ async function compositedStart(t, compositorBody, launcherBody, options) {
     stderr += chunk;
   });
   const ended = once(child, "exit").then(([code, signal]) => ({ code, signal, stderr }));
-  t.after(() => child.kill("SIGKILL"));
+  t.after(async () => {
+    if (!child.kill("SIGTERM")) return;
+    try {
+      await endsWithin(ended, 8000);
+    } catch (error) {
+      child.kill("SIGKILL");
+      throw error;
+    }
+  });
   return { child, ended, ...setup };
 }
 
@@ -962,9 +970,10 @@ test("a composited launch fails instead of running uncomposited when the composi
 });
 
 test("a compositor that exits while the launcher runs stops the launcher and fails the launch", async (t) => {
-  const waitsForTheLauncher = ": > OWNED\nfor attempt in $(seq 1 400); do [ -s LAUNCHED ] && exit 0; sleep 0.025; done\nexit 0";
-  const run = await compositedStart(t, waitsForTheLauncher, "echo $$ > LAUNCHED\nexec sleep 30");
+  const run = await compositedStart(t, TAKES_THE_SELECTION, "echo $$ > LAUNCHED\nexec sleep 30");
   const launcher = await appears(run.launched);
+  const compositor = await appears(`${run.compositor}.pid`);
+  process.kill(compositor, "SIGTERM");
   const { code, stderr } = await endsWithin(run.ended, 8000);
   assert.equal(code, 71, stderr);
   assert.match(stderr, /xcompmgr exited while the command ran/);

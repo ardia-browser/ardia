@@ -58,9 +58,6 @@ impl SuggestionIndex {
             }
             let slash = saved.slash();
             let at = self.by_key.get(&key).copied();
-            if at.is_none() && has_mark_suffix {
-                return None;
-            }
             let mut c = Candidate::from_saved(&saved, row.last_visit, key);
             if let Some(i) = at {
                 let old = self.pages.get(i)?;
@@ -151,6 +148,9 @@ impl SuggestionIndex {
             }
             let slash = saved.slash();
             let at = self.by_key.get(&key).copied();
+            if at.is_none() && has_mark_suffix {
+                return None;
+            }
             let in_history = at.is_some_and(|i| self.history.iter().any(|r| r.contains(&i)));
             if in_history {
                 let i = at?;

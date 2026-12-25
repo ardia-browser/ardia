@@ -122,7 +122,7 @@ fn vault_at(folder: &Path, seed: u8) -> (Arc<SyncKeys>, Vault) {
     )
 }
 
-fn add_tab(m: &Mac, url: &str) -> TabId {
+pub(super) fn add_tab(m: &Mac, url: &str) -> TabId {
     let win = open_win(&m.store, &ProfileId::new("default"), Some(url));
     m.store.snapshot().windows[&win].tab_ids[0].clone()
 }
@@ -153,13 +153,13 @@ fn wait_until(cond: impl Fn() -> bool, msg: &str) {
     }
 }
 
-fn cycle(macs: &[&Mac]) {
+pub(super) fn cycle(macs: &[&Mac]) {
     for m in macs {
         m.engine.run_cycle_now(false, false);
     }
 }
 
-fn folder_files(folder: &Path) -> Vec<PathBuf> {
+pub(super) fn folder_files(folder: &Path) -> Vec<PathBuf> {
     let (mut out, mut stack) = (Vec::new(), vec![folder.to_path_buf()]);
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -179,12 +179,12 @@ pub(super) fn counted(field: &str) -> u64 {
     c.get(field).and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn chain_of(m: &Mac, folder: &Path) -> PathBuf {
+pub(super) fn chain_of(m: &Mac, folder: &Path) -> PathBuf {
     let entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&m.words()).unwrap();
     folder.join(SyncKeys::new(&*entropy).chain_tag())
 }
 
-fn paired() -> (TempDir, Mac, Mac) {
+pub(super) fn paired() -> (TempDir, Mac, Mac) {
     let (an, bn) = ("Ann’s MacBook Pro", "Office Mac mini");
     let (folder, a, b) = (tmp(), mac(an), mac(bn));
     let path = pstr(folder.path());

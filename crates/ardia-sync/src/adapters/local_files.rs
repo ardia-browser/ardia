@@ -1,0 +1,418 @@
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
+
+use ardia_state::actions::Action;
+use ardia_state::model::{PageKind, TabPage};
+use ardia_state::sync_engine::scope::{
+    Adapter, ApplyRecords, ExtractContext, Extraction, ScopeState,
+};
+use ardia_state::sync_engine::{IndexMap, IndexSet};
+use ardia_state::tabs::Tab;
+use ardia_state::windows::{Toast, ToastKind};
+use ardia_state::{BrowserState, ProfileId, TabId};
+use ardia_sync_protocol::local_files::FileRecord;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
+use super::pinned::{home_window, new_tab_id, pinned_members};
+use super::{CycleContext, DEVICE};
+use crate::local_files::{LocalFiles, Received, Refusal, cached_blob};
+
+pub const LOCAL_FILE: &str = "lfile:";
+const LEDGER: &str = "localFiles";
+const MOST_FILES: usize = 20;
+const MOST_PER_CYCLE: usize = 4;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Ledger {
+    sent: BTreeMap<String, Sent>,
+    withdrawn: BTreeSet<String>,
+    refused: BTreeSet<String>,
+    received: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Sent {
+    blob: String,
+    record: Value,
+}
+
+fn ledger_of(cx: &CycleContext, scope: &str) -> Ledger {
+    cx.doc_extra(LEDGER)
+        .and_then(|all| all.get(scope).cloned())
+        .and_then(|saved| serde_json::from_value(saved).ok())
+        .unwrap_or_default()
+}
+
+fn keep_ledger(cx: &CycleContext, scope: &str, ledger: &Ledger) {
+    cx.edit_doc_extra(LEDGER, |all| {
+        let empty = ledger.sent.is_empty()
+            && ledger.withdrawn.is_empty()
+            && ledger.refused.is_empty()
+            && ledger.received.is_empty();
+        match serde_json::to_value(ledger) {
+            Ok(value) if !empty => {
+                all.insert(scope.to_owned(), value);
+            }
+            _ => {
+                all.shift_remove(scope);
+            }
+        }
+    });
+}
+
+pub fn forget(cx: &CycleContext, scope: &str) {
+    keep_ledger(cx, scope, &Ledger::default());
+}
+
+fn to_value(record: &FileRecord, device: &str) -> Value {
+    json!({
+        "n": record.name,
+        "k": record.kind.extension(),
+        "s": record.size,
+        "h": record.sha256,
+        "d": device,
+    })
+}
+
+fn device_of(value: &Value) -> Option<&str> {
+    value.get("d").and_then(Value::as_str)
+}
+
+fn file_record(key: &str, value: &Value) -> Option<FileRecord> {
+    let text = |field: &str| value.get(field).and_then(Value::as_str);
+    FileRecord::checked(
+        text("n")?,
+        text("k")?,
+        value.get("s")?.as_u64()?,
+        text("h")?,
+        key.strip_prefix(LOCAL_FILE)?,
+    )
+}
+
+pub struct LocalFilesAdapter {
+    cx: CycleContext,
+    scope: String,
+}
+
+impl LocalFilesAdapter {
+    pub fn new(cx: &CycleContext, profile: &ProfileId) -> Self {
+        let scope = cx
+            .doc
+            .lock()
+            .profiles
+            .get(profile.as_str())
+            .map(|link| crate::profile_scope(&link.sync_id))
+            .unwrap_or_default();
+        LocalFilesAdapter {
+            cx: cx.clone(),
+            scope,
+        }
+    }
+}
+
+impl Adapter for LocalFilesAdapter {
+    fn prefix(&self) -> &str {
+        LOCAL_FILE
+    }
+
+    fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        let values = ledger_of(&self.cx, &self.scope)
+            .sent
+            .into_values()
+            .map(|sent| (format!("{LOCAL_FILE}{}", sent.blob), sent.record))
+            .collect();
+        let others: HashSet<String> = cx
+            .base_keys(LOCAL_FILE)
+            .into_iter()
+            .filter(|key| {
+                let value = cx.base(key).unwrap_or_default();
+                let device = device_of(&value).unwrap_or_default();
+                let removed = self
+                    .cx
+                    .app_records
+                    .get(&format!("{DEVICE}{device}"))
+                    .is_some_and(|record| record.v.is_null());
+                device != self.cx.device_id && !removed
+            })
+            .collect();
+        Some(Extraction::of(values).ignoring(move |key| others.contains(key)))
+    }
+
+    fn apply(
+        &mut self,
+        _visible: &IndexMap<String, Value>,
+        _changed: &IndexSet<String>,
+        _records: &ApplyRecords,
+    ) -> bool {
+        true
+    }
+}
+
+fn sendable_file(url: &str) -> Option<String> {
+    let mut parsed = url::Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
+    parsed.set_fragment(None);
+    parsed.set_query(None);
+    let plain = String::from(parsed);
+    cached_blob(&plain).is_none().then_some(plain)
+}
+
+struct Files {
+    shown: BTreeSet<String>,
+    held: HashSet<String>,
+}
+
+fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
+    let members = pinned_members(state);
+    let mine = |tab: &&Arc<Tab>| tab.profile_id == *profile;
+    let cleaned = state
+        .closed
+        .cleaned_tabs
+        .iter()
+        .filter(|closed| closed.tab.profile_id == *profile)
+        .map(|closed| closed.tab.url.as_str());
+    Files {
+        shown: state
+            .tabs
+            .values()
+            .filter(mine)
+            .filter(|tab| regular_open_tab(state, tab, &members))
+            .filter_map(|tab| sendable_file(&tab.url))
+            .collect(),
+        held: state
+            .tabs
+            .values()
+            .filter(mine)
+            .map(|tab| tab.url.as_str())
+            .chain(cleaned)
+            .filter_map(sendable_file)
+            .collect(),
+    }
+}
+
+fn say_too_large(cx: &CycleContext, profile: &ProfileId, name: &str) {
+    let Some(window) = home_window(&cx.host.state(), profile) else {
+        return;
+    };
+    let now = ardia_state::store::now_ms();
+    let toast = Toast {
+        id: ardia_state::windows::next_toast_id(),
+        kind: ToastKind::Info,
+        message: format!(
+            "“{name}” Isn’t Synced\nFiles over 25 MB stay on this {}.",
+            crate::COMPUTER
+        ),
+        action: None,
+        icon: None,
+        created_at: now,
+        expires_at: Some(now + ardia_state::windows::TOAST_ACTION_MS),
+    };
+    let _ = cx.host.dispatch(Action::PushToast { window, toast });
+}
+
+fn takes_part(cx: &CycleContext, profile: &ProfileId, files: &LocalFiles) -> bool {
+    files.vault.carries_files() && mode(cx, profile) == Mode::On
+}
+
+pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, files: &LocalFiles, on: bool) {
+    let mut ledger = ledger_of(cx, scope);
+    let on = on && takes_part(cx, profile, files);
+    let state = cx.host.state();
+    if on && !holds_open_tabs(&state, profile) {
+        return;
+    }
+    let Files { shown, held } = if on {
+        files_of(&state, profile)
+    } else {
+        Files {
+            shown: BTreeSet::new(),
+            held: HashSet::new(),
+        }
+    };
+    let present = (!ledger.sent.is_empty())
+        .then(|| files.vault.blob_ids(scope))
+        .flatten();
+    let (kept, gone): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut ledger.sent)
+        .into_iter()
+        .partition(|(url, sent)| {
+            held.contains(url)
+                && present
+                    .as_ref()
+                    .is_none_or(|present| present.contains(&sent.blob))
+        });
+    ledger.sent = kept;
+    ledger
+        .withdrawn
+        .extend(gone.into_values().map(|sent| sent.blob));
+    ledger.refused.retain(|url| held.contains(url));
+    let waiting: Vec<String> = shown
+        .into_iter()
+        .filter(|url| !ledger.sent.contains_key(url) && !ledger.refused.contains(url))
+        .collect();
+    let mut read = 0;
+    for url in waiting {
+        if read == MOST_PER_CYCLE || ledger.sent.len() >= MOST_FILES {
+            break;
+        }
+        match files.send(scope, &url) {
+            Ok(record) => {
+                read += 1;
+                ardia_telemetry::counts::count("sync_files_sent");
+                let sent = Sent {
+                    blob: record.blob.clone(),
+                    record: to_value(&record, &cx.device_id),
+                };
+                ledger.sent.insert(url, sent);
+            }
+            Err(Refusal::TryLater) => {}
+            Err(refusal) => {
+                read += 1;
+                ardia_telemetry::counts::count("sync_files_kept_here");
+                if let Refusal::TooLarge(name) = refusal {
+                    say_too_large(cx, profile, &name);
+                }
+                ledger.refused.insert(url);
+            }
+        }
+    }
+    keep_ledger(cx, scope, &ledger);
+}
+
+fn open_copy(cx: &CycleContext, profile: &ProfileId, name: &str, url: &str) -> bool {
+    let now = ardia_state::store::now_ms();
+    cx.host
+        .update_state(|state| {
+            let Some(home) =
+                home_window(state, profile).filter(|_| holds_open_tabs(state, profile))
+            else {
+                return (None, false);
+            };
+            let id = new_tab_id();
+            let mut tab = Tab::new(id.clone(), home.clone(), profile.clone(), url, now);
+            tab.title = name.to_owned();
+            tab.custom_title = Some(name.to_owned());
+            tab.page = TabPage::IDLE;
+            let mut next = state.clone();
+            Arc::make_mut(&mut next.tabs).insert(id.clone(), Arc::new(tab));
+            if let Some(window) = Arc::make_mut(&mut next.windows).get_mut(&home) {
+                Arc::make_mut(window).tab_ids.push(id);
+            }
+            (Some(next), true)
+        })
+        .unwrap_or(false)
+}
+
+fn close_unread_copies(cx: &CycleContext, profile: &ProfileId, blobs: &HashSet<String>) {
+    let state = cx.host.state();
+    let members = pinned_members(&state);
+    let tabs: Vec<TabId> = state
+        .tabs
+        .values()
+        .filter(|tab| {
+            tab.profile_id == *profile
+                && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
+                && regular_open_tab(&state, tab, &members)
+                && cached_blob(&tab.url).is_some_and(|blob| blobs.contains(&blob))
+        })
+        .map(|tab| tab.id.clone())
+        .collect();
+    if !tabs.is_empty() {
+        let _ = cx.host.dispatch(Action::CloseTabsClosedElsewhere { tabs });
+    }
+}
+
+pub fn receive(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    scope: &str,
+    files: &LocalFiles,
+    synced: &ScopeState,
+) {
+    let mut ledger = ledger_of(cx, scope);
+    let records = synced.visible(LOCAL_FILE);
+    let live: HashSet<&str> = records
+        .keys()
+        .filter_map(|key| key.strip_prefix(LOCAL_FILE))
+        .collect();
+    let queued = ExtractContext::new(synced, 0);
+    let settled: Vec<String> = ledger
+        .withdrawn
+        .iter()
+        .filter(|blob| {
+            !live.contains(blob.as_str()) && !queued.queued(&format!("{LOCAL_FILE}{blob}"))
+        })
+        .cloned()
+        .collect();
+    if !settled.is_empty() && files.vault.remove_blobs(scope, &settled).is_ok() {
+        ledger.withdrawn.retain(|blob| !settled.contains(blob));
+    }
+    let ended: HashSet<String> = ledger
+        .received
+        .iter()
+        .filter(|blob| !live.contains(blob.as_str()))
+        .cloned()
+        .collect();
+    if !ended.is_empty() {
+        close_unread_copies(cx, profile, &ended);
+        ledger.received.retain(|blob| !ended.contains(blob));
+    }
+    let state = cx.host.state();
+    if synced.joined
+        && takes_part(cx, profile, files)
+        && holds_open_tabs(&state, profile)
+        && !cx.host.quitting()
+    {
+        let open: HashSet<String> = state
+            .tabs
+            .values()
+            .filter_map(|tab| cached_blob(&tab.url))
+            .collect();
+        let arrived: Vec<FileRecord> = records
+            .iter()
+            .filter(|(_, value)| device_of(value) != Some(cx.device_id.as_str()))
+            .filter_map(|(key, value)| file_record(key, value))
+            .filter(|record| !ledger.received.contains(&record.blob))
+            .collect();
+        let mut settled = 0;
+        for record in arrived {
+            if settled == MOST_PER_CYCLE {
+                break;
+            }
+            let sent_here = ledger
+                .sent
+                .values()
+                .any(|sent| sent.record.get("h").and_then(Value::as_str) == Some(&record.sha256));
+            let done = sent_here
+                || open.contains(&record.blob)
+                || match files.receive(scope, &record) {
+                    Received::Here(url) => {
+                        let opened = open_copy(cx, profile, &record.name, &url);
+                        if opened {
+                            ardia_telemetry::counts::count("sync_files_opened");
+                        }
+                        opened
+                    }
+                    Received::Waiting => false,
+                    Received::Refused => {
+                        ardia_telemetry::counts::count("sync_files_refused");
+                        true
+                    }
+                };
+            if done {
+                settled += 1;
+                ledger.received.insert(record.blob);
+            }
+        }
+        if synced.pending == 0 && synced.damaged.is_empty() {
+            let wanted: HashSet<String> = live
+                .iter()
+                .map(|blob| (*blob).to_owned())
+                .chain(ledger.sent.values().map(|sent| sent.blob.clone()))
+                .collect();
+            files.vault.remove_orphans(scope, &wanted);
+        }
+    }
+    keep_ledger(cx, scope, &ledger);
+}

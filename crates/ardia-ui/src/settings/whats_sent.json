@@ -41,6 +41,7 @@
   {
    "title": "Usage",
    "items": [
+    "How many files from your open tabs sync sent, opened here, left on this computer or refused. Never their names, types, sizes, contents or folders",
     "How many times you connected Google Drive sync, how often Ardia lost access, and how many records exceeded the sync size limit",
     "How many times a bookmark folder menu cleared its drop marker because another view covered the pointer during a drag, summed up once an hour. Never bookmark names, addresses or where you dragged",
     "How many dark monochrome tab icons got a lighter copy for Classic mode, how many times a tab icon that blends into the sidebar's color got a soft backing so it stays visible (an icon already worked out for the same sidebar color isn't counted again while Ardia still remembers it, but is counted again once Ardia has to work it out afresh), and how many cached copies were dropped when the icon changed. Never the icon or its website",

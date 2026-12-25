@@ -1,0 +1,545 @@
+use std::path::{Path, PathBuf};
+
+use ardia_state::actions::{Action, ProfilePatch};
+use ardia_state::model::PageKind;
+use ardia_state::persistence::session::{LoadOptions, SessionData};
+use ardia_state::tabs::Tab;
+use ardia_state::{BrowserState, ProfileId, TabId};
+use ardia_sync_protocol::local_files::MAX_FILE_BYTES;
+use tempfile::TempDir;
+use url::Url;
+
+use super::local_files::{CACHE_FOLDER, cached_blob};
+use super::profile_scope;
+use super::tests::{Mac, add_tab, cycle, folder_files, paired, tmp};
+use super::vault::{PlainFolders, Vault};
+
+const PDF: &[u8] = b"%PDF-1.7 the quarterly secret";
+
+struct Pair {
+    folder: TempDir,
+    home: TempDir,
+    a: Mac,
+    b: Mac,
+}
+
+fn pair() -> Pair {
+    let (folder, a, b) = paired();
+    let home = tmp();
+    for mac in [&a, &b] {
+        mac.engine.hooks.lock().home = Some(home.path().to_path_buf());
+        let profile = ProfileId::new("default");
+        let patch = ProfilePatch {
+            sync_tabs: Some(true),
+            ..ProfilePatch::default()
+        };
+        mac.store
+            .dispatch(Action::UpdateProfile {
+                profile: profile.clone(),
+                patch,
+            })
+            .unwrap();
+        assert!(mac.engine.set_open_tabs_synced(&profile, true));
+        add_tab(mac, "https://example.com/");
+    }
+    cycle(&[&a, &b, &a, &b]);
+    Pair { folder, home, a, b }
+}
+
+impl Pair {
+    fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.home.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn open(&self, path: &Path) -> TabId {
+        add_tab(&self.a, Url::from_file_path(path).unwrap().as_str())
+    }
+
+    fn vault(&self) -> Vault {
+        let keys = self.a.engine.keys().keys().unwrap();
+        Vault::new(self.folder.path(), keys, std::sync::Arc::new(PlainFolders))
+    }
+
+    fn blobs(&self) -> Vec<PathBuf> {
+        let name = self.vault().blob_folder_name(&scope(&self.b));
+        let mut found: Vec<PathBuf> = folder_files(self.folder.path())
+            .into_iter()
+            .filter(|path| path.parent().unwrap().ends_with(&name))
+            .collect();
+        found.sort();
+        found
+    }
+}
+
+fn scope(mac: &Mac) -> String {
+    profile_scope(&mac.engine.doc.lock().profiles["default"].sync_id)
+}
+
+fn copies(mac: &Mac) -> Vec<Tab> {
+    let state = mac.store.snapshot();
+    let found = state.tabs.values();
+    found
+        .filter(|tab| cached_blob(&tab.url).is_some())
+        .map(|tab| (**tab).clone())
+        .collect()
+}
+
+fn close(mac: &Mac, tab: TabId) {
+    mac.store
+        .dispatch(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: true,
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_local_file_opens_on_the_other_device_sealed_and_without_its_path() {
+    let p = pair();
+    let tab = p.open(&p.file("Private Folder/Q3 Report.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+
+    let opened = copies(&p.b);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].custom_title.as_deref(), Some("Q3 Report.pdf"));
+    assert_eq!(
+        opened[0].page.kind,
+        PageKind::Idle,
+        "it loads when selected"
+    );
+    let copy = Url::parse(&opened[0].url).unwrap().to_file_path().unwrap();
+    assert!(copy.starts_with(p.b.data.path().join(CACHE_FOLDER)));
+    assert!(!copy.to_string_lossy().contains("Report"));
+    assert_eq!(std::fs::read(&copy).unwrap(), PDF);
+
+    {
+        let inner = p.b.engine.inner.lock();
+        for (key, record) in &inner.scopes[&scope(&p.b)].records {
+            let text = format!("{key} {}", record.v);
+            assert!(
+                !text.contains("Private") && !text.contains("file:/"),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(p.blobs().len(), 1);
+    for file in folder_files(p.folder.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            bytes.starts_with(b"NNS1") && !text.contains("secret") && !text.contains("Q3 Report")
+        );
+        assert!(!file.to_string_lossy().contains("Report"));
+    }
+
+    cycle(&[&p.b, &p.a, &p.b, &p.a]);
+    assert_eq!(
+        (copies(&p.a).len(), copies(&p.b).len()),
+        (0, 1),
+        "it never echoes"
+    );
+    assert_eq!(p.blobs().len(), 1, "it is sent once");
+
+    close(&p.a, tab);
+    cycle(&[&p.a, &p.b]);
+    assert!(p.blobs().is_empty() && copies(&p.b).is_empty());
+    assert!(copy.exists(), "Reopen Closed Tab still works");
+    p.b.store
+        .dispatch(Action::ClearRecentlyClosed { window: None })
+        .unwrap();
+    cycle(&[&p.b]);
+    assert!(!copy.exists());
+}
+
+#[test]
+fn a_copy_closed_here_stays_closed_and_leaves_the_sender_alone() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    close(&p.b, copies(&p.b)[0].id.clone());
+    cycle(&[&p.b, &p.a, &p.b]);
+    assert!(copies(&p.b).is_empty());
+    assert_eq!(p.blobs().len(), 1);
+}
+
+#[test]
+fn reopening_or_cleaning_up_a_tab_never_sends_its_file_again() {
+    let p = pair();
+    let path = p.file("a.pdf", PDF);
+    let first = p.open(&path);
+    cycle(&[&p.a, &p.b]);
+    let sent = p.blobs();
+    p.open(&path);
+    close(&p.a, first);
+    cycle(&[&p.a, &p.b]);
+    assert_eq!(p.blobs(), sent, "another tab still shows it");
+    let state = p.a.store.snapshot();
+    let left = state.tabs.values().find(|t| t.url.ends_with("/a.pdf"));
+    let tabs = vec![left.unwrap().id.clone()];
+    p.a.store.dispatch(Action::CleanUpTabs { tabs }).unwrap();
+    cycle(&[&p.a, &p.b]);
+    assert_eq!(p.blobs(), sent);
+    assert_eq!(copies(&p.b).len(), 1);
+}
+
+#[test]
+fn a_file_both_devices_already_show_gets_no_second_copy() {
+    let p = pair();
+    let path = p.file("a.pdf", PDF);
+    p.open(&path);
+    add_tab(&p.b, Url::from_file_path(&path).unwrap().as_str());
+    cycle(&[&p.a, &p.b, &p.a, &p.b]);
+    assert!(copies(&p.a).is_empty() && copies(&p.b).is_empty());
+}
+
+#[test]
+fn files_missing_from_a_recreated_folder_are_sent_again() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a]);
+    let lost = p.blobs().remove(0);
+    std::fs::remove_file(&lost).unwrap();
+    cycle(&[&p.a, &p.a, &p.b]);
+    assert_eq!((p.blobs().len(), copies(&p.b).len()), (1, 1));
+    assert!(!lost.exists());
+}
+
+#[test]
+fn a_removed_device_leaves_no_file_records_behind() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    let live = |mac: &Mac| {
+        let inner = mac.engine.inner.lock();
+        inner.scopes[&scope(mac)].visible("lfile:").len()
+    };
+    assert_eq!(live(&p.b), 1);
+    let lost = p.a.dev_id();
+    assert!(p.b.engine.remove_device(&lost));
+    cycle(&[&p.b, &p.b, &p.b]);
+    assert_eq!(live(&p.b), 0);
+}
+
+#[test]
+fn turning_sync_off_takes_this_devices_files_back() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    assert_eq!(p.blobs().len(), 1);
+    let vault = p.vault();
+    let sealed = vault
+        .chain_path()
+        .join(vault.blob_folder_name(&scope(&p.a)));
+    p.a.engine.stop(false);
+    assert!(folder_files(&sealed).is_empty());
+}
+
+#[test]
+fn files_that_must_stay_here_are_never_written_to_the_sync_folder() {
+    let p = pair();
+    let inside_data = p.a.data.path().join("notes.txt");
+    std::fs::write(&inside_data, "x").unwrap();
+    let huge = p.file("huge.pdf", PDF);
+    std::fs::File::options()
+        .write(true)
+        .open(&huge)
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    let kept = [
+        p.file(".ssh/keys.txt", b"key"),
+        p.file("Library/Keychains/a.txt", b"key"),
+        p.file("AppData/Local/a.txt", b"key"),
+        p.file("page.html", b"<script>1</script>"),
+        p.file("drawing.svg", b"<svg/>"),
+        p.file("fake.pdf", b"<script>1</script>"),
+        p.file("binary.txt", b"a\0b"),
+        p.home.path().to_path_buf(),
+        inside_data,
+        huge,
+    ];
+    #[cfg(unix)]
+    {
+        let link = p.home.path().join("link.pdf");
+        std::os::unix::fs::symlink(p.file("real.pdf", PDF), &link).unwrap();
+        let through = p.home.path().join("Docs");
+        std::os::unix::fs::symlink(p.home.path().join(".ssh"), &through).unwrap();
+        p.open(&link);
+        p.open(&through.join("keys.txt"));
+    }
+    kept.iter().for_each(|path| {
+        p.open(path);
+    });
+    for _ in 0..4 {
+        cycle(&[&p.a, &p.b]);
+    }
+    assert!(p.blobs().is_empty() && copies(&p.b).is_empty());
+    let state = p.a.store.snapshot();
+    let toasts: Vec<_> = state
+        .windows
+        .values()
+        .flat_map(|w| &w.chrome.toasts)
+        .collect();
+    assert_eq!(toasts.len(), 1, "only the large file is mentioned, once");
+    assert!(toasts[0].message.contains("huge.pdf"));
+}
+
+#[test]
+fn a_changed_swapped_or_mislabelled_file_never_opens() {
+    for attack in 0..4 {
+        let p = pair();
+        p.open(&p.file("one.pdf", PDF));
+        p.open(&p.file("two.pdf", b"%PDF-1.7 the other one here!!"));
+        cycle(&[&p.a]);
+        let blobs = p.blobs();
+        assert_eq!(blobs.len(), 2);
+        let bytes: Vec<Vec<u8>> = blobs.iter().map(|b| std::fs::read(b).unwrap()).collect();
+        match attack {
+            0 => {
+                for (path, bytes) in blobs.iter().zip(&bytes) {
+                    let mut changed = bytes.clone();
+                    let last = changed.len() - 1;
+                    changed[last] ^= 1;
+                    std::fs::write(path, changed).unwrap();
+                }
+            }
+            1 => {
+                std::fs::write(&blobs[0], &bytes[1]).unwrap();
+                std::fs::write(&blobs[1], &bytes[0]).unwrap();
+            }
+            2 => {
+                for path in &blobs {
+                    std::fs::write(path, vec![0; 9_000_000]).unwrap();
+                }
+            }
+            _ => {
+                for path in &blobs {
+                    let id = path.file_stem().unwrap().to_str().unwrap();
+                    let page = b"<script>alert('a local page')";
+                    p.vault().write_blob(&scope(&p.a), id, page).unwrap();
+                }
+            }
+        }
+        cycle(&[&p.b, &p.b]);
+        assert!(copies(&p.b).is_empty(), "attack {attack}");
+        assert!(folder_files(&p.b.data.path().join(CACHE_FOLDER)).is_empty());
+    }
+}
+
+#[test]
+fn files_still_on_their_way_wait_and_hold_no_other_file_back() {
+    let p = pair();
+    for n in 0..6 {
+        p.open(&p.file(&format!("{n}.pdf"), PDF));
+    }
+    cycle(&[&p.a, &p.a]);
+    let blobs = p.blobs();
+    assert_eq!(blobs.len(), 6);
+    let whole = std::fs::read(&blobs[0]).unwrap();
+    std::fs::remove_file(&blobs[0]).unwrap();
+    let others: Vec<Vec<u8>> = blobs[1..5]
+        .iter()
+        .map(|b| std::fs::read(b).unwrap())
+        .collect();
+    std::fs::write(&blobs[1], &others[0][..700]).unwrap();
+    for (path, bytes) in blobs[2..5].iter().zip(&others[1..]) {
+        let mut half = bytes.clone();
+        half[700..].fill(0);
+        std::fs::write(path, half).unwrap();
+    }
+    cycle(&[&p.b, &p.b]);
+    assert_eq!(copies(&p.b).len(), 1, "only the one that is whole");
+    std::fs::write(&blobs[0], &whole).unwrap();
+    for (path, bytes) in blobs[1..5].iter().zip(&others) {
+        std::fs::write(path, bytes).unwrap();
+    }
+    cycle(&[&p.b, &p.b]);
+    assert_eq!(copies(&p.b).len(), 6);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    SenderSyncs,
+    ReceiverSyncs,
+    SenderCloses,
+    SenderOpens,
+    ReceiverCloses,
+    ReceiverReads,
+    FileGoesMissing,
+    FileComesBack,
+}
+
+const STEPS: [Step; 8] = [
+    Step::SenderSyncs,
+    Step::ReceiverSyncs,
+    Step::SenderCloses,
+    Step::SenderOpens,
+    Step::ReceiverCloses,
+    Step::ReceiverReads,
+    Step::FileGoesMissing,
+    Step::FileComesBack,
+];
+
+fn sender_tabs(p: &Pair) -> Vec<TabId> {
+    let state = p.a.store.snapshot();
+    let shown = state.tabs.values().filter(|t| t.url.ends_with("/a.pdf"));
+    shown.map(|tab| tab.id.clone()).collect()
+}
+
+fn walk(p: &Pair, steps: &[Step]) {
+    let path = p.home.path().join("a.pdf");
+    p.open(&path);
+    let mut away: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let (mut closed_there, mut read_there) = (false, false);
+    for step in steps {
+        match step {
+            Step::SenderSyncs => cycle(&[&p.a]),
+            Step::ReceiverSyncs => cycle(&[&p.b]),
+            Step::SenderOpens => {
+                p.open(&path);
+            }
+            Step::SenderCloses => sender_tabs(p).into_iter().for_each(|tab| close(&p.a, tab)),
+            Step::ReceiverCloses => {
+                for tab in copies(&p.b) {
+                    close(&p.b, tab.id);
+                    closed_there = true;
+                }
+            }
+            Step::ReceiverReads => {
+                let mut state = (*p.b.store.snapshot()).clone();
+                for tab in copies(&p.b) {
+                    let mut read = tab.clone();
+                    read.page = ardia_state::model::TabPage::loaded_at(&tab.url);
+                    std::sync::Arc::make_mut(&mut state.tabs)
+                        .insert(tab.id, std::sync::Arc::new(read));
+                    read_there = true;
+                }
+                p.b.store.replace(state);
+            }
+            Step::FileGoesMissing => {
+                for blob in p.blobs() {
+                    let bytes = std::fs::read(&blob).unwrap();
+                    std::fs::remove_file(&blob).unwrap();
+                    away.push((blob, bytes));
+                }
+            }
+            Step::FileComesBack => {
+                for (blob, bytes) in away.drain(..) {
+                    std::fs::write(blob, bytes).unwrap();
+                }
+            }
+        }
+    }
+    cycle(&[&p.a, &p.b, &p.a, &p.b]);
+    let live: Vec<String> = {
+        let inner = p.b.engine.inner.lock();
+        let records = inner.scopes[&scope(&p.b)].visible("lfile:");
+        records
+            .keys()
+            .map(|key| key["lfile:".len()..].to_owned())
+            .collect()
+    };
+    let shown = !sender_tabs(p).is_empty();
+    assert_eq!(live.len(), usize::from(shown), "{steps:?}");
+    let blobs = p.blobs();
+    for id in &live {
+        assert!(
+            blobs.iter().any(|b| b.ends_with(format!("{id}.nns"))),
+            "{steps:?}"
+        );
+    }
+    let there = copies(&p.b);
+    if !read_there {
+        assert!(there.len() <= usize::from(shown), "{steps:?}");
+    }
+    if shown && !closed_there {
+        assert!(!there.is_empty(), "{steps:?}");
+    }
+    for tab in &there {
+        let copy = Url::parse(&tab.url).unwrap().to_file_path().unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), PDF, "{steps:?}");
+    }
+    let state = p.b.store.snapshot();
+    let kept: std::collections::HashSet<String> = there
+        .iter()
+        .map(|tab| tab.url.as_str())
+        .chain(state.closed.snapshots().map(|tab| tab.url.as_str()))
+        .filter_map(cached_blob)
+        .collect();
+    let cached = folder_files(&p.b.data.path().join(CACHE_FOLDER));
+    assert_eq!(cached.len(), kept.len(), "{steps:?}");
+    assert!(copies(&p.a).is_empty(), "{steps:?}");
+}
+
+#[test]
+fn every_short_run_of_events_settles_with_no_file_lost_or_left_behind() {
+    std::thread::scope(|threads| {
+        for first in STEPS {
+            threads.spawn(move || {
+                for second in STEPS {
+                    for third in STEPS {
+                        let p = pair();
+                        p.file("a.pdf", PDF);
+                        walk(&p, &[Step::SenderSyncs, first, second, third]);
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_cached_copy_stays_while_any_place_still_points_at_it() {
+    let data = tmp();
+    let folder = data.path().join(CACHE_FOLDER).join("scope");
+    let copy = folder.join(format!("{}.pdf", "a".repeat(26)));
+    let url = Url::from_file_path(&copy).unwrap().to_string();
+    let snapshot = |pinned: bool| {
+        let other = "https://example.com/";
+        let (now, home) = if pinned {
+            (other, url.as_str())
+        } else {
+            (url.as_str(), other)
+        };
+        serde_json::json!({ "url": now, "pinnedUrl": home, "profileId": "default" })
+    };
+    for places in 0u32..32 {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&copy, PDF).unwrap();
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1);
+        let has = |place: u32| places & (1 << place) != 0;
+        for (place, pinned) in [(0, false), (1, true)] {
+            if has(place) {
+                let id = TabId::new(format!("t{place}"));
+                let window = state.window_order[0].clone();
+                let mut tab = Tab::new(id.clone(), window, ProfileId::new("default"), "", 1);
+                if pinned {
+                    tab.pinned_url = Some(url.clone());
+                } else {
+                    tab.url.clone_from(&url);
+                }
+                std::sync::Arc::make_mut(&mut state.tabs).insert(id, std::sync::Arc::new(tab));
+            }
+        }
+        if has(2) || has(3) {
+            let entry = serde_json::json!({ "id": "c", "closedAt": 1, "tab": snapshot(has(3)) });
+            std::sync::Arc::make_mut(&mut state.closed)
+                .tabs
+                .push(serde_json::from_value(entry).unwrap());
+        }
+        if has(4) {
+            let mut parked = snapshot(false);
+            parked["id"] = "p".into();
+            let mut pins = ardia_state::closed::ParkedPins::default();
+            pins.tabs.push(serde_json::from_value(parked).unwrap());
+            std::sync::Arc::make_mut(&mut state.persisted)
+                .parked_pins
+                .insert(ProfileId::new("default"), pins);
+        }
+        super::local_files::remove_unused_copies(data.path(), &state);
+        assert_eq!(copy.exists(), places != 0, "{places:05b}");
+    }
+}

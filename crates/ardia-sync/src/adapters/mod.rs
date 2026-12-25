@@ -3,6 +3,7 @@ pub mod bookmarks;
 pub mod data_engine;
 pub mod extensions;
 pub mod history;
+pub mod local_files;
 pub mod passwords;
 pub mod pinned;
 pub mod settings;
@@ -574,7 +575,10 @@ pub fn profile_adapters(
     force_passwords: bool,
 ) -> Vec<Box<dyn Adapter>> {
     if retiring {
-        return vec![Box::new(tabs::DeviceTabsAdapter::new(cx, profile, true))];
+        return vec![
+            Box::new(tabs::DeviceTabsAdapter::new(cx, profile, true)),
+            Box::new(local_files::LocalFilesAdapter::new(cx, profile)),
+        ];
     }
     refreshing(
         cx,
@@ -606,6 +610,7 @@ fn profile_adapter_list(
         !cx.type_synced("tabs", profile),
     ))));
     list.push(Box::new(tabs::SentTabsAdapter::new(cx, profile)));
+    list.push(Box::new(local_files::LocalFilesAdapter::new(cx, profile)));
     if cx.type_synced("passwords", profile) {
         list.push(passwords::adapter(cx, profile, force_passwords));
     }

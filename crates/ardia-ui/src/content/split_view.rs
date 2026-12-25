@@ -1281,7 +1281,7 @@ fn card_drop_targets(c: &Chrome, panes: Vec<(TabId, Rect)>) -> AnyElement {
             exposed[0] = exposed[0].max(sidebar.right() - page.x);
         }
     }
-    let frame = c.layout.pane_frame();
+    let frame = PaneFrame::new(c.layout);
     let area = Rect::new(page.x, page.y - toolbar, page.w, page.h + toolbar);
     let focus = panes
         .iter()
@@ -1520,7 +1520,7 @@ pub fn split_view(
     hovered: Option<&TabId>,
 ) -> AnyElement {
     let p = c.p;
-    let frame = c.layout.pane_frame();
+    let frame = PaneFrame::new(c.layout);
     let rects: Vec<(TabId, Rect)> = panes.iter().map(|(t, r, _)| (t.clone(), *r)).collect();
     div()
         .id("split-view")

@@ -419,6 +419,43 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test func readerPreferencesCarryOnceAndKeepExplicitSettings() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let settings = try #require(runtime.client?.settings)
+    let defaults = ScratchDefaults()
+    try settings.set(key: .readerSizeStep, value: .number(4))
+    try settings.set(key: .readerSerif, value: .bool(true))
+    try settings.set(key: .readerTheme, value: .text("sepia"))
+    defaults.set(5, forKey: "reader.step")
+    defaults.set(false, forKey: "reader.serif")
+    defaults.set("invalid", forKey: "reader.theme")
+    SettingsBridge.carryReaderPreferences(settings, defaults: defaults)
+    let keys = SettingsBridge.coreKeys(settings)
+    #expect(keys[.readerSizeStep] == .readerSizeStep)
+    #expect(keys[.readerSerif] == .readerSerif)
+    #expect(keys[.readerTheme] == .readerTheme)
+    #expect(settings.get(key: .readerSizeStep) == .number(5))
+    #expect(settings.get(key: .readerSerif) == .bool(false))
+    #expect(defaults.object(forKey: "reader.step") as? Int == 5)
+    #expect(defaults.object(forKey: "reader.serif") as? Bool == false)
+    #expect(defaults.string(forKey: "reader.theme") == "invalid")
+    #expect(defaults.object(forKey: "reader.theme.carried") == nil)
+    try settings.set(key: .readerSizeStep, value: .number(6))
+    defaults.set("dark", forKey: "reader.theme")
+    SettingsBridge.carryReaderPreferences(settings, defaults: defaults)
+    #expect(settings.get(key: .readerSizeStep) == .number(6))
+    #expect(defaults.object(forKey: "reader.step") == nil)
+    #expect(defaults.object(forKey: "reader.step.carried") == nil)
+    #expect(defaults.object(forKey: "reader.serif") == nil)
+    #expect(settings.get(key: .readerTheme) == .text("dark"))
+    #expect(defaults.string(forKey: "reader.theme") == "dark")
+    SettingsBridge.carryReaderPreferences(settings, defaults: defaults)
+    #expect(defaults.object(forKey: "reader.theme") == nil)
+    await runtime.close()
+  }
+
   @Test("A sync folder and local store keep data inside their roots")
   func syncStorage() throws {
     let scratch = try Scratch()

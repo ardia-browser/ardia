@@ -13,6 +13,35 @@ nonisolated enum SettingsBridge {
     return keys
   }
 
+  static func carryReaderPreferences(_ settings: MobileSettings, defaults: UserDefaults) {
+    for entry in settings.all() {
+      let name: String
+      let value: SettingValue
+      switch entry.key {
+      case .readerSizeStep:
+        name = "reader.step"
+        guard let step = defaults.object(forKey: name) as? Int else { continue }
+        value = .number(Double(step))
+      case .readerSerif:
+        name = "reader.serif"
+        guard let serif = defaults.object(forKey: name) as? Bool else { continue }
+        value = .bool(serif)
+      case .readerTheme:
+        name = "reader.theme"
+        guard let theme = defaults.string(forKey: name) else { continue }
+        value = .text(theme)
+      default: continue
+      }
+      let marker = name + ".carried"
+      if defaults.bool(forKey: marker) && entry.isExplicit {
+        defaults.removeObject(forKey: name)
+        defaults.removeObject(forKey: marker)
+      } else if (try? settings.set(key: entry.key, value: value)) != nil {
+        defaults.set(true, forKey: marker)
+      }
+    }
+  }
+
   static func appValue(_ value: SettingValue, for key: SettingsKey) -> SettingsValue {
     switch (key, value) {
     case (.mediaSkipSeconds, .text(let raw)): Double(raw).map(SettingsValue.number) ?? .unset

@@ -674,7 +674,7 @@ void DeletingAnUnloadedContainerNeverLoadsIt() {
 }
 
 void ADeletionAlwaysAnswersWhenTheNetworkServiceGoesAway() {
-  constexpr int kNetworkCalls = 12;
+  constexpr int kNetworkCalls = 14;
   for (const bool comes_back : {false, true}) {
     for (int answered = 0; answered <= kNetworkCalls; ++answered) {
       const std::string scenario =
@@ -794,7 +794,8 @@ void AClearedContainerDoesntReadItsOldHstsEntriesBack() {
   const base::Time old = base::Time::Now() - base::Minutes(48 * 60);
   const base::Time recent = base::Time::Now() - base::Minutes(5);
   const base::Time yesterday = base::Time::Now() - base::Minutes(24 * 60);
-  const network::mojom::HstsEntries both = {{"old.test", old}, {"recent.test", recent}};
+  const base::Time now = base::Time::Now();
+  const network::mojom::HstsEntries all = {{"old.test", old}, {"recent.test", recent}, {"now.test", now}};
   struct Range {
     const char* name;
     base::Time begin;
@@ -804,25 +805,27 @@ void AClearedContainerDoesntReadItsOldHstsEntriesBack() {
   const Range kRanges[] = {
       {"all time", base::Time(), base::Time::Max(), {}},
       {"since yesterday", yesterday, base::Time::Max(), {{"old.test", old}}},
-      {"until yesterday", base::Time(), yesterday, {{"recent.test", recent}}},
-      {"the last minute", base::Time::Now() - base::Minutes(1), base::Time::Max(), both},
+      {"until yesterday", base::Time(), yesterday, {{"recent.test", recent}, {"now.test", now}}},
+      {"the last minute", base::Time::Now() - base::Minutes(1), base::Time::Max(), {{"old.test", old}, {"recent.test", recent}}},
   };
   for (const bool whole_profile : {false, true}) {
-    for (const bool read_before : {false, true}) {
+    for (const std::string when : {"", ", while the old HSTS entries are still being read", ", while that reading ends in between"}) {
+      const bool read_before = when.empty();
       for (const Range& range : kRanges) {
         if (whole_profile && !(range.end == base::Time::Max())) {
           continue;
         }
         const std::string scenario = std::string("clearing ") + (whole_profile ? "a profile" : "a container") + ", " + range.name +
-                                     (read_before ? "" : ", while the old HSTS entries are still being read");
+                                     when;
         StartWithoutNotes();
         const std::string domain = ardia::ContainerPartitionDomain("work");
         fake::ContainerFoldersOnDisk() = {domain};
-        network::mojom::HstsFiles()[domain] = both;
+        network::mojom::HstsFiles()[domain] = all;
         Profile profile;
         if (read_before) {
           NetworkOf(profile, "work").FinishReadingHsts();
         }
+        NetworkOf(profile, "work").hsts_read_ends_early = when.ends_with("in between");
         ardia::ContainerClearRequest request;
         request.cache = true;
         request.begin = range.begin;
@@ -838,8 +841,19 @@ void AClearedContainerDoesntReadItsOldHstsEntriesBack() {
   }
 }
 
+void AClearFailsWhenItCantTellWhenTheMarkerWasSeen() {
+  StartWithoutNotes();
+  Profile profile;
+  NetworkOf(profile, "work").hsts_state_lacks_times = true;
+  ardia::ContainerClearRequest request;
+  request.cache = true;
+  std::optional<bool> cleared;
+  ardia::ClearContainer(&profile, "work", request, [&cleared](bool ok) { cleared = ok; });
+  Expect(cleared == false, "an HSTS state without times", "the clear reports a failure instead of saving nothing");
+}
+
 void AClearAlwaysAnswersWhenTheNetworkServiceGoesAway() {
-  constexpr int kNetworkCalls = 11;
+  constexpr int kNetworkCalls = 13;
   for (const bool whole_profile : {false, true}) {
     for (const bool comes_back : {false, true}) {
       for (int answered = 0; answered <= kNetworkCalls; ++answered) {
@@ -910,6 +924,7 @@ int main() {
   ADeletionAnswersWhenItsProfileClosesFirst();
   AClearReachesTheNetworkDataThatBelongsToIt();
   AClearedContainerDoesntReadItsOldHstsEntriesBack();
+  AClearFailsWhenItCantTellWhenTheMarkerWasSeen();
   AClearAlwaysAnswersWhenTheNetworkServiceGoesAway();
   AClearAnswersWhenItsProfileClosesFirst();
   if (failures) {

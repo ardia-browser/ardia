@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -276,11 +277,14 @@ inline bool IsHexDigit(char c) {
 
 class TimeDelta {
  public:
-  explicit TimeDelta(int64_t ms) : ms(ms) {}
-  int64_t ms;
+  explicit TimeDelta(int64_t us) : us(us) {}
+  int64_t us;
 };
+inline TimeDelta Microseconds(int64_t count) {
+  return TimeDelta(count);
+}
 inline TimeDelta Seconds(int64_t count) {
-  return TimeDelta(count * 1000);
+  return TimeDelta(count * 1'000'000);
 }
 inline TimeDelta Minutes(int64_t count) {
   return Seconds(count * 60);
@@ -288,21 +292,28 @@ inline TimeDelta Minutes(int64_t count) {
 
 class Time {
  public:
-  static Time Now() { return Time(1'766'600'000'000); }
+  static Time Now() {
+    static int64_t now = 1'766'600'000'000'000;
+    return Time(now += 10);
+  }
+  static Time FromSecondsSinceUnixEpoch(double seconds) {
+    return Time(static_cast<int64_t>(seconds * 1'000'000));
+  }
+  double InSecondsFSinceUnixEpoch() const { return us_ / 1'000'000.0; }
   static Time Max() { return Time(std::numeric_limits<int64_t>::max()); }
   static Time FromMillisecondsSinceUnixEpoch(double ms) {
-    return Time(static_cast<int64_t>(ms));
+    return Time(static_cast<int64_t>(ms * 1000));
   }
   Time() = default;
-  bool operator>(const Time& other) const { return ms_ > other.ms_; }
-  bool operator==(const Time& other) const { return ms_ == other.ms_; }
-  bool operator<(const Time& other) const { return ms_ < other.ms_; }
-  Time operator+(TimeDelta delta) const { return Time(ms_ + delta.ms); }
-  Time operator-(TimeDelta delta) const { return Time(ms_ - delta.ms); }
+  bool operator>(const Time& other) const { return us_ > other.us_; }
+  bool operator==(const Time& other) const { return us_ == other.us_; }
+  bool operator<(const Time& other) const { return us_ < other.us_; }
+  Time operator+(TimeDelta delta) const { return Time(us_ + delta.us); }
+  Time operator-(TimeDelta delta) const { return Time(us_ - delta.us); }
 
  private:
-  explicit Time(int64_t ms) : ms_(ms) {}
-  int64_t ms_ = 0;
+  explicit Time(int64_t us) : us_(us) {}
+  int64_t us_ = 0;
 };
 
 class Value {
@@ -315,6 +326,22 @@ class Value {
 
  private:
   std::variant<std::monostate, std::string, double> held_;
+};
+
+class DictValue {
+ public:
+  void Set(const std::string& key, double number) { held_[key] = number; }
+  std::optional<double> FindDouble(const std::string& key) const {
+    const auto found = held_.find(key);
+    return found == held_.end() ? std::nullopt : std::optional(found->second);
+  }
+  std::optional<bool> FindBool(const std::string& key) const {
+    const std::optional<double> found = FindDouble(key);
+    return found ? std::optional(*found != 0) : std::nullopt;
+  }
+
+ private:
+  std::map<std::string, double> held_;
 };
 
 class ListValue : public std::vector<Value> {
@@ -472,6 +499,22 @@ class NetworkContext {
     hsts[host] = base::Time::Now();
     std::move(done).Run();
   }
+  void GetHSTSState(const std::string& host,
+                    base::OnceCallback<void(base::DictValue)> done) {
+    if (!fake::NetworkServiceAnswers()) {
+      return;
+    }
+    if (hsts_read_ends_early) {
+      FinishReadingHsts();
+    }
+    base::DictValue state;
+    const auto found = hsts.find(host);
+    state.Set("result", found != hsts.end());
+    if (found != hsts.end() && !hsts_state_lacks_times) {
+      state.Set("dynamic_sts_observed", found->second.InSecondsFSinceUnixEpoch());
+    }
+    std::move(done).Run(std::move(state));
+  }
   void FillWithData() {
     held = {"networking history", "HTTP sign-ins",   "preflight answers",
             "reports",            "report clients",  "error logging",
@@ -544,6 +587,8 @@ class NetworkContext {
 
   std::vector<ClearCall> clears;
   HstsEntries hsts;
+  bool hsts_read_ends_early = false;
+  bool hsts_state_lacks_times = false;
   std::set<std::string> held;
   bool has_open_connections = false;
 
@@ -580,28 +625,40 @@ class NetworkContext {
 
 namespace mojo {
 
-inline base::OnceClosure WrapCallbackWithDropHandler(
-    base::OnceClosure callback,
-    base::OnceClosure drop_handler) {
+template <typename... Args>
+struct Wrapped {
+  using Callback = base::OnceCallback<void(Args...)>;
+  static Callback Wrap(Callback callback, base::OnceClosure drop_handler) {
   struct DropGuard {
-    DropGuard(base::OnceClosure wrapped, base::OnceClosure dropped)
+    DropGuard(Callback wrapped, base::OnceClosure dropped)
         : held(std::move(wrapped)), on_drop(std::move(dropped)) {}
     ~DropGuard() {
       if (!ran) {
         std::move(on_drop).Run();
       }
     }
-    void Run() {
+    void Run(Args... args) {
       ran = true;
-      std::move(held).Run();
+      std::move(held).Run(std::move(args)...);
     }
-    base::OnceClosure held;
+    Callback held;
     base::OnceClosure on_drop;
     bool ran = false;
   };
   auto guard =
       std::make_shared<DropGuard>(std::move(callback), std::move(drop_handler));
-  return base::OnceClosure([guard] { guard->Run(); });
+  return Callback([guard](Args... args) { guard->Run(std::move(args)...); });
+  }
+};
+
+template <typename F>
+auto WrapCallbackWithDropHandler(F callback, base::OnceClosure drop_handler) {
+  if constexpr (std::is_invocable_v<F&, base::DictValue>) {
+    return Wrapped<base::DictValue>::Wrap(std::move(callback),
+                                          std::move(drop_handler));
+  } else {
+    return Wrapped<>::Wrap(std::move(callback), std::move(drop_handler));
+  }
 }
 
 }

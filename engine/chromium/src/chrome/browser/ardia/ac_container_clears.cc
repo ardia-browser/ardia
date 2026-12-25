@@ -4,11 +4,13 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/barrier_callback.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/storage_partition.h"
@@ -40,30 +42,59 @@ base::OnceClosure AnswerOnce(
                                            base::BindOnce(answer, false));
 }
 
-void SaveHsts(network::mojom::NetworkContext* network, base::OnceClosure done) {
-  const base::Time now = base::Time::Now();
-  network->AddHSTS(kHstsSaveMarker, now + base::Minutes(1), false,
+void RemoveHstsSaveMarker(base::WeakPtr<Profile> profile,
+                          content::StoragePartitionConfig config,
+                          base::RepeatingCallback<void(bool)> answer,
+                          base::DictValue state) {
+  content::StoragePartition* partition = LoadedPartition(profile, config);
+  const std::optional<bool> marked = state.FindBool("result");
+  const std::optional<double> observed =
+      state.FindDouble("dynamic_sts_observed");
+  if (!partition || !marked || (*marked && !observed)) {
+    answer.Run(false);
+    return;
+  }
+  if (!*marked) {
+    answer.Run(true);
+    return;
+  }
+  const base::Time at = base::Time::FromSecondsSinceUnixEpoch(*observed);
+  partition->GetNetworkContext()->ClearNetworkingHistoryBetween(
+      at - base::Microseconds(1), at + base::Microseconds(2),
+      AnswerOnce(answer));
+}
+
+void SaveHsts(base::WeakPtr<Profile> profile,
+              content::StoragePartition* partition,
+              const base::RepeatingCallback<void(bool)>& answer) {
+  network::mojom::NetworkContext* network = partition->GetNetworkContext();
+  network->AddHSTS(kHstsSaveMarker, base::Time::Now() + base::Minutes(1), false,
                    base::DoNothing());
-  network->ClearNetworkingHistoryBetween(
-      now - base::Seconds(1), base::Time::Max(), std::move(done));
+  network->GetHSTSState(
+      kHstsSaveMarker,
+      mojo::WrapCallbackWithDropHandler(
+          base::BindOnce(&RemoveHstsSaveMarker, std::move(profile),
+                         partition->GetConfig(), answer),
+          base::BindOnce(answer, false)));
 }
 
 void ClearReadNetworkingHistory(base::WeakPtr<Profile> profile,
                                 content::StoragePartitionConfig config,
                                 base::Time begin,
                                 base::Time end,
-                                base::RepeatingCallback<void(bool)> answer) {
+                                base::RepeatingCallback<void(bool)> answer,
+                                bool read) {
   content::StoragePartition* partition = LoadedPartition(profile, config);
-  if (!partition) {
+  if (!partition || !read) {
     answer.Run(false);
     return;
   }
   const base::RepeatingCallback<void(bool)> both = base::BarrierCallback<bool>(
       2, base::BindOnce(&ReportAllSucceeded,
                         base::OnceCallback<void(bool)>(answer)));
-  network::mojom::NetworkContext* network = partition->GetNetworkContext();
-  network->ClearNetworkingHistoryBetween(begin, end, AnswerOnce(both));
-  SaveHsts(network, AnswerOnce(both));
+  partition->GetNetworkContext()->ClearNetworkingHistoryBetween(
+      begin, end, AnswerOnce(both));
+  SaveHsts(std::move(profile), partition, both);
 }
 
 void ClearNetworkingHistory(base::WeakPtr<Profile> profile,
@@ -71,11 +102,9 @@ void ClearNetworkingHistory(base::WeakPtr<Profile> profile,
                             base::Time begin,
                             base::Time end,
                             const base::RepeatingCallback<void(bool)>& answer) {
-  SaveHsts(partition->GetNetworkContext(),
-           mojo::WrapCallbackWithDropHandler(
-               base::BindOnce(&ClearReadNetworkingHistory, std::move(profile),
-                              partition->GetConfig(), begin, end, answer),
-               base::BindOnce(answer, false)));
+  SaveHsts(profile, partition,
+           base::BindRepeating(&ClearReadNetworkingHistory, profile,
+                               partition->GetConfig(), begin, end, answer));
 }
 
 void ClearNetworkStateFor(base::WeakPtr<Profile> profile,

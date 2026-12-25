@@ -7,6 +7,13 @@ use crate::coordinator::AppCoordinator;
 
 const TRY_AGAIN_AFTER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5_000 });
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Refusals {
+    pub(super) threads: usize,
+    pub(super) timers: usize,
+}
+
 pub(super) async fn run_off_main<T: Send + 'static>(
     coordinator: &AppCoordinator,
     job: impl FnOnce() -> T + Send + 'static,
@@ -34,7 +41,7 @@ pub(super) async fn run_off_main<T: Send + 'static>(
 
 async fn waited(coordinator: &AppCoordinator) -> bool {
     #[cfg(test)]
-    let refused = take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refuse_timers);
+    let refused = take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refusals.timers);
     #[cfg(not(test))]
     let refused = false;
     if !refused {
@@ -65,7 +72,7 @@ where
     J: FnOnce() -> T + Send + 'static,
 {
     #[cfg(test)]
-    if take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refuse_threads) {
+    if take_refusal(&mut coordinator.bridge.lock().bookmark_sync.refusals.threads) {
         return false;
     }
     let (slot, wake) = (Arc::clone(slot), coordinator.weak());

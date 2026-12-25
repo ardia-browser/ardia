@@ -1081,9 +1081,7 @@ pub struct BookmarkSync {
     #[cfg(test)]
     fail_next_offload: bool,
     #[cfg(test)]
-    refuse_threads: usize,
-    #[cfg(test)]
-    refuse_timers: usize,
+    refusals: off_main::Refusals,
 }
 
 impl BookmarkSync {
@@ -4520,9 +4518,9 @@ mod tests {
         }
         let refuse = || {
             let sync = &mut app.bridge.lock().bookmark_sync;
-            (sync.refuse_threads, sync.refuse_timers) = (REFUSALS, REFUSALS);
+            (sync.refusals.threads, sync.refusals.timers) = (REFUSALS, REFUSALS);
         };
-        let still_refused = || app.bridge.lock().bookmark_sync.refuse_threads > 0;
+        let still_refused = || app.bridge.lock().bookmark_sync.refusals.threads > 0;
         let recover = |what: &str| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
             while still_refused() {
@@ -4571,12 +4569,12 @@ mod tests {
             bridge.bookmark_sync.engines.clear();
             bridge.bookmark_sync.prep_threads.clear();
             bridge.bookmark_sync.prep_count = 0;
-            bridge.bookmark_sync.refuse_threads = 3;
+            bridge.bookmark_sync.refusals.threads = 3;
         }
         drain_manual(app, "", &tasks, &waker, &|| app.engine_bookmarks_read(""));
         assert_eq!((chrome.reads(), chrome.applies()), (1, 0));
 
-        app.bridge.lock().bookmark_sync.refuse_threads = 3;
+        app.bridge.lock().bookmark_sync.refusals.threads = 3;
         let added = add_at(
             app,
             &bar_id(),
@@ -4598,7 +4596,7 @@ mod tests {
         };
         assert!(prep_threads.len() >= 2);
         assert!(prep_threads.iter().all(|tid| *tid != main_tid));
-        assert_eq!(app.bridge.lock().bookmark_sync.refuse_threads, 0);
+        assert_eq!(app.bridge.lock().bookmark_sync.refusals.threads, 0);
 
         for _ in 0..20 {
             app.push_engine_bookmarks();

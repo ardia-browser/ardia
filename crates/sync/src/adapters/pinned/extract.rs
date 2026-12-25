@@ -368,6 +368,13 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
         || (own_address && changed("u"))
 }
 
+fn names_a_local_file(pin: &Value) -> bool {
+    pin.get("u")
+        .and_then(Value::as_str)
+        .and_then(|u| u.get(..5))
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
 pub fn extract_pinned(
     cycle: &CycleContext,
     profile: &ProfileId,
@@ -386,6 +393,17 @@ pub fn extract_pinned(
         cx.now,
     );
     super::removed_pins::note_left_over(cycle, profile, &s, cx.state(), &|k| cx.base(k));
+    let local_files: HashSet<String> = values
+        .iter()
+        .filter(|(k, v)| k.starts_with(PIN_TAB) && names_a_local_file(v))
+        .map(|(k, _)| k[PIN_TAB.len()..].to_owned())
+        .collect();
+    let stays_here = move |k: &str| {
+        k.strip_prefix(PIN_TAB)
+            .or_else(|| k.strip_prefix(PIN_NEST_TAB))
+            .is_some_and(|key| local_files.contains(key))
+    };
+    values.retain(|k, _| !stays_here(k));
     let chosen = choices(&s, profile);
     let shared = cx.state().records_with("pin:");
     let shared = || shared.iter().map(|(key, _)| *key);
@@ -420,7 +438,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || stays_here(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

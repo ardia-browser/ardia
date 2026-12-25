@@ -215,6 +215,11 @@ with their data, and the other computers it knows.
   the Space listed. If sync starts over in a folder that misses a record from the receipt, the phone never clears that Space
   again.
 
+## A pin that opens a local file
+
+A pin whose saved address starts with `file:` stays on its own computer (#16578). Sync leaves any earlier records in place.
+Deleting them would take the pin away on other computers.
+
 ## One visit from another device
 
 After one page arrives, the next look at history reads only that page if nothing else in history changed (`try_incremental` in

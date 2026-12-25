@@ -1676,6 +1676,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         "h:",
         "tabs:",
         "send:",
+        "lfile:",
         "pws:",
         "ext:",
     ]
@@ -1823,6 +1824,10 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         (
             "send:s99".into(),
             json!({ "u": "https://send99.example.com/", "t": "S99", "to": device, "from": "REMOTE", "at": now_ts }),
+        ),
+        (
+            "lfile:abcdefghijklmnopqrstuvwx27".into(),
+            json!({ "n": "a.pdf", "k": "pdf", "s": 8, "h": "0".repeat(64), "d": "REMOTE" }),
         ),
         (
             password_key("https://pw99.example.com", "u99"),

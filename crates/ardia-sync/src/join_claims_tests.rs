@@ -213,6 +213,7 @@ fn every_profile_adapter_keyed_by_this_computers_ids_waits_until_the_scope_joins
         EXTENSION,
         DEVICE_TABS,
         SEND,
+        adapters::local_files::LOCAL_FILE,
     ];
     let (folder, a) = (tmp(), mac("pc-a"));
     a.engine.turn_on(&pstr(folder.path())).unwrap();

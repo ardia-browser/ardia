@@ -1,11 +1,13 @@
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use ardia_fs::durable;
 use ardia_fs::fs_modes::UnixMode;
 use ardia_fs::opened_file::{self, Links, Opened};
+use ardia_state::BrowserState;
 use ardia_state::sync_engine::sync_core::new_file_id;
 use ardia_sync_protocol::local_files::{
-    FileRecord, FileType, MAX_FILE_BYTES, clean_name, shareable_place,
+    FileRecord, FileType, MAX_FILE_BYTES, clean_name, is_blob_id, shareable_place,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -49,6 +51,13 @@ fn parts_of(path: &Path) -> Option<Vec<String>> {
         }
     }
     Some(parts)
+}
+
+pub fn cached_blob(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
+    let mut segments = parsed.path_segments()?.rev();
+    let blob = segments.next()?.split('.').next()?.to_owned();
+    (is_blob_id(&blob) && segments.nth(1) == Some(CACHE_FOLDER)).then_some(blob)
 }
 
 fn hash_of(bytes: &[u8]) -> String {
@@ -175,5 +184,48 @@ impl LocalFiles<'_> {
                 Received::Waiting
             }
         }
+    }
+}
+
+fn blobs_in_use(state: &BrowserState) -> HashSet<String> {
+    let parked = state
+        .persisted
+        .parked_pins
+        .values()
+        .flat_map(|park| &park.tabs)
+        .map(|tab| &tab.snapshot);
+    let saved = state
+        .closed
+        .snapshots()
+        .chain(parked)
+        .flat_map(|tab| std::iter::once(&tab.url).chain(&tab.pinned_url));
+    let open = state
+        .tabs
+        .values()
+        .flat_map(|tab| std::iter::once(&tab.url).chain(&tab.pinned_url));
+    saved
+        .chain(open)
+        .filter_map(|url| cached_blob(url))
+        .collect()
+}
+
+pub fn remove_unused_copies(data_dir: &Path, state: &BrowserState) {
+    let Ok(folders) = std::fs::read_dir(data_dir.join(CACHE_FOLDER)) else {
+        return;
+    };
+    let wanted = blobs_in_use(state);
+    for folder in folders.flatten() {
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = file.file_name();
+            let blob = name.to_str().and_then(|name| name.split('.').next());
+            if !blob.is_some_and(|blob| wanted.contains(blob)) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+        let _ = std::fs::remove_dir(folder.path());
     }
 }

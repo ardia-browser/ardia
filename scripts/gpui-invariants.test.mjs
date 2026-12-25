@@ -483,6 +483,7 @@ test("automatic clean-up waits for the coordinator to apply pending engine repor
 test("every close Ardia dispatches says who picked the tab, and an automatic one asks the shared answer first (#13211)", () => {
   const picked = {
     "app_link_tabs.rs": 1,
+    "ardia-sync/src/adapters/local_files.rs": 1,
     "ardia-sync/src/adapters/pinned/open_tabs.rs": 1,
     "auto_clean_up.rs": 1,
     "control_apply.rs": 4,

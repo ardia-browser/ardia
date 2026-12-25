@@ -39,6 +39,8 @@ mod growth_invariants;
 #[cfg(test)]
 mod join_claims_tests;
 #[cfg(test)]
+mod local_files_tests;
+#[cfg(test)]
 mod main_handshake_tests;
 #[cfg(test)]
 mod phone_interop_tests;
@@ -183,6 +185,7 @@ struct TestHooks {
     cycle_began: Option<DocHook>,
     snapshot_taken: Option<TestHook>,
     vault_taken: Option<TestHook>,
+    home: Option<PathBuf>,
     launch: Option<String>,
     monotonic: Option<fn() -> f64>,
     settings_thread_refused: bool,
@@ -775,6 +778,7 @@ impl SyncEngine {
                     });
             }
             self.settle_settings_without_sync();
+            local_files::remove_unused_copies(&self.data_dir, &self.host.state());
             self.publish(None);
         }
     }
@@ -1621,6 +1625,18 @@ impl SyncEngine {
         }
     }
 
+    fn local_files<'a>(&'a self, vault: &'a Vault) -> local_files::LocalFiles<'a> {
+        #[cfg(test)]
+        let home = self.hooks.lock().home.clone();
+        #[cfg(not(test))]
+        let home = std::env::home_dir();
+        local_files::LocalFiles {
+            vault,
+            data_dir: &self.data_dir,
+            home,
+        }
+    }
+
     fn sync_one(
         &self,
         inner: &mut Inner,
@@ -1859,9 +1875,15 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
+            let files = self.local_files(vault);
+            adapters::local_files::send(&cx, &profile, &scope, &files, !retire);
             let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
+            if let Some(synced) = inner.scopes.get(&scope) {
+                adapters::local_files::receive(&cx, &profile, &scope, &files, synced);
+                view.refresh();
+            }
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)
@@ -1876,6 +1898,7 @@ impl SyncEngine {
                 view.refresh();
             }
             if retire {
+                adapters::local_files::forget(&cx, &scope);
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
                     link.extra.shift_remove("retire");
@@ -1890,6 +1913,7 @@ impl SyncEngine {
                 }
             }
         }
+        local_files::remove_unused_copies(&self.data_dir, &self.host.state());
         Ok(pending)
     }
 

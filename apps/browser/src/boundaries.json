@@ -2281,13 +2281,25 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/local_files.rs#LocalFilesAdapter",
+      "source": "sync",
+      "guard": "A record names a file by a cleaned base name, a type from a fixed list, a length of at most 25 MB, a SHA-256 and a 26-character base32 id, all checked in FileRecord::checked, and never by a path. A copy is written only by LocalFiles::receive and opens unloaded.",
+      "checks": [
+        "crates/ardia-sync/src/adapters/local_files.rs#impl Adapter for LocalFilesAdapter",
+        "crates/ardia-sync-protocol/src/local_files.rs#pub fn checked",
+        "crates/ardia-sync-protocol/src/local_files.rs#pub fn clean_name",
+        "crates/ardia-sync/src/local_files_tests.rs#a_local_file_opens_on_the_other_device_sealed_and_without_its_path"
+      ]
+    },
+    {
       "id": "sync-local-files:media",
       "source": "sync",
       "guard": "A sealed file is read up to the length its record gives, must authenticate against its chain, profile and file id, and must match the record's length, SHA-256 and type before it is written. The copy's name is the checked id with the type's own extension, in a private folder in Ardia's data folder, so no name from another device reaches the disk. HTML, SVG and scripts are never on the type list.",
       "checks": [
         "crates/ardia-sync/src/vault/blobs.rs#pub fn read_blob",
         "crates/ardia-sync/src/local_files.rs#pub fn receive",
-        "crates/ardia-sync-protocol/src/local_files.rs#pub fn describes"
+        "crates/ardia-sync-protocol/src/local_files.rs#pub fn describes",
+        "crates/ardia-sync/src/local_files_tests.rs#a_changed_swapped_or_mislabelled_file_never_opens"
       ],
       "detected": false
     },
@@ -2297,7 +2309,8 @@
       "guard": "A tab's file: address is only a request to read that file. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
       "checks": [
         "crates/ardia-sync/src/local_files.rs#fn read_shareable",
-        "crates/ardia-sync-protocol/src/local_files.rs#pub fn shareable_place"
+        "crates/ardia-sync-protocol/src/local_files.rs#pub fn shareable_place",
+        "crates/ardia-sync/src/local_files_tests.rs#files_that_must_stay_here_are_never_written_to_the_sync_folder"
       ],
       "detected": false
     },

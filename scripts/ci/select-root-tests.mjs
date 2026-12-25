@@ -43,6 +43,7 @@ const RUN_BY_NO_JOB_YET = [
 ];
 const FULL_RUN_SHARDS = [1, 2, 3, 4];
 const SMALL_SUBSET_FILE_LIMIT = 20;
+const FILE_TIMEOUT_MS = 6 * 60_000;
 const HEAVY_WEIGHT_THRESHOLD = 150;
 const SHARD_ONE_BASE_PENALTY = 12;
 const SHARD_ONE_DOCS_PENALTY = 36;
@@ -492,6 +493,18 @@ export function knownIssueNotices(output, issues) {
     .map((text) => `::notice::KNOWN ISSUE #${issue}: ${text} has failed before, see https://github.com/ardia-browser/ardia/issues/${issue}`));
 }
 
+function stopWithChildren(child) {
+  const table = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "";
+  const rows = table.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const family = [child.pid];
+  for (const parent of family) family.push(...rows.filter(([, ppid]) => ppid === parent).map(([pid]) => pid));
+  for (const pid of family) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+}
+
 function runTestFile(file) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -508,7 +521,15 @@ function runTestFile(file) {
     });
     child.stdout.on("data", (chunk) => chunks.push(chunk));
     child.stderr.on("data", (chunk) => chunks.push(chunk));
+    const limit = Number(process.env.ROOT_TEST_FILE_TIMEOUT_MS) || FILE_TIMEOUT_MS;
+    const deadline = setTimeout(() => {
+      chunks.push(Buffer.from(`\n${file} didn't finish within ${limit / 1000} s, so it was stopped\n`));
+      stopWithChildren(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, limit);
     child.on("close", (code, signal) => {
+      clearTimeout(deadline);
       const output = Buffer.concat(chunks).toString("utf8");
       const skips = code === 0 && existsSync(skipped) ? readFileSync(skipped, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
       rmSync(reports, { recursive: true, force: true });

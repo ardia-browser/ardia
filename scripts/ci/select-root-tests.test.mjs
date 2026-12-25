@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { chooseShards, CONVENTIONS_OWNED_TESTS, fileWeight, globToRegExp, namedPaths, knownIssueNotices, macSkipLeftOut, macTestFiles, namesFile, needsMac, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
+import { isAlive } from "../lib/pid.mjs";
 import "../lib/scratch-git.mjs";
 
 const YAML = requirePackage("yaml");
@@ -456,6 +457,19 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
   assert.equal(skipExpected("needs codesign", "linux"), true);
   assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
   assert.equal(skipExpected("needs a Mac, whose host features it compares, with cargo and a filled registry cache", "darwin"), true, "no job fills that cache");
+});
+
+test("a test file that hangs is stopped and named", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "checks-hang-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
+  writeFileSync(join(cwd, "hangs.test.mjs"), 'import { writeFileSync } from "node:fs"; import { test } from "node:test"; writeFileSync("pid", String(process.pid)); test("hangs", () => new Promise(() => setInterval(() => {}, 1000)));');
+  const { status, stderr } = spawnSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], { cwd, env: { PATH: process.env.PATH, ROOT_TEST_FILE_TIMEOUT_MS: "1500" }, encoding: "utf8", timeout: 30_000 });
+  assert.equal(status, 1);
+  assert.match(stderr, /FAIL hangs\.test\.mjs .*signal=SIGKILL/);
+  assert.match(stderr, /hangs\.test\.mjs didn't finish within 1\.5 s, so it was stopped/);
+  assert.match(stderr, /Failed files: hangs\.test\.mjs/);
+  assert.equal(isAlive(Number(readFileSync(join(cwd, "pid"), "utf8"))), false, "the hung test itself is stopped too");
 });
 
 test("a root test failure with an open issue names that issue", () => {

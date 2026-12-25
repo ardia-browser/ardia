@@ -17,9 +17,9 @@ Keys are named by their place on a US keyboard, whatever layout is active. mod i
 cmd on a Mac and ctrl elsewhere; cmd is the Windows key or Super elsewhere.
 
 It first waits until the app's largest window holds still, and brings it to the
-front. Before every click and key it checks that the app is still in front, and
-before pressing that the pointer has arrived. It stops at the first miss with exit
-code 1. Whether the app acted on the input is for the caller to check.
+front. Before every press it checks that the app is still in front, and that the
+pointer has arrived. It stops at the first miss with exit code 1 and lets go of
+what it holds. Whether the app acted on the input is for the caller to check.
 
 It refuses to run outside a CI runner, because it takes over the pointer and the
 keyboard. On a Mac it needs pyobjc-framework-Quartz, on Linux xdotool.
@@ -27,7 +27,9 @@ keyboard. On a Mac it needs pyobjc-framework-Quartz, on Linux xdotool.
 In Python: import real_input; real_input.run(pid, ['key', 'mod+l'])."""
 
 import argparse
+import contextlib
 import ctypes
+import math
 import os
 import pathlib
 import subprocess
@@ -116,7 +118,7 @@ def key_events(chord, platform):
 
 def place(point, window, scale):
     left, top, right, bottom = window
-    x, y = (round(value * scale) for value in point)
+    x, y = (min(-1, round(value * scale)) if value < 0 else round(value * scale) for value in point)
     at = (right + x if x < 0 else left + x, bottom + y if y < 0 else top + y)
     if not (left <= at[0] < right and top <= at[1] < bottom):
         raise Miss(f'{point[0]},{point[1]} is outside the window {left},{top},{right},{bottom}')
@@ -201,7 +203,10 @@ class WindowsScreen:
     def __init__(self):
         from ctypes import wintypes
         self.types, self.user = wintypes, ctypes.WinDLL('user32', use_last_error=True)
-        self.user.SetProcessDPIAware()
+        per_monitor = ctypes.c_void_p(-4)
+        self.user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        if not self.user.SetThreadDpiAwarenessContext(per_monitor):
+            raise Miss('Windows gives no positions in real pixels: this needs Windows 10 or Server 2016 or newer')
         self.user.GetForegroundWindow.restype = wintypes.HWND
         for name, more in (('GetWindowThreadProcessId', 1), ('GetWindowRect', 1), ('IsWindowVisible', 0), ('SetForegroundWindow', 0), ('GetDpiForWindow', 0)):
             getattr(self.user, name).argtypes = [wintypes.HWND] + [ctypes.c_void_p] * more
@@ -278,8 +283,8 @@ class X11Screen:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'linux'))
         import x11_click
         self.x11 = x11_click
-        if not output('xdotool', 'getactivewindow').isdigit():
-            raise Miss('no window is active: this needs DISPLAY and a window manager such as openbox')
+        if not output('xdotool', 'getmouselocation'):
+            raise Miss('xdotool reaches no X display; set DISPLAY')
 
     def numbers(self, command, *words):
         rows = dict(line.split('=', 1) for line in output('xdotool', command, '--shell', *words).splitlines() if '=' in line)
@@ -377,26 +382,46 @@ class Hand:
             self.screen.bring_to_front(self.pid, window)
             return None
 
-        self.until(ask, self.wait, f"process {self.pid} doesn't come to the front")
+        hint = '; is a window manager such as openbox running?' if self.platform == 'linux' else ''
+        self.until(ask, self.wait, f"process {self.pid} doesn't come to the front{hint}")
+
+    def check_front(self, step):
+        front = self.screen.front_pid()
+        if front != self.pid:
+            raise Miss(f'{" ".join(step)}: process {front or "unknown"} is in front, not {self.pid}')
 
     def do(self, step):
         if step[0] == 'wait':
             self.sleep(float(step[1]))
             return
         window, rect = self.still_window()
-        if not self.in_front():
-            raise Miss(f'{" ".join(step)}: process {self.screen.front_pid() or "unknown"} is in front, not {self.pid}')
-        for event in step_events(step, self.platform, rect, self.scale or self.screen.scale(window)):
-            self.screen.post(event)
-            self.sleep(EVENT_GAP_SECONDS)
-            if event['do'] == 'move':
-                aim = event['x'], event['y']
-                self.until(lambda: True if self.screen.pointer() == aim else None, POINTER_SECONDS, f'the pointer never got to {aim[0]},{aim[1]}')
+        self.check_front(step)
+        pressed = []
+        try:
+            for event in step_events(step, self.platform, rect, self.scale or self.screen.scale(window)):
+                if event.get('down'):
+                    self.check_front(step)
+                    pressed.append(event)
+                self.screen.post(event)
+                if event.get('down') is False:
+                    pressed.pop()
+                self.sleep(EVENT_GAP_SECONDS)
+                if event['do'] == 'move':
+                    self.pointer_at((event['x'], event['y']))
+        finally:
+            for event in reversed(pressed):
+                with contextlib.suppress(Miss):
+                    self.screen.post({**event, 'down': False, 'held': []})
+
+    def pointer_at(self, aim):
+        self.until(lambda: True if self.screen.pointer() == aim else None, POINTER_SECONDS, f'the pointer never got to {aim[0]},{aim[1]}')
 
 
 def run(pid, words, wait=30, scale=None):
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise Miss('this takes over the pointer and keyboard, so it runs only on a CI runner; see --help')
+    if not 0 <= wait < math.inf or not (scale is None or 0 < scale < math.inf):
+        raise ValueError(f'--wait {wait} and --scale {scale} have to be numbers of 0 or more, and a scale above 0')
     platform, screen = PLATFORMS[sys.platform]
     steps = parse_steps(words, platform)
     hand = Hand(screen(), platform, pid, wait, scale)

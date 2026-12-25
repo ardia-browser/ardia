@@ -1,8 +1,11 @@
 import contextlib
+import ctypes
 import io
 import os
 import pathlib
+import subprocess
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -15,9 +18,10 @@ WINDOW = (100, 50, 1100, 750)
 
 
 class FakeScreen:
-    def __init__(self, rects=(WINDOW,), front=7, comes_forward=True, pointer_moves=True):
+    def __init__(self, rects=(WINDOW,), front=7, comes_forward=True, pointer_moves=True, taken_after=None, fails_at=None):
         self.rects, self.front, self.comes_forward, self.pointer_moves = list(rects), front, comes_forward, pointer_moves
         self.at, self.posted, self.activated = (0, 0), [], []
+        self.taken_after, self.fails_at, self.pressed_elsewhere = taken_after, fails_at, []
 
     def windows(self, pid):
         rect = self.rects.pop(0) if len(self.rects) > 1 else self.rects[0]
@@ -39,6 +43,12 @@ class FakeScreen:
 
     def post(self, event):
         self.posted.append(event)
+        if len(self.posted) == self.fails_at:
+            raise real_input.Miss('the system refused')
+        if event.get('down') and self.front != 7:
+            self.pressed_elsewhere.append(event)
+        if len(self.posted) == self.taken_after:
+            self.front = 3
         if event['do'] == 'move' and self.pointer_moves:
             self.at = event['x'], event['y']
 
@@ -105,6 +115,11 @@ class PointsTest(unittest.TestCase):
                 real_input.place(point, WINDOW, 1)
 
 
+    def test_a_negative_number_keeps_its_edge_when_it_scales_to_nothing(self):
+        self.assertEqual(real_input.place((-1, -1), WINDOW, 0.5), (1099, 749))
+        self.assertEqual(real_input.place((1, 1), WINDOW, 0.4), (100, 50))
+
+
 class StepsTest(unittest.TestCase):
     def test_reads_pairs(self):
         self.assertEqual(real_input.parse_steps(['click', '-1,2', 'key', 'mod+l', 'wait', '0.5'], 'macos'),
@@ -156,6 +171,104 @@ class HandTest(unittest.TestCase):
             self.assertEqual(screen.posted, [])
 
 
+    def down(self, screen):
+        held = []
+        for event in screen.posted:
+            if event['do'] != 'move':
+                name = event['do'], event.get('code'), event.get('button')
+                held.append(name) if event['down'] else name in held and held.remove(name)
+        return held
+
+    def test_no_press_reaches_another_app_and_nothing_stays_held(self):
+        for step in (('click', '40,60'), ('right-click', '40,60'), ('key', 'escape'), ('key', 'ctrl+shift+9')):
+            quiet = FakeScreen()
+            hand(quiet)[0].do(step)
+            for at in range(1, len(quiet.posted) + 1):
+                for trouble in ('taken_after', 'fails_at'):
+                    screen = FakeScreen(**{trouble: at})
+                    with self.subTest(step=step, at=at, trouble=trouble):
+                        still_to_press = any(event.get('down') for event in quiet.posted[at:])
+                        with self.assertRaises(real_input.Miss) if trouble == 'fails_at' or still_to_press else contextlib.nullcontext():
+                            hand(screen)[0].do(step)
+                        self.assertEqual(screen.pressed_elsewhere, [])
+                        self.assertEqual(self.down(screen), [])
+
+
+class AdaptersTest(unittest.TestCase):
+    def windows(self):
+        user = mock.MagicMock()
+        user.SendInput.return_value = 1
+        with mock.patch.object(ctypes, 'WinDLL', return_value=user, create=True):
+            return real_input.WindowsScreen(), user
+
+    def test_windows_sends_scan_codes_and_buttons(self):
+        screen, user = self.windows()
+        self.assertEqual(user.SetThreadDpiAwarenessContext.call_args.args[0].value, ctypes.c_void_p(-4).value)
+        for event in (*real_input.key_events('delete', 'windows'), *real_input.key_events('9', 'windows')):
+            screen.post(event)
+        sent = [call.args[1]._obj for call in user.SendInput.call_args_list]
+        self.assertEqual([(made.type, made.either.key.vk, made.either.key.scan, made.either.key.flags) for made in sent],
+                         [(1, 0, 0x53, 9), (1, 0, 0x53, 11), (1, 0, 10, 8), (1, 0, 10, 10)])
+        user.SendInput.reset_mock()
+        for event in (*real_input.step_events(('click', '1,1'), 'windows', WINDOW, 1), *real_input.step_events(('right-click', '1,1'), 'windows', WINDOW, 1)):
+            screen.post(event)
+        self.assertEqual([(made.type, made.either.mouse.flags) for made in (call.args[1]._obj for call in user.SendInput.call_args_list)], [(0, 2), (0, 4), (0, 8), (0, 16)])
+        user.SetCursorPos.assert_called_with(101, 51)
+
+    def test_windows_moves_nothing_before_it_asks_for_the_front(self):
+        screen, user = self.windows()
+        screen.bring_to_front(7, 42)
+        self.assertEqual([call[0] for call in user.method_calls[-2:]], ['SendInput', 'SetForegroundWindow'])
+        mouse = user.SendInput.call_args.args[1]._obj.either.mouse
+        self.assertEqual((mouse.dx, mouse.dy, mouse.flags), (0, 0, 0))
+
+    def test_the_mac_posts_codes_with_the_held_modifiers(self):
+        quartz = mock.MagicMock(kCGEventFlagMaskNumericPad=0x200000, kCGEventFlagMaskSecondaryFn=0x800000)
+        quartz.CGEventGetFlags.return_value = 0x800100
+        with mock.patch.dict(sys.modules, {'Quartz': quartz, 'AppKit': types.ModuleType('AppKit')}):
+            screen = real_input.MacScreen()
+        for event in real_input.key_events('cmd+shift+delete', 'macos'):
+            screen.post(event)
+        self.assertEqual([call.args[1:] for call in quartz.CGEventCreateKeyboardEvent.call_args_list],
+                         [(55, True), (56, True), (117, True), (117, False), (56, False), (55, False)])
+        self.assertEqual([call.args[1] for call in quartz.CGEventSetFlags.call_args_list],
+                         [0x900000, 0x920000, 0x920000, 0x920000, 0x900000, 0x800000])
+        for event in real_input.step_events(('right-click', '1,1'), 'macos', WINDOW, 1):
+            screen.post(event)
+        self.assertEqual([call.args[1:] for call in quartz.CGEventCreateMouseEvent.call_args_list], [
+            (quartz.kCGEventMouseMoved, (101, 51), quartz.kCGMouseButtonLeft),
+            (quartz.kCGEventRightMouseDown, (101, 51), quartz.kCGMouseButtonRight),
+            (quartz.kCGEventRightMouseUp, (101, 51), quartz.kCGMouseButtonRight)])
+
+    def test_linux_builds_its_commands_and_waits_on_an_empty_desktop(self):
+        answers = {
+            'getmouselocation': 'x:1 y:2 screen:0 window:5', 'getmouselocation --shell': 'X=101\nY=51\nSCREEN=0\nWINDOW=5',
+            'search --onlyvisible --pid 7': '42', 'getwindowgeometry --shell 42': 'WINDOW=42\nX=100\nY=50\nWIDTH=1000\nHEIGHT=700\nSCREEN=0',
+        }
+        asked = []
+
+        def run(words, **_):
+            asked.append(' '.join(words[1:]))
+            return subprocess.CompletedProcess(words, 0, answers.get(asked[-1], '') + '\n', '')
+
+        with mock.patch.object(subprocess, 'run', run), mock.patch.dict(os.environ, {'DISPLAY': ':9'}):
+            screen = real_input.X11Screen()
+            self.assertIsNone(screen.front_pid())
+            self.assertEqual((screen.windows(7), screen.pointer()), ([('42', WINDOW)], (101, 51)))
+            screen.bring_to_front(7, '42')
+            self.assertEqual(asked[-1], 'windowactivate 42')
+            answers.clear()
+            with self.assertRaisesRegex(real_input.Miss, 'no X display'):
+                real_input.X11Screen()
+        xtst = mock.MagicMock()
+        with mock.patch.object(screen.x11, 'send', lambda display, fake: fake(mock.MagicMock(), xtst, 'open')):
+            for event in (*real_input.step_events(('right-click', '1,1'), 'linux', WINDOW, 1), *real_input.key_events('9', 'linux')):
+                screen.post(event)
+        self.assertEqual(xtst.XTestFakeMotionEvent.call_args.args[2:4], (101, 51))
+        self.assertEqual([call.args[1:3] for call in xtst.XTestFakeButtonEvent.call_args_list], [(3, True), (3, False)])
+        self.assertEqual([call.args[1:3] for call in xtst.XTestFakeKeyEvent.call_args_list], [(18, True), (18, False)])
+
+
 class MainTest(unittest.TestCase):
     def main(self, *argv, ci):
         screen, said = FakeScreen(front=3), io.StringIO()
@@ -181,6 +294,12 @@ class MainTest(unittest.TestCase):
         code, screen, said = self.main('--pid', '7', 'key', 'mod+l', 'key', 'nope', ci='true')
         self.assertEqual((code, screen.posted), (2, []))
         self.assertIn("no key called 'nope'", said)
+
+    def test_refuses_a_wait_or_scale_that_never_ends(self):
+        for option in (('--wait', 'nan'), ('--wait', 'inf'), ('--wait', '-1'), ('--scale', 'nan'), ('--scale', '0')):
+            code, screen, _ = self.main('--pid', '7', *option, 'key', 'y', ci='true')
+            with self.subTest(option=option):
+                self.assertEqual((code, screen.posted), (2, []))
 
 
 if __name__ == '__main__':

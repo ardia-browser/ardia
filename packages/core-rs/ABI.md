@@ -142,6 +142,17 @@ the signed manifest must match that CPU. Omitting the flag retains the x64 behav
 `UpdateError::Channel`); `nightly`, the default, takes both, as the C entry points do. It links `ardia-update-core` as a Rust crate, not `libardia_update`, and nothing in `BUILD.gn`
 builds it, so no engine key moves.
 
+`ardia-update-core`'s `post-quantum` feature, off by default, adds `verify_linux_manifest_hybrid`,
+`verify_linux_update_hybrid` and `verify_windows_update_hybrid`. They ask for an ML-DSA-87 and an SLH-DSA-SHAKE-256s
+signature as well as the Ed25519 one and refuse the update unless all three verify. The post-quantum key (2592 + 64
+bytes) and signature (4627 + 29792 bytes) are each algorithm's raw bytes, ML-DSA first; the FIPS 204 and FIPS 205
+context is `ardia-linux-update` or `ardia-windows-update`. `scripts/release/post-quantum.mjs` makes keys and signatures.
+No app, C entry point or release uses any of this yet. ML-DSA comes from `libcrux-ml-dsa`, whose `portable` module is
+named directly so that x86_64 doesn't pick its AVX2 code, and SLH-DSA from `fips205`. No independent
+audit of either was found on 2026-12-24, so Ed25519 always stays required. `libcrux-ml-dsa` is pinned to an exact version: a new one has to
+pass `tests/ml-dsa-87-wycheproof.json` first. `ARDIA_WRITE_POST_QUANTUM_VECTORS=1 node --test
+scripts/release/post-quantum.test.mjs` rewrites `tests/post-quantum-vectors.json` with a new throwaway key.
+
 `tests/update-vectors.json` holds the shared vectors (`ARDIA_WRITE_UPDATE_VECTORS=1 cargo test -p ardia-update-core
 --test vectors` regenerates them from fixed test keys, and fails when they drift). Each manifest case records the full
 `outcome`, the unsigned `parse` the engine does before downloading, whether the signature verifies, and, where another

@@ -8,10 +8,14 @@ publish.workspace = true
 [features]
 default = ["rustcrypto"]
 rustcrypto = ["ardia-crypto/rustcrypto"]
+post-quantum = ["dep:fips205", "dep:libcrux-ml-dsa"]
 
 [dependencies]
 ardia-crypto = { workspace = true, features = ["ed25519"] }
+fips205 = { workspace = true, optional = true }
+libcrux-ml-dsa = { workspace = true, optional = true }
 
 [dev-dependencies]
+base64.workspace = true
 ed25519-dalek = { workspace = true }
 serde_json.workspace = true

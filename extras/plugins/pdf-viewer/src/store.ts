@@ -54,6 +54,7 @@ import { afterPress, drawsHeldFor } from "./press.ts";
 import { leavesOf, lineAt, orderPage, rectsUnderRead, washesOn, wordsUnder } from "./anchor.ts";
 import type { Leaf, ReadWash, TextPage } from "./anchor.ts";
 import { LEAST_SHAPE, clampPoint, constrained, dashOf, extentOf, handleAt, handlesFor, innerRect, isShapeTool, isStraight, mapped, resizedRect, wireOutline, wireShape } from "./draw.ts";
+import { GAP_INTENT_MS } from "./gaps.ts";
 import type { DrawStyle, Edges, MarkStyle, Sketch, StrokeStyle } from "./draw.ts";
 import { EVERY_SKILL, drawsWithout, keepsStyle, keepsText, skillsOf } from "./skills.ts";
 import type { Edit, Skills } from "./skills.ts";
@@ -97,6 +98,8 @@ export type Services = {
   themePane?: () => string | null;
   isMac?: () => boolean;
   stillness?: () => boolean;
+  blank?: { owns: (path: string) => boolean; prepare: (path: string) => Promise<void> };
+  moveTab?: (tabId: string, url: string) => Promise<unknown>;
   onThemeChange?: (listener: (dark: boolean) => void) => void;
 };
 
@@ -245,6 +248,10 @@ export class DocumentStore {
   sourcePath: string | null = null;
   covered = false;
   private overSidebar = false;
+  unsaved = false;
+  gap: string | null = null;
+  private nextGap: string | null = null;
+  private gapTimer: unknown = null;
   savePath: string | null = null;
   status: Status = "idle";
   problem: Problem | null = null;
@@ -748,8 +755,11 @@ export class DocumentStore {
         this.staged = path;
       }
       if (token !== this.loadToken) return;
+      this.unsaved = !!local && this.services.blank?.owns(local) === true;
+      if (this.unsaved) await this.services.blank?.prepare(path);
+      if (token !== this.loadToken) return;
       this.path = path;
-      this.sourcePath = local;
+      this.sourcePath = this.unsaved ? null : local;
       await this.openPath(token);
     } catch (error) {
       if (token !== this.loadToken) return;
@@ -865,6 +875,7 @@ export class DocumentStore {
     this.focusedNote = null;
     this.hoveredNote = null;
     this.drop = null;
+    this.forgetGap();
     this.gesture = null;
     this.placed.clear();
     this.imagePaths.clear();
@@ -4973,7 +4984,37 @@ export class DocumentStore {
     if (result) this.goToPage(to);
   }
 
+  takesPages(): boolean {
+    return this.status === "ready" && this.mode === "page" && !this.busy && this.tool === "select" && !this.sketching && !this.draft && !this.drop && !this.fieldEdit && !this.isZooming();
+  }
+
+  hoverGap(id: string, over: boolean): void {
+    if (!over && this.gap !== id && this.nextGap !== id) return;
+    if (this.gapTimer !== null) this.services.cancel(this.gapTimer);
+    this.gapTimer = null;
+    this.nextGap = over ? id : null;
+    if (!over) {
+      if (this.gap === null) return;
+      this.gap = null;
+      this.changed();
+    } else if (this.gap !== id) {
+      this.gapTimer = this.services.defer(() => {
+        this.gapTimer = null;
+        this.gap = this.nextGap;
+        this.changed();
+      }, GAP_INTENT_MS);
+    }
+  }
+
+  private forgetGap(): void {
+    if (this.gapTimer !== null) this.services.cancel(this.gapTimer);
+    this.gapTimer = null;
+    this.nextGap = null;
+    this.gap = null;
+  }
+
   async insertBlank(after: number): Promise<void> {
+    this.forgetGap();
     const size = this.sizes[after] ?? this.sizes[0] ?? { w: 612, h: 792 };
     const result = await this.edit("insertBlank", { afterPage: after, width: size.w, height: size.h }, [after + 1], orderAfterInsert(this.sizes.length, after + 1, 1));
     if (result) this.goToPage(after + 1);
@@ -5099,6 +5140,14 @@ export class DocumentStore {
     return this.saveTo(target, choose && local !== null && target !== local);
   }
 
+  private settleAt(target: string): void {
+    this.unsaved = false;
+    this.sourcePath = target;
+    this.url = fileUrlOf(target);
+    this.name = fileNameOf(this.url);
+    void this.services.moveTab?.(this.tabId, this.url).catch(() => {});
+  }
+
   localPath(): string | null {
     return this.savePath ?? this.sourcePath;
   }
@@ -5125,6 +5174,7 @@ export class DocumentStore {
       this.canRedo = saved?.canRedo === true;
       this.resetHistory();
       this.placed.clear();
+      if (this.unsaved) this.settleAt(target);
       this.showNotice("Saved");
       return true;
     } catch (error) {
@@ -5637,6 +5687,9 @@ export class DocumentStore {
         return true;
       case "pdf-viewer.fitPage":
         this.setZoomMode("fitPage");
+        return true;
+      case "pdf-viewer.insertBlank":
+        await this.insertBlank(this.page);
         return true;
       case "pdf-viewer.runOcr":
         await this.runOcr(this.page);

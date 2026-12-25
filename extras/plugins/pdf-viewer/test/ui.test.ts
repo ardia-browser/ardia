@@ -106,7 +106,7 @@ test("every tool in the hub opens a tab and section that exists", () => {
   const tools = PDF_TOOL_GROUPS.flatMap((group) => group.tools);
   assert.equal(new Set(tools.map((tool) => tool.id)).size, tools.length);
   for (const { target } of tools) {
-    if ("action" in target) assert.ok(["sign", "redact", "draw"].includes(target.action));
+    if ("action" in target) assert.ok(["sign", "redact", "draw", "blank-page", "new-pdf"].includes(target.action));
     else if (target.modal !== "compare") assert.ok(known[target.modal].includes(target.tab));
     if ("modal" in target && target.modal === "convert") assert.ok(sections.includes(target.section));
   }

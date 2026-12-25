@@ -9,6 +9,8 @@ import { THUMB_FRAME, THUMB_GAP, THUMB_LABEL, THUMB_TOP, THUMB_WIDTH, gridWindow
 import type { Annot, SidebarTab } from "../types.ts";
 import type { SetUi, Ui } from "../view-state.ts";
 import { Button, CONTAIN, EmptyNote, IconButton, ListRow, Nearness, Plate, Presence, Press, Rule, SectionLabel, SegmentedControl, Surface, TEXT } from "../ui/index.ts";
+import { InsertGaps } from "./InsertGaps.tsx";
+import { thumbGaps } from "../gaps.ts";
 
 type Props = { doc: DocumentStore; ui: Ui; setUi: SetUi };
 type Viewport = { scrollTop: number; viewportHeight: number };
@@ -45,7 +47,8 @@ function PageActions(props: { doc: DocumentStore; page: number; visible: boolean
 
 function Pages(props: Props) {
   const { doc, ui, setUi } = props;
-  const { from, to, before, after } = stackWindow(thumbStack(doc.sizes), ui.thumbScroll - THUMB_TOP, ui.thumbHeight);
+  const stack = thumbStack(doc.sizes);
+  const { from, to, before, after } = stackWindow(stack, ui.thumbScroll - THUMB_TOP, ui.thumbHeight);
   const paper = paperStyle(doc.paper, doc.themeDark, doc.pageColor);
   const pages = Array.from({ length: Math.max(0, to - from) }, (_, index) => from + index);
   return (
@@ -59,26 +62,29 @@ function Pages(props: Props) {
     >
       <div class={`flex flex-col items-center pt-[${px(THUMB_TOP)}] pb-3`}>
         <Spacer id="thumbs-before" height={before} />
-        {pages.map((page) => {
-          doc.needThumb(page);
-          const active = page === doc.page;
-          const hovered = ui.hoveredThumb === page;
-          const thumb = doc.thumbs.get(page);
-          const ring = active ? "border-accent" : hovered ? "border-border" : "border-transparent";
-          return (
-            <Press id={`thumb-${page}`} class={`flex flex-col items-center shrink-0 pb-[${px(THUMB_GAP)}]`} wash="none" yields onHover={(hovered) => setUi((current) => ({ hoveredThumb: hovered ? page : current.hoveredThumb === page ? null : current.hoveredThumb }))} onPress={() => doc.goToPage(page)}>
-              <div class={`relative w-[${px(THUMB_WIDTH + THUMB_FRAME)}] h-[${px(thumbHeight(doc.sizes[page]) + THUMB_FRAME)}] p-[2px] rounded-lg border-2 ${ring}`}>
-                <div class={`relative size-full rounded shadow-sm ${paper.pageBgClass}`}>
-                  {thumb && thumb.path ? <img src={imageSrc(thumb.path)} class="absolute left-0 top-0 size-full rounded" /> : null}
-                  {thumb && !thumb.path && thumb.solid ? <div class={`absolute inset-0 rounded bg-[${thumb.solid}]`} /> : null}
-                  <div class="absolute inset-0 rounded border border-border" />
+        <div class="relative flex flex-col items-center shrink-0">
+          {pages.map((page) => {
+            doc.needThumb(page);
+            const active = page === doc.page;
+            const hovered = ui.hoveredThumb === page;
+            const thumb = doc.thumbs.get(page);
+            const ring = active ? "border-accent" : hovered ? "border-border" : "border-transparent";
+            return (
+              <Press id={`thumb-${page}`} class={`flex flex-col items-center shrink-0 pb-[${px(THUMB_GAP)}]`} wash="none" yields onHover={(hovered) => setUi((current) => ({ hoveredThumb: hovered ? page : current.hoveredThumb === page ? null : current.hoveredThumb }))} onPress={() => doc.goToPage(page)}>
+                <div class={`relative w-[${px(THUMB_WIDTH + THUMB_FRAME)}] h-[${px(thumbHeight(doc.sizes[page]) + THUMB_FRAME)}] p-[2px] rounded-lg border-2 ${ring}`}>
+                  <div class={`relative size-full rounded shadow-sm ${paper.pageBgClass}`}>
+                    {thumb && thumb.path ? <img src={imageSrc(thumb.path)} class="absolute left-0 top-0 size-full rounded" /> : null}
+                    {thumb && !thumb.path && thumb.solid ? <div class={`absolute inset-0 rounded bg-[${thumb.solid}]`} /> : null}
+                    <div class="absolute inset-0 rounded border border-border" />
+                  </div>
+                  <PageActions doc={doc} page={page} visible={hovered} />
                 </div>
-                <PageActions doc={doc} page={page} visible={hovered} />
-              </div>
-              <div class={`flex flex-row items-end justify-center h-[${px(THUMB_LABEL)}] text-[11px] ${active ? "font-semibold text-accent" : "font-medium text-muted"}`}>{`${page + 1}`}</div>
-            </Press>
-          );
-        })}
+                <div class={`flex flex-row items-end justify-center h-[${px(THUMB_LABEL)}] text-[11px] ${active ? "font-semibold text-accent" : "font-medium text-muted"}`}>{`${page + 1}`}</div>
+              </Press>
+            );
+          })}
+          <InsertGaps doc={doc} gaps={thumbGaps(stack, from, to)} />
+        </div>
         <Spacer id="thumbs-after" height={after} />
       </div>
     </ScrollView>

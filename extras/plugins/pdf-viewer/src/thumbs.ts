@@ -4,8 +4,8 @@ import type { Size } from "./layout.ts";
 export const THUMB_WIDTH = 156;
 export const THUMB_FRAME = 8;
 export const THUMB_LABEL = 20;
-export const THUMB_GAP = 10;
-export const THUMB_TOP = 4;
+export const THUMB_GAP = 16;
+export const THUMB_TOP = 16;
 export const MAX_SPACER = 90_000;
 
 const OVERSCAN = 240;

@@ -257,6 +257,7 @@ fn is_slow(method: &str) -> bool {
             | "protectPdf"
             | "unlockPdf"
             | "imagesToPdf"
+            | "newPdf"
             | "pdfToImages"
             | "convertPdfA"
             | "exportDocument"
@@ -314,6 +315,7 @@ fn call(engine: &Arc<Engine>, method: &str, params: &Value) -> RpcResult {
         "protectPdf" => security::protect_pdf(engine, &p),
         "unlockPdf" => security::unlock_pdf(engine, &p),
         "imagesToPdf" => convert::images_to_pdf(engine, &p),
+        "newPdf" => convert::new_pdf(&p),
         "pdfToImages" => convert::pdf_to_images(engine, &p),
         "convertPdfA" => convert::convert_pdfa(engine, &p),
         "exportDocument" => convert::export_document(engine, &p),

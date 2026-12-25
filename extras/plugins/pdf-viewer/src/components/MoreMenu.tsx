@@ -54,7 +54,7 @@ function Zoom(props: { doc: DocumentStore }) {
   );
 }
 
-export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boolean; onTools: () => void; onOpen: () => void; onOriginal: () => void; onShortcuts: () => void; onTool: (tool: Tool) => void; onClose: () => void; room: number }) {
+export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boolean; onTools: () => void; onOpen: () => void; onNew: () => void; onOriginal: () => void; onShortcuts: () => void; onTool: (tool: Tool) => void; onClose: () => void; room: number }) {
   const { doc, mac, density } = props;
   const leave = (run: () => void) => () => {
     props.onClose();
@@ -63,7 +63,8 @@ export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boo
   const keys = (id: string) => labelFor(id, doc.registry.bindings, mac);
   const reading = doc.mode === "read";
   const tools = reading ? [] : hiddenTools(density);
-  const scrolls = menuHeight(density, reading) > props.room;
+  const creates = doc.skills.methods.has("newPdf");
+  const scrolls = menuHeight(density, reading, creates) > props.room;
   const items = (
     <div class="flex flex-col shrink-0">
       {density === "mini" ? <MenuRow id="menu-sidebar" icon="sidebar.left" label="Sidebar" detail={keys("toggleSidebar")} checked={doc.sidebarOpen} onClick={leave(() => doc.toggleSidebar())} /> : null}
@@ -77,6 +78,7 @@ export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boo
       {density === "roomy" ? null : <MenuRow id="menu-redo" icon="arrow.uturn.forward" label="Redo" detail={keys("redo")} disabled={!doc.canRedo} onClick={() => void doc.redo()} />}
       {density === "roomy" ? null : <MenuRule />}
       <MenuRow id="menu-open" icon="folder" label="Open PDF…" detail={keysLabel("⌥⌘O", mac)} onClick={leave(props.onOpen)} />
+      {creates ? <MenuRow id="menu-new" icon="doc" label="New Blank PDF" onClick={leave(props.onNew)} /> : null}
       {density === "mini" ? <MenuRow id="menu-save" icon="square.and.arrow.down" label="Save" detail={keys("save")} onClick={leave(() => void doc.save(false))} /> : null}
       <MenuRow id="menu-save-as" icon="square.and.arrow.down.on.square" label="Save a Copy…" detail={keys("saveAs")} onClick={leave(() => void doc.save(true))} />
       <MenuRow id="menu-print" icon="printer" label="Print…" detail={keys("print")} onClick={leave(() => void doc.print())} />
@@ -94,6 +96,7 @@ export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boo
       <SectionLabel text={reading ? "Background" : "Page color"} />
       {reading ? <Papers value={doc.readPaper} onSelect={(paper) => doc.setReadPaper(paper)} /> : <Papers value={doc.paper} onSelect={(paper) => doc.setPaper(paper)} />}
       <MenuRule />
+      {reading ? null : <MenuRow id="menu-insert-blank" icon="doc.badge.plus" label="Insert Blank Page" onClick={leave(() => void doc.insertBlank(doc.page))} />}
       <MenuRow id="menu-ocr" icon="text.viewfinder" label="Recognize Text on This Page" onClick={leave(() => void doc.runOcr(doc.page))} />
       <MenuRow id="menu-export" icon="doc.plaintext" label="Export as Markdown…" onClick={leave(() => void doc.exportMarkdown())} />
       <MenuRow id="menu-shortcuts" icon="keyboard" label="Keyboard Shortcuts" detail={keys("shortcuts")} onClick={leave(props.onShortcuts)} />

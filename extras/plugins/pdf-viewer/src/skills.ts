@@ -1,3 +1,4 @@
+import type { PageSize } from "./blank.ts";
 import type { CompressLevel } from "./security.ts";
 import type { PageNumberPosition, WatermarkPosition } from "./layout-ops.ts";
 
@@ -5,7 +6,7 @@ export const METHODS = [
   "ping", "open", "close", "renderTiles", "dropTiles", "renderThumbnail", "renderRegion", "textPage", "selectText", "find", "cancelFind", "outline", "links", "annots", "annotStyle", "glyphs",
   "layers", "setLayer", "attachments", "saveAttachment", "forms", "flow", "edit", "undo", "redo", "save", "ocrPage", "export", "mergePdfs", "splitPdf", "extractPages", "organizePages",
   "compressPdf", "estimateCompression", "repairPdf", "ocrDocument", "protectPdf", "unlockPdf", "imagesToPdf", "pdfToImages", "convertPdfA", "exportDocument", "addPageNumbers",
-  "addWatermark", "cropPages", "insertImage", "placed", "dropRedaction", "insertPdf", "comparePdfs",
+  "addWatermark", "cropPages", "insertImage", "placed", "dropRedaction", "insertPdf", "newPdf", "comparePdfs",
 ] as const;
 export const EDITS = [
   "highlight", "underline", "strikeout", "squiggly", "note", "freetext", "ink", "shape", "redact", "signature", "setField", "rotatePages", "deletePages", "reorderPages", "insertBlank",
@@ -21,6 +22,7 @@ export const OPTIONS = {
   "mergePdfs.outlineMode": all<"keep" | "files" | "none">({ keep: true, files: true, none: true }),
   "compressPdf.level": all<CompressLevel>({ low: true, recommended: true, extreme: true }),
   "imagesToPdf.pageSize": all<"fit" | "letter" | "a4">({ fit: true, letter: true, a4: true }),
+  "newPdf.pageSize": all<PageSize>({ letter: true, a4: true }),
   "pdfToImages.format": all<"jpg" | "png">({ jpg: true, png: true }),
   "pdfToImages.mode": all<"pages" | "extract">({ pages: true, extract: true }),
   "exportDocument.format": all<"docx" | "xlsx" | "markdown" | "text">({ docx: true, xlsx: true, markdown: true, text: true }),
@@ -37,7 +39,7 @@ export type Edit = (typeof EDITS)[number];
 export type Skills = { methods: ReadonlySet<string>; edits: ReadonlySet<string>; shapes: ReadonlySet<string>; looks: ReadonlySet<string> };
 
 const FIRST_LACKS = {
-  methods: ["dropTiles", "renderRegion", "annotStyle", "glyphs", "estimateCompression", "placed", "dropRedaction", "insertPdf"],
+  methods: ["dropTiles", "renderRegion", "annotStyle", "glyphs", "estimateCompression", "placed", "dropRedaction", "insertPdf", "newPdf"],
   edits: ["restyle", "resolve", "deleteAnnots", "moveImage", "deleteImage"],
   shapes: ["polygon"],
 };

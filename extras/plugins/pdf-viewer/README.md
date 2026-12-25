@@ -31,7 +31,11 @@ offline engine and drawn with Ardia's GPUI widgets.
   tables are drawn in the reader's ink, figures keep their colors, and subscripts and superscripts stay set.
 - Drag, double-click or triple-click to pick exactly the letters, word or paragraph you want, then highlight,
   note or copy them, or search for them in a split beside the PDF.
-- `ardia://plugin/pdf-viewer/open` is an empty workspace with **Open PDF…**.
+- `ardia://plugin/pdf-viewer/open` is an empty workspace with **Open PDF…** and **New Blank PDF**.
+- **New Blank PDF** (command palette, More menu, Tools) opens one empty page in a new tab: Letter in the Americas, A4
+  elsewhere. It lives in the plugin's storage until the first Save, which asks where to keep it and moves the tab there.
+- Rest the pointer between two pages, above the first or below the last, on the page or in the sidebar, and a small
+  **+** adds a blank page of the neighboring size. **Insert Blank Page** in the More menu adds one after the current page.
 
 ## Commands
 
@@ -219,6 +223,7 @@ carries `docId`.
 | `insertImage` | `page`, `imagePath` (JPEG, PNG, WebP, and on macOS GIF, TIFF and HEIC), `at` (its center, sized to fit) or `rect`, `contain?` (keep its shape inside `rect`), `opacity?` | edit result plus `imageId`, `rect` |
 | `dropTiles` | `names` of files in the cache directory that belong to `docId` | `{ dropped }` |
 | `insertPdf` | `path`, `at?` (page index, the end without it), `password?` | edit result plus `insertedAt`, `insertedCount` |
+| `newPdf` | `destPath` (nothing may be there), `pageSize?` (`letter`, `a4`) | `{ path, bytes, pageCount }`, a PDF of one empty page |
 | `dropRedaction` | `step` from `placed` | edit result |
 | `compressPdf` | `destPath`, `level` (`low`, `recommended`, `extreme`) or `targetBytes` (1024 or more) | `{ path, originalBytes, compressedBytes, savedBytes, savedPercent, imagesRecompressed }`, plus `targetBytes`, `met`, `maxDpi`, `quality` for a target; the closest size is written when none fits |
 | `estimateCompression` | `level` | the same sizes without writing a file |

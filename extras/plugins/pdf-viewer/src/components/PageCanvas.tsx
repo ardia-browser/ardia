@@ -44,6 +44,8 @@ import type { DropChoice } from "./Drops.tsx";
 import { NoteLayer } from "./Notes.tsx";
 import { SelectionPill, pillWidth } from "./SelectionPill.tsx";
 import { Button, Divider, EmptyNote, Field, GlassBar, GlassPopover, IconButton, MenuRow, Presence, Swatches, TEXT, paneLook } from "../ui/index.ts";
+import { InsertGaps } from "./InsertGaps.tsx";
+import { pageGaps } from "../gaps.ts";
 
 type Pointer = { x: number; y: number; clickCount?: number; modifiers?: { shift?: boolean; alt?: boolean }; pressed?: boolean };
 type Viewport = { scrollTop: number; scrollLeft: number; viewportWidth: number; viewportHeight: number; scaleFactor: number };
@@ -584,6 +586,9 @@ export function PageCanvas(props: { doc: DocumentStore; mac: boolean; onDrop: (c
             <div key="bars" class="absolute left-0 top-0">
               <SelectionBar doc={doc} layout={layout} inset={shift} />
               <SelectedAnnotBar doc={doc} layout={layout} inset={shift} />
+            </div>
+            <div key="gaps" class="absolute left-0 top-0">
+              <InsertGaps doc={doc} gaps={pageGaps(layout, from, to)} shift={shift} />
             </div>
             <div key="drafts" class="absolute left-0 top-0">
               <Drafts doc={doc} layout={layout} inset={shift} />

@@ -270,7 +270,6 @@
     "crates/ardia-ui/src/omnibox/hero.rs hero_shown",
     "crates/ardia-ui/src/pages/history_model.rs entries_newest_first",
     "crates/ardia-ui/src/pages/history_model.rs item_of",
-    "crates/ardia-ui/src/pages/history_model.rs layout_history",
     "crates/ardia-ui/src/pages/mod.rs preview_section",
     "crates/ardia-ui/src/pages/reader.rs button_shown",
     "crates/ardia-ui/src/plugins/disclosure.rs is_on",

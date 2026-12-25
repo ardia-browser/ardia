@@ -889,6 +889,7 @@ impl CommandPanel {
         cx: &mut gpui::App,
     ) {
         self.prevent_inline = prevent_inline;
+        provider_queries::prune_disabled_provider_rows(state, &mut self.provider_rows);
         if self.pending_index.is_some() {
             return;
         }
@@ -1594,6 +1595,10 @@ impl CommandPanel {
         } = answer;
         let (id, query) = (id.as_str(), query.as_str());
         if !self.open || round != self.provider_round || self.typed.trim() != query {
+            return None;
+        }
+        if !provider_queries::allows_provider_answer(id, state) {
+            self.provider_rows.remove(id);
             return None;
         }
         let rows: Vec<ProviderRow> = rows.into_iter().take(ROWS_PER_PROVIDER).collect();

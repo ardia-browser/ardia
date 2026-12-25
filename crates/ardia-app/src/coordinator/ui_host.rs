@@ -851,6 +851,15 @@ impl UiHost for AppCoordinator {
         self.clear_browsing_data_for(profile_id, request)
     }
 
+    fn search_full_text_history(
+        &self,
+        profile_id: ProfileId,
+        query: String,
+        limit: usize,
+    ) -> ardia_ui::host::FullTextSearchReply {
+        AppCoordinator::search_full_text_history(self, profile_id, query, limit)
+    }
+
     fn clear_container_data(
         &self,
         profile_id: ProfileId,

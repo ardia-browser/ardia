@@ -12,6 +12,7 @@ pub fn preview_section(name: &str) -> Option<&'static str> {
 pub(crate) mod download_files;
 pub mod downloads;
 pub mod history;
+pub mod history_full_text;
 pub mod history_model;
 pub mod links;
 pub mod reader;

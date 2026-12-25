@@ -156,6 +156,25 @@ pub fn load_or_create_master_key(
     }
 }
 
+pub(super) fn replay_open_batch(
+    worker: &FullTextWorker,
+    days: u32,
+    excluded: &[String],
+    purges: Vec<DeferredPurge>,
+    docs: Vec<OwnedIndexDocument>,
+) {
+    let _ = worker.prune_expired(days, ardia_state::store::now_ms());
+    for site in excluded {
+        let _ = worker.purge_site(site.clone());
+    }
+    replay_purges(worker, purges);
+    for doc in docs {
+        if ardia_browsing_core::history_index::is_url_indexable(&doc.url, false, excluded) {
+            let _ = worker.try_index(doc);
+        }
+    }
+}
+
 pub(super) fn replay_purges(worker: &FullTextWorker, purges: Vec<DeferredPurge>) {
     for purge in purges {
         match purge {
@@ -238,4 +257,37 @@ pub fn parse_extracted_page(value: &Value) -> Option<ExtractedPage> {
         title: title.trim().to_owned(),
         text,
     })
+}
+
+pub(super) fn filter_search_hits(
+    host: Option<&HistoryIndexHost>,
+    epoch: u64,
+    retention_days: u32,
+    excluded_before: &HashSet<String>,
+    cutoff: i64,
+    mut hits: Vec<ardia_browsing_core::history_index::FullTextHit>,
+) -> Option<Vec<ardia_browsing_core::history_index::FullTextHit>> {
+    if let Some(host) = host {
+        if host.epoch != epoch
+            || host.retention_days != retention_days
+            || host.excluded_sites != *excluded_before
+        {
+            return None;
+        }
+        if !host.enabled {
+            hits.clear();
+        } else {
+            let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
+            hits.retain(|hit| {
+                hit.visited_ms >= cutoff
+                    && (excluded.is_empty()
+                        || ardia_browsing_core::history_index::is_url_indexable(
+                            &hit.url, false, &excluded,
+                        ))
+            });
+        }
+    } else {
+        hits.retain(|hit| hit.visited_ms >= cutoff);
+    }
+    Some(hits)
 }

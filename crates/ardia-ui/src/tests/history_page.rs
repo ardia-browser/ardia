@@ -285,6 +285,7 @@ fn native_row_menus_run_the_chosen_item(cx: &mut TestAppContext) {
             "Copy Link",
             "Copy Link as Markdown",
             "More from This Site",
+            "Search Text in This Page",
             "",
             "Remove from History"
         ]

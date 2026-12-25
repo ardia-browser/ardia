@@ -145,52 +145,7 @@ pub enum Control {
     Custom(Custom),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum When {
-    Always,
-    Unavailable,
-    MacOnly,
-    Sidebar,
-    TopTabs,
-    GlassAvailable,
-    Glass,
-    Outlines,
-    StandardLayout,
-    SidebarAddress,
-    ToolbarAddress,
-    CentredCommandBar,
-    NewTabCommandBar,
-    CompactNewTabCommandBar,
-    Minimalism,
-    Framed,
-    NewTabPage,
-    RecentTabs,
-    NeverCleansUp,
-    NotDefaultBrowser,
-    LoginItems,
-    SharedDownloads,
-    SeparateDownloads,
-    KeptSites,
-    MemorySaver,
-    CalendarSource,
-    Calendar,
-    TabHoverMenu,
-    AppIcons,
-    WindowButtons,
-    SyncOn,
-    ExtensionSearch,
-    WebKitOffered,
-    AutomaticEngine,
-    WebKitInUse,
-    Updater,
-    OfficialPlugins,
-    OfficialCli,
-    NoOfficialCli,
-    OfficialAi,
-    GlobalShortcut,
-    Haptics,
-    KeepOnTop,
-}
+pub use custom::When;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct System {
@@ -293,6 +248,7 @@ impl Row {
             | When::SharedDownloads
             | When::SeparateDownloads
             | When::KeptSites
+            | When::HistoryFullText
             | When::MemorySaver
             | When::TabHoverMenu
             | When::SyncOn
@@ -363,6 +319,7 @@ impl Row {
             When::NotDefaultBrowser => system.default_browser == Some(false),
             When::SharedDownloads => !settings.separate_download_folders,
             When::KeptSites => settings.memory_saver || settings.busy_tab_warnings,
+            When::HistoryFullText => settings.history_full_text_enabled,
             When::MemorySaver => settings.memory_saver,
             When::ExtensionSearch => settings
                 .extension_search_engines
@@ -744,6 +701,17 @@ pub const ROWS: &[Row] = &[
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
         .says("What's sent and what's kept on this computer.")
         .keys("telemetry data collection analytics usage data what's sent"),
+    row("general.historyFullText", General, "Privacy", "Index page text for history search", Toggle("historyFullTextEnabled"))
+        .explains("Encrypted locally on this device. Never synced. Turning this off wipes the index.")
+        .keys("full text search history index encrypted local page text search inside link"),
+    row("general.historyFullTextRetention", General, "Privacy", "Keep indexed page text for", Control::Custom(C::HistoryFullTextRetention))
+        .says("Older entries expire automatically.")
+        .when(When::HistoryFullText, "Turn on Index page text for history search to use this")
+        .keys("full text history retention days expire 7 days 30 days custom"),
+    row("general.historyFullTextExcludedSites", General, "Privacy", "Never index these sites", Control::Custom(C::HistoryFullTextExcludedSites))
+        .says("Excluding a site also removes its existing indexed pages.")
+        .when(When::HistoryFullText, "Turn on Index page text for history search to use this")
+        .keys("exclude site domain never index history full text privacy"),
     row("general.importBrowser", General, "Import", "Import from another browser", Button("Import…", Act::Utility(UtilityWindowKind::Import)))
         .says("From Chrome, Arc, Safari, Firefox and more.")
         .keys("migrate switch transfer import from another browser setup code demo preset arc layout"),

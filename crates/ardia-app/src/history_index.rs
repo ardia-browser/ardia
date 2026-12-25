@@ -23,7 +23,8 @@ pub use support::{
     webkit_extract_script,
 };
 use support::{
-    DeferredPurge, HISTORY_INDEX_WORLD, MAX_OPENING_DOCS, finish_wipe_worker, replay_purges,
+    DeferredPurge, HISTORY_INDEX_WORLD, MAX_OPENING_DOCS, filter_search_hits, finish_wipe_worker,
+    replay_open_batch,
 };
 
 impl AppCoordinator {
@@ -222,17 +223,7 @@ impl AppCoordinator {
                 std::mem::take(&mut host.opening_docs),
             )
         };
-        let now = ardia_state::store::now_ms();
-        let _ = worker.prune_expired(days, now);
-        for site in &excluded {
-            let _ = worker.purge_site(site.clone());
-        }
-        replay_purges(&worker, purges);
-        for doc in docs {
-            if is_url_indexable(&doc.url, false, &excluded) {
-                let _ = worker.try_index(doc);
-            }
-        }
+        replay_open_batch(&worker, days, &excluded, purges, docs);
         {
             let mut host = self.history_index.lock();
             if host.epoch != epoch || !host.enabled {
@@ -241,16 +232,7 @@ impl AppCoordinator {
             let purges = std::mem::take(&mut host.opening_purges);
             let docs = std::mem::take(&mut host.opening_docs);
             let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
-            let _ = worker.prune_expired(host.retention_days, ardia_state::store::now_ms());
-            for site in &excluded {
-                let _ = worker.purge_site(site.clone());
-            }
-            replay_purges(&worker, purges);
-            for doc in docs {
-                if is_url_indexable(&doc.url, false, &excluded) {
-                    let _ = worker.try_index(doc);
-                }
-            }
+            replay_open_batch(&worker, host.retention_days, &excluded, purges, docs);
             host.opening = false;
             host.worker = Some(Arc::clone(&worker));
         }
@@ -563,20 +545,25 @@ impl AppCoordinator {
         profile: ProfileId,
         query: String,
         limit: usize,
-    ) -> oneshot::Receiver<Vec<FullTextHit>> {
+    ) -> oneshot::Receiver<Option<Vec<FullTextHit>>> {
         let (answer, reply) = oneshot::channel();
         if profile.is_incognito() || limit == 0 {
-            let _ = answer.send(Vec::new());
+            let _ = answer.send(Some(Vec::new()));
             return reply;
         }
         let ns = self.history_namespace(&profile);
         let parsed = parse_full_text_query(&query);
-        let (worker, retention_days) = {
+        let (worker, epoch, retention_days, excluded_before) = {
             let host = self.history_index.lock();
-            (host.worker.clone(), host.retention_days)
+            (
+                host.worker.clone(),
+                host.epoch,
+                host.retention_days,
+                host.excluded_sites.clone(),
+            )
         };
         let Some(worker) = worker else {
-            let _ = answer.send(Vec::new());
+            let _ = answer.send(None);
             return reply;
         };
         let now = ardia_state::store::now_ms();
@@ -588,9 +575,19 @@ impl AppCoordinator {
             "ardia-history-index-search",
             crate::counted::token(),
             move || {
-                let mut hits = rx.recv().ok().and_then(Result::ok).unwrap_or_default();
-                hits.retain(|hit| hit.visited_ms >= cutoff);
-                let _ = answer.send(hits);
+                let result = rx.recv().ok().and_then(Result::ok).and_then(|hits| {
+                    let app = wake.upgrade();
+                    let guard = app.as_ref().map(|a| a.history_index.lock());
+                    filter_search_hits(
+                        guard.as_deref(),
+                        epoch,
+                        retention_days,
+                        &excluded_before,
+                        cutoff,
+                        hits,
+                    )
+                });
+                let _ = answer.send(result);
                 if let Some(app) = wake.upgrade() {
                     app.wake();
                 }
@@ -675,7 +672,7 @@ mod tests {
             5,
         ))
         .unwrap();
-        assert!(empty.is_empty());
+        assert!(empty.is_none());
 
         let mut settings = Settings {
             history_full_text_enabled: true,
@@ -709,7 +706,8 @@ mod tests {
             "url:https://docs.example.com/guide encrypted".to_owned(),
             5,
         ))
-        .unwrap();
+        .unwrap()
+        .expect("ready");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].url, "https://docs.example.com/guide");
 
@@ -721,7 +719,8 @@ mod tests {
             "encrypted".to_owned(),
             5,
         ))
-        .unwrap();
+        .unwrap()
+        .expect("ready");
         assert!(after_exclude.is_empty());
 
         drop(worker);

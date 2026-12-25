@@ -226,6 +226,9 @@ pub enum HostCommand {
 pub type ConditionalDispatch =
     Box<dyn FnOnce(Action, Box<dyn FnOnce(&ardia_state::BrowserState) -> bool>) -> bool>;
 
+pub type FullTextSearchReply =
+    futures::channel::oneshot::Receiver<Option<Vec<ardia_state::history_index::FullTextHit>>>;
+
 pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
@@ -704,6 +707,18 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         let _ = (profile_id, request);
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(false);
+        reply
+    }
+
+    fn search_full_text_history(
+        &self,
+        profile_id: ProfileId,
+        query: String,
+        limit: usize,
+    ) -> FullTextSearchReply {
+        let _ = (profile_id, query, limit);
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(Some(Vec::new()));
         reply
     }
 

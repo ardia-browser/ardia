@@ -220,6 +220,28 @@ pub fn signature(context: &MenuContext) -> u64 {
     hasher.finish()
 }
 
+pub fn stores_greying(command: &str) -> bool {
+    crate::menu_marks::HIDDEN_WHEN_DISABLED.contains(&command)
+        || (command != ardia_state::commands::Command::FindInPage.id()
+            && crate::app_commands::is_settings_menu_command(command, None))
+}
+
+pub fn greying_to_set(
+    places: &[(Vec<usize>, String)],
+    changed: impl Fn(&str) -> bool,
+    available: &dyn Fn(&str, Option<&str>) -> bool,
+) -> Vec<ardia_engine::macos::menu::ItemEnabled> {
+    places
+        .iter()
+        .filter(|(_, command)| !stores_greying(command) && changed(command))
+        .map(|(menu, command)| ardia_engine::macos::menu::ItemEnabled {
+            menu: menu.clone(),
+            command: command.clone(),
+            enabled: available(command, None),
+        })
+        .collect()
+}
+
 pub fn marks_signature(marks: &crate::menu_marks::MenuMarks) -> u64 {
     let mut hasher = DefaultHasher::new();
     marks.hash(&mut hasher);

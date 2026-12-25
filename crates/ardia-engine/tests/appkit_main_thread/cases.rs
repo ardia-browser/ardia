@@ -1139,6 +1139,46 @@ mod appkit {
         }
     }
 
+    fn a_menu_item_is_greyed_in_place(mtm: MainThreadMarker) -> Result<(), String> {
+        use ardia_engine::macos::menu::{ItemEnabled, set_items_enabled};
+        let bar = dia_menu_bar(&context());
+        bar.install().map_err(|e| e.to_string())?;
+        let places = bar.command_places();
+        let menu = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .ok_or("no main menu")?;
+        for (title, command) in [("Stop", "stop"), ("Find\u{2026}", "findInPage")] {
+            let (at, _) = places
+                .iter()
+                .find(|(_, id)| id == command)
+                .ok_or("no place")?;
+            let mut holder = menu.clone();
+            for index in at {
+                holder = holder
+                    .itemAtIndex(*index as isize)
+                    .and_then(|item| item.submenu())
+                    .ok_or("no submenu")?;
+            }
+            let item = (0..holder.numberOfItems())
+                .filter_map(|i| holder.itemAtIndex(i))
+                .find(|item| item.title().to_string() == title)
+                .ok_or(title)?;
+            for enabled in [false, true, false] {
+                set_items_enabled(&[ItemEnabled {
+                    menu: at.clone(),
+                    command: command.into(),
+                    enabled,
+                }])
+                .map_err(|e| e.to_string())?;
+                ensure(
+                    item.isEnabled() == enabled,
+                    format!("{title} enabled {enabled}"),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
         use ardia_engine::macos::menu::{MenuItem, Shortcut};
         let mut bar = dia_menu_bar(&context());
@@ -2056,7 +2096,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 25] = [
+        let checks: [(&str, Check); 26] = [
             (
                 "a hidden start is a background app before AppKit starts",
                 a_hidden_start_is_a_background_app_before_appkit_starts,
@@ -2140,6 +2180,10 @@ mod appkit {
             (
                 "menu installs as the main menu",
                 menu_installs_as_the_main_menu,
+            ),
+            (
+                "a menu item is greyed in place",
+                a_menu_item_is_greyed_in_place,
             ),
             (
                 "an Edit menu rebuild keeps Emoji & Symbols",

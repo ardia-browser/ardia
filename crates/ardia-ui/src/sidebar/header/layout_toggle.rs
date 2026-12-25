@@ -19,8 +19,8 @@ pub fn shows_layout_toggle(c: &Chrome) -> bool {
 
 pub fn layout_toggle_button(c: &Chrome, in_strip: bool) -> AnyElement {
     let (id, glyph, title) = if in_strip {
-        let icon = if c.state.sidebar_side(c.window.id.as_str())
-            == ardia_state::model::SidebarSide::Right
+        let icon = if c.window.kind != ardia_state::windows::WindowKind::LittleArdia
+            && c.state.settings.sidebar_side == ardia_state::model::SidebarSide::Right
         {
             Icon::SidebarRight
         } else {
@@ -81,24 +81,30 @@ pub(super) struct DiaLayoutToggle {
 }
 
 impl DiaLayoutToggle {
-    pub(super) fn fit(c: &Chrome, raw_buttons_room: f32, profile_shown: bool) -> Self {
+    pub(super) fn fit(
+        c: &Chrome,
+        raw_buttons_room: f32,
+        profile_shown: bool,
+        min_update_room: f32,
+    ) -> Self {
         if c.layout.header <= ardia_theme::layout::sidebar::INSET + 1.0 {
             return Self {
                 shown: false,
                 room: 0.0,
             };
         }
+        let available = (raw_buttons_room - min_update_room).max(0.0);
         let wants_profile = profile_shown && indicator_wanted(c);
         let name_min = 2.0 * crate::sidebar::header::INDICATOR_PAD
             + ardia_theme::layout::sidebar::PROFILE_NAME_MIN_TRUNCATED;
         let profile_min = if !wants_profile {
             0.0
-        } else if raw_buttons_room >= name_min {
+        } else if available >= name_min {
             name_min + DOWNLOADS_GAP
         } else {
             INDICATOR_ICON_MIN_WIDTH + DOWNLOADS_GAP
         };
-        let shown = shows_layout_toggle(c) && raw_buttons_room >= TOOLS_PLATE + profile_min;
+        let shown = shows_layout_toggle(c) && available >= TOOLS_PLATE + profile_min;
         let room = if shown {
             TOOLS_PLATE + if wants_profile { DOWNLOADS_GAP } else { 0.0 }
         } else {
@@ -127,22 +133,49 @@ impl DiaLayoutToggle {
         })
     }
 
-    pub(super) fn centred_edges(
+    pub(super) fn layout_bounds(
         self,
-        trailing_w: f32,
+        c: &Chrome,
+        centred: bool,
+        overhang: f32,
         menu_room: f32,
         corner_room: f32,
-        fallback_leading: f32,
-    ) -> [f32; 2] {
-        if !self.shown {
-            return [fallback_leading, HEADER_RIGHT + corner_room];
+        update_w: f32,
+        downloads_here: bool,
+        fallback_room: f32,
+    ) -> ([f32; 2], f32) {
+        if !centred {
+            return (
+                [
+                    crate::sidebar::header::INDICATOR_X + overhang,
+                    HEADER_RIGHT + corner_room,
+                ],
+                fallback_room,
+            );
         }
-        let trailing_pad = if corner_room <= 0.0 && menu_room <= 0.0 {
-            HEADER_RIGHT + (TOOLS_PLATE - trailing_w).max(0.0)
+        let trailing_w = crate::sidebar::header_room::trailing_width(update_w, downloads_here);
+        let edges = if !self.shown {
+            [
+                crate::sidebar::header_room::centred_leading(update_w, downloads_here),
+                HEADER_RIGHT + corner_room,
+            ]
         } else {
-            HEADER_RIGHT + corner_room
+            let trailing_pad = if corner_room <= 0.0 && menu_room <= 0.0 {
+                HEADER_RIGHT + (TOOLS_PLATE - trailing_w).max(0.0)
+            } else {
+                HEADER_RIGHT + corner_room
+            };
+            [
+                HEADER_RIGHT + (trailing_w - TOOLS_PLATE).max(0.0),
+                trailing_pad,
+            ]
         };
-        let leading = HEADER_RIGHT + (trailing_w - TOOLS_PLATE).max(0.0);
-        [leading, trailing_pad]
+        let room = if !self.shown {
+            fallback_room
+        } else {
+            let used = edges[0] + self.room + trailing_w + menu_room + edges[1];
+            (c.layout.sidebar_width - used).max(0.0).min(fallback_room)
+        };
+        (edges, room)
     }
 }

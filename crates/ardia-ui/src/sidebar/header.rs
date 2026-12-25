@@ -29,9 +29,7 @@ mod press_to_drag;
 pub mod window_menu;
 
 pub use crate::sidebar::header_room::indicator_room;
-use crate::sidebar::header_room::{
-    centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
-};
+use crate::sidebar::header_room::{centred_indicator_room, corner_claim, corner_over_peek};
 pub use downloads_button::downloads_button;
 pub use layout_toggle::{layout_toggle_button, shows_layout_toggle};
 pub use press_to_drag::PressToDrag;
@@ -890,7 +888,12 @@ pub fn header(c: &Chrome) -> AnyElement {
     } - menu_room
         - overhang
         - corner_room;
-    let dia_toggle = layout_toggle::DiaLayoutToggle::fit(c, raw_buttons_room, profile_shown);
+    let dia_toggle = layout_toggle::DiaLayoutToggle::fit(
+        c,
+        raw_buttons_room,
+        profile_shown,
+        sides * update_slot(crate::sidebar::update_button::Fit::Icon),
+    );
     let buttons_room = (raw_buttons_room - dia_toggle.room).max(0.0);
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
@@ -904,23 +907,21 @@ pub fn header(c: &Chrome) -> AnyElement {
     let update = actions_here
         .then(|| crate::sidebar::update_button::update_button(c, fit))
         .flatten();
-    let room = buttons_room - sides * update_slot(fit);
     let update_w = if actions_here {
         crate::sidebar::update_button::width(c, fit)
     } else {
         0.0
     };
-    let [leading, trailing_pad] = if centred {
-        let trailing_w = crate::sidebar::header_room::trailing_width(update_w, downloads_here);
-        dia_toggle.centred_edges(
-            trailing_w,
-            menu_room,
-            corner_room,
-            centred_leading(update_w, downloads_here),
-        )
-    } else {
-        [INDICATOR_X + overhang, HEADER_RIGHT + corner_room]
-    };
+    let ([leading, trailing_pad], room) = dia_toggle.layout_bounds(
+        c,
+        centred,
+        overhang,
+        menu_room,
+        corner_room,
+        update_w,
+        downloads_here,
+        buttons_room - sides * update_slot(fit),
+    );
     let downloads =
         crate::sidebar::header_room::header_downloads(c, downloads_here, update.is_some());
     base.pl(px(leading))

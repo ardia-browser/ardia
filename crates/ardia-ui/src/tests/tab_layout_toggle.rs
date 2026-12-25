@@ -161,15 +161,28 @@ fn layout_morph_respects_reduce_motion_right_sidebar_minimalism_and_hidden_tabs(
 
 #[gpui::test]
 fn chrome_layout_toggle_clears_tabs_and_window_controls_across_platforms(cx: &mut TestAppContext) {
+    let overlap = |a: gpui::Bounds<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
+        a.left() < b.right() && b.left() < a.right() && a.top() < b.bottom() && b.top() < a.bottom()
+    };
     for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
         let _drawn = DrawnPlatform::on(cx, platform);
         let browser = Browser::open(cx);
         let tab = browser.active();
         browser.redraw(cx);
-        assert!(
-            browser.bounds(cx, "tab-layout-toggle").is_some(),
-            "{platform:?}: sidebar toggle missing"
-        );
+        let sidebar_toggle = browser.drawn(cx, "tab-layout-toggle");
+        for control in [
+            "app-menu",
+            "caption-minimize",
+            "caption-maximize",
+            "caption-close",
+        ] {
+            if let Some(bounds) = browser.bounds(cx, control) {
+                assert!(
+                    !overlap(sidebar_toggle, bounds),
+                    "{platform:?}: sidebar toggle {sidebar_toggle:?} overlaps {control} {bounds:?}"
+                );
+            }
+        }
         browser.set_tab_layout(cx, TabLayout::Top);
         browser.redraw(cx);
         let toggle = browser.drawn(cx, "tab-layout-toggle");
@@ -178,6 +191,19 @@ fn chrome_layout_toggle_clears_tabs_and_window_controls_across_platforms(cx: &mu
             toggle.right() <= chip.left(),
             "{platform:?}: toggle {toggle:?} overlaps first tab {chip:?}"
         );
+        for control in [
+            "app-menu",
+            "caption-minimize",
+            "caption-maximize",
+            "caption-close",
+        ] {
+            if let Some(bounds) = browser.bounds(cx, control) {
+                assert!(
+                    !overlap(toggle, bounds),
+                    "{platform:?}: strip toggle {toggle:?} overlaps {control} {bounds:?}"
+                );
+            }
+        }
     }
 }
 

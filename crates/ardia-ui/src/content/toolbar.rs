@@ -1239,13 +1239,15 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    menu || feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
+    menu || !trailing::dock_panel_edges(c).is_empty()
+        || feed.casting.contains(&tab.id)
+        || !feed.actions_of(&c.window.profile_id).is_empty()
 }
 
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
-    room: impl FnOnce(f32) -> f32,
+    room: impl Fn(f32) -> f32,
     pressed: Option<&'static str>,
     menu: bool,
 ) -> Option<AnyElement> {
@@ -1264,20 +1266,36 @@ pub fn sidebar_field_accessories(
         .as_ref()
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
+    let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
-    let room = room(items_width(row, actions.len() + usize::from(casting)));
-    let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0).map(|tab| {
-        let bar = Bar {
-            c,
-            ink: ink_for(c, None),
-            row,
-            pressed,
-        };
-        trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
+    let (dock_slots, dock_overflow, remaining_room) =
+        trailing::sidebar_dock_budget(row, dock_count, casting, actions.len(), menu, room);
+    let items = sidebar_field_items(
+        row,
+        remaining_room,
+        casting,
+        actions.len(),
+        menu || dock_overflow,
+    );
+    tab.filter(|_| items.count() > 0 || dock_slots > 0)
+        .map(|tab| {
+            let bar = Bar {
+                c,
+                ink: ink_for(c, None),
+                row,
+                pressed,
+            };
+            trailing_row(
+                &bar,
+                tab,
+                actions,
+                items,
+                Some(dock_slots),
+                "sidebar-field-extensions",
+            )
             .flex_none()
             .into_any_element()
-    })
+        })
 }
 
 pub struct ToolbarPlan {
@@ -1677,6 +1695,7 @@ fn stock_pane_bar(
     });
     let targets = edge_motion::EdgeTargets {
         reserve: plan.trailing.field_right,
+        docks: trailing::dock_panel_edges(c).len(),
         update: update_fit.is_some() && !(tabs_shown && c.state.sidebar_shown(window_id)),
         incognito: shows_incognito_badge(c, pane.owns_incognito),
     };

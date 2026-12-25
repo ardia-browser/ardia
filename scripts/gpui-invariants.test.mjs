@@ -7357,3 +7357,38 @@ test("every promisor stdin blob fetch disables negotiation and blob filtering", 
   assert.ok(matched.includes("engine/engine-key.test.mjs"), matched.join(", "));
   assert.ok(matched.includes("scripts/ci/gpui-plan.py"), matched.join(", "));
 });
+
+test("plugin host containers clip plugin children with GPU rounded clips, paint borders above children, and follow live Liquid Glass", () => {
+  const surface = read("crates/ardia-ui/src/primitives/plugin_surface.rs");
+  assert.match(surface, /window\.with_rounded_clip\(/, "plugin_surface must apply GPU rounded clipping");
+  const dockCard = block(surface, /pub\(crate\) fn dock_card\(([\s\S]*?)\n\}/, "dock_card");
+  const clipPos = dockCard.indexOf("rounded_clip_frame(");
+  const borderPos = dockCard.indexOf("host_border_overlay(");
+  assert.ok(clipPos > 0 && borderPos > clipPos, "dock_card must paint host_border_overlay after rounded_clip_frame");
+  assert.match(dockCard, /host_surface_backing\(/, "dock_card must route glass backing through host_surface_backing");
+
+  const dockRails = read("crates/ardia-ui/src/window/dock_rails.rs");
+  assert.match(dockRails, /plugin_surface::dock_card\(/, "dock_rails::rail must use plugin_surface::dock_card");
+  assert.match(dockRails, /CloseButton::new\([\s\S]*?DockOp::Collapse/, "dock_rails header must provide a close button");
+  assert.match(dockRails, /pub fn toggle_ops\(/, "dock_rails must expose toggle_ops covering every registered edge");
+
+  const trailing = read("crates/ardia-ui/src/content/toolbar/trailing.rs");
+  assert.match(trailing, /dock_panel_edges\(c\)\s*\.into_iter\(\)[\s\S]*?\.map\(\|edge\| dock_panel_button\(bar, edge\)\)/, "toolbar must render a reopen/toggle button for every registered dock edge");
+
+  const webSlot = read("crates/ardia-ui/src/content/web_slot.rs");
+  assert.match(webSlot, /plugin_surface::rounded_clip_frame\([\s\S]*?internal/, "web_slot internal/plugin pages must use rounded_clip_frame");
+
+  const viewports = read("crates/ardia-ui/src/window/viewports.rs");
+  assert.match(viewports, /plugin_surface::current_host_corners\(\)/, "TabViewport must inherit enclosing host corners");
+  assert.match(viewports, /plugin_surface::rounded_clip_frame\([\s\S]*?drawn/, "TabViewport drawn pages must use rounded_clip_frame");
+
+  const sidePanel = read("crates/ardia-ui/src/popovers/side_panel.rs");
+  const spClip = sidePanel.indexOf("plugin_surface::rounded_clip_frame(");
+  const spBorder = sidePanel.indexOf("plugin_surface::host_border_overlay(");
+  assert.ok(spClip > 0 && spBorder > spClip, "extension side panel must clip body and paint border overlay after it");
+
+  const shellWidgets = read("crates/ardia-ui/src/shell_widgets.rs");
+  const lgWidget = block(shellWidgets, /impl NativeWidget for LiquidGlassWidget \{([\s\S]*?)\n\}/, "LiquidGlassWidget");
+  assert.match(lgWidget, /window_palette\(window,\s*app\)/, "LiquidGlassWidget must read live window_palette");
+  assert.match(lgWidget, /p\.glass\s*&&/, "LiquidGlassWidget must honor the live Liquid Glass user preference");
+});

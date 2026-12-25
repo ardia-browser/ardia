@@ -977,6 +977,16 @@ impl Scene {
                 self.push_glass_piece(primitive.clone(), at, outside, animation);
             }
         }
+        if let Primitive::PolychromeSprite(sprite) = &primitive
+            && sprite.tile.texture_id.index >= 0xF100_0000
+        {
+            let key = crate::LayerKey(0x0100_0000 + (sprite.tile.texture_id.index - 0xF100_0000));
+            if !upper.layers.frames.iter().any(|frame| frame.key == key)
+                && let Some(frame) = self.layers.frames.iter().find(|frame| frame.key == key)
+            {
+                upper.layers.frames.push(frame.clone());
+            }
+        }
         upper.push_glass_piece(primitive, at, overlap, animation);
         Some(overlap)
     }

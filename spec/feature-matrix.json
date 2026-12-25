@@ -2566,6 +2566,13 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "toggleSidePanel": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-extensions-and-plugins",
+      "android": "desktop-only:desktop-extensions-and-plugins"
+    },
     "toggleSidebar": {
       "macos": "implemented",
       "windows": "implemented",

@@ -4,8 +4,6 @@ use gpui::Quad;
 
 use crate::fast::frame::FrameTarget;
 
-const REACH: f32 = 1.2;
-
 pub(crate) const SHADER: &str = r#"
 @fragment
 fn fs_frame_blur(input: QuadVarying) -> @location(0) vec4<f32> {
@@ -15,16 +13,16 @@ fn fs_frame_blur(input: QuadVarying) -> @location(0) vec4<f32> {
     let position = input.position.xy;
     let start = quad.bounds.origin;
     let end = start + quad.bounds.size;
-    let depth = select(position.y - start.y, end.y - position.y, at_top) / quad.bounds.size.y;
-    let radius = abs(strength) * smoothstep(0.0, 0.88, depth);
-    let margin = ceil(abs(strength) * 1.2) + 1.0;
-    let copied_from = vec2<f32>(0.0, max(floor(start.y - margin), 0.0));
+    let reach = ceil(abs(strength) * 1.2) + 1.0;
+    let past = select(position.y - start.y, end.y - position.y, at_top) - reach;
+    let radius = abs(strength) * smoothstep(0.0, 0.88, past / (quad.bounds.size.y - reach));
+    let copied_from = vec2<f32>(0.0, max(floor(start.y), 0.0));
     let center = textureLoad(t_sprite, vec2<i32>(position - copied_from), 0);
     if (radius < 0.25 || center.a < 1.0) {
         discard;
     }
-    let low = vec2<f32>(start.x, select(copied_from.y, start.y, at_top)) + 0.5;
-    let high = vec2<f32>(end.x, min(select(end.y, end.y + margin, at_top), globals.viewport_size.y)) - 0.5;
+    let low = max(start, copied_from) + 0.5;
+    let high = min(end, globals.viewport_size) - 0.5;
     let extent = vec2<f32>(textureDimensions(t_sprite, 0));
     var color = center * 0.12;
     var offset = vec2<f32>(radius, 0.0);
@@ -54,14 +52,14 @@ pub(crate) struct Strip {
 
 impl Strip {
     pub(crate) fn of(quad: &Quad, frame: &wgpu::Texture) -> Option<Self> {
-        let radius = quad.background.frame_blur_radius()?;
-        if !frame.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        if quad.background.frame_blur_radius().is_none()
+            || !frame.usage().contains(wgpu::TextureUsages::COPY_SRC)
+        {
             return None;
         }
-        let margin = (radius.abs() * REACH).ceil() + 1.;
         let limit = frame.height() as f32;
-        let top = (quad.bounds.top().0 - margin).floor().clamp(0., limit);
-        let bottom = (quad.bounds.bottom().0 + margin).ceil().clamp(0., limit);
+        let top = quad.bounds.top().0.floor().clamp(0., limit);
+        let bottom = quad.bounds.bottom().0.ceil().clamp(0., limit);
         (bottom > top).then_some(Self {
             top: top as u32,
             height: (bottom - top) as u32,

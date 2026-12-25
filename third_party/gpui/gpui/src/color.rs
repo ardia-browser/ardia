@@ -940,6 +940,11 @@ impl Background {
         (self.tag == BackgroundTag::FrameBlur).then_some(self.gradient_angle_or_pattern_height)
     }
 
+    #[allow(missing_docs)]
+    pub fn frame_blur_reach(radius: f32) -> f32 {
+        (radius.abs() * 1.2).ceil() + 1.
+    }
+
     /// Use specified color space for color interpolation.
     ///
     /// <https://developer.mozilla.org/en-US/docs/Web/CSS/color-interpolation-method>

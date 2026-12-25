@@ -3039,7 +3039,8 @@ mod tests {
                         (scene.groups.len(), blurs),
                         (0, vec![None, Some(4. * scale)])
                     );
-                    assert_eq!(scene.quads[1].bounds.size.height.0, 16. * scale);
+                    let reach = crate::Background::frame_blur_reach(4. * scale);
+                    assert_eq!(scene.quads[1].bounds.size.height.0, 16. * scale + reach);
                     assert!(scene.quads[0].order <= scene.quads[1].order);
                 })
                 .unwrap();

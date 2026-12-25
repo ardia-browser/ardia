@@ -8520,13 +8520,16 @@ impl Window {
             let result = paint(self);
             if self.platform_window.blurs_painted_frame() {
                 let radius = f32::from(radius) * scale;
+                let reach = px(crate::Background::frame_blur_reach(radius) / scale);
                 for (y, depth, radius) in [
                     (bounds.top(), top, radius),
-                    (bounds.bottom() - bottom, bottom, -radius),
+                    (bounds.bottom() - bottom - reach, bottom, -radius),
                 ] {
                     if depth > Pixels::ZERO {
-                        let strip =
-                            Bounds::new(point(bounds.left(), y), size(bounds.size.width, depth));
+                        let strip = Bounds::new(
+                            point(bounds.left(), y),
+                            size(bounds.size.width, depth + reach),
+                        );
                         self.paint_quad(crate::fill(strip, crate::frame_blur(radius)));
                     }
                 }

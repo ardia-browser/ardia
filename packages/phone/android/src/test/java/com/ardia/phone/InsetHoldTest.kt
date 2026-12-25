@@ -352,7 +352,7 @@ class InsetHoldTest {
                     "uiMode" -> {
                         night = !night
                         val w = if (landscape) 844 else 392
-                        val hh = if (landscape) 392 else height
+                        val hh = height
                         h.configurationChanged(config(night = night, landscape = landscape, width = w, height = hh))
                         if (!inFullscreen) {
                             statusHeldFromFs = false
@@ -362,8 +362,8 @@ class InsetHoldTest {
                     "rotate" -> {
                         landscape = !landscape
                         val w = if (landscape) 844 else 392
-                        val hh = if (landscape) 392 else height
-                        h.configurationChanged(config(night = night, landscape = landscape, width = w, height = hh))
+                        height = if (landscape) 392 else 796
+                        h.configurationChanged(config(night = night, landscape = landscape, width = w, height = height))
                         if (!inFullscreen) {
                             navHeldFromFs = false
                             statusHeldFromFs = false
@@ -371,10 +371,13 @@ class InsetHoldTest {
                         }
                     }
                     "resize" -> {
-                        height = if (height == 796) 420 else 796
                         val w = if (landscape) 844 else 392
-                        val hh = if (landscape) 392 else height
-                        h.configurationChanged(config(night = night, landscape = landscape, width = w, height = hh))
+                        height = if (landscape) {
+                            if (height == 392) 260 else 392
+                        } else {
+                            if (height == 796) 420 else 796
+                        }
+                        h.configurationChanged(config(night = night, landscape = landscape, width = w, height = height))
                         if (!inFullscreen) {
                             navHeldFromFs = false
                             statusHeldFromFs = false

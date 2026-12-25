@@ -10,6 +10,7 @@ import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +59,7 @@ class SystemDownloads(
     private val sessions: DownloadSessions? = null,
     maxRunning: Int = MAX_RUNNING,
     freeSpace: (() -> Long)? = null,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     constructor(context: Context, engine: () -> PageEngine?) : this(
         context,
@@ -68,7 +70,7 @@ class SystemDownloads(
     constructor(context: Context, engine: PageEngine) : this(context, { engine })
 
     private val resolver: ContentResolver = context.applicationContext.contentResolver
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val running = Semaphore(maxRunning.coerceAtLeast(1))
     private val entries = ConcurrentHashMap<Long, Entry>()
     private val nextId = AtomicLong()
@@ -145,18 +147,25 @@ class SystemDownloads(
             } catch (error: DownloadCancelled) {
                 if (entry.endedWithSession) DownloadOutcome.Failed(requestedName, DownloadFailure.PrivateSessionEnded) else null
             } finally {
-                entries.remove(id)
-                mutableActive.update { list -> list.filterNot { it.id == id } }
-                if (connectionScope != null && connectionScope.startsWith(UNBOUND_PRIVATE_SCOPE)) transport.endConnectionScope(connectionScope)
+                forget(id, connectionScope)
             }
             if (outcome != null) announce(entry, outcome)
         }
         entry.job = job
         job.invokeOnCompletion {
+            forget(id, connectionScope)
             download.source?.release()
             if (entry.announced.compareAndSet(false, true)) cancelled.trySend(CancelledDownload(id, download.isPrivate))
         }
         return DownloadStart.Started(id)
+    }
+
+    internal fun isTracking(id: Long): Boolean = entries.containsKey(id)
+
+    private fun forget(id: Long, connectionScope: String?) {
+        if (entries.remove(id) == null) return
+        mutableActive.update { list -> list.filterNot { it.id == id } }
+        if (connectionScope != null && connectionScope.startsWith(UNBOUND_PRIVATE_SCOPE)) transport.endConnectionScope(connectionScope)
     }
 
     fun cancel(id: Long) {

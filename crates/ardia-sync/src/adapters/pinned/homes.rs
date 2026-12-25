@@ -12,6 +12,12 @@ pub(super) fn is_syncable(home: &str) -> bool {
     web || home == ardia_state::tabs::NEW_TAB_ADDRESS
 }
 
+pub(super) fn is_local_file(address: &str) -> bool {
+    address
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
 pub(super) enum LocalHome {
     OwnRow,
     Blank,

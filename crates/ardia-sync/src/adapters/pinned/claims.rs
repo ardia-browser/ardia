@@ -124,9 +124,7 @@ fn local_files_in_synced_places(
     };
     local
         .into_iter()
-        .filter(|(k, v)| {
-            files.hold(k) && !visible.contains_key(k) && text(v, "g").is_none_or(listed)
-        })
+        .filter(|(k, v)| files.hold(k) && text(v, "g").is_none_or(listed))
         .collect()
 }
 

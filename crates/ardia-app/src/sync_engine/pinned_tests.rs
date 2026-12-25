@@ -1051,7 +1051,35 @@ fn a_pinned_local_file_keeps_its_place_while_others_change_what_is_around_it() {
             assert_eq!(place(&a), before, "{file}, turn {turn}");
         }
         assert!(!b.pins_by_key().contains_key(file), "{file}");
+        let sent = format!("{:?}", *folder.files.lock());
+        assert!(!sent.contains("Taxes"), "{file}");
     }
+}
+
+#[test]
+fn a_synced_pin_that_becomes_a_local_file_keeps_what_its_computer_says() {
+    let folder = Folder::default();
+    let mut a = Device::new("devA", golden_device());
+    let mut b = Device::base("devB", "wB", "https://b-home.example/", false);
+    a.sync_n(&folder, 2);
+    b.sync_n(&folder, 2);
+    a.edit_tab("id8", |t| {
+        t.url = "file:///Users/ann/Taxes.pdf".into();
+        t.pinned_url = Some(t.url.clone());
+        t.custom_title = Some("Mine".into());
+    });
+    a.sync_n(&folder, 2);
+    let there = b.pins_by_key()["id9"].id.clone();
+    b.edit_tab(there.as_str(), |t| t.custom_title = Some("Theirs".into()));
+    b.sync_n(&folder, 2);
+    a.sync_n(&folder, 2);
+    let s = a.state();
+    assert_eq!(s.tabs["id9"].custom_title.as_deref(), Some("Theirs"));
+    assert_eq!(s.tabs["id8"].custom_title.as_deref(), Some("Mine"));
+    assert_eq!(s.tabs["id8"].pin_home(), "file:///Users/ann/Taxes.pdf");
+    assert_eq!(s.groups["id7"].tab_ids.len(), 2);
+    assert_eq!(b.pins_by_key()["id8"].url, "https://g1.example/");
+    assert!(!format!("{:?}", *folder.files.lock()).contains("Taxes"));
 }
 
 #[test]

@@ -360,10 +360,8 @@ fn choice_of(key: &str) -> Option<String> {
 }
 
 fn names_a_local_file(pin: &Value) -> bool {
-    pin.get("u")
-        .and_then(Value::as_str)
-        .and_then(|u| u.get(..5))
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+    let address = pin.get("u").and_then(Value::as_str);
+    address.is_some_and(super::homes::is_local_file)
 }
 
 pub(super) struct LocalFilePins(HashSet<String>);

@@ -4,7 +4,7 @@ use ardia_state::settled::Settled;
 use ardia_sync::quit::Stop;
 
 use super::{
-    AppCoordinator, SaveChoices, restore_choices, save_choices_then, shutdown_saving_choices_by,
+    AppCoordinator, SaveChoices, restore_choices, save_choices_then, stop_saving_choices_by,
     take_choices,
 };
 
@@ -55,7 +55,7 @@ pub fn stop_before_returned_choices_by(coordinator: &AppCoordinator, deadline: I
 }
 
 fn stop_by(coordinator: &AppCoordinator, deadline: Instant, stop: Stop) -> Settled {
-    shutdown_saving_choices_by(
+    stop_saving_choices_by(
         coordinator,
         leaving_time_to_save_choices(deadline),
         deadline,

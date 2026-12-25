@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ardia_state::ProfileId;
 pub use ardia_sync::choices::{ChoiceAck, SyncChoice};
 use ardia_sync::choices::{WriteChoices, write_choices_each};
+use ardia_sync::quit::Stop;
 use ardia_ui::host_data::{HostTopics, SyncDevice, SyncFolderState, SyncStatus, SyncedProfile};
 use ardia_ui::sync_api::{SyncAction, SyncAnswer, SyncReply};
 
@@ -390,7 +391,15 @@ pub fn shutdown_saving_choices_by(
     coordinator: &AppCoordinator,
     choices_by: std::time::Instant,
     deadline: std::time::Instant,
-    stop: ardia_sync::quit::Stop,
+) -> ardia_state::settled::Settled {
+    stop_saving_choices_by(coordinator, choices_by, deadline, Stop::Last)
+}
+
+fn stop_saving_choices_by(
+    coordinator: &AppCoordinator,
+    choices_by: std::time::Instant,
+    deadline: std::time::Instant,
+    stop: Stop,
 ) -> ardia_state::settled::Settled {
     use ardia_state::settled::Settled;
     let (cold_start, drain_save, folder_watcher) = {
@@ -868,7 +877,7 @@ mod deferred_choice_tests {
             let quit = threads.spawn(|| {
                 let _scope = carried.enter();
                 let deadline = Instant::now() + give_up * 3;
-                shutdown_saving_choices_by(&app, deadline, deadline, ardia_sync::quit::Stop::Last)
+                shutdown_saving_choices_by(&app, deadline, deadline)
             });
             let limit = Instant::now() + give_up;
             let mut on = true;

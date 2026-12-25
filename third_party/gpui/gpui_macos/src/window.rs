@@ -1772,6 +1772,16 @@ fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) {
         }
         let _: () = msg_send![view.as_ref(), setLayer: &*renewed];
     });
+    let mut lock = window_state.lock();
+    let link_can_start = !lock.in_commit_frame
+        && lock.present_mode.wants_link()
+        && matches!(
+            &lock.frame_source,
+            FrameSource::Metal(frames) if !frames.is_attached() && !frames.is_in_gesture_mode()
+        );
+    if link_can_start {
+        lock.start_display_link(window_state);
+    }
 }
 
 fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
@@ -2381,6 +2391,7 @@ impl MacWindow {
             this.sync_sharing_indicator();
         }
         let material_changes = needs_full_layout
+            || this.renewed_layer_unseen
             || native_view_layout.changes_shown_materials(&this)
             || this.native_window().inLiveResize();
         let metal_frames = match &this.frame_source {

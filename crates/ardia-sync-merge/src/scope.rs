@@ -1152,6 +1152,7 @@ struct Change {
     json: String,
 }
 
+#[derive(Default)]
 struct Found {
     changes: Vec<Change>,
     settle: Option<Settle>,
@@ -1178,17 +1179,12 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
     }
     let adopting = rebasing(state, adapter);
     if adopting && holds_back(state, now, damaged_give_up) {
-        return Some(Found {
-            changes: Vec::new(),
-            settle: None,
-            source: None,
-            steady: false,
-            basis: None,
-        });
+        return Some(Found::default());
     }
-    let steady = !adopting && state.applying.is_none();
     let mut settled = None;
     let prefix = adapter.prefix().to_owned();
+    let waiting = state.unapplied.iter().any(|key| key.starts_with(&prefix));
+    let steady = !adopting && !waiting && state.applying.is_none();
     let source = adapter.extracts_only_from();
     if let Some(source) = source {
         let writes = state.base_writes_under(&prefix);
@@ -1197,13 +1193,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             && last.joined == state.joined
         {
             if last.source == source {
-                return Some(Found {
-                    changes: Vec::new(),
-                    settle: None,
-                    source: None,
-                    steady: false,
-                    basis: None,
-                });
+                return Some(Found::default());
             }
             settled = last.basis.clone().filter(|_| steady && last.steady);
         }
@@ -1998,7 +1988,13 @@ pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     let indexed = Indexed(args.state);
     let state = &mut *indexed.0;
     state.runtime.base_index = Some(OnceLock::new());
-    sync_cycle(SyncScopeArgs { state, ..args })
+    let cycle = sync_cycle(SyncScopeArgs { state, ..args });
+    if cycle.is_err() {
+        for last in indexed.0.runtime.extracted.values_mut() {
+            last.steady = false;
+        }
+    }
+    cycle
 }
 
 fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {

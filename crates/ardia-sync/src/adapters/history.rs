@@ -1098,9 +1098,12 @@ mod tests {
                 if others {
                     let key = format!("{HISTORY}https://there{step}.test/");
                     let value = json!({ "t": "", "n": 1, "vt": [CLOCK.get()] });
-                    device.folder.inject("p:x", "BBBB", vec![(&key, value)]);
+                    device
+                        .folder
+                        .inject_at("p:x", "BBBB", CLOCK.get(), vec![(&key, value)]);
                     device.engine.failing.lock().push("ac_history_add".into());
                     device.pass(false, false);
+                    assert!(device.scope.unapplied.contains(&key), "{key}");
                 }
                 let urls = [0, 1].map(|n| format!("https://p{step}.test/{n}"));
                 for url in &urls {
@@ -1112,6 +1115,36 @@ mod tests {
                     assert!(device.scope.base.contains_key(&key), "{key}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_pass_after_a_failed_or_cancelled_one_reads_everything() {
+        CLOCK.set(1_795_656_501_578);
+        let mut device = Device::new(vec![]);
+        let mut visit_and_pass = |refuse, cancel| {
+            CLOCK.set(CLOCK.get() + 1_000);
+            let at = CLOCK.get();
+            device.edit(|h| h.record_visit(&format!("https://p{at}.test/"), "", None, at));
+            if cancel {
+                let key = format!("{HISTORY}https://there{at}.test/");
+                let value = json!({ "t": "", "n": 1, "vt": [at] });
+                device
+                    .folder
+                    .inject_at("p:x", "BBBB", at, vec![(&key, value)]);
+            }
+            device.quick.borrow_mut().clear();
+            assert_eq!(device.pass(refuse, cancel), !refuse);
+            assert_eq!(device.scope.unapplied.is_empty(), !cancel);
+            device.quick.borrow().first().copied()
+        };
+        for (refuse, cancel) in [(true, false), (false, true)] {
+            for quick in [false, false, true] {
+                let first = visit_and_pass(false, false);
+                assert!(!quick || first == Some(true));
+            }
+            assert_eq!(visit_and_pass(refuse, cancel), Some(true));
+            assert_eq!(visit_and_pass(false, false), Some(false));
         }
     }
 

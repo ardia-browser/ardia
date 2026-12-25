@@ -2513,6 +2513,7 @@ fn hidden_top_strip_peek_starts_the_tabs_after_the_buttons_it_draws(cx: &mut Tes
         }
         let in_strip: Vec<(&str, Bounds<Pixels>)> = [
             "app-menu",
+            "tab-layout-toggle",
             "caption-minimize",
             "caption-maximize",
             "caption-close",

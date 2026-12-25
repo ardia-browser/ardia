@@ -2,7 +2,7 @@ use ardia_state::windows::Popover;
 use ardia_theme::tokens::opacity::TINT_BLEND;
 use gpui::{AnyElement, MouseButton, ParentElement, div, prelude::*};
 
-use super::{DOWNLOADS_GLYPH, DOWNLOADS_SIZE, toggle_downloads_panel};
+use super::{DOWNLOADS_GLYPH, DOWNLOADS_SIZE};
 use crate::content::find_bar::with_shortcut;
 use crate::keybindings::hint;
 use crate::msg::{MenuTarget, Msg};
@@ -11,6 +11,26 @@ use crate::primitives::controls::{progress_ring, tooltip};
 use crate::primitives::icons::{Icon, icon};
 use crate::window::chrome::Chrome;
 use crate::window::place_at::PlaceAt;
+
+fn toggle_downloads_panel(
+    emit: &crate::msg::Emit,
+    window_id: &ardia_state::WindowId,
+    open: bool,
+    pressed: bool,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    if pressed && crate::popovers::downloads::click_closed_panel(window_id) {
+        ardia_telemetry::counts::count("downloads_panel_closes_button");
+        return;
+    }
+    ardia_telemetry::counts::count(if open {
+        "downloads_panel_closes_button"
+    } else {
+        "downloads_panel_opens_button"
+    });
+    emit.send(Msg::command("downloads"), window, cx);
+}
 
 pub fn downloads_button(c: &Chrome, spot: ButtonSpot) -> AnyElement {
     let p = *c.p;

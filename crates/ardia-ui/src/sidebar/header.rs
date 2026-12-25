@@ -24,6 +24,7 @@ use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
 mod downloads_button;
+mod layout_toggle;
 mod press_to_drag;
 pub mod window_menu;
 
@@ -32,6 +33,7 @@ use crate::sidebar::header_room::{
     centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
 };
 pub use downloads_button::downloads_button;
+pub use layout_toggle::{layout_toggle_button, shows_layout_toggle};
 pub use press_to_drag::PressToDrag;
 
 pub const INDICATOR_X: f32 = 84.0;
@@ -528,26 +530,6 @@ pub fn profile_indicator(c: &Chrome, room: f32) -> AnyElement {
     .into_any_element()
 }
 
-fn toggle_downloads_panel(
-    emit: &crate::msg::Emit,
-    window_id: &ardia_state::WindowId,
-    open: bool,
-    pressed: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if pressed && crate::popovers::downloads::click_closed_panel(window_id) {
-        ardia_telemetry::counts::count("downloads_panel_closes_button");
-        return;
-    }
-    ardia_telemetry::counts::count(if open {
-        "downloads_panel_closes_button"
-    } else {
-        "downloads_panel_opens_button"
-    });
-    emit.send(Msg::command("downloads"), window, cx);
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeaderButton {
     Back,
@@ -699,7 +681,7 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     }
 }
 
-fn header_tools(c: &Chrome, nav: ArcNav) -> Vec<AnyElement> {
+fn header_tools(c: &Chrome, nav: ArcNav, show_incognito: bool) -> Vec<AnyElement> {
     let p = c.p;
     let width = c.layout.sidebar_width;
     let minimal = minimal_parts_hidden(c);
@@ -761,10 +743,19 @@ fn header_tools(c: &Chrome, nav: ArcNav) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    let Some(tab) = c
-        .active
-        .filter(|_| !minimal && !ardia_theme::theme_look::hides("navButtons"))
-    else {
+    let has_nav = c.active.is_some() && !minimal && !ardia_theme::theme_look::hides("navButtons");
+    let first_nav_left = (has_nav && !buttons.is_empty())
+        .then(|| last - (buttons.len() - 1) as f32 * step - plate / 2.0);
+    let slot = layout_toggle::ArcLayoutSlot {
+        toggle,
+        at,
+        y,
+        nav_right: nav_width(c),
+        first_nav_left,
+        show_incognito,
+    };
+    out.extend(layout_toggle::arc_layout_toggle(c, slot));
+    let Some(tab) = c.active.filter(|_| has_nav) else {
         return out;
     };
     let history = history_of(c.state, tab, c.host.as_ref());
@@ -862,7 +853,7 @@ pub fn header(c: &Chrome) -> AnyElement {
         };
         let room = (right_bound - left).max(0.0);
         return base
-            .children(header_tools(c, nav))
+            .children(header_tools(c, nav, show_incognito))
             .when(show_incognito, |this| {
                 this.child(
                     div()
@@ -892,13 +883,16 @@ pub fn header(c: &Chrome) -> AnyElement {
         dia_leading_overhang(c)
     };
     let [corner_room, row_y] = corner_over_peek(c.layout).unwrap_or_else(|| [0.0, lights_y(c)]);
-    let buttons_room = if centred {
+    let raw_buttons_room = if centred {
         centred_indicator_room(c.layout.sidebar_width, downloads_here)
     } else {
         indicator_room(c.layout.sidebar_width, downloads_here)
     } - menu_room
         - overhang
         - corner_room;
+    let dia_toggle =
+        layout_toggle::DiaLayoutToggle::fit(c, raw_buttons_room, profile_shown, corner_room);
+    let buttons_room = (raw_buttons_room - dia_toggle.room).max(0.0);
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
         sides * update_slot(crate::sidebar::update_button::Fit::Label),
@@ -912,25 +906,30 @@ pub fn header(c: &Chrome) -> AnyElement {
         .then(|| crate::sidebar::update_button::update_button(c, fit))
         .flatten();
     let room = buttons_room - sides * update_slot(fit);
-    let leading = if centred {
-        centred_leading(
-            if actions_here {
-                crate::sidebar::update_button::width(c, fit)
-            } else {
-                0.0
-            },
-            downloads_here,
+    let update_w = if actions_here {
+        crate::sidebar::update_button::width(c, fit)
+    } else {
+        0.0
+    };
+    let [leading, trailing_pad] = if centred {
+        let trailing_w = crate::sidebar::header_room::trailing_width(update_w, downloads_here);
+        dia_toggle.centred_edges(
+            trailing_w,
+            menu_room,
+            corner_room,
+            centred_leading(update_w, downloads_here),
         )
     } else {
-        INDICATOR_X + overhang
+        [INDICATOR_X + overhang, HEADER_RIGHT + corner_room]
     };
     let downloads =
         crate::sidebar::header_room::header_downloads(c, downloads_here, update.is_some());
     base.pl(px(leading))
-        .pr(px(HEADER_RIGHT + corner_room))
+        .pr(px(trailing_pad))
         .pt(px(row_y - INDICATOR_HEIGHT / 2.0))
         .flex()
         .items_start()
+        .children(dia_toggle.element(c, centred, profile_shown))
         .when(centred, |this| this.child(div().flex_1()))
         .when(profile_shown, |this| this.child(profile_indicator(c, room)))
         .child(div().flex_1())

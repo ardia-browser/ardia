@@ -153,6 +153,8 @@ impl ChromeLayout {
                 .items
                 .is_empty()
             && !crate::chrome_slots::shown_in(SlotId::SidebarHeader, view.window_id.as_str())
+            && (view.state.minimalism_in(view.window_id.as_str())
+                || ardia_theme::theme_look::hides("tabLayoutButton"))
         {
             self.first_row_top -= self.header - sidebar::INSET;
             self.header = sidebar::INSET;

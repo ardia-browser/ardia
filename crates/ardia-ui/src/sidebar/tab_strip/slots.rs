@@ -66,6 +66,11 @@ pub(super) fn strip_body(
 ) -> AnyElement {
     let window = c.window.id.as_str();
     compose(SlotId::TabStripRoot, window, None, || {
+        let layout_toggle = crate::sidebar::header::shows_layout_toggle(c).then(|| {
+            let x = frame.left;
+            frame.left += ITEM_HEIGHT + GAP;
+            accessory(x, crate::sidebar::header::layout_toggle_button(c, true))
+        });
         let leading = shown_for(SlotId::TabStripLeading, window, None).then(|| {
             let x = frame.left;
             frame.left += ITEM_HEIGHT + GAP;
@@ -98,6 +103,7 @@ pub(super) fn strip_body(
             .size_full()
             .relative()
             .child(body)
+            .children(layout_toggle)
             .children(leading)
             .children(trailing)
             .children(crate::sidebar::strip_hover::overlay(c, strip_bottom))

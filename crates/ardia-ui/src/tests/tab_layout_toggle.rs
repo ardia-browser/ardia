@@ -7,7 +7,7 @@ use ardia_state::windows::WindowKind;
 use gpui::{SharedString, TestAppContext};
 
 use super::support::settings_window;
-use super::support::{Browser, FRAME, OpenWindow, SteppedClock};
+use super::support::{Browser, DrawnPlatform, FRAME, OpenWindow, SteppedClock};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::popovers::context_menu::{MenuEntry, find};
@@ -61,7 +61,7 @@ fn the_layout_shortcut_and_command_flip_between_the_sidebar_and_top_tabs(cx: &mu
 }
 
 #[gpui::test]
-fn layout_morph_interpolates_and_cleanly_reverses_mid_flight(cx: &mut TestAppContext) {
+fn clicking_the_chrome_toggle_morphs_and_cleanly_reverses_mid_flight(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let pinned = browser.active();
@@ -69,8 +69,9 @@ fn layout_morph_interpolates_and_cleanly_reverses_mid_flight(cx: &mut TestAppCon
     browser.new_tab(cx, "https://example.com/second");
     browser.redraw(cx);
     let start_card = browser.view(cx, |view| view.chrome_layout().expect("layout").card);
+    assert!(browser.bounds(cx, "tab-layout-toggle").is_some());
 
-    browser.keys(cx, "shift-cmd-s");
+    browser.click(cx, "tab-layout-toggle");
     assert_eq!(layout(&browser), TabLayout::Top);
     assert!(browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
 
@@ -94,14 +95,29 @@ fn layout_morph_interpolates_and_cleanly_reverses_mid_flight(cx: &mut TestAppCon
     assert!(!returned.morph.active);
     assert!((returned.card.x - start_card.x).abs() < 1.0);
     assert!((returned.card.y - start_card.y).abs() < 1.0);
+
+    browser.click(cx, "tab-layout-toggle");
+    settle_morph(&browser, cx);
+    assert_eq!(layout(&browser), TabLayout::Top);
+    assert!(browser.bounds(cx, "tab-strip").is_some());
+    assert!(browser.bounds(cx, "sidebar").is_none());
+    assert!(browser.bounds(cx, "tab-layout-toggle").is_some());
+
+    browser.click(cx, "tab-layout-toggle");
+    settle_morph(&browser, cx);
+    assert_eq!(layout(&browser), TabLayout::Sidebar);
+    assert!(browser.bounds(cx, "sidebar").is_some());
+    assert!(browser.bounds(cx, "tab-strip").is_none());
 }
 
 #[gpui::test]
-fn layout_morph_respects_reduce_motion_right_sidebar_and_hidden_tabs(cx: &mut TestAppContext) {
+fn layout_morph_respects_reduce_motion_right_sidebar_minimalism_and_hidden_tabs(
+    cx: &mut TestAppContext,
+) {
     let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     cx.update(|cx| cx.set_reduce_motion(true));
-    browser.keys(cx, "shift-cmd-s");
+    browser.click(cx, "tab-layout-toggle");
     browser.redraw(cx);
     assert_eq!(layout(&browser), TabLayout::Top);
     assert!(!browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
@@ -110,7 +126,7 @@ fn layout_morph_respects_reduce_motion_right_sidebar_and_hidden_tabs(cx: &mut Te
     cx.update(|cx| cx.set_reduce_motion(false));
 
     browser.patch(cx, SettingsPatch::new().set("sidebarSide", "right"));
-    browser.keys(cx, "shift-cmd-s");
+    browser.click(cx, "tab-layout-toggle");
     for _ in 0..4 {
         motion_clock::advance(FRAME);
         browser.redraw(cx);
@@ -119,13 +135,44 @@ fn layout_morph_respects_reduce_motion_right_sidebar_and_hidden_tabs(cx: &mut Te
     assert!(mid_right.morph.active && mid_right.trailing);
     settle_morph(&browser, cx);
     assert_eq!(layout(&browser), TabLayout::Sidebar);
+    assert!(browser.bounds(cx, "tab-layout-toggle").is_some());
 
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", true));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "tab-layout-toggle").is_none());
+    browser.keys(cx, "shift-cmd-s");
+    settle_morph(&browser, cx);
+    assert_eq!(layout(&browser), TabLayout::Top);
+
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", false));
     browser.toggle_sidebar(cx);
     browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
     browser.keys(cx, "shift-cmd-s");
     browser.redraw(cx);
     assert!(!browser.view(cx, |view| view.layout_morph.running(motion_clock::now())));
+}
+
+#[gpui::test]
+fn chrome_layout_toggle_clears_tabs_and_window_controls_across_platforms(cx: &mut TestAppContext) {
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        let _drawn = DrawnPlatform::on(cx, platform);
+        let browser = Browser::open(cx);
+        let tab = browser.active();
+        browser.redraw(cx);
+        assert!(
+            browser.bounds(cx, "tab-layout-toggle").is_some(),
+            "{platform:?}: sidebar toggle missing"
+        );
+        browser.set_tab_layout(cx, TabLayout::Top);
+        browser.redraw(cx);
+        let toggle = browser.drawn(cx, "tab-layout-toggle");
+        let chip = browser.drawn(cx, super::support::tab_selector("strip-tab", &tab));
+        assert!(
+            toggle.right() <= chip.left(),
+            "{platform:?}: toggle {toggle:?} overlaps first tab {chip:?}"
+        );
+    }
 }
 
 #[test]

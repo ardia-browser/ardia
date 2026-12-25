@@ -325,7 +325,6 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
     let mut ready_to_install = None;
     match session {
         Session::UpToDate { newer_than_latest } => {
-            backend.drop_ready(channel);
             drop_offer::<D>();
             note_desktop_up_to_date(newer_than_latest, session_id);
         }
@@ -367,6 +366,8 @@ pub(crate) fn deliver_outcome<D: DesktopUpdateDriver>(
                     });
                     ready_to_install = Some(ready);
                 }
+            } else if updater::pending_update().is_some_and(|pending| pending.downloaded) {
+                drop_offer::<D>();
             }
         }
     }
@@ -663,10 +664,6 @@ mod tests {
 
         fn ready_offer(ready: &FakeReady) -> &FakeOffer {
             &ready.offer
-        }
-
-        fn drop_ready(&self, channel: UpdateChannel) {
-            self.1.forget_ready(|from, _| from == channel);
         }
 
         fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
@@ -1726,15 +1723,19 @@ mod tests {
         let nothing_newer = Session::UpToDate {
             newer_than_latest: false,
         };
-        sparkle.begin(false);
-        backend.complete_next(nothing_newer.clone());
-        assert!(sparkle.install());
-        assert!(backend.1.0.lock().check.read_until.is_some());
-        backend.complete_next(nothing_newer);
-        drain_deferred();
-        assert_eq!(updater::pending_update(), None);
-        assert_eq!(backend.ready(UpdateChannel::Stable), None);
-        assert!(backend.0.lock().install_calls.is_empty());
+        let offline = Session::Failed(Failure::Unreachable("offline".into()));
+        for second_read in [nothing_newer.clone(), offline] {
+            backend.set_ready(UpdateChannel::Stable, release(101));
+            set_pending(Some(PendingUpdate::ready("0.2.101")));
+            sparkle.begin(false);
+            backend.complete_next(nothing_newer.clone());
+            assert!(sparkle.install());
+            backend.complete_next(second_read);
+            drain_deferred();
+            assert_eq!(updater::pending_update(), None);
+            assert_eq!(backend.ready(UpdateChannel::Stable), None);
+            assert!(backend.0.lock().install_calls.is_empty());
+        }
     }
 
     #[test]

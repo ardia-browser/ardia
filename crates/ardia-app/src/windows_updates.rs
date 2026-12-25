@@ -727,8 +727,8 @@ impl UpdateInstaller for WindowsInstaller {
         &ready.offer
     }
 
-    fn same_release(staged: &Offer, offered: &Offer) -> bool {
-        staged.build == offered.build
+    fn compare(staged: &Offer, offered: &Offer) -> std::cmp::Ordering {
+        staged.build.cmp(&offered.build)
     }
 }
 

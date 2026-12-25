@@ -678,10 +678,6 @@ impl UpdateInstaller for LinuxInstaller {
     fn staged_offer(ready: &Ready) -> &Offer {
         &ready.offer
     }
-
-    fn same_release(staged: &Offer, offered: &Offer) -> bool {
-        staged.version == offered.version
-    }
 }
 
 impl DesktopBackend<LinuxInstaller> {

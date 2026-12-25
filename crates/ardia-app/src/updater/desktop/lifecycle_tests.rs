@@ -140,8 +140,8 @@ impl UpdateInstaller for Scripted {
         ready
     }
 
-    fn same_release(staged: &u8, offered: &u8) -> bool {
-        staged == offered
+    fn compare(staged: &u8, offered: &u8) -> std::cmp::Ordering {
+        staged.cmp(offered)
     }
 }
 
@@ -186,6 +186,14 @@ fn a_session_stages_only_a_requested_download_and_reports_monotonic_progress() {
         vec![2, 5, 7],
         "a release that is already downloaded never shows an empty download"
     );
+
+    let stages = *sized.stages.lock();
+    assert_eq!(
+        run_over(Some(SIZED + 1), &sized, true),
+        (Session::Found(SIZED), vec![]),
+        "an older answer from the feed never replaces a newer downloaded package"
+    );
+    assert_eq!(*sized.stages.lock(), stages);
 
     let rejected = Scripted::offering(SIZED, Err(Failure::Checksum));
     assert_eq!(

@@ -1,8 +1,10 @@
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::Instant;
 
 use ardia_ui::host::UpdateChannel;
+use ardia_update_core::Version;
 use parking_lot::Mutex;
 
 use crate::desktop_update_worker::{UpdateWorker, WorkerActivity};
@@ -59,7 +61,10 @@ pub trait UpdateInstaller: Clone + Send + Sync + 'static {
 
     fn staged_offer(ready: &Self::Ready) -> &Self::Offer;
 
-    fn same_release(staged: &Self::Offer, offered: &Self::Offer) -> bool;
+    fn compare(staged: &Self::Offer, offered: &Self::Offer) -> Ordering {
+        let version = |offer| Version::parse(Self::version(offer)).ok();
+        version(staged).cmp(&version(offered))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,8 +120,12 @@ pub(crate) fn run_session<A: UpdateInstaller>(
     let Plan::Stage(total) = plan(fetch_package, A::package_bytes(&offer)) else {
         return Session::Found(offer);
     };
+    let staged = staged.map(|ready| A::compare(A::staged_offer(ready), &offer));
+    if staged == Some(Ordering::Greater) {
+        return Session::Found(offer);
+    }
     let mut meter = ProgressMeter::start(total);
-    if !staged.is_some_and(|ready| A::same_release(A::staged_offer(ready), &offer)) {
+    if staged != Some(Ordering::Equal) {
         progress(&offer, 0, total);
     }
     let staged = installer.stage(transport, &offer, downloads, &mut |received, _| {
@@ -135,8 +144,10 @@ pub(crate) fn settle_staged<O, R: Clone>(
     channel: UpdateChannel,
     session: &Session<O, R>,
 ) {
-    if let Session::Ready(ready) = session {
-        *slot = Some((channel, ready.clone()));
+    match session {
+        Session::Ready(ready) => *slot = Some((channel, ready.clone())),
+        Session::UpToDate { .. } => drop(slot.take_if(|(from, _)| *from == channel)),
+        Session::Found(_) | Session::Failed(_) => {}
     }
 }
 
@@ -227,8 +238,6 @@ pub trait SessionBackend: Clone + Send + 'static {
     fn offer_version(offer: &Self::Offer) -> &str;
 
     fn ready_offer(ready: &Self::Ready) -> &Self::Offer;
-
-    fn drop_ready(&self, channel: UpdateChannel);
 
     fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64>;
 
@@ -340,10 +349,6 @@ impl<A: UpdateInstaller> SessionBackend for DesktopBackend<A> {
         A::staged_offer(ready)
     }
 
-    fn drop_ready(&self, channel: UpdateChannel) {
-        self.forget_ready_where(channel, |_| true);
-    }
-
     fn join_click(&self, channel: UpdateChannel, read_until: Option<Instant>) -> Option<u64> {
         let session = self.worker.join(channel, read_until)?;
         if let Some(answer) = self.reading.lock().upgrade() {
@@ -426,6 +431,7 @@ fn check_staged_step(before: Option<(bool, u8)>, channel: bool, pick: u8, offer:
     }
     match session {
         Session::Ready(staged) => assert!(slot == Some((channel, staged))),
+        Session::UpToDate { .. } => assert!(staged_for(&slot, channel).is_none()),
         _ => assert!(slot == before.map(|(from, staged)| (channel_of(from), staged))),
     }
 }

@@ -498,6 +498,7 @@ const field = document.getElementById("field");
 const report = (params) => fetch("/event?" + new URLSearchParams({ ...params, seq: String(seq++), t: String(Math.round(performance.now())) }), { cache: "no-store" }).catch(() => {});
 document.addEventListener("click", () => report({ type: "click", count: String(++clicks) }));
 document.addEventListener("wheel", () => report({ type: "wheel" }), { passive: true });
+document.addEventListener("mousemove", () => report({ type: "pointer" }), { once: true });
 field.addEventListener("focus", () => report({ type: "focus" }));
 field.addEventListener("input", () => report({ type: "input", value: field.value }));
 field.addEventListener("keydown", (event) => {
@@ -1382,11 +1383,17 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
   const viewport = latestViewport(server.events("ready"));
   results.push(`PASS  grim: the page's colour pattern fills its ${page.width}x${page.height} viewport at (${page.x},${page.y}) on the ${image.width}x${image.height} output, ${(frame.solid * 100).toFixed(1)}% solid (wayland-page.png)`);
 
-  const pointer = await holdVirtualPointer(sway);
-  try {
+  {
     const x = field.x + Math.floor(field.width / 2);
     const y = field.y + Math.floor(field.height / 2);
     await swaymsg("seat", "-", "cursor", "set", String(x), String(y));
+    const pointerSeen = () => server.events("pointer").length > 0;
+    const nudgeUntil = clock() + (tools.stageTimeoutMs ?? 10_000);
+    for (let nudge = 1; !pointerSeen() && !exited() && clock() < nudgeUntil; nudge = -nudge) {
+      await swaymsg("--", "seat", "-", "cursor", "move", String(nudge), "0");
+      await waitTick(100);
+    }
+    await waitUntil(pointerSeen, 1_000, "the page to see the seat's new pointer move, before which a press can reach nobody", exited, clock);
     await waitTick(150);
     await swaymsg("seat", "-", "cursor", "press", "button1");
     await waitTick(50);
@@ -1541,8 +1548,6 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     if (flat >= GRAIN_MIN_TEXTURE) throw new Error(`grain: a theme with grain 0 left ${where} at ${flat.toFixed(2)} levels between neighbouring pixels, not under the ${GRAIN_MIN_TEXTURE} of a smooth fill (wayland-sidebar-flat.png)`);
     if (grainy - flat < GRAIN_MIN_TEXTURE) throw new Error(`grain: a theme with grain 1 left ${where} at ${grainy.toFixed(2)} levels between neighbouring pixels, against ${flat.toFixed(2)} at grain 0, under the ${GRAIN_MIN_TEXTURE} more the grain draws (wayland-sidebar-flat.png, wayland-sidebar-grain.png)`);
     results.push(`PASS  grain: a theme with grain 1 textures ${where} at ${grainy.toFixed(2)} levels between neighbouring pixels, against ${flat.toFixed(2)} at grain 0 (wayland-sidebar-flat.png, wayland-sidebar-grain.png)`);
-  } finally {
-    pointer.close();
   }
 
   const library = join(runtime, SHARED_WAYLAND_LIBRARY);
@@ -2384,6 +2389,7 @@ export async function runSmoke(options) {
   let exited = null;
   let sway = null;
   let keyboard = null;
+  let pointer = null;
   let swayStarting = null;
   let swayRuntime = null;
   let probeDir = null;
@@ -2414,6 +2420,7 @@ export async function runSmoke(options) {
     (tornDown ??= (async () => {
       try {
         await settleRecording(false);
+        pointer?.close();
         if (keyboard) await keyboard.close();
         if (client) client.close();
         if (family) await family.stop();
@@ -2739,26 +2746,22 @@ export async function runSmoke(options) {
         return set;
       };
       keyboard.check();
+      pointer = await holdVirtualPointer(sway);
       await verifyWaylandPage({ sway, server, outRoot, runtime: layout.runtime, pids: () => (family ? family.pids() : []), exited: () => exitInfo, results, setSettings, setLook, tools });
       keyboard.check();
       if (probeDir) {
         const env = clientEnv(sway);
         const seat = (...args) => runTool(options.swaymsg ?? "swaymsg", ["-s", sway.ipc, "seat", "-", "cursor", ...args], env, "swaymsg");
         const frame = join(sway.runtimeDir, "extension.ppm");
-        const pointer = await holdVirtualPointer(sway);
-        try {
-          await verifyExtensionPopup({ ...extensionStage, setSettings, where: "on Wayland", prefix: "wayland", tools,
-            capture: async (name) => {
-              rmSync(frame, { force: true });
-              await runTool(options.grim ?? "grim", ["-t", "ppm", frame], env, "grim");
-              return keepShot(name, parsePpm(readFileSync(frame)));
-            },
-            click: async ({ x, y }) => {
-              for (const [args, pause] of [[["set", String(x), String(y)], 150], [["press", "button1"], 50], [["release", "button1"], 0]]) await seat(...args).then(() => waitTick(pause));
-            } });
-        } finally {
-          pointer.close();
-        }
+        await verifyExtensionPopup({ ...extensionStage, setSettings, where: "on Wayland", prefix: "wayland", tools,
+          capture: async (name) => {
+            rmSync(frame, { force: true });
+            await runTool(options.grim ?? "grim", ["-t", "ppm", frame], env, "grim");
+            return keepShot(name, parsePpm(readFileSync(frame)));
+          },
+          click: async ({ x, y }) => {
+            for (const [args, pause] of [[["set", String(x), String(y)], 150], [["press", "button1"], 50], [["release", "button1"], 0]]) await seat(...args).then(() => waitTick(pause));
+          } });
         keyboard.check();
       }
       if (options.leavePage === false) results.push("SKIP  leave page: --no-leave-page");
@@ -2769,22 +2772,17 @@ export async function runSmoke(options) {
           for (const args of [["set", String(x), String(y)], ["press", button], ["release", button]]) await cursor(...args).then(() => waitTick(100));
         };
         const frame = join(sway.runtimeDir, "leave.ppm");
-        const pointer = await holdVirtualPointer(sway);
-        try {
-          await verifyPagesAfterLeavePage({ server, control: extensionStage.control, exited: () => exitInfo, results, stageTimeoutMs: options.stageTimeoutMs, clock: options.stageClock,
-            locate: async () => {
-              rmSync(frame, { force: true });
-              await runTool(options.grim ?? "grim", ["-t", "ppm", frame], env, "grim");
-              const found = findPage(parsePpm(readFileSync(frame)), latestViewport(server.events("ready")));
-              if (!found.ok) throw new Error(`leave page: ${found.why}`);
-              return { x: found.field.x + Math.floor(found.field.width / 2), y: found.field.y + Math.floor(found.field.height / 2) };
-            },
-            click: (point) => press(point, "button1"),
-            wheel: (point) => press(point, "button5"),
-            keys: (args) => runTool(options.wtype ?? "wtype", args, env, "wtype") });
-        } finally {
-          pointer.close();
-        }
+        await verifyPagesAfterLeavePage({ server, control: extensionStage.control, exited: () => exitInfo, results, stageTimeoutMs: options.stageTimeoutMs, clock: options.stageClock,
+          locate: async () => {
+            rmSync(frame, { force: true });
+            await runTool(options.grim ?? "grim", ["-t", "ppm", frame], env, "grim");
+            const found = findPage(parsePpm(readFileSync(frame)), latestViewport(server.events("ready")));
+            if (!found.ok) throw new Error(`leave page: ${found.why}`);
+            return { x: found.field.x + Math.floor(found.field.width / 2), y: found.field.y + Math.floor(found.field.height / 2) };
+          },
+          click: (point) => press(point, "button1"),
+          wheel: (point) => press(point, "button5"),
+          keys: (args) => runTool(options.wtype ?? "wtype", args, env, "wtype") });
         keyboard.check();
       }
     } else {

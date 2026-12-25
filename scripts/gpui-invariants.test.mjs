@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import baseline from "./gpui-invariants-baseline.json" with { type: "json" };
 import windowReaders from "./gpui-window-readers.json" with { type: "json" };
 import appThreadTests from "./gpui-app-thread-tests.json" with { type: "json" };
+import "./lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readCache = new Map();
@@ -2250,6 +2251,39 @@ test("Apple text keeps every UI font style in a sixteen-slot move-to-front threa
   const text = production(read("third_party/gpui/gpui_apple/src/text_system.rs"));
   assert.match(text, /static TLS_ASCII_TABLES:\s*RefCell<\s*MruSlots<[^;]*?,\s*TLS_ASCII_TABLE_SLOTS\s*>,?\s*>/);
   assert.doesNotMatch(text, /entries\.remove\(0\)|entries\.push\(/, "evicting the oldest insert ignores hits; go through MruSlots");
+});
+
+test("Windows text releases the text system lock before DirectWrite draws or shapes", () => {
+  const dw = production(read("third_party/gpui/gpui_windows/src/direct_write.rs"));
+  const cache = production(read("third_party/gpui/gpui_windows/src/fast/text_format_cache.rs"));
+  const dwBody = (name) => rustFns(dw).find((fn) => fn.name === name)?.body ?? "";
+  const cacheBody = (name) => rustFns(cache).find((fn) => fn.name === name)?.body ?? "";
+  for (const [entry, draw] of [["glyph_raster_bounds", "raster_bounds"], ["rasterize_glyph", "rasterize_glyph"]]) {
+    assert.match(dwBody(entry), new RegExp(`let font = self\\.state\\.read\\(\\)\\.fonts\\[params\\.font_id\\.0\\]\\.clone\\(\\);\\s*font\\.${draw}\\(&self\\.components,`), `${entry} must keep the font and drop the guard before drawing`);
+    assert.equal(dwBody(entry).match(/\.state\b/g)?.length, 1);
+  }
+  for (const caller of ["layout_line", "shape_line", "shape_line_without_separators"]) {
+    assert.doesNotMatch(dwBody(caller), /\bstate\b/, `a guard held across ${caller} stalls every glyph behind text shaping`);
+  }
+  const locked = dw.split(/^(?=impl\b)/m).filter((block) => block.startsWith("impl DirectWriteState {")).map((block) => block.split(/^\}/m)[0]).join("\n");
+  assert.match(locked, /fn select_and_cache_font\(/);
+  assert.doesNotMatch(locked, /CreateGlyphRunAnalysis|TranslateColorGlyphRun|CreateAlphaTexture|CreateTextLayout|CreateTextFormat|\.Draw\(/, "methods on the locked state must not draw, shape, or create formats");
+  const formatCreatedOutsideLocks = (fnBody) => {
+    const readBlock = /= \{\s*let state = system\.state\.read\(\);[^{}]*\};/.exec(fnBody);
+    if (!readBlock || /create_text_format\(/.test(readBlock[0])) return false;
+    const afterRead = readBlock.index + readBlock[0].length;
+    const createAt = fnBody.indexOf("create_text_format(");
+    const writeAt = fnBody.indexOf("system.state.write()");
+    return createAt >= afterRead && writeAt > createAt;
+  };
+  const prepare = cacheBody("format_and_fonts");
+  assert.ok(formatCreatedOutsideLocks(prepare), "create_text_format must run after the read-guard block drops and before acquiring the write guard");
+  assert.ok(
+    !formatCreatedOutsideLocks("{ let (f, g) = { let state = system.state.read(); (create_text_format(&system.components, &fonts[0], font_size)?, 0) }; let mut s = system.state.write(); }"),
+    "moving create_text_format inside the read-guard block must fail the invariant",
+  );
+  assert.doesNotMatch(cacheBody("layout_line"), /\.state\s*\.\s*write\(/, "text_format_cache::layout_line must not hold a write lock across shaping");
+  assert.doesNotMatch(cacheBody("shape_with_scratch"), /\bstate\b/, "shape_with_scratch must run without holding the text system lock");
 });
 
 test("Apple glyph rasterization releases the text system lock before CoreGraphics draws", () => {
@@ -4881,14 +4915,11 @@ test("the window classes match the packaged desktop entries and the Chromium hos
   assert.deepEqual([...host, "ardia"].sort(), classes, "GPUI and the Chromium host give the same windows the same class");
 });
 
-test("Ardia's Flatpak may read every Firefox and Zen folder that Import looks in", () => {
+test("Import looks in every Firefox and Zen folder that Ardia's Flatpak may read, and in no other (#16832)", () => {
   const granted = matches(block(read("scripts/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
   const folders = matches(read(`${app}/import/browsers.rs`), /"((?:\.|snap\/)[^"]*(?:firefox|zen))"/g);
-  assert.ok(folders.length >= 4, `Import looks in ${folders.join(", ")}`);
-  for (const folder of folders) {
-    const grant = folder.startsWith(".config/") ? folder.replace(".config/", "xdg-config/") : `~/${folder}`;
-    assert.ok(granted.includes(grant), `the Flatpak can't read ${folder}, so Import finds nothing there`);
-  }
+  const grants = folders.map((folder) => folder.startsWith(".config/") ? folder.replace(".config/", "xdg-config/") : `~/${folder}`);
+  assert.deepEqual(grants.sort(), granted.filter((folder) => /(?:firefox|zen)$/.test(folder)).sort(), "add a folder to browsers.rs and to FLATPAK_IMPORT_FOLDERS together: Import finds nothing in one that only one of them has");
 });
 
 test("the window app id rule rejects a hardcoded, missing or bundle app id", () => {
@@ -6060,9 +6091,10 @@ test("extension popups carry the still-selected action tab to the desktop host",
 
 test("inline New Tab search and command bar overlays stay properly ordered against extension popups and popovers", () => {
   const layers = production(read(`${ui}/window/overlay_layers.rs`));
-  assert.match(layers, /\bpub const HERO_PANEL_PRIORITY:\s*usize\s*=\s*0;/);
-  assert.match(layers, /\bpub const OVERLAY_CATCHER_PRIORITY:\s*usize\s*=\s*1;/);
-  assert.match(layers, /\bpub const POPOVER_PRIORITY:\s*usize\s*=\s*2;/);
+  assert.match(layers, /\bpub const PLUGIN_OVERLAY_PRIORITY:\s*usize\s*=\s*0;/);
+  assert.match(layers, /\bpub const HERO_PANEL_PRIORITY:\s*usize\s*=\s*1;/);
+  assert.match(layers, /\bpub const OVERLAY_CATCHER_PRIORITY:\s*usize\s*=\s*2;/);
+  assert.match(layers, /\bpub const POPOVER_PRIORITY:\s*usize\s*=\s*3;/);
   assert.match(layers, /\bpub const fn command_panel_priority\b/);
 
   const browserWindow = production(read(`${ui}/window/browser_window.rs`));
@@ -7422,7 +7454,9 @@ test("the window manager hears of every X11 focus move, so its next focus reques
   const views = production(read(`${folder}/native_views.rs`));
   const others = ["client", "window", "clipboard", "xim_handler"].map((name) => production(read(`${folder}/${name}.rs`)));
   const moves = (text) => (text.match(/\bset_input_focus\(/g) ?? []).length;
-  assert.deepEqual([moves(views), ...others.map(moves)], [1, 0, 0, 0, 0], "only X11NativeViews::move_focus sets the X focus");
+  const popup = production(read("third_party/gpui/gpui_linux/src/fast/x11_popup_keyboard.rs"));
+  assert.deepEqual([moves(views), moves(popup), ...others.map(moves)], [1, 1, 0, 0, 0, 0], "only X11NativeViews::move_focus and PopupKeyboard::give set the X focus");
+  assert.match(functionBody(popup, "give"), /set_input_focus\([\s\S]*PropMode::APPEND[\s\S]*_ARDIA_FOCUS_MOVED/);
   assert.match(functionBody(views, "move_focus"), /set_input_focus\([\s\S]*self\.tell_window_manager_focus_moved\(\);/);
   assert.match(functionBody(views, "tell_window_manager_focus_moved"), /PropMode::APPEND[\s\S]*self\.focus_moved/);
   assert.match(others[0], /Event::XinputFocusIn\(event\) => \{[^}]*\.move_keys_off_window\(event\.time\);/, "an answer to the window's focus carries that event's time");
@@ -7565,4 +7599,32 @@ test("plugin host containers clip plugin children with GPU rounded clips, paint 
   const lgWidget = block(shellWidgets, /impl NativeWidget for LiquidGlassWidget \{([\s\S]*?)\n\}/, "LiquidGlassWidget");
   assert.match(lgWidget, /window_palette\(window,\s*app\)/, "LiquidGlassWidget must read live window_palette");
   assert.match(lgWidget, /p\.glass\s*&&/, "LiquidGlassWidget must honor the live Liquid Glass user preference");
+});
+
+test("plugin slots cap deferred priority below chrome overlays and GPUI occludes lower NativeGlassSurface under higher native overlays", () => {
+  const layers = read("crates/ardia-ui/src/window/overlay_layers.rs");
+  assert.match(layers, /pub const PLUGIN_OVERLAY_PRIORITY:\s*usize\s*=\s*0;/);
+  assert.match(layers, /pub const fn slot_priority_cap\(/, "overlay_layers must declare slot_priority_cap");
+  assert.match(layers, /assert!\(PLUGIN_OVERLAY_PRIORITY\s*<\s*HERO_PANEL_PRIORITY\)/);
+  assert.match(layers, /assert!\(HERO_PANEL_PRIORITY\s*<\s*OVERLAY_CATCHER_PRIORITY\)/);
+  assert.match(layers, /assert!\(OVERLAY_CATCHER_PRIORITY\s*<\s*POPOVER_PRIORITY\)/);
+
+  const slots = read("crates/ardia-ui/src/chrome_slots.rs");
+  assert.match(slots, /overlay_layers::slot_priority_cap\(slot\)/, "compose_inner must resolve slot_priority_cap");
+  assert.match(slots, /plugin_surface::plugin_layer_cap\(\s*cap,/, "compose_inner must cap plugin contributions");
+  assert.match(slots, /window\.without_deferred_priority_cap\(/, "NativeSlot must restore uncapped chrome priorities");
+
+  const dockRails = read("crates/ardia-ui/src/window/dock_rails.rs");
+  assert.match(dockRails, /plugin_surface::plugin_layer_cap\(\s*crate::window::overlay_layers::PLUGIN_OVERLAY_PRIORITY,/, "dock_rails::rail must cap dock panel body priority");
+
+  const gpuiGroup = read("third_party/gpui/gpui/src/scene/group.rs");
+  assert.match(gpuiGroup, /fn surface_occluders\(/, "Scene must compute higher-order native occluders for NativeGlassSurface");
+  assert.match(gpuiGroup, /!group\.surface_occluded/, "composited_group must omit fully occluded NativeGlassSurface");
+
+  const macGroups = read("third_party/gpui/gpui_macos/src/window/composited_groups.rs");
+  assert.match(macGroups, /fn apply_container_mask\(/, "macOS CompositedLayer must apply container masks for partial glass holes and rounded clips");
+  assert.match(macGroups, /new_copy_by_subtracting_path/, "macOS container masks must subtract holes via boolean CGPath ops so overlapping holes never cancel");
+
+  const retained = read("third_party/gpui/gpui/src/fast/retained.rs");
+  assert.match(retained, /pub\(crate\) deferred_priority_cap:/, "RetainedContext must record deferred_priority_cap across cached subtrees");
 });

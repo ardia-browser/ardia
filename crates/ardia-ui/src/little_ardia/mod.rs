@@ -1607,7 +1607,7 @@ impl LittleArdiaWindowView {
                             emit.send(Msg::CloseOverlays, window, cx);
                         },
                     ))
-                    .with_priority(1),
+                    .with_priority(overlay_layers::OVERLAY_CATCHER_PRIORITY),
                 )
                 .child(crate::popovers::context_menu::context_menu(
                     &chrome, &target, at,

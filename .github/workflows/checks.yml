@@ -446,6 +446,7 @@ jobs:
             .github/vouch/engine.test.cjs \
             .github/stale/stale.test.cjs \
             .github/cla/cla.test.cjs \
+            .github/quota/quota.test.cjs \
             .github/land/gate.test.cjs \
             .github/land/ui-surface.test.cjs \
             .github/land/json-merge.test.cjs \

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import "../lib/scratch-git.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const gateScript = ".agents/skills/release/scripts/nightly-gate.sh";

@@ -152,6 +152,10 @@ pub fn open(
     Ok(handle.into())
 }
 
+pub fn is_bar(handle: AnyWindowHandle) -> bool {
+    handle.downcast::<LittleSearchView>().is_some()
+}
+
 pub fn dismiss(handle: AnyWindowHandle, cx: &mut App) -> bool {
     handle
         .update(cx, |view, window, cx| {

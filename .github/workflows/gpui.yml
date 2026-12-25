@@ -154,6 +154,7 @@ jobs:
       macos_unify_crates_csv: ${{ steps.scope.outputs.macos_unify_crates_csv }}
       full: ${{ steps.scope.outputs.full }}
       run_planner_tests: ${{ steps.scope.outputs.run_planner_tests }}
+      planner_tests_full: ${{ steps.scope.outputs.planner_tests_full }}
       run_lint: ${{ steps.scope.outputs.run_lint }}
       run_linux_clippy: ${{ steps.scope.outputs.run_linux_clippy }}
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
@@ -235,14 +236,21 @@ jobs:
           BASE: ${{ steps.green.outputs.sha }}
         run: |
           run_planner_tests=true
+          planner_tests_full=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             changed=$(git diff --name-only HEAD^1 HEAD)
             if ! grep -Eq '^(crates/|scripts/ci/(gpui-|metal-|known-issues)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
               run_planner_tests=false
+              planner_tests_full=false
+            elif [ "$FULL_CI" != true ] && [ -n "$changed" ] &&
+                 ! grep -Evq '^(crates/|third_party/)' <<< "$changed" &&
+                 ! grep -Eq '(^|/)Cargo\.(toml|lock)$|^third_party/gpui/gpui_apple/build\.rs$' <<< "$changed"; then
+              planner_tests_full=false
             fi
           fi
           echo "run_planner_tests=$run_planner_tests" >> "$GITHUB_OUTPUT"
+          echo "planner_tests_full=$planner_tests_full" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" != true ]; then
             extra=()
             [ "$LAND" = true ] && extra+=(--land)
@@ -289,8 +297,12 @@ jobs:
             third_party
             tools/lint-rules
       - run: python3 -IB scripts/ci/gpui-plan.test.py
-      - run: python3 -IB scripts/ci/gpui-tests.test.py
-      - run: python3 -IB scripts/ci/metal-inputs.test.py
+      - if: needs.plan.outputs.planner_tests_full == 'true'
+        run: python3 -IB scripts/ci/gpui-tests.test.py
+      - if: needs.plan.outputs.planner_tests_full != 'true'
+        run: python3 -IB scripts/ci/gpui-tests.test.py --repo-invariants
+      - if: needs.plan.outputs.planner_tests_full == 'true'
+        run: python3 -IB scripts/ci/metal-inputs.test.py
 
   lint:
     name: GPUI lint (Linux)

@@ -189,7 +189,7 @@ mod tests {
     use super::*;
     use crate::adapters::data_engine::fake;
     use crate::adapters::history::{HISTORY_KEPT_MS, HistoryAdapter};
-    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use crate::adapters::tests_support::{MemoryTransport, run_cycle, run_cycle_with_clock};
     use ardia_state::BrowserState;
     use ardia_state::sync_engine::scope::{Adapter, ScopeState};
 
@@ -452,5 +452,241 @@ mod tests {
         eprintln!(
             "BENCH #7 history extract 50k (ms): full={full_ms:?} incremental_cycle={inc_ms:?}"
         );
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum ExhaustiveOp {
+        VisitA,
+        VisitANoSlash,
+        VisitOldA,
+        RemoveA,
+        VisitNonWeb,
+        NextDay,
+        ClockBack,
+        RemoteWriteB,
+        Rebase,
+    }
+
+    #[test]
+    fn incremental_history_extraction_exhaustive_state_space_matches_full() {
+        const OPS: [ExhaustiveOp; 9] = [
+            ExhaustiveOp::VisitA,
+            ExhaustiveOp::VisitANoSlash,
+            ExhaustiveOp::VisitOldA,
+            ExhaustiveOp::RemoveA,
+            ExhaustiveOp::VisitNonWeb,
+            ExhaustiveOp::NextDay,
+            ExhaustiveOp::ClockBack,
+            ExhaustiveOp::RemoteWriteB,
+            ExhaustiveOp::Rebase,
+        ];
+        let profile = ProfileId::default_profile();
+        let base_now = 1_750_000_000_000i64;
+        let initial = History::from_entries(vec![
+            entry("https://a.example/", "InitA", &[base_now - 2_000]),
+            entry(
+                "https://old.example/",
+                "InitOld",
+                &[base_now - HISTORY_KEPT_MS - 10_000],
+            ),
+        ]);
+
+        let mut total_steps = 0usize;
+        for &op0 in &OPS {
+            for &op1 in &OPS {
+                for &op2 in &OPS {
+                    let (cx_inc, _) = fake::context(state_with(initial.clone()), "AAAA");
+                    let (cx_full, _) = fake::context(state_with(initial.clone()), "AAAA");
+                    let t_inc = MemoryTransport::default();
+                    let t_full = MemoryTransport::default();
+                    let mut s_inc = joined();
+                    let mut s_full = joined();
+                    let mut now = base_now;
+
+                    let sync_step = |s_inc: &mut ScopeState, s_full: &mut ScopeState, at: i64| {
+                        let clock = move || at;
+                        cx_full.memory.lock().clear();
+                        run_cycle_with_clock(
+                            &t_inc,
+                            "p:x",
+                            s_inc,
+                            "AAAA",
+                            vec![Box::new(HistoryAdapter::new(
+                                cx_inc.clone(),
+                                profile.clone(),
+                            ))],
+                            &clock,
+                        );
+                        run_cycle_with_clock(
+                            &t_full,
+                            "p:x",
+                            s_full,
+                            "AAAA",
+                            vec![Box::new(HistoryAdapter::new(
+                                cx_full.clone(),
+                                profile.clone(),
+                            ))],
+                            &clock,
+                        );
+                        assert_eq!(
+                            s_inc.base, s_full.base,
+                            "base mismatch for [{op0:?}, {op1:?}, {op2:?}]"
+                        );
+                        assert_eq!(
+                            s_inc.records.len(),
+                            s_full.records.len(),
+                            "record count mismatch for [{op0:?}, {op1:?}, {op2:?}]"
+                        );
+                        for (k, rec) in &s_inc.records {
+                            let other = s_full.records.get(k).expect("matching key");
+                            assert_eq!(
+                                rec.v, other.v,
+                                "value mismatch for {k} in [{op0:?}, {op1:?}, {op2:?}]"
+                            );
+                        }
+                    };
+
+                    sync_step(&mut s_inc, &mut s_full, now);
+
+                    for (step, op) in [op0, op1, op2].into_iter().enumerate() {
+                        total_steps += 1;
+                        let tag = format!("S{step}");
+                        match op {
+                            ExhaustiveOp::VisitA => {
+                                now += 100;
+                                for cx in [&cx_inc, &cx_full] {
+                                    cx.host.update_state(|state| {
+                                        let mut next = state.clone();
+                                        let engine = next.engine_profile(&profile);
+                                        let mut hist = next
+                                            .history
+                                            .get(&engine)
+                                            .map(|h| (**h).clone())
+                                            .unwrap_or_default();
+                                        hist.record_visit("https://a.example/", &tag, None, now);
+                                        Arc::make_mut(&mut next.history)
+                                            .insert(engine, Arc::new(hist));
+                                        (Some(next), ())
+                                    });
+                                    cx.view.refresh();
+                                }
+                            }
+                            ExhaustiveOp::VisitANoSlash => {
+                                now += 100;
+                                for cx in [&cx_inc, &cx_full] {
+                                    cx.host.update_state(|state| {
+                                        let mut next = state.clone();
+                                        let engine = next.engine_profile(&profile);
+                                        let mut hist = next
+                                            .history
+                                            .get(&engine)
+                                            .map(|h| (**h).clone())
+                                            .unwrap_or_default();
+                                        hist.record_visit("https://a.example", &tag, None, now);
+                                        Arc::make_mut(&mut next.history)
+                                            .insert(engine, Arc::new(hist));
+                                        (Some(next), ())
+                                    });
+                                    cx.view.refresh();
+                                }
+                            }
+                            ExhaustiveOp::VisitOldA => {
+                                now += 100;
+                                let old_at = now - HISTORY_KEPT_MS - 20_000;
+                                for cx in [&cx_inc, &cx_full] {
+                                    cx.host.update_state(|state| {
+                                        let mut next = state.clone();
+                                        let engine = next.engine_profile(&profile);
+                                        let mut hist = next
+                                            .history
+                                            .get(&engine)
+                                            .map(|h| (**h).clone())
+                                            .unwrap_or_default();
+                                        hist.upsert(entry("https://a.example/", &tag, &[old_at]));
+                                        Arc::make_mut(&mut next.history)
+                                            .insert(engine, Arc::new(hist));
+                                        (Some(next), ())
+                                    });
+                                    cx.view.refresh();
+                                }
+                            }
+                            ExhaustiveOp::RemoveA => {
+                                now += 100;
+                                for cx in [&cx_inc, &cx_full] {
+                                    cx.host.update_state(|state| {
+                                        let mut next = state.clone();
+                                        let engine = next.engine_profile(&profile);
+                                        let mut hist = next
+                                            .history
+                                            .get(&engine)
+                                            .map(|h| (**h).clone())
+                                            .unwrap_or_default();
+                                        hist.remove("https://a.example/");
+                                        Arc::make_mut(&mut next.history)
+                                            .insert(engine, Arc::new(hist));
+                                        (Some(next), ())
+                                    });
+                                    cx.view.refresh();
+                                }
+                            }
+                            ExhaustiveOp::VisitNonWeb => {
+                                now += 100;
+                                for cx in [&cx_inc, &cx_full] {
+                                    cx.host.update_state(|state| {
+                                        let mut next = state.clone();
+                                        let engine = next.engine_profile(&profile);
+                                        let mut hist = next
+                                            .history
+                                            .get(&engine)
+                                            .map(|h| (**h).clone())
+                                            .unwrap_or_default();
+                                        hist.record_visit("ardia://settings", &tag, None, now);
+                                        Arc::make_mut(&mut next.history)
+                                            .insert(engine, Arc::new(hist));
+                                        (Some(next), ())
+                                    });
+                                    cx.view.refresh();
+                                }
+                            }
+                            ExhaustiveOp::NextDay => {
+                                now += 86_400_000;
+                            }
+                            ExhaustiveOp::ClockBack => {
+                                now -= 5_000;
+                            }
+                            ExhaustiveOp::RemoteWriteB => {
+                                now += 100;
+                                let val = serde_json::json!({
+                                    "url": "https://b.example/",
+                                    "title": tag,
+                                    "lastVisit": now,
+                                    "visits": 1,
+                                    "visitTimes": [now],
+                                });
+                                t_inc.inject_at(
+                                    "p:x",
+                                    "BBBB",
+                                    now,
+                                    vec![("h:https://b.example/", val.clone())],
+                                );
+                                t_full.inject_at(
+                                    "p:x",
+                                    "BBBB",
+                                    now,
+                                    vec![("h:https://b.example/", val)],
+                                );
+                            }
+                            ExhaustiveOp::Rebase => {
+                                now += 100;
+                                s_inc.rebase = Some(Vec::new());
+                                s_full.rebase = Some(Vec::new());
+                            }
+                        }
+                        sync_step(&mut s_inc, &mut s_full, now);
+                    }
+                }
+            }
+        }
+        assert_eq!(total_steps, 9 * 9 * 9 * 3);
     }
 }

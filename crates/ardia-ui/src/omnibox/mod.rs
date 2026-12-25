@@ -585,11 +585,14 @@ impl CommandPanel {
     }
 
     pub fn is_clean(&self, cx: &gpui::App) -> bool {
+        self.at_rest() && self.input.read(cx).text().is_empty()
+    }
+
+    pub(crate) fn at_rest(&self) -> bool {
         self.add_menu.is_none()
             && !self.previewing()
             && self.scope.is_none()
             && self.completion.is_empty()
-            && self.input.read(cx).text().is_empty()
     }
 
     pub fn idle(&self) -> bool {

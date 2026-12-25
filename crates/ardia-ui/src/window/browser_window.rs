@@ -2982,19 +2982,19 @@ impl BrowserWindowView {
         }
     }
 
-    pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.abandon_swipe(cx) {
-            return;
+            return true;
         }
         if crate::content::pane_drag::cancel(window, cx) {
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::drag::cancel(self.window_id.as_str(), window, cx) {
             crate::sidebar::strip_drag::cancel_cross(&self.window_id);
             cx.refresh_windows();
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::dock_drag::active(self.window_id.as_str()) {
             crate::sidebar::dock_drag::cancel(self.window_id.as_str());
@@ -3002,7 +3002,7 @@ impl BrowserWindowView {
             cx.stop_active_drag(window);
             cx.refresh_windows();
             cx.notify();
-            return;
+            return true;
         }
         let had_strip_local = crate::sidebar::strip_drag::local_dragged(&self.window_id).is_some();
         let had_strip_cross = crate::sidebar::strip_drag::cancel_cross(&self.window_id);
@@ -3011,77 +3011,77 @@ impl BrowserWindowView {
             cx.stop_active_drag(window);
             cx.refresh_windows();
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::resize::cancel(self.window_id.as_str(), window, cx) {
             self.ui.sidebar_drag = None;
             cx.notify();
-            return;
+            return true;
         }
         if let Some(restore) = crate::content::split_view::cancel_divider_drag(window, cx) {
             if let Some(action) = restore {
                 self.dispatch(action, window, cx);
             }
             cx.notify();
-            return;
+            return true;
         }
         if crate::bookmarks_bar::escape(&self.window_id, cx) {
             cx.notify();
-            return;
+            return true;
         }
         if self.overlays.close_history() {
             cx.notify();
-            return;
+            return true;
         }
         if self.ui.menu.take().is_some() {
             cx.notify();
-            return;
+            return true;
         }
         if self.ui.rename.take().is_some() {
             window.focus(&self.focus, cx);
             cx.notify();
-            return;
+            return true;
         }
         if self.confirm_close {
             self.confirm_close = false;
             cx.notify();
-            return;
+            return true;
         }
         let key = self.window_id.as_str();
         if crate::sidebar::search_tabs::is_open(key) {
             crate::sidebar::search_tabs::close(key);
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::icon_picker::is_open(key) {
             crate::sidebar::icon_picker::close(key);
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::tile_letters::open_tab(key).is_some() {
             crate::sidebar::tile_letters::open(key, None);
             cx.notify();
-            return;
+            return true;
         }
         if crate::sidebar::tab_switcher::is_open(key) {
             crate::sidebar::tab_switcher::cancel(key);
             cx.notify();
-            return;
+            return true;
         }
         if self.panel.is_open() && !self.panel.is_hero() {
             if overlay_catcher::pressing_outside() {
                 ardia_telemetry::counts::count("command_bar_outside_press_closes");
             }
             self.close_panel(window, cx);
-            return;
+            return true;
         }
         if crate::window::overlay_layers::close_extension_popup(self.host.as_ref(), &self.window_id)
         {
             cx.notify();
-            return;
+            return true;
         }
         let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
-            return;
+            return true;
         };
         if browser.chrome.popover.is_some() {
             if matches!(browser.chrome.popover, Some(Popover::Downloads)) {
@@ -3097,12 +3097,33 @@ impl BrowserWindowView {
                 window,
                 cx,
             );
-            return;
+            return true;
         }
         if crate::sidebar::folders::close_folder_panel_in(&self.window_id) {
             cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn dismiss_panels_by_key(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        DISMISSING_BY_KEY.with(|key| key.set(true));
+        let closed = self.dismiss_panels(window, cx);
+        DISMISSING_BY_KEY.with(|key| key.set(false));
+        closed
+    }
+
+    pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dismiss_panels(window, cx) {
             return;
         }
+        let Some(browser) = self.state.window(self.window_id.as_str()).cloned() else {
+            return;
+        };
         if let Some(peek) = self.state.shown_peek(self.window_id.as_str()) {
             let peek_tab = peek.tab_id.clone();
             if self

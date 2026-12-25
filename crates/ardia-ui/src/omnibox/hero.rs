@@ -150,6 +150,13 @@ impl BrowserWindowView {
             self.dismiss_by_key(window, cx);
             return;
         }
+        if matches!(event, InputEvent::Cancel)
+            && self.panel.is_hero()
+            && self.panel.at_rest()
+            && self.dismiss_panels_by_key(window, cx)
+        {
+            return;
+        }
         if let InputEvent::Submit(kind) = event
             && let Some(id) = own_ctrl_enter_command(*kind, &state, crate::platform::current(cx))
         {

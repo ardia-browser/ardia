@@ -3212,6 +3212,38 @@ test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
   assert.deepEqual(page.scrollStates(), ["down"]);
 });
 
+test("the Linux page script clears removed media on emptied, switches to remaining playback, and drops reused timeline anchors", async () => {
+  const env = loadPageScript({ scriptPath: linuxScriptPath, overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  assert.equal(latestNowPlaying(env)?.playbackState, "playing");
+  removeMedia(env, video, "emptied");
+  assert.equal(latestNowPlaying(env), null);
+
+  const envSwitch = loadPageScript({ scriptPath: linuxScriptPath, overrides: { MediaStream: class MediaStream {} } });
+  const audio = new envSwitch.sandbox.HTMLMediaElement();
+  Object.assign(audio, { tagName: "AUDIO", volume: 1, duration: 90, currentTime: 8, _paused: false });
+  envSwitch.setPageMedia([audio]);
+  fireMedia(envSwitch, audio, "playing");
+  const playing = playingVideo(envSwitch, { alongside: [audio] });
+  assert.equal(latestNowPlaying(envSwitch)?.duration, 90);
+  removeMedia(envSwitch, audio, "emptied", [playing]);
+  assert.equal(latestNowPlaying(envSwitch)?.duration, playing.duration);
+  assert.equal(latestNowPlaying(envSwitch)?.playbackState, "playing");
+
+  const envReuse = loadPageScript({ scriptPath: linuxScriptPath, overrides: withSessionArtworks([]) });
+  const reused = playingVideo(envReuse);
+  reused.currentTime = 40;
+  envReuse.sandbox.navigator.mediaSession.setPositionState({ duration: 120, position: 70 });
+  await Promise.resolve();
+  envReuse.flushTimers();
+  assert.equal(latestNowPlaying(envReuse)?.position, 70);
+  removeMedia(envReuse, reused, "emptied");
+  Object.assign(reused, { _connected: true, _paused: false, duration: 120 });
+  envReuse.setPageMedia([reused]);
+  fireMedia(envReuse, reused, "playing");
+  assert.equal(latestNowPlaying(envReuse)?.position, 70);
+});
+
 test("the Linux page script keeps password-eye listeners lazy, defers theme checkpoints to idle, and skips layout for non-login inputs", () => {
   const env = loadPageScript({ scriptPath: linuxScriptPath, idle: true });
   const eye = vm.runInContext(EYE_PAGE, env.context);

@@ -442,6 +442,14 @@
       "guard": "media state only"
     },
     {
+      "id": "page-script-listener:emptied",
+      "source": "page",
+      "guard": "media state only; retires detached media elements through onMediaEvent when load() unloads a removed source",
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#the Linux page script clears removed media on emptied, switches to remaining playback, and drops reused timeline anchors"
+      ]
+    },
+    {
       "id": "gpui-capture:block-lookup",
       "source": "page",
       "guard": "crates/ardia-app/src/capture/lookup.rs: the block lookup runs in a DevTools isolated world, so the page's scripts can't rewrite what it reads; parse_blocks keeps at most 12 boxes of four finite numbers under 100,000 points with a positive size, and a best index only among the boxes it kept; anything else answers no blocks",
@@ -628,7 +636,7 @@
       "id": "page-script-listener-count:page_script.js",
       "source": "page",
       "guard": "Page script listener calls excluding aliases supplied through object arguments. Each event type has its own row.",
-      "count": 62,
+      "count": 63,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]

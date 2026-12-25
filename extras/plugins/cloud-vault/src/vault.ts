@@ -273,9 +273,16 @@ export class Vault {
     }
     if (active.length > 0) {
       const key = this.key();
-      for (let i = 0; i < active.length; i += OPEN_BATCH_SIZE) {
+      for (let i = 0; i < active.length; ) {
         this.still(generation);
-        const chunk = active.slice(i, i + OPEN_BATCH_SIZE);
+        const chunk: Envelope[] = [];
+        let bytes = 0;
+        while (i < active.length && chunk.length < OPEN_BATCH_SIZE) {
+          const size = active[i].data.length + 256;
+          if (chunk.length > 0 && bytes + size > 512 * 1024) break;
+          chunk.push(active[i++]);
+          bytes += size;
+        }
         const opened = await openItemsBatch(this.backend, key, chunk.map((e) => ({ header: { userId: this.state.userId, itemId: e.id, version: e.version, kind: e.kind }, envelope: e.data })));
         this.still(generation);
         for (let j = 0; j < chunk.length; j++) {

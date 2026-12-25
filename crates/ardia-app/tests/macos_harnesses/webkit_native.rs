@@ -166,6 +166,12 @@ mod macos {
                 b"<title>cookie</title>".to_vec(),
             ),
             "/strict" => ("200 OK", "text/html", "", b"<title>strict</title>".to_vec()),
+            "/tall" => (
+                "200 OK",
+                "text/html",
+                "",
+                b"<title>tall</title><body style=\"height:4000px\">tall</body>".to_vec(),
+            ),
             "/restored-held" => (
                 "200 OK",
                 "text/html",
@@ -1607,6 +1613,255 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             "state": "bm90LWEtc2Vzc2lvbg==",
         });
         let _ = std::fs::write(folder.join(hex(tab.as_str())), saved.to_string());
+    }
+
+    fn visited_three_pages(tab: &TabId, profile: &str, base: &str, seen: &Seen) -> bool {
+        let mut first = spec(tab, format!("{base}/strict"), seen);
+        first.profile = profile.into();
+        let mut visited = page::open(first).is_some() && wait(10, titled(seen, "strict"));
+        for (path, title) in [("/theme", "Theme removal"), ("/tall", "tall")] {
+            page::load(tab, &format!("{base}{path}"));
+            visited &= wait(10, titled(seen, title)) && wait(10, || !services::page_loading(tab));
+        }
+        visited
+    }
+
+    fn steps_to(tab: &TabId, step: fn(&TabId), url: &str) -> bool {
+        step(tab);
+        wait(10, || {
+            !services::page_loading(tab)
+                && page::web_of(tab).is_some_and(|web| page::current_url(&web) == url)
+        })
+    }
+
+    fn a_page_removed_from_history_leaves_the_back_list(
+        run: &mut Run,
+        base: &str,
+        server: &Server,
+    ) {
+        let (strict, theme, tall) = (
+            format!("{base}/strict"),
+            format!("{base}/theme"),
+            format!("{base}/tall"),
+        );
+        let new_seen = || -> Seen { Arc::new(Mutex::new(Vec::new())) };
+        let remove = |url: &String| {
+            page::forget_history_pages("native-test", std::slice::from_ref(url));
+        };
+        let other = TabId::new("native-removed-other");
+        let other_ready = visited_three_pages(&other, "native-other", base, &new_seen());
+
+        let closed = TabId::new("native-removed-closed");
+        let mut ready = visited_three_pages(&closed, "native-test", base, &new_seen());
+        page::close(&closed);
+        page::flush_history();
+        remove(&theme);
+        page::flush_history();
+        let seen = new_seen();
+        ready &= page::open(spec(&closed, tall.clone(), &seen)).is_some()
+            && wait(10, titled(&seen, "tall"))
+            && wait(10, || !services::page_loading(&closed));
+        let listed = page::pages_before(&closed);
+        run.check(
+            "a page removed from history is gone from a closed tab's back list",
+            ready && listed == [strict.clone()] && steps_to(&closed, page::go_back, &strict),
+        );
+        page::close(&closed);
+
+        let open = TabId::new("native-removed-open");
+        let seen = new_seen();
+        let ready = visited_three_pages(&open, "native-test", base, &seen);
+        let looks = || {
+            evaluated_on(
+                &open,
+                "post(\"result\", JSON.stringify([scrollY, document.querySelector(\"input\").value]))",
+            )
+        };
+        evaluated_on(
+            &open,
+            "document.body.prepend(document.createElement(\"input\")); document.querySelector(\"input\").value = \"typed\"; scrollTo(0, 700); post(\"result\", \"1\")",
+        );
+        let before = (page::document_count(&open), looks());
+        remove(&theme);
+        let listed = wait(5, || page::pages_before(&open) == [strict.clone()]);
+        pump(Duration::from_millis(300));
+        let after = (page::document_count(&open), looks());
+        let set_up = before.1.as_deref() == Some("[700,\"typed\"]");
+        if before != after || !set_up {
+            eprintln!("an open tab's documents, scroll and field: {before:?}, then {after:?}");
+        }
+        run.check(
+            "a page removed from history leaves an open tab's back list and nothing on the page moves",
+            ready && listed && before == after && set_up,
+        );
+        let replaced = format!("{base}/tall?replaced");
+        evaluated_on(
+            &open,
+            "history.replaceState({ kept: 1 }, \"\", \"/tall?replaced\"); scrollTo(0, 900); post(\"result\", \"1\")",
+        );
+        let followed = wait(5, || {
+            page::web_of(&open).is_some_and(|web| history_address(&web) == replaced)
+        });
+        run.check(
+            "an open tab's list follows the address its page takes after a removal",
+            followed && page::document_count(&open) == before.0,
+        );
+        pump(Duration::from_millis(500));
+        let left = steps_to(&open, page::go_back, &strict);
+        let returned = steps_to(&open, page::go_forward, &replaced);
+        let place = || {
+            evaluated_on(
+                &open,
+                "post(\"result\", JSON.stringify([Math.round(scrollY), history.state]))",
+            )
+        };
+        let restored = wait(5, || place().as_deref() == Some("[900,{\"kept\":1}]"));
+        if !(left && returned && restored) {
+            eprintln!("left {left}, returned {returned}, then {:?}", place());
+        }
+        run.check(
+            "Back skips the removed page, and Forward returns to the same place on the page",
+            left && returned && restored,
+        );
+        let told = event_count(&seen);
+        remove(&strict);
+        run.check(
+            "Back turns off when every page behind an open tab is removed",
+            wait(5, || {
+                last_navigation(&seen, told).is_some_and(|n| n.url == replaced && !n.can_go_back)
+            }) && page::pages_before(&open).is_empty(),
+        );
+        page::close(&open);
+
+        let loading = TabId::new("native-removed-loading");
+        let mut ready = visited_three_pages(&loading, "native-test", base, &new_seen());
+        let (asked, documents) = (pending_requests(server), page::document_count(&loading));
+        page::load(&loading, &format!("{base}/pending"));
+        ready &= wait(10, || pending_requests(server) > asked);
+        remove(&theme);
+        pump(Duration::from_millis(300));
+        let listed = || {
+            page::web_of(&loading)
+                .map_or(0, |web| unsafe { web.backForwardList().backList() }.count())
+        };
+        let untouched = services::page_loading(&loading) && listed() == 2;
+        let hidden = page::pages_before(&loading) == [strict.clone()];
+        let copy = TabId::new("native-removed-copy");
+        page::copy_history(&copy, &loading, "native-test");
+        page::stop(&loading);
+        let applied = wait(10, || listed() == 1) && page::document_count(&loading) == documents;
+        page::close(&loading);
+        let copied = page::open(spec(&copy, tall.clone(), &new_seen())).is_some()
+            && wait(10, || page::pages_before(&copy) == [strict.clone()]);
+        page::close(&copy);
+        if !(ready && untouched && hidden && copied && applied) {
+            eprintln!(
+                "removed while loading: ready {ready}, untouched {untouched}, hidden {hidden}, copied {copied}, applied {applied}"
+            );
+        }
+        run.check(
+            "a page removed during a load leaves the list once the load ends, and a copy at once",
+            ready && untouched && hidden && copied && applied,
+        );
+        drop(server.pending.lock().expect("pending request").take());
+
+        let tab = TabId::new("native-removed-step-loading");
+        let mut ready = visited_three_pages(&tab, "native-test", base, &new_seen());
+        let asked = pending_requests(server);
+        page::load(&tab, &format!("{base}/pending"));
+        ready &= wait(10, || pending_requests(server) > asked);
+        remove(&theme);
+        run.check(
+            "Back pressed during a load skips a page removed meanwhile",
+            ready && steps_to(&tab, page::go_back, &strict),
+        );
+        page::close(&tab);
+        drop(server.pending.lock().expect("pending request").take());
+
+        let tab = TabId::new("native-removed-step-queued");
+        let ready = visited_three_pages(&tab, "native-test", base, &new_seen());
+        content_rules::set_ready_for_test(false);
+        page::go_back(&tab);
+        let queued = content_rules::loads_waiting() > 0;
+        remove(&theme);
+        content_rules::set_ready_for_test(true);
+        let landed = wait(10, || {
+            page::web_of(&tab).is_some_and(|web| page::current_url(&web) == strict)
+        });
+        run.check(
+            "a Back waiting for the content rules skips a page removed meanwhile",
+            ready && queued && landed,
+        );
+        page::close(&tab);
+
+        let tab = TabId::new("native-removed-opening");
+        let ready = visited_three_pages(&tab, "native-test", base, &new_seen());
+        page::close(&tab);
+        page::flush_history();
+        content_rules::set_ready_for_test(false);
+        let opened = page::open(spec(&tab, tall.clone(), &new_seen())).is_some();
+        let queued = content_rules::loads_waiting() > 0;
+        remove(&theme);
+        content_rules::set_ready_for_test(true);
+        let listed =
+            page::web_of(&tab).map(|web| unsafe { web.backForwardList().backList() }.count());
+        run.check(
+            "a tab waiting for the content rules opens without a page removed meanwhile",
+            ready && opened && queued && listed == Some(1),
+        );
+        page::close(&tab);
+
+        let tab = TabId::new("native-removed-retiring");
+        let ready = visited_three_pages(&tab, "native-test", base, &new_seen());
+        let held = page::hold_retiring(&tab).is_some();
+        remove(&theme);
+        page::flush_history();
+        page::release_retiring(&tab);
+        page::flush_history();
+        let reopened = page::open(spec(&tab, tall.clone(), &new_seen())).is_some()
+            && wait(10, || page::pages_before(&tab) == [strict.clone()]);
+        run.check(
+            "a page removed while its tab changes engines isn't saved again",
+            ready && held && reopened,
+        );
+        page::close(&tab);
+
+        let tab = TabId::new("native-removed-crashed");
+        let seen = new_seen();
+        let ready = visited_three_pages(&tab, "native-test", base, &seen);
+        let process: i32 =
+            page::web_of(&tab).map_or(0, |web| unsafe { msg_send![&*web, _webProcessIdentifier] });
+        let crashed = process > 0
+            && std::process::Command::new("/bin/kill")
+                .args(["-9", &process.to_string()])
+                .status()
+                .is_ok_and(|status| status.success())
+            && wait(10, || any(&seen, |e| matches!(e, WebKitEvent::Crashed)));
+        let documents = page::document_count(&tab);
+        remove(&theme);
+        pump(Duration::from_millis(500));
+        run.check(
+            "a removal never loads a crashed page, and its Back skips the page",
+            ready
+                && crashed
+                && page::document_count(&tab) == documents
+                && !services::page_loading(&tab)
+                && steps_to(&tab, page::go_back, &strict),
+        );
+        page::close(&tab);
+
+        let kept_open = page::pages_before(&other) == [strict.clone(), theme.clone()];
+        page::close(&other);
+        page::flush_history();
+        let seen = new_seen();
+        let mut again = spec(&other, tall, &seen);
+        again.profile = "native-other".into();
+        let reopened = page::open(again).is_some() && wait(10, titled(&seen, "tall"));
+        run.check(
+            "another profile's tab keeps its back list",
+            other_ready && kept_open && reopened && page::pages_before(&other) == [strict, theme],
+        );
+        page::close(&other);
     }
 
     fn requested(server: &Server, path: &str) -> bool {
@@ -3064,6 +3319,8 @@ true"#,
         );
         page::close(&source);
         page::close(&moved_on);
+
+        a_page_removed_from_history_leaves_the_back_list(&mut run, &base, &server);
 
         let origin = format!("http://127.0.0.1:{}", server.port);
         let cookie_seen: Seen = Arc::new(Mutex::new(Vec::new()));

@@ -67,6 +67,7 @@ pub(super) fn strip_body(
     let window = c.window.id.as_str();
     compose(SlotId::TabStripRoot, window, None, || {
         let layout_toggle = crate::sidebar::header::shows_layout_toggle(c).then(|| {
+            let size = crate::sidebar::header::TOOLS_PLATE;
             let trim = if frame.left > ardia_theme::tokens::space::M + ardia_theme::tokens::space::S
             {
                 ardia_theme::tokens::space::S
@@ -74,8 +75,14 @@ pub(super) fn strip_body(
                 0.0
             };
             let x = frame.left - trim;
-            frame.left = x + ITEM_HEIGHT + GAP;
-            accessory(x, crate::sidebar::header::layout_toggle_button(c, true))
+            frame.left = x + size + GAP;
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(MID - size / 2.0))
+                .size(px(size))
+                .child(crate::sidebar::header::layout_toggle_button(c, true))
+                .into_any_element()
         });
         let leading = shown_for(SlotId::TabStripLeading, window, None).then(|| {
             let x = frame.left;

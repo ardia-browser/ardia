@@ -1663,6 +1663,27 @@ fn moving_a_split_group_to_another_profile_keeps_its_panes_unpinned() {
 }
 
 #[test]
+fn splitting_beside_a_sleeping_pin_open_elsewhere_keeps_the_page_it_was_on() {
+    use Op::*;
+    replay(&[
+        NewTab(48, true, None, false),
+        PinTabs(vec![158, 47], 1),
+        NewTab(0, false, None, true),
+        Commit(178, false),
+        Clear(0),
+        NewTab(7, false, None, false),
+        DropTabsInProfile(vec![24], 0, None, Lane::List(None)),
+        NewTab(0, false, None, false),
+        TearOff(vec![186]),
+        ForgetTabs(vec![47]),
+        PinnedUrl(23, true),
+        FocusWindow(0),
+        OpenWindow(0, false),
+        SplitBeside(87, 0),
+    ]);
+}
+
+#[test]
 fn forgetting_a_tab_after_duplicating_a_pinned_automatic_group_keeps_pins_on_top() {
     use Op::*;
     replay(&[

@@ -245,14 +245,7 @@ fn known_fault(
         });
         return (!pins_stay).then_some("#15663");
     }
-    let another_copy_took_its_place =
-        other_copies(after, tab).any(|t| t.window_id == tab.window_id);
-    match action {
-        Action::MoveTab { .. } | Action::MoveTabs { .. } if another_copy_took_its_place => {
-            Some("#15358")
-        }
-        _ => None,
-    }
+    None
 }
 
 fn blank_copy_left_the_pins(before: &BrowserState, action: &Action, tab: &Tab) -> bool {
@@ -269,6 +262,17 @@ fn blank_copy_left_the_pins(before: &BrowserState, action: &Action, tab: &Tab) -
         && other_copies(before, tab).any(|t| is_blank_address(&t.url) && moved.contains(&t.id))
 }
 
+fn replaced_by_opening(action: &Action, was: &Tab) -> bool {
+    match action {
+        Action::SplitBeside { tab, .. } => *tab == was.id,
+        Action::ActivateTab { .. }
+        | Action::CycleTab { .. }
+        | Action::SelectTabAt { .. }
+        | Action::SwitchProfile { .. } => true,
+        _ => false,
+    }
+}
+
 fn known_replacement(
     before: &BrowserState,
     action: &Action,
@@ -281,8 +285,8 @@ fn known_replacement(
     if is_blank_address(&now.url) && blank_copy_left_the_pins(before, action, was) {
         return Some("#16043");
     }
-    if matches!(now.page.kind, PageKind::Frozen { .. }) {
-        return Some("#15372");
+    if replaced_by_opening(action, was) || matches!(now.page.kind, PageKind::Frozen { .. }) {
+        return None;
     }
     let home = now.pinned_url.as_ref().or(was.pinned_url.as_ref());
     if !home.is_some_and(|home| same_address(home, &now.url)) {

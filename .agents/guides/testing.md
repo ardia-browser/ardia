@@ -112,8 +112,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own
   group and are never cancelled.
-- A push to main scopes `linux.yml` and `windows.yml` from everything that changed since main's last green run of the
-  same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
+- A push to main scopes `linux.yml`, `windows.yml` and `mobile-core.yml` from everything that changed since main's last
+  green run of the same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
   they build everything.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
@@ -438,7 +438,7 @@ job checks the inventories against the passing reports. Tests already marked ign
 separately. `GPUI Linux (x64) build` runs on `blacksmith-16vcpu-ubuntu-2404`. Both lint jobs use
 `blacksmith-4vcpu-ubuntu-2404` and `GPUI lint (Windows)` cross-compiles with `cargo-xwin`.
 `GPUI Windows (x64)` builds and tests on
-`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` runs on `blacksmith-12vcpu-macos-27` and `GPUI macOS bundle` on `blacksmith-6vcpu-macos-27`.
+`blacksmith-16vcpu-windows-2025` with Blacksmith's per-commit cache (`scripts/agent/run --runner windows` uses `blacksmith-8vcpu-windows-2025`). `GPUI macOS (native)` and `XCFramework and Swift package` run on `blacksmith-12vcpu-macos-27`, `GPUI macOS bundle` and `iPhone UI tests` on `blacksmith-6vcpu-macos-27`.
 Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.

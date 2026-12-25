@@ -396,6 +396,12 @@ fn a_folder_tab_loses_no_page_whether_its_split_ends_in_one_window_or_in_both() 
             assert_eq!(p.is_open(B), stays_in_window_one, "{why}");
             let listed: &[&str] = if stays_in_window_one { &[] } else { &[B] };
             assert_eq!(p.listed(), listed, "{why}");
+            if !stays_in_window_one {
+                p.w.act(Action::ReopenClosed { window: None });
+                let mut tabs = p.w.state.tabs.values();
+                let back = tabs.find(|t| t.url == B).expect("the page is back");
+                assert!(!p.w.state.in_pinned_container(back.id.as_str()), "{why}");
+            }
         }
     }
 }

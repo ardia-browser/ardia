@@ -214,6 +214,119 @@ fn turning_sync_off_works_when_its_last_sync_crashes() {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StopCrashes {
+    BeforeSaving,
+    RightAfterSaving,
+    WhileShowing,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AfterStop {
+    StopsAgain,
+    Syncs,
+    SavesASetting,
+    TurnsOnAgain,
+    Quits,
+}
+
+const STOP_CRASHES: [StopCrashes; 3] = [
+    StopCrashes::BeforeSaving,
+    StopCrashes::RightAfterSaving,
+    StopCrashes::WhileShowing,
+];
+
+const AFTER_STOP: [AfterStop; 5] = [
+    AfterStop::StopsAgain,
+    AfterStop::Syncs,
+    AfterStop::SavesASetting,
+    AfterStop::TurnsOnAgain,
+    AfterStop::Quits,
+];
+
+fn stop_that_crashes(m: &Mac, place: StopCrashes, delete_data: bool) -> bool {
+    let crash = || resume_unwind(Box::new("told to crash"));
+    {
+        let mut hooks = m.engine.hooks.lock();
+        match place {
+            StopCrashes::BeforeSaving => hooks.retired = Some(Arc::new(crash)),
+            StopCrashes::RightAfterSaving => hooks.stop_saved = Some(Arc::new(crash)),
+            StopCrashes::WhileShowing => {
+                let engine = Arc::downgrade(&m.engine);
+                hooks.retired = Some(Arc::new(move || {
+                    if let Some(engine) = engine.upgrade() {
+                        engine.hooks.lock().publication_built = Some(Arc::new(crash));
+                    }
+                }));
+            }
+        }
+    }
+    let stopped = m.engine.stop_checked(delete_data);
+    let hooks = m.engine.hooks.lock();
+    assert!(
+        hooks.retired.is_none() && hooks.stop_saved.is_none() && hooks.publication_built.is_none(),
+        "{place:?} never came"
+    );
+    drop(hooks);
+    assert!(!m.engine.stopping(), "{place:?}: the mark stays");
+    let still_on = place == StopCrashes::BeforeSaving;
+    assert_eq!(m.engine.enabled(), still_on, "{place:?}");
+    assert_eq!(stopped.is_err(), still_on, "{place:?}: {stopped:?}");
+    assert_eq!(m.engine.published().enabled, still_on, "{place:?}");
+    let shown = [SyncState::Off, SyncState::Updated][usize::from(still_on)];
+    assert_eq!(state(&m.engine), shown, "{place:?}");
+    still_on
+}
+
+#[test]
+fn turning_sync_off_that_crashes_follows_what_was_saved_whatever_comes_next() {
+    for place in STOP_CRASHES {
+        for delete_data in [false, true] {
+            for next in AFTER_STOP {
+                let at = format!("{place:?}, deletes: {delete_data}, {next:?}");
+                let (folder, m) = syncing();
+                let before = saved_records(&m.engine);
+                let mut on = stop_that_crashes(&m, place, delete_data);
+                if on {
+                    assert_eq!(saved_records(&m.engine), before, "{at}");
+                }
+                match next {
+                    AfterStop::StopsAgain => {
+                        m.engine.stop_checked(delete_data).unwrap();
+                        on = false;
+                    }
+                    AfterStop::Syncs => m.cycles(1),
+                    AfterStop::SavesASetting => {
+                        m.engine.queue_type_synced("bookmarks", false);
+                        assert!(m.engine.setting_edits_saved(), "{at}");
+                    }
+                    AfterStop::TurnsOnAgain => {
+                        if !on {
+                            m.turn_on_dir(folder.path());
+                            on = true;
+                        }
+                    }
+                    AfterStop::Quits => {}
+                }
+                assert_eq!(m.engine.enabled(), on, "{at}");
+                let shown = [SyncState::Off, SyncState::Updated][usize::from(on)];
+                assert_eq!(state(&m.engine), shown, "{at}");
+                let quit = m
+                    .engine
+                    .shutdown_by(Instant::now() + Duration::from_secs(10));
+                assert!(quit.finished && quit.succeeded, "{at}: {quit:?}");
+
+                let again = open_engine(m.data.path(), m.store.clone(), "Only");
+                assert_eq!(again.enabled(), on, "{at}");
+                again.run_cycle_now(false, false);
+                assert_eq!(state(&again), shown, "{at}");
+                assert_eq!(pinned_set(&m.store, &default_profile()).len(), 1, "{at}");
+                again.shutdown();
+            }
+        }
+    }
+}
+
 #[test]
 fn creating_the_folder_again_isnt_busy_for_good_after_a_crash() {
     let (_folder, m) = syncing();

@@ -2198,9 +2198,10 @@ impl AppCoordinator {
         engine_window: EngineWindowId,
         engine: &Arc<dyn BrowserEngine>,
     ) -> Option<EngineTabId> {
-        if state
-            .tab(tab.as_str())
-            .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
+        if self.is_shutting_down()
+            || state
+                .tab(tab.as_str())
+                .is_some_and(|t| matches!(t.page.kind, PageKind::Frozen { .. }))
         {
             return None;
         }
@@ -2279,14 +2280,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
-        let mut bridge = self.bridge.lock();
-        bridge.next_restore += 1;
-        let generation = bridge.next_restore;
-        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
-        generation
-    }
-
     fn restore_through_engine(
         &self,
         tab: &TabId,
@@ -2334,15 +2327,8 @@ impl AppCoordinator {
         generation: u64,
         saved: Option<Value>,
     ) -> bool {
-        {
-            let mut bridge = self.bridge.lock();
-            let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
-                return false;
-            };
-            if runtime.engine.pending_restore != Some(generation) {
-                return false;
-            }
-            runtime.engine.pending_restore = None;
+        if !self.end_restore(tab, generation) || self.is_shutting_down() {
+            return false;
         }
         let state = self.store().snapshot();
         let (Some(listed), Some(engine)) = (state.tab(tab.as_str()), self.engine()) else {

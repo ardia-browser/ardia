@@ -1,3 +1,4 @@
+pub(crate) mod rejected;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -8,6 +9,8 @@ pub(crate) use unix::held;
 pub(crate) use windows::held;
 
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
+use super::folder_news::Look;
+use rejected::{InFolder, Rejected, age_ms};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -120,6 +123,7 @@ pub struct Vault {
     ubiquity: Arc<dyn Ubiquity>,
     sealed_limit: usize,
     drive: Option<Drive>,
+    rejected: Arc<Rejected>,
 }
 
 impl Vault {
@@ -130,6 +134,7 @@ impl Vault {
             ubiquity,
             sealed_limit: MAX_SEALED_FILE_BYTES,
             drive: None,
+            rejected: Arc::default(),
         }
     }
 
@@ -140,7 +145,13 @@ impl Vault {
             ubiquity: Arc::new(PlainFolders),
             sealed_limit: MEDIA_LIMIT,
             drive: Some(Drive::new(credentials)),
+            rejected: Arc::default(),
         }
+    }
+
+    pub(crate) fn remembering(mut self, rejected: Arc<Rejected>) -> Self {
+        self.rejected = rejected;
+        self
     }
 
     pub(super) fn drive_chain_exists(&self) -> Option<Result<bool, super::drive::Problem>> {
@@ -257,6 +268,9 @@ impl Vault {
         names.sort();
         let suffix = format!(".{}", vault::FILE_EXTENSION);
         let mut present = HashSet::with_capacity(names.len());
+        let mut before = self.rejected.take(&directory);
+        let mut rejected = InFolder::default();
+        let now = self.rejected.now();
         let mut to_read: Vec<(String, String)> = Vec::new();
         for name in names {
             if let Some(stub) = name
@@ -289,6 +303,12 @@ impl Vault {
                 continue;
             }
             let path = directory.join(&name);
+            if let Some((look, read_at)) = before.unchanged(id, &path, now) {
+                let age = age_ms(look.modified.unwrap_or_else(SystemTime::now));
+                listing.damaged.push((id.to_owned(), age));
+                rejected.add(id.to_owned(), look, read_at);
+                continue;
+            }
             if self.ubiquity.downloading(&path) {
                 listing.pending.push(id.to_owned());
                 self.ubiquity.start_download(&path);
@@ -303,6 +323,7 @@ impl Vault {
                 return FileReadOutcome::TimedOut;
             }
             let path = directory.join(name);
+            let look = Look::at(&path);
             let modified = folder.regular_modified(name).ok().flatten();
             let data = if modified.is_none() {
                 None
@@ -317,6 +338,7 @@ impl Vault {
                     Ok(read) => read.ok().flatten(),
                 }
             };
+            let was_read = data.is_some();
             let opened = data.and_then(|data| self.keys.open(&data, &scope_tag, id).ok());
             match opened.and_then(|plain| hide_legacy_passwords(plain.as_slice(), &self.keys)) {
                 Some(payload) => FileReadOutcome::Opened(id.to_owned(), payload),
@@ -327,10 +349,9 @@ impl Vault {
                         .flatten()
                         .or(modified)
                         .unwrap_or_else(SystemTime::now);
-                    let age = SystemTime::now()
-                        .duration_since(modified)
-                        .map_or(0, |d| d.as_millis() as i64);
-                    FileReadOutcome::Damaged(id.to_owned(), age.max(0))
+                    let look =
+                        look.filter(|look| was_read && Look::at(&path).as_ref() == Some(look));
+                    FileReadOutcome::Damaged(id.to_owned(), age_ms(modified), look)
                 }
             }
         };
@@ -343,7 +364,10 @@ impl Vault {
             |outcome| matches!(outcome, FileReadOutcome::TimedOut),
         );
 
-        settle_read_outcomes(&mut listing, &to_read, outcomes);
+        settle_read_outcomes(&mut listing, &to_read, outcomes, |id, look| {
+            rejected.add(id, look, now)
+        });
+        self.rejected.keep(directory.clone(), rejected);
         self.chain_checked(listing)
     }
 
@@ -516,7 +540,7 @@ const MAX_DECRYPT_WORKERS: usize = 4;
 
 enum FileReadOutcome {
     Opened(String, String),
-    Damaged(String, i64),
+    Damaged(String, i64, Option<Look>),
     TimedOut,
 }
 
@@ -528,6 +552,7 @@ fn settle_read_outcomes(
     listing: &mut Listing,
     to_read: &[(String, String)],
     outcomes: Vec<FileReadOutcome>,
+    mut reject: impl FnMut(String, Look),
 ) {
     let mut classified = HashSet::with_capacity(outcomes.len());
     for outcome in outcomes {
@@ -536,8 +561,11 @@ fn settle_read_outcomes(
                 classified.insert(id.clone());
                 listing.files.push((id, payload));
             }
-            FileReadOutcome::Damaged(id, age) => {
+            FileReadOutcome::Damaged(id, age, look) => {
                 classified.insert(id.clone());
+                if let Some(look) = look {
+                    reject(id.clone(), look);
+                }
                 listing.damaged.push((id, age));
             }
             FileReadOutcome::TimedOut => {}
@@ -573,7 +601,7 @@ fn every_read_is_opened_damaged_or_pending_exactly_once() {
                     expected.files.push((id.clone(), id.clone()));
                 }
                 1 => {
-                    outcomes.push(FileReadOutcome::Damaged(id.clone(), 1));
+                    outcomes.push(FileReadOutcome::Damaged(id.clone(), 1, None));
                     expected.damaged.push((id.clone(), 1));
                 }
                 other => {
@@ -585,7 +613,7 @@ fn every_read_is_opened_damaged_or_pending_exactly_once() {
             }
         }
         outcomes.reverse();
-        settle_read_outcomes(&mut listing, &files, outcomes);
+        settle_read_outcomes(&mut listing, &files, outcomes, |_, _| unreachable!());
         listing.files.sort();
         listing.damaged.sort();
         assert_eq!(listing, expected);

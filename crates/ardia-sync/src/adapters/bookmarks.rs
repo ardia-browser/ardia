@@ -1054,6 +1054,7 @@ mod tests {
         let make_tree = |kind: u8| -> BookmarkTree {
             match kind {
                 0 => BookmarkTree::from_nodes(
+                    "",
                     vec![BookmarkNode::Folder {
                         id: BookmarkId::new("bar@default"),
                         parent_id: None,
@@ -1065,6 +1066,7 @@ mod tests {
                     1,
                 ),
                 1 => BookmarkTree::from_nodes(
+                    "",
                     vec![
                         BookmarkNode::Folder {
                             id: BookmarkId::new("bar@default"),
@@ -1087,6 +1089,7 @@ mod tests {
                     1,
                 ),
                 2 => BookmarkTree::from_nodes(
+                    "",
                     vec![
                         BookmarkNode::Folder {
                             id: BookmarkId::new("bar@default"),
@@ -1117,6 +1120,7 @@ mod tests {
                     1,
                 ),
                 _ => BookmarkTree::from_nodes(
+                    "",
                     vec![
                         BookmarkNode::Folder {
                             id: BookmarkId::new("bar@default"),

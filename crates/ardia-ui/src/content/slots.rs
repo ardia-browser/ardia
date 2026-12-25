@@ -1,6 +1,7 @@
 use super::split_view::{Divider, DividerKind, HANDLE_LENGTH, HANDLE_THICKNESS};
-use super::web_slot::page_hole_cover;
+use super::web_slot::{SlotCorners, page_hole_cover};
 use crate::chrome_slots::{self, SlotId};
+use crate::primitives::plugin_surface::rounded_clip_frame;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::{
@@ -89,7 +90,7 @@ pub(crate) fn status(c: &Chrome, tab: &TabId, text: &str) -> AnyElement {
     )
 }
 
-pub(crate) fn pane(c: &Chrome, tab: &TabId, stock: AnyElement) -> AnyElement {
+pub(crate) fn pane(c: &Chrome, tab: &TabId, corners: SlotCorners, stock: AnyElement) -> AnyElement {
     let window = c.window.id.as_str();
     let key = Some(tab.as_str());
     let body = chrome_slots::compose_covered(
@@ -99,6 +100,11 @@ pub(crate) fn pane(c: &Chrome, tab: &TabId, stock: AnyElement) -> AnyElement {
         || stock,
         Some(&|element| page_hole_cover(div().size_full().child(element).into_any_element())),
     );
+    let body = if chrome_slots::replaced_for(SlotId::ContentRoot, window, tab.as_str()) {
+        rounded_clip_frame(corners.points(), body)
+    } else {
+        body
+    };
     let bar = || div().absolute().left_0().right_0();
     let empty = || div().into_any_element();
     let top = chrome_slots::shown_for(SlotId::ContentTopBar, window, key).then(|| {

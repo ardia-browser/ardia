@@ -808,13 +808,17 @@ pub struct SlotCorners {
 }
 
 impl SlotCorners {
-    pub fn native(&self) -> gpui::Corners<gpui::Pixels> {
+    pub fn points(self) -> gpui::Corners<f32> {
         gpui::Corners {
-            top_left: px(self.top),
-            top_right: px(self.top),
-            bottom_right: px(self.bottom),
-            bottom_left: px(self.bottom),
+            top_left: self.top,
+            top_right: self.top,
+            bottom_right: self.bottom,
+            bottom_left: self.bottom,
         }
+    }
+
+    pub fn native(&self) -> gpui::Corners<gpui::Pixels> {
+        self.points().map(|corner| px(*corner))
     }
 }
 
@@ -927,15 +931,7 @@ pub(crate) fn web_slot(
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
         .and_then(|internal| crate::pages::internal_page(c, tab, &internal))
     {
-        return crate::primitives::plugin_surface::rounded_clip_frame(
-            gpui::Corners {
-                top_left: corners.top,
-                top_right: corners.top,
-                bottom_left: corners.bottom,
-                bottom_right: corners.bottom,
-            },
-            internal,
-        );
+        return crate::primitives::plugin_surface::rounded_clip_frame(corners.points(), internal);
     }
     let Some(page) = page else {
         let page = placeholder(c, tab, corners);

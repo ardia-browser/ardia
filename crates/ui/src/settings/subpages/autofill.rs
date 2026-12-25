@@ -1,10 +1,11 @@
+use super::save_editors::digits_of;
 use super::{
     COMMAND, Sheet, TitleLine, button, change_fields, cmd, collection_card, field_text,
     name_fields, profile_of, row, sub,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
-use crate::settings::data::{SavedCard, SettingsCall, SettingsQuery};
+use crate::settings::data::{SavedCard, Secret, SettingsCall, SettingsQuery};
 use crate::settings::{SettingsWindowView, data};
 use gpui::{AnyElement, Window, div, prelude::*};
 use serde_json::Value;
@@ -139,9 +140,10 @@ pub(super) fn reveal_card(
                 }
                 let Some(Sheet::Card {
                     saved: Some(open),
-                    number_shown: false,
+                    shown_number: None,
                     month,
                     year,
+                    busy,
                     error,
                 }) = view.sub.sheet.clone()
                 else {
@@ -161,9 +163,10 @@ pub(super) fn reveal_card(
                     view,
                     Sheet::Card {
                         saved: Some(open),
-                        number_shown: true,
+                        shown_number: Some(Secret(digits_of(&number))),
                         month,
                         year,
+                        busy,
                         error,
                     },
                     &[

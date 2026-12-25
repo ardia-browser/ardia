@@ -1,3 +1,4 @@
+use super::save_editors::digits_of;
 use super::{
     CARD_FIELD_NAMES, COMMAND, Detail, REVOKE_FAILED, Sheet, address_rows, allow_subdomains,
     ask_delete, call, change_fields, close_sheet, confirm_then, extensions_of, field_text, fire,
@@ -275,10 +276,7 @@ pub fn run(
             reveal_card(view, saved, window, cx);
         }
         "cardCopy" => {
-            let digits: String = field_text(view, 0, cx)
-                .chars()
-                .filter(char::is_ascii_digit)
-                .collect();
+            let digits = digits_of(&field_text(view, 0, cx));
             cx.write_to_clipboard(ClipboardItem::new_string(digits));
         }
         "siteReset" => {
@@ -413,9 +411,10 @@ fn run_parameterised(
             view,
             Sheet::Card {
                 saved,
-                number_shown: false,
+                shown_number: None,
                 month,
                 year,
+                busy: false,
                 error: None,
             },
             &fields,

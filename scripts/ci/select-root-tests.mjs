@@ -33,6 +33,15 @@ const SHARD_ONE_BASE_PENALTY = 12;
 const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
+export const CONVENTIONS_OWNED_TESTS = new Set([
+  "scripts/ci/apt-update.test.mjs",
+  "scripts/ci/mobile-tests-run.test.mjs",
+  "scripts/ci/test-files-run.test.mjs",
+  "scripts/design-tokens-check.test.mjs",
+  "scripts/parity-check.test.mjs",
+  "scripts/telemetry-schema-check.test.mjs",
+]);
+
 const HEAVY_SECONDS = {
   "scripts/linux/crash-report-test.test.mjs": 65,
   "scripts/linux/smoke-gpui-wayland.test.mjs": 65,
@@ -498,7 +507,7 @@ function runPlan() {
     allGlobs,
     changedFiles,
   });
-  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk });
+  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk })?.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file)) ?? null;
   const shards = chooseShards({ full, files });
   console.log(`Planned root tests: full=${full} files=${files ? files.length : "all"} shards=${JSON.stringify(shards)}`);
   if (process.env.GITHUB_OUTPUT) {
@@ -515,7 +524,8 @@ async function runTests() {
     allGlobs,
     changedFiles,
   });
-  const files = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const selected = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const files = selected.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file));
   const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
   const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
   const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());

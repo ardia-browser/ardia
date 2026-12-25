@@ -4351,7 +4351,7 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
   const inputs = {
     gate: [".github/vouch/vouch.cjs", ".github/TEAM.td", ".github/VOUCHED.td"],
     changes: [".github/workflows/rust.yml"],
-    "core-linux": [...keys, ...imports, "scripts/ci/linux-node24.sh", logo, ".github/workflows/release.yml", "scripts/windows/sign-update.test.mjs",
+    "core-linux": [...keys, ...imports, "scripts/ci/linux-node24.sh", logo, ".github/workflows/release.yml",
       "scripts/windows/sign-update.mjs", "scripts/linux/package.py", "scripts/linux/update-verify.sh", "engine/ardiacore-linux/copies.tsv",
       "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.cc", "engine/ardiacore-linux/src/ardia/linux/ac_linux_sync_keys.h",
       "engine/ardiacore-linux/src/ardia/linux/ac_linux_self_update_policy.h", "packages/sync/tests/fixtures/sync-vectors/expected.json",
@@ -4550,8 +4550,7 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
     'if [[ $1 == -I && $2 == - ]]; then PATH="$ORIGINAL_PATH" exec python3 "$@"; fi',
     'echo "suite=$(basename "$TMPDIR") $*"', body,
   ].join("\n"), { mode: 0o755 });
-  stub("node", "exit 23");
-  stub("python3", 'if [[ $2 == tests/import-* ]]; then echo "$ARDIA_REQUIRE_IMPORT_CROSSCHECK"; fi');
+  stub("python3", 'if [[ $2 == tests/windows-update/* ]]; then exit 23; fi\nif [[ $2 == tests/import-* ]]; then echo "$ARDIA_REQUIRE_IMPORT_CROSSCHECK"; fi');
   for (const compiler of ["cc", "c++"]) stub(compiler, 'if [[ $TMPDIR == */apple-core ]]; then exit 17; fi\nln -s /usr/bin/true "$TMPDIR/smoke"');
   for (const platform of ["linux", "macos"]) {
     const step = jobs["core-" + platform].steps.find((step) => step.run?.includes("core-smoke.sh"));
@@ -4569,7 +4568,7 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
       assert.match(result.stdout, /::group::import-bookmarks-RustChromiumBookmarksThroughTheCAbi /);
       assert.match(result.stdout, /::group::import-bookmarks-HostileInputsThroughTheCAbi /);
       assert.doesNotMatch(result.stdout, /Swift(?:Netscape|Chromium)Bookmarks/);
-      assert.match(result.stdout, /::error::windows-sign failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
+      assert.match(result.stdout, /::error::windows-update failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
       assert.match(result.stdout, /^rust,linux$/m);
       assert.match(result.stdout, /^rust$/m);
     } else {

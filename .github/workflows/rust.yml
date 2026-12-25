@@ -31,7 +31,6 @@ on:
       - "packages/import/ios/Core/**"
       - "scripts/windows/windows-update.pem"
       - "scripts/windows/sign-update.mjs"
-      - "scripts/windows/sign-update.test.mjs"
       - "scripts/security/hostile-inputs.mjs"
       - ".github/workflows/rust.yml"
       - ".github/actions/tune-runner/**"
@@ -244,7 +243,6 @@ jobs:
             /scripts/linux/
             /scripts/security/hostile-inputs.mjs
             /scripts/windows/sign-update.mjs
-            /scripts/windows/sign-update.test.mjs
             /scripts/windows/windows-update.pem
             /scripts/lib/cargo-path.sh
       - uses: ./.github/actions/tune-runner

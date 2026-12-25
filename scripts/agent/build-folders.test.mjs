@@ -233,7 +233,7 @@ test("--prune refuses a folder that isn't a cargo target, and skips a missing or
   for (const name of ["empty", "missing"]) assert.equal(prune(path.join(home, name)).status, 0);
 });
 
-test("locked cargo's tidy runs once a day, an hour after a busy folder, and never where it doesn't belong", { skip: !onMac && "needs lsof, flock and BSD touch" }, () => {
+test("locked cargo's tidy runs once a day, an hour after a busy folder, and never where it doesn't belong", { skip: !onMac && "needs macOS, with its lsof and touch" }, () => {
   const home = fresh();
   const seedHelper = path.join(path.dirname(cli), "..", "lib", "warm-seed.sh");
   const tidy = (dir, extra = {}) => {

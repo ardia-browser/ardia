@@ -14,6 +14,8 @@ use crate::global_hotkey::{self, Chord, KeyCodes};
 mod answers;
 #[path = "linux/portal.rs"]
 mod portal;
+#[path = "linux/together.rs"]
+mod together;
 #[path = "linux/x11.rs"]
 mod x11;
 
@@ -86,7 +88,10 @@ impl Backend {
     fn revoked(&mut self, role: HotKeyRole, ticket: u64) {
         match self {
             Backend::X11(driver) => driver.revoked(role, ticket),
-            Backend::Portal(driver) => driver.revoked(role, ticket),
+            Backend::Portal(driver) => {
+                driver.adapter.refused(role, ticket);
+                driver.revoked(role, ticket);
+            }
             Backend::Missing => {}
         }
     }
@@ -162,6 +167,7 @@ pub(crate) fn sync(coordinator: &AppCoordinator) {
             Backend::Portal(driver) => {
                 driver.adapter.picked = coordinator.shortcuts_picked.lock().clone();
                 driver.sync(coordinator, &mut Keysyms);
+                driver.adapter.send_changes();
             }
             Backend::Missing => {}
         }

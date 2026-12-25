@@ -8,9 +8,10 @@ use ashpd::desktop::{CreateSessionOptions, Session};
 use ashpd::{WindowIdentifier, zbus};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::{BoxFuture, Either, Shared};
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 
 use super::answers::{Answer, Answers, Start, Step, step};
+use super::together::{self, Want, Wants};
 use super::{hop, pressed, revoked};
 use crate::coordinator::AppCoordinator;
 use crate::global_hotkey::registry::{GlobalShortcut, Presses};
@@ -50,7 +51,7 @@ struct Live {
 
 type Bound = Option<Live>;
 
-fn session_path(session: &Session<GlobalShortcuts>) -> Option<String> {
+pub fn session_path(session: &Session<GlobalShortcuts>) -> Option<String> {
     serde_json::to_value(session)
         .ok()?
         .as_str()
@@ -68,30 +69,30 @@ struct Wanted {
     start: Start,
 }
 
+enum Lines {
+    OneEach([UnboundedSender<Op>; 2]),
+    Together(UnboundedSender<Wants>),
+}
+
 pub struct Portal {
-    ops: [UnboundedSender<Op>; 2],
+    lines: Lines,
+    wants: Wants,
+    changed: bool,
     next: u64,
     pub picked: Vec<HotKeyRole>,
 }
 
 impl Portal {
     pub fn start(coordinator: Weak<AppCoordinator>, answers: Answers) -> Option<Self> {
-        let answers = Arc::new(answers);
-        let turns = Arc::new(futures::lock::Mutex::new(()));
-        let (ops, serving): (Vec<_>, Vec<_>) = HotKeyRole::ALL
-            .into_iter()
-            .map(|role| {
-                let (ops, waiting) = unbounded();
-                let serving = serve(
-                    coordinator.clone(),
-                    role,
-                    answers.clone(),
-                    turns.clone(),
-                    waiting,
-                );
-                (ops, serving)
-            })
-            .unzip();
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let (lines, serving) = if names(&desktops, "GNOME") {
+            one_each(&coordinator, answers)
+        } else {
+            let (wants, waiting) = unbounded();
+            let kde = names(&desktops, "KDE");
+            let serving = together::serve(coordinator, kde, waiting).boxed();
+            (Lines::Together(wants), vec![serving])
+        };
         let started = crate::counted::thread_under(
             "ardia-global-shortcuts",
             crate::counted::token(),
@@ -104,18 +105,36 @@ impl Portal {
             return None;
         }
         Some(Portal {
-            ops: ops.try_into().ok()?,
+            lines,
+            wants: [None; 2],
+            changed: false,
             next: 0,
             picked: Vec::new(),
         })
     }
 
     pub fn question_window(&self, front: &QuestionWindow) {
-        for ops in &self.ops {
+        let Lines::OneEach(ops) = &self.lines else {
+            return;
+        };
+        for ops in ops {
             if ops.unbounded_send(Op::Window(front.clone())).is_err() {
                 log::debug!("the global shortcut portal thread has stopped");
             }
         }
+    }
+
+    pub fn send_changes(&mut self) {
+        if let Lines::Together(wants) = &self.lines
+            && std::mem::take(&mut self.changed)
+            && wants.unbounded_send(self.wants).is_err()
+        {
+            log::debug!("the global shortcut portal thread has stopped");
+        }
+    }
+
+    pub fn refused(&mut self, role: HotKeyRole, ticket: u64) {
+        self.wants[role.index()].take_if(|want| want.ticket == ticket);
     }
 }
 
@@ -125,27 +144,38 @@ impl GlobalShortcut for Portal {
     fn register(&mut self, role: HotKeyRole, chord: Chord) -> Option<u64> {
         self.next += 1;
         let ticket = self.next;
-        self.ops[role.index()]
-            .unbounded_send(Op::Register {
-                ticket,
-                chord,
-                start: Start::of(self.picked.contains(&role), ASK_AT_START),
-            })
-            .ok()?;
+        match &self.lines {
+            Lines::OneEach(ops) => ops[role.index()]
+                .unbounded_send(Op::Register {
+                    ticket,
+                    chord,
+                    start: Start::of(self.picked.contains(&role), ASK_AT_START),
+                })
+                .ok()?,
+            Lines::Together(_) => {
+                self.wants[role.index()] = Some(Want { ticket, chord });
+                self.changed = true;
+            }
+        }
         Some(ticket)
     }
 
     fn unregister(&mut self, role: HotKeyRole, _: u64) {
-        if self.ops[role.index()]
-            .unbounded_send(Op::Unregister)
-            .is_err()
-        {
-            log::debug!("the global shortcut portal thread has stopped");
+        match &self.lines {
+            Lines::OneEach(ops) => {
+                if ops[role.index()].unbounded_send(Op::Unregister).is_err() {
+                    log::debug!("the global shortcut portal thread has stopped");
+                }
+            }
+            Lines::Together(_) => {
+                self.wants[role.index()] = None;
+                self.changed = true;
+            }
         }
     }
 }
 
-const fn shortcut_id(role: HotKeyRole) -> &'static str {
+pub const fn shortcut_id(role: HotKeyRole) -> &'static str {
     match role {
         HotKeyRole::Little => "little-ardia",
         HotKeyRole::Search => "search-with-little-ardia",
@@ -166,10 +196,27 @@ const fn gnome_app(role: HotKeyRole) -> &'static str {
     }
 }
 
-fn is_gnome(desktops: &str) -> bool {
+fn names(desktops: &str, wanted: &str) -> bool {
     desktops
         .split(':')
-        .any(|desktop| desktop.eq_ignore_ascii_case("GNOME"))
+        .any(|desktop| desktop.eq_ignore_ascii_case(wanted))
+}
+
+fn one_each(
+    coordinator: &Weak<AppCoordinator>,
+    answers: Answers,
+) -> (Lines, Vec<BoxFuture<'static, ()>>) {
+    let answers = Arc::new(answers);
+    let turns = Arc::new(futures::lock::Mutex::new(()));
+    let mut serving = Vec::new();
+    let ops = HotKeyRole::ALL.map(|role| {
+        let (ops, waiting) = unbounded();
+        let coordinator = coordinator.clone();
+        let shortcut = serve(coordinator, role, answers.clone(), turns.clone(), waiting);
+        serving.push(shortcut.boxed());
+        ops
+    });
+    (Lines::OneEach(ops), serving)
 }
 
 fn key_name(keysym: u32) -> Option<String> {
@@ -193,22 +240,38 @@ pub fn trigger(chord: Chord) -> Option<String> {
     Some(parts.join("+"))
 }
 
-async fn bind(
+pub struct Asked {
+    pub role: HotKeyRole,
+    pub id: String,
+    pub trigger: Option<String>,
+}
+
+pub async fn bind(
     portal: &GlobalShortcuts,
-    role: HotKeyRole,
-    id: &str,
-    preferred: Option<&str>,
+    asked: &[Asked],
     window: Option<&WindowIdentifier>,
-) -> ashpd::Result<Option<Session<GlobalShortcuts>>> {
+) -> ashpd::Result<Option<(Session<GlobalShortcuts>, Vec<String>)>> {
     let session = portal
         .create_session(CreateSessionOptions::default())
         .await?;
-    let shortcut = NewShortcut::new(id, description(role)).preferred_trigger(preferred);
-    let ours = |shortcuts: &[Shortcut]| shortcuts.iter().any(|shortcut| shortcut.id() == id);
+    let shortcuts: Vec<NewShortcut> = asked
+        .iter()
+        .map(|asked| {
+            NewShortcut::new(asked.id.as_str(), description(asked.role))
+                .preferred_trigger(asked.trigger.as_deref())
+        })
+        .collect();
+    let ours = |shortcuts: &[Shortcut]| -> Vec<String> {
+        shortcuts
+            .iter()
+            .map(|shortcut| shortcut.id().to_owned())
+            .filter(|id| asked.iter().any(|asked| asked.id == *id))
+            .collect()
+    };
     let answer = portal
         .bind_shortcuts(
             &session,
-            &[shortcut],
+            &shortcuts,
             window,
             BindShortcutsOptions::default(),
         )
@@ -220,10 +283,11 @@ async fn bind(
             .list_shortcuts(&session, ListShortcutsOptions::default())
             .await?
             .response()
-            .is_ok_and(|listed| ours(listed.shortcuts())),
+            .map(|listed| ours(listed.shortcuts()))
+            .unwrap_or_default(),
     };
-    if bound {
-        return Ok(Some(session));
+    if !bound.is_empty() {
+        return Ok(Some((session, bound)));
     }
     close(&session).await;
     Ok(None)
@@ -269,10 +333,7 @@ async fn introduce(connection: &zbus::Connection, name: &str) -> zbus::Result<In
     }
 }
 
-async fn connect(role: HotKeyRole, gnome: bool) -> ashpd::Result<(GlobalShortcuts, bool)> {
-    if !gnome {
-        return Ok((GlobalShortcuts::new().await?, false));
-    }
+async fn connect(role: HotKeyRole) -> ashpd::Result<(GlobalShortcuts, bool)> {
     for _ in 0..PORTAL_TRIES {
         let connection = zbus::Connection::session().await?;
         match introduce(&connection, gnome_app(role)).await? {
@@ -287,7 +348,7 @@ async fn connect(role: HotKeyRole, gnome: bool) -> ashpd::Result<(GlobalShortcut
     Err(ashpd::Error::NoResponse)
 }
 
-async fn close(session: &Session<GlobalShortcuts>) {
+pub async fn close(session: &Session<GlobalShortcuts>) {
     if let Err(problem) = session.close().await {
         log::debug!("the global shortcut portal didn't close a session: {problem}");
     }
@@ -368,16 +429,10 @@ async fn serve(
             None => return,
         }
     };
-    let gnome = is_gnome(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default());
-    let mut in_order = match gnome {
-        true => None,
-        false => Some(turns.lock().await),
-    };
     let mut waiting = futures::stream::iter([first]).chain(waiting);
-    let (portal, asks) = match connect(role, gnome).await {
+    let (portal, asks) = match connect(role).await {
         Ok(connected) => connected,
         Err(problem) => {
-            drop(in_order.take());
             log::info!("the desktop has no global shortcuts portal: {problem}");
             return refuse_everything(&coordinator, role, waiting).await;
         }
@@ -385,7 +440,6 @@ async fn serve(
     let mut keys = match portal.receive_all_signals().await {
         Ok(signals) => signals,
         Err(problem) => {
-            drop(in_order.take());
             log::info!("the global shortcuts portal didn't report presses: {problem}");
             return refuse_everything(&coordinator, role, waiting).await;
         }
@@ -428,7 +482,6 @@ async fn serve(
                         &mut bound,
                     )
                     .await;
-                    drop(in_order.take());
                 }
             }
             Either::Right((Some(message), _)) => {
@@ -493,8 +546,14 @@ async fn claim(
         Some((_, key)) => format!("{}:{key}", shortcut_id(role)),
         None => shortcut_id(role).to_owned(),
     };
-    match bind(portal, role, &id, preferred.as_deref(), parent).await {
-        Ok(session) => {
+    let ask = Asked {
+        role,
+        id: id.clone(),
+        trigger: preferred.clone(),
+    };
+    match bind(portal, &[ask], parent).await {
+        Ok(answer) => {
+            let session = answer.map(|(session, _)| session);
             if let Some((answers, key)) = asked {
                 let answer = Answer {
                     trigger: key.to_owned(),
@@ -522,8 +581,7 @@ async fn claim(
 #[cfg(test)]
 mod tests {
     use super::{
-        KeySignal, activation_token, admit, gnome_app, is_gnome, key_signal, shortcut_id,
-        ticket_for,
+        KeySignal, activation_token, admit, gnome_app, key_signal, names, shortcut_id, ticket_for,
     };
     use crate::global_hotkey::registry::Presses;
     use crate::global_hotkey::search::HotKeyRole;
@@ -661,8 +719,9 @@ mod tests {
             assert!(ashpd::AppID::try_from(gnome_app(role)).is_ok());
         }
         assert_ne!(gnome_app(HotKeyRole::Little), gnome_app(HotKeyRole::Search));
-        assert!(is_gnome("ubuntu:GNOME") && is_gnome("GNOME"));
-        assert!(!is_gnome("KDE") && !is_gnome("") && !is_gnome("X-Cinnamon"));
+        assert!(names("ubuntu:GNOME", "GNOME") && names("GNOME", "GNOME"));
+        assert!(!names("KDE", "GNOME") && !names("", "GNOME") && !names("X-Cinnamon", "GNOME"));
+        assert!(names("KDE", "KDE") && !names("ubuntu:GNOME", "KDE"));
     }
 
     #[test]

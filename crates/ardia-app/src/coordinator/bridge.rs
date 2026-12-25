@@ -281,6 +281,7 @@ pub struct Bridge {
     pub(crate) profile_load_waiters: HashMap<ProfileId, Vec<crate::installed_apps::Deferred>>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub(crate) search_engine_reads: HashMap<ProfileId, u64>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,

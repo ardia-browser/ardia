@@ -1899,6 +1899,7 @@ impl AppCoordinator {
 
     fn sync_profile_scripts(&self, profile: &ProfileId) {
         self.sync_user_scripts();
+        self.read_search_engines_at_launch(profile);
         if Self::PRELOAD_MENU_EXTENSIONS && !profile.is_incognito() {
             self.fetch_extensions(profile);
         }

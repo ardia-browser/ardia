@@ -182,14 +182,16 @@ define_class!(
                     });
                 let tab = self.ivars().tab.borrow().clone();
                 let tab_can_go_back = tab
+                    .as_ref()
                     .zip(crate::host::coordinator())
-                    .is_some_and(|(tab,c)|c.can_go_back(&tab));
+                    .is_some_and(|(tab,c)|c.can_go_back(tab));
 crate::context_menu::mac::present(
                     web,
                     menu,
                     element,
                     handler,
                     emit,
+                    tab.as_ref(),
                     tab_can_go_back,
                 );
             }

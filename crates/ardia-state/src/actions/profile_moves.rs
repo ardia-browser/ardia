@@ -446,4 +446,39 @@ impl Tx<'_> {
         }
         Ok(())
     }
+
+    pub(super) fn share_profile_data(
+        &mut self,
+        id: &ProfileId,
+        with: &ProfileId,
+    ) -> Result<(), ActionError> {
+        let source = self
+            .s
+            .profiles
+            .get(with)
+            .ok_or_else(|| ActionError::NoProfile(with.to_string()))?;
+        let data_id = source
+            .data_id
+            .clone()
+            .unwrap_or_else(|| source.id.as_str().to_owned());
+        if id == with {
+            return Ok(());
+        }
+        let profiles = Arc::make_mut(&mut self.s.profiles);
+        let profile = profiles
+            .get_mut(id)
+            .map(Arc::make_mut)
+            .ok_or_else(|| ActionError::NoProfile(id.to_string()))?;
+        let previous = profile.data_id.replace(data_id.clone());
+
+        if previous.as_deref().unwrap_or(id.as_str()) != data_id {
+            Arc::make_mut(&mut self.s.settings)
+                .extension_search_engines
+                .retain(|e| e.profile != id.as_str());
+            self.out.changes.note(Topics::SETTINGS, false);
+        }
+        self.out.changes.note(Topics::PROFILES, false);
+        push_unique(&mut self.out.changes.profiles, id);
+        Ok(())
+    }
 }

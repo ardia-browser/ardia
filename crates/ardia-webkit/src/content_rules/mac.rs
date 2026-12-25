@@ -24,8 +24,12 @@ use ardia_content_rules::{
     read_settings, stale, trusted, wanted_rulesets, write_settings,
 };
 
+mod compiling;
+mod helper;
 mod isolation;
 mod submission;
+use compiling::compile_lists;
+pub use helper::enter_if_requested;
 use isolation::isolate_uncompiled;
 use submission::Gather;
 
@@ -271,15 +275,10 @@ fn finish_begin(b: &mut Blocker, files: UserFiles) {
             b.last_error = Some(message);
         }
     }
-    b.store = b.base.as_ref().and_then(|base| {
-        let folder = base.join("Store");
-        let url = NSURL::fileURLWithPath_isDirectory(
-            &NSString::from_str(&folder.to_string_lossy()),
-            true,
-        );
-        let mtm = MainThreadMarker::new()?;
-        unsafe { WKContentRuleListStore::storeWithURL(Some(&url), mtm) }
-    });
+    b.store = b
+        .base
+        .as_ref()
+        .and_then(|base| compiling::open_store(&base.join("Store")));
 }
 
 pub fn attach(controller: &WKUserContentController) {
@@ -457,6 +456,7 @@ pub fn state() -> Value {
             "rulesets": wanted_rulesets(b.bundled.as_ref(), &b.settings),
             "allowedHosts": b.settings.allowed_hosts,
             "compileMs": b.last_compile_ms,
+            "helperLists": helper::stored_lists(),
             "error": b.last_error,
             "version": b.bundled.as_ref().map(|x| x.version.clone()).unwrap_or_default(),
             "strictHosts": b.active.as_ref().map_or(0, |e| e.strict.host_count()),
@@ -763,7 +763,7 @@ fn look_up(identifiers: Vec<String>, wanted: String, rulesets: Vec<String>) {
                     Some(list) => {
                         g.found.insert(index, list);
                     }
-                    None => g.failure = Some("missing".into()),
+                    None => g.failure = Some(compiling::Failure::Refused("missing".into())),
                 }
                 g.left -= 1;
                 g.left == 0
@@ -834,101 +834,6 @@ fn compile_finished(wanted: &str) {
     if let Some(base) = base {
         compile_guard::clear(&base, wanted);
     }
-}
-
-fn compile_lists(
-    rulesets: Vec<String>,
-    wanted: String,
-    encoded: Vec<String>,
-    started: Instant,
-    user: Vec<ardia_content_rules::packer::NetworkRule>,
-) {
-    let user = Rc::new(user);
-    let Some(store) = store() else {
-        compile_finished(&wanted);
-        return;
-    };
-    if encoded.is_empty() {
-        compile_finished(&wanted);
-        with(|b| b.last_error = Some(format!("no rules for {}", rulesets.join(","))));
-        finish_loading(wanted, None);
-        return;
-    }
-    let total = encoded.len();
-    let names = Rc::new(identifiers(&wanted, total));
-    let gather = Gather::new(total);
-    let submit = move |index: usize, json: &str, finished: submission::Submission| {
-        let gather = gather.clone();
-        let wanted = wanted.clone();
-        let all_names = names.clone();
-        let rulesets = rulesets.clone();
-        let user = user.clone();
-        let finished = RefCell::new(Some(finished));
-        let handler = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
-            if let Some(finished) = finished.borrow_mut().take() {
-                finished();
-            }
-            let done = {
-                let mut g = gather.borrow_mut();
-                match unsafe { Retained::retain(list) } {
-                    Some(list) => {
-                        g.found.insert(index, list);
-                    }
-                    None => {
-                        if g.failure.is_none() {
-                            let text = unsafe { error.as_ref() }
-                                .map(|e| e.localizedDescription().to_string())
-                                .unwrap_or_else(|| "failed".into());
-                            g.failure = Some(text);
-                        }
-                    }
-                }
-                g.left -= 1;
-                g.left == 0
-            };
-            if !done {
-                return;
-            }
-            compile_finished(&wanted);
-            let ms = started.elapsed().as_secs_f64() * 1000.0;
-            with(|b| b.last_compile_ms = ms);
-            let (failure, lists) = {
-                let mut g = gather.borrow_mut();
-                let lists: Vec<_> = (0..total).filter_map(|i| g.found.remove(&i)).collect();
-                (g.failure.take(), lists)
-            };
-            if let Some(failure) = failure {
-                log::warn!("[blocker] WebKit rules didn't compile: {failure}");
-                if !user.is_empty() {
-                    isolate_uncompiled(user.to_vec(), failure, wanted.clone());
-                    return;
-                }
-                with(|b| b.last_error = Some(failure));
-                finish_loading(wanted.clone(), None);
-                return;
-            }
-            log::info!(
-                "[blocker] WebKit rules for {} compiled in {ms:.0} ms",
-                rulesets.join(",")
-            );
-            let previous = with(|b| {
-                b.last_error = user_filters::rejection_message(&b.user, b.rejected_user.as_ref());
-                b.lists_key.clone()
-            });
-            finish_loading(wanted.clone(), Some(lists));
-            if with(|b| b.lists_key == wanted) {
-                remove_stale(all_names.iter().cloned().collect(), previous);
-            }
-        });
-        unsafe {
-            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                Some(&NSString::from_str(&names[index])),
-                Some(&NSString::from_str(json)),
-                Some(&handler),
-            )
-        };
-    };
-    submission::submit_lists(encoded, submit);
 }
 
 fn remove_stale(current: BTreeSet<String>, previous: String) {

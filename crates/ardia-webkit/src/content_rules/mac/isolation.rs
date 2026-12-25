@@ -1,6 +1,7 @@
 use super::{
-    Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters, Retained,
-    WKContentRuleList, WKContentRuleListStore, finish_loading, store, user_filters, with,
+    Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters,
+    compiling::{Compiler, Failure},
+    finish_loading, store, user_filters, with,
 };
 use ardia_content_rules::{CHECK_PREFIX, packer::NetworkRule};
 
@@ -42,11 +43,12 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
     let checks = Rc::new(RefCell::new(0usize));
     let rules = Rc::new(rules);
     fn step(
-        store: Retained<WKContentRuleListStore>,
+        compiler: Rc<Compiler>,
         search: Rc<RefCell<Bisect>>,
         checks: Rc<RefCell<usize>>,
         rules: Rc<Vec<NetworkRule>>,
         finish: Finish,
+        give_up: Rc<dyn Fn()>,
     ) {
         let Some(range) = search.borrow().next() else {
             let done = search.borrow().clone();
@@ -63,35 +65,32 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let keep = store.clone();
-        let compiling = identifier.clone();
+        let next = compiler.clone();
         let next_checks = checks;
-        let handler = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
-            let compiled = !list.is_null();
+        let removed = identifier.clone();
+        compiler.compile(identifier, json, move |list| {
+            let compiled = match list {
+                Ok(_) => true,
+                Err(Failure::Refused(_)) => false,
+                Err(Failure::Ended) => return give_up(),
+            };
             let done = RcBlock::new(|_: *mut NSError| {});
             unsafe {
-                keep.removeContentRuleListForIdentifier_completionHandler(
-                    Some(&NSString::from_str(&identifier)),
-                    Some(&done),
-                )
+                next.store()
+                    .removeContentRuleListForIdentifier_completionHandler(
+                        Some(&NSString::from_str(&removed)),
+                        Some(&done),
+                    )
             };
-            search.borrow_mut().record(range.clone(), compiled);
-            step(
-                keep.clone(),
-                search.clone(),
-                next_checks.clone(),
-                rules.clone(),
-                finish.clone(),
-            );
+            search.borrow_mut().record(range, compiled);
+            step(next, search, next_checks, rules, finish, give_up);
         });
-        unsafe {
-            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                Some(&NSString::from_str(&compiling)),
-                Some(&NSString::from_str(&json)),
-                Some(&handler),
-            )
-        };
     }
+    let left_alone = wanted.clone();
+    let give_up = Rc::new(move || {
+        with(|b| b.last_error = Some(Failure::Ended.to_string()));
+        finish_loading(left_alone.clone(), None);
+    });
     let finish_rules = rules.clone();
     let finish: Finish = Rc::new(move |search: &Bisect, checks: usize| {
         let found: Vec<String> = search
@@ -124,5 +123,12 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
         });
         finish_loading(wanted.clone(), None);
     });
-    step(store, search, checks, rules, finish);
+    step(
+        Rc::new(Compiler::new(store)),
+        search,
+        checks,
+        rules,
+        finish,
+        give_up,
+    );
 }

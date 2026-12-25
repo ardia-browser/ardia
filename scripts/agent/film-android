@@ -180,9 +180,11 @@ class Device:
         elif verb == "type":
             self.shell(f"input text '{value.replace(' ', '%s')}'")
         elif verb == "drag":
-            width, height = map(int, re.findall(r"(\d+)x(\d+)", self.shell("wm size"))[-1])
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", value))
-            self.shell(f"input swipe {x1 * width // 100} {y1 * height // 100} {x2 * width // 100} {y2 * height // 100} {DRAG_MILLIS}")
+            screen = re.search(r"\bcur=(\d+)x(\d+)", self.shell("dumpsys window displays"))
+            if not screen:
+                return "Android didn't say how large the screen is"
+            spots = [int(percent) * (int(size) - 1) // 100 for percent, size in zip(re.findall(r"\d+", value), screen.groups() * 2)]
+            self.shell(f"input swipe {' '.join(map(str, spots))} {DRAG_MILLIS}")
         elif verb == "wait":
             until(lambda: False, float(value))
             return None

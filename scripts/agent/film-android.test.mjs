@@ -61,13 +61,17 @@ test("nothing in a step can end the quoting of the command it becomes", (t) => {
   }
 });
 
-test("a drag is measured against the screen it runs on", () => {
-  const said = python(`calls = []
+test("a drag is measured against the screen as it is turned now, and never leaves it", () => {
+  const dragged = (value, screen) => python(`calls = []
 device = film.Device()
 device.settle = lambda: None
-device.shell = lambda command, *rest, **options: calls.append(command) or "Physical size: 1440x3120\\nOverride size: 1080x2340"
-print(device.step("drag", "50,10 50,60", None), calls[-1])`);
-  assert.equal(said, "None input swipe 540 234 540 1404 1200");
+device.shell = lambda command, *rest, **options: calls.append(command) or ${JSON.stringify(screen)}
+print(device.step("drag", "${value}", None), calls[-1])`);
+  const upright = "init=1440x3120 560dpi base=1080x2340 440dpi cur=1080x2340 app=1080x2208 rng=1080x1017-2208x2145";
+  assert.equal(dragged("50,10 50,60", upright), "None input swipe 539 233 539 1403 1200");
+  assert.equal(dragged("0,0 100,100", upright), "None input swipe 0 0 1079 2339 1200");
+  assert.equal(dragged("50,50 50,80", upright.replace("cur=1080x2340", "cur=2340x1080")), "None input swipe 1169 539 1169 863 1200");
+  assert.equal(dragged("50,50 50,80", "nothing"), "Android didn't say how large the screen is dumpsys window displays");
 });
 
 test("Android 15 draws with the graphics that survive a playing video", () => {

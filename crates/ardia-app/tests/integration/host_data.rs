@@ -1122,41 +1122,43 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
 }
 
 #[test]
-fn a_toolbar_click_under_a_peek_opens_the_side_panel_of_the_tab_it_ran_on() {
-    let h = Harness::new(CoordinatorConfig::default(), |engine| {
-        extensions_engine(engine);
-        engine.set_side_panel_on_action_click("alpha", true);
-    });
-    let window = h.window();
-    let tab = h.active();
-    h.loaded_extensions(&window);
-    let peek = h.open_peek("https://peek-panel.example/");
-    h.engine
-        .set_tab_has_side_panels(h.app.engine_tab(&peek).expect("live peek"), false);
-
-    h.app
-        .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
-            tab,
-            extension_id: "alpha".into(),
-            anchor: None,
+fn a_toolbar_click_over_a_peek_opens_the_peek_s_side_panel_and_never_the_page_s() {
+    for peek_has_panel in [true, false] {
+        let h = Harness::new(CoordinatorConfig::default(), |engine| {
+            extensions_engine(engine);
+            engine.set_side_panel_on_action_click("alpha", true);
         });
-    h.app.pump();
-    assert!(
-        h.app.side_panel_wanted(&window),
-        "the click opens the panel of the tab the action ran on"
-    );
-    h.app
-        .dispatch_action(Action::ClosePeek {
-            window: window.clone(),
-        })
-        .unwrap();
-    let _ = h.app.side_panel(&window);
-    h.app.pump();
-    assert_eq!(
-        h.app.side_panel(&window).map(|panel| panel.extension_id),
-        Some("alpha".to_owned()),
-        "the panel shows once the peek closes"
-    );
+        let window = h.window();
+        let tab = h.active();
+        h.loaded_extensions(&window);
+        let peek = h.open_peek("https://peek-panel.example/");
+        h.engine
+            .set_tab_has_side_panels(h.app.engine_tab(&peek).expect("live peek"), peek_has_panel);
+
+        h.app
+            .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id: "alpha".into(),
+                anchor: None,
+            });
+        h.app.pump();
+        assert_eq!(
+            h.app.side_panel(&window).map(|panel| panel.extension_id),
+            peek_has_panel.then(|| "alpha".to_owned()),
+            "the click asks for the panel of the page on screen"
+        );
+        h.app
+            .dispatch_action(Action::ClosePeek {
+                window: window.clone(),
+            })
+            .unwrap();
+        let _ = h.app.side_panel(&window);
+        h.app.pump();
+        assert!(
+            h.app.side_panel(&window).is_none(),
+            "the page underneath was never clicked"
+        );
+    }
 }
 
 #[test]

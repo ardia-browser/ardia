@@ -689,11 +689,6 @@ fn an_open_peek_is_the_active_tab_extensions_see() {
         last_active(&engine, engine_window),
         Some(engine_tab(&app, &peek))
     );
-    act(
-        &app,
-        Action::ClosePeek {
-            window: window.clone(),
-        },
-    );
+    act(&app, Action::ClosePeek { window });
     assert_eq!(last_active(&engine, engine_window), Some(underneath));
 }

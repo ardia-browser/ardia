@@ -17,6 +17,9 @@ function element(tag, style = {}, parent = null) {
   const attributes = {};
   return {
     nodeName: tag.toUpperCase(),
+    localName: tag,
+    children: [],
+    querySelectorAll: () => [],
     style: {},
     _style: { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", position: "static", opacity: "1", visibility: "visible", colorScheme: "normal", ...style },
     parentElement: parent,
@@ -58,7 +61,8 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
   let bar = headerColor ? element("header", { backgroundColor: headerColor, position: "sticky" }, body) : null;
   const probes = [];
   const observed = [];
-  let mutations = null;
+  const observers = [];
+  const mutations = (records) => observers.forEach((callback) => callback(records));
   let pendingMutations = [];
   let timers = [];
   let frames = [];
@@ -95,6 +99,11 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
   };
   const sandbox = {
     document,
+    EventTarget: class {
+      addEventListener(type, fn) {
+        (this.heard ??= []).push({ type, fn });
+      }
+    },
     location: { protocol },
     innerWidth: 1280,
     devicePixelRatio: 2,
@@ -107,7 +116,7 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
     parseFloat,
     MutationObserver: class {
       constructor(callback) {
-        mutations = callback;
+        observers.push(callback);
       }
       observe(target, options) {
         observed.push({ target, options });
@@ -140,7 +149,7 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
       for (let round = 0; round < 50 && (frames.length || pendingMutations.length || ready().length); round++) {
         const records = pendingMutations;
         pendingMutations = [];
-        if (records.length && mutations) mutations(records);
+        if (records.length) mutations(records);
         const due = frames;
         frames = [];
         for (const fn of due) fn();
@@ -182,7 +191,22 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
       metaNodes = [meta(content)];
       mutations([{ type: "attributes", target: metaNodes[0], attributeName: "content" }]);
     },
-    watches: (target) => observed.some((o) => o.target === target),
+    addStyle: (tag, parent, color) => {
+      const node = element(tag, {}, parent);
+      body._style.backgroundColor = color;
+      mutations([{ type: "childList", target: parent, addedNodes: [node], removedNodes: [] }]);
+      return node;
+    },
+    removeStyle: (node, color) => {
+      body._style.backgroundColor = color;
+      mutations([{ type: "childList", target: node.parentElement, addedNodes: [], removedNodes: [node] }]);
+    },
+    paintBody: (color) => {
+      body._style.backgroundColor = color;
+    },
+    root: documentElement,
+    body,
+    watches: (target, attribute) => observed.some((o) => o.target === target && (!attribute || o.options.attributeFilter?.includes(attribute))),
     head: () => headNode,
     window: windowEvents,
     document: documentEvents,
@@ -337,7 +361,7 @@ test("a theme-color added or changed later sends nothing", () => {
   const env = page({ metas: [{ content: "rgb(16, 32, 48)" }] });
   env.run();
   env.advance(5000);
-  assert.equal(env.watches(env.head()), false, "the head isn't watched for theme-color");
+  assert.equal(env.watches(env.head(), "content"), false, "the head isn't watched for theme-color");
   env.changeMeta("rgb(0, 64, 0)");
   env.advance(5000);
   assert.deepEqual(env.themes(), [{ color: "#FFFFFF", source: "background" }]);
@@ -385,6 +409,45 @@ test("the link host caps messages before parsing and hands main-frame samples to
   assert.match(tabState, /if \(!handle->IsSameDocument\(\)\)[\s\S]*else\n\s+links->ResampleTheme\(\);/);
 });
 
+test("a stylesheet added or removed after loading retints the toolbar, wherever it was put", () => {
+  const env = page();
+  env.run();
+  env.advance(5000);
+  const last = () => env.themes().at(-1).color;
+  assert.equal(last(), "#FFFFFF");
+  for (const parent of [env.head(), env.root, env.body]) {
+    const style = env.addStyle("style", parent, "rgb(16, 56, 32)");
+    env.advance(2000);
+    assert.equal(last(), "#103820", `added to ${parent.localName}`);
+    env.removeStyle(style, "rgb(255, 255, 255)");
+    env.advance(2000);
+    assert.equal(last(), "#FFFFFF", `removed from ${parent.localName}`);
+  }
+  const link = env.addStyle("link", env.head(), "rgb(255, 255, 255)");
+  env.advance(2000);
+  env.paintBody("rgb(1, 2, 3)");
+  link.heard.find((entry) => entry.type === "load").fn();
+  env.advance(2000);
+  assert.equal(last(), "#010203", "a linked stylesheet once it has loaded");
+});
+
+test("a page is read again when its window or tab is shown", () => {
+  const env = page();
+  env.run();
+  env.advance(5000);
+  env.paintBody("rgb(16, 56, 32)");
+  env.window.dispatch("focus", { isTrusted: false });
+  env.advance(2000);
+  assert.equal(env.themes().at(-1).color, "#FFFFFF", "a focus event the page made up counts for nothing");
+  env.window.dispatch("focus");
+  env.advance(2000);
+  assert.equal(env.themes().at(-1).color, "#103820");
+  env.paintBody("rgb(1, 2, 3)");
+  env.document.dispatch("visibilitychange");
+  env.advance(2000);
+  assert.equal(env.themes().at(-1).color, "#010203");
+});
+
 const SHARED = [
   "parse",
   "hex",
@@ -401,6 +464,11 @@ const SHARED = [
   "settleScrollBand",
   "scrollTheme",
   "transitionTheme",
+  "queueStyleTheme",
+  "holdsStyles",
+  "watchStyles",
+  "stylesChanged",
+  "startStyleTheme",
 ];
 
 const definition = (source, name) => {

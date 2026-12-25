@@ -29,8 +29,12 @@ impl AppCoordinator {
         if self.tab_in_use(listed) {
             return Some(self.why_in_use(listed));
         }
-        let typed_in = self.bridge.lock().webkit.typed_in.contains(&listed.id);
-        kept_by_page(page::is_capturing(&listed.id), typed_in)
+        self.webkit_page_holds(&listed.id)
+    }
+
+    pub(crate) fn webkit_page_holds(&self, tab: &TabId) -> Option<KeptAwake> {
+        let typed_in = self.bridge.lock().webkit.typed_in.contains(tab);
+        kept_by_page(page::is_capturing(tab), typed_in)
     }
 
     pub(super) fn webkit_page_rests(&self, listed: &Tab, shown: &HashSet<TabId>) -> bool {

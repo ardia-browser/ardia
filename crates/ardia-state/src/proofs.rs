@@ -213,8 +213,12 @@ fn window_equality_ignores_only_the_command_bar() {
     let old = symbolic_window();
     let same = new.eq_ignoring_command_bar(&old);
     let mut put_back = new;
-    put_back.chrome.command_bar = old.chrome.command_bar.clone();
+    std::mem::forget(std::mem::replace(
+        &mut put_back.chrome.command_bar,
+        old.chrome.command_bar.clone(),
+    ));
     assert_eq!(same, put_back == old);
+    std::mem::forget((put_back, old));
 }
 
 #[kani::proof]

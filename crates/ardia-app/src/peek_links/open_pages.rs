@@ -6,7 +6,7 @@ use ardia_state::{BrowserState, TabId};
 use super::{link_keys, peek_config, peeks_other_sites};
 use crate::coordinator::AppCoordinator;
 
-const FRAMES_KEPT: usize = 256;
+const FRAMES_KEPT: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PageKeys {
@@ -27,6 +27,7 @@ impl PageKeys {
 struct OpenPage {
     told: Option<PageKeys>,
     frames: Vec<String>,
+    left_window: bool,
 }
 
 #[derive(Debug, Default)]
@@ -40,7 +41,7 @@ impl OpenPages {
         if message.main_frame && message.kind == "hello" {
             *known = OpenPage {
                 told: keys,
-                frames: Vec::new(),
+                ..OpenPage::default()
             };
             return;
         }
@@ -60,6 +61,8 @@ impl OpenPages {
         wanted: impl Fn(EngineTabId) -> Option<PageKeys>,
     ) -> Vec<(EngineTabId, Vec<String>)> {
         self.pages
+            .retain(|page, known| !known.left_window || wanted(*page).is_some());
+        self.pages
             .iter_mut()
             .filter_map(|(page, known)| {
                 let keys = wanted(*page)?;
@@ -68,8 +71,18 @@ impl OpenPages {
             .collect()
     }
 
-    fn forget(&mut self, page: EngineTabId) {
-        self.pages.remove(&page);
+    fn note(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::TabWillClose { tab } | EngineEvent::RendererGone { tab, .. } => {
+                self.pages.remove(tab);
+            }
+            EngineEvent::TabRemoved { tab, .. } | EngineEvent::TabInserted { tab, .. } => {
+                if let Some(known) = self.pages.get_mut(tab) {
+                    known.left_window = matches!(event, EngineEvent::TabRemoved { .. });
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -127,9 +140,15 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn forget_ended_link_page(&self, event: &EngineEvent) {
-        if let EngineEvent::TabRemoved { tab, .. } | EngineEvent::RendererGone { tab, .. } = event {
-            self.bridge.lock().open_link_pages.forget(*tab);
+    pub(crate) fn note_link_page_event(&self, event: &EngineEvent) {
+        if matches!(
+            event,
+            EngineEvent::TabWillClose { .. }
+                | EngineEvent::RendererGone { .. }
+                | EngineEvent::TabRemoved { .. }
+                | EngineEvent::TabInserted { .. }
+        ) {
+            self.bridge.lock().open_link_pages.note(event);
         }
     }
 }
@@ -249,13 +268,11 @@ mod tests {
                 .pages
                 .contains_key(&page)
         );
-        world
-            .app
-            .forget_ended_link_page(&EngineEvent::RendererGone {
-                tab: page,
-                status: String::new(),
-                code: 0,
-            });
+        world.app.note_link_page_event(&EngineEvent::RendererGone {
+            tab: page,
+            status: String::new(),
+            code: 0,
+        });
         assert!(
             !world
                 .app
@@ -265,6 +282,73 @@ mod tests {
                 .pages
                 .contains_key(&page)
         );
+    }
+
+    #[test]
+    fn a_tab_moved_to_another_window_still_learns_new_link_keys() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let page = world.engine_tab(&world.hidden[0]);
+        says(&world, page, "hello", None);
+        says(&world, page, "hello", Some("child"));
+        let home = |page| world.engine.tab_info(page).expect("a page").browser_id;
+        let first = world.app.store().snapshot().window_order[0].clone();
+        let first_home = home(page);
+        world.app.dispatch_quietly(Action::OpenWindow {
+            kind: ardia_state::windows::WindowKind::Main,
+            profile: None,
+            url: Some("https://second.example/".into()),
+            frame: None,
+        });
+        world.pump();
+        let windows = world.app.store().snapshot().window_order.clone();
+        let second = windows
+            .iter()
+            .find(|window| **window != first)
+            .cloned()
+            .expect("a second window");
+        world.app.dispatch_quietly(Action::MoveTab {
+            tab: world.hidden[0].clone(),
+            window: second,
+            index: 0,
+        });
+        world.pump();
+        assert_ne!(home(page), first_home, "the page moved to the other window");
+        assert_eq!(
+            world.engine_tab(&world.hidden[0]),
+            page,
+            "the page is the same one"
+        );
+        let before = told(&world, page).len();
+        set(&world, "splitLinkModifier", "alt");
+        let news = told(&world, page).split_off(before);
+        let frames: Vec<&str> = news.iter().map(|(frame, _)| frame.as_str()).collect();
+        assert_eq!(frames, ["", "child"]);
+    }
+
+    #[test]
+    fn a_page_that_left_its_window_is_dropped_only_once_its_tab_is_gone() {
+        let page = EngineTabId::from_raw(1).expect("an id");
+        let window = ardia_engine::EngineWindowId::from_raw(1).expect("an id");
+        let keys = PageKeys {
+            keys: ("shift", "altShift"),
+            other_sites: false,
+        };
+        let mut pages = OpenPages::default();
+        pages.answered(page, &message("hello", None), Some(keys));
+        pages.outdated(|_| None);
+        assert!(
+            pages.pages.contains_key(&page),
+            "its tab may just be unlisted"
+        );
+        pages.note(&EngineEvent::TabRemoved { window, tab: page });
+        pages.outdated(|_| Some(keys));
+        assert!(
+            pages.pages.contains_key(&page),
+            "it is on its way to another window"
+        );
+        pages.outdated(|_| None);
+        assert!(!pages.pages.contains_key(&page));
     }
 
     #[test]

@@ -141,6 +141,8 @@ source_set("core") {
     "ac_seams.h",
     "ac_video_upscaler.h",
     "ac_video_upscaler.mm",
+    "ac_video_upscaler_ase.h",
+    "ac_video_upscaler_ase.mm",
     "ac_video_upscaler_color.mm",
     "ac_video_upscaler_internal.h",
     "ac_video_upscaler_job.mm",

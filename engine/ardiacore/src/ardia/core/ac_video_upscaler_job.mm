@@ -1,5 +1,6 @@
 // Copyright 2026 Ardia. Apache-2.0.
 
+#include "ardia/core/ac_video_upscaler_ase.h"
 #include "ardia/core/ac_video_upscaler_internal.h"
 
 #include <memory>
@@ -209,13 +210,15 @@ void Upscaler::AbandonStalledJob() {
   if (kit_plan_ && kit_plan_->vt_factor > 0) {
     vt_failed_ = kit_plan_->vt_input;
   }
+  if (kit_plan_ && kit_plan_->use_ase) {
+    ase_failed_ = true;
+  }
   job_in_flight_ = 0;
   job_in_flight_source_ = nullptr;
   kit_ = nil;
   kit_plan_.reset();
 }
 
-API_AVAILABLE(macos(26.0))
 void Upscaler::Start(const VideoUpscaleCandidate& candidate, const Plan& plan) {
   const base::TimeTicks begin = base::TimeTicks::Now();
   base::apple::ScopedCFTypeRef<IOSurfaceRef> output = TakeOutputSurface(plan.key.target);
@@ -225,6 +228,37 @@ void Upscaler::Start(const VideoUpscaleCandidate& candidate, const Plan& plan) {
   ArdiaVideoUpscalerKit* kit = kit_;
   IOSurfaceRef source = candidate.source;
   CopyColorTags(source, output.get(), candidate.color_space);
+  if (plan.use_ase) {
+    if (!kit.aseAccelerator || !kit.aseQueue) {
+      return;
+    }
+    auto job = std::make_shared<Job>();
+    job->source.reset(source, base::scoped_policy::RETAIN);
+    job->seed = IOSurfaceGetSeed(source);
+    job->key = plan.key;
+    job->output.reset(output.get(), base::scoped_policy::RETAIN);
+    job->started = begin;
+    job->encode = base::TimeTicks::Now() - begin;
+    const uint64_t operation = ++last_operation_;
+    job_in_flight_ = operation;
+    job_in_flight_source_ = source;
+    job_in_flight_started_ = begin;
+    ++frame_count_;
+    const uint64_t generation = generation_;
+    scoped_refptr<base::SequencedTaskRunner> reply_to = task_runner_;
+    base::WeakPtr<Upscaler> weak = weak_factory_.GetWeakPtr();
+    dispatch_async(kit.aseQueue, ^{
+      const bool ok = AseTransform(kit.aseAccelerator, job->source.get(), job->output.get());
+      if (!ok) {
+        TRACE_EVENT_INSTANT0("gpu", "ArdiaVSR.AseError", TRACE_EVENT_SCOPE_THREAD);
+      }
+      const double completed_ms = (base::TimeTicks::Now() - job->started).InMillisecondsF();
+      reply_to->PostTask(FROM_HERE, base::BindOnce(&Upscaler::JobDone, weak, operation, generation,
+                                                   job, ok, 0.0, completed_ms, 0.0f));
+    });
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
   const auto weights = *LumaWeights(source, candidate.color_space);
   const bool full_range =
       plan.key.format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
@@ -373,6 +407,7 @@ void Upscaler::Start(const VideoUpscaleCandidate& candidate, const Plan& plan) {
     super_resolve();
   }];
   [pad_buffer commit];
+  }
 }
 
 
@@ -402,6 +437,10 @@ void Upscaler::JobDone(uint64_t operation,
   if (!ok) {
     if (factor > 0) {
       vt_failed_ = kit_plan_ ? kit_plan_->vt_input : gfx::Size();
+      kit_plan_.reset();
+      on_upscaled_.Run();
+    } else if (kit_plan_ && kit_plan_->use_ase) {
+      ase_failed_ = true;
       kit_plan_.reset();
       on_upscaled_.Run();
     }

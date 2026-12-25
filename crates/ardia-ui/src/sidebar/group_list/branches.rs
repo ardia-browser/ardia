@@ -1,0 +1,293 @@
+use ardia_state::settings::FolderStyle;
+use ardia_theme::layout::sidebar;
+use gpui::{Bounds, point, size};
+
+use super::*;
+use crate::sidebar::row_look;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Branches {
+    color: Hsla,
+    trunk: f32,
+    stub_top: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Joints {
+    ends: Vec<(f32, f32)>,
+    solid_end: f32,
+    fading_end: f32,
+    fading: f32,
+}
+
+fn trunk(c: &Chrome) -> f32 {
+    sidebar::ROW_CONTENT_LEFT + row_look::icon_size(c) / 2.0
+}
+
+pub(super) fn member_sides(c: &Chrome) -> (f32, f32) {
+    if row_look::quiet(c) {
+        (trunk(c) + sidebar::BRANCH_INDENT, sidebar::GROUP_INSET)
+    } else {
+        MEMBER_SIDES
+    }
+}
+
+pub(super) fn surface(c: &Chrome, group: &TabGroup) -> (Hsla, Hsla, bool) {
+    let (fill, stroke, at_rest) = group_surface(group.color, (c.p.group_box, c.p.group_stroke));
+    (fill, stroke, at_rest && !row_look::quiet(c))
+}
+
+fn branch_color(c: &Chrome, color: Option<GroupColor>) -> Hsla {
+    let theme = &c.look.theme;
+    hsla(
+        folder_art::cached_palette(
+            group_tint(color),
+            c.look.dark,
+            theme.power_up_hue(),
+            FolderStyle::Neutral,
+            &theme.window_tint,
+        )
+        .stroke,
+    )
+}
+
+pub(super) fn of(c: &Chrome, group: &TabGroup) -> Option<Branches> {
+    row_look::quiet(c).then(|| {
+        let marker = if has_own_icon(group.icon.as_deref()) {
+            row_look::icon_size(c)
+        } else {
+            c.points(sidebar::BRANCH_DOT)
+        };
+        Branches {
+            color: branch_color(c, group.color),
+            trunk: trunk(c),
+            stub_top: (sidebar::row_height() + marker) / 2.0 + sidebar::BRANCH_CLEARANCE,
+        }
+    })
+}
+
+pub(super) fn marker(c: &Chrome, group: &TabGroup, open: bool) -> AnyElement {
+    let side = row_look::icon_size(c);
+    if let Some(icon) = group.icon.as_deref().filter(|i| has_own_icon(Some(i))) {
+        let favicon = c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
+        return crate::primitives::favicon::render_favicon(&favicon, side, c.p);
+    }
+    let color = branch_color(c, group.color);
+    let dot = c.points(sidebar::BRANCH_DOT);
+    div()
+        .flex_none()
+        .size(px(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(move || if open { "group-dot" } else { "group-ring" }.into())
+                .size(px(dot))
+                .rounded_full()
+                .map(|this| {
+                    if open {
+                        this.bg(color)
+                    } else {
+                        this.border(px(sidebar::BRANCH_STROKE)).border_color(color)
+                    }
+                }),
+        )
+        .into_any_element()
+}
+
+pub(super) fn closed_count(c: &Chrome, group: &TabGroup) -> Option<AnyElement> {
+    (row_look::quiet(c) && group.collapsed).then(|| {
+        div()
+            .debug_selector(|| "group-count".into())
+            .pr(px(ardia_theme::tokens::space::XS))
+            .text_size(px(c.points(type_size::caption())))
+            .text_color(row_look::title_color(c, false))
+            .child(SharedString::from(group.tab_ids.len().to_string()))
+            .into_any_element()
+    })
+}
+
+pub(super) fn joints(members: &[FoldMember], steps: &[f32], shares: &[f32], open: f32) -> Joints {
+    let row = sidebar::row_height();
+    let mut top = 0.0;
+    let mut ends = Vec::with_capacity(members.len());
+    let (mut kept_end, mut last_end) = (None, 0.0);
+    for ((member, step), share) in members.iter().zip(steps).zip(shares) {
+        let border = (member.height - row).clamp(0.0, sidebar::GROUP_BORDER);
+        let y = top + border + (member.height * share).clamp(0.0, row) / 2.0;
+        top += step;
+        if member.joins <= 0.0 {
+            continue;
+        }
+        ends.push((y, member.joins * share));
+        if member.joins >= 1.0 {
+            last_end = y;
+        }
+        if member.kept {
+            kept_end = Some(y);
+        }
+    }
+    Joints {
+        ends,
+        solid_end: kept_end.unwrap_or(last_end),
+        fading_end: last_end,
+        fading: open,
+    }
+}
+
+impl Branches {
+    pub(super) fn stub(self, pad_y: f32, opacity: f32) -> AnyElement {
+        let top = pad_y + self.stub_top;
+        self.canvas(
+            Joints {
+                solid_end: sidebar::row_height() - self.stub_top + sidebar::BRANCH_RADIUS,
+                ..Joints::default()
+            },
+            0.0,
+        )
+        .top(px(top))
+        .h(px(sidebar::row_height() - self.stub_top))
+        .opacity(opacity)
+        .into_any_element()
+    }
+
+    pub(super) fn over(
+        self,
+        members: &[FoldMember],
+        glide: Option<(&[f32], f32)>,
+        pad_top: f32,
+        pitch: impl Fn(&FoldMember, f32) -> f32,
+    ) -> AnyElement {
+        let whole = vec![1.0; members.len()];
+        let (shares, open) = glide.unwrap_or((&whole, 1.0));
+        let steps: Vec<f32> = members
+            .iter()
+            .zip(shares)
+            .map(|(member, share)| pitch(member, *share))
+            .collect();
+        let joints = joints(members, &steps, shares, open);
+        div()
+            .absolute()
+            .inset_0()
+            .debug_selector(|| "group-branches".into())
+            .child(self.canvas(joints, pad_top).top_0().h_full())
+            .into_any_element()
+    }
+
+    fn canvas(self, joints: Joints, pad_top: f32) -> gpui::Div {
+        let Branches { color, trunk, .. } = self;
+        let paint = move |bounds: Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut App| {
+            let device = crate::scale::current() * window.scale_factor();
+            let stroke = ((sidebar::BRANCH_STROKE * device).floor().max(1.0)) / device;
+            let left = snap_to_device(trunk - stroke / 2.0, device);
+            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            let trunk_to = |end: f32| {
+                snap_to_device((pad_top + end - sidebar::BRANCH_RADIUS).max(0.0), device)
+            };
+            let solid = trunk_to(joints.solid_end);
+            let fading = trunk_to(joints.fading_end);
+            for (from, to, opacity) in [(0.0, solid, 1.0), (solid, fading, joints.fading)] {
+                if to > from {
+                    window.paint_quad(gpui::fill(
+                        Bounds::new(at(left, from), size(px(stroke), px(to - from))),
+                        color.opacity(opacity),
+                    ));
+                }
+            }
+            let shown = window.content_mask().bounds;
+            let center = left + stroke / 2.0;
+            for (y, opacity) in &joints.ends {
+                let end = snap_to_device(pad_top + y - stroke / 2.0, device) + stroke / 2.0;
+                let start = end - sidebar::BRANCH_RADIUS;
+                let reach = Bounds::from_corners(
+                    at(left, start),
+                    at(center + sidebar::BRANCH_REACH, end + stroke),
+                );
+                if *opacity <= 0.0 || !reach.intersects(&shown) {
+                    continue;
+                }
+                let mut elbow = gpui::PathBuilder::stroke(px(stroke));
+                elbow.move_to(at(center, start - stroke));
+                elbow.line_to(at(center, start));
+                elbow.curve_to(at(center + sidebar::BRANCH_REACH, end), at(center, end));
+                if let Ok(elbow) = elbow.build() {
+                    window.paint_path(elbow, color.opacity(*opacity));
+                }
+            }
+        };
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .child(gpui::canvas(|_, _, _| (), paint).size_full())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(height: f32, kept: bool, joins: f32) -> FoldMember {
+        FoldMember {
+            element: div().into_any_element(),
+            height,
+            kept,
+            joins,
+        }
+    }
+
+    #[test]
+    fn a_branch_meets_the_middle_of_every_row_and_the_trunk_stops_at_the_last() {
+        let row = sidebar::row_height();
+        let step = row + sidebar::row_gap();
+        let nested = row * 3.0;
+        let rows = [
+            member(row, false, 1.0),
+            member(nested, false, 1.0),
+            member(row, false, 1.0),
+        ];
+        let steps = [step, nested + sidebar::row_gap(), step];
+        let found = joints(&rows, &steps, &[1.0; 3], 1.0);
+        let last = step + nested + sidebar::row_gap() + row / 2.0;
+        assert_eq!(
+            found.ends,
+            vec![
+                (row / 2.0, 1.0),
+                (step + sidebar::GROUP_BORDER + row / 2.0, 1.0),
+                (last, 1.0)
+            ]
+        );
+        assert_eq!((found.solid_end, found.fading_end), (last, last));
+    }
+
+    #[test]
+    fn a_folding_trunk_stays_solid_to_the_kept_row_and_fades_with_the_branches_below_it() {
+        let row = sidebar::row_height();
+        let gap = sidebar::row_gap();
+        let rows = || [member(row, true, 1.0), member(row, false, 1.0)];
+        for open in [1.0, 0.75, 0.5, 0.25, 0.0] {
+            let steps = [row + gap, (row + gap) * open];
+            let found = joints(&rows(), &steps, &[1.0, open], open);
+            assert_eq!(found.solid_end, row / 2.0);
+            assert_eq!((found.ends[1].1, found.fading), (open, open));
+            assert_eq!(
+                found.fading_end, found.ends[1].0,
+                "the trunk reaches the last branch at {open}"
+            );
+        }
+    }
+
+    #[test]
+    fn spacers_and_rows_of_an_open_nested_group_never_hold_the_trunk() {
+        let row = sidebar::row_height();
+        let rows = [
+            member(row, false, 1.0),
+            member(row, false, 0.0),
+            member(1.0, false, 0.0),
+        ];
+        let found = joints(&rows, &[row, row, 1.0], &[1.0; 3], 1.0);
+        assert_eq!(found.ends.len(), 1);
+        assert_eq!((found.solid_end, found.fading_end), (row / 2.0, row / 2.0));
+    }
+}

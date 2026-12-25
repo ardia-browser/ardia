@@ -12,6 +12,7 @@ mod input;
 mod link_drop;
 mod little_ardia;
 mod media_pill;
+mod minimal_groups;
 mod overlay_stage;
 mod plugin_tabs;
 mod plugins;
@@ -438,6 +439,7 @@ pub fn main() {
             "fold-active-outside",
             tab_motion::film_folding_a_group_with_the_active_tab_outside,
         ),
+        ("minimal-groups", minimal_groups::film_groups_in_minimalism),
         ("sidebar-close", edge_reveal::film_the_sidebar_closing),
         (
             "full-screen-edge-sidebar",

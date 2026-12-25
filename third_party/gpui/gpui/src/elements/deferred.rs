@@ -528,12 +528,9 @@ mod tests {
             };
             div().size(px(80.)).child(
                 deferred(
-                    div()
-                        .absolute()
-                        .left(px(10.))
-                        .top(px(10.))
-                        .size(px(60.))
-                        .bg(crate::rgb(color)),
+                    crate::anchored()
+                        .position(point(px(10.), px(10.)))
+                        .child(div().size(px(60.)).bg(crate::rgb(color))),
                 )
                 .with_priority(999),
             )
@@ -547,12 +544,9 @@ mod tests {
             div().size(px(80.)).child(CapElement {
                 cap: None,
                 child: deferred(
-                    div()
-                        .absolute()
-                        .left(px(10.))
-                        .top(px(10.))
-                        .size(px(60.))
-                        .bg(crate::rgb(0x445566)),
+                    crate::anchored()
+                        .position(point(px(10.), px(10.)))
+                        .child(div().size(px(60.)).bg(crate::rgb(0x445566))),
                 )
                 .with_priority(3)
                 .into_any_element(),
@@ -589,12 +583,9 @@ mod tests {
                 })
                 .child(
                     deferred(
-                        div()
-                            .absolute()
-                            .left(px(10.))
-                            .top(px(10.))
-                            .size(px(60.))
-                            .bg(crate::rgb(0x778899)),
+                        crate::anchored()
+                            .position(point(px(10.), px(10.)))
+                            .child(div().size(px(60.)).bg(crate::rgb(0x778899))),
                     )
                     .with_priority(2),
                 )

@@ -1,0 +1,176 @@
+mod dock;
+mod trays;
+
+use ardia_state::TabId;
+use ardia_state::boosts::{
+    BoostCase, BoostFont, MAX_SIZE_PCT, MIN_SIZE_PCT, SiteBoost, canonical_origin,
+};
+use ardia_theme::{ProfileColor, ProfileTheme, ThemeMode, ThemeTexture};
+use gpui::{AnyElement, App, AppContext, Context, Entity, Window};
+
+use crate::primitives::text_input::TextInput;
+use crate::window::chrome::Chrome;
+use crate::window::layout::Rect;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoostTray {
+    #[default]
+    None,
+    Theme,
+    Type,
+    Zap,
+    Code,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoostCodeTab {
+    #[default]
+    Css,
+    Js,
+}
+
+pub struct BoostUiState {
+    pub(crate) open_tab: Option<TabId>,
+    pub(crate) tray: BoostTray,
+    pub(crate) code_tab: BoostCodeTab,
+    pub(crate) selected_stop: usize,
+    pub(crate) code_input: Entity<TextInput>,
+    pub(crate) synced_key: Option<(String, BoostCodeTab)>,
+}
+
+impl BoostUiState {
+    pub(crate) fn new(cx: &mut Context<crate::BrowserWindowView>) -> Self {
+        let code_input = cx.new(|cx| TextInput::new("Custom CSS for this site…", cx).multiline());
+        Self {
+            open_tab: None,
+            tray: BoostTray::None,
+            code_tab: BoostCodeTab::Css,
+            selected_stop: 0,
+            code_input,
+            synced_key: None,
+        }
+    }
+
+    pub(crate) fn is_open_for(&self, tab: &TabId) -> bool {
+        self.open_tab.as_ref() == Some(tab)
+    }
+
+    pub(crate) fn is_zap_open_for(&self, tab: &TabId) -> bool {
+        self.is_open_for(tab) && self.tray == BoostTray::Zap
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BoostMsg {
+    Open(TabId),
+    Close,
+    SetTray(BoostTray),
+    SetEnabled(bool),
+    SetTheme(ProfileTheme),
+    ChoosePreset(ProfileColor),
+    SetThemeMode(ThemeMode),
+    SelectStop(usize),
+    SetTexture(ThemeTexture),
+    SetFont(BoostFont),
+    SetSizePct(u16),
+    StepSizePct(i16),
+    SetTextCase(BoostCase),
+    SetZapIntensity(u8),
+    StepZapIntensity(i8),
+    UndoZap,
+    RestoreZap(String),
+    ClearZaps,
+    GhostPreview(Vec<String>),
+    ClearGhostPreview,
+    SetCodeTab(BoostCodeTab),
+    SetCodeEnabled(bool),
+    InsertSnippet(usize),
+    RunJs,
+    ResetAll,
+}
+
+pub(crate) const ZAP_SCOPES: [&str; 4] = ["Element", "Block", "Similar", "Section"];
+
+pub(crate) fn clamp_zap_intensity(level: i32) -> u8 {
+    level.clamp(1, 4) as u8
+}
+
+pub(crate) fn step_size_pct(current: u16, delta: i16) -> u16 {
+    (i32::from(current) + i32::from(delta)).clamp(i32::from(MIN_SIZE_PCT), i32::from(MAX_SIZE_PCT))
+        as u16
+}
+
+pub(crate) fn snippet_for(tab: BoostCodeTab, index: usize) -> Option<(&'static str, &'static str)> {
+    match (tab, index) {
+        (BoostCodeTab::Css, 0) => Some((
+            "Reader width",
+            "article, main { max-width: 68ch !important; margin-inline: auto !important; }",
+        )),
+        (BoostCodeTab::Css, 1) => Some((
+            "Hide nav",
+            "header, nav, [role=\"banner\"] { display: none !important; }",
+        )),
+        (BoostCodeTab::Js, 0) => Some(("Page title", "return document.title;")),
+        (BoostCodeTab::Js, 1) => Some((
+            "Highlight links",
+            "const n = document.querySelectorAll('a[href]').length; return n + ' links';",
+        )),
+        _ => None,
+    }
+}
+
+pub(crate) fn can_boost_tab(tab: &ardia_state::tabs::Tab) -> bool {
+    !tab.profile_id.is_incognito() && canonical_origin(&tab.url).is_some()
+}
+
+pub(crate) struct BoostRender<'a> {
+    pub(crate) chrome: &'a Chrome<'a>,
+    pub(crate) ui: &'a BoostUiState,
+    pub(crate) tab: &'a ardia_state::tabs::Tab,
+    pub(crate) engine_profile: &'a str,
+    pub(crate) origin: &'a str,
+    pub(crate) boost: &'a SiteBoost,
+    pub(crate) session: &'a crate::host::BoostSessionView,
+    pub(crate) page: Rect,
+}
+
+pub(crate) fn render_overlay(
+    chrome: &Chrome,
+    ui: &BoostUiState,
+    tab: &ardia_state::tabs::Tab,
+    page: Rect,
+    _window: &mut Window,
+    _cx: &mut App,
+) -> Option<AnyElement> {
+    if !ui.is_open_for(&tab.id) || !can_boost_tab(tab) {
+        return None;
+    }
+    let origin = canonical_origin(&tab.url)?;
+    let engine_profile = chrome.state.engine_profile(&tab.profile_id);
+    let boost = chrome
+        .state
+        .boosts
+        .get(&engine_profile, &origin)
+        .cloned()
+        .unwrap_or_default();
+    let session = chrome.host.boost_session(&tab.id);
+    Some(dock::render(BoostRender {
+        chrome,
+        ui,
+        tab,
+        engine_profile: &engine_profile,
+        origin: &origin,
+        boost: &boost,
+        session: &session,
+        page,
+    }))
+}
+
+pub(crate) fn active_theme_or_default(boost: &SiteBoost) -> ProfileTheme {
+    boost.theme.clone().unwrap_or_else(|| {
+        crate::theme_editor::preset_starting_theme(ProfileColor::Blue.spec().swatch)
+    })
+}
+
+#[cfg(test)]
+mod tests;

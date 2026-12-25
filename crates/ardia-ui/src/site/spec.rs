@@ -242,6 +242,21 @@ fn rows(c: &Chrome, ui: &SiteUi, tab: &Tab, data: &SitePanel) -> Vec<RowSpec> {
             ))])),
         });
     }
+    if crate::boosts::can_boost_tab(tab) {
+        let engine_profile = c.state.engine_profile(&tab.profile_id);
+        let boost = c.state.boosts.get(&engine_profile, url);
+        let active = boost.is_some_and(|b| b.enabled && b.has_changes());
+        rows.push(RowSpec {
+            id: "site-boost".to_owned(),
+            symbol: "sparkles",
+            title: "Boost This Site".to_owned(),
+            value: if active { "On" } else { "Off" }.to_owned(),
+            on: active,
+            run: Some(Run::Msgs(closing(vec![Msg::Boost(
+                crate::boosts::BoostMsg::Open(tab.id.clone()),
+            )]))),
+        });
+    }
     if engine_choice && switchable {
         let choice = crate::site::menus::EngineChoice::of(c.state, tab);
         rows.push(RowSpec {

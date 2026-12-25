@@ -5,6 +5,10 @@ use ardia_theme::{GrainTexture, GrainTile};
 use gpui::{PathBuilder, point, relative};
 
 pub(super) const INSET: f32 = KNOB * 1.5;
+
+pub(super) fn pad_inset(side: f32) -> f32 {
+    if side < PAD { 34.0 } else { INSET }
+}
 const WAVE_HEIGHT: f32 = 46.;
 pub(super) const WAVE_THUMB: f32 = 18.;
 pub(super) const GRAIN: f32 = 46.;
@@ -96,9 +100,10 @@ impl ThemeEditor {
         gesture: &Gesture,
         options: &gpui::Entity<Options>,
         frame: motion::Dots,
+        side: f32,
     ) -> AnyElement {
-        let side = PAD;
-        let travel = side - INSET * 2.;
+        let inset = pad_inset(side);
+        let travel = side - inset * 2.;
         let stops = &self.theme.look.stops;
         let p = self.p;
         let dragging = gesture.dragging_color();
@@ -195,7 +200,7 @@ impl ThemeEditor {
             .relative()
             .flex_none()
             .size(px(side))
-            .p(px(INSET))
+            .p(px(inset))
             .rounded(px(radius::sheet()))
             .bg(hsla(self.theme.accent()).opacity(if p.dark {
                 opacity::TINT_BLEND

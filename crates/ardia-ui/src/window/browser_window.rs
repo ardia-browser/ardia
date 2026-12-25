@@ -59,6 +59,7 @@ use crate::window::profile_pager::{PagerOutcome, ProfilePager};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 use crate::window::switch_hold::{SwitchHold, WaitingFor};
 
+mod boosts;
 mod engine_page_focus;
 pub(crate) mod field_load;
 #[cfg(test)]
@@ -165,6 +166,7 @@ pub struct BrowserWindowView {
     pub(crate) people: Entity<crate::profiles::layer::PeopleLayer>,
     pub(crate) report_sheet: Option<Entity<crate::report::sheet::ReportSheetView>>,
     pub(crate) site: crate::site::SiteUi,
+    pub(crate) boosts: crate::boosts::BoostUiState,
     pub(crate) downloads_motion: crate::popovers::downloads::Motion,
     pub(crate) native_popovers: crate::native_popover::NativePopovers,
     pub(crate) split_empty: crate::content::split_empty::SplitEmptyPanes,
@@ -412,6 +414,7 @@ impl BrowserWindowView {
         let replace_input =
             cx.new(|cx| TextInput::new(crate::content::find_bar::REPLACE_PLACEHOLDER, cx));
         let rename_input = cx.new(|cx| TextInput::new("Name", cx));
+        let boosts = crate::boosts::BoostUiState::new(cx);
         let people = cx.new(|_| {
             crate::profiles::layer::PeopleLayer::new(Arc::clone(&host), window_id.clone())
         });
@@ -431,6 +434,7 @@ impl BrowserWindowView {
             cx.subscribe_in(&find_input, window, Self::on_find_input),
             cx.subscribe_in(&replace_input, window, Self::on_replace_input),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
+            cx.subscribe_in(&boosts.code_input, window, Self::on_boost_code_input),
             cx.on_blur(&rename_focus, window, |this, window, cx| {
                 this.commit_rename(window, cx)
             }),
@@ -521,7 +525,7 @@ impl BrowserWindowView {
             ),
         );
         subscriptions.push(plugin_key_interceptor(window, window_id.clone(), cx));
-        for input in [&find_input, &replace_input] {
+        for input in [&find_input, &replace_input, &boosts.code_input] {
             subscriptions.push(cx.on_blur(
                 &input.focus_handle(cx),
                 window,
@@ -594,6 +598,7 @@ impl BrowserWindowView {
             people,
             report_sheet: None,
             site: crate::site::SiteUi::new(),
+            boosts,
             downloads_motion: crate::popovers::downloads::Motion::default(),
             native_popovers: crate::native_popover::NativePopovers::default(),
             split_empty: Default::default(),
@@ -1849,6 +1854,7 @@ impl BrowserWindowView {
             Msg::PaneOverlay(msg) => self.pane_overlay(msg, window, cx),
             Msg::DropInBar(tab, inputs) => self.drop_in_bar(tab, inputs, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
+            Msg::Boost(msg) => self.boost_msg(msg, window, cx),
             Msg::People(msg) => self
                 .people
                 .update(cx, |layer, cx| layer.handle(msg, window, cx)),
@@ -3958,6 +3964,9 @@ impl BrowserWindowView {
             && crate::media::share::picker_key(&self.host, &tab, "escape")
         {
             window.refresh();
+            return;
+        }
+        if self.boost_escape(window, cx) {
             return;
         }
         self.dismiss_by_key(window, cx);
@@ -6346,6 +6355,15 @@ impl BrowserWindowView {
                     .state
                     .active_tab(view.window_id.as_str())
                     .map(|tab| tab.id.clone());
+                if view.boost_key_down(
+                    &event.keystroke.key,
+                    keybindings::primary_held(&event.keystroke.modifiers),
+                    window,
+                    cx,
+                ) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(tab) = active
                     && crate::media::share::picker_key(&view.host, &tab, &event.keystroke.key)
                 {
@@ -6450,6 +6468,7 @@ impl BrowserWindowView {
             .children(finds.iter().map(|(tab, rect, live)| {
                 self.find_bar_on(&chrome, tab, *rect, find_plate, *live, true)
             }))
+            .children(self.boost_overlay(&chrome, active.as_deref(), page, window, cx))
             .children(
                 self.viewport_prompts(&chrome, active.as_ref(), &layout, |tab| {
                     stock_shown && (natives.contains_key(tab) || active_id.as_ref() == Some(tab))

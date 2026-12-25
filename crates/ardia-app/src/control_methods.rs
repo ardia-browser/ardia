@@ -117,6 +117,8 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("toggleMute", Decision::Run),
     ("togglePageEngine", Decision::ChangesEngine),
     ("toggleReader", Decision::Run),
+    ("boostThisSite", Decision::Run),
+    ("toggleBoost", Decision::Run),
     ("toggleAdaptiveDarkMode", Decision::Run),
     ("toggleAdaptiveDarkModeForSite", Decision::Run),
     ("downloads", Decision::Run),
@@ -668,6 +670,12 @@ impl AppCoordinator {
     }
 }
 
+fn read_token(v: Option<&Value>) -> Result<&str, &'static str> {
+    v.and_then(Value::as_str)
+        .filter(|t| is_token(t))
+        .ok_or(UNREADABLE)
+}
+
 pub fn endpoint_from_engine(
     reply: &Value,
     expected_grant: Option<&str>,
@@ -682,11 +690,7 @@ pub fn endpoint_from_engine(
     {
         return Err(UNREADABLE);
     }
-    let token = reply
-        .get("token")
-        .and_then(Value::as_str)
-        .filter(|t| is_token(t))
-        .ok_or(UNREADABLE)?;
+    let token = read_token(reply.get("token"))?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
 }
 
@@ -718,11 +722,7 @@ pub fn endpoint_from_status(status: &Value, pid: u32) -> Result<Value, &'static 
     {
         return Err(STALE);
     }
-    let token = file
-        .get("token")
-        .and_then(Value::as_str)
-        .filter(|t| is_token(t))
-        .ok_or(UNREADABLE)?;
+    let token = read_token(file.get("token"))?;
     Ok(json!({ "port": port, "generation": generation, "token": token }))
 }
 

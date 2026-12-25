@@ -120,6 +120,8 @@ pub fn home_on(platform: ardia_state::platform::Platform, command: Command) -> C
         | ToggleMute
         | TogglePageEngine
         | ToggleReader
+        | BoostThisSite
+        | ToggleBoost
         | ToggleAdaptiveDarkMode
         | ToggleAdaptiveDarkModeForSite
         | Downloads

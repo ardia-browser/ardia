@@ -142,9 +142,7 @@ fn try_incremental(
         Extraction::of(values)
             .only_removing(removed)
             .ignoring(move |key| {
-                older.contains(key)
-                    || ignored.contains(key)
-                    || !is_web_url(record_id(HISTORY, key))
+                older.contains(key) || ignored.contains(key) || !is_web_url(record_id(HISTORY, key))
             }),
     )
 }

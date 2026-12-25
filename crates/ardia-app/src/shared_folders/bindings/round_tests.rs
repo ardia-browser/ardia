@@ -254,11 +254,50 @@ fn a_quit_never_waits_for_a_stuck_watcher() {
         );
         release.send(()).unwrap();
         let mut plan = folders.plan.lock();
-        while plan.worker != Worker::Gone {
+        while plan.watching != Worker::Gone {
             let late = folders.wake.wait_for(&mut plan, GIVE_UP).timed_out();
-            assert!(!late, "the worker never ends");
+            assert!(!late, "the watcher's thread never ends");
         }
     }
+}
+
+#[test]
+fn a_folder_syncs_while_the_watcher_is_stuck_and_catches_up_once_it_is_watched() {
+    let data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let (store, window) = mac("w");
+    let group = shared_group(&store, &window, &[("Docs", "https://docs.example/")]);
+    let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+    let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+    let profile = ProfileId::new("default");
+    let key = store.snapshot().groups[&group].pin_key().to_owned();
+    assert!(folders.bind(&profile, &key, &made.path, Some(made.identity)));
+    let comes = |what: &str, done: &dyn Fn() -> bool| {
+        let until = Instant::now() + GIVE_UP;
+        while !done() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (reached, release) = hold(&folders.at_the_watcher);
+    folders.start();
+    reached.recv_timeout(GIVE_UP).unwrap();
+    comes("nothing syncs while the watcher is stuck", &|| {
+        folders.statuses()[0].state == SharedFolderState::Synced
+    });
+    assert!(Path::new(&made.path).join("Docs.webloc").exists());
+    comes("the worker never rests", &|| {
+        let plan = folders.plan.lock();
+        plan.due.is_empty() && plan.check_local_at.is_none()
+    });
+    let news = ("News".to_owned(), "https://news.example/".to_owned());
+    let file = Path::new(&made.path).join("News.webloc");
+    std::fs::write(file, sf::webloc_text(&news.1, None)).unwrap();
+    release.send(()).unwrap();
+    comes("a change from before the watch is missed", &|| {
+        links_in(&store, &group).contains(&news)
+    });
+    assert!(folders.stop_by(Instant::now() + GIVE_UP).finished);
 }
 
 #[test]
@@ -286,21 +325,23 @@ enum Event {
     AChangeBegins,
     AChangeEnds,
     TheWorkerSyncs,
-    TheWorkerGoesToTheWatcher,
     TheWorkerEnds,
+    TheWatchBegins,
+    TheWatchEnds,
     TheQuitAsks,
 }
 
-const EVENTS: [Event; 6] = [
+const EVENTS: [Event; 7] = [
     Event::AChangeBegins,
     Event::AChangeEnds,
     Event::TheWorkerSyncs,
-    Event::TheWorkerGoesToTheWatcher,
     Event::TheWorkerEnds,
+    Event::TheWatchBegins,
+    Event::TheWatchEnds,
     Event::TheQuitAsks,
 ];
 
-type State = (bool, u32, bool, Worker, bool);
+type State = (bool, u32, bool, Worker, Worker, bool);
 
 fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> State {
     let folders = SharedFolders::new(data, true, store.clone(), Weak::new());
@@ -316,13 +357,12 @@ fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> Stat
                 changes.extend(admitted);
             }
             Event::AChangeEnds => drop(changes.pop()),
-            Event::TheWorkerSyncs => folders.plan.lock().worker = Worker::Syncing,
-            Event::TheWorkerGoesToTheWatcher => {
-                folders.plan.lock().worker = Worker::AtTheWatcher;
-            }
-            Event::TheWorkerEnds => folders.plan.lock().worker = Worker::Gone,
+            Event::TheWorkerSyncs => folders.plan.lock().syncing = Worker::Running,
+            Event::TheWorkerEnds => folders.plan.lock().syncing = Worker::Gone,
+            Event::TheWatchBegins => folders.plan.lock().watching = Worker::Running,
+            Event::TheWatchEnds => folders.plan.lock().watching = Worker::Gone,
             Event::TheQuitAsks => {
-                let syncing = folders.plan.lock().worker == Worker::Syncing;
+                let syncing = folders.plan.lock().syncing == Worker::Running;
                 let finished = folders.stop_by(Instant::now()).finished;
                 assert_eq!(finished, changes.is_empty() && !syncing, "{events:?}");
                 settled |= finished;
@@ -335,7 +375,14 @@ fn state_after(events: &[Event], store: &Arc<BrowserStore>, data: &Path) -> Stat
     let mutations = folders.mutations.lock();
     let plan = folders.plan.lock();
     let (closed, in_flight) = (mutations.closed, mutations.in_flight);
-    (closed, in_flight, plan.stop, plan.worker, settled)
+    (
+        closed,
+        in_flight,
+        plan.stop,
+        plan.syncing,
+        plan.watching,
+        settled,
+    )
 }
 
 #[test]
@@ -354,5 +401,5 @@ fn no_change_begins_after_a_quit_was_told_that_everything_is_saved() {
         }
     }
     let quits = seen.iter().filter(|state| state.2).count();
-    assert_eq!((seen.len(), quits), (21, 12), "{seen:?}");
+    assert_eq!((seen.len(), quits), (28, 16), "{seen:?}");
 }

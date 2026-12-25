@@ -383,9 +383,17 @@ fn open_import(
     Ok(handle.into())
 }
 
+pub fn intro_uses_onboarding_window(cx: &App) -> bool {
+    !crate::platform::current(cx).is_mac() || cx.reduce_motion()
+}
+
 pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
-    if cx.reduce_motion() {
-        return open_onboarding_picker(host, true, cx);
+    if intro_uses_onboarding_window(cx) {
+        return if crate::platform::current(cx).is_mac() {
+            open_onboarding_picker(host, true, cx)
+        } else {
+            open_onboarding_window(host, cx)
+        };
     }
     onboarding::intro_window::open(host, cx)
 }
@@ -420,7 +428,7 @@ fn open_setup(
         cx,
     );
     options.focus = focus;
-    if let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
+    if picker && let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
         options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
         options.display_id = Some(browser.display);
     }

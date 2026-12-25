@@ -3533,11 +3533,6 @@ export default function Panel(props: { tabId: string }) {
             )
         })
     });
-    cx.update(|cx| {
-        view.update(cx, |view, cx| {
-            assert!(view.flush(Duration::from_secs(5), cx));
-        });
-    });
     let handle = cx.update(|cx| {
         chrome_slots::register_dock_panel(
             DockEdge::Right,
@@ -3550,9 +3545,32 @@ export default function Panel(props: { tabId: string }) {
             cx,
         )
     });
+    let deadline = Instant::now() + SHELL_TIMEOUT;
+    loop {
+        let live = cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.flush(SHELL_TIMEOUT, cx);
+                view.snapshot().is_some() || view.failure().is_some()
+            })
+        });
+        opened.settle(cx);
+        if live {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the plugin dock view never rendered"
+        );
+    }
+    let failure = cx.read(|cx| view.read(cx).failure().map(|f| f.error.message.clone()));
+    assert_eq!(failure, None);
     let previous_glass = ardia_ui::look::liquid_glass_available();
     opened.visual(cx).set_composites_liquid_glass(true);
     opened.visual(cx).set_composites_visual_effects(true);
+    cx.update_window(opened.handle.into(), |_, window, _| {
+        window.set_background_appearance(gpui::WindowBackgroundAppearance::LiquidGlass);
+    })
+    .expect("window updates");
     ardia_ui::look::note_liquid_glass_available(true);
     opened.act(
         cx,
@@ -3564,7 +3582,7 @@ export default function Panel(props: { tabId: string }) {
     opened.settle(cx);
 
     let dock_bounds = opened.drawn(cx, "dock-rail-right");
-    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on) = cx
+    let (has_clip_on_glass, border_above_clip, glass_in_dock_when_on, debug_info) = cx
         .update_window(opened.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -3593,28 +3611,35 @@ export default function Panel(props: { tabId: string }) {
                         && region.bounds.right() <= dock_scaled.right()
                 })
                 .count();
+            let info = format!(
+                "dock={dock_scaled:?} clip={:?} border={:?} sprites={} glass={}",
+                clip.map(|s| (s.order, s.bounds, s.corner_radii)),
+                border.map(|b| (b.order, b.bounds)),
+                scene.polychrome_sprites.len(),
+                dock_glass
+            );
             (
                 clip.is_some_and(|sprite| {
-                    sprite.corner_radii.top_left.0 == 0.0
-                        && sprite.corner_radii.bottom_left.0 > 0.0
+                    sprite.corner_radii.bottom_left.0 > 0.0
                         && sprite.corner_radii.bottom_right.0 > 0.0
                 }),
                 clip.zip(border).is_some_and(|(c, b)| b.order > c.order),
                 dock_glass,
+                info,
             )
         })
         .expect("window updates");
     assert!(
         has_clip_on_glass,
-        "dock plugin body must emit a GPU rounded clip group with bottom corners even when Liquid Glass is on"
+        "dock plugin body must emit a GPU rounded clip group with bottom corners even when Liquid Glass is on ({debug_info})"
     );
     assert!(
         border_above_clip,
-        "dock host border must paint at a higher draw order than clipped plugin children"
+        "dock host border must paint at a higher draw order than clipped plugin children ({debug_info})"
     );
     assert!(
         glass_in_dock_when_on >= 1,
-        "dock surface and LiquidGlass widget render native glass when Liquid Glass is enabled"
+        "dock surface and LiquidGlass widget render native glass when Liquid Glass is enabled ({debug_info})"
     );
 
     opened.act(

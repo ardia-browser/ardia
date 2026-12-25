@@ -125,15 +125,17 @@ pub(crate) fn compile(scene: &mut Scene) {
                     continue;
                 }
                 let parent = current(scene, stack);
-                parent.liquid_glass_paints += glass_paints;
                 parent.glass_surface_paints += surface_paints;
                 if !has_drawable {
+                    let mut inserted_glass = 0;
                     for mut region in glass {
                         region.content_mask = region.content_mask.intersect(&shape.bounds);
                         if !region.visible_bounds().is_empty() {
                             parent.insert_liquid_glass(region);
+                            inserted_glass += 1;
                         }
                     }
+                    parent.liquid_glass_paints += glass_paints.saturating_sub(inserted_glass);
                     for mut region in effects {
                         region.content_mask = region.content_mask.intersect(&shape.bounds);
                         if !region.visible_bounds().is_empty() {
@@ -178,35 +180,76 @@ pub(crate) fn compile(scene: &mut Scene) {
                         bounds: Default::default(),
                     },
                 });
-                let order = parent
-                    .polychrome_sprites
-                    .last()
-                    .map_or(0, |sprite| sprite.order);
-                for mut region in glass {
-                    region.order = order;
-                    region.content_mask = region.content_mask.intersect(&shape.bounds);
-                    if !region.visible_bounds().is_empty() {
-                        parent.liquid_glass_regions.push(region);
+                if parent.layer_stack.is_empty() {
+                    parent.liquid_glass_paints += glass_paints;
+                    let order = parent
+                        .polychrome_sprites
+                        .last()
+                        .map_or(0, |sprite| sprite.order);
+                    for mut region in glass {
+                        region.order = order;
+                        region.content_mask = region.content_mask.intersect(&shape.bounds);
+                        if !region.visible_bounds().is_empty() {
+                            parent.liquid_glass_regions.push(region);
+                        }
                     }
-                }
-                for mut region in effects {
-                    region.order = order;
-                    region.content_mask = region.content_mask.intersect(&shape.bounds);
-                    if !region.visible_bounds().is_empty() {
-                        parent.visual_effect_regions.push(region);
+                    for mut region in effects {
+                        region.order = order;
+                        region.content_mask = region.content_mask.intersect(&shape.bounds);
+                        if !region.visible_bounds().is_empty() {
+                            parent.visual_effect_regions.push(region);
+                        }
                     }
-                }
-                for mut view in adopted {
-                    view.order = order;
-                    view.content_mask.bounds = view.content_mask.bounds.intersect(&shape.bounds);
-                    if !view.content_mask.bounds.is_empty() {
-                        parent.adopted_native_views.push(view);
+                    for mut view in adopted {
+                        view.order = order;
+                        view.content_mask.bounds =
+                            view.content_mask.bounds.intersect(&shape.bounds);
+                        if !view.content_mask.bounds.is_empty() {
+                            parent.adopted_native_views.push(view);
+                        }
                     }
-                }
-                for (_, hole) in holes {
-                    let clipped = hole.intersect(&shape.bounds);
-                    if !clipped.is_empty() {
-                        parent.native_holes.push((order, clipped));
+                    for (_, hole) in holes {
+                        let clipped = hole.intersect(&shape.bounds);
+                        if !clipped.is_empty() {
+                            parent.native_holes.push((order, clipped));
+                        }
+                    }
+                } else {
+                    let mut inserted_glass = 0;
+                    for mut region in glass {
+                        region.content_mask = region.content_mask.intersect(&shape.bounds);
+                        if !region.visible_bounds().is_empty() {
+                            parent.insert_liquid_glass(region);
+                            inserted_glass += 1;
+                        }
+                    }
+                    parent.liquid_glass_paints += glass_paints.saturating_sub(inserted_glass);
+                    for mut region in effects {
+                        region.content_mask = region.content_mask.intersect(&shape.bounds);
+                        if !region.visible_bounds().is_empty() {
+                            parent.insert_visual_effect(region);
+                        }
+                    }
+                    if !adopted.is_empty() || !holes.is_empty() {
+                        let fallback_order = parent.primitive_bounds.insert(
+                            shape.bounds,
+                            crate::scene::PrimitiveKind::PolychromeSprite,
+                            crate::scene::PrimitiveKind::PolychromeSprite,
+                        );
+                        for mut view in adopted {
+                            view.order = fallback_order;
+                            view.content_mask.bounds =
+                                view.content_mask.bounds.intersect(&shape.bounds);
+                            if !view.content_mask.bounds.is_empty() {
+                                parent.adopted_native_views.push(view);
+                            }
+                        }
+                        for (_, hole) in holes {
+                            let clipped = hole.intersect(&shape.bounds);
+                            if !clipped.is_empty() {
+                                parent.native_holes.push((fallback_order, clipped));
+                            }
+                        }
                     }
                 }
                 parent.lifted_glass_backings.extend(lifted_backings);
@@ -513,5 +556,85 @@ mod tests {
                 .iter()
                 .any(|sprite| sprite.tile.texture_id.index >= CLIP_TEXTURE_BASE)
         );
+    }
+
+    #[test]
+    fn forced_rounded_clip_with_glass_inside_paint_layer_orders_after_earlier_root_draw() {
+        let build = |with_layer: bool| {
+            let mut scene = Scene::default();
+            let bounds = Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                size: size(ScaledPixels(80.), ScaledPixels(80.)),
+            };
+            let radius = size(ScaledPixels(10.), ScaledPixels(10.));
+            let shape = Shape {
+                bounds,
+                radii: Corners {
+                    top_left: radius,
+                    top_right: radius,
+                    bottom_left: radius,
+                    bottom_right: radius,
+                },
+                force_with_effects: true,
+            };
+            scene.insert_primitive(Quad {
+                bounds,
+                content_mask: ContentMask { bounds },
+                ..Default::default()
+            });
+            if with_layer {
+                scene.push_layer(bounds);
+            }
+            record(&mut scene, ClipOperation::Begin(shape));
+            scene.insert_primitive(Quad {
+                bounds,
+                content_mask: ContentMask { bounds },
+                ..Default::default()
+            });
+            scene.insert_liquid_glass(crate::LiquidGlassRegion {
+                id: 77,
+                bounds,
+                content_mask: bounds,
+                corner_radius: ScaledPixels(10.),
+                style: crate::LiquidGlassStyle::Regular,
+                tint: None,
+                alpha: 1.,
+                group_id: None,
+                order: 0,
+            });
+            record(&mut scene, ClipOperation::End);
+            if with_layer {
+                scene.pop_layer();
+            }
+            scene.insert_primitive(Quad {
+                bounds,
+                content_mask: ContentMask { bounds },
+                ..Default::default()
+            });
+            scene.finish();
+            assert!(scene.fast_rounded_clip.compiled);
+            let early = scene.quads[0].order;
+            let late = scene.quads[1].order;
+            let clip = scene
+                .polychrome_sprites
+                .iter()
+                .find(|sprite| sprite.tile.texture_id.index >= CLIP_TEXTURE_BASE)
+                .expect("clip sprite")
+                .order;
+            let glass = scene
+                .liquid_glass_regions
+                .iter()
+                .find(|region| region.id == 77)
+                .expect("glass region")
+                .order;
+            (early, clip, glass, late)
+        };
+        for with_layer in [false, true] {
+            let (early, clip, glass, late) = build(with_layer);
+            assert!(
+                early < clip && early < glass && glass < late,
+                "with_layer={with_layer}: expected early({early}) < clip({clip}), glass({glass}) < late({late})"
+            );
+        }
     }
 }

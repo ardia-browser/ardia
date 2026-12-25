@@ -1694,6 +1694,7 @@ fn stock_pane_bar(
     });
     let targets = edge_motion::EdgeTargets {
         reserve: plan.trailing.field_right,
+        docks: trailing::dock_panel_edges(c).len(),
         update: update_fit.is_some() && !(tabs_shown && c.state.sidebar_shown(window_id)),
         incognito: shows_incognito_badge(c, pane.owns_incognito),
     };
@@ -1727,9 +1728,6 @@ fn stock_pane_bar(
         .top_0()
         .bottom_0()
         .w(px(width));
-    if let Some(shown) = tab.filter(|_| plan.trailing.items_width > 0.) {
-        controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
-    }
     let mut overflow = PaneOverflow::default();
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(
@@ -1861,6 +1859,9 @@ fn stock_pane_bar(
                 .child(icon(Icon::Incognito, 12., bar.ink.secondary))
                 .child(crate::i18n::t("Incognito")),
         );
+    }
+    if let Some(shown) = tab.filter(|_| plan.trailing.items_width > 0.) {
+        controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
     }
     if let Some(shown) = tab.filter(|_| pane.in_split && width > 0.0) {
         if folded {

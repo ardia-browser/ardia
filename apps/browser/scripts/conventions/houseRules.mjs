@@ -475,6 +475,12 @@ function functionStart(code, at) {
   return -1;
 }
 
+function bodyStart(code, from) {
+  let at = functionStart(code, from);
+  while (at >= 0 && code[at] !== "{") at = functionStart(code, at);
+  return at;
+}
+
 const COLLECTS_OUTPUT = /\b([\w$]+)\s*\.\s*(?:stdout|stderr)\s*(?:\.\s*setEncoding\([^)]*\)\s*)?\.\s*on\(\s*(["'])data\2/g;
 
 export function jsOutputReadAtExit(code, codeAndStrings) {
@@ -483,17 +489,24 @@ export function jsOutputReadAtExit(code, codeAndStrings) {
     const listener = codeAndStrings.indexOf("(", match.index + match[0].lastIndexOf("on"));
     if (!code.slice(listener, closingBracket(code, listener)).includes("+=")) continue;
     const child = match[1].replaceAll("$", "\\$");
-    const declares = new RegExp(`\\b(?:const|let|var)\\s+${child}\\b`);
+    const declares = new RegExp(`\\b(?:const|let|var)\\s+${child}(?![\\w$])`, "g");
     const waitsFor = (event, body) => new RegExp(`(?<![\\w$.])${child}\\s*\\.\\s*(?:on|once)\\(\\s*["']${event}["']|\\bonce\\(\\s*${child}\\s*,\\s*["']${event}["']`).test(body);
-    const bodies = [];
-    for (let at = functionStart(code, match.index); at >= 0; at = functionStart(code, at)) {
-      if (code[at] !== "{") continue;
-      bodies.push({ at, text: codeAndStrings.slice(at, closingBracket(code, at) + 1) });
-      if (declares.test(bodies.at(-1).text)) break;
+    const starts = [...code.matchAll(declares)].map((declared) => bodyStart(code, declared.index));
+    let owner = bodyStart(code, match.index);
+    for (let at = owner; at >= 0; at = bodyStart(code, at)) {
+      if (!starts.includes(at)) continue;
+      owner = at;
+      break;
     }
-    const [inner = { at: -1, text: codeAndStrings }] = bodies;
-    const owner = bodies.find(({ text }) => declares.test(text)) ?? inner;
-    if (waitsFor("exit", owner.text) && !waitsFor("close", owner.text)) found.add(`${owner.at} ${child}`);
+    const end = owner < 0 ? code.length : closingBracket(code, owner) + 1;
+    let text = codeAndStrings.slice(Math.max(owner, 0), end);
+    for (const at of starts) {
+      if (at <= owner || at >= end) continue;
+      const from = at - Math.max(owner, 0);
+      const to = closingBracket(code, at) + 1 - Math.max(owner, 0);
+      text = text.slice(0, from) + " ".repeat(to - from) + text.slice(to);
+    }
+    if (waitsFor("exit", text) && !waitsFor("close", text)) found.add(`${owner} ${child}`);
   }
   return found.size;
 }

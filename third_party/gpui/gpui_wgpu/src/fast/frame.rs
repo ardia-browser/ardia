@@ -54,6 +54,7 @@ pub(crate) struct FrameState {
     tiles: Vec<PathTile>,
     scene_globals: Vec<GlobalParams>,
     masks: Masks,
+    frame_blur: crate::fast::frame_blur::FrameBlur,
     pub(crate) native_view_holes: Option<crate::wgpu_renderer::NativeViewHoles>,
     pub(crate) window_shaped: bool,
 }
@@ -337,6 +338,7 @@ fn record_with(
 ) -> Result<wgpu::SubmissionIndex> {
     state.bind_groups.begin_frame();
     state.depth.begin_frame();
+    state.frame_blur.begin_frame();
 
     // The layer tiles to rasterize before the frame draws them.
     let planned = state
@@ -732,10 +734,11 @@ pub(crate) struct SceneDraw<'a> {
     pub(crate) clip_pass: ClipPass,
 }
 
-enum StepKind {
+pub(crate) enum StepKind {
     /// The scene's opaque rectangles, front to back, writing depth.
     Opaque,
     Batch(PrimitiveBatch),
+    FrameBlur(usize),
 }
 
 struct DrawStep {
@@ -827,33 +830,76 @@ fn collect_steps(
             }
             continue;
         }
+        if let PrimitiveBatch::Quads(range) = batch {
+            quad_cursor += range.len() as u32;
+            crate::fast::frame_blur::split(&scene.quads, range, |kind| {
+                steps.push(DrawStep {
+                    scene: index,
+                    kind,
+                    clip: binding,
+                    depth: (map(0.), map(1.)),
+                    tiles: 0..0,
+                });
+            });
+            continue;
+        }
         let mut tiles = 0..0;
-        let depth = match &batch {
-            PrimitiveBatch::Quads(range) => {
-                quad_cursor += range.len() as u32;
-                (map(0.), map(1.))
-            }
-            batch => {
-                if let PrimitiveBatch::Paths(range) = batch {
-                    let count = scene.paths[range.clone()]
-                        .iter()
-                        .map(gpui::PaintedPath::tile_count)
-                        .sum::<usize>() as u32;
-                    tiles = tile_cursor..tile_cursor + count;
-                    tile_cursor += count;
-                }
-                let depth = map(quad_depth(base + quad_cursor, scale));
-                (depth, depth)
-            }
-        };
+        if let PrimitiveBatch::Paths(range) = &batch {
+            let count = scene.paths[range.clone()]
+                .iter()
+                .map(gpui::PaintedPath::tile_count)
+                .sum::<usize>() as u32;
+            tiles = tile_cursor..tile_cursor + count;
+            tile_cursor += count;
+        }
+        let depth = map(quad_depth(base + quad_cursor, scale));
         steps.push(DrawStep {
             scene: index,
             kind: StepKind::Batch(batch),
             clip: binding,
-            depth,
+            depth: (depth, depth),
             tiles,
         });
     }
+}
+
+fn begin_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    draw: &SceneDraw,
+    depth_view: &wgpu::TextureView,
+    resumes: bool,
+    resumes_later: bool,
+) -> wgpu::RenderPass<'a> {
+    let (color, depth) = if resumes {
+        (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+    } else {
+        (wgpu::LoadOp::Clear(draw.clear), wgpu::LoadOp::Clear(0.0))
+    };
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some(draw.label),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: draw.view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: color,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })],
+        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            view: depth_view,
+            depth_ops: Some(wgpu::Operations {
+                load: depth,
+                store: if resumes_later {
+                    wgpu::StoreOp::Store
+                } else {
+                    wgpu::StoreOp::Discard
+                },
+            }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    })
 }
 
 /// Records the pass that draws `draw.scene` into `draw.view`.
@@ -894,32 +940,29 @@ pub(crate) fn draw_scene(
     );
     let (clip_binding, clip_alignment) = masks.bind(target, draw.clip_pass);
 
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some(draw.label),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: draw.view,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(draw.clear),
-                store: wgpu::StoreOp::Store,
-            },
-            depth_slice: None,
-        })],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: depth_view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(0.0),
-                store: wgpu::StoreOp::Discard,
-            }),
-            stencil_ops: None,
-        }),
-        ..Default::default()
-    });
+    let frame = draw.view.texture();
+    let mut blurs = steps
+        .iter()
+        .filter(|step| matches!(step.kind, StepKind::FrameBlur(_)))
+        .count();
+    let mut pass = begin_pass(encoder, draw, depth_view, false, blurs > 0);
     let mut bound = PassState::default();
     let mut viewport = None;
     for step in steps {
         let upload = &graph.uploads[step.scene];
         let scene = graph.scenes[step.scene].scene;
+        let mut blurred = None;
+        if let StepKind::FrameBlur(index) = step.kind {
+            blurs -= 1;
+            let Some(strip) = crate::fast::frame_blur::Strip::of(&scene.quads[index], frame) else {
+                continue;
+            };
+            drop(pass);
+            blurred = Some(state.frame_blur.copy(target, encoder, frame, &strip));
+            pass = begin_pass(encoder, draw, depth_view, true, blurs > 0);
+            bound = PassState::default();
+            viewport = None;
+        }
         let scene_globals = state.globals.bind_group(step.scene);
         debug_assert!(step.scene < globals.len());
         let clip_offset = step
@@ -943,6 +986,20 @@ pub(crate) fn draw_scene(
                 bound.set_bind_group(&mut pass, 0, scene_globals);
                 bound.set_bind_group(&mut pass, 1, &upload.quads.group);
                 pass.draw(0..4, 0..scene.quads.len() as u32);
+                continue;
+            }
+            StepKind::FrameBlur(index) => {
+                if let Some(view) = &blurred {
+                    draw_batch(
+                        &mut pass,
+                        &mut bound,
+                        scene_globals,
+                        &pipelines.frame_blur,
+                        &upload.quads,
+                        Some(&texture_bind_group("frame_blur_bind_group", view)),
+                        index..index + 1,
+                    );
+                }
                 continue;
             }
             StepKind::Batch(batch) => batch,

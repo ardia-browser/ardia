@@ -35,25 +35,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch_batch(&self, actions: Vec<Action>) {
-        let before = self.store.snapshot();
-        let has_restore = actions
-            .iter()
-            .any(|action| matches!(action, Action::RestoreClosed { .. }));
-        if self.store.dispatch_batch(actions).is_ok() && has_restore {
-            let after = self.store.snapshot();
-            let mut profiles = std::collections::HashSet::new();
-            for (id, tab) in &after.tabs {
-                if !before.tabs.contains_key(id) {
-                    profiles.insert(tab.profile_id.clone());
-                }
-            }
-            for profile in &profiles {
-                self.clear_profile_failures(profile);
-            }
-            if !profiles.is_empty() && self.side.is_owner() && self.is_started() {
-                self.reconcile();
-            }
-        }
+        super::new_tab::dispatch_batch(self, actions);
     }
 
     fn tabs_safe_to_clean_up(&self, tabs: Vec<TabId>) -> Vec<TabId> {

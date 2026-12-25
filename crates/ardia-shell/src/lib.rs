@@ -3,6 +3,7 @@ pub mod diagnostics;
 pub mod dts;
 pub mod engine;
 pub mod host_module;
+pub mod live_zoom;
 pub mod loader;
 pub mod materialize;
 pub mod quickjs;

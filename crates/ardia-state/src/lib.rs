@@ -27,6 +27,7 @@ pub mod group_panel;
 pub mod group_unload;
 pub mod groups;
 pub mod history;
+pub use ardia_browsing_core::history_index;
 pub use ardia_omnibox::host_idn;
 pub mod ids;
 pub mod import;

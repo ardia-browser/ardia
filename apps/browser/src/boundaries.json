@@ -4034,6 +4034,17 @@
         "crates/ardia-sync/src/cloud_folders.rs#dropbox_info_parser_bounds_size_and_rejects_traversal_and_control_bytes"
       ],
       "detected": false
+    },
+    {
+      "id": "page:history-full-text-extract",
+      "source": "page",
+      "guard": "Opt-in local full-text history indexing runs only when historyFullTextEnabled is true (off by default), skips incognito windows, internal/file/userinfo URLs, and excluded hosts using the browser-trusted tab URL before and after extraction, runs inside an isolated renderer world (ardia-history-index on Chromium, isolated world on WebKit) skipping non-HTML/text MIME types, HTTP >= 400 pages, no-store meta tags, password forms, and form input values, caps extraction at 4000 text nodes and 128 KiB UTF-8 text (MAX_RAW_PAYLOAD_BYTES = 256 KiB before parse), strips control characters in parse_extracted_page, drops excess jobs on a bounded queue without blocking the UI thread, and seals all stored payloads and search tokens locally with AES-256-GCM and keyed HMAC tags using a device-local non-synced key",
+      "checks": [
+        "crates/ardia-app/src/history_index.rs#parse_extracted_page",
+        "crates/ardia-app/src/history_index.rs#untrusted_extract_payloads_are_validated_and_capped",
+        "crates/ardia-app/src/history_index.rs#webkit_extract_script_satisfies_page_script_guard"
+      ],
+      "detected": false
     }
   ]
 }

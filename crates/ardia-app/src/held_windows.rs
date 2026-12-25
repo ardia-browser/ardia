@@ -135,6 +135,18 @@ impl AppCoordinator {
     pub(crate) fn dispatch_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
         self.forget_pages_deleted_by(&action);
         self.forget_closed_pages_deleted_by(&action);
+        match &action {
+            Action::MoveTabsToProfile { tabs, .. } | Action::DropTabsInProfile { tabs, .. } => {
+                self.cancel_history_index_captures(tabs);
+            }
+            Action::RemoveHistory { profile, url } => {
+                self.purge_history_index_urls(profile, std::slice::from_ref(url));
+            }
+            Action::RemoveHistoryPages { profile, urls } => {
+                self.purge_history_index_urls(profile, urls);
+            }
+            _ => {}
+        }
         if !self.holds_windows() {
             return self.commit_action(action);
         }

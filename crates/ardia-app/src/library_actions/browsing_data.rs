@@ -222,10 +222,36 @@ impl AppCoordinator {
             if let Some(guard) = clear_guard.as_mut() {
                 guard.finish(request.site_data, request.history);
             }
+            let mut index_cleared = true;
             if request.history
                 && engine_cleared != Some(false)
                 && let Some(me) = me.upgrade()
             {
+                let affected_urls: Vec<String> = visits
+                    .as_deref()
+                    .map(|history| {
+                        history
+                            .entries()
+                            .filter(|entry| match request.since {
+                                Some(since) => entry
+                                    .visit_times
+                                    .iter()
+                                    .any(|&t| t >= since && t <= request.started_at),
+                                None => true,
+                            })
+                            .map(|entry| entry.url.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                index_cleared = me
+                    .purge_history_index_range(
+                        &profile,
+                        request.since,
+                        request.started_at,
+                        &affected_urls,
+                    )
+                    .await
+                    .unwrap_or(false);
                 me.forget_cleared_closed_pages(&profile, &request, visits.as_deref());
                 me.dispatch_quietly(Action::ClearHistory {
                     profile,
@@ -238,7 +264,8 @@ impl AppCoordinator {
                 Some(cleared) => cleared.await.unwrap_or(false),
                 None => false,
             };
-            let complete = engine_cleared != Some(false) && !held_back && icons_cleared;
+            let complete =
+                engine_cleared != Some(false) && !held_back && icons_cleared && index_cleared;
             if engine_cleared.is_some() {
                 ardia_telemetry::counts::add_for(
                     consent.as_ref(),

@@ -220,6 +220,7 @@ pub struct AppCoordinator {
     pub(crate) file_arms: Arc<crate::file_arms::FileArms>,
     pub(crate) retiring_owner: u64,
     pub(crate) suggest_pacer: Arc<Mutex<ardia_state::omnibox::suggest_pace::SuggestPacer>>,
+    pub(crate) history_index: Mutex<crate::history_index::HistoryIndexHost>,
 }
 
 impl Drop for AppCoordinator {
@@ -276,6 +277,7 @@ impl AppCoordinator {
             ),
             retiring_owner: crate::webkit::retiring::next_owner(),
             suggest_pacer: Arc::default(),
+            history_index: Mutex::default(),
             store,
             backend,
             config,

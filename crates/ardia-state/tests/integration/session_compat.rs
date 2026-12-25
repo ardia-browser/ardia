@@ -64,6 +64,9 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
             ("pipCaptionWeight", json!("medium")),
             ("pipCaptionPosition", json!("bottom")),
             ("pipCaptionLines", json!(2)),
+            ("historyFullTextEnabled", json!(false)),
+            ("historyFullTextRetentionDays", json!(30)),
+            ("historyFullTextExcludedSites", json!([])),
         ] {
             settings.entry(key).or_insert(value);
         }

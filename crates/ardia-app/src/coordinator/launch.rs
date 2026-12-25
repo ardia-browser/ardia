@@ -132,6 +132,9 @@ impl AppCoordinator {
         crate::system_probe::note_instance(self.config.scratch);
         self.load_app_icon();
         self.after_first_windows(AppCoordinator::restore_app_icon);
+        self.after_first_windows(|app| {
+            app.sync_history_index_settings(&app.store().snapshot().settings);
+        });
         self.after_first_windows(|_| crate::system_probe::prewarm_login_item());
         let launch_consent = crate::counted::token();
         self.after_first_windows(move |_| {

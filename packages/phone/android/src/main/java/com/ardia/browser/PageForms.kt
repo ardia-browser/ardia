@@ -114,11 +114,14 @@ internal class PageForms(private val later: (Long, Runnable) -> Unit) {
     return [...data].map(([name, value]) => typeof value === "string" ? [name, value] : [name, value.name, value.size]);
   };
   const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+  const kind = (post) => [post.type, post.target, post.entries];
   const settle = () => {
     if (last && last.data) {
       const entries = copy(last.data);
       if (same(entries, last.seen)) last.entries = entries;
       last.data = null;
+      if (last.before && !same(kind(last.before), kind(last))) last.unsure = true;
+      last.before = null;
     }
     for (const { post, data } of doubts.splice(0)) if (data && !same(copy(data), post.entries)) post.unsure = true;
   };
@@ -168,7 +171,8 @@ internal class PageForms(private val later: (Long, Runnable) -> Unit) {
       post.type = (by && by.formEnctype) || read(form, "enctype");
       post.target = by && by.hasAttribute("formtarget") ? by.formTarget : read(form, "target");
       post.charset = read(form, "acceptCharset") || document.characterSet;
-      post.unsure = Boolean(before && before.url === post.url && (before.unsure || before.target !== post.target || before.event.eventPhase !== 0));
+      post.before = before && before.url === post.url ? before : null;
+      post.unsure = Boolean(post.before && (before.unsure || before.event.eventPhase !== 0));
       last = post;
       afterOthers("formdata", event, () => { post.seen = copy(event.formData); }, settle);
       say("posts " + number + " " + post.url);
@@ -189,7 +193,7 @@ internal class PageForms(private val later: (Long, Runnable) -> Unit) {
       settle();
       if (last && String(last.number) === asked) {
         const post = last;
-        last = null;
+        last = post.unsure ? post : null;
         const body = post.entries && !post.unsure ? encode(post, boundary) : null;
         if (body !== null && body.length <= $MAX_BODY_CHARS) answer = " " + post.type + " " + body;
       }

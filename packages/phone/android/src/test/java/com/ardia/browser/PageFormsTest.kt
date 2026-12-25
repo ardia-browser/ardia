@@ -159,8 +159,15 @@ class PageFormsTest {
             }
             for (name in listOf(
                 "scripted", "scriptedAfterClick", "cancelled", "untrustedSubmit", "untrustedFormdata", "editedThenBuilt", "otherBuilt", "onlyBuilt", "editedBeforeTheCopy",
-                "twoTargets", "nested", "removedByHandler", "hiddenForm", "olderNumber", "tooBig",
+                "twoTargets", "twoTypes", "nested", "removedByHandler", "hiddenForm", "olderNumber", "tooBig",
             )) assertEquals(name, "", seen.getString(name))
+            for ((name, orders) in listOf("overlapOfTwo" to 11_998, "overlapOfEqual" to 11_998, "overlapOfThree" to 323, "overlapThenEqual" to 323)) {
+                val found = seen.getJSONObject(name)
+                assertEquals("$name $found", 0, found.getInt("wrong"))
+                assertEquals("$name $found", orders, found.getInt("orders"))
+                assertTrue("$name $found", found.getInt("right") > 0)
+            }
+            assertEquals("|$urlencoded month=1", seen.getString("afterLeavingAnOverlap"))
             assertTrue(seen.getBoolean("submitUntouched"))
             assertEquals(0, seen.getInt("listenersLeft"))
             assertEquals(2, seen.getInt("mostRead"))
@@ -241,7 +248,9 @@ const ask = (which) => {
   shown = which || (posted.filter((text) => text.startsWith("ardiaForm:posts ")).pop() || "- " + shown).split(" ")[1];
   posted.length = 0;
   heard.forEach((listener) => listener({ data: "ardiaForm:ask tok " + shown + " edge" }));
-  return posted[0].slice("ardiaForm:form tok".length).slice(1);
+  const answer = posted[0].slice("ardiaForm:form tok".length).slice(1);
+  fire({ type: "pagehide" });
+  return answer;
 };
 const button = (given) => ({ formMethod: "", formEnctype: "", formAction: "https://a.example/page", hasAttribute: (name) => name in given, ...given });
 const a = [["a", "1"]];
@@ -317,6 +326,9 @@ seen.untrustedFormdata = ask();
 click(form({ target: "one" }));
 click(form({ target: "two" }));
 seen.twoTargets = ask();
+click(form({ enctype: "multipart/form-data" }));
+click(form({}));
+seen.twoTypes = ask();
 listen("formdata", () => click(other), { once: true });
 click(form({}));
 seen.nested = ask();
@@ -349,6 +361,62 @@ build(edited);
 tasks();
 seen.listenersLeft = listeners.length - before;
 seen.submitUntouched = HTMLFormElement.prototype.submit === nativeSubmit;
+const overlap = (months, choices, quick) => {
+  fire({ type: "pagehide" });
+  tasks();
+  posted.length = 0;
+  const asks = [];
+  const answers = [];
+  const wasPosted = new Set();
+  let frame = null;
+  let [sent, requested, downloaded] = [0, 0, 0];
+  const options = [];
+  const deliver = () => {
+    const [kind, first, ...rest] = posted.shift().slice("ardiaForm:".length).split(" ");
+    if (kind === "posts") frame = first;
+    if (kind === "form" && rest.length) answers.push({ month: months[Number(first)], body: rest[1] });
+  };
+  const download = () => {
+    const at = downloaded++;
+    if (wasPosted.delete(url) && frame) asks.push("ardiaForm:ask " + at + " " + frame + " edge");
+    frame = null;
+  };
+  for (let step = 0; ; step++) {
+    if (quick) while (posted.length || timers.length) posted.length ? deliver() : tasks();
+    const enabled = [
+      sent < months.length && (() => { click(form({ entries: [["month", months[sent++]]] })); }),
+      posted.length && deliver,
+      requested < sent && (() => { requested++; wasPosted.add(url); }),
+      downloaded < requested && download,
+      asks.length && (() => { const data = asks.shift(); heard.forEach((listener) => listener({ data })); }),
+      timers.length && tasks,
+    ].filter(Boolean);
+    if (!enabled.length) return { options, answers };
+    options.push(enabled.length);
+    enabled[choices[step] || 0]();
+  }
+};
+const everyOrder = (months, quick = false) => {
+  const found = { orders: 0, right: 0, wrong: 0 };
+  let choices = [];
+  while (choices) {
+    const { options, answers } = overlap(months, choices, quick);
+    found.orders++;
+    for (const { month, body } of answers) found[body === "month=" + month ? "right" : "wrong"]++;
+    const next = options.map((_, step) => choices[step] || 0);
+    while (next.length && next[next.length - 1] + 1 >= options[next.length - 1]) next.pop();
+    if (next.length) next[next.length - 1]++;
+    choices = next.length ? next : null;
+  }
+  return found;
+};
+seen.overlapOfTwo = everyOrder(["1", "2"]);
+seen.overlapOfEqual = everyOrder(["1", "1"]);
+seen.overlapOfThree = everyOrder(["1", "2", "3"], true);
+seen.overlapThenEqual = everyOrder(["1", "2", "2"], true);
+click(form({}));
+click(form({ entries: [["month", "2"]] }));
+seen.afterLeavingAnOverlap = [ask(), (click(form({})), ask())].join("|");
 console.log(JSON.stringify(seen));
 """.trimIndent()
 }

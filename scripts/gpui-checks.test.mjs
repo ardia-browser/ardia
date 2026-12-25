@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,7 +119,7 @@ test("a Mac without a Metal compiler builds Metal crates with gpui_macos runtime
     const result = run(["--crates", crate, "clippy"]);
     const line = onlyCall(result, "cargo clippy");
     assert.ok(featuresOf(line).includes("gpui_macos/runtime_shaders"), line);
-    assert.match(line, new RegExp(`-p ${crate} --features \\S+ --all-targets -- -D warnings$`));
+    assert.match(line, new RegExp(`-p ${crate} -p ardia-test-features --features \\S+ --all-targets -- -D warnings$`));
     assert.match(result.stderr, /no Metal compiler \(xcrun metal fails\)/);
   }
   const workspace = onlyCall(run(["check"]), "cargo check");
@@ -145,7 +146,7 @@ test("a Mac without a Metal compiler passes no feature to crates that never buil
     assert.doesNotMatch(line, /--features/, crates);
   }
   const mixed = onlyCall(run(["--crates", "ardia-state,ardia-ui", "clippy"]), "cargo clippy");
-  assert.match(mixed, /^cargo clippy --locked --no-deps -p ardia-state -p ardia-ui --features gpui_macos\/runtime_shaders,gpui_platform\/runtime_shaders --all-targets/);
+  assert.match(mixed, /^cargo clippy --locked --no-deps -p ardia-state -p ardia-ui -p ardia-test-features --features gpui_macos\/runtime_shaders,gpui_platform\/runtime_shaders --all-targets/);
 });
 
 test("the test step builds and runs with the same runtime shader features", () => {
@@ -153,7 +154,7 @@ test("the test step builds and runs with the same runtime shader features", () =
   assert.equal(result.status, 0, result.stderr);
   const tests = result.cargo.filter((line) => line.startsWith("cargo test"));
   assert.ok(tests.length >= 3, result.calls.join("\n"));
-  for (const line of tests) assert.match(line, /-p ardia-ui --features gpui_macos\/runtime_shaders,gpui_platform\/runtime_shaders( |$)/, line);
+  for (const line of tests) assert.match(line, /-p ardia-ui -p ardia-test-features --features gpui_macos\/runtime_shaders,gpui_platform\/runtime_shaders( |$)/, line);
   const state = run(["--crates", "ardia-state", "test"]);
   assert.equal(state.status, 0, state.stderr);
   for (const line of state.cargo.filter((entry) => entry.startsWith("cargo test"))) assert.doesNotMatch(line, /--features/, line);
@@ -193,16 +194,16 @@ test("the macOS app test group runs the built dispatcher once per case and keeps
 });
 
 test("the macOS attached and dialogs harnesses get the features too", () => {
-  assert.equal(onlyCall(run(["attached"]), "cargo test"), "cargo test --locked -p gpui_platform --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --test attached_macos");
-  assert.equal(onlyCall(run(["dialogs"]), "cargo test"), "cargo test --locked -p ardia-app --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --test macos_harnesses -- quit_question_attached");
+  assert.equal(onlyCall(run(["attached"]), "cargo test"), "cargo test --locked -p gpui_platform -p ardia-test-features --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --test attached_macos");
+  assert.equal(onlyCall(run(["dialogs"]), "cargo test"), "cargo test --locked -p ardia-app -p ardia-test-features --features gpui_macos/runtime_shaders,gpui_platform/runtime_shaders --test macos_harnesses -- quit_question_attached");
 });
 
-test("a Mac with a Metal compiler runs exactly the commands it ran before", () => {
+test("a Mac with a Metal compiler passes no shader feature", () => {
   const expected = {
-    "--crates ardia-ui clippy": "cargo clippy --locked --no-deps -p ardia-ui --all-targets -- -D warnings",
+    "--crates ardia-ui clippy": "cargo clippy --locked --no-deps -p ardia-ui -p ardia-test-features --all-targets -- -D warnings",
     check: "cargo check --locked --workspace --all-targets",
-    attached: "cargo test --locked -p gpui_platform --test attached_macos",
-    dialogs: "cargo test --locked -p ardia-app --test macos_harnesses -- quit_question_attached",
+    attached: "cargo test --locked -p gpui_platform -p ardia-test-features --test attached_macos",
+    dialogs: "cargo test --locked -p ardia-app -p ardia-test-features --test macos_harnesses -- quit_question_attached",
   };
   for (const [args, command] of Object.entries(expected)) {
     const result = run(args.split(" "), { metal: true });
@@ -214,6 +215,27 @@ test("a Mac with a Metal compiler runs exactly the commands it ran before", () =
   const tests = run(["--crates", "ardia-ui", "test"], { metal: true });
   assert.equal(tests.status, 0, tests.stderr);
   for (const line of tests.cargo.filter((entry) => entry.startsWith("cargo test"))) assert.doesNotMatch(line, /--features/, line);
+});
+
+test("on a Mac outside CI every scoped step shares the workspace's features, so the next crate reuses the gpui already built (#16543)", () => {
+  const build = join(root, "shared-build.json");
+  const message = (name, kind, executable = join(bin, name)) => JSON.stringify({ reason: "compiler-artifact", target: { name, kind: [kind] }, executable });
+  writeFileSync(build, [message("scale", "test"), message("ardia_ui", "lib"), message("integration", "test"), message("unbuilt", "test", null), "not json"].join("\n"));
+  const scoped = [["--crates", "ardia-ui", "clippy"], ["--crates", "ardia-ui", "test"], ["--crates", "ardia-state,ardia-ui", "test"], ["clippy"], ["attached"], ["dialogs"]];
+  for (const args of scoped) {
+    const mac = run(args, { metal: true, env: { FAKE_BUILD: build } });
+    assert.equal(mac.status, 0, mac.stderr);
+    assert.ok(mac.cargo.length > 0, args.join(" "));
+    for (const line of mac.cargo) assert.equal(line.match(/-p ardia-test-features(?= |$)/g)?.length, 1, `${args.join(" ")}: ${line}`);
+  }
+  const tests = run(["--crates", "ardia-ui", "test"], { metal: true, env: { FAKE_BUILD: build } }).cargo;
+  assert.ok(tests.some((line) => line.endsWith("--bins --test integration --test scale")), `only the tests that were built, since \`--test *\` also names one of ardia-test-features that needs a feature:\n${tests.join("\n")}`);
+  assert.ok(tests.every((line) => !line.includes("--test *")), tests.join("\n"));
+  const named = onlyCall(run(["--crates", "ardia-app,ardia-test-features", "clippy"], { metal: true }), "cargo clippy");
+  assert.equal(named, "cargo clippy --locked --no-deps -p ardia-app -p ardia-test-features --all-targets -- -D warnings");
+  for (const elsewhere of [{ os: "Linux" }, { metal: true, env: { CI: "1" } }]) {
+    for (const line of run(["--crates", "ardia-ui", "clippy", "test"], elsewhere).cargo) assert.doesNotMatch(line, /ardia-test-features/, line);
+  }
 });
 
 test("Linux never asks for xcrun and passes no extra feature", () => {
@@ -247,7 +269,7 @@ test("steps that compile nothing never probe for the Metal compiler", () => {
 
 test("GPUI_CHECKS_RUNTIME_SHADERS overrides the probe either way", () => {
   const off = run(["--crates", "ardia-ui", "clippy"], { env: { GPUI_CHECKS_RUNTIME_SHADERS: "0" } });
-  assert.equal(onlyCall(off, "cargo clippy"), "cargo clippy --locked --no-deps -p ardia-ui --all-targets -- -D warnings");
+  assert.equal(onlyCall(off, "cargo clippy"), "cargo clippy --locked --no-deps -p ardia-ui -p ardia-test-features --all-targets -- -D warnings");
   assert.deepEqual(off.calls.filter((line) => line.startsWith("xcrun")), []);
   const on = run(["--crates", "ardia-ui", "clippy"], { os: "Linux", metal: true, env: { GPUI_CHECKS_RUNTIME_SHADERS: "1" } });
   assert.deepEqual(featuresOf(onlyCall(on, "cargo clippy")), ["gpui_macos/runtime_shaders", "gpui_platform/runtime_shaders"]);
@@ -259,6 +281,19 @@ test("a failed cargo metadata stops the run instead of building without the feat
   assert.match(result.stderr, /cargo metadata failed, so the runtime_shaders features for ardia-ui are unknown/);
   assert.deepEqual(result.cargo, []);
 });
+
+const unitsOf = (args) => {
+  const graph = spawnSync("cargo", [...args, "-Z", "unstable-options", "--unit-graph", "--locked", "--offline", "--target", "aarch64-apple-darwin"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, env: { ...hostEnv(), RUSTC_BOOTSTRAP: "1" } });
+  assert.equal(graph.status, 0, graph.stderr);
+  const { units, roots } = JSON.parse(graph.stdout);
+  const ids = [];
+  const id = (index) => (ids[index] ??= createHash("sha256").update(JSON.stringify([
+    units[index].pkg_id, units[index].target, units[index].profile, units[index].platform, units[index].mode, units[index].features,
+    units[index].dependencies.map((unit) => id(unit.index)).sort(),
+  ])).digest("hex"));
+  return { units: new Map(units.map((unit, index) => [id(index), unit])), roots: roots.map((index) => units[index].pkg_id) };
+};
+const nameOf = (pkg) => pkg.split("#")[0].split("/").pop();
 
 const realCargo = spawnSync("cargo", ["metadata", "--locked", "--offline", "--format-version", "1"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, env: hostEnv() });
 const offlineWorkspace = realCargo.status === 0 ? false : "needs cargo and this workspace's dependencies already fetched";
@@ -290,6 +325,28 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
   }
 });
 
+test("Cargo plans nothing for a crate that a whole-workspace build doesn't have, and ardia-test-features adds no target or dependent of its own", { skip: offlineWorkspace || (process.platform !== "darwin" && "compares a Mac's host features") }, () => {
+  for (const step of [["test", "--no-run"], ["check", "--all-targets"]]) {
+    const workspace = unitsOf([...step, "--workspace"]).units;
+    for (const crate of ["ardia-state", "ardia-ui", "ardia-app"]) {
+      const { units, roots } = unitsOf([...step, "-p", crate, "-p", "ardia-test-features"]);
+      const missing = [...units].filter(([id]) => !workspace.has(id)).map(([, unit]) => nameOf(unit.pkg_id));
+      assert.deepEqual([...new Set(missing)], [], `${step[0]} ${crate} would compile these again`);
+      assert.deepEqual([...new Set(roots.map(nameOf))], [crate], `${step[0]} ${crate} must not also build ardia-test-features, which pulls in every crate above the one that changed`);
+    }
+  }
+});
+
+test("every target of ardia-test-features needs a feature, so selecting it never compiles the crates it depends on", () => {
+  const folder = join(repo, "crates", "ardia-test-features");
+  const targets = readFileSync(join(folder, "Cargo.toml"), "utf8").split(/^(?=\[)/m).filter((table) => /^\[\[(example|test|bench|bin)\]\]/.test(table));
+  const named = targets.map((table) => /^name = "([^"]+)"$/m.exec(table)?.[1]);
+  for (const table of targets) assert.match(table, /^required-features = \["[\w-]+"/m, table);
+  for (const kind of ["examples", "tests", "benches", "src"]) {
+    const files = existsSync(join(folder, kind)) ? readdirSync(join(folder, kind)).map((file) => file.replace(/\.rs$/, "")) : [];
+    assert.deepEqual(files.filter((file) => !named.includes(file)), [], `Cargo.toml must name each file of ${kind}/ with required-features`);
+  }
+});
 
 test("lint starts with the size rule for agents, leaves it to the pull request's own checks in CI, and names a test that exists", () => {
   const name = /^structure_rule="\^(.+)\$"$/m.exec(readFileSync(join(repo, "scripts", "gpui-checks.sh"), "utf8"))[1];

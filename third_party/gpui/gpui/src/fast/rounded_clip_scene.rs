@@ -231,11 +231,7 @@ pub(crate) fn compile(scene: &mut Scene) {
                         }
                     }
                     if !adopted.is_empty() || !holes.is_empty() {
-                        let fallback_order = parent.primitive_bounds.insert(
-                            shape.bounds,
-                            crate::scene::PrimitiveKind::PolychromeSprite,
-                            crate::scene::PrimitiveKind::PolychromeSprite,
-                        );
+                        let fallback_order = parent.primitive_bounds.insert(shape.bounds);
                         for mut view in adopted {
                             view.order = fallback_order;
                             view.content_mask.bounds =

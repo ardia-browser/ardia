@@ -3274,6 +3274,7 @@
   let smallScrollers = new WeakMap();
   let lastWheelAt = -1e9;
   const noteWheel = (e) => {
+    if (!e.isTrusted) return;
     const now = performance.now();
     if (now - lastWheelAt > WHEEL_GESTURE_GAP_MS) smallScrollers = new WeakMap();
     lastWheelAt = now;

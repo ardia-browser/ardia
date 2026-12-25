@@ -344,7 +344,7 @@
     {
       "id": "chromium-page-message:scrollDirectionAsk",
       "source": "page",
-      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again",
+      "guard": "Main frame only; a page back from the cache or out of a prerender sends it after a trusted pageshow or prerenderingchange. No payload is read: the app answers that same tab with one boolean, the user's Hide toolbar while scrolling setting, and changes nothing else, so a repeat only gets the same answer again. The Linux engine drops it, as it does every kind it does not know",
       "checks": [
         "crates/ardia-app/src/events_pump.rs#page_scroll_direction::ASK && message.main_frame",
         "crates/ardia-app/src/page_scroll_direction.rs#fn a_page_back_from_the_cache_or_a_prerender_gets_the_setting_as_it_is_now",
@@ -394,7 +394,7 @@
       "id": "page-script-message-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
-      "count": 34,
+      "count": 36,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]
@@ -520,7 +520,8 @@
     {
       "id": "page-script-listener:mousemove",
       "source": "page",
-      "guard": "isTrusted checked; hover state only (the Linux copy; the Mac script adds its mousemove listener from a list, counted as computed)"
+      "guard": "isTrusted checked; hover state only. Both copies add it from a list, counted as computed, and only while the toolbar hides on scroll",
+      "detected": false
     },
     {
       "id": "page-script-listener:mouseup",
@@ -709,9 +710,9 @@
     {
       "id": "page-script-listener:wheel",
       "source": "page",
-      "guard": "The Linux page script accepts only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
+      "guard": "Both page scripts accept only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
       "checks": [
-        "crates/ardia-engine/tests/page_script.test.mjs#Linux ignores synthetic wheel input before a programmatic scroll"
+        "crates/ardia-engine/tests/page_script.test.mjs#synthetic wheel input before a programmatic scroll counts for nothing"
       ]
     },
     {
@@ -727,7 +728,7 @@
       "id": "page-script-listener-count:packages/ardiacore/ios/page_script.js",
       "source": "page",
       "guard": "The copy the Linux engine compiles in. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 65,
+      "count": 64,
       "checks": [
         "packages/ardiacore/ios/page_script.js"
       ]

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import baseline from "./gpui-invariants-baseline.json" with { type: "json" };
 import windowReaders from "./gpui-window-readers.json" with { type: "json" };
 import appThreadTests from "./gpui-app-thread-tests.json" with { type: "json" };
+import "./lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readCache = new Map();

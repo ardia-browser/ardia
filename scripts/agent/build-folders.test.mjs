@@ -70,21 +70,22 @@ test("incremental caches nothing used for 6 h go, for every profile, and nothing
   assert.equal(pruneIncremental(target, { measure: () => null }).folders, 0, "a clone of an old snapshot counts from when it was made, whatever its times say");
   assert.deepEqual(pruneIncremental(target, { now: Date.now() + 7 * HOUR, measure: () => null }), { folders: 2, unique: null });
   assert.deepEqual([...idle, ...kept].map((dir) => fs.existsSync(path.join(dir, "s-1", "dep-graph.bin"))), [false, false, true, true, true]);
-  const versions = (profile) => Array.from({ length: 8 }, (_, age) => unitIn(...profile, "incremental", `ui-${age}`));
-  const own = versions(["debug"]);
-  const nested = versions(["other", "debug"]);
+});
+
+test("the daily tidy deletes only what newer builds replaced, and nothing of a target nested in this one", () => {
+  const { target, unitIn } = incrementalTarget();
+  const versions = (...profile) => Array.from({ length: 8 }, (_, age) => unitIn(...profile, "incremental", `ui-${age}`));
+  const own = versions("debug");
+  const others = [...versions("other", "debug"), unitIn("debug", "incremental", "state-2def")];
   for (const name of ["other/.rustc_info.json", "other/debug/.cargo-lock", "debug/tool/CACHEDIR.TAG"]) write(path.join(target, name), "");
-  const replaced = ["debug/build/ui/h/out", "debug/tool/debug/build/ui/h/out"].map((out) => {
-    for (const generation of ["old", "new"]) write(path.join(target, out, object(generation)));
-    write(path.join(target, out, unit), `/t/${object("new")}\0`);
-    return path.join(target, out, object("old"));
-  });
-  const usedAt = (hoursOf) => (dir) => ({ mtimeMs: hoursOf(Number(/ui-(\d)/.exec(dir)?.[1] ?? 0)) * HOUR, ctimeMs: 0, birthtimeMs: 0 });
-  assert.deepEqual(supersededCaches(path.join(target, "debug"), { statOf: usedAt((age) => 100 - age / 2) }), [], "eight variants in use on one day all stay");
-  assert.deepEqual(supersededCaches(path.join(target, "debug"), { statOf: (dir) => usedAt(() => (dir.includes("ui-") ? 1 : 100))(dir) }), [], "caches used at the same moment didn't replace each other");
-  assert.deepEqual(tidyTarget(target, { statOf: usedAt((age) => 100 - age * 4) }), { objects: 1, caches: 2 }, "a night's rest alone removes nothing; a seventh older version goes");
+  const replaced = [stale(target), stale(path.join(target, "debug", "tool"))];
+  const usedAt = (hoursOf) => (dir) => ({ mtimeMs: hoursOf(Number(/ui-(\d)/.exec(dir)?.[1] ?? 0)) * HOUR, ctimeMs: 0, birthtimeMs: 0, isDirectory: () => true });
+  const superseded = (statOf) => supersededCaches(path.join(target, "debug"), { statOf });
+  assert.deepEqual(superseded(usedAt((age) => 100 - age / 2)), [], "eight variants in use on one day all stay");
+  assert.deepEqual(superseded((dir) => usedAt(() => (dir.includes("ui-") ? 1 : 100))(dir)), [], "caches used at the same moment didn't replace each other");
+  assert.deepEqual(tidyTarget(target, { statOf: usedAt((age) => 100 - age * 4) }), { objects: 1, caches: 2 }, "age counts from the newest cache, not from now");
   assert.deepEqual(replaced.map((file) => fs.existsSync(file)), [false, true], "a target inside a profile keeps its own objects");
-  assert.deepEqual([...own, ...nested, ...kept].filter((dir) => !fs.existsSync(dir)), own.slice(6));
+  assert.deepEqual([...own, ...others].filter((dir) => !fs.existsSync(dir)), own.slice(6));
 });
 
 test("--prune drops old incremental caches and says so, and leaves them while cargo holds the folder", { skip: !onMac && "needs lsof and lockf" }, () => {
@@ -230,4 +231,47 @@ test("--prune refuses a folder that isn't a cargo target, and skips a missing or
   assert.equal(fs.existsSync(old), true);
   fs.mkdirSync(path.join(home, "empty"));
   for (const name of ["empty", "missing"]) assert.equal(prune(path.join(home, name)).status, 0);
+});
+
+test("locked cargo's tidy runs once a day, an hour after a busy folder, and never where it doesn't belong", { skip: !onMac && "needs lsof, flock and BSD touch" }, () => {
+  const home = fresh();
+  const seedHelper = path.join(path.dirname(cli), "..", "lib", "warm-seed.sh");
+  const tidy = (dir, extra = {}) => {
+    const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: dir, ARDIA_WARM_ROOT: path.join(home, "warm"), ...extra };
+    for (const name of ["CI", "ARDIA_TIDY_TARGET"]) if (!(name in extra)) delete env[name];
+    const result = spawnSync("bash", ["-c", '. "$1" && ardia_tidy_target', "bash", seedHelper], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stderr;
+  };
+  const stampOf = (dir) => path.join(dir, ".ardia-tidied");
+  const ageMinutes = (dir) => (Date.now() - fs.lstatSync(stampOf(dir)).mtimeMs) / 60_000;
+  const dir = folder(home, "worktree/target");
+  const lock = path.join(dir, "debug", ".cargo-lock");
+  write(lock, "");
+  const old = stale(dir);
+  for (const off of [{ ARDIA_TIDY_TARGET: "0" }, { CI: "1" }]) assert.equal(tidy(dir, off), "");
+  assert.equal(fs.existsSync(stampOf(dir)), false);
+  withKernelLock(lock, () => assert.equal(tidy(dir), ""));
+  assert.equal(fs.existsSync(old), true);
+  assert.ok(ageMinutes(dir) > 1378 && ageMinutes(dir) < 1382, "the next try is an hour away");
+  fs.utimesSync(stampOf(dir), 1, 1);
+  assert.match(tidy(dir), /removed 1 debug objects and 0 incremental caches/);
+  assert.equal(fs.existsSync(old), false);
+  stale(dir);
+  assert.equal(tidy(dir), "", "once a day");
+  assert.equal(fs.existsSync(old), true);
+  const kept = path.join(home, "kept.txt");
+  write(kept, "mine");
+  fs.rmSync(stampOf(dir));
+  fs.symlinkSync(kept, stampOf(dir));
+  fs.lutimesSync(stampOf(dir), 1, 1);
+  assert.match(tidy(dir), /removed 1 debug objects/);
+  assert.equal(fs.readFileSync(kept, "utf8"), "mine", "a linked stamp is replaced, never written through");
+  for (const name of ["ardia/target/agent-run-cargo-build-1", "warm/test"]) {
+    const skipped = folder(home, name);
+    const object = stale(skipped);
+    write(path.join(skipped, "debug", ".cargo-lock"), "");
+    assert.equal(tidy(skipped), "");
+    assert.deepEqual([fs.existsSync(object), fs.existsSync(stampOf(skipped))], [true, false], name);
+  }
 });

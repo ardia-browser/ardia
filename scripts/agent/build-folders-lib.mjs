@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { LockUnavailableError, withKernelLock } from "../lib/worktree-deps.mjs";
 
 export const DEFAULT_IDLE_HOURS = 6;
-export const KEPT_CACHES = 6;
+const KEPT_CACHES = 6;
 const HOUR_MS = 3_600_000;
 const MEASURE_TIMEOUT_MS = 120_000;
 export const TIDY_LSOF_TIMEOUT_MS = 20_000;
@@ -120,8 +120,6 @@ function staleObjectsIn(dir, names) {
   return stale;
 }
 
-const isTargetRoot = (dir) => Boolean(lstatOrNull(path.join(dir, ".rustc_info.json")));
-
 export function staleObjects(target, { skip = () => false } = {}) {
   const stale = [];
   const visit = (dir) => {
@@ -162,13 +160,13 @@ export function isCargoTarget(dir) {
   return ["CACHEDIR.TAG", ".rustc_info.json", ".warm-main.json"].some((name) => lstatOrNull(path.join(dir, name)));
 }
 
-export function lastUsedMs(dir, { statOf = lstatOrNull } = {}) {
+export function lastUsedMs(dir, { statOf = lstatOrNull, levels = 3 } = {}) {
   let newest = 0;
   const visit = (file, depth) => {
     const stat = statOf(file);
     if (!stat) return;
     newest = Math.max(newest, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs);
-    if (stat.isDirectory() && depth < 3) for (const entry of entriesOf(file)) visit(path.join(file, entry.name), depth + 1);
+    if (stat.isDirectory() && depth < levels) for (const entry of entriesOf(file)) visit(path.join(file, entry.name), depth + 1);
   };
   visit(dir, 0);
   return newest;
@@ -217,21 +215,21 @@ export function pruneIncremental(target, { now = Date.now(), measure = measureBl
   return { folders: idle.length, unique };
 }
 
-function cacheUsedMs(cache, statOf) {
-  const sessions = entriesOf(cache).filter((entry) => entry.isDirectory()).map((entry) => path.join(cache, entry.name));
-  return Math.max(0, ...[cache, ...sessions].map((dir) => statOf(dir)).filter(Boolean).flatMap((stat) => [stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs]));
-}
-
 export function supersededCaches(profile, { statOf = lstatOrNull } = {}) {
   const incremental = path.join(profile, "incremental");
   if (!lstatOrNull(incremental)?.isDirectory()) return [];
   const caches = entriesOf(incremental)
     .filter((entry) => entry.isDirectory())
-    .map(({ name }) => ({ dir: path.join(incremental, name), crate: name.replace(/-[^-]*$/, ""), usedMs: cacheUsedMs(path.join(incremental, name), statOf) }))
+    .map(({ name }) => ({ dir: path.join(incremental, name), crate: name.replace(/-[^-]*$/, ""), usedMs: lastUsedMs(path.join(incremental, name), { statOf, levels: 1 }) }))
     .sort((a, b) => b.usedMs - a.usedMs);
-  const before = (caches[0]?.usedMs ?? 0) - DEFAULT_IDLE_HOURS * HOUR_MS;
-  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => same.slice(KEPT_CACHES).filter((cache) => cache.usedMs < Math.min(before, same[KEPT_CACHES - 1].usedMs)).map((cache) => cache.dir));
+  const idleSince = (caches[0]?.usedMs ?? 0) - DEFAULT_IDLE_HOURS * HOUR_MS;
+  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => {
+    const oldestKept = same[KEPT_CACHES - 1]?.usedMs ?? 0;
+    return same.filter((cache) => cache.usedMs < Math.min(idleSince, oldestKept)).map((cache) => cache.dir);
+  });
 }
+
+const isTargetRoot = (dir) => Boolean(lstatOrNull(path.join(dir, ".rustc_info.json")));
 
 function ownProfiles(target) {
   const inNestedTarget = (dir) => isTargetRoot(dir) || (path.dirname(dir) !== target && isTargetRoot(path.dirname(dir)));

@@ -35,6 +35,10 @@ impl Vault {
         &self.folder
     }
 
+    pub fn request_download(&self, path: &Path) {
+        self.ubiquity.start_download(path);
+    }
+
     pub fn still_downloading(&self, path: &Path) -> bool {
         let away = self.ubiquity.downloading(path);
         if away {
@@ -126,6 +130,36 @@ mod tests {
             vault.read_blob("p:one", &two, size),
             BlobRead::Refused
         ));
+    }
+
+    #[derive(Default)]
+    struct Asked(parking_lot::Mutex<Vec<std::path::PathBuf>>);
+
+    impl crate::vault::Ubiquity for Asked {
+        fn downloading(&self, _path: &Path) -> bool {
+            false
+        }
+
+        fn start_download(&self, path: &Path) {
+            self.0.lock().push(path.to_path_buf());
+        }
+    }
+
+    #[test]
+    fn a_file_the_cloud_took_away_is_asked_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Asked::default());
+        let keys = Arc::new(SyncKeys::new(&[7; 32]));
+        let vault = Vault::new(folder.path(), keys, asked.clone());
+        let files = crate::local_files::LocalFiles {
+            vault: &vault,
+            data_dir: folder.path(),
+            home: None,
+        };
+        let away = folder.path().join("away.pdf");
+        let url = url::Url::from_file_path(&away).unwrap();
+        assert!(files.send("p:one", url.as_str()).is_err());
+        assert_eq!(*asked.0.lock(), [away]);
     }
 
     #[test]

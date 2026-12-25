@@ -101,6 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -154,20 +155,30 @@ jobs:
             /Cargo.lock
             /rust-toolchain.toml
             /scripts/ci/mobile-lock-hash.py
+      - id: green
+        name: Find main's last green run
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mobile-core.yml/runs?branch=main&event=push&status=success&per_page=5" --jq '[.workflow_runs[] | select(.head_sha != env.GITHUB_SHA)][0].head_sha // ""') || sha=""
+          [ -n "$sha" ] || echo "::warning::No green Mobile core run found on main, so this run tests everything"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Ensure push base commit is available for path filter
         if: github.event_name == 'push'
         env:
-          BEFORE: ${{ github.event.before }}
+          BASE: ${{ steps.green.outputs.sha }}
         run: |
           set -euo pipefail
-          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]]; then
-            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE" || true
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE" || true
           fi
       - id: filter
-        if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000)
+        if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000) && (github.event_name != 'push' || steps.green.outputs.sha != '')
         continue-on-error: true
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         with:
+          base: ${{ steps.green.outputs.sha }}
           filters: |
             rust:
               - "packages/core/src/tlds.ts"
@@ -253,7 +264,7 @@ jobs:
           FILTER_OUTCOME: ${{ steps.filter.outcome }}
           RUST_CHANGED: ${{ steps.filter.outputs.rust }}
           MANIFEST_CHANGED: ${{ steps.filter.outputs.cargo_manifests }}
-          BEFORE: ${{ github.event.before }}
+          BASE: ${{ steps.green.outputs.sha }}
         run: |
           set -euo pipefail
           head_hash="$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)"
@@ -267,9 +278,9 @@ jobs:
                 base="$(git rev-parse --verify -q HEAD^1 2>/dev/null || true)"
               fi
             elif [ "$GITHUB_EVENT_NAME" = push ]; then
-              if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]]; then
-                if git cat-file -e "$BEFORE^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE" >/dev/null 2>&1; then
-                  base="$BEFORE"
+              if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+                if git cat-file -e "$BASE^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE" >/dev/null 2>&1; then
+                  base="$BASE"
                 fi
               fi
             fi
@@ -571,7 +582,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.xcframework == 'true' && needs.changes.outputs.ardia_ui == 'true' }}
     name: iPhone UI tests
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     timeout-minutes: 30

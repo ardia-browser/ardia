@@ -4647,7 +4647,32 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   const filterIdx = changesSteps.findIndex((step) => step.id === "filter");
   assert.ok(fetchBeforeIdx >= 0 && fetchBeforeIdx < filterIdx);
   assert.equal(changesSteps[fetchBeforeIdx].if, "github.event_name == 'push'");
-  assert.ok(changesSteps[fetchBeforeIdx].run.includes('git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE"'));
+  assert.ok(changesSteps[fetchBeforeIdx].run.includes('git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE"'));
+  const greenIdx = changesSteps.findIndex((step) => step.id === "green");
+  const green = changesSteps[greenIdx];
+  const greenSha = "${{ steps.green.outputs.sha }}";
+  assert.ok(greenIdx >= 0 && greenIdx < fetchBeforeIdx);
+  assert.equal(green.if, "github.event_name == 'push'");
+  assert.equal(doc.jobs.changes.permissions.actions, "read");
+  assert.equal(changesSteps[fetchBeforeIdx].env.BASE, greenSha);
+  assert.equal(changesSteps[filterIdx].with.base, greenSha);
+  assert.equal(changesSteps.find((step) => step.id === "lock").env.BASE, greenSha);
+  assert.ok(!/event\.before/.test(JSON.stringify(changesSteps)));
+  const filterRuns = (event, sha) => new Function("github", "steps", `return ${changesSteps[filterIdx].if}`)({ event_name: event, event: { pull_request: { changed_files: 3 } } }, { green: { outputs: { sha } } });
+  assert.deepEqual([filterRuns("push", "a"), filterRuns("push", ""), filterRuns("pull_request", ""), filterRuns("workflow_dispatch", "")], [true, false, true, false]);
+  const greenDir = mkdtempSync(join(tmpdir(), "mobile-green-"));
+  t.after(() => rmSync(greenDir, { recursive: true, force: true }));
+  for (const [answer, status] of [["b".repeat(40), 0], ["", 0], ["", 1]]) {
+    const output = join(greenDir, "out");
+    writeFileSync(output, "");
+    const looked = spawnSync("bash", ["--norc", "-eo", "pipefail", "-c", `gh() { echo "$*" >&2; echo "$ANSWER"; return "$STATUS"; }\n${green.run}`], {
+      encoding: "utf8", env: { ANSWER: answer, STATUS: String(status), GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: output },
+    });
+    assert.equal(looked.status, 0, looked.stderr);
+    assert.match(looked.stderr, /mobile-core\.yml\/runs\?branch=main&event=push&status=success&per_page=5/);
+    assert.match(looked.stderr, /select\(\.head_sha != env\.GITHUB_SHA\)/);
+    assert.equal(readFileSync(output, "utf8"), `sha=${answer}\n`);
+  }
 
   const iphone = (path) => `apps/iphone/${path}`;
   for (const included of [
@@ -5040,7 +5065,7 @@ test("Mobile core changes lock step skips desktop-only Cargo.lock churn and trig
     const res = spawnSync("bash", ["-c", shim + lockStep.run], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: out, FILTER_OUTCOME: "success", RUST_CHANGED: "false", MANIFEST_CHANGED: "true", BEFORE: "", ...extraEnv },
+      env: { ...process.env, GITHUB_OUTPUT: out, FILTER_OUTCOME: "success", RUST_CHANGED: "false", MANIFEST_CHANGED: "true", BASE: "", ...extraEnv },
     });
     assert.equal(res.status, 0, res.stdout + res.stderr);
     return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
@@ -5065,8 +5090,11 @@ test("Mobile core changes lock step skips desktop-only Cargo.lock churn and trig
   assert.equal(mobileRes.manifest_changed, "true");
   assert.notEqual(mobileRes.mobile_lock_hash, desktopRes.mobile_lock_hash);
 
-  const missingBaseRes = runLock({ GITHUB_EVENT_NAME: "push", BEFORE: "1111111111111111111111111111111111111111" });
+  const missingBaseRes = runLock({ GITHUB_EVENT_NAME: "push", BASE: "1111111111111111111111111111111111111111" });
   assert.equal(missingBaseRes.manifest_changed, "true");
+  const base = git("rev-parse", "HEAD^1");
+  assert.equal(runLock({ GITHUB_EVENT_NAME: "push", BASE: base }).manifest_changed, "true");
+  assert.equal(runLock({ GITHUB_EVENT_NAME: "push", BASE: git("rev-parse", "HEAD") }).manifest_changed, "false");
 });
 
 test("Android host library and depfile follow Cargo's emitted path even with a stale default artifact", (t) => {

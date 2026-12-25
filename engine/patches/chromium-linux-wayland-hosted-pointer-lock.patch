@@ -6,12 +6,14 @@ page, so a game's pointer lock never reached the compositor: the cursor left the
 the next monitor. SupportsPointerLock() and LockPointer() move to WaylandExtension, which every WaylandWindow is.
 Compositors differ on which surface activates a pointer constraint for a subsurface: Mutter and Hyprland match the
 pointer-focused subsurface (root_surface), while Sway/wlroots and KWin match the keyboard-focused / active toplevel
-(host_surface). For a hosted window, WaylandZwpPointerConstraints requests locks on both surfaces, drops the unused one
-once either activates, unlocks only for the owning page when it detaches, reattaches, or closes, and guards missing
-seat/pointer handles so touch or mouse-disconnect paths never dereference null.
+(host_surface) and intersect the constraint with host_surface's input region. For a hosted window,
+WaylandZwpPointerConstraints notifies the GPUI host via g_ardia_wayland_hosted_pointer_lock before requesting locks on
+both surfaces (so GPUI lifts the locking subsurface above host_surface and restores a full host input region for the
+lock duration), drops the unused constraint once either activates, unlocks only for the owning page when it detaches,
+reattaches, or closes, and guards missing seat/pointer handles so touch or mouse-disconnect paths never dereference null.
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -29,6 +29,7 @@
+@@ -29,10 +29,13 @@
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
  #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
@@ -19,7 +21,13 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
  
  void (*g_ardia_wayland_sync_failed)() = nullptr;
  void (*g_ardia_wayland_hosted_page_focused)(void* page_surface) = nullptr;
-@@ -153,6 +154,9 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
+ void (*g_ardia_wayland_hosted_page_gone)(void* page_surface) = nullptr;
++void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,
++                                            bool locked) = nullptr;
+ void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
+                                               uint64_t seq) = nullptr;
+ bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time, uint32_t key) =
+@@ -153,6 +156,9 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
      : WaylandWindow(delegate, connection) {}
  
  WaylandHostedWindow::~WaylandHostedWindow() {
@@ -29,7 +37,7 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
    SetHostedKeyboardFocus(false);
    if (g_ardia_wayland_hosted_page_gone && root_surface()) {
      g_ardia_wayland_hosted_page_gone(root_surface()->surface());
-@@ -202,6 +206,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -202,6 +208,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
                                         xdg_toplevel* host_toplevel,
                                         const gfx::Vector2d& offset_in_host_dip) {
    if (host_surface_ != host_surface) {
@@ -39,7 +47,7 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
      SetHostedKeyboardFocus(false);
      HideChildPopups();
    }
-@@ -212,6 +219,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -212,6 +221,9 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
  }
  
  void WaylandHostedWindow::DetachFromHost() {
@@ -148,7 +156,17 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
    bool CanAcceptEvent(const Event& event) override;
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
-@@ -57,38 +57,91 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+@@ -13,6 +13,9 @@
+ #include "ui/ozone/platform/wayland/host/wayland_surface.h"
+ #include "ui/ozone/platform/wayland/host/wayland_zwp_relative_pointer_manager.h"
+ 
++extern void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,
++                                                   bool locked);
++
+ namespace ui {
+ 
+ namespace {
+@@ -57,38 +60,103 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
  
  WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
  
@@ -168,6 +186,12 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
 +  wl_pointer* pointer = connection_->seat()->pointer()->wl_object();
 +  if (!pointer) {
 +    return;
++  }
++  if (host_surface && host_surface != surface->surface()) {
++    host_lock_page_surface_ = reinterpret_cast<uintptr_t>(surface->surface());
++    if (g_ardia_wayland_hosted_pointer_lock) {
++      g_ardia_wayland_hosted_pointer_lock(surface->surface(), true);
++    }
 +  }
    static constexpr zwp_locked_pointer_v1_listener kLockedPointerListener = {
        .locked = &OnLocked,
@@ -190,6 +214,8 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
  }
  
  void WaylandZwpPointerConstraints::UnlockPointer() {
++  uintptr_t notify_page = host_lock_page_surface_;
++  host_lock_page_surface_ = 0;
 +  const bool had_constraint =
 +      locked_pointer_ || host_locked_pointer_ || pointer_locked_;
 +  pointer_locked_ = false;
@@ -202,6 +228,10 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
 +  }
 +  if (had_constraint) {
 +    connection_->Flush();
++  }
++  if (notify_page && g_ardia_wayland_hosted_pointer_lock) {
++    g_ardia_wayland_hosted_pointer_lock(reinterpret_cast<void*>(notify_page),
++                                        false);
 +  }
 +}
 +
@@ -276,12 +306,13 @@ seat/pointer handles so touch or mouse-disconnect paths never dereference null.
  
   private:
    // zwp_locked_pointer_v1_listener callbacks:
-@@ -45,6 +51,9 @@ class WaylandZwpPointerConstraints
+@@ -45,6 +51,10 @@ class WaylandZwpPointerConstraints
  
    wl::Object<zwp_pointer_constraints_v1> obj_;
    wl::Object<zwp_locked_pointer_v1> locked_pointer_;
 +  wl::Object<zwp_locked_pointer_v1> host_locked_pointer_;
 +  uintptr_t locked_owner_ = 0;
++  uintptr_t host_lock_page_surface_ = 0;
 +  bool pointer_locked_ = false;
    const raw_ptr<WaylandConnection> connection_;
  };

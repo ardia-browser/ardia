@@ -116,7 +116,14 @@ class HostedPointerLockTests(unittest.TestCase):
         self.assertIn('self->host_locked_pointer_.reset();', cc)
         self.assertIn('self->locked_pointer_.reset();', cc)
         self.assertIn('void WaylandZwpPointerConstraints::UnlockOwner(WaylandSurface* owner)', cc)
+        self.assertIn('g_ardia_wayland_hosted_pointer_lock(surface->surface(), true);', cc)
+        self.assertIn('g_ardia_wayland_hosted_pointer_lock(reinterpret_cast<void*>(notify_page),', cc)
+        self.assertLess(
+            cc.index('g_ardia_wayland_hosted_pointer_lock(surface->surface(), true);'),
+            cc.index('host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer('),
+        )
         hosted_cc = ''.join(hunk.text('after') for hunk in self.files[HOSTED_WINDOW])
+        self.assertIn('void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,', hosted_cc)
         self.assertEqual(hosted_cc.count('pointer_constraints->UnlockOwner(root_surface());'), 3)
 
     def test_hosted_pages_keep_the_lock_they_inherit(self):

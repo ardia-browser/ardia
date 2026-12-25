@@ -230,7 +230,7 @@ export function supersededCaches(profile, { statOf = lstatOrNull } = {}) {
     .map(({ name }) => ({ dir: path.join(incremental, name), crate: name.replace(/-[^-]*$/, ""), usedMs: cacheUsedMs(path.join(incremental, name), statOf) }))
     .sort((a, b) => b.usedMs - a.usedMs);
   const before = (caches[0]?.usedMs ?? 0) - DEFAULT_IDLE_HOURS * HOUR_MS;
-  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => same.slice(KEPT_CACHES).filter((cache) => cache.usedMs < before).map((cache) => cache.dir));
+  return [...Map.groupBy(caches, (cache) => cache.crate).values()].flatMap((same) => same.slice(KEPT_CACHES).filter((cache) => cache.usedMs < Math.min(before, same[KEPT_CACHES - 1].usedMs)).map((cache) => cache.dir));
 }
 
 function ownProfiles(target) {
@@ -241,7 +241,7 @@ function ownProfiles(target) {
 export function tidyTarget(target, { statOf = lstatOrNull } = {}) {
   const profiles = ownProfiles(target);
   const caches = profiles.flatMap((profile) => supersededCaches(profile, { statOf }));
-  const objects = profiles.flatMap((profile) => staleObjects(profile, { skip: isTargetRoot }));
+  const objects = profiles.flatMap((profile) => staleObjects(profile, { skip: isCargoTarget }));
   for (const file of objects) fs.rmSync(file, { force: true });
   for (const cache of caches) fs.rmSync(cache, { recursive: true, force: true });
   return { objects: objects.length, caches: caches.length };

@@ -17,8 +17,10 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 
 @Composable
-internal fun Modifier.solidNavigationStrip(color: Color): Modifier {
-    val navigation = WindowInsets.navigationBars.getBottom(LocalDensity.current)
+internal fun Modifier.solidNavigationStrip(
+    color: Color,
+    navigation: Int = WindowInsets.navigationBars.getBottom(LocalDensity.current),
+): Modifier {
     var top by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     return onGloballyPositioned { top = it.findRootCoordinates().size.height - it.positionInRoot().y - navigation }
         .drawWithContent {

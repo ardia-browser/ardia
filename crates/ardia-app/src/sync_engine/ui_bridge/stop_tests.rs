@@ -14,7 +14,7 @@ use super::paused::Load;
 use super::{running, shared_folders, status};
 use crate::coordinator::AppCoordinator;
 
-fn started(dir: &Path, launch: &str) -> Arc<AppCoordinator> {
+pub(super) fn started(dir: &Path, launch: &str) -> Arc<AppCoordinator> {
     let app = AppCoordinator::new(
         Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
             launch,
@@ -30,7 +30,7 @@ fn started(dir: &Path, launch: &str) -> Arc<AppCoordinator> {
     app
 }
 
-fn pump_until(app: &AppCoordinator, what: &str, done: impl Fn() -> bool) {
+pub(super) fn pump_until(app: &AppCoordinator, what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < deadline, "{what} never happened");

@@ -231,25 +231,29 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
     heroTimer = window.setTimeout(scheduleWhenIdle, HERO_WAIT_MS);
   };
 
+  const settle = () => {
+    warm();
+    clearTimeout(lingerTimer);
+    clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = window.setTimeout(() => {
+      scrollIdleTimer = 0;
+      if (!inView || rootEl.getBoundingClientRect().bottom <= 0) return;
+      if (!canRest()) {
+        loadNow();
+        return;
+      }
+      if (!("still" in rootEl.dataset)) showStill(rootEl, frameEl);
+      lingerTimer = window.setTimeout(() => {
+        if (framed() && rootEl.getBoundingClientRect().bottom > innerHeight / 2) loadNow();
+      }, LINGER_MS);
+    }, SCROLL_IDLE_MS);
+  };
+
   const onScroll = () => {
     if (document.documentElement.hasAttribute("data-takeover")) {
       if (started || !inView || window.scrollY === 0) return;
-      warm();
       lastScrollAt = performance.now();
-      clearTimeout(lingerTimer);
-      clearTimeout(scrollIdleTimer);
-      scrollIdleTimer = window.setTimeout(() => {
-        scrollIdleTimer = 0;
-        if (!inView || rootEl.getBoundingClientRect().bottom <= 0) return;
-        if (!canRest()) {
-          loadNow();
-          return;
-        }
-        if (!("still" in rootEl.dataset)) showStill(rootEl, frameEl);
-        lingerTimer = window.setTimeout(() => {
-          if (framed() && rootEl.getBoundingClientRect().bottom > innerHeight / 2) loadNow();
-        }, LINGER_MS);
-      }, SCROLL_IDLE_MS);
+      settle();
       return;
     }
     lastScrollAt = performance.now();
@@ -280,8 +284,9 @@ function deferFrame(rootEl: HTMLElement, frameEl: HTMLIFrameElement, deferredSrc
   visibleObserver = new IntersectionObserver(
     (entries) => {
       inView = entries[entries.length - 1]?.isIntersecting ?? false;
-      if (inView) scheduleWhenIdle();
-      else clearTimeout(scrollIdleTimer);
+      if (!inView) clearTimeout(scrollIdleTimer);
+      else if (canRest() && window.scrollY > 0) settle();
+      else scheduleWhenIdle();
     },
     { rootMargin: DEFER_PRELOAD_MARGIN },
   );

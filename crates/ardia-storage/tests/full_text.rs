@@ -238,10 +238,124 @@ fn worker_handles_backpressure_search_and_full_wipe() {
         5,
         tx,
     );
-    let hits = rx.recv().unwrap();
+    let hits = rx.recv().unwrap().unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].url, "https://ardia.dev/docs");
 
-    worker.wipe_and_stop();
+    let (zero_tx, _zero_rx) = mpsc::sync_channel(0);
+    worker.search(
+        "p1".to_owned(),
+        parse_full_text_query("encrypted"),
+        5,
+        zero_tx,
+    );
+    worker.flush();
+
+    assert_eq!(
+        worker
+            .purge_profile("p1".to_owned())
+            .recv()
+            .unwrap()
+            .unwrap(),
+        1
+    );
+    worker.wipe_and_stop().unwrap();
     assert!(!path.exists());
+}
+
+#[test]
+fn search_paginates_past_prefix_collisions_and_keeps_newest_visit_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paginate.db");
+    let key = test_key(5);
+    let now = 600 * DAY_MS;
+    let mut store = FullTextStore::open(&path, &key).unwrap();
+
+    store
+        .upsert(
+            &IndexDocument {
+                profile: "default",
+                url: "https://a.b.c.d.e.f.g.h.example.com/deep",
+                title: "Deep Page",
+                body: "older encrypted document on deep subdomain",
+                visited_ms: now - 10_000,
+            },
+            30,
+            now,
+        )
+        .unwrap();
+    store
+        .upsert(
+            &IndexDocument {
+                profile: "default",
+                url: "https://a.b.c.d.e.f.g.h.example.com/deep",
+                title: "Deep Page Updated",
+                body: "older encrypted document on deep subdomain revised",
+                visited_ms: now - 20_000,
+            },
+            30,
+            now,
+        )
+        .unwrap();
+
+    for i in 0..135 {
+        store
+            .upsert(
+                &IndexDocument {
+                    profile: "default",
+                    url: &format!("https://other.org/doc/{i}"),
+                    title: "Other",
+                    body: "encryption noise document",
+                    visited_ms: now - 1_000 + i,
+                },
+                30,
+                now,
+            )
+            .unwrap();
+    }
+
+    let hits = store
+        .search("default", &parse_full_text_query("encrypted"), 1)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].url, "https://a.b.c.d.e.f.g.h.example.com/deep");
+    assert_eq!(hits[0].visited_ms, now - 10_000);
+
+    let site_hits = store
+        .search(
+            "default",
+            &parse_full_text_query("site:example.com deep"),
+            5,
+        )
+        .unwrap();
+    assert_eq!(site_hits.len(), 1);
+    assert_eq!(store.purge_site("default", "example.com").unwrap(), 1);
+}
+
+#[test]
+fn worker_invalidates_pending_index_jobs_on_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("invalidate.db");
+    let key = test_key(6);
+    let now = 400 * DAY_MS;
+    let worker = FullTextWorker::spawn(path, key, 128).unwrap();
+
+    for i in 0..32 {
+        assert!(worker.try_index(OwnedIndexDocument {
+            profile: "p1".to_owned(),
+            url: format!("https://sub.bank.example/page/{i}"),
+            title: "Bank".to_owned(),
+            body: "private banking statement details".to_owned(),
+            visited_ms: now,
+            retention_days: 30,
+            now_ms: now,
+        }));
+    }
+    let _ = worker.purge_site("bank.example".to_owned()).recv().unwrap();
+    worker.flush();
+
+    let (tx, rx) = mpsc::sync_channel(1);
+    worker.search("p1".to_owned(), parse_full_text_query("banking"), 10, tx);
+    assert!(rx.recv().unwrap().unwrap().is_empty());
+    worker.wipe_and_stop().unwrap();
 }

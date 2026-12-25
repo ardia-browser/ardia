@@ -256,7 +256,7 @@ impl FullTextStore {
             let (nonce, sealed) = seal_bytes(&self.keys.enc, &aad, &plain)?;
             let doc_id = if let Some((doc_id, _)) = existing {
                 tx.execute(
-                    "UPDATE documents SET content_hash = ?1, visited_ms = ?2, nonce = ?3, ciphertext = ?4 WHERE doc_id = ?5",
+                    "UPDATE documents SET content_hash = ?1, visited_ms = MAX(visited_ms, ?2), nonce = ?3, ciphertext = ?4 WHERE doc_id = ?5",
                     params![
                         content_hash.as_slice(),
                         doc.visited_ms,
@@ -334,12 +334,13 @@ impl FullTextStore {
                 }
             }
         }
-        let mut sql = String::from("SELECT d.url_tag, d.visited_ms, d.nonce, d.ciphertext FROM ");
-        let mut args: Vec<SqlValue> = Vec::new();
+        let mut sql =
+            String::from("SELECT d.doc_id, d.url_tag, d.visited_ms, d.nonce, d.ciphertext FROM ");
+        let mut base_args: Vec<SqlValue> = Vec::new();
         let mut conds: Vec<String> = Vec::new();
         let mut push_blob = |bytes: &[u8]| -> usize {
-            args.push(SqlValue::Blob(bytes.to_vec()));
-            args.len()
+            base_args.push(SqlValue::Blob(bytes.to_vec()));
+            base_args.len()
         };
         let p_idx = push_blob(&profile_tag);
         match &query.scope {
@@ -380,50 +381,74 @@ impl FullTextStore {
                 "EXISTS (SELECT 1 FROM postings p WHERE p.profile_tag = ?{p_idx} AND p.token_tag = ?{t_idx} AND p.doc_id = d.doc_id)"
             ));
         }
+        let cursor_ms_idx = base_args.len() + 1;
+        let cursor_id_idx = base_args.len() + 2;
+        let limit_idx = base_args.len() + 3;
+        conds.push(format!(
+            "(d.visited_ms < ?{cursor_ms_idx} OR (d.visited_ms = ?{cursor_ms_idx} AND d.doc_id < ?{cursor_id_idx}))"
+        ));
         sql.push_str(" WHERE ");
         sql.push_str(&conds.join(" AND "));
-        args.push(SqlValue::Integer(CANDIDATE_LIMIT));
-        let _ = write!(sql, " ORDER BY d.visited_ms DESC LIMIT ?{}", args.len());
+        let _ = write!(
+            sql,
+            " ORDER BY d.visited_ms DESC, d.doc_id DESC LIMIT ?{limit_idx}"
+        );
         let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt
-            .query_map(params_from_iter(args.iter()), |row| {
-                Ok((
-                    row.get::<_, Vec<u8>>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Vec<u8>>(2)?,
-                    row.get::<_, Vec<u8>>(3)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut hits = Vec::new();
-        for (url_tag_vec, visited_ms, nonce, ciphertext) in rows {
-            let url_tag: [u8; TAG_BYTES] =
-                url_tag_vec.try_into().map_err(|_| StorageError::Crypto)?;
-            let aad = build_aad(&profile_tag, &url_tag);
-            let plain = open_bytes(&self.keys.enc, &nonce, &aad, &ciphertext)?;
-            let parsed: Value = serde_json::from_slice(&plain).map_err(|_| StorageError::Crypto)?;
-            let url = parsed
-                .get("u")
-                .and_then(Value::as_str)
-                .ok_or(StorageError::Crypto)?;
-            let title = parsed.get("t").and_then(Value::as_str).unwrap_or_default();
-            let body = parsed.get("b").and_then(Value::as_str).unwrap_or_default();
-            if !text_matches_terms(title, body, &query.terms) {
-                continue;
+        let mut cursor_ms = i64::MAX;
+        let mut cursor_id = i64::MAX;
+        loop {
+            let mut args = base_args.clone();
+            args.push(SqlValue::Integer(cursor_ms));
+            args.push(SqlValue::Integer(cursor_id));
+            args.push(SqlValue::Integer(CANDIDATE_LIMIT));
+            let rows = stmt
+                .query_map(params_from_iter(args.iter()), |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Vec<u8>>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Vec<u8>>(3)?,
+                        row.get::<_, Vec<u8>>(4)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let fetched = rows.len();
+            for (doc_id, url_tag_vec, visited_ms, nonce, ciphertext) in rows {
+                cursor_ms = visited_ms;
+                cursor_id = doc_id;
+                let url_tag: [u8; TAG_BYTES] =
+                    url_tag_vec.try_into().map_err(|_| StorageError::Crypto)?;
+                let aad = build_aad(&profile_tag, &url_tag);
+                let plain = open_bytes(&self.keys.enc, &nonce, &aad, &ciphertext)?;
+                let parsed: Value =
+                    serde_json::from_slice(&plain).map_err(|_| StorageError::Crypto)?;
+                let url = parsed
+                    .get("u")
+                    .and_then(Value::as_str)
+                    .ok_or(StorageError::Crypto)?;
+                let title = parsed.get("t").and_then(Value::as_str).unwrap_or_default();
+                let body = parsed.get("b").and_then(Value::as_str).unwrap_or_default();
+                if !text_matches_terms(title, body, &query.terms) {
+                    continue;
+                }
+                let body_snippet = extract_snippet(body, &query.terms, MAX_SNIPPET_CHARS);
+                let snippet = if body_snippet.iter().any(|p| p.matched) || query.terms.is_empty() {
+                    body_snippet
+                } else {
+                    extract_snippet(title, &query.terms, MAX_SNIPPET_CHARS)
+                };
+                hits.push(FullTextHit {
+                    url: url.to_owned(),
+                    title: title.to_owned(),
+                    visited_ms,
+                    snippet,
+                });
+                if hits.len() >= limit {
+                    return Ok(hits);
+                }
             }
-            let body_snippet = extract_snippet(body, &query.terms, MAX_SNIPPET_CHARS);
-            let snippet = if body_snippet.iter().any(|p| p.matched) || query.terms.is_empty() {
-                body_snippet
-            } else {
-                extract_snippet(title, &query.terms, MAX_SNIPPET_CHARS)
-            };
-            hits.push(FullTextHit {
-                url: url.to_owned(),
-                title: title.to_owned(),
-                visited_ms,
-                snippet,
-            });
-            if hits.len() >= limit {
+            if i64::try_from(fetched).unwrap_or(0) < CANDIDATE_LIMIT {
                 break;
             }
         }

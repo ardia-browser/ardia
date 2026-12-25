@@ -10,7 +10,6 @@ pub const MIN_RETENTION_DAYS: u32 = 1;
 pub const MAX_RETENTION_DAYS: u32 = 3650;
 pub const MAX_EXCLUDED_SITES: usize = 500;
 pub const MAX_HOST_BYTES: usize = 253;
-pub const MAX_HOST_LABELS: usize = 8;
 pub const MAX_INDEXED_TEXT_BYTES: usize = 128 * 1024;
 pub const MAX_TOKENS_PER_DOC: usize = 4096;
 pub const MAX_QUERY_TERMS: usize = 8;
@@ -149,7 +148,7 @@ pub fn host_suffixes(host: &str) -> Vec<String> {
     }
     let mut out = Vec::new();
     let mut current = lower.as_str();
-    while out.len() < MAX_HOST_LABELS {
+    loop {
         out.push(current.to_owned());
         let Some((_, rest)) = current.split_once('.') else {
             break;
@@ -320,6 +319,19 @@ pub fn clamp_indexed_text(text: &str) -> String {
     out
 }
 
+fn fold_with_source_map(text: &str) -> (Vec<char>, Vec<char>, Vec<usize>) {
+    let chars: Vec<char> = text.chars().collect();
+    let mut folded = Vec::with_capacity(chars.len());
+    let mut folded_to_src = Vec::with_capacity(chars.len());
+    for (src_idx, ch) in chars.iter().enumerate() {
+        for lc in ch.to_lowercase() {
+            folded.push(lc);
+            folded_to_src.push(src_idx);
+        }
+    }
+    (chars, folded, folded_to_src)
+}
+
 #[must_use]
 pub fn extract_snippet(text: &str, terms: &[String], max_chars: usize) -> Vec<SnippetPart> {
     let limit = max_chars.max(24);
@@ -327,16 +339,16 @@ pub fn extract_snippet(text: &str, terms: &[String], max_chars: usize) -> Vec<Sn
     if clean.is_empty() {
         return Vec::new();
     }
-    let chars: Vec<char> = clean.chars().collect();
-    let lower_chars: Vec<char> = chars.iter().flat_map(|c| c.to_lowercase()).collect();
-    let lower: String = lower_chars.iter().collect();
+    let (chars, folded, folded_to_src) = fold_with_source_map(clean);
+    let lower: String = folded.iter().collect();
     let first_byte = terms
         .iter()
         .filter(|t| !t.is_empty())
-        .filter_map(|term| lower.find(term.as_str()))
+        .filter_map(|term| lower.find(&term.to_lowercase()))
         .min();
     let center_char = first_byte.map_or(0, |byte_pos| {
-        lower.get(..byte_pos).map_or(0, |s| s.chars().count())
+        let folded_pos = lower.get(..byte_pos).map_or(0, |s| s.chars().count());
+        folded_to_src.get(folded_pos).copied().unwrap_or(0)
     });
     let start = center_char.saturating_sub(limit / 3);
     let end = (start + limit).min(chars.len());
@@ -362,24 +374,24 @@ fn highlight_window(window: &str, terms: &[String]) -> Vec<SnippetPart> {
             matched: false,
         }];
     }
-    let chars: Vec<char> = window.chars().collect();
+    let (chars, folded, folded_to_src) = fold_with_source_map(window);
     let mut flags = vec![false; chars.len()];
-    let lower_chars: Vec<char> = chars
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
     for term in terms {
-        let needle: Vec<char> = term.chars().collect();
-        if needle.is_empty() || needle.len() > lower_chars.len() {
+        let needle: Vec<char> = term.to_lowercase().chars().collect();
+        if needle.is_empty() || needle.len() > folded.len() {
             continue;
         }
-        let max_start = lower_chars.len() - needle.len();
+        let max_start = folded.len() - needle.len();
         for i in 0..=max_start {
-            let matches = lower_chars
+            let matches = folded
                 .get(i..i + needle.len())
                 .is_some_and(|slice| slice == needle.as_slice());
-            if matches && let Some(slot) = flags.get_mut(i..i + needle.len()) {
-                slot.fill(true);
+            if matches {
+                for &src_idx in folded_to_src.get(i..i + needle.len()).unwrap_or_default() {
+                    if let Some(flag) = flags.get_mut(src_idx) {
+                        *flag = true;
+                    }
+                }
             }
         }
     }
@@ -514,6 +526,9 @@ mod tests {
             host_suffixes("a.b.example.com"),
             vec!["a.b.example.com", "b.example.com", "example.com", "com"]
         );
+        let deep = host_suffixes("a.b.c.d.e.f.g.h.example.com");
+        assert!(deep.iter().any(|suffix| suffix == "example.com"));
+        assert_eq!(deep.last().map(String::as_str), Some("com"));
     }
 
     #[test]
@@ -547,6 +562,17 @@ mod tests {
             .map(|part| part.text.as_str())
             .collect();
         assert_eq!(matched, vec!["encrypted", "index"]);
+
+        let parsed = parse_full_text_query("İstanbul");
+        let prefix = "İ".repeat(40);
+        let turkish = format!("{prefix} travel guide to İstanbul today");
+        let unicode_parts = extract_snippet(&turkish, &parsed.terms, 40);
+        let unicode_matched: Vec<&str> = unicode_parts
+            .iter()
+            .filter(|part| part.matched)
+            .map(|part| part.text.as_str())
+            .collect();
+        assert_eq!(unicode_matched, vec!["İstanbul"]);
     }
 
     #[test]

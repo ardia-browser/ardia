@@ -18,8 +18,14 @@ spec.loader.exec_module(checker)
 HARNESS = pathlib.Path(__file__).resolve().parent / "canvas_noise"
 HELPER = "third_party/blink/renderer/core/helium_noise/canvas_noising_helper.cc"
 LIMITS_PATCH = "chromium-helium-canvas-noise-keeps-channel-limits.patch"
+BLOCKS_PATCH = "chromium-helium-canvas-noise-in-blocks.patch"
 PIXEL_CODE = ("int GetSignedNoiseValue(", "bool IsChannelAtLimit(", "void HeliumNoisePixel(",
               "uint8_t QuantizeFloatChannel(", "void HeliumNoiseFloatPixel(")
+READ_CODE = ("int GetSignedNoiseValue(", "int GetNonZeroSignedNoiseValue(", "RgbNoise GetSmoothRgbNoiseVector(",
+             "RgbNoise GetFullRgbNoiseVector(", "RgbNoise GetRgbNoiseVector(", "uint64_t MixCanvasCoordinateSeed(",
+             "bool IsChannelAtLimit(", "void HeliumNoisePixel(", "uint8_t QuantizeFloatChannel(",
+             "void HeliumNoiseFloatPixel(", "base::span<uint8_t, kPixelBytes> GetPixel(")
+READ_LOOPS = ("wtf_size_t PixelIndex(", "void HeliumNoisePixelBuffer(")
 REQUIRED = tuple(name for name in PIXEL_CODE if name != "bool IsChannelAtLimit(")
 WARNINGS = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-const-variable", "-Wno-unused-function"]
 SANITIZERS = ["-g", "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
@@ -29,7 +35,7 @@ def compiler():
     return shutil.which("clang++") or shutil.which("g++")
 
 
-def pixel_code(source):
+def pixel_code(source, names=PIXEL_CODE, required=REQUIRED):
     lines = source.splitlines()
     first = next((n for n, line in enumerate(lines) if line.startswith(PIXEL_CODE[0])), None)
     if first is None:
@@ -39,21 +45,29 @@ def pixel_code(source):
     if unfinished:
         raise AssertionError(f"{HELPER}: a constant spans lines, which pixel_code doesn't read: {unfinished[0]}")
     functions, found, body = [], set(), None
-    for line in lines:
+    for previous, line in zip(["", *lines], lines):
         if body is None:
-            signature = next((name for name in PIXEL_CODE if line.startswith(name)), None)
+            signature = next((name for name in names if line.startswith(name)), None)
             if signature:
                 found.add(signature)
-                body = [line]
+                body = [previous, line] if previous.startswith("template ") else [line]
             continue
         body.append(line)
         if line == "}":
             functions.append("\n".join(body))
             body = None
-    missing = [name for name in REQUIRED if name not in found]
+    missing = [name for name in required if name not in found]
     if missing or body is not None:
         raise AssertionError(f"{HELPER}: can't find whole functions {missing or [body[0]]}")
     return "\n".join(constants) + "\n\n" + "\n\n".join(functions) + "\n"
+
+
+def read_code(source):
+    lines = source.splitlines()
+    first, last = (next((n for n, line in enumerate(lines) if line.startswith(name)), None) for name in READ_LOOPS)
+    if first is None or last is None or first > last:
+        raise AssertionError(f"{HELPER}: can't find the code between {READ_LOOPS[0]!r} and {READ_LOOPS[1]!r}")
+    return pixel_code(source, READ_CODE, READ_CODE) + "\n" + "\n".join(lines[first:last]) + "\n"
 
 
 def read_member(tarball, path):
@@ -96,7 +110,7 @@ def build_and_run(test, before, after, directory):
     generated = directory / "generated"
     generated.mkdir()
     (generated / "before.inc").write_text(pixel_code(before))
-    (generated / "after.inc").write_text(pixel_code(after))
+    (generated / "after.inc").write_text(read_code(after))
     executable = directory / "canvas_noise_limits"
     compiled = subprocess.run(
         [compiler(), "-std=c++20", *WARNINGS, *SANITIZERS, "-I", str(HARNESS), "-I", str(generated),
@@ -106,6 +120,7 @@ def build_and_run(test, before, after, directory):
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=300)
     test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     test.assertIn("canvas noise limits: ", result.stdout)
+    test.assertIn("reads compared with the plain loop: ", result.stdout)
     return result.stdout
 
 
@@ -144,7 +159,7 @@ class CanvasNoiseLimitsTests(unittest.TestCase):
             for platform in ("linux", "mac"):
                 with self.subTest(platform=platform):
                     before, after, touching = helper_versions(platform, scratch)
-                    self.assertEqual(touching, [LIMITS_PATCH])
+                    self.assertEqual(touching, [LIMITS_PATCH, BLOCKS_PATCH])
                     self.assertNotEqual(before, after)
                     if (before, after) in tested.values():
                         continue

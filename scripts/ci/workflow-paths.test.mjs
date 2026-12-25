@@ -1077,7 +1077,10 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   for (const [event, changed, run, fullPlanner, override = "", expected = "--base HEAD^1"] of [
     ["push", "", true, true, "", "--full"],
     ["pull_request", "crates/example", true, false, "LAND", "--base HEAD^1 --land"],
-    ["pull_request", "crates/example", true, false, "FULL_CI", "--full"],
+    ["pull_request", "crates/example", true, true, "FULL_CI", "--full"],
+    ["pull_request", "crates/example\nscripts/gpui-checks.sh", true, true],
+    ["pull_request", "crates/example\nscripts/ci/metal-fallback/xcrun", true, true],
+    ["pull_request", "crates/ardia-ui/Cargo.toml", true, true],
     ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true, true],
     ["pull_request", "scripts/ci/gpui-plan.py", true, true],
     ["pull_request", "scripts/ci/metal-inputs.py", true, true],

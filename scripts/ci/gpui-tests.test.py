@@ -8134,6 +8134,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--worker"]:
         run_worker()
     elif sys.argv[1:] == ["--repo-invariants"]:
+        ensure_rust_toolchain()
         run_repo_invariants()
     else:
         ensure_rust_toolchain()

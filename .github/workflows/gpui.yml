@@ -243,7 +243,9 @@ jobs:
             if ! grep -Eq '^(crates/|scripts/ci/(gpui-|metal-|known-issues)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
               run_planner_tests=false
               planner_tests_full=false
-            elif ! grep -Eq '^(scripts/ci/(gpui-|metal-|known-issues)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$)' <<< "$changed"; then
+            elif [ "$FULL_CI" != true ] && [ -n "$changed" ] &&
+                 ! grep -Evq '^(crates/|third_party/)' <<< "$changed" &&
+                 ! grep -Eq '(^|/)Cargo\.(toml|lock)$|^third_party/gpui/gpui_apple/build\.rs$' <<< "$changed"; then
               planner_tests_full=false
             fi
           fi

@@ -438,15 +438,19 @@ fn replaced(
     state: &BrowserState,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
+    prepared: Option<(usize, Arc<BookmarkTree>)>,
 ) -> Option<BrowserState> {
     let engine = state.engine_profile(profile);
     let tree = state.bookmarks.get(&engine)?;
-    let next_tree = applied_tree(tree, visible, ardia_state::store::now_ms())?;
-    if next_tree == **tree {
+    let next_tree = match prepared {
+        Some((seen, built)) if Arc::as_ptr(tree) as usize == seen => built,
+        _ => Arc::new(applied_tree(tree, visible, ardia_state::store::now_ms())?),
+    };
+    if *next_tree == **tree {
         return None;
     }
     let mut next = state.clone();
-    Arc::make_mut(&mut next.bookmarks).insert(engine, Arc::new(next_tree));
+    Arc::make_mut(&mut next.bookmarks).insert(engine, next_tree);
     Some(next)
 }
 
@@ -505,12 +509,19 @@ impl Adapter for BookmarksAdapter {
         let Some(tree) = state.bookmarks_of(&self.profile) else {
             return false;
         };
-        if applied_tree(tree, visible, 0).is_none() {
+        let Some(next_tree) = applied_tree(tree, visible, ardia_state::store::now_ms()) else {
             return false;
+        };
+        if next_tree == **tree {
+            return true;
         }
+        let seen = Arc::as_ptr(tree) as usize;
+        let built = Arc::new(next_tree);
         let profile = self.profile.clone();
         let visible = visible.clone();
-        data_engine::edit_state(&self.cx, move |state| replaced(state, &profile, &visible));
+        data_engine::edit_state(&self.cx, move |state| {
+            replaced(state, &profile, &visible, Some((seen, built.clone())))
+        });
         true
     }
 }

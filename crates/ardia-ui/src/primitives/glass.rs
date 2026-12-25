@@ -545,23 +545,14 @@ pub fn widget_glass(
     available: bool,
 ) -> Div {
     if !available {
-        let mut base = div()
+        return div()
             .absolute()
             .inset_0()
             .rounded(px(radius))
             .overflow_hidden()
+            .bg(gpui::Hsla::from(rgba(fill)))
             .border_1()
             .border_color(p.popover_border);
-        if crate::look::glass_permitted() {
-            base = base
-                .bg(p.theme_panel)
-                .child(crate::primitives::controls::theme_backdrop_layer(
-                    radius, 1.0, p,
-                ));
-        } else {
-            base = base.bg(gpui::Hsla::from(rgba(fill)));
-        }
-        return base;
     }
     div().absolute().inset_0().rounded(px(radius)).child(
         liquid_glass()

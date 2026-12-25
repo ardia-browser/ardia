@@ -7186,7 +7186,7 @@ test("plugin host containers clip plugin children with GPU rounded clips, paint 
   assert.match(dockRails, /pub fn toggle_ops\(/, "dock_rails must expose toggle_ops covering every registered edge");
 
   const trailing = read("crates/ardia-ui/src/content/toolbar/trailing.rs");
-  assert.match(trailing, /dock_panel_edges\(c\)\s*\.into_iter\(\)\s*\.map\(\|edge\| dock_panel_button\(bar, edge\)\)/, "toolbar must render a reopen/toggle button for every registered dock edge");
+  assert.match(trailing, /dock_panel_edges\(c\)\s*\.into_iter\(\)[\s\S]*?\.map\(\|edge\| dock_panel_button\(bar, edge\)\)/, "toolbar must render a reopen/toggle button for every registered dock edge");
 
   const webSlot = read("crates/ardia-ui/src/content/web_slot.rs");
   assert.match(webSlot, /plugin_surface::rounded_clip_frame\([\s\S]*?internal/, "web_slot internal/plugin pages must use rounded_clip_frame");

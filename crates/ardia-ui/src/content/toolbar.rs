@@ -1271,8 +1271,15 @@ pub fn sidebar_field_accessories(
         row,
         actions.len() + usize::from(casting) + dock_count,
     ));
-    let items = sidebar_field_items(row, room, casting, actions.len(), menu);
-    tab.filter(|_| items.count() > 0 || dock_count > 0)
+    let slots = items_fitting(row, room);
+    let dock_slots = dock_count.min(slots);
+    let remaining_room = if dock_slots > 0 {
+        (room - items_width(row, dock_slots) - row.item_gap).max(0.0)
+    } else {
+        room
+    };
+    let items = sidebar_field_items(row, remaining_room, casting, actions.len(), menu);
+    tab.filter(|_| items.count() > 0 || dock_slots > 0)
         .map(|tab| {
             let bar = Bar {
                 c,
@@ -1280,9 +1287,16 @@ pub fn sidebar_field_accessories(
                 row,
                 pressed,
             };
-            trailing_row(&bar, tab, actions, items, "sidebar-field-extensions")
-                .flex_none()
-                .into_any_element()
+            trailing_row(
+                &bar,
+                tab,
+                actions,
+                items,
+                Some(dock_slots),
+                "sidebar-field-extensions",
+            )
+            .flex_none()
+            .into_any_element()
         })
 }
 

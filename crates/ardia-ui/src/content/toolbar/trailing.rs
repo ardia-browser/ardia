@@ -181,7 +181,7 @@ pub(super) fn trailing(
     layout: Trailing,
 ) -> AnyElement {
     let row = bar.row;
-    let controls = trailing_row(bar, tab, actions, items, "toolbar-trailing");
+    let controls = trailing_row(bar, tab, actions, items, None, "toolbar-trailing");
     let window = bar.c.window.id.as_str();
     let top = px(row.center - row.extension_button / 2.0);
     let key = Some(tab.id.as_str());
@@ -220,6 +220,7 @@ pub(super) fn trailing_row(
     tab: &Tab,
     actions: &[ToolbarAction],
     items: TrailingItems,
+    dock_limit: Option<usize>,
     id: &'static str,
 ) -> gpui::Stateful<gpui::Div> {
     let c = bar.c;
@@ -296,6 +297,7 @@ pub(super) fn trailing_row(
         .children(
             dock_panel_edges(c)
                 .into_iter()
+                .take(dock_limit.unwrap_or(usize::MAX))
                 .map(|edge| dock_panel_button(bar, edge)),
         )
 }

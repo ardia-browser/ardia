@@ -121,7 +121,7 @@ fn run_dock_op(
         }
         _ => return Err("edge must be left, right, top or bottom".into()),
     };
-    let Some(state) = ctx.env.state() else {
+    let Some(state) = ctx.env.shown_state() else {
         return Ok(Value::Bool(false));
     };
     let Some(window) = super::browser::focused_window(&state, ctx.effective.private_windows) else {

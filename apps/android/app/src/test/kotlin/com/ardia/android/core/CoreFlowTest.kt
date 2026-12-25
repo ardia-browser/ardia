@@ -31,6 +31,7 @@ import com.ardia.mobile.Transition
 import com.ardia.mobile.editTheme
 import com.ardia.mobile.startingTheme
 import com.ardia.mobile.withPresetTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -85,8 +86,14 @@ class CoreFlowTest {
         assertTrue(omnibox.classify("why is the sky blue") is InputKind.Search)
         assertTrue(omnibox.resolve("sky blue").contains("google."))
         val options = SuggestOptions(8u, now, null, null, false, RemoteSuggestions(emptyList(), emptyList()))
-        val result = omnibox.suggest("exam", options, null)
-        assertTrue(result.items.any { it is Suggestion.Page && it.url.startsWith("https://example.com") })
+        val result = withTimeout(10_000) {
+            var latest = omnibox.suggest("exam", options, null)
+            while (latest.items.none { it is Suggestion.Page && it.url == "https://example.com/docs" && it.title == "Example Documentation" }) {
+                delay(5)
+                latest = omnibox.suggest("exam", options, null)
+            }
+            latest
+        }
         val warm = checkNotNull(omnibox.suggestWarm("exam", options))
         assertEquals(result, warm)
         assertTrue(omnibox.engines().any { it.id == "duckduckgo" })

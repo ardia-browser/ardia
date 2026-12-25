@@ -23,7 +23,7 @@ Removable when Chromium itself ends the hosts that stay after a quit.
  #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
  #include "chrome/browser/extensions/chrome_extension_cookies.h"
  #include "chrome/browser/extensions/extension_util.h"
-@@ -1829,6 +1830,9 @@
+@@ -1847,6 +1848,9 @@
  
  void ChromeContentBrowserClient::ThreadPoolWillTerminate() {
    sampling_profiler_.reset();

@@ -13,6 +13,16 @@ fn windows_claims_its_app_id_before_any_window_opens() {
             .starts_with("Shell::install_identity(cx);"),
         "the app id is the first thing install sets, before any window or icon"
     );
+    let asking = include_str!("../hosted_desktop/first_start.rs");
+    let (_, opens) = asking
+        .split_once(".run_embedded(move |cx| {")
+        .expect("the question before the first start");
+    assert!(
+        opens
+            .trim_start()
+            .starts_with("crate::shell::claim_identity(cx);"),
+        "the question opens a window before install, so it claims the app id itself"
+    );
     let windows = include_str!("windows.rs");
     let (_, identity) = windows
         .split_once("fn install_identity(")
@@ -996,4 +1006,31 @@ fn a_question_closes_when_its_asker_stops_waiting(cx: &mut gpui::TestAppContext)
         !drawn(cx),
         "a question withdrawn before it was drawn never shows"
     );
+}
+
+#[gpui::test]
+fn copied_diagnostics_end_with_the_graphics_line(cx: &mut gpui::TestAppContext) {
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use std::sync::Arc;
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("copy-diagnostics"),
+    ));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    app.take_effects();
+    assert_eq!(
+        app.run_command("copyDiagnostics", None),
+        Ok(crate::menu_bridge::CommandOutcome::Ran)
+    );
+    let copied = app
+        .take_effects()
+        .into_iter()
+        .find(|effect| matches!(effect, crate::ShellEffect::CopyDiagnostics(_)))
+        .expect("the copy");
+    let expected = format!("{}\ngraphics: unknown", app.diagnostics());
+    let mut shell = super::Shell::new(app, super::ShellMode::Standalone);
+    cx.update(|cx| shell.apply(copied, cx));
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text, Some(expected));
 }

@@ -253,8 +253,10 @@ fn well_known(text: &str) -> Option<LocalSid> {
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let mut sid = null_mut();
-    (unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } != 0 && !sid.is_null())
-        .then_some(LocalSid(sid))
+    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 || sid.is_null() {
+        return None;
+    }
+    Some(LocalSid(sid))
 }
 
 pub fn owned_by_us_or_the_system(file: &File) -> bool {

@@ -46,6 +46,24 @@ lib/                    pure helpers: url, color, time, keys
 Only `platform/` imports native packages or `expo-modules-core`; `components/ui/` may wrap native views. Components
 never import `platform/` or call native functions directly — they call actions in `state/`.
 
+## Platform parity
+
+`node scripts/parity-check.mjs` (Conventions CI) enforces all of this.
+
+- Every desktop setting (`crates/ardia-state/src/settings.rs`), command (`crates/ardia-state/src/commands.rs`) and domain
+  feature is exposed on mobile or registered in `spec/feature-matrix.json` as `shared`, `implemented`,
+  `desktop-only:<reason>` or `tracked:#N`.
+- The matrix has separate `macos`, `windows` and `linux` columns. Claim an OS only when the item really works there. Use
+  `tracked:#N` with an open issue for anything missing, partial or silent, and `not-applicable:<reason>` when the OS can't
+  offer it.
+- List the engine ops and adapters an item can't work without under `needs` (`op:tab.callPage`, `stub:<module>#<symbol>`),
+  so claiming an OS that refuses or stubs one fails the check.
+- Every silent no-op in a non-macOS fallback (`platform.rs`, `stub.rs`, `inactive.rs`, `unsupported.rs`) is listed in its own
+  `spec/desktop-stubs/<module>.json` as `tracked:#N` or `desktop-only:<reason>`. Implement a stub on Linux and Windows and
+  delete its entry: these baselines only shrink.
+- Shared logic lives in one core (`crates/ardia-browsing-core`, `crates/ardia-omnibox`, `crates/ardia-mobile`). A raw
+  `target_os` split outside an adapter file fails the `os-split-outside-adapter` ast-grep rule.
+
 ## UI and motion
 
 - **Tokens and shared roles**: desktop colours, spacing, radii, typography and shadows live in
@@ -186,7 +204,7 @@ any other read in those files still counts:
 `.github/workflows/conventions.yml` on every pull request and push to `main` (plain `node`, no install, no paths
 filter), alongside `scripts/gpui-invariants.test.mjs` for GPUI/Rust invariants. Every rule above `comments` covers
 `apps/browser/src`, `packages/*/{src,ios}` and `engine/{ardiacore,chromium}/src`. `comments`, `bare-sleep`, `bash-rc`,
-`mkdir-lock` and `expiring-skip` cover every file git tracks in a language the scanners read
+`mkdir-lock`, `mktemp-cd` and `expiring-skip` cover every file git tracks in a language the scanners read
 (`apps/browser/scripts/conventions/scanners.mjs` and `apps/browser/scripts/conventions/houseRules.mjs`): JS/TS (and
 `tsconfig*.json`), Swift, C/C++/Objective-C/Mojo/Java, Kotlin and Gradle, Rust, CSS, shell (by extension or shebang),
 PowerShell, Python, YAML (in a workflow or `action.yml`, `run:` as the shell that step uses and an
@@ -210,6 +228,8 @@ The suite also verifies that backticked repository paths under `crates/`, `scrip
 | `bare-sleep` | a sleep that no loop bounds by a count or a deadline: `sleep N` in shell (and in a workflow's `run:` block), `Start-Sleep`, `time.sleep`/`asyncio.sleep`, and in JS tests `await sleep(…)`, `await new Promise((r) => setTimeout(r, N))`, `timers/promises`' `setTimeout` or a local helper that waits its argument. A sleep inside a `for … in`/`for … of` loop, a loop whose header reads a deadline (`deadline`, `SECONDS`, `Date.now()`, `time.monotonic()`, `attempts`, …) or compares a counter that the loop's update clause or body advances, or a loop whose body reads one on a line that breaks, exits, returns or throws, is a bounded poll and doesn't count (`for ((;;))` and `while true` with no such line are open-ended); in JS a zero delay (`await sleep(0)`, `setTimeout(r, 0)`) is a tick, not a wait, and doesn't count. Wait on the condition instead: `scripts/agent/await` in shell, a deadline loop elsewhere. `scripts/agent/await` itself and `infra/` (services, whose sleep is a schedule) are exempt |
 | `bash-rc` | in a JS test, a `spawnSync`/`spawn`/`execFileSync`/`execFile` of `bash` whose `env` is an inline literal with no spread, without `"--norc"`. Node hands the child a socket for stdin and a bare `env` drops `SHLVL`, so bash sources `~/.bashrc` (the runner's, through the password database when `HOME` is unset), whose output lands in the test's stderr: a macOS runner's `brew shellenv` printed `Error: $HOME must be set to run brew.` and failed a release |
 | `mkdir-lock` | in shell (and a workflow's `run:` block, and any script string a `bash -c`/`sh -c` runs, inline or through the variable it was assigned to), a `mkdir` without `-p` used as the condition of `if`, `elif`, `while` or `until`, or silenced with `2>/dev/null` and followed by `&&` or `||` (other than `|| true`/`|| :`): a lock directory that only its holder's trap removes, so a SIGKILLed or powered-off holder leaves it behind and every later caller waits on it or fails until someone removes it by hand (#12140, #12194, #12208). Take a kernel lock that dies with its holder instead: `scripts/agent/locked`, or `lockf -k` on macOS and `flock` on Linux around the critical command. A lock held for a whole session (`scripts/dev-hot`) is an `flock` on a shell fd, opened on a file in a folder only the caller writes (never shared `/tmp`, where another user can plant a symlink), opened with `O_NOFOLLOW`, never unlinked and written only through that fd, with `N<&-` on every long-lived child so nothing outlives the shell holding it |
+| `mktemp-cd` | in shell (as for `mkdir-lock`), a `cd` or `pushd` straight into the output of `mktemp`: if `mktemp` fails, `cd ""` stays in the current folder, and a clean-up that deletes "the work folder" deletes the checkout (#14590). Make the folder first, stop if that fails, then resolve it: `made="$(mktemp -d …)" \|\| exit 1`, `work="$(cd "${made:?}" && pwd -P)" \|\| exit 1`, then set the trap. The clean-up deletes only a folder whose name starts with the script's own prefix |
+| `test-folder` | in `scripts/release/*.test.mjs`, a direct `mkdtempSync` or `mkdtemp`: such folders pile up on shared and developers' Macs (#14622). `testFolder(prefix, parent)` from `scripts/lib/test-folder.mjs` deletes them when the test file ends, unless `ARDIA_KEEP_TEST_FOLDERS=1` |
 | `expiring-skip` | an unconditional skip, `todo`, quarantine or accepted risk without an owner and an expiry (below), or any `.only`; a passed expiry only warns |
 
 `apps/browser/src/conventions-baseline.json` lists the violations that existed when the rules arrived, as

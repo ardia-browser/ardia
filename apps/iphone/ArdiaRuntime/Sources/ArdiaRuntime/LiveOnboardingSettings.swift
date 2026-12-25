@@ -36,12 +36,6 @@ public final class LiveOnboardingSettings: OnboardingSettings {
     return SpacePreset(rawValue: raw) ?? .plum
   }
 
-  public var prefersGlass: Bool {
-    _ = revision
-    guard case .text(let raw) = getByName("settings.interfaceStyle") else { return true }
-    return raw != "classic"
-  }
-
   public var appearanceScheme: String {
     _ = revision
     guard case .text(let raw) = getByName("settings.schemeChoice") else { return "system" }
@@ -62,10 +56,6 @@ public final class LiveOnboardingSettings: OnboardingSettings {
 
   public func setPreset(_ preset: SpacePreset) {
     setByName("settings.color", to: .text(preset.rawValue))
-  }
-
-  public func setPrefersGlass(_ glass: Bool) {
-    setByName("settings.interfaceStyle", to: .text(glass ? "glass" : "classic"))
   }
 
   public func setAppearanceScheme(_ scheme: String) {

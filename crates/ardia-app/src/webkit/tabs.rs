@@ -429,7 +429,7 @@ impl AppCoordinator {
         bridge.webkit.reported_urls.remove(tab);
         bridge.webkit.webkit_sites.remove(tab);
         bridge.clear_tab_icon(tab);
-        bridge.take_theme_stale(tab);
+        bridge.leave_page_theme(tab);
         drop(bridge);
         self.clear_recorded_visit(tab);
         self.mark_dirty();

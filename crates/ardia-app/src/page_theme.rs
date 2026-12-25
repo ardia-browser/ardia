@@ -18,6 +18,13 @@ pub(crate) struct PageTheme {
     pub reported: Option<RgbaColor>,
 }
 
+impl PageTheme {
+    pub(crate) fn drop_picture(&mut self) {
+        self.picture = next_picture_generation();
+        self.picture_shown = false;
+    }
+}
+
 const SHOWN_PICTURE_DELAY: Duration = Duration::from_millis(150);
 
 static APP_WIDE_PICTURE_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -99,8 +106,7 @@ impl AppCoordinator {
 
     pub(crate) fn mark_page_theme_stale(&self, tab: &TabId) {
         if let Some(runtime) = self.bridge.lock().tab_runtime.get_mut(tab) {
-            runtime.engine.theme.picture = next_picture_generation();
-            runtime.engine.theme.picture_shown = false;
+            runtime.engine.theme.drop_picture();
         }
         if !Self::USES_PAGE_SCRIPT_TINT {
             return;
@@ -331,6 +337,53 @@ mod tests {
         let theme = &bridge.tab_runtime[&tab].engine.theme;
         assert_ne!(theme.picture, old);
         assert_ne!(theme.picture_read, old, "the old capture is never applied");
+    }
+
+    #[test]
+    fn a_capture_that_arrives_after_the_tab_left_its_page_never_colours_the_next_one() {
+        let hero = || Some(strip(400, 40, 200.0, |_, _| [0x03, 0x04, 0x1f]));
+        let picture = r##"{"color":"#1a2081","picture":true}"##;
+        for leaves in [true, false] {
+            let world = crate::tab_lifecycle::tests::World::new(1);
+            let tab = world.hidden[0].clone();
+            let page = world.engine_tab(&tab);
+            world.app.note_page_theme(page, picture);
+            let asked = world.app.bridge.lock().tab_runtime[&tab]
+                .engine
+                .theme
+                .picture;
+            if leaves {
+                world.app.show_internal_page(
+                    &tab,
+                    &ardia_ui::InternalPage::History {
+                        query: String::new(),
+                    },
+                );
+            }
+            world.app.picture_theme_arrived(&tab, page, asked, hero());
+            let state = world.app.store().snapshot();
+            let shown = state.tab(tab.as_str()).expect("the tab").live.theme_color;
+            assert_eq!(
+                shown == Some(RgbaColor::hex(0x03041f)),
+                !leaves,
+                "left its page: {leaves}"
+            );
+        }
+    }
+
+    #[test]
+    fn leaving_a_page_drops_its_picture_and_its_stale_mark() {
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let tab = world.hidden[0].clone();
+        let mut bridge = world.app.bridge.lock();
+        let theme = &mut bridge.runtime_mut(&tab).engine.theme;
+        theme.stale = true;
+        theme.picture_shown = true;
+        let before = theme.picture;
+        bridge.leave_page_theme(&tab);
+        let theme = &bridge.tab_runtime[&tab].engine.theme;
+        assert!(!theme.stale && !theme.picture_shown);
+        assert_ne!(theme.picture, before);
     }
 
     #[test]

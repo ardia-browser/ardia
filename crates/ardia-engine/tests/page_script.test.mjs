@@ -2062,6 +2062,7 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {
   const env = loadPageScript(scriptPath ? { scriptPath } : {});
   env.setPageColor(page);
+  for (const root of [env.document.body, env.document.documentElement]) root.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
   let y = scrollY;
   const bands = [];
   const band = ({ left = 0, width = 1280, top = 0, height = 64, background = "rgba(0, 0, 0, 0)", position = "static", opacity = "1", image = "none", tag = "div", parent = null, front = false }) => {
@@ -2277,6 +2278,29 @@ test("the same picture cropped differently is reported again, so the app reads i
   assert.equal(page.themes().length, sent + 3, "a horizontal crop move ends on background-position-x, and that resamples too");
 });
 
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a picture that moves or is resized under the same probes is reported again, and one that stays isn't`, () => {
+    const page = bandPage({ page: "rgb(26, 32, 129)", scriptPath: platform === "Linux" ? linuxScriptPath : undefined });
+    const box = { left: 0, top: 0, width: 1280, height: 500 };
+    const hero = page.band({ height: 500, tag: "img" });
+    hero.currentSrc = "https://cdn.example/hero.webp";
+    hero.getBoundingClientRect = () => ({ ...box, right: box.left + box.width, bottom: box.top + box.height });
+    page.fresh();
+    page.settle();
+    let sent = page.themes().length;
+    for (const [change, propertyName] of [[{ top: -120 }, "transform"], [{ height: 700 }, "height"], [{ left: -40, width: 1400 }, "width"]]) {
+      Object.assign(box, change);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName }));
+      assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
+      assert.equal(page.themes().length, ++sent, propertyName);
+      box.top += 0.2;
+      page.resample();
+      assert.equal(page.themes().length, sent, "the same place isn't reported twice");
+      box.top -= 0.2;
+    }
+  });
+}
+
 test("a picture whose crop moves in a transition is reported again once the transition ends", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, tag: "img" });
@@ -2307,6 +2331,13 @@ test("a gradient on a transparent body asks for its pixels like one on a child, 
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   page.env.document.body._style = { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "linear-gradient(rgb(3, 4, 31), rgb(26, 32, 129))" };
   assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  page.resample();
+  assert.equal(page.themes().length, sent, "an unchanged body isn't reported twice");
+  page.env.document.body.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 2400, width: 1280, height: 2400 });
+  page.resample();
+  assert.equal(page.themes().length, sent + 1, "a gradient stretched over a taller body is");
   const painted = bandPage({ page: "rgb(26, 32, 129)" });
   painted.env.document.body._style = { backgroundColor: "rgb(26, 32, 129)", backgroundImage: "url(noise.png)" };
   assert.deepEqual(painted.fresh(), { color: "#1A2081", source: "background" });

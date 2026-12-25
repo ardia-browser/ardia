@@ -166,6 +166,10 @@ inline constexpr char kThemeScript[] = R"JS((() => {
   let nonBandScrollers = new WeakMap();
   let bandScrollers = new WeakSet();
   let sampledBandElements = new Set();
+  const boxOf = (el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return [left, top, width, height].map((n) => Math.round(n)).join(" ");
+  };
   const bandAt = (x, width, page, pinnedOnly, sampled) => {
     const layers = [];
     let translucentPinned = false;
@@ -177,7 +181,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
           const rc = parse(rs.backgroundColor);
           if (rc && rc.a > 0) break;
           if (rs.backgroundImage && rs.backgroundImage !== "none") {
-            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize].join("|");
+            underPicture = [rs.backgroundImage, rs.backgroundPosition, rs.backgroundSize, boxOf(root), innerHeight].join("|");
             break;
           }
         }
@@ -195,7 +199,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
       if (picture) {
         if (!layers.length) {
           const source = (replaced && (el.currentSrc || el.src)) || (cs.backgroundImage !== "none" && cs.backgroundImage) || el.localName;
-          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit].join("|");
+          underPicture = [source, cs.backgroundPosition, cs.backgroundSize, cs.objectPosition, cs.objectFit, boxOf(el)].join("|");
         }
         sampled.add(el);
         break;

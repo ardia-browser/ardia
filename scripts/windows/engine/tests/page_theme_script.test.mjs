@@ -395,6 +395,7 @@ const SHARED = [
   "isBand",
   "isPinned",
   "hasZeroOpacityAncestor",
+  "boxOf",
   "bandAt",
   "bandColor",
   "reportTheme",

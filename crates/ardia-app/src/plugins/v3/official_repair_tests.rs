@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ardia_ui::host::{OfficialPlugin, OfficialPluginState};
+use ardia_ui::plugins::model::SecretsLeft;
 
 use super::grants::GrantBook;
 use super::manager::Manager;
@@ -330,7 +331,7 @@ fn removing_a_migrated_official_plugin_clears_its_legacy_copy_and_secrets_so_it_
     assert!(removal.removed);
     assert_eq!(removal.reason, None);
     assert_eq!(
-        futures::executor::block_on(removal.secrets.unwrap()),
+        futures::executor::block_on(removal.secrets.unwrap().left),
         Ok(None)
     );
     assert!(bench.manager.legacy_upgrades_due().is_empty());
@@ -623,7 +624,11 @@ fn a_secret_store_that_never_answers_holds_neither_the_removal_nor_the_plugin_ma
     store.wait_until_asked();
     assert!(removal.removed);
     assert_eq!(removal.reason, None);
-    let mut left = removal.secrets.unwrap();
+    let SecretsLeft {
+        meanwhile,
+        mut left,
+    } = removal.secrets.unwrap();
+    assert!(meanwhile.contains("secrets may still be"), "{meanwhile:?}");
     assert_eq!(left.try_recv(), Ok(None), "nothing is called clean yet");
     bench.manager.install_official("cli", &download).unwrap();
     assert!(bench.manager.is_verified_official("cli"));
@@ -652,7 +657,18 @@ fn a_removal_waits_for_a_running_install_without_holding_its_caller() {
     installing.recv().unwrap();
 
     let mut removing = bench.manager.remove_in_background("cli", &identity);
+    let mut pending = true;
+    while pending && bench.manager.queued_removals() == 0 {
+        pending = matches!(removing.try_recv(), Ok(None));
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        bench.manager.queued_removals(),
+        1,
+        "the removal takes its turn after the install"
+    );
     assert!(matches!(removing.try_recv(), Ok(None)));
+    assert!(bench.manager.official_root().join("cli").is_dir());
     let _ = finish.send(());
     assert!(
         install.join().unwrap(),

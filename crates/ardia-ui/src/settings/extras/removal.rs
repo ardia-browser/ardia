@@ -1,10 +1,16 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use futures::future::{Either, select};
 use gpui::{Context, Window};
 
 use super::RemovalNote;
 use crate::host::{Confirmation, PluginCommand, PluginDetail};
-use crate::plugins::model::PluginRemoval;
+use crate::plugins::model::{PluginRemoval, SecretsLeft};
 use crate::settings::SettingsWindowView;
 use crate::settings::subpages::Detail;
+
+const SECRETS_ANSWER_DEADLINE: Duration = Duration::from_secs(10);
 
 pub(super) fn remove_plugin(
     view: &mut SettingsWindowView,
@@ -85,24 +91,57 @@ pub(super) fn remove_plugin(
         let Some(secrets) = secrets else {
             return;
         };
-        let left = secrets
-            .await
-            .unwrap_or_else(|_| Some("Its secrets may still be saved.".to_owned()));
-        if let Some(left) = left {
-            let _ = this.update(cx, |view, cx| {
-                view.extras
-                    .official_failures
-                    .entry(name)
-                    .and_modify(|said| {
-                        said.push(' ');
-                        said.push_str(&left);
-                    })
-                    .or_insert(left);
-                cx.notify();
-            });
-        }
+        let SecretsLeft {
+            meanwhile,
+            mut left,
+        } = secrets;
+        let deadline = cx.background_executor().timer(SECRETS_ANSWER_DEADLINE);
+        let quick = match select(&mut left, deadline).await {
+            Either::Left((answer, _)) => Some(answer),
+            Either::Right(_) => None,
+        };
+        let answer = match quick {
+            Some(answer) => answer,
+            None => {
+                let _ = this.update(cx, |view, cx| {
+                    if view.host.plugin_detail(&name).is_none() {
+                        say(&mut view.extras.official_failures, &name, &meanwhile);
+                        cx.notify();
+                    }
+                });
+                left.await
+            }
+        };
+        let answer = answer.unwrap_or_else(|_| Some(meanwhile.clone()));
+        let _ = this.update(cx, |view, cx| {
+            unsay(&mut view.extras.official_failures, &name, &meanwhile);
+            if let Some(left) = answer {
+                say(&mut view.extras.official_failures, &name, &left);
+            }
+            cx.notify();
+        });
     })
     .detach();
+}
+
+fn say(notes: &mut HashMap<String, String>, name: &str, text: &str) {
+    let note = notes.entry(name.to_owned()).or_default();
+    if !note.is_empty() {
+        note.push(' ');
+    }
+    note.push_str(text);
+}
+
+fn unsay(notes: &mut HashMap<String, String>, name: &str, text: &str) {
+    let Some(kept) = notes.get(name).and_then(|note| note.strip_suffix(text)) else {
+        return;
+    };
+    let kept = kept.trim_end().to_owned();
+    if kept.is_empty() {
+        notes.remove(name);
+    } else {
+        notes.insert(name.to_owned(), kept);
+    }
 }
 
 fn removal_question(detail: &PluginDetail) -> Confirmation {

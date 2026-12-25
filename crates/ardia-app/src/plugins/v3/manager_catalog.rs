@@ -511,7 +511,7 @@ impl Manager {
     }
 
     pub fn remove_confirmed_user(&self, id: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
-        let _serial = self.lifecycle.lock();
+        let _serial = self.removal_turn();
         if self.user_removal_identity_on_disk(id).as_ref() != Some(confirmed) {
             return PluginRemoval {
                 removed: false,

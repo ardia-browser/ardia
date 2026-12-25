@@ -62,7 +62,11 @@ pub struct RemovalIdentity {
     pub folder_id: String,
 }
 
-pub type SecretsLeft = futures::channel::oneshot::Receiver<Option<String>>;
+#[derive(Debug)]
+pub struct SecretsLeft {
+    pub meanwhile: String,
+    pub left: futures::channel::oneshot::Receiver<Option<String>>,
+}
 
 #[derive(Debug, Default)]
 pub struct PluginRemoval {

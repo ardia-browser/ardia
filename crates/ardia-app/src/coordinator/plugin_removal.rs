@@ -10,7 +10,6 @@ impl AppCoordinator {
         name: &str,
         confirmed: &RemovalIdentity,
     ) -> oneshot::Receiver<PluginRemoval> {
-        let controls = self.is_control_plugin(name);
         let removing = self
             .plugins_v3()
             .map(|manager| manager.remove_in_background(name, confirmed));
@@ -25,9 +24,6 @@ impl AppCoordinator {
                 None => PluginRemoval::default(),
             };
             if let Some(coordinator) = weak.upgrade() {
-                if removal.removed && controls {
-                    coordinator.stop_program_control_now();
-                }
                 coordinator
                     .signal
                     .emit(ardia_ui::host_data::HostTopics::PLUGINS);

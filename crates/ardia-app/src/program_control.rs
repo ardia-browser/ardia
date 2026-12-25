@@ -1165,7 +1165,16 @@ mod tests {
             "a later Stop supersedes the install"
         );
 
+        app.set_control_by_user(true);
+        pump(&app);
         let identity = host.plugin_removal_identity(CONTROL_PLUGIN).unwrap();
+        let removing = manager.remove_in_background(CONTROL_PLUGIN, &identity);
+        assert!(futures::executor::block_on(removing).unwrap().removed);
+        assert!(
+            !app.program_control_on(),
+            "control is off before anyone hears of the removal"
+        );
+        pump(&app);
         let remove = |identity| {
             let mut removing = host.remove_confirmed_plugin(CONTROL_PLUGIN, identity);
             loop {
@@ -1176,7 +1185,6 @@ mod tests {
                 std::thread::yield_now();
             }
         };
-        assert!(remove(&identity));
         assert!(!app.is_control_plugin(CONTROL_PLUGIN));
         let request = app.control_install_request().unwrap();
         manager

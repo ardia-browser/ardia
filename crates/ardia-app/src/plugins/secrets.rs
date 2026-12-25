@@ -44,6 +44,10 @@ pub fn secret_account(plugin: &str, key: &str) -> String {
     format!("ardia.plugin.{plugin}.{key}")
 }
 
+pub fn may_be_left(plugin: &str) -> String {
+    keychain::leftover(plugin, 0)
+}
+
 pub fn index_account(plugin: &str) -> String {
     format!("ardia.plugin-index.{plugin}")
 }
@@ -256,7 +260,7 @@ impl PluginSecrets {
         let _guard = self.lock.lock();
         let Some(raw) = self
             .read(&index_account(plugin))
-            .map_err(|problem| format!("{problem} {}", keychain::leftover(plugin, 0)))?
+            .map_err(|problem| format!("{problem} {}", may_be_left(plugin)))?
         else {
             return Ok(());
         };

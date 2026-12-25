@@ -98,7 +98,7 @@ pub struct Manager {
     profile_gate: Arc<host::storage::ProfileStoreGate>,
     clearing: Arc<crate::plugins::secrets::Clearing>,
     #[cfg(test)]
-    silent_secrets: Mutex<Option<Arc<crate::plugins::secrets::silent::SilentStore>>>,
+    removal_watch: removal::Watched,
     file_image_limiter: Arc<crate::shell::ImageFetchLimiter>,
     image_budgets: Mutex<BTreeMap<String, Arc<super::image_loader::PluginImageBudget>>>,
     cdp_routes: Arc<host::cdp::Routes>,
@@ -161,7 +161,7 @@ impl Manager {
             profile_gate: Arc::default(),
             clearing: Arc::default(),
             #[cfg(test)]
-            silent_secrets: Mutex::new(None),
+            removal_watch: removal::Watched::default(),
             file_image_limiter: crate::shell::ImageFetchLimiter::new(
                 super::image_loader::MAX_CONCURRENT_FILE_IMAGE_LOADS,
             ),

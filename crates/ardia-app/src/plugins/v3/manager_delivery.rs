@@ -335,7 +335,7 @@ impl Manager {
         name: &str,
         confirmed: &RemovalIdentity,
     ) -> PluginRemoval {
-        let _serial = self.lifecycle.lock();
+        let _serial = self.removal_turn();
         if self.removal_identity(name).as_ref() != Some(confirmed) {
             return PluginRemoval {
                 removed: false,
@@ -344,11 +344,16 @@ impl Manager {
             };
         }
         match self.uninstall_official_locked(name) {
-            Ok(Uninstalled { reason, secrets }) => PluginRemoval {
-                removed: true,
-                reason,
-                secrets,
-            },
+            Ok(Uninstalled { reason, secrets }) => {
+                if name == crate::plugins::v3::CONTROL_PLUGIN {
+                    self.env.turn_off_control();
+                }
+                PluginRemoval {
+                    removed: true,
+                    reason,
+                    secrets,
+                }
+            }
             Err(problem) => PluginRemoval {
                 removed: false,
                 reason: Some(problem),

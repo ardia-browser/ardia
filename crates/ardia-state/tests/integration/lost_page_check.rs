@@ -1,7 +1,7 @@
 use crate::common::{World, lost_for_good, lost_pages};
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::ids::{TabId, WindowId};
-use ardia_state::model::{Orientation, TabPin};
+use ardia_state::model::{Orientation, PageKind, TabPin};
 use ardia_state::splits::SplitSide;
 use ardia_state::state::BrowserState;
 use std::sync::Arc;
@@ -344,22 +344,247 @@ fn is_known(step: &Step, page: &str, issue: &'static str, why: &str) {
     assert!(step.unexplained().is_empty(), "{why}");
 }
 
+fn close(tabs: Vec<TabId>) -> Action {
+    Action::CloseTabs {
+        tabs,
+        last_closes_window: false,
+    }
+}
+
+fn listed(s: &BrowserState) -> Vec<&str> {
+    s.closed.snapshots().map(|t| t.url.as_str()).collect()
+}
+
 #[test]
-fn closing_a_sleeping_pin_still_loses_its_page() {
+fn closing_a_sleeping_pin_lists_its_page_while_another_page_is_open_elsewhere() {
     for kind in KINDS {
-        let why = format!("{kind:?}");
-        let mut p = Pins::asleep_on_two_pages(kind);
-        p.visit(1, OTHER);
-        let close = Action::CloseTabs {
-            tabs: vec![p.copy(0)],
-            last_closes_window: false,
-        };
-        is_known(&Step::take(p.w, close), PAGE, "#16026", &why);
+        for keeps_page in [false, true] {
+            for on_screen in [true, false] {
+                let why = format!("{kind:?}, keeps page: {keeps_page}, on screen: {on_screen}");
+                let mut p = Pins::asleep_on_two_pages(kind);
+                p.w.set_setting("pinnedTabsReopenAtPinnedUrl", !keeps_page);
+                p.visit(1, OTHER);
+                let (sleeping, holder) = (p.copy(0), p.copy(1));
+                if !on_screen {
+                    p.w.open_tab(&p.windows[1].clone(), FRONT);
+                }
+                assert!(p.w.state.tabs[&holder].page.has_page(), "{why}");
+                let window = p.windows[0].clone();
+                let mut step = Step::take(p.w, close(vec![sleeping.clone()]));
+                assert_eq!(step.explained(), [], "{why}");
+                let stays = step.w.state.tabs[&sleeping].url == PAGE;
+                assert_eq!(stays, keeps_page && on_screen, "{why}");
+                let times = listed(&step.w.state).iter().filter(|u| **u == PAGE).count();
+                assert_eq!(times, usize::from(!stays), "{why}");
+                if stays {
+                    continue;
+                }
+                let open = |s: &BrowserState| s.tabs[&holder].page.has_page();
+                assert_eq!(open(&step.w.state), on_screen, "{why}");
+                let newest = if on_screen { PAGE } else { OTHER };
+                assert_eq!(listed(&step.w.state).last(), Some(&newest), "{why}");
+                for _ in 0..if on_screen { 1 } else { 2 } {
+                    let window = Some(window.clone());
+                    step.w.act(Action::ReopenClosed { window });
+                }
+                let shown = step.w.active_url(&window);
+                assert_eq!(shown, PAGE, "{why}: the entry shows the page");
+                assert_eq!(open(&step.w.state), on_screen, "{why}: the other page");
+            }
+        }
     }
 }
 
 #[test]
-fn replacing_a_split_pane_still_loses_the_page_of_a_top_app_asleep_in_it() {
+fn closing_a_sleeping_pin_lists_nothing_while_the_same_page_is_open_elsewhere() {
+    for kind in KINDS {
+        for on_screen in [true, false] {
+            let why = format!("{kind:?}, on screen: {on_screen}");
+            let mut p = Pins::asleep_on_two_pages(kind);
+            p.visit(1, PAGE);
+            let (sleeping, holder) = (p.copy(0), p.copy(1));
+            if !on_screen {
+                p.w.open_tab(&p.windows[1].clone(), FRONT);
+            }
+            assert_eq!(p.w.state.tabs[&sleeping].url, PAGE, "{why}");
+            assert!(p.w.state.tabs[&sleeping].page.is_asleep(), "{why}");
+            let step = Step::take(p.w, close(vec![sleeping]));
+            let closed_too = !step.w.state.tabs[&holder].page.has_page();
+            assert_eq!(closed_too, !on_screen, "{why}");
+            let once = [PAGE].repeat(usize::from(closed_too));
+            assert_eq!(listed(&step.w.state), once, "{why}");
+            assert_eq!(step.explained(), [], "{why}");
+        }
+    }
+}
+
+impl Pins {
+    fn with_an_older_entry(kind: Kind) -> Pins {
+        let mut p = Pins::new(kind);
+        p.visit(0, PAGE);
+        p.w.act(close(vec![p.copy(0)]));
+        assert_eq!(listed(&p.w.state), [PAGE], "{kind:?}");
+        p.visit(0, PAGE);
+        p.sleep(0);
+        p
+    }
+}
+
+fn comes_back(w: &mut World, page: &str) -> bool {
+    let shows_it = |w: &World| {
+        let mut tabs = w.state.tabs.values();
+        tabs.any(|t| t.url == page && !matches!(t.page.kind, PageKind::Frozen { .. }))
+    };
+    while !shows_it(w) && !w.state.closed.tabs.is_empty() {
+        w.act(Action::ReopenClosed { window: None });
+    }
+    shows_it(w)
+}
+
+type Leaves = fn(&mut Pins) -> Action;
+
+#[test]
+fn a_page_its_pin_already_has_in_the_list_still_comes_back_however_it_is_left() {
+    let ways: [(&str, bool, Leaves); 7] = [
+        ("closed", true, |p| close(vec![p.copy(0)])),
+        ("opened", true, |p| Action::ActivateTab { tab: p.copy(0) }),
+        ("opened beside", true, |p| Action::SplitBeside {
+            tab: p.copy(0),
+            side: SplitSide::Left,
+        }),
+        ("closed elsewhere", false, |p| close(vec![p.copy(1)])),
+        ("new pinned address", true, |p| Action::SetPinnedUrl {
+            tab: p.copy(1),
+            url: Some("https://moved.example/".into()),
+        }),
+        ("window closed", true, |p| Action::CloseWindow {
+            window: p.windows[0].clone(),
+        }),
+        ("closed with its window", true, |p| Action::CloseTabs {
+            tabs: p.w.order(&p.windows[0]),
+            last_closes_window: true,
+        }),
+    ];
+    for kind in KINDS {
+        for ((way, back_to_home, leave), opened_again) in
+            ways.iter().flat_map(|way| [(way, false), (way, true)])
+        {
+            let why = format!("{kind:?}, {way}, the pin is opened again: {opened_again}");
+            let mut p = Pins::with_an_older_entry(kind);
+            p.w.set_setting("pinnedTabsReopenAtPinnedUrl", *back_to_home);
+            p.visit(1, OTHER);
+            assert_eq!(p.w.state.tabs[&p.copy(0)].url, PAGE, "{why}");
+            let action = leave(&mut p);
+            let mut step = Step::take(p.w, action);
+            assert_eq!(step.explained(), [], "{why}");
+            let pages = listed(&step.w.state);
+            let times = pages.iter().filter(|u| **u == PAGE).count();
+            assert!((1..=2).contains(&times), "{why}: {pages:?}");
+            let one = step.w.state.windows.values().next().unwrap().id.clone();
+            if opened_again {
+                let order = step.w.order(&one);
+                let mut pins = order.into_iter();
+                let pin = pins.find(|t| step.w.state.in_pinned_container(t.as_str()));
+                go_to(&mut step.w, &pin.expect("a pin"), "https://later.example/");
+            }
+            assert!(comes_back(&mut step.w, PAGE), "{why}");
+        }
+    }
+}
+
+#[test]
+fn a_page_listed_as_a_regular_tab_is_not_listed_again_by_the_next_close() {
+    for kind in KINDS {
+        let why = format!("{kind:?}");
+        let mut p = Pins::with_an_older_entry(kind);
+        let mut counts = Vec::new();
+        for _ in 0..3 {
+            p.visit(1, OTHER);
+            assert_eq!(p.w.state.tabs[&p.copy(0)].url, PAGE, "{why}");
+            p.w.act(close(vec![p.copy(0)]));
+            let pages = listed(&p.w.state);
+            counts.push(pages.iter().filter(|u| **u == PAGE).count());
+            p.sleep(1);
+            p.visit(0, PAGE);
+            p.sleep(0);
+        }
+        let expected = 1 + usize::from(kind != Kind::FolderTab);
+        assert_eq!(counts, [expected; 3], "{why}");
+    }
+}
+
+#[test]
+fn closing_several_sleeping_pins_at_once_lists_each_page_once() {
+    for both_windows in [false, true] {
+        for one_on_screen in [false, true] {
+            let why = format!("both windows: {both_windows}, one on screen: {one_on_screen}");
+            let mut w = World::new();
+            let one = w.open();
+            let pins: Vec<TabId> = (0..3)
+                .map(|n| w.open_tab(&one, &format!("https://home-{n}.example/")))
+                .collect();
+            w.set_pin(&pins[0], Some(TabPin::Row));
+            w.set_pin(&pins[1], Some(TabPin::TILE));
+            w.act(Action::GroupTabs {
+                tabs: vec![pins[2].clone()],
+                name: "Docs".into(),
+                pinned: true,
+            });
+            w.open_tab(&one, FRONT);
+            let two = w.open();
+            w.open_tab(&two, FRONT);
+            let copies = |w: &World, window: &WindowId| -> Vec<TabId> {
+                let order = w.order(window);
+                let of = |pin: &TabId| {
+                    let mut tabs = order.iter();
+                    let copy = tabs.find(|t| w.state.tabs[*t].pin_key() == pin.as_str());
+                    copy.expect("every window has the pin").clone()
+                };
+                pins.iter().map(of).collect()
+            };
+            let mut pages = Vec::new();
+            for (window, name) in [(&one, "left"), (&two, "open")] {
+                w.act(Action::FocusWindow {
+                    window: window.clone(),
+                });
+                for n in 0..3 {
+                    let url = format!("https://{name}-{n}.example/");
+                    let tab = copies(&w, window)[n].clone();
+                    w.act(Action::ActivateTab { tab });
+                    let tab = copies(&w, window)[n].clone();
+                    go_to(&mut w, &tab, &url);
+                    pages.push(url);
+                }
+                w.open_tab(window, FRONT);
+                if window == &one {
+                    let tabs = copies(&w, window);
+                    w.act(Action::SleepTabs { tabs });
+                }
+            }
+            if one_on_screen {
+                let tab = copies(&w, &two)[0].clone();
+                w.act(Action::ActivateTab { tab });
+            }
+            let mut tabs = copies(&w, &one);
+            for (n, tab) in tabs.iter().enumerate() {
+                assert_eq!(w.state.tabs[tab].url, pages[n], "{why}");
+            }
+            if both_windows {
+                tabs.extend(copies(&w, &two));
+            }
+            let step = Step::take(w, close(tabs));
+            assert_eq!(step.explained(), [], "{why}");
+            for page in &pages {
+                let times = listed(&step.w.state).iter().filter(|u| *u == page).count();
+                let open = step.w.state.tabs.values().any(|t| t.url == *page);
+                assert_eq!(times, usize::from(!open), "{why}, {page}");
+            }
+        }
+    }
+}
+
+#[test]
+fn replacing_a_split_pane_lists_the_page_of_a_top_app_asleep_in_it() {
     let mut p = Pins::new(Kind::TopApp);
     p.visit(0, PAGE);
     let one = p.windows[0].clone();
@@ -380,7 +605,8 @@ fn replacing_a_split_pane_still_loses_the_page_of_a_top_app_asleep_in_it() {
     p.visit(1, OTHER);
     assert_eq!(p.w.state.tabs[&pane].url, PAGE);
     let step = Step::take(p.w, Action::ReplaceSplitPane { pane, tab });
-    is_known(&step, PAGE, "#16026", "a Top App asleep in a split pane");
+    assert_eq!(listed(&step.w.state), [PAGE]);
+    assert_eq!(step.explained(), []);
 }
 
 #[test]
@@ -616,7 +842,7 @@ fn a_page_replaced_by_opening_its_pin_is_lost_without_its_entry() {
 }
 
 #[test]
-fn a_sleeping_pin_closed_with_its_window_still_loses_its_page() {
+fn a_sleeping_pin_closed_with_its_window_lists_its_page() {
     for (page, other) in [(PAGE, OTHER), (HOME, "")] {
         let (mut w, one, two, pin, copy) = pin_on(page);
         go_to(&mut w, &copy, other);
@@ -628,7 +854,9 @@ fn a_sleeping_pin_closed_with_its_window_still_loses_its_page() {
         };
         let step = Step::take(w, close);
         assert!(!step.w.state.windows.contains_key(&one));
-        is_known(&step, page, "#16026", page);
+        assert_eq!(step.explained(), [], "{page}");
+        let times = listed(&step.w.state).iter().filter(|u| **u == page).count();
+        assert_eq!(times, 1, "{page}");
     }
 }
 

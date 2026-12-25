@@ -5676,14 +5676,14 @@ test("the plugin turn-off rule rejects every way an update could switch a plugin
 
 test("browser-update plugin updates run once from the plugin start thread under consent", () => {
   const paths = rust(app);
-  assert.deepEqual(callersOf(paths, "update_plugins_for_browser"), ["plugins/v3/manager.rs#start"]);
+  assert.deepEqual(callersOf(paths, "update_plugins_for_browser"), ["plugins/v3/manager.rs#start_under"]);
   assert.deepEqual(callersOf(paths, "update_officials_at_start"), ["plugins/v3/manager_upgrade.rs#update_plugins_for_browser"]);
   assert.deepEqual(callersOf(paths, "upgrade_legacy_officials"), ["plugins/v3/manager_updates.rs#update_officials_at_start"]);
   const background = functionBody(production(read(`${app}/plugins/v3/mod.rs`)), "start_in_background");
   assert.ok(background, "start_in_background exists");
-  assert.match(background, /crate::counted::thread_under\(\s*"ardia-plugins-v3-start",\s*crate::counted::token\(\),\s*move \|\| \{[^}]*\}\s*manager\.start\(\)\s*\},\s*\);/);
-  assert.match(background, /manager\.start\(\)/);
-  const starts = paths.flatMap((path) => (production(read(path)).match(/\bmanager\.start\(\)/g) ?? []).map(() => path));
+  assert.match(background, /crate::counted::thread_under\(\s*"ardia-plugins-v3-start",\s*crate::counted::token\(\),\s*move \|\| \{[^}]*\}\s*manager\.start_under\(ticket\)\s*\},\s*\);/);
+  assert.match(background, /manager\.start_under\(ticket\)/);
+  const starts = paths.flatMap((path) => (production(read(path)).match(/\bmanager\.start(?:_under)?\(/g) ?? []).map(() => path));
   assert.deepEqual(starts, [`${app}/plugins/v3/mod.rs`], "the v3 manager starts only on its counted background thread");
 });
 
@@ -7246,7 +7246,7 @@ test("nothing between the engine and the first window waits for the control pipe
   assert.match(decide, /safe_mode::decide_at_launch\(/);
   assert.doesNotMatch(decide, /save_launch|\.save\(|schedule_under/, "deciding on Safe Mode writes nothing");
   const start = plugins.split("pub fn start_in_background(")[1]?.split("\n}\n")[0] ?? "";
-  assert.match(start, /thread_under\([\s\S]*if !begin_launch\(&manager, decision\) \{\s*return;\s*\}\s*manager\.start\(\)/, "the launch is saved on the start thread, before any plugin starts");
+  assert.match(start, /thread_under\([\s\S]*if !begin_launch\(&manager, decision\) \{\s*return;\s*\}\s*manager\.start_under\(ticket\)/, "the launch is saved on the start thread, before any plugin starts");
   const shutdown = production(read(`${app}/plugins/v3/manager_ops.rs`)).split("pub fn shutdown(")[1]?.split("\n    }\n")[0] ?? "";
   assert.match(shutdown, /self\.clear_launches_by\(deadline\)/, "quitting waits for that save only within its own budget");
   const visible = production(read(`${app}/coordinator/launch.rs`)).split("fn start_plugins_v3(")[1]?.split("\n    }\n")[0] ?? "";

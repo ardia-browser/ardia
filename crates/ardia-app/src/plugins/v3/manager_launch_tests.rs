@@ -8,6 +8,10 @@ impl Manager {
         manager
     }
 
+    pub fn start(self: &Arc<Self>) {
+        self.start_under(super::super::start_gap::StartTicket::default());
+    }
+
     fn threads_that_hashed(&self) -> Vec<std::thread::ThreadId> {
         crate::plugins::official::threads_that_hashed(
             &self.official_root(),

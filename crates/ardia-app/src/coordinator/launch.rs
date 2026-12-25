@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect, platform};
 use crate::launch_open::LaunchWindow;
 use crate::plugins::v3::Launch;
+use crate::plugins::v3::start_gap::{StartGap, StartTicket};
 
 impl AppCoordinator {
     pub fn start_user_scripts(self: &Arc<Self>, data_dir: &std::path::Path) {
@@ -34,6 +35,7 @@ impl AppCoordinator {
         scratch: bool,
         loading: Option<std::thread::JoinHandle<Launch>>,
     ) {
+        let ticket = self.plugin_start.begin();
         let started = std::time::Instant::now();
         crate::plugins::after_update::take_quit_stops(
             data_dir,
@@ -49,7 +51,7 @@ impl AppCoordinator {
                     .unwrap_or_else(|error| std::panic::resume_unwind(error))
             })
             .unwrap_or_else(|| Launch::loader(self, data_dir, scratch)());
-        self.start_plugins_v3(data_dir, launch);
+        self.start_plugins_v3(data_dir, launch, ticket);
         crate::config_problems::start(self);
         crate::config_theme::start(self, config_dir);
         ardia_telemetry::counts::add(
@@ -62,6 +64,7 @@ impl AppCoordinator {
         self: &Arc<Self>,
         data_dir: &std::path::Path,
         Launch { manager, active }: Launch,
+        ticket: StartTicket,
     ) {
         manager.start_journal_watch();
         manager.hold_until_launch_is_saved();
@@ -70,11 +73,15 @@ impl AppCoordinator {
             previous.shutdown();
         }
         let safe_mode = crate::plugins::v3::launch_safe_mode(self, active, data_dir);
-        crate::plugins::v3::start_in_background(&manager, safe_mode);
+        crate::plugins::v3::start_in_background(&manager, safe_mode, ticket);
     }
 
     pub fn plugins_v3(&self) -> Option<Arc<crate::plugins::v3::Manager>> {
         self.plugins_v3.lock().clone()
+    }
+
+    pub(crate) fn plugin_start_gap(&self) -> Option<StartGap> {
+        self.plugin_start.gap().filter(|_| !self.is_shutting_down())
     }
 
     pub(super) fn note_settings_pane(&self, pane: Option<&'static str>) {

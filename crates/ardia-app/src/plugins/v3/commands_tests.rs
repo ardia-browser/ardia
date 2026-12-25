@@ -534,3 +534,95 @@ fn safe_mode_never_leaves_a_gap_where_commands_get_through() {
     );
     world.manager.shutdown();
 }
+
+fn over_the_wire(app: &Arc<crate::coordinator::AppCoordinator>, method: &str) -> Value {
+    let weak = app.weak();
+    let line = json!({ "id": 1, "method": method }).to_string();
+    let call = std::thread::spawn(move || crate::ipc::wire::answer_line(line.as_bytes(), &weak));
+    while !call.is_finished() {
+        app.pump();
+        std::thread::yield_now();
+    }
+    call.join().expect("an answer")
+}
+
+#[test]
+fn a_plugin_command_asked_for_too_early_hears_that_plugins_are_loading_or_off() {
+    use super::safe_mode::{LaunchAsk, decide_with};
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = World::new();
+    world.personal_plugin(ID, youtube_summary(), MAIN);
+    assert_eq!(
+        world.manager.set_grant(ID, AccessToggle::Enabled, true),
+        Ok(true)
+    );
+    let app = control_app(&world.manager);
+    let run = |command: &str| {
+        app.answer_control("run", &json!({ "command": command }))
+            .map_err(|error| (error.code, error.message))
+    };
+    let code = |command: &str| run(command).map_err(|(code, _)| code);
+    let rows = || app.answer_control("commands", &Value::Null).expect("rows");
+    let missing = "youtube-summary.missing";
+    let ran = Ok(json!({ "ok": true, "plugin": ID }));
+    let ask = LaunchAsk {
+        flag: false,
+        shift_held: false,
+    };
+
+    let held = world.manager.hold_launch_file();
+    super::start_in_background(
+        &world.manager,
+        decide_with(world.data.path(), ask, true, 1_800_000_000_000),
+        app.plugin_start.begin(),
+    );
+    assert_eq!(
+        run(COMMAND),
+        Err((
+            "plugins_loading",
+            format!(
+                "There's no command {COMMAND} yet: plugins are still loading. Try again shortly."
+            )
+        ))
+    );
+    assert_eq!(
+        code("print"),
+        Err("refused"),
+        "built-in commands answer as ever"
+    );
+    assert_eq!(
+        over_the_wire(&app, "commands"),
+        json!({ "id": 1, "result": rows(), "plugins": "loading" })
+    );
+    drop(held);
+    let deadline = Instant::now() + WAIT;
+    while app.plugin_start_gap().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "the plugins never finished starting"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(code(COMMAND), ran);
+    assert_eq!(code(missing), Err("unknown_command"));
+    let listed = over_the_wire(&app, "commands");
+    assert_eq!(listed, json!({ "id": 1, "result": rows() }));
+    assert!(
+        listed["result"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == COMMAND))
+    );
+
+    let ticket = app.plugin_start.begin();
+    let crashed = std::thread::spawn(move || {
+        let _ticket = ticket;
+        panic!("the plugin start crashed");
+    });
+    assert!(crashed.join().is_err());
+    assert_eq!(code(missing), Err("plugins_off"));
+    assert_eq!(over_the_wire(&app, "commands")["plugins"], "off");
+    app.hold_for_quit();
+    assert_eq!(code(missing), Err("unknown_command"));
+    app.plugins_v3.lock().take();
+    world.manager.shutdown();
+}

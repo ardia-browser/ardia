@@ -158,7 +158,8 @@ Newline-delimited JSON, UTF-8, one object per line, `\n` terminated.
   rather than bare reply lines so the native layer's per-connection count of requests waiting for a reply stays
   right.
 
-Error codes: `bad_request`, `unknown_method`, `unknown_command`, `refused`, `no_window`, `failed`.
+Error codes: `bad_request`, `unknown_method`, `unknown_command`, `plugins_loading`, `plugins_off`, `refused`, `no_window`,
+`failed`.
 
 ### Who's included
 
@@ -181,11 +182,17 @@ bookmark searches) and their fixed page title.
   `browse` daemon and `scripts test` call it, since their CDP connections carry no name.
 - `commands` → `[{"id", "title", "scope", "variants": [ids] | null}]`: the automatable commands. `title` is the menu
   title (else the command bar's, else the id), `scope` is `"page"`, `"window"` or `null`.
+  Enabled plugins start on their own thread after the socket opens, so a list asked for right after launch can lack their
+  commands. The reply then carries a top-level `"plugins": "loading"` beside `result` (ask again shortly), or
+  `"plugins": "off"` when some plugins couldn't start and stay off until the next launch. Without the key, plugins have
+  finished starting.
 - `run` `{"command", "arg"?, "window"?, "tab"?}` → `{"ok": true}` once the command was dispatched (not necessarily finished).
   In a background instance `run` answers `refused` for every command ("run isn't available in background instances;
   use the dedicated methods"), since a menu command can open UI or start a page load nobody can answer; a visible
   instance runs it, and a question it asks shows in its window while the reply still comes at dispatch, as for a
   click on the menu.
+  A command nobody has is `unknown_command`. While plugins are still starting it is `plugins_loading` instead, since it may
+  be a plugin's (try again shortly), and `plugins_off` when some couldn't start.
   `command` is a catalog id, `arg` one of its variant ids. It runs through `runCommand`, exactly as the menu or a
   shortcut would. `window` must be an eligible window id, else `no_window` (no fallback to another window); without
   it, the last focused eligible window (windows never focused come after, in window order); with no browser window

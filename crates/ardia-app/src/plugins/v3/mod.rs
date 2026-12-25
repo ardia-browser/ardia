@@ -32,6 +32,7 @@ pub mod safe_mode;
 pub mod scripts;
 pub mod settings_route;
 pub mod staging;
+pub mod start_gap;
 pub mod style_shim;
 pub mod suspension;
 pub mod themes;
@@ -272,7 +273,11 @@ fn begin_launch(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) -> 
     true
 }
 
-pub fn start_in_background(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) {
+pub fn start_in_background(
+    manager: &Arc<Manager>,
+    decision: safe_mode::LaunchDecision,
+    ticket: start_gap::StartTicket,
+) {
     let waiting = manager;
     let manager = Arc::clone(manager);
     let spawned = crate::counted::thread_under(
@@ -282,7 +287,7 @@ pub fn start_in_background(manager: &Arc<Manager>, decision: safe_mode::LaunchDe
             if !begin_launch(&manager, decision) {
                 return;
             }
-            manager.start()
+            manager.start_under(ticket)
         },
     );
     if spawned.is_err() {

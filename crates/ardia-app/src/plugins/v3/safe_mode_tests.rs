@@ -8,6 +8,7 @@ use super::crash_guard;
 use super::fake_engine::{EngineEnv, FakeEngine, PLUGIN, WAIT, manager, plugin};
 use super::manager::{Manager, ManagerConfig};
 use super::safe_mode::{self, LaunchAsk, SafeModeReason};
+use super::start_gap::StartTicket;
 use super::ui::{UiOp, UiSink};
 
 #[derive(Default)]
@@ -119,7 +120,7 @@ fn no_plugin_starts_before_the_crash_guard_has_saved_the_launch() {
     let marker = crash_guard::path(data.path());
     let decision = decided_now(data.path());
     let held = next.hold_launch_file();
-    super::start_in_background(&next, decision);
+    super::start_in_background(&next, decision, StartTicket::default());
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!next.is_running(PLUGIN));
     assert!(!marker.exists());
@@ -139,7 +140,7 @@ fn a_plugin_that_changes_right_after_launch_waits_for_the_crash_guard() {
     let good = std::fs::read(&manifest).unwrap();
     next.hold_until_launch_is_saved();
     let held = next.hold_launch_file();
-    super::start_in_background(&next, decided_now(data.path()));
+    super::start_in_background(&next, decided_now(data.path()), StartTicket::default());
     std::fs::write(&manifest, "{").unwrap();
     next.rediscover();
     std::fs::write(&manifest, good).unwrap();
@@ -188,7 +189,7 @@ fn plugins_still_start_when_the_crash_guard_cannot_be_saved() {
     let config = tempfile::tempdir().unwrap();
     let next = approved(data.path(), config.path());
     std::fs::create_dir_all(crash_guard::path(data.path())).unwrap();
-    super::start_in_background(&next, decided_now(data.path()));
+    super::start_in_background(&next, decided_now(data.path()), StartTicket::default());
     assert!(runs_within_the_wait(&next));
     next.shutdown();
 }

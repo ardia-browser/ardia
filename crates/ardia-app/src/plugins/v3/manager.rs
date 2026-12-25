@@ -225,7 +225,7 @@ impl Manager {
         discovery::roots(&self.config.data_dir, &self.config.config_dir)
     }
 
-    pub fn start(self: &Arc<Self>) {
+    pub fn start_under(self: &Arc<Self>, ticket: super::start_gap::StartTicket) {
         {
             let _serial = self.lifecycle.lock();
             super::official::interrupted::repair(&self.config.data_dir, &self.official_root());
@@ -262,6 +262,7 @@ impl Manager {
                 log::warn!(target: "ardia_app::plugins::v3", "{id} didn't start: {problem}");
             }
         }
+        ticket.finish();
         self.look_at_officials();
         self.watch_folders();
         self.start_hot_reload();

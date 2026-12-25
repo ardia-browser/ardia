@@ -87,6 +87,7 @@ mod sync_marks;
 mod sync_parity;
 mod sync_rebase;
 mod sync_recovery;
+mod sync_refused_values;
 mod sync_snapshot_order;
 mod sync_stamps;
 mod tab_history_keys;

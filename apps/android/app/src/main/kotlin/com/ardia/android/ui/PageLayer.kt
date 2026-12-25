@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +86,9 @@ import com.ardia.mobile.barPresentation
 import com.ardia.mobile.displayUrl
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -247,6 +250,8 @@ internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlay
 
 internal fun PageState.trayBackground(): Int? = bottomBarColor ?: backgroundColor ?: themeColor
 
+private const val SEARCH_KEYBOARD_LEAVE_MILLIS = 500L
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowsingScaffold(
@@ -268,8 +273,16 @@ private fun BrowsingScaffold(
     val navigation = WindowInsets.navigationBars
     val imeTarget = WindowInsets.imeAnimationTarget
     val search by browser.search.collectAsState()
+    val searching = search != null
+    var keyboardIsFromSearch by remember { mutableStateOf(true) }
+    LaunchedEffect(searching) {
+        if (!searching) {
+            withTimeoutOrNull(SEARCH_KEYBOARD_LEAVE_MILLIS) { snapshotFlow { imeTarget.getBottom(density) }.first { it == 0 } }
+        }
+        keyboardIsFromSearch = searching
+    }
     val pageHasKeyboard by remember(density, imeTarget) {
-        derivedStateOf { search == null && imeTarget.getBottom(density) > 0 }
+        derivedStateOf { search == null && !keyboardIsFromSearch && imeTarget.getBottom(density) > 0 }
     }
     val navigationBottom = if (pageHasKeyboard) 0 else navigation.getBottom(density)
     val expandedHeight = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, Surface.Browsing, false)

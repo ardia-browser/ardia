@@ -3,9 +3,9 @@ use crate::primitives::theme_bridge::hsla;
 use gpui::Hsla;
 
 pub const GLOW_CONTRAST_ON_DARK: f32 = 7.0;
+pub const WASH_CONTRAST_ON_DARK: f32 = 3.0;
 pub const LIFT_STEP: f32 = 0.01;
 pub const LOAD_HUE_STEP: f32 = 0.08;
-pub const SHEEN_LIFT: f32 = 0.3;
 pub const LEAST_BLEND: f32 = 0.01;
 
 fn theme_rgba(color: Hsla) -> ardia_theme::RgbaColor {
@@ -58,36 +58,38 @@ impl LoadColors {
         }
     }
 
-    pub fn map(self, f: impl Fn(Hsla) -> Hsla) -> Self {
+    pub fn on(self, backdrop: Option<Hsla>) -> Self {
+        let Some(backdrop) = backdrop else {
+            return self;
+        };
+        let primary = legible_on(self.primary, backdrop);
+        if !self.blends() {
+            return Self::single(primary);
+        }
         LoadColors {
-            primary: f(self.primary),
-            secondary: f(self.secondary),
+            primary,
+            secondary: lifted_to(WASH_CONTRAST_ON_DARK, self.secondary, backdrop),
         }
     }
 
     pub fn blends(&self) -> bool {
         theme_rgba(self.primary).distance(theme_rgba(self.secondary)) > LEAST_BLEND
     }
-
-    pub fn sheen(&self) -> Hsla {
-        let lifted = theme_rgba(self.secondary).mix(ardia_theme::RgbaColor::WHITE, SHEEN_LIFT);
-        hsla(lifted)
-    }
 }
 
-pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
+fn lifted_to(contrast: f32, color: Hsla, backdrop: Hsla) -> Hsla {
     if theme_rgba(opaque(backdrop)).is_light() {
         return color;
     }
     let mut lifted = color;
-    while lifted.l < 1.0 && glow_contrast(lifted, backdrop) < GLOW_CONTRAST_ON_DARK {
+    while lifted.l < 1.0 && glow_contrast(lifted, backdrop) < contrast {
         lifted.l = (lifted.l + LIFT_STEP).min(1.0);
     }
     lifted
 }
 
-pub fn legible_on_known(color: Hsla, backdrop: Option<Hsla>) -> Hsla {
-    backdrop.map_or(color, |backdrop| legible_on(color, backdrop))
+pub fn legible_on(color: Hsla, backdrop: Hsla) -> Hsla {
+    lifted_to(GLOW_CONTRAST_ON_DARK, color, backdrop)
 }
 
 #[cfg(test)]
@@ -144,12 +146,48 @@ mod tests {
     }
 
     #[test]
-    fn both_colours_lift_on_dark_grounds() {
+    fn both_colours_read_on_dark_grounds_and_one_colour_stays_one() {
         let dark = ground(0x121212);
         for color in ardia_theme::ProfileColor::ALL {
-            let lifted = LoadColors::preset(color).map(|color| legible_on(color, dark));
-            for color in [lifted.primary, lifted.secondary] {
-                assert!(glow_contrast(color, dark) >= GLOW_CONTRAST_ON_DARK);
+            let lifted = LoadColors::preset(color).on(Some(dark));
+            assert!(glow_contrast(lifted.primary, dark) >= GLOW_CONTRAST_ON_DARK);
+            assert!(glow_contrast(lifted.secondary, dark) >= WASH_CONTRAST_ON_DARK);
+            assert_eq!(lifted.blends(), !color.spec().is_neutral(), "{color:?}");
+        }
+    }
+
+    #[test]
+    fn the_blend_and_the_sheen_show_on_light_and_dark_fields() {
+        use crate::content::load_fill::{BLEND_START, SHEEN_STRENGTH};
+        const GLOW_NEAR_THE_LINE: f32 = 0.4;
+        const LEAST_SHIFT: f32 = 20.0 / 255.0;
+        let shift = |a: ardia_theme::RgbaColor, b: ardia_theme::RgbaColor| {
+            let channels = [a.r - b.r, a.g - b.g, a.b - b.b];
+            channels.into_iter().map(f32::abs).fold(0.0, f32::max)
+        };
+        for color in ardia_theme::ProfileColor::ALL {
+            if color.spec().is_neutral() {
+                continue;
+            }
+            for hex in [0xF7F3F2, 0x222226] {
+                let colors = LoadColors::preset(color).on(Some(ground(hex)));
+                let wash = |strength: f32, under: ardia_theme::RgbaColor| {
+                    let alpha = GLOW_NEAR_THE_LINE * strength;
+                    theme_rgba(colors.secondary.opacity(alpha)).over(under)
+                };
+                let plain = theme_rgba(colors.primary.opacity(GLOW_NEAR_THE_LINE))
+                    .over(ardia_theme::RgbaColor::hex(hex));
+                let middle = wash(BLEND_START / 2.0, plain);
+                for (part, from, to) in [
+                    ("blend", plain, wash(BLEND_START, plain)),
+                    ("sheen", middle, wash(SHEEN_STRENGTH, middle)),
+                ] {
+                    let seen = shift(from, to) * 255.0;
+                    assert!(
+                        seen >= LEAST_SHIFT * 255.0,
+                        "{color:?} {part} on {hex:06X} moves only {seen} of 255"
+                    );
+                }
             }
         }
     }
@@ -175,12 +213,13 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_ground_keeps_the_profile_colour_and_a_known_dark_one_lifts_it() {
-        let plum = swatch(ardia_theme::ProfileColor::Plum);
-        assert_eq!(legible_on_known(plum, None), plum);
+    fn an_unknown_ground_keeps_the_colours_and_a_known_dark_one_lifts_them() {
+        let plum = LoadColors::preset(ardia_theme::ProfileColor::Plum);
+        assert_eq!(plum.on(None), plum);
         let dark = ground(0x121212);
-        assert_eq!(legible_on_known(plum, Some(dark)), legible_on(plum, dark));
-        assert!(legible_on_known(plum, Some(dark)).l > plum.l);
+        let lifted = plum.on(Some(dark));
+        assert_eq!(lifted.primary, legible_on(plum.primary, dark));
+        assert!(lifted.primary.l > plum.primary.l);
     }
 
     #[test]

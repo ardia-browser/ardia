@@ -17,7 +17,7 @@ use gpui::{
     ParentElement, SharedString, Styled, div, img, prelude::*,
 };
 
-use crate::content::load_color::{LoadColors, legible_on};
+use crate::content::load_color::LoadColors;
 use crate::host_data::MediaCapture;
 use crate::msg::Msg;
 use crate::primitives::controls::IconButton;
@@ -1376,7 +1376,7 @@ pub fn field_load_colors(c: &Chrome) -> LoadColors {
 }
 
 pub fn field_load_colors_on(c: &Chrome, backdrop: Hsla) -> LoadColors {
-    field_load_colors(c).map(|color| legible_on(color, backdrop))
+    field_load_colors(c).on(Some(backdrop))
 }
 
 pub const DIM_MOTION: std::time::Duration = crate::primitives::tokens::duration::BASE;

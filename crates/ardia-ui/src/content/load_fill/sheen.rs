@@ -6,13 +6,13 @@ use crate::primitives::gradient_fill::gradient_fill;
 use crate::primitives::tokens::ease::{lerp, smoothstep};
 use gpui::{ParentElement, Styled, div};
 
-pub const BLEND_START: f32 = 0.5;
-pub const BLEND_FULL: f32 = 0.85;
+pub const BLEND_START: f32 = 0.7;
+pub const BLEND_FULL: f32 = 0.9;
 pub const SHEEN_PERIOD: Duration = Duration::from_millis(1600);
 pub const SHEEN_PASS: f32 = 0.78;
 pub const SHEEN_HALF: f32 = 130.0;
 pub const SHEEN_SHARE: f32 = 0.3;
-pub const SHEEN_STRENGTH: f32 = 0.7;
+pub const SHEEN_STRENGTH: f32 = 0.85;
 pub const SHEEN_SAMPLES: i32 = 3;
 pub const GLOW_BANDS: usize = 24;
 
@@ -31,9 +31,9 @@ pub fn blend_ramp(filled: f32) -> Vec<Stop> {
 }
 
 pub fn sheen_band(phase: f32, filled: f32, width: f32) -> Vec<Stop> {
-    let half = SHEEN_HALF.min(width * SHEEN_SHARE);
-    let front = front_of(width).cap / 2.0;
     let body = filled * width;
+    let half = SHEEN_HALF.min(body * SHEEN_SHARE);
+    let front = front_of(width).cap / 2.0;
     let centre = phase * (body + 2.0 * half) - half;
     (-SHEEN_SAMPLES..=SHEEN_SAMPLES)
         .map(|i| {
@@ -94,7 +94,7 @@ pub fn washes(
         .then(|| (colors.secondary, blend_ramp(frame.filled)));
     let sheen = frame
         .sheen
-        .map(|phase| (colors.sheen(), sheen_band(phase, frame.filled, width)));
+        .map(|phase| (colors.secondary, sheen_band(phase, frame.filled, width)));
     layer.children(blend.into_iter().chain(sheen).map(|(color, across)| {
         gradient_fill(color.opacity(alpha), rows)
             .fade(&product(side, &across))
@@ -157,6 +157,14 @@ mod tests {
         let past = filled + (front_of(WIDTH).cap / 2.0 + spacing) / WIDTH;
         for phase in [0.0, 0.25, 0.5, 0.75, 1.0] {
             assert_eq!(lit(phase, past), 0.0, "past the front at {phase}");
+        }
+        for filled in [0.1, 0.3, 0.8] {
+            let band = sheen_band(0.5, filled, WIDTH);
+            let span = band[band.len() - 1].0 - band[0].0;
+            assert!(
+                span <= 0.7 * filled,
+                "the sheen covers the fill at {filled}"
+            );
         }
         for phase in [0.0, 1.0] {
             let shown = product(&[(0.0, 1.0)], &sheen_band(phase, filled, WIDTH));

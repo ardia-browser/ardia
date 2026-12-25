@@ -17,7 +17,7 @@ pub use pulse::{
     PULSE_CALM, PULSE_LOW, PULSE_PERIOD, PULSE_QUIET, PULSE_STEP, Pulse, pulse_brightness,
     pulse_since,
 };
-pub use sheen::{banded, product, sheen_phase, washes};
+pub use sheen::{BLEND_START, SHEEN_STRENGTH, banded, product, sheen_phase, washes};
 
 pub const FLOOR: f32 = 0.1;
 pub const TAIL: f32 = 120.0;

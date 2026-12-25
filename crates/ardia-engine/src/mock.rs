@@ -2087,6 +2087,8 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
+                TabCommand::Close | TabCommand::CloseNow
+                    if matches!(state.leave_prompts.get(&tab), Some(LeaveAsker::Tab(_))) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
                     let entry = state.tab(tab)?;

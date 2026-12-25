@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -184,10 +184,11 @@ test("an artifact that can't be unpacked isn't called in place, and its download
     "a file where the folder goes": `send "$1"; echo mine > "${join(repo, "sent")}"`,
   };
   for (const [what, download] of Object.entries(broken)) {
-    const { stderr, downloads } = fetchArtifact(download.replace("$0.whole", packed), { keeps: true });
+    const { status, stderr, downloads } = fetchArtifact(download.replace("$0.whole", packed), { keeps: true });
+    assert.equal(status, 1, `${what}: ${stderr}`);
     assert.equal(downloads.length, 1, `${what}: ${stderr}`);
     assert.ok(stderr.includes(`couldn't unpack the artifact into ${join(repo, "sent")}, so what is there may be incomplete; the download is in ${downloads[0]}/artifact.tgz`) || stderr.includes(`couldn't unpack the artifact into ${repo},`), `${what}: ${stderr}`);
-    assert.doesNotMatch(stderr, /artifact in /, what);
+    assert.doesNotMatch(stderr, /artifact in |CI run passed:/, what);
   }
   rmSync(join(repo, "sent"), { recursive: true, force: true });
 });
@@ -198,4 +199,22 @@ test("an artifact that downloads at once isn't fetched again, and one that doesn
   assert.doesNotMatch(good.stderr, /trying once more/);
   const missing = fetchArtifact('echo "no valid artifacts found to download" >&2; exit 1');
   assert.equal(missing.downloads.length, 1);
+});
+
+test("an edit of the same length as what was committed in the same second still reaches CI", notWindows, () => {
+  const [limit, index] = [join(repo, "limit.txt"), join(repo, ".git", "index")];
+  const second = Math.floor(Date.now() / 1000) - 60;
+  const write = (text) => {
+    writeFileSync(limit, text);
+    utimesSync(limit, second, second);
+  };
+  write("10\n");
+  git("add", "limit.txt");
+  git("commit", "-q", "-m", "limit");
+  write("20\n");
+  utimesSync(index, second, second);
+  const { status, stderr, dispatch } = agentRun("--ci", "--runner", "ubuntu", "--", "true");
+  assert.equal(status, 0, stderr);
+  const sent = dispatch.match(/inputs\[sha\]=([0-9a-f]{40})/)[1];
+  assert.equal(execFileSync("git", ["-C", repo, "show", `${sent}:limit.txt`], { encoding: "utf8" }), "20\n");
 });

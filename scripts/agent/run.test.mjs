@@ -32,7 +32,7 @@ mkdirSync(join(repo, "scripts", "agent"), { recursive: true });
 mkdirSync(join(repo, "crates", "ardia-ui", "src"), { recursive: true });
 mkdirSync(bin);
 mkdirSync(locks);
-for (const name of ["run", "revert-check", "deadline", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
+for (const name of ["run", "deadline", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
 copyFileSync(join(here, "..", "gpui-checks.sh"), join(repo, "scripts", "gpui-checks.sh"));
 writeFileSync(join(repo, "scripts", "agent", "pick-host"), `#!/bin/bash\necho "$PICK_HOSTS" >> "${pickLog}"\necho "\${FAKE_PICK:-localhost}"\n`);
 chmodSync(join(repo, "scripts", "agent", "pick-host"), 0o755);
@@ -380,24 +380,6 @@ test("--host runs the working tree's snapshot on that Mac over SSH, streams its 
   assert.match(execFileSync("git", ["-C", checkout, "worktree", "list"], { encoding: "utf8" }), /unmounted-volume-worktree/, "someone else's worktree on a missing volume is left alone");
   execFileSync("git", ["-C", checkout, "worktree", "prune"]);
   assert.equal(git("rev-parse", "HEAD"), head);
-});
-
-test("--fail-on-revert runs both halves on another Mac with --host, and leaves nothing there", { skip: !canLock && "needs lockf or flock" }, () => {
-  const home = remoteMac("mini9");
-  const fixed = join(repo, "crates", "ardia-ui", "src", "fix.txt");
-  writeFileSync(fixed, "fixed\n");
-  const proven = (command) => spawnSync(runScript, ["--host", "mini9", "--fail-on-revert", "crates/ardia-ui/src/fix.txt", "--", "bash", "-c", command], { cwd: repo, env: env(), encoding: "utf8", timeout: 60_000 });
-  try {
-    const good = proven("[ -e crates/ardia-ui/src/fix.txt ]");
-    assert.equal(good.status, 0, good.stderr);
-    assert.match(good.stdout, /reverted crates\/ardia-ui\/src\/fix\.txt\n[\s\S]*fail-on-revert: PROVEN/);
-    const useless = proven("true");
-    assert.equal(useless.status, 1, useless.stderr);
-    assert.match(useless.stdout, /NOT PROVEN: the command still passes without the fix/);
-  } finally {
-    rmSync(fixed);
-  }
-  assert.deepEqual(remoteLeftovers(home), { worktrees: 1, refs: "", runs: "" });
 });
 
 test("--host reports a Mac it can't reach and never falls back to CI", { skip: !canLock && "needs lockf or flock" }, () => {

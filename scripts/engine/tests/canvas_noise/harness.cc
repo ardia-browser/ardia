@@ -297,6 +297,15 @@ void CheckByteReads() {
                          1 + static_cast<int>(random() % 90), 1 + static_cast<int>(random() % 20));
     CheckByteRead({canvas, rect, i % kPictures, token()}, random);
   }
+  for (int origin : {-17, -1, 5}) {
+    for (int width : {1, 4, 5, 6, 7, 8, 9, 13}) {
+      const gfx::Rect canvas(origin, origin + 2, width, 5);
+      for (int kind = 0; kind < kPictures; ++kind) {
+        CheckByteRead({canvas, canvas, kind, token()}, random);
+        CheckByteRead({canvas, gfx::Rect(origin - 1, origin + 1, width + 2, 7), kind, token()}, random);
+      }
+    }
+  }
   Expect(tally.byte_reads_noised > tally.byte_reads / 2, "most reads get noise", -1, 0, 0, 0);
 }
 

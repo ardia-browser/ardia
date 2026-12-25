@@ -849,6 +849,7 @@ impl ShownSurfaces {
                     || old.bounds != next.bounds
                     || old.alpha != next.alpha
                     || old.glass != next.glass
+                    || old.rounded_clips != next.rounded_clips
                     || old.holes != next.holes
                     || old.glass_children.len() != next.glass_children.len()
                     || old
@@ -1301,6 +1302,12 @@ mod tests {
         let mut styled = group.clone();
         styled.glass.as_mut().unwrap().corner_radius = ScaledPixels(12.);
         assert!(changes(styled));
+        let mut clipped = group.clone();
+        clipped.rounded_clips.push(GlassClip {
+            bounds,
+            corner_radii: gpui::Corners::all(ScaledPixels(16.)),
+        });
+        assert!(changes(clipped));
         assert!(shown.changes(&[], 2., frame));
         let mut upper = shown.groups[0].clone();
         upper.group.key = 10;

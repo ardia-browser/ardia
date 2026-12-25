@@ -645,4 +645,95 @@ mod tests {
         cx.run_until_parked();
         assert_order(cx, 0x223344);
     }
+
+    struct NestedCappedOverlayHost {
+        host_clicks: Rc<Cell<usize>>,
+        plugin_clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for NestedCappedOverlayHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let host_clicks = self.host_clicks.clone();
+            let plugin_clicks = self.plugin_clicks.clone();
+            let mut fillers = Vec::new();
+            for index in 0..20 {
+                fillers.push(
+                    div()
+                        .absolute()
+                        .left(px(200. + (index as f32) * 4.))
+                        .top(px(200.))
+                        .size(px(4.))
+                        .occlude(),
+                );
+            }
+            div().size_full().children(fillers).child(
+                deferred(
+                    crate::anchored().position(point(px(10.), px(10.))).child(
+                        div()
+                            .size(px(80.))
+                            .bg(crate::rgb(0x11aa22))
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                host_clicks.set(host_clicks.get() + 1);
+                                cx.stop_propagation();
+                            })
+                            .child(CapElement {
+                                cap: Some(0),
+                                child: deferred(
+                                    crate::anchored().position(point(px(10.), px(10.))).child(
+                                        div()
+                                            .size(px(80.))
+                                            .bg(crate::rgb(0xaa1122))
+                                            .occlude()
+                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                                plugin_clicks.set(plugin_clicks.get() + 1);
+                                                cx.stop_propagation();
+                                            }),
+                                    ),
+                                )
+                                .with_priority(999)
+                                .into_any_element(),
+                            }),
+                    ),
+                )
+                .with_priority(3),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn lower_priority_deferred_child_inside_higher_priority_overlay_stays_below_in_paint_and_hit_order(
+        cx: &mut TestAppContext,
+    ) {
+        let host_clicks = Rc::new(Cell::new(0));
+        let plugin_clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let host_clicks = host_clicks.clone();
+            let plugin_clicks = plugin_clicks.clone();
+            |_, _| NestedCappedOverlayHost {
+                host_clicks,
+                plugin_clicks,
+            }
+        });
+        cx.run_until_parked();
+
+        cx.simulate_click(point(px(40.), px(40.)), Modifiers::none());
+        cx.simulate_click(point(px(45.), px(45.)), Modifiers::none());
+        assert_eq!(host_clicks.get(), 2);
+        assert_eq!(plugin_clicks.get(), 0);
+
+        cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let order_of = |hex: u32| {
+                let target = crate::Hsla::from(crate::rgb(hex));
+                scene
+                    .quads
+                    .iter()
+                    .find(|q| q.background.solid == target)
+                    .map(|q| q.order)
+                    .expect("quad painted")
+            };
+            assert!(order_of(0xaa1122) < order_of(0x11aa22));
+        });
+    }
 }

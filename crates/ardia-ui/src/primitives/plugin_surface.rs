@@ -181,7 +181,7 @@ pub(crate) fn host_border_overlay(radius: f32, p: &Palette) -> AnyElement {
 }
 
 struct PluginLayerCap {
-    max_priority: usize,
+    max_priority: Option<usize>,
     child: AnyElement,
 }
 
@@ -208,9 +208,14 @@ impl Element for PluginLayerCap {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        window.with_deferred_priority_cap(self.max_priority, |window| {
-            self.child.prepaint(window, cx);
-        });
+        match self.max_priority {
+            Some(max_priority) => window.with_deferred_priority_cap(max_priority, |window| {
+                self.child.prepaint(window, cx);
+            }),
+            None => window.without_deferred_priority_cap(|window| {
+                self.child.prepaint(window, cx);
+            }),
+        }
     }
 
     fn paint(
@@ -229,7 +234,15 @@ impl Element for PluginLayerCap {
 
 pub(crate) fn plugin_layer_cap(max_priority: usize, child: AnyElement) -> AnyElement {
     PluginLayerCap {
-        max_priority,
+        max_priority: Some(max_priority),
+        child,
+    }
+    .into_any_element()
+}
+
+pub(crate) fn uncapped_chrome(child: AnyElement) -> AnyElement {
+    PluginLayerCap {
+        max_priority: None,
         child,
     }
     .into_any_element()

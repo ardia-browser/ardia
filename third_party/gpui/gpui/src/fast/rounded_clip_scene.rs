@@ -382,7 +382,21 @@ enum HoistedClipItem {
     LiquidGlass(crate::LiquidGlassRegion),
     VisualEffect(crate::VisualEffectRegion),
     Adopted(crate::PaintNativeView),
-    Hole(crate::Bounds<ScaledPixels>),
+}
+
+fn banded_order(
+    parent: &mut Scene,
+    bounds: crate::Bounds<ScaledPixels>,
+    original_order: crate::DrawOrder,
+) -> crate::DrawOrder {
+    let base =
+        crate::fast::beyond_window::bands::order(parent, bounds, parent.paint_operations.len());
+    let shift = crate::fast::beyond_window::bands::BAND_SHIFT;
+    if (base >> shift) == 0 && (original_order >> shift) != 0 {
+        base + (original_order & !((1 << shift) - 1))
+    } else {
+        base
+    }
 }
 
 fn attach_rounded_clip(group: &mut crate::PaintGroup, shape: Shape) {
@@ -412,9 +426,8 @@ fn hoist_ordered_clip_overlays(
     holes: Vec<(crate::DrawOrder, crate::Bounds<ScaledPixels>)>,
     glass_paints: usize,
 ) {
-    let mut items: Vec<(crate::DrawOrder, usize, HoistedClipItem)> = Vec::with_capacity(
-        hoisted_surfaces.len() + glass.len() + effects.len() + adopted.len() + holes.len(),
-    );
+    let mut items: Vec<(crate::DrawOrder, usize, HoistedClipItem)> =
+        Vec::with_capacity(hoisted_surfaces.len() + glass.len() + effects.len() + adopted.len());
     let mut seq = 0usize;
     for group in hoisted_surfaces {
         items.push((group.order, seq, HoistedClipItem::SurfaceGroup(group)));
@@ -432,14 +445,11 @@ fn hoist_ordered_clip_overlays(
         items.push((view.order, seq, HoistedClipItem::Adopted(view)));
         seq += 1;
     }
-    for (order, hole) in holes {
-        items.push((order, seq, HoistedClipItem::Hole(hole)));
-        seq += 1;
-    }
     items.sort_by_key(|(order, seq, _)| (*order, *seq));
 
     let mut inserted_glass = 0usize;
-    for (_, _, item) in items {
+    let mut order_map: Vec<(crate::DrawOrder, crate::DrawOrder)> = Vec::new();
+    for (old_order, _, item) in items {
         match item {
             HoistedClipItem::SurfaceGroup(mut group) => {
                 group.upper_key = None;
@@ -460,6 +470,9 @@ fn hoist_ordered_clip_overlays(
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
                 if !region.visible_bounds().is_empty() {
                     parent.insert_liquid_glass(region);
+                    if let Some(inserted) = parent.liquid_glass_regions.last() {
+                        order_map.push((old_order, inserted.order));
+                    }
                     inserted_glass += 1;
                 }
             }
@@ -467,23 +480,34 @@ fn hoist_ordered_clip_overlays(
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
                 if !region.visible_bounds().is_empty() {
                     parent.insert_visual_effect(region);
+                    if let Some(inserted) = parent.visual_effect_regions.last() {
+                        order_map.push((old_order, inserted.order));
+                    }
                 }
             }
             HoistedClipItem::Adopted(mut view) => {
                 view.content_mask.bounds = view.content_mask.bounds.intersect(&shape.bounds);
                 if !view.content_mask.bounds.is_empty() {
-                    view.order = parent.primitive_bounds.insert(view.content_mask.bounds);
+                    let new_order = banded_order(parent, view.content_mask.bounds, old_order);
+                    view.order = new_order;
                     parent.adopted_native_views.push(view);
-                }
-            }
-            HoistedClipItem::Hole(hole) => {
-                let clipped = hole.intersect(&shape.bounds);
-                if !clipped.is_empty() {
-                    let order = parent.primitive_bounds.insert(clipped);
-                    parent.native_holes.push((order, clipped));
+                    order_map.push((old_order, new_order));
                 }
             }
         }
+    }
+    for (old_order, hole) in holes {
+        let clipped = hole.intersect(&shape.bounds);
+        if clipped.is_empty() {
+            continue;
+        }
+        let mapped = order_map
+            .iter()
+            .rev()
+            .find(|(old, _)| *old == old_order)
+            .map(|(_, new)| *new)
+            .unwrap_or_else(|| banded_order(parent, clipped, old_order));
+        parent.native_holes.push((mapped, clipped));
     }
     parent.liquid_glass_paints += glass_paints.saturating_sub(inserted_glass);
 }
@@ -1033,6 +1057,113 @@ mod tests {
         assert!(
             inside_overlay.composited_groups().is_empty(),
             "overlay painted after glass surface inside the same forced clip must occlude it and avoid orphaned upper_key layers"
+        );
+    }
+
+    #[test]
+    fn forced_rounded_clip_hoist_preserves_popup_band_and_cutout_association() {
+        let clip_bounds = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(200.), ScaledPixels(100.)),
+        };
+        let radius = size(ScaledPixels(12.), ScaledPixels(12.));
+        let shape = Shape {
+            bounds: clip_bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        let surface_bounds = Bounds {
+            origin: point(ScaledPixels(10.), ScaledPixels(10.)),
+            size: size(ScaledPixels(60.), ScaledPixels(40.)),
+        };
+        let glass_bounds = Bounds {
+            origin: point(ScaledPixels(100.), ScaledPixels(10.)),
+            size: size(ScaledPixels(80.), ScaledPixels(60.)),
+        };
+        let cutout_bounds = Bounds {
+            origin: point(ScaledPixels(120.), ScaledPixels(20.)),
+            size: size(ScaledPixels(30.), ScaledPixels(30.)),
+        };
+        let mut scene = Scene::default();
+        scene.fast_popups.operations.switch_to(0, 1);
+        record(&mut scene, ClipOperation::Begin(shape));
+        scene.push_glass_surface(
+            crate::NativeGlassSurface {
+                id: 701,
+                bounds: surface_bounds,
+                content_mask: surface_bounds,
+                corner_radius: ScaledPixels(8.),
+                style: crate::LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.insert_primitive(Quad {
+            bounds: surface_bounds,
+            content_mask: ContentMask {
+                bounds: surface_bounds,
+            },
+            ..Default::default()
+        });
+        scene.pop_group();
+        scene.push_group(0.5);
+        scene.insert_liquid_glass(crate::LiquidGlassRegion {
+            id: 702,
+            order: 0,
+            bounds: glass_bounds,
+            content_mask: glass_bounds,
+            corner_radius: ScaledPixels(8.),
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            alpha: 1.,
+            group_id: None,
+            triangle: None,
+        });
+        scene.insert_primitive(Quad {
+            bounds: cutout_bounds,
+            content_mask: ContentMask {
+                bounds: cutout_bounds,
+            },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        scene.insert_primitive(crate::PaintNativeView::new(
+            crate::NativeViewId::for_test(703),
+            crate::HitboxId::placeholder(),
+            glass_bounds,
+            ContentMask {
+                bounds: glass_bounds,
+            },
+            crate::Hsla::default(),
+        ));
+        scene.pop_group();
+        record(&mut scene, ClipOperation::End);
+        scene.finish();
+
+        let shift = crate::fast::beyond_window::bands::BAND_SHIFT;
+        let hoisted_glass = scene
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.id == 702)
+            .expect("grouped liquid glass hoisted");
+        assert_eq!(hoisted_glass.order >> shift, 1);
+        let adopted = scene
+            .adopted_native_views
+            .iter()
+            .find(|view| view.id == crate::NativeViewId::for_test(703))
+            .expect("adopted native view hoisted");
+        assert_eq!(adopted.order >> shift, 1);
+        assert!(
+            scene
+                .native_holes
+                .iter()
+                .any(|(order, hole)| *order == hoisted_glass.order && *hole == cutout_bounds),
+            "carried cutout must stay associated with its hoisted liquid glass region order"
         );
     }
 }

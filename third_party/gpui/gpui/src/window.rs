@@ -1430,6 +1430,7 @@ pub(crate) struct Frame {
     pub(crate) fast_composition_starts: crate::fast::composition::SurfaceStarts,
     pub(crate) fast_composition_input: crate::fast::composition::SurfaceInput,
     pub(crate) hitboxes: Vec<Hitbox>,
+    pub(crate) hitbox_paint_order: Vec<usize>,
     pub(crate) drag_preview_hitboxes: Range<usize>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
@@ -1625,9 +1626,9 @@ impl HitGrid {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
 
-        for (frame_index, hitbox) in frame.hitboxes.iter().enumerate().rev() {
+        frame.for_each_hitbox_front_to_back(|frame_index, hitbox| {
             if frame.drag_preview_hitboxes.contains(&frame_index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let clipped = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let x0 = clipped.origin.x.0;
@@ -1635,7 +1636,7 @@ impl HitGrid {
             let x1 = (clipped.origin.x + clipped.size.width).0;
             let y1 = (clipped.origin.y + clipped.size.height).0;
             if !(x0 < x1 && y0 < y1) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             if x0.is_finite() {
                 min_x = min_x.min(x0);
@@ -1677,7 +1678,8 @@ impl HitGrid {
                 flags,
                 frame_index: frame_index as u32,
             });
-        }
+            std::ops::ControlFlow::Continue(())
+        });
 
         let vp_w = frame.viewport_size.width.0;
         let vp_h = frame.viewport_size.height.0;
@@ -2038,6 +2040,7 @@ impl Frame {
             fast_composition_starts: crate::fast::composition::SurfaceStarts::default(),
             fast_composition_input: crate::fast::composition::SurfaceInput::default(),
             hitboxes: Vec::new(),
+            hitbox_paint_order: Vec::new(),
             drag_preview_hitboxes: 0..0,
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
@@ -2085,6 +2088,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
+        self.hitbox_paint_order.clear();
         self.drag_preview_hitboxes = 0..0;
         self.invalidate_hit_index();
         crate::fast::composition::SurfaceInput::clear(&mut self.fast_composition_input);
@@ -2130,6 +2134,7 @@ impl Frame {
         trim_vec(&mut self.accessed_element_states);
         trim_vec(&mut self.mouse_listeners);
         trim_vec(&mut self.hitboxes);
+        trim_vec(&mut self.hitbox_paint_order);
         trim_vec(&mut self.window_control_hitboxes);
         trim_vec(&mut self.deferred_draws);
         trim_vec(&mut self.input_handlers);
@@ -2255,12 +2260,37 @@ impl Frame {
         hit_test
     }
 
+    fn for_each_hitbox_front_to_back(
+        &self,
+        mut f: impl FnMut(usize, &Hitbox) -> std::ops::ControlFlow<()>,
+    ) {
+        if self.hitbox_paint_order.is_empty() {
+            for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+                if f(index, hitbox).is_break() {
+                    return;
+                }
+            }
+            return;
+        }
+        let ordered_len = self.hitbox_paint_order.len();
+        for index in (ordered_len..self.hitboxes.len()).rev() {
+            if f(index, &self.hitboxes[index]).is_break() {
+                return;
+            }
+        }
+        for &index in self.hitbox_paint_order.iter().rev() {
+            if f(index, &self.hitboxes[index]).is_break() {
+                return;
+            }
+        }
+    }
+
     fn hit_test_direct_uncached(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
-        for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+        self.for_each_hitbox_front_to_back(|index, hitbox| {
             if self.drag_preview_hitboxes.contains(&index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             if bounds.contains(&position) {
@@ -2286,10 +2316,11 @@ impl Frame {
                             hit_test.native_view_holder_ids = holders;
                         }
                     }
-                    break;
+                    return std::ops::ControlFlow::Break(());
                 }
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
         if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
@@ -2311,9 +2342,9 @@ impl Frame {
         let mut cacheable = true;
         let has_native_views = !self.scene.native_views.is_empty();
 
-        for (index, hitbox) in self.hitboxes.iter().enumerate().rev() {
+        self.for_each_hitbox_front_to_back(|index, hitbox| {
             if self.drag_preview_hitboxes.contains(&index) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             let clipped = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let x0 = clipped.origin.x.0;
@@ -2321,7 +2352,7 @@ impl Frame {
             let x1 = (clipped.origin.x + clipped.size.width).0;
             let y1 = (clipped.origin.y + clipped.size.height).0;
             if !(x0 < x1 && y0 < y1) {
-                continue;
+                return std::ops::ControlFlow::Continue(());
             }
             if px >= x0 && px < x1 && py >= y0 && py < y1 {
                 sx0 = sx0.max(x0);
@@ -2352,14 +2383,15 @@ impl Frame {
                             hit_test.native_view_holder_ids = holders;
                         }
                     }
-                    break;
+                    return std::ops::ControlFlow::Break(());
                 }
             } else {
                 shrink_safe_rect_miss(
                     px, py, x0, y0, x1, y1, &mut sx0, &mut sy0, &mut sx1, &mut sy1,
                 );
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
         if !set_hover_hitbox_count {
             hit_test.hover_hitbox_count = hit_test.ids.len();
         }
@@ -7051,18 +7083,24 @@ impl Window {
         // slices on the next frame. Moving the draws out and re-appending them
         // shifts the indices of nested draws, causing reused subtrees to graft
         // the wrong deferred draws and panic in the dispatch tree.
-        let mut prepainted = SmallVec::<[bool; 16]>::new();
+        let deferred_hitboxes_start = self.next_frame.hitboxes.len();
+        let mut queue = std::collections::BinaryHeap::new();
+        let mut queued = 0usize;
+        let mut last_priority: Option<usize> = None;
+        let mut priority_inverted = false;
         loop {
-            if prepainted.len() < self.next_frame.deferred_draws.len() {
-                prepainted.resize(self.next_frame.deferred_draws.len(), false);
+            while queued < self.next_frame.deferred_draws.len() {
+                let priority = self.next_frame.deferred_draws[queued].priority;
+                queue.push(std::cmp::Reverse((priority, queued)));
+                queued += 1;
             }
-            let next = (0..self.next_frame.deferred_draws.len())
-                .filter(|&ix| !prepainted[ix])
-                .min_by_key(|&ix| self.next_frame.deferred_draws[ix].priority);
-            let Some(deferred_draw_ix) = next else {
+            let Some(std::cmp::Reverse((draw_priority, deferred_draw_ix))) = queue.pop() else {
                 break;
             };
-            prepainted[deferred_draw_ix] = true;
+            if last_priority.is_some_and(|previous| draw_priority < previous) {
+                priority_inverted = true;
+            }
+            last_priority = Some(draw_priority);
             let depth = usize::from(self.next_frame.deferred_draws[deferred_draw_ix].depth);
             if depth >= 10 {
                 let guarded = self.next_frame.deferred_draws[deferred_draw_ix]
@@ -7243,6 +7281,20 @@ impl Window {
             self.text_style_stack.clear();
         }
         self.active_deferred_depth = 0;
+        if priority_inverted && self.next_frame.hitboxes.len() > deferred_hitboxes_start {
+            let traversal_order = self.deferred_draw_traversal_order();
+            let mut order = Vec::with_capacity(self.next_frame.hitboxes.len());
+            order.extend(0..deferred_hitboxes_start);
+            for deferred_draw_ix in traversal_order {
+                let range = &self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range;
+                order.extend(range.start.hitboxes_index..range.end.hitboxes_index);
+            }
+            debug_assert_eq!(order.len(), self.next_frame.hitboxes.len());
+            if order.len() == self.next_frame.hitboxes.len() {
+                self.next_frame.hitbox_paint_order = order;
+                self.next_frame.invalidate_hit_index();
+            }
+        }
     }
 
     fn paint_deferred_draws(&mut self, cx: &mut App) {

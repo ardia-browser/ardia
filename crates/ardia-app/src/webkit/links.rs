@@ -53,14 +53,18 @@ fn split_has_room(state: &BrowserState, window: &BrowserWindow) -> bool {
     })
 }
 
+pub fn new_tab_click(held: u8, now: Instant) -> Option<u8> {
+    let mouse = last_mouse_up();
+    mouse_click(held, &mouse, since_input(now), now, peek_test_hooks())
+}
+
 fn mouse_click(
-    click: Option<u8>,
+    held: u8,
     mouse: &MouseUp,
     since_input: Option<Duration>,
     now: Instant,
     test_hooks: bool,
 ) -> Option<u8> {
-    let held = click?;
     let since_click = mouse.at.map(|at| now.saturating_duration_since(at));
     let pressed_since = since_input < since_click;
     let mouse = MouseUp {
@@ -111,14 +115,6 @@ impl AppCoordinator {
         background: bool,
         click: Option<u8>,
     ) {
-        let now = self.clock_now();
-        let click = mouse_click(
-            click,
-            &last_mouse_up(),
-            since_input(now),
-            now,
-            peek_test_hooks(),
-        );
         let route = popup_route(&self.store().snapshot(), opener, &url, background, click);
         match route {
             LinkRoute::Peek if page::holds(held) => self.peek_webkit_popup(opener, held, url),
@@ -282,7 +278,7 @@ mod tests {
         let page = Page::in_window(WindowKind::Main);
         let now = Instant::now();
         let ago = |ms| now - Duration::from_millis(ms);
-        let opened = |held, keys, clicked, pressed| {
+        let opened = |held: Option<u8>, keys, clicked, pressed| {
             let mouse = MouseUp {
                 at: clicked,
                 keys,
@@ -290,7 +286,8 @@ mod tests {
                 ..MouseUp::default()
             };
             let since_input = Some(now.saturating_duration_since(pressed));
-            page.popup(false, mouse_click(held, &mouse, since_input, now, false))
+            let click = held.and_then(|held| mouse_click(held, &mouse, since_input, now, false));
+            page.popup(false, click)
         };
         let click = ago(20);
         assert_eq!(opened(Some(0), 0, Some(click), click), LinkRoute::Peek);
@@ -313,6 +310,19 @@ mod tests {
             opened(Some(0), 0, Some(ago(60_000)), ago(60_000)),
             LinkRoute::Tab
         );
+    }
+
+    #[test]
+    fn a_key_pressed_after_a_webkit_click_was_taken_changes_nothing() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let page = Page::in_window(WindowKind::Main);
+        let clicked = Instant::now();
+        crate::peek_links::note_mouse_up(KEY_SHIFT, clicked);
+        let taken = new_tab_click(KEY_SHIFT, clicked);
+        assert_eq!(taken, Some(KEY_SHIFT));
+        crate::link_clicks::note_input(clicked + Duration::from_millis(5));
+        assert_eq!(page.popup(false, taken), LinkRoute::Peek);
+        assert_eq!(new_tab_click(0, clicked + Duration::from_millis(6)), None);
     }
 
     #[test]

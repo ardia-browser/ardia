@@ -410,7 +410,10 @@ pub(super) fn held_keys(action: &WKNavigationAction) -> u8 {
 }
 
 fn click_of(action: &WKNavigationAction, chosen: Disposition) -> Option<u8> {
-    (chosen != Disposition::Popup && user_initiated(action)).then(|| held_keys(action))
+    if chosen == Disposition::Popup || !user_initiated(action) {
+        return None;
+    }
+    crate::host::coordinator()?.new_tab_click(held_keys(action))
 }
 
 pub(super) fn opens_beside(

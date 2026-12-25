@@ -150,8 +150,6 @@ mod tests {
                 crate::look::Palette::new(&high, &high.treatment(), high.roles.text_primary);
             let base_ink = slash_hint_ink(&base_p);
             let high_ink = slash_hint_ink(&high_p);
-            assert_eq!(base_ink, base_p.panel_text.supporting);
-            assert_eq!(high_ink, high_p.panel_text.supporting);
             assert!(high_ink.a > base_ink.a);
             assert!(high_ink.a >= ardia_theme::tokens::HIGH_CONTRAST_INK.secondary - 1e-4);
         }

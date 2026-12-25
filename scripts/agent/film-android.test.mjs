@@ -42,6 +42,8 @@ test("a mistake in a scenario is named by line before any run starts", (t) => {
     "home now": /line 1: home takes nothing/,
     tap: /line 1: tap takes a value/,
     "open https://a.example\nsetting DECK_GRID": /line 2: settings come before the first step/,
+    "drag 50,10": /line 1: drag can't take '50,10'/,
+    "drag 50,10 50,101": /line 1: drag can't take '50,10 50,101'/,
     "wait soon": /line 1: wait can't take 'soon'/,
     "wait 169\nhold Ada": /the waits and holds add up to 170 seconds/,
     "\n\n": /no steps/,
@@ -57,6 +59,20 @@ test("nothing in a step can end the quoting of the command it becomes", (t) => {
   for (const step of ["open https://a.example/'$(id)'", "open https://a.example/`id`", "open file:///etc/hosts", "type a'; id; '", "type $(id)", "shot ../../x"]) {
     assert.equal(plan(t, step).status, 2, step);
   }
+});
+
+test("a drag is measured against the screen it runs on", () => {
+  const said = python(`calls = []
+device = film.Device()
+device.settle = lambda: None
+device.shell = lambda command, *rest, **options: calls.append(command) or "Physical size: 1440x3120\\nOverride size: 1080x2340"
+print(device.step("drag", "50,10 50,60", None), calls[-1])`);
+  assert.equal(said, "None input swipe 540 234 540 1404 1200");
+});
+
+test("Android 15 draws with the graphics that survive a playing video", () => {
+  const said = python('print(*(film.graphics(f"system-images;android-{api};google_apis;x86_64") for api in ("29", "35")))');
+  assert.equal(said, "swiftshader_indirect swangle_indirect");
 });
 
 test("a label matches the start of visible text or an accessibility label", () => {

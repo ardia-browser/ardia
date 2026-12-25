@@ -93,8 +93,9 @@ impl LocalFiles<'_> {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
+            .map(clean_name)
             .ok_or(Refusal::NotShareable)?;
-        let kind = FileType::of_name(name).ok_or(Refusal::NotShareable)?;
+        let kind = FileType::of_name(&name).ok_or(Refusal::NotShareable)?;
         match std::fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() => {}
             Ok(_) => return Err(Refusal::NotShareable),
@@ -111,7 +112,6 @@ impl LocalFiles<'_> {
         if !allowed {
             return Err(Refusal::NotShareable);
         }
-        let name = clean_name(name);
         if meta.len() > MAX_FILE_BYTES {
             return Err(Refusal::TooLarge(name));
         }

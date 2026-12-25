@@ -32,7 +32,11 @@ impl Vault {
     }
 
     pub fn still_downloading(&self, path: &Path) -> bool {
-        self.ubiquity.downloading(path)
+        let away = self.ubiquity.downloading(path);
+        if away {
+            self.ubiquity.start_download(path);
+        }
+        away
     }
 
     pub fn blob_folder_name(&self, scope: &str) -> String {
@@ -41,10 +45,6 @@ impl Vault {
 
     pub fn write_blob(&self, scope: &str, id: &str, bytes: &[u8]) -> Result<(), TransportError> {
         self.write_with_id(&blob_scope(scope), bytes, id)
-    }
-
-    pub fn remove_blobs(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
-        self.remove_files(&blob_scope(scope), ids)
     }
 
     pub fn read_blob(&self, scope: &str, id: &str, size: u64) -> BlobRead {
@@ -58,8 +58,7 @@ impl Vault {
             self.ubiquity.start_download(&path);
             return BlobRead::Waiting;
         };
-        if self.ubiquity.downloading(&path) {
-            self.ubiquity.start_download(&path);
+        if self.still_downloading(&path) {
             return BlobRead::Waiting;
         }
         let whole = sealed_bytes(size);

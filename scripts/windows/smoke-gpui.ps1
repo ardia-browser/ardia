@@ -10,87 +10,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$appRoot = (Resolve-Path -LiteralPath $App).Path
-$exe = Join-Path $appRoot "Ardia.exe"
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
-if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
-
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $outRoot = (Resolve-Path -LiteralPath $Out).Path
-$testCopy = $null
-if (-not $NoFeatures) {
-  . (Join-Path $PSScriptRoot "gpui-layout.ps1")
-  if (Test-PathInside $outRoot (Split-Path -Parent $exe)) { throw "-Out '$outRoot' is inside -App, so the test copy's marker would land in the build the installer packs" }
-  $testCopy = New-GpuiTestCopy (Split-Path -Parent $exe) (Join-Path $outRoot "test-build") -Replace
-  $exe = Join-Path $testCopy "Ardia.exe"
-}
-$dataDir = Join-Path $outRoot "scratch-data"
-New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-
 $utf8 = New-Object System.Text.UTF8Encoding $false
-$seedSession = [ordered]@{
-  version = 2
-  profiles = @{
-    default = @{
-      id = "default"
-      name = "Personal"
-      color = "#007AFF"
-      icon = $null
-      createdAt = 1
-    }
-  }
-  profileOrder = @("default")
-  windows = @(
-    @{
-      id = "smoke-w1"
-      profileId = "default"
-      incognito = $false
-      sidebarOpen = $true
-      frame = @(80, 80, 1080, 720)
-      createdAt = 1
-      tabIds = @()
-      activeTabIds = @{}
-    }
-  )
-  windowOrder = @("smoke-w1")
-  focusedWindowId = "smoke-w1"
-  tabs = @()
-  groups = @()
-  splits = @()
-  closedTabs = @()
-  closedWindows = @()
-  closedGroups = @()
-  cleanedTabs = @()
-  settings = @{
-    defaultProfileId = "default"
-    onboardingCompleted = $true
-    cliControl = $true
-    restoreSession = $true
-    warnBeforeQuitting = $false
-    warnBeforeClosingWindow = $false
-    warnBeforeClosingLastTab = $false
-  }
-} | ConvertTo-Json -Depth 10
-[System.IO.File]::WriteAllText((Join-Path $dataDir "session.json"), $seedSession, $utf8)
-
-function Get-FreePort {
-  $probe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
-  $probe.Start()
-  $free = ([System.Net.IPEndPoint]$probe.LocalEndpoint).Port
-  $probe.Stop()
-  return $free
-}
-
-$httpPort = Get-FreePort
-$cdpPort = Get-FreePort
-
-$http = New-Object System.Net.HttpListener
-$http.Prefixes.Add("http://127.0.0.1:$httpPort/")
-$http.Start()
-$httpTask = $http.GetContextAsync()
-$smokeUrl = "http://127.0.0.1:$httpPort/smoke"
+$appRoot = $App
+$testCopy = $null
+$dataDir = $null
+$http = $null
+$httpTask = $null
 $smokeHits = 0
-$blockerUrl = "http://127.0.0.1:$httpPort/blocker"
 $allowedPath = "/own.js"
 $blockedPath = "/ads/cbr.js"
 $blockedTitle = "Ardia Blocker own=loaded ad=failed"
@@ -103,6 +31,26 @@ function request(name, src) { var tag = document.createElement("script"); tag.on
 request("own", "$allowedPath"); request("ad", "$blockedPath");
 </script></body></html>
 "@
+$stdoutPath = Join-Path $outRoot "stdout.log"
+$stderrPath = Join-Path $outRoot "stderr.log"
+$proc = $null
+$stdoutTask = $null
+$stderrTask = $null
+$results = [System.Collections.Generic.List[string]]::new()
+$pipe = $null
+$writer = $null
+$reader = $null
+$blocker = $null
+$blockerTitle = $null
+$failure = $null
+
+function Get-FreePort {
+  $probe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+  $probe.Start()
+  $free = ([System.Net.IPEndPoint]$probe.LocalEndpoint).Port
+  $probe.Stop()
+  return $free
+}
 
 function Pump-Http {
   while ($script:httpTask -and $script:httpTask.IsCompleted) {
@@ -170,37 +118,97 @@ function Invoke-PipeRequest([System.IO.StreamWriter]$writer, [System.IO.StreamRe
   return $reply.result
 }
 
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$stdoutPath = Join-Path $outRoot "stdout.log"
-$stderrPath = Join-Path $outRoot "stderr.log"
-
-$psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = $exe
-$psi.Arguments = "--no-onboarding"
-$psi.WorkingDirectory = Split-Path -Parent $exe
-$psi.UseShellExecute = $false
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError = $true
-$psi.EnvironmentVariables["ARDIA_BACKGROUND"] = "1"
-$psi.EnvironmentVariables["ARDIA_DATA_DIR"] = $dataDir
-$psi.EnvironmentVariables["RUST_LOG"] = "info,ardia_app=debug"
-if (-not $NoFeatures) { $psi.EnvironmentVariables["ARDIA_REMOTE_DEBUGGING_PORT"] = "$cdpPort" }
-
-$proc = New-Object System.Diagnostics.Process
-$proc.StartInfo = $psi
-$started = $proc.Start()
-if (-not $started) { throw "could not start $exe" }
-$stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-$stderrTask = $proc.StandardError.ReadToEndAsync()
-
-$results = [System.Collections.Generic.List[string]]::new()
-$pipe = $null
-$writer = $null
-$reader = $null
-$blocker = $null
-$blockerTitle = $null
-
 try {
+  $appRoot = (Resolve-Path -LiteralPath $App).Path
+  $exe = Join-Path $appRoot "Ardia.exe"
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
+  if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
+
+  if (-not $NoFeatures) {
+    . (Join-Path $PSScriptRoot "gpui-layout.ps1")
+    if (Test-PathInside $outRoot (Split-Path -Parent $exe)) { throw "-Out '$outRoot' is inside -App, so the test copy's marker would land in the build the installer packs" }
+    $testCopy = New-GpuiTestCopy (Split-Path -Parent $exe) (Join-Path $outRoot "test-build") -Replace
+    $exe = Join-Path $testCopy "Ardia.exe"
+  }
+  $dataDir = Join-Path $outRoot "scratch-data"
+  New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+
+  $seedSession = [ordered]@{
+    version = 2
+    profiles = @{
+      default = @{
+        id = "default"
+        name = "Personal"
+        color = "#007AFF"
+        icon = $null
+        createdAt = 1
+      }
+    }
+    profileOrder = @("default")
+    windows = @(
+      @{
+        id = "smoke-w1"
+        profileId = "default"
+        incognito = $false
+        sidebarOpen = $true
+        frame = @(80, 80, 1080, 720)
+        createdAt = 1
+        tabIds = @()
+        activeTabIds = @{}
+      }
+    )
+    windowOrder = @("smoke-w1")
+    focusedWindowId = "smoke-w1"
+    tabs = @()
+    groups = @()
+    splits = @()
+    closedTabs = @()
+    closedWindows = @()
+    closedGroups = @()
+    cleanedTabs = @()
+    settings = @{
+      defaultProfileId = "default"
+      onboardingCompleted = $true
+      cliControl = $true
+      restoreSession = $true
+      warnBeforeQuitting = $false
+      warnBeforeClosingWindow = $false
+      warnBeforeClosingLastTab = $false
+    }
+  } | ConvertTo-Json -Depth 10
+  [System.IO.File]::WriteAllText((Join-Path $dataDir "session.json"), $seedSession, $utf8)
+
+  $httpPort = Get-FreePort
+  $cdpPort = Get-FreePort
+
+  $http = New-Object System.Net.HttpListener
+  $http.Prefixes.Add("http://127.0.0.1:$httpPort/")
+  $http.Start()
+  $httpTask = $http.GetContextAsync()
+  $smokeUrl = "http://127.0.0.1:$httpPort/smoke"
+  $blockerUrl = "http://127.0.0.1:$httpPort/blocker"
+
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $exe
+  $psi.Arguments = "--no-onboarding"
+  $psi.WorkingDirectory = Split-Path -Parent $exe
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.EnvironmentVariables["ARDIA_BACKGROUND"] = "1"
+  $psi.EnvironmentVariables["ARDIA_DATA_DIR"] = $dataDir
+  $psi.EnvironmentVariables["RUST_LOG"] = "info,ardia_app=debug"
+  if (-not $NoFeatures) { $psi.EnvironmentVariables["ARDIA_REMOTE_DEBUGGING_PORT"] = "$cdpPort" }
+
+  $proc = New-Object System.Diagnostics.Process
+  $proc.StartInfo = $psi
+  $started = $proc.Start()
+  if (-not $started) { throw "could not start $exe" }
+  $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+  $stderrTask = $proc.StandardError.ReadToEndAsync()
+
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   $pipeName = $null
   while ((Get-Date) -lt $deadline) {
@@ -273,13 +281,19 @@ try {
     if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for uBlock Origin" }
     $remaining = ($blockerDeadline - (Get-Date)).TotalSeconds
     if ($remaining -le 0) { break }
+    $statusReqId = $reqId
+    $reqId += 1
     try {
-      $blocker = (Invoke-PipeRequest $writer $reader $reqId "features.status" @{} ([Math]::Min(20, $remaining))).adBlocker
+      $blocker = (Invoke-PipeRequest $writer $reader $statusReqId "features.status" @{} ([Math]::Min(20, $remaining))).adBlocker
     } catch {
-      if ("$_" -match "control pipe timed out waiting for reply to features\.status" -and (Get-Date) -ge $blockerDeadline) { break }
+      $noAnswer = "$_" -match "control pipe timed out waiting for reply to features\.status|didn't answer in time"
+      if ($noAnswer -and (Get-Date) -lt $blockerDeadline) {
+        Start-Sleep -Milliseconds 250
+        continue
+      }
+      if ($noAnswer) { break }
       throw
     }
-    $reqId += 1
     $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.settingsAvailable -and $blocker.enabledLists -gt 0 -and -not $blocker.error)
     if ($blockerReady) { break }
     Start-Sleep -Milliseconds 250
@@ -352,7 +366,8 @@ try {
   }
   $results.Add("PASS  no app start failure in launch.log")
 } catch {
-  $results.Add("FAIL  $($_.Exception.Message)")
+  $failure = $_.Exception.Message
+  $results.Add("FAIL  $failure")
   throw
 } finally {
   if ($writer) { try { $writer.Dispose() } catch {} }
@@ -364,8 +379,8 @@ try {
     try { $proc.WaitForExit(5000) | Out-Null } catch {}
   }
   try {
-    if ($stdoutTask.Wait(3000)) { [System.IO.File]::WriteAllText($stdoutPath, $stdoutTask.Result, $utf8) }
-    if ($stderrTask.Wait(3000)) { [System.IO.File]::WriteAllText($stderrPath, $stderrTask.Result, $utf8) }
+    if ($stdoutTask -and $stdoutTask.Wait(3000)) { [System.IO.File]::WriteAllText($stdoutPath, $stdoutTask.Result, $utf8) }
+    if ($stderrTask -and $stderrTask.Wait(3000)) { [System.IO.File]::WriteAllText($stderrPath, $stderrTask.Result, $utf8) }
   } catch {}
   if ($testCopy) {
     $removed = $false
@@ -374,20 +389,22 @@ try {
     }
     if (-not $removed) { $results.Add("INFO  the test copy at $testCopy stays: a process still holds it") }
   }
-  $sessionPath = Join-Path $dataDir "session.json"
-  if (Test-Path -LiteralPath $sessionPath -PathType Leaf) {
-    try {
-      $saved = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
-      $results.Add("INFO  session after the run: cliControl=$($saved.settings.cliControl), chosen=$(@($saved.settingsMeta.chosen) -join ','), inferred=$(@($saved.settingsMeta.inferred) -join ',')")
-    } catch {
-      $results.Add("INFO  session after the run is unreadable: $($_.Exception.Message)")
+  if ($dataDir) {
+    $sessionPath = Join-Path $dataDir "session.json"
+    if (Test-Path -LiteralPath $sessionPath -PathType Leaf) {
+      try {
+        $saved = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
+        $results.Add("INFO  session after the run: cliControl=$($saved.settings.cliControl), chosen=$(@($saved.settingsMeta.chosen) -join ','), inferred=$(@($saved.settingsMeta.inferred) -join ',')")
+      } catch {
+        $results.Add("INFO  session after the run is unreadable: $($_.Exception.Message)")
+      }
     }
   }
   $blockerReport = [ordered]@{
     app = $appRoot
     dataDir = $dataDir
     testBuild = [bool]$testCopy
-    status = $blocker
+    status = if ($blocker) { $blocker } elseif ($failure) { [ordered]@{ error = $failure } } else { $null }
     fixtureTitle = $blockerTitle
     allowedRequests = [int]$pathHits[$allowedPath]
     blockedRequests = [int]$pathHits[$blockedPath]
@@ -396,10 +413,12 @@ try {
   $summary = @("### Windows GPUI smoke", '```') + $results + @('```')
   [System.IO.File]::WriteAllText((Join-Path $outRoot "smoke-gpui.md"), ($summary -join "`n") + "`n", $utf8)
   foreach ($line in $results) { Write-Host $line }
-  $launchLog = Join-Path $dataDir "logs\launch.log"
-  if (Test-Path -LiteralPath $launchLog -PathType Leaf) {
-    Write-Host "--- launch.log ---"
-    Get-Content -LiteralPath $launchLog | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
+  if ($dataDir) {
+    $launchLog = Join-Path $dataDir "logs\launch.log"
+    if (Test-Path -LiteralPath $launchLog -PathType Leaf) {
+      Write-Host "--- launch.log ---"
+      Get-Content -LiteralPath $launchLog | Select-Object -Last 60 | ForEach-Object { Write-Host $_ }
+    }
   }
   if (Test-Path -LiteralPath $stderrPath -PathType Leaf) {
     $errLines = @(Get-Content -LiteralPath $stderrPath | Select-Object -Last 60)

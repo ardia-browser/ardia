@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use ardia_state::actions::PageUpdate;
+use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::{PageKind, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
 use gpui::{
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, point, px,
+    AppContext as _, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, TestAppContext, point, px,
 };
 
 use super::support::{Browser, CLICK_REACH, tab_selector};
@@ -37,6 +38,7 @@ struct Shown {
 impl Shown {
     fn open(cx: &mut TestAppContext, kind: Kind) -> Shown {
         let browser = Browser::open(cx);
+        browser.host.load_pinned_addresses();
         if kind == Kind::Shared {
             let patch = SettingsPatch::new().set("shareTabsAcrossWindows", true);
             browser.patch(cx, patch);
@@ -152,6 +154,55 @@ impl Shown {
         }
     }
 
+    fn press_twice_before_a_redraw(&self, cx: &mut TestAppContext, between: impl FnOnce()) {
+        let position = self.place(cx);
+        let button = MouseButton::Left;
+        let modifiers = Modifiers::none();
+        let mut between = Some(between);
+        cx.update_window(self.browser.handle.into(), |_, window, cx| {
+            for click_count in [1, 2] {
+                let down = MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                };
+                let up = MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                if click_count == 2
+                    && let Some(between) = between.take()
+                {
+                    between();
+                }
+            }
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+        self.browser.redraw(cx);
+    }
+
+    fn assert_a_quick_double_click_worked(&self, cx: &mut TestAppContext, why: &str) {
+        self.assert_page_is_here(&self.browser.window);
+        if self.kind == Kind::Tile {
+            assert_eq!(self.selected().url, HOME, "{why}");
+            return;
+        }
+        let (renaming, typing) = self.browser.update(cx, |view, window, cx| {
+            let typing = view.rename_input.focus_handle(cx).is_focused(window);
+            (view.ui.rename.clone(), typing)
+        });
+        let page = RenameTarget::Tab(self.page.clone());
+        assert_eq!((renaming, typing), (Some(page), true), "{why}");
+        assert!(self.browser.bounds(cx, "rename-input").is_some(), "{why}");
+    }
+
     fn reloads(&self) -> usize {
         let calls = self.browser.host.calls();
         let reloads = calls
@@ -265,6 +316,67 @@ fn a_double_click_on_a_top_app_that_isnt_selected_ends_at_its_pinned_address(
         shown.press(cx, 2);
         shown.assert_page_is_here(&shown.browser.window);
         assert_eq!(shown.selected().url, HOME, "the page was on {left_from}");
+    }
+}
+
+fn double_click_quickly(cx: &mut TestAppContext, page_moves_after_the_second_press: bool) {
+    for kind in KINDS {
+        for left_from in [HOME, AWAY] {
+            for selected in [true, false] {
+                let why = format!("{kind:?}, page on {left_from}, selected here: {selected}");
+                let shown = Shown::open(cx, kind);
+                shown.go_to(cx, left_from);
+                shown.page_leaves_for_another_window(cx);
+                if !selected {
+                    shown.select_another_tab(cx);
+                }
+                let host = Arc::clone(&shown.browser.host);
+                if page_moves_after_the_second_press {
+                    host.hold_activation();
+                }
+                shown.press_twice_before_a_redraw(cx, || {
+                    if page_moves_after_the_second_press {
+                        host.release_activation();
+                    }
+                });
+                shown.assert_a_quick_double_click_worked(cx, &why);
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_double_click_works_if_the_sidebar_hasnt_redrawn_in_between(cx: &mut TestAppContext) {
+    double_click_quickly(cx, false);
+}
+
+#[gpui::test]
+fn a_double_click_works_if_the_page_moves_after_its_second_press(cx: &mut TestAppContext) {
+    double_click_quickly(cx, true);
+}
+
+#[gpui::test]
+fn a_tab_someone_moved_to_another_window_isnt_mixed_up_with_one_here(cx: &mut TestAppContext) {
+    let shown = Shown::open(cx, Kind::Row);
+    let twin = shown.browser.new_tab(cx, HOME);
+    let moved = shown.browser.new_tab(cx, HOME);
+    let there = shown.browser.host.open_window(WindowKind::Main, None);
+    let window = there.expect("a window");
+    cx.run_until_parked();
+    let tab = moved.clone();
+    let index = 0;
+    shown
+        .browser
+        .act(cx, Action::MoveTab { tab, window, index });
+    let own_copy = |tab: &TabId, cx: &mut TestAppContext| {
+        shown.browser.view(cx, |view| view.own_copy(tab.clone()))
+    };
+    assert_ne!(
+        shown.browser.state().tabs[&moved].window_id,
+        shown.browser.window
+    );
+    for tab in [&moved, &twin, &shown.page] {
+        assert_eq!(own_copy(tab, cx), *tab);
     }
 }
 

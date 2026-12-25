@@ -72,6 +72,7 @@ mod new_tab_home;
 mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
+mod own_copy;
 mod popup_focus;
 #[cfg(test)]
 mod probes;
@@ -1291,6 +1292,7 @@ impl BrowserWindowView {
         self.forget_page_watches_without_a_view();
         self.sync_shortcuts(cx);
         self.schedule_toasts(&browser.chrome.toasts, cx);
+        self.keep_renaming_own_copy();
         if let Some(rename) = &self.ui.rename {
             let alive = match rename {
                 RenameTarget::Tab(tab) => self.state.tab(tab.as_str()).is_some(),
@@ -1541,6 +1543,7 @@ impl BrowserWindowView {
             }
             other => other,
         };
+        let msg = self.aimed_at_own_copy(msg);
         if let Msg::Store(action) = &msg
             && self.peek_motion_takes(action, cx)
         {

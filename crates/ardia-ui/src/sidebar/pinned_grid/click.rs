@@ -3,6 +3,7 @@ use crate::msg::Msg;
 use crate::press_telemetry::{TileDoubleClick, note_tile_double_click};
 use crate::sidebar::hover_card;
 use crate::window::chrome::Chrome;
+use crate::window::frozen_page::is_frozen;
 use ardia_state::TabId;
 use ardia_state::shortcuts::Platform;
 use ardia_state::tabs::Tab;
@@ -75,7 +76,7 @@ fn refresh_shown(tab: &Tab, shown: bool) -> Option<Msg> {
         Some(Msg::Store(ardia_state::Action::ReturnToPinnedUrl {
             tab: tab.id.clone(),
         }))
-    } else if shown && !tab.live.loading && !tab.url.is_empty() {
+    } else if shown && !is_frozen(tab) && !tab.live.loading && !tab.url.is_empty() {
         Some(Msg::Reload {
             tab: tab.id.clone(),
             hard: false,

@@ -25,6 +25,7 @@ fn listed(manager: &Manager, state: OfficialPluginState) -> OfficialPlugin {
         version: None,
         update: None,
         example: None,
+        preselected: false,
     }];
     manager.settle_shown();
     manager.show_officials(&mut shown);

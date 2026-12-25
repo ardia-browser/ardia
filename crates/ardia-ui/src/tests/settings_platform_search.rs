@@ -30,6 +30,7 @@ fn plugin(name: &str, title: &str, state: OfficialPluginState) -> OfficialPlugin
         version: None,
         update: None,
         example: None,
+        preselected: false,
     }
 }
 

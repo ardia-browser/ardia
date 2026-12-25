@@ -1706,6 +1706,7 @@ pub struct OfficialPlugin {
     pub version: Option<String>,
     pub update: Option<String>,
     pub example: Option<String>,
+    pub preselected: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

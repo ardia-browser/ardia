@@ -16,6 +16,7 @@ fn plugins_host(host: &MockUiHost) {
             version: Some("0.9.0".into()),
             update: None,
             example: Some("ardia tabs".into()),
+            preselected: true,
         }]),
         None,
     );

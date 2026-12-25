@@ -2134,6 +2134,7 @@ mod tests {
             version: Some("0.6.0".into()),
             update: None,
             example: Some("ardia tabs".into()),
+            preselected: true,
         }
     }
 

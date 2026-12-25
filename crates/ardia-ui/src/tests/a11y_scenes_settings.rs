@@ -192,6 +192,7 @@ fn plugins_staged(host: &MockUiHost) {
             version: None,
             update: None,
             example: None,
+            preselected: true,
         }]),
         None,
     );

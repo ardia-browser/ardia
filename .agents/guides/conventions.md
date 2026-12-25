@@ -112,9 +112,10 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   `.mac`, `.desktop`, `.web`, `.native`).
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,
   `packages/phone` for Android's Kotlin and Java, `engine/ardiacore/src`,
-  `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so is
-  `packages/ardiacore/ios/page_script.js` (injected as one closure into every frame so its helpers share builtins
-  captured before page code runs).
+  `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so are
+  the page scripts, `crates/ardia-engine/src/page_script.js` (the Mac app's) and `packages/ardiacore/ios/page_script.js`
+  (the Linux engine's copy), each injected as one closure into every frame so its helpers share builtins captured
+  before page code runs.
 - One type per native file, named after it.
 - No comments (`AGENTS.md` › Hard rules), in any source, script or config file the repository owns, including comments
   inside injected page JS and shader source held in strings. Allowed: license headers, shebangs, tool directives

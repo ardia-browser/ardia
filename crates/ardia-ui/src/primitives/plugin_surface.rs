@@ -2,8 +2,8 @@ use std::cell::RefCell;
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Corners, Element, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, LiquidGlassStyle, ParentElement, Pixels, SharedString, Styled, Window,
-    div, liquid_glass, prelude::*,
+    LayoutId, LiquidGlassStyle, ParentElement, Pixels, SharedString, Styled, Window, div,
+    liquid_glass, prelude::*,
 };
 
 use crate::look::Palette;
@@ -131,14 +131,6 @@ impl Element for RoundedClipFrame {
                 self.child.paint(window, cx);
             });
         });
-    }
-}
-
-impl IntoElement for RoundedClipFrame {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

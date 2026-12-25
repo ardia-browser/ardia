@@ -7909,6 +7909,7 @@ impl Window {
         }
     }
 
+    #[allow(missing_docs)]
     pub fn with_rounded_clip<R>(
         &mut self,
         bounds: Bounds<Pixels>,

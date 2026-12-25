@@ -225,7 +225,7 @@ export async function withStatus(reports: Report[], signal?: AbortSignal): Promi
     github().catch(() => null),
     histories([...new Set(reports.map((r) => r.person))], Math.min(...reports.map((r) => r.at)), signal),
   ]);
-  const releases = gitHub?.releases ?? null;
+  const releases = gitHub && !gitHub.error ? gitHub.releases : null;
   const withIssues = reports.map((r) => {
     const i = r.issueNumber ? found.get(r.issueNumber) ?? null : null;
     return { ...r, issue: i, status: fixStatus(r, i, releases, history.get(r.person)) };

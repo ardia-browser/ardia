@@ -118,8 +118,9 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 - Telemetry: `clean_properties` and `scrub_text` (`crates/ardia-telemetry/src/sanitize.rs`) take out GitHub, GitLab, OpenAI
   and Anthropic (`sk-`), Stripe, Slack, Google (`AIza`, `ya29.`, `1//0`) and AWS keys, JWTs, Bearer and Basic
   credentials, `password=`-style pairs, private key blocks and long random runs. The tests are in the same file.
-- Control socket: `crates/ardia-app/src/control_ops/redact.rs` does this for page console text and addresses, with its
-  cases in `control_ops/fixtures/redaction.json`.
+- Control socket: `crates/ardia-app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
+  redaction rules (separate from telemetry's `sanitize.rs`, so unlabeled tokens such as bare `sk-` keys are covered by
+  telemetry rather than the socket redactor), with its cases in `control_ops/fixtures/redaction.json`.
 
 Passwords and recovery phrases have no shape a scrubber can find, so for them the type is the only guard.
 

@@ -39,9 +39,14 @@ async function releasePage(page, headers) {
 
 async function allReleases(headers) {
   const releases = [];
+  const seen = new Set();
   for (let first = 1; ; first += PAGES_AT_ONCE) {
     const pages = await Promise.all(Array.from({ length: PAGES_AT_ONCE }, (_, i) => releasePage(first + i, headers)));
-    releases.push(...pages.flatMap((page) => page.releases));
+    for (const release of pages.flatMap((page) => page.releases)) {
+      if (seen.has(release.version)) continue;
+      seen.add(release.version);
+      releases.push(release);
+    }
     if (pages.some((page) => page.last)) return releases;
   }
 }

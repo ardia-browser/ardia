@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testFolder } from "../lib/test-folder.mjs";
 
-process.env.HOME = testFolder("ardia-stats-");
+const home = testFolder("ardia-stats-");
+process.env.HOME = home;
+process.env.USERPROFILE = home;
 process.env.GH_TOKEN = "test";
 const { github, releaseDownloads } = await import("./github.mjs");
 

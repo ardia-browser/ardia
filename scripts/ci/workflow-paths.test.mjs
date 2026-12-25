@@ -3449,7 +3449,8 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   for (const format of ["tar-zstd-v2", "tar-v1"]) {
     if (format === "tar-v1") run(`
       ${cache.setup}
-      ${cache.pack}
+      rm -rf "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/index" target/cargo-cache.tar.zst
+      zstd -dc packed/cargo-cache.tar.zst > target/cargo-cache.tar
       test -s target/cargo-cache.tar
       ${cache.unpack}
     `);

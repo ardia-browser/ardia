@@ -474,7 +474,7 @@ export class DocumentStore {
   private fail(kind: Problem["kind"], title: string, error: unknown, fatal: boolean): void {
     this.problem = { kind, title, message: friendly(error), retry: kind !== "edit" && kind !== "find" && kind !== "signature" };
     if (fatal) this.status = "error";
-    this.busy = null;
+    if (kind !== "signature") this.busy = null;
     this.changed();
   }
 

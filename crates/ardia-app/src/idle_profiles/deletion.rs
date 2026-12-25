@@ -336,12 +336,16 @@ impl AppCoordinator {
             self.engine()
                 .is_some_and(|engine| engine.profile_info(*id).is_ok())
         });
-        let data = self
-            .engine()
-            .and_then(|engine| data_folder(engine.as_ref()));
-        let on_disk = data.map(|data| {
-            data.join(&container.folder)
-                .join(container_folder(container.container.as_str()))
+        let on_disk = self.engine().and_then(|engine| {
+            let data = data_folder(engine.as_ref())?;
+            let folder = ardia_engine::desktop::profile_folder_on_disk(
+                &container.folder,
+                engine.backend() == ardia_engine::EngineBackend::Windows,
+            );
+            Some(
+                data.join(folder)
+                    .join(container_folder(container.container.as_str())),
+            )
         });
         let deleted = self.delete_container_data(container);
         async move {

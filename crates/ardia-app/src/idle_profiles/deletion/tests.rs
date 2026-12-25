@@ -905,3 +905,38 @@ fn an_unopened_profile_is_looked_for_under_the_name_its_folder_has_on_disk() {
     std::fs::create_dir_all(computer.path("Chromium/Ardia unopened")).unwrap();
     assert!(!missing());
 }
+
+#[test]
+fn a_failed_windows_container_deletion_checks_its_physical_profile_folder() {
+    let _scope = ControlScope::isolated();
+    let computer = Computer::new(true);
+    let deleted = computer.containers[0].clone();
+    std::fs::remove_dir_all(computer.path("Chromium/Profile work")).unwrap();
+    let physical = computer
+        .path("Chromium/Ardia work")
+        .join(super::super::container_folder(deleted.as_str()));
+    std::fs::create_dir_all(&physical).unwrap();
+    std::fs::write(physical.join("Cookies"), b"saved").unwrap();
+
+    let engine = Arc::new(MockBrowserEngine::started().reporting(EngineBackend::Windows));
+    engine.set_profile_root(computer.path("Chromium").to_str().unwrap());
+    engine.set_service_handler(DELETE_CONTAINER, |_, _| {
+        Err(EngineError::Service {
+            service: DELETE_CONTAINER.into(),
+            message: "busy".into(),
+        })
+    });
+
+    let run = computer.start(engine);
+    run.delete_container(&deleted);
+    run.live(&Life::of(FOREVER));
+    assert_eq!(
+        run.toasts(),
+        vec!["Ardia couldn't delete the data of “Personal”. It's still on this computer".to_owned()]
+    );
+    run.die();
+    let notes = computer.saved().persisted.data_to_delete.clone();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].containers, [deleted]);
+    assert!(physical.exists());
+}

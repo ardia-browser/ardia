@@ -85,7 +85,7 @@ function run(source) {
   }
 }
 
-test("moving the mouse asks the window server for the cursor only in full screen, where macOS resets it", { skip: process.platform !== "darwin" }, () => {
+test("moving the mouse asks the window server for the cursor only in full screen, where macOS resets it", { skip: process.platform !== "darwin" && "macOS only" }, () => {
   const [windowed, wrong, afterwards] = [0, 0, 1];
   assert.deepEqual(run(program(check)), [windowed, wrong, afterwards, windowed, wrong, afterwards], "calls in a window, wrong cursors in and just after full screen, calls after it; then the same for an attached window");
   const everywhere = check.replace("[self macOSMayHaveResetCursor] && ", "");

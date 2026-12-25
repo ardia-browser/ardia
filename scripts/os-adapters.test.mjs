@@ -46,6 +46,16 @@ test("a constant that starts with a block is a default too", () => {
   assert.deepEqual(about(check({ "crates/demo/src/shell.rs": trait, ...impls("macos.rs", "windows.rs") })), ["READY", "count"]);
 });
 
+test("a constant inside a default method hides neither the next default nor the next required method", () => {
+  const trait = (next) => `pub trait Shell {\n    fn held(&self) { const LOCAL: u8 = 1; }\n    fn closure(&self) { const PICK: fn() -> u8 = || { 1 }; }\n    ${next}\n}\n`;
+  const defaults = { [TRAIT]: ["closure", "held"] };
+  const errors = (next) => check({ "crates/demo/src/shell.rs": trait(next), ...impls("macos.rs", "windows.rs") }, { named: {}, defaults });
+  assert.deepEqual(about(errors("fn newly_added(&self) {}")), ["newly_added"]);
+  assert.deepEqual(errors("fn needed(&self);"), []);
+  assert.deepEqual(errors("fn sized<const N: usize>(&self) -> impl Iterator<Item = u8>;"), []);
+  assert.deepEqual(about(errors("fn sized<const N: usize>(&self) -> impl Iterator<Item = u8> { [0; N].into_iter() }\n    fn after(&self) {}")), ["after", "sized"]);
+});
+
 test("an implementation counts only for the trait of that name in the crate it uses", () => {
   const files = {
     "crates/demo-shell/src/lib.rs": LAZY,

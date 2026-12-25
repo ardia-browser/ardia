@@ -6,28 +6,31 @@ const OS_FILE = /(?:^|\/)(?:macos|linux|windows|unix|platform|posix|non_unix)(?:
 const TEST_FILE = /(?:^|\/)(?:tests?|proofs|fake|mock|conformance)(?:\/|\.rs$)|_tests?\.rs$/;
 const TRAIT = /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+(\w+)/gm;
 const IMPL = /^[ \t]*(?:unsafe\s+)?impl\b[^{;]*?\b(\w+)(?:<[^{;]*?>)?\s+for\s/gm;
-const CONSTANT = /\bconst\s+(\w+)\s*:[^=]*=/;
+const MEMBER = /\bfn\s+(?<method>\w+)|\bconst\s+(?<constant>\w+)\s*:[^=]*=/;
 const LITERALS = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\.|[^'\\\n])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
 function defaultsIn(text, from) {
   const names = [];
   let start = text.indexOf("{", from) + 1;
   let depth = 1;
+  let constant = false;
   for (let at = start; at < text.length && depth > 0; at += 1) {
     const ch = text[at];
     if (ch === "{" && depth === 1) {
-      const method = text.slice(start, at).match(/\bfn\s+(\w+)/);
-      if (method) names.push(method[1]);
+      const member = text.slice(start, at).match(MEMBER)?.groups;
+      constant ||= Boolean(member?.constant);
+      if (member?.method) names.push(member.method);
     }
     if (ch === ";" && depth === 1) {
-      const constant = text.slice(start, at).match(CONSTANT);
-      if (constant) names.push(constant[1]);
+      const value = text.slice(start, at).match(MEMBER)?.groups.constant;
+      if (value) names.push(value);
       start = at + 1;
+      constant = false;
     }
     if ("{([".includes(ch)) depth += 1;
     if ("})]".includes(ch)) {
       depth -= 1;
-      if (ch === "}" && depth === 1 && !CONSTANT.test(text.slice(start, at))) start = at + 1;
+      if (ch === "}" && depth === 1 && !constant) start = at + 1;
     }
   }
   return [...new Set(names)].sort();

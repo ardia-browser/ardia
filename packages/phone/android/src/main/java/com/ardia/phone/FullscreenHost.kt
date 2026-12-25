@@ -67,7 +67,7 @@ class FullscreenHost {
         holder.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onLayout?.invoke() }
         if (video.endsWhenTyping) {
             ViewCompat.setOnApplyWindowInsetsListener(holder) { _, insets ->
-                if (insets.isVisible(WindowInsetsCompat.Type.ime())) holder.post { if (shown === video) video.exit() }
+                if (insets.isVisible(WindowInsetsCompat.Type.ime())) holder.post { if (shown === video) endForTyping(activity, video) }
                 insets
             }
         }
@@ -95,6 +95,12 @@ class FullscreenHost {
         if (video.playback != null) usage("opened")
         pageId?.let { onChanged?.invoke(it, true) }
         if (PhoneLab.isOn) android.util.Log.i("PAGELAB", "PAGELAB fullscreen starts, in ${if (activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"}")
+    }
+
+    private fun endForTyping(activity: Activity, video: FullscreenVideo) {
+        val decor = activity.window.decorView
+        video.exit()
+        decor.post { bars(activity, decor).show(WindowInsetsCompat.Type.ime()) }
     }
 
     fun hide(reason: String = "replaced") {

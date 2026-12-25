@@ -153,14 +153,20 @@ enum Refused {
     SettleAfterPublishing,
 }
 
-struct Moved {
-    settled: io::Result<()>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameFlush {
+    File,
+    Folder,
 }
 
-impl Moved {
-    fn settled() -> Moved {
-        Moved { settled: Ok(()) }
-    }
+pub const NAME_FLUSH: NameFlush = platform::NAME_FLUSH;
+
+pub fn new_private_file(path: &Path) -> io::Result<File> {
+    platform::new_file(path, true)
+}
+
+pub fn rename(staged: File, from: &Path, to: &Path) -> io::Result<Option<File>> {
+    platform::replace(staged, from, to)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -278,16 +284,16 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 }
 
 fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<()>> {
-    let moved = platform::replace(staged, from, to).inspect_err(|_| {
+    let unsettled = rename(staged, from, to).inspect_err(|_| {
         let _ = std::fs::remove_file(from);
     })?;
-    #[cfg(any(test, feature = "test-hooks"))]
-    let moved = Moved {
-        settled: moved
-            .settled
-            .and_then(|()| refused(to, Refused::SettleAfterPublishing)),
+    let settled = match (NAME_FLUSH, unsettled) {
+        (NameFlush::File, Some(file)) => file.sync_all(),
+        _ => Ok(()),
     };
-    Ok(moved.settled)
+    #[cfg(any(test, feature = "test-hooks"))]
+    let settled = settled.and_then(|()| refused(to, Refused::SettleAfterPublishing));
+    Ok(settled)
 }
 
 fn sync_folder_of(target: &Path, folder: &Path) -> io::Result<()> {

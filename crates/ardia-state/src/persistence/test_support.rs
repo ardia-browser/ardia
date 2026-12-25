@@ -1,3 +1,4 @@
+use ardia_fs::durable::NameFlush;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
@@ -31,6 +32,7 @@ pub(crate) enum PowerCut {
 struct Recording {
     root: PathBuf,
     refused: Refused,
+    flush: NameFlush,
     trace: Trace,
 }
 
@@ -76,6 +78,10 @@ pub(super) fn folder_synced() -> bool {
     at(Step::FolderSynced)
 }
 
+pub(super) fn name_flush() -> Option<NameFlush> {
+    RECORDING.with_borrow(|recording| recording.as_ref().map(|recording| recording.flush))
+}
+
 pub(super) fn refuse_from(level: Refused) -> io::Result<()> {
     RECORDING.with_borrow(|recording| match recording {
         Some(recording) if recording.refused >= level => {
@@ -85,10 +91,16 @@ pub(super) fn refuse_from(level: Refused) -> io::Result<()> {
     })
 }
 
-pub(crate) fn record<T>(root: &Path, refused: Refused, save: impl FnOnce() -> T) -> (T, Trace) {
+pub(crate) fn record<T>(
+    root: &Path,
+    refused: Refused,
+    flush: NameFlush,
+    save: impl FnOnce() -> T,
+) -> (T, Trace) {
     RECORDING.set(Some(Recording {
         root: root.to_path_buf(),
         refused,
+        flush,
         trace: Vec::new(),
     }));
     let saved = save();
@@ -137,6 +149,16 @@ impl Disk {
     fn change(&mut self, change: Renaming) {
         renamed(&mut self.shown, &change);
         self.pending.push(change);
+    }
+
+    fn land_names_of(&mut self, file: usize) {
+        let (landing, pending) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|change| change.iter().any(|(_, named)| *named == Some(file)));
+        self.pending = pending;
+        for change in &landing {
+            renamed(&mut self.landed, change);
+        }
     }
 
     fn notice(&mut self, seen: &Folder) {
@@ -213,11 +235,13 @@ impl Disk {
     }
 }
 
-pub(crate) fn crash_folders(
+fn walk(
     start: &Folder,
     trace: &[(Step, Folder)],
     cut: PowerCut,
-) -> Vec<(String, Folder)> {
+    flush: NameFlush,
+    mut look: impl FnMut(&Disk, String),
+) -> Disk {
     let names: Names = start.keys().cloned().zip(0..).collect();
     let mut disk = Disk {
         files: start
@@ -231,8 +255,6 @@ pub(crate) fn crash_folders(
         landed: names,
         pending: Vec::new(),
     };
-    let mut known = HashSet::new();
-    let mut found = Vec::new();
     for (index, (step, seen)) in trace.iter().enumerate() {
         if let Step::Published(from, to) = step {
             let mut change = vec![(to.clone(), Some(disk.shown[from]))];
@@ -242,18 +264,14 @@ pub(crate) fn crash_folders(
             disk.change(change);
         }
         disk.notice(seen);
-        let mut add = |disk: &Disk, when: &str| {
-            for folder in disk.folders(cut) {
-                if known.insert(folder.clone()) {
-                    found.push((format!("{when} step {index} {step:?}"), folder));
-                }
-            }
-        };
-        add(&disk, "at");
+        look(&disk, format!("at step {index} {step:?}"));
         match step {
             Step::FileSynced(name) => {
                 let file = &mut disk.files[disk.shown[name]];
                 file.synced = Some(file.now.clone());
+                if flush == NameFlush::File && cut == PowerCut::LosesAnyUnsyncedChange {
+                    disk.land_names_of(disk.shown[name]);
+                }
             }
             Step::FolderSynced if cut == PowerCut::LosesAnyUnsyncedChange => {
                 disk.landed = disk.shown.clone();
@@ -261,9 +279,36 @@ pub(crate) fn crash_folders(
             }
             Step::FolderSynced | Step::Published(..) | Step::Reached => {}
         }
-        add(&disk, "after");
+        look(&disk, format!("after step {index} {step:?}"));
     }
+    disk
+}
+
+pub(crate) fn crash_folders(
+    start: &Folder,
+    trace: &[(Step, Folder)],
+    cut: PowerCut,
+    flush: NameFlush,
+) -> Vec<(String, Folder)> {
+    let mut known = HashSet::new();
+    let mut found = Vec::new();
+    walk(start, trace, cut, flush, |disk, when| {
+        for folder in disk.folders(cut) {
+            if known.insert(folder.clone()) {
+                found.push((when.clone(), folder));
+            }
+        }
+    });
     found
+}
+
+pub(crate) fn folders_once_saved(
+    start: &Folder,
+    trace: &[(Step, Folder)],
+    flush: NameFlush,
+) -> Vec<Folder> {
+    let cut = PowerCut::LosesAnyUnsyncedChange;
+    walk(start, trace, cut, flush, |_, _| {}).folders(cut)
 }
 
 pub(crate) fn show(root: &Path, shown: &mut Folder, next: &Folder) {

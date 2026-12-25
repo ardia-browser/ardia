@@ -22,14 +22,9 @@ mod platform;
 )]
 mod rename;
 
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod directory_sync;
-#[cfg(not(windows))]
-#[path = "sync_folder.rs"]
-mod directory_sync;
+mod sync_folder;
 
-use platform::private_new_file;
+use ardia_fs::durable::{self, NAME_FLUSH, NameFlush, new_private_file};
 use rename::rename_no_replace;
 use serde_json::Value;
 use std::fs;
@@ -221,25 +216,50 @@ fn sync_file(file: &fs::File, _path: &Path) -> io::Result<()> {
     file.sync_all()
 }
 
+fn stage(temp: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<fs::File> {
+    let mut file = new_private_file(temp)?;
+    fill(&mut file)
+        .and_then(|()| sync_file(&file, temp))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(temp);
+        })?;
+    Ok(file)
+}
+
 fn sync_dir(root: &Path) -> io::Result<()> {
     #[cfg(test)]
     if test_support::folder_synced() {
         return Ok(());
     }
-    directory_sync::sync_dir(root)
+    sync_folder::sync_dir(root)
 }
 
-fn publish(
+fn name_flush() -> NameFlush {
+    #[cfg(test)]
+    if let Some(flush) = test_support::name_flush() {
+        return flush;
+    }
+    NAME_FLUSH
+}
+
+fn settle(unsettled: Option<&fs::File>, name: &Path, root: &Path) -> io::Result<()> {
+    match name_flush() {
+        NameFlush::Folder => sync_dir(root),
+        NameFlush::File => unsettled.map_or(Ok(()), |file| sync_file(file, name)),
+    }
+}
+
+fn publish<T>(
     from: &Path,
     to: &Path,
-    place: impl Fn(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
+    place: impl FnOnce(&Path, &Path) -> io::Result<T>,
+) -> io::Result<T> {
     #[cfg(test)]
     test_support::reached();
-    place(from, to)?;
+    let placed = place(from, to)?;
     #[cfg(test)]
     test_support::published(from, to);
-    Ok(())
+    Ok(placed)
 }
 
 impl DataDir {
@@ -306,22 +326,14 @@ impl DataDir {
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = (|| {
-            let mut file = private_new_file().open(&temp)?;
-            file.write_all(bytes)?;
-            sync_file(&file, &temp)
-        })()
-        .map_err(PersistError::from);
+        let staged = stage(&temp, |file| file.write_all(bytes))?;
         #[cfg(any(test, feature = "test-hooks"))]
         pause_here(&PAUSE_BEFORE_RENAME, &self.root);
-        let written = staged.and_then(|()| {
-            self.fence.commit(|| {
-                #[cfg(any(test, feature = "test-hooks"))]
-                pause_here(&PAUSE_AFTER_ADMISSION, &self.root);
-                publish(&temp, &target, |from, to| fs::rename(from, to))?;
-                sync_dir(&self.root)?;
-                Ok(())
-            })
+        let written = self.fence.commit(|| {
+            #[cfg(any(test, feature = "test-hooks"))]
+            pause_here(&PAUSE_AFTER_ADMISSION, &self.root);
+            let unsettled = publish(&temp, &target, |from, to| durable::rename(staged, from, to))?;
+            settle(unsettled.as_ref(), &target, &self.root)
         });
         if written.is_err() {
             let _ = fs::remove_file(&temp);
@@ -331,6 +343,7 @@ impl DataDir {
 
     fn publish_staged_new_with<L, R>(
         &self,
+        staged: &fs::File,
         temp: &Path,
         target: &Path,
         link: &L,
@@ -342,7 +355,7 @@ impl DataDir {
     {
         self.fence.commit(|| match publish(temp, target, link) {
             Ok(()) => {
-                if let Err(e) = sync_dir(&self.root) {
+                if let Err(e) = settle(Some(staged), target, &self.root) {
                     let _ = fs::remove_file(target);
                     return Err(e);
                 }
@@ -351,7 +364,7 @@ impl DataDir {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
             Err(_) => match publish(temp, target, rename_excl) {
                 Ok(()) => {
-                    if let Err(e) = sync_dir(&self.root) {
+                    if let Err(e) = settle(Some(staged), target, &self.root) {
                         let _ = fs::remove_file(target);
                         return Err(e);
                     }
@@ -388,17 +401,9 @@ impl DataDir {
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = (|| {
-            let mut file = private_new_file().open(&temp)?;
-            file.write_all(bytes)?;
-            sync_file(&file, &temp)
-        })()
-        .map_err(PersistError::from);
-        if let Err(e) = staged {
-            let _ = fs::remove_file(&temp);
-            return Err(e);
-        }
-        let created = self.publish_staged_new_with(&temp, &target, link, rename_excl);
+        let staged = stage(&temp, |file| file.write_all(bytes))?;
+        let created = self.publish_staged_new_with(&staged, &temp, &target, link, rename_excl);
+        drop(staged);
         let _ = fs::remove_file(&temp);
         match created {
             Err(PersistError::Io(ref e))
@@ -408,7 +413,7 @@ impl DataDir {
                 ) =>
             {
                 self.fence.commit(|| {
-                    let mut file = match private_new_file().open(&target) {
+                    let mut file = match new_private_file(&target) {
                         Ok(file) => file,
                         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
                         Err(e) => return Err(e),
@@ -417,7 +422,7 @@ impl DataDir {
                         file.write_all(bytes)?;
                         sync_file(&file, &target)?;
                         drop(file);
-                        sync_dir(&self.root)
+                        settle(None, &target, &self.root)
                     })();
                     if let Err(e) = write {
                         let _ = fs::remove_file(&target);
@@ -456,55 +461,51 @@ impl DataDir {
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = (|| {
-            let mut copy = private_new_file().open(&temp)?;
-            io::copy(&mut source, &mut copy)?;
-            sync_file(&copy, &temp)
-        })()
-        .map_err(PersistError::from);
-        if let Err(e) = staged {
-            let _ = fs::remove_file(&temp);
-            return Err(e);
-        }
+        let staged = stage(&temp, |copy| io::copy(&mut source, copy).map(|_| ()))?;
         let placed = (|| {
             for _ in 0..ASIDE_ATTEMPTS {
                 let aside =
                     aside_name(name, now, ASIDE_COUNTER.fetch_add(1, Ordering::Relaxed) + 1);
                 let target = self.path(&aside)?;
-                let created =
-                    match self.publish_staged_new_with(&temp, &target, &link, &rename_excl) {
-                        Err(PersistError::Io(ref e))
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
-                            ) =>
-                        {
-                            self.fence.commit(|| {
-                                #[cfg(test)]
-                                test_support::refuse_from(test_support::Refused::KeepingAside)?;
-                                let mut copy = match private_new_file().open(&target) {
-                                    Ok(file) => file,
-                                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                                        return Ok(false);
-                                    }
-                                    Err(e) => return Err(e),
-                                };
-                                let write = (|| {
-                                    let mut staged = fs::File::open(&temp)?;
-                                    io::copy(&mut staged, &mut copy)?;
-                                    sync_file(&copy, &target)?;
-                                    drop(copy);
-                                    sync_dir(&self.root)
-                                })();
-                                if let Err(e) = write {
-                                    let _ = fs::remove_file(&target);
-                                    return Err(e);
+                let created = match self.publish_staged_new_with(
+                    &staged,
+                    &temp,
+                    &target,
+                    &link,
+                    &rename_excl,
+                ) {
+                    Err(PersistError::Io(ref e))
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+                        ) =>
+                    {
+                        self.fence.commit(|| {
+                            #[cfg(test)]
+                            test_support::refuse_from(test_support::Refused::KeepingAside)?;
+                            let mut copy = match new_private_file(&target) {
+                                Ok(file) => file,
+                                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                                    return Ok(false);
                                 }
-                                Ok(true)
-                            })?
-                        }
-                        other => other?,
-                    };
+                                Err(e) => return Err(e),
+                            };
+                            let write = (|| {
+                                let mut staged = fs::File::open(&temp)?;
+                                io::copy(&mut staged, &mut copy)?;
+                                sync_file(&copy, &target)?;
+                                drop(copy);
+                                settle(None, &target, &self.root)
+                            })();
+                            if let Err(e) = write {
+                                let _ = fs::remove_file(&target);
+                                return Err(e);
+                            }
+                            Ok(true)
+                        })?
+                    }
+                    other => other?,
+                };
                 if created {
                     return Ok(Some(aside));
                 }
@@ -514,6 +515,7 @@ impl DataDir {
                 "no free name for a kept-aside copy",
             )))
         })();
+        drop(staged);
         let _ = fs::remove_file(&temp);
         placed
     }
@@ -524,7 +526,7 @@ impl DataDir {
         let target = self.path(name)?;
         self.fence.commit(|| match fs::remove_file(&target) {
             Ok(()) => {
-                sync_dir(&self.root)?;
+                settle(None, &target, &self.root)?;
                 Ok(true)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -637,6 +639,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_save_forces_its_bytes_then_its_name_to_disk_and_nothing_more() {
+        use test_support::{Refused, Step, record};
+        for (flush, name_landed) in [
+            (NameFlush::Folder, Step::FolderSynced),
+            (NameFlush::File, Step::FileSynced("a.json".into())),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = DataDir::new(dir.path());
+            let saves: [&dyn Fn() -> bool; 3] = [
+                &|| data.create_new("a.json", b"0").unwrap(),
+                &|| data.write_atomic("a.json", b"1").is_ok(),
+                &|| data.write_atomic("a.json", b"2").is_ok(),
+            ];
+            for save in saves {
+                let (saved, trace) = record(dir.path(), Refused::Nothing, flush, save);
+                assert!(saved);
+                let steps: Vec<Step> = trace.into_iter().map(|(step, _)| step).collect();
+                let [
+                    Step::FileSynced(staged),
+                    Step::Reached,
+                    Step::Published(from, to),
+                    last,
+                    Step::Reached,
+                ] = steps.as_slice()
+                else {
+                    panic!("{flush:?}: {steps:?}");
+                };
+                assert_eq!((from, to.as_str()), (staged, "a.json"));
+                assert_eq!(last, &name_landed);
+            }
+        }
+    }
 
     #[test]
     fn writes_are_atomic_and_names_stay_inside_the_folder() {

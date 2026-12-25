@@ -688,6 +688,23 @@ fn an_inline_flush_stops_at_its_deadline_between_saves() {
 
 #[cfg(windows)]
 #[test]
+fn a_renamed_file_comes_back_to_be_flushed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
+    std::fs::write(&to, b"old").unwrap();
+    let mut staged = super::new_private_file(&from).unwrap();
+    staged.write_all(b"new").unwrap();
+    let renamed = super::rename(staged, &from, &to).unwrap();
+    assert_eq!(super::NAME_FLUSH, super::NameFlush::File);
+    renamed
+        .expect("the new name still needs a flush")
+        .sync_all()
+        .unwrap();
+    assert_eq!(read(&to), b"new");
+}
+
+#[cfg(windows)]
+#[test]
 fn a_reader_holding_the_file_never_fails_its_replacement() {
     use std::io::Read;
     for options in [

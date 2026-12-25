@@ -6,6 +6,5 @@ note: "A setting refused in another test at the same moment lands in this test's
 files:
   - crates/ardia-sync/**/*.rs
 rule:
-  any:
-    - pattern: ardia_telemetry::test_client::start_shared($$$)
-    - pattern: test_client::start_shared($$$)
+  kind: identifier
+  regex: ^start_shared$

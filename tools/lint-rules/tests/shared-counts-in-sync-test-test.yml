@@ -13,3 +13,13 @@ invalid:
     fn counted() {
         let started = test_client::start_shared(false);
     }
+  - |
+    use ardia_telemetry::test_client::start_shared;
+  - |
+    use ardia_telemetry::test_client::{Started, start_shared};
+  - |
+    use ardia_telemetry::test_client::start_shared as started;
+  - |
+    fn counted() {
+        let _started = start_shared(true);
+    }

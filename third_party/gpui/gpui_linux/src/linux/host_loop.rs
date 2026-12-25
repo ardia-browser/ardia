@@ -100,6 +100,7 @@ pub enum NativeViewNotice {
     Focused(u64),
     Gone(u64),
     Committed(u64, u64),
+    PointerLock(u64, bool),
 }
 
 pub const ATTACHED_NEEDS_X11: &str =

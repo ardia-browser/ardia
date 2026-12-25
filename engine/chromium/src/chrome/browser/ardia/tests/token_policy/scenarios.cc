@@ -283,6 +283,7 @@ int main() {
     CHECK(!connection.policy().MayAttachToRenderFrameHost(&frame));
     content::DevToolsAgentHost worker;
     worker.type = "service_worker";
+    worker.worker_url = standalone.url;
     worker.worker_context = &business;
     CHECK(!connection.policy().Allows(&worker));
     worker.worker_context = nullptr;
@@ -292,6 +293,16 @@ int main() {
     CHECK(connection.policy().Allows(&worker));
     CHECK(connection.policy().MayAttachToRenderFrameHost(&frame));
     CHECK(connection.policy().Allows(&other));
+    CHECK(connection.policy().ProfileScoped());
+    const GURL local("file:///fixture");
+    CHECK(!connection.policy().MayAttachToURL(local, false));
+    frame.url = local;
+    CHECK(!connection.policy().MayAttachToRenderFrameHost(&frame));
+    standalone.url = local;
+    CHECK(!connection.policy().Allows(&other));
+    worker.worker_url = local;
+    CHECK(!connection.policy().Allows(&worker));
+    standalone.url = GURL("https://example.com/");
     business.off_the_record = true;
     CHECK(!connection.policy().Allows(&other));
     business.off_the_record = false;
@@ -312,6 +323,9 @@ int main() {
     CHECK(reply.find("page") != std::string::npos);
     connection.Attach("allowed", "");
     CHECK(connection.Send(8, "allowed"));
+    CHECK(!connection.Send(12, "allowed", "DOM.setFileInputFiles"));
+    CHECK(!connection.Send(13, "allowed", "Page.navigate", R"({"url":"file:///fixture"})"));
+    CHECK(connection.Send(14, "allowed", "Page.navigate", R"({"url":"https://example.com/"})"));
     CHECK(!connection.Send(9, "allowed", "Browser.close"));
     CHECK(!connection.Send(10, "allowed", "Tracing.start"));
     CHECK(!connection.Event("Runtime.consoleAPICalled", "{}", "foreign"));

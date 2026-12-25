@@ -35,8 +35,9 @@ class DevToolsAgentHost {
   std::string GetType() const { return type; }
   WebContents* GetWebContents() { return contents; }
   BrowserContext* GetBrowserContext() { return contents ? contents->context : worker_context; }
-  GURL GetURL() const { return contents ? contents->url : GURL(); }
+  GURL GetURL() const { return contents ? contents->url : worker_url; }
   std::string type = kTypePage;
+  GURL worker_url;
   BrowserContext* worker_context = nullptr;
   WebContents* contents = nullptr;
 };

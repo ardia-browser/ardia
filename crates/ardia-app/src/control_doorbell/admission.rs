@@ -21,12 +21,9 @@ impl AppCoordinator {
             .data_dir
             .as_deref()
             .map(|dir| crate::control_approvals::load(dir, now));
-        if approvals
+        let damaged = approvals
             .as_ref()
-            .is_some_and(|loaded| loaded.problem.is_some())
-        {
-            return Err(Some(Outcome::Unshown.into()));
-        }
+            .is_some_and(|loaded| loaded.problem.is_some());
         let approvals = approvals.map(|loaded| loaded.entries).unwrap_or_default();
         let key = match policy.verdict(&peer, &approvals, now) {
             Verdict::Ardia | Verdict::SameUser => {
@@ -45,6 +42,7 @@ impl AppCoordinator {
             _ if !self.program_control_on() => {
                 return Err(Some(Outcome::Off.into()));
             }
+            _ if damaged => return Err(Some(Outcome::Unsaved.into())),
             Verdict::Approved(key) => {
                 let carried_over = peer.approval_key().as_ref() != Some(&key);
                 let until = approvals

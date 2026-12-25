@@ -220,6 +220,12 @@ std::optional<std::string_view> TokenClient::Refusal(
     if (!session.empty() && TargetIdRefused(&targets_.at(session))) {
       return "outside the approved profile";
     }
+    if (method == "Page.navigate") {
+      const auto* url = params ? params->FindString("url") : nullptr;
+      if (!url || !GURL(*url).SchemeIsHTTPOrHTTPS()) {
+        return "outside web pages";
+      }
+    }
     const bool discovery = method == "Target.getTargets" ||
                            method == "Target.getTargetInfo" ||
                            method == "Target.attachToTarget" ||
@@ -234,7 +240,7 @@ std::optional<std::string_view> TokenClient::Refusal(
          method == "Page.navigate" || method == "Page.reload" ||
          method == "Network.enable" || method == "Network.disable" ||
          method == "Network.getResponseBody");
-    if (!discovery && !page) {
+    if (method == "DOM.setFileInputFiles" || (!discovery && !page)) {
       return "with profile access";
     }
   }
@@ -443,7 +449,8 @@ bool TokenClient::ShouldClose() const {
 }
 
 bool TokenClient::MayAttachToURL(const GURL& url, bool is_webui) {
-  if (is_webui || TokenRefusedUrl(url)) {
+  if (is_webui || TokenRefusedUrl(url) ||
+      (ProfileScoped() && !url.SchemeIsHTTPOrHTTPS())) {
     ++RefusedTotal();
     return false;
   }
@@ -452,7 +459,9 @@ bool TokenClient::MayAttachToURL(const GURL& url, bool is_webui) {
 
 bool TokenClient::MayAttachToRenderFrameHost(content::RenderFrameHost* frame) {
   if (TokenFrameRefused(frame) ||
-      (!profile_path_.empty() && frame->GetBrowserContext()->GetPath().AsUTF8Unsafe() != profile_path_)) {
+      (ProfileScoped() &&
+       (!frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+        frame->GetBrowserContext()->GetPath().AsUTF8Unsafe() != profile_path_))) {
     ++RefusedTotal();
     return false;
   }
@@ -510,6 +519,14 @@ bool ProfileAllows(content::DevToolsAgentHost* host, std::string_view path) {
   }
   if (host->GetType() == content::DevToolsAgentHost::kTypeBrowser) {
     return true;
+  }
+  if (!host->GetURL().SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  if (auto* contents = host->GetWebContents();
+      contents && (!contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+                   !contents->GetVisibleURL().SchemeIsHTTPOrHTTPS())) {
+    return false;
   }
   auto* context = host->GetBrowserContext();
   return context && !context->IsOffTheRecord() &&

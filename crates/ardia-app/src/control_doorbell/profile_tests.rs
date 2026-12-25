@@ -45,7 +45,7 @@ fn explicit_profile_questions_apply_to_one_connection_or_one_program() {
     }
     let visible = |connection| app.allowed_data(connection).unwrap().contains_key(&data);
     assert!(!visible(1));
-    let request = |connection, choice| {
+    let request = |connection, choice: Option<usize>| {
         let (send, recv) = std::sync::mpsc::channel();
         app.set_waker(move || {
             let _ = send.send(());
@@ -62,18 +62,29 @@ fn explicit_profile_questions_apply_to_one_connection_or_one_program() {
             }
             assert!(!pending.is_finished());
         };
-        app.answer_control_peer(ask, PromptResult::Chose(Some(choice)));
+        if choice.is_none() {
+            app.control_closed(connection);
+        } else {
+            app.answer_control_peer(ask, PromptResult::Chose(choice));
+        }
         let result = pending.join().unwrap();
         app.pump();
+        if choice.is_none() {
+            assert!(
+                app.take_effects()
+                    .contains(&crate::coordinator::ShellEffect::DismissControlPeer { ask })
+            );
+            app.answer_control_peer(ask, PromptResult::Chose(None));
+        }
         result
     };
-    assert!(request(1, 2).is_err());
+    assert!(request(1, Some(2)).is_err());
     assert!(!visible(1));
-    request(1, 0).unwrap();
+    request(1, Some(0)).unwrap();
     assert!(visible(1) && !visible(2) && !visible(3));
     app.control_closed(1);
     assert!(!visible(2));
-    request(2, 1).unwrap();
+    request(2, Some(1)).unwrap();
     assert!(visible(2) && !visible(3));
     let pending_reply = app.profile_reply_permit(2);
     assert!(pending_reply());
@@ -83,6 +94,9 @@ fn explicit_profile_questions_apply_to_one_connection_or_one_program() {
         .insert(("first".into(), data.clone()), now_seconds() - 1.0);
     assert!(!visible(2));
     assert!(!pending_reply());
+    assert!(request(3, None).is_err());
+    assert!(gate.state.lock().profile_questions.is_empty());
+    assert!(gate.state.lock().prompts.showing().is_none());
 }
 
 #[test]

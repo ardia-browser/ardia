@@ -365,11 +365,30 @@ pub fn started_of(token: &PeerToken) -> u64 {
 }
 
 const SHELLS: &[&str] = &[
-    "sh", "ash", "bash", "dash", "zsh", "ksh", "mksh", "fish", "tcsh", "csh", "busybox", "toybox",
+    "sh",
+    "ash",
+    "bash",
+    "dash",
+    "zsh",
+    "ksh",
+    "mksh",
+    "fish",
+    "tcsh",
+    "csh",
+    "busybox",
+    "toybox",
     "env",
+    "powershell",
+    "cmd",
+    "wsl",
 ];
 
 const INTERPRETERS: &[&str] = &[
+    "cscript",
+    "wscript",
+    "mshta",
+    "py",
+    "pythonw",
     "python",
     "pypy",
     "node",
@@ -459,7 +478,11 @@ fn is_version_suffix(rest: &str) -> bool {
 }
 
 pub fn acts_for_others(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
     if LOADER_AND_EMULATOR_PREFIXES
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -499,6 +522,10 @@ pub(crate) mod tests {
     #[test]
     fn a_program_that_acts_for_others_is_named_whatever_its_version_suffix_or_case() {
         for path in [
+            r"C:\Windows\System32\cmd.exe",
+            r"C:\Windows\PowerShell.EXE",
+            r"C:\Tools\pythonw.exe",
+            r"C:\Tools\Node.exe",
             "/usr/bin/python3.12",
             "/usr/bin/python3",
             "/usr/bin/node",

@@ -45,6 +45,7 @@ mod host_info;
 mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
+pub use ops::physical_profile_folder;
 mod page_chrome;
 #[path = "desktop_peek.rs"]
 mod peek;

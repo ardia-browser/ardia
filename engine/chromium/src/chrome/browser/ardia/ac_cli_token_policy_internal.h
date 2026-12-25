@@ -79,6 +79,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   bool FilterCommand(std::string& message, std::string* reply) override;
   bool FilterEvent(std::string& message) override;
   bool ShouldClose() const override;
+  bool ProfileScoped() const override { return !profile_path_.empty(); }
   bool MayAttachToURL(const GURL& url, bool is_webui) override;
   bool MayAttachToRenderFrameHost(content::RenderFrameHost* frame) override;
 

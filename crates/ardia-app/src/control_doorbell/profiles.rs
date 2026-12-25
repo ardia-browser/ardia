@@ -239,6 +239,15 @@ impl AppCoordinator {
                 .ok_or_else(refused)?
                 .to_owned(),
         };
+        let mut path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err(refused());
+        }
+        path.set_file_name(ardia_engine::desktop::physical_profile_folder(
+            self.backend(),
+            &folder,
+        ));
+        let path = path.into_os_string().into_string().map_err(|_| refused())?;
         let data = folder;
         let gate = self.control_gate();
         let mut gate_state = gate.state.lock();
@@ -312,7 +321,27 @@ impl AppCoordinator {
             drop(state);
             me.run_prompt_steps(steps);
         });
-        let answer = receive.recv_timeout(Duration::from_secs_f64(ASK_SECONDS));
+        let started = std::time::Instant::now();
+        let answer = loop {
+            let remaining = Duration::from_secs_f64(ASK_SECONDS).saturating_sub(started.elapsed());
+            if remaining.is_zero()
+                || !gate.state.lock().live.get(&connection).is_some_and(|live| {
+                    !live.retired
+                        && !live.peer.left()
+                        && live
+                            .grant
+                            .scoped
+                            .as_ref()
+                            .is_some_and(|a| a.live(now_seconds()) && a.asks_for(&data))
+                })
+            {
+                break Err(std::sync::mpsc::RecvTimeoutError::Disconnected);
+            }
+            match receive.recv_timeout(remaining.min(TICK)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                answer => break answer,
+            }
+        };
         gate.state.lock().profile_questions.remove(&ask);
         self.post(move |me| {
             let steps = me.control_gate().state.lock().prompts.ended(ask);
@@ -468,7 +497,7 @@ impl AppCoordinator {
                 if method == "tabs.navigate" {
                     web_url(params)?;
                 }
-                self.control_tabs_method(connection, method, params)?;
+                let reply = self.control_tabs_method(connection, method, params)?;
                 let current = self.store().snapshot();
                 let after = current.tab(tab.id.as_str()).ok_or_else(refused)?;
                 if !self
@@ -476,6 +505,9 @@ impl AppCoordinator {
                     .contains_key(&canonical_profile_folder(&current, &after.profile_id))
                 {
                     return Err(refused());
+                }
+                if matches!(method, "tabs.reload" | "tabs.back" | "tabs.forward") {
+                    return Ok(reply);
                 }
                 Ok(scoped_row(&current, after.id.as_str()))
             }

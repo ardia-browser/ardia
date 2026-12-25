@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 mod app_route;
+mod typed_host;
 
 pub use app_route::{AppRoute, app_url_route};
 
@@ -7,6 +8,7 @@ use crate::go_link::is_go_link;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use typed_host::{split_port, with_uts46_host};
 
 const TLD_SOURCE: &str = include_str!("../../../packages/core/src/tlds.ts");
 
@@ -283,13 +285,7 @@ struct HostMatch<'a> {
 
 fn match_host(input: &str) -> Option<HostMatch<'_>> {
     let (authority, _) = split_authority(input);
-    let (bare, port) = authority
-        .rsplit_once(':')
-        .filter(|(_, digits)| {
-            (1..=5).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
-        })
-        .and_then(|(bare, _)| authority.split_at_checked(bare.len()))
-        .unwrap_or((authority, ""));
+    let (bare, port) = split_port(authority);
     let name = bare.strip_suffix('.').unwrap_or(bare);
     is_host_name(name).then_some(HostMatch {
         authority,
@@ -365,7 +361,8 @@ pub(crate) fn trim_typed(text: &str) -> &str {
 }
 
 fn fixup(raw: &str) -> Option<String> {
-    let trimmed = trim_typed(raw);
+    let typed = with_uts46_host(trim_typed(raw));
+    let trimmed = typed.as_ref();
     let spaced = spaced_address(trimmed);
     let input = match &spaced {
         Some(s) if s.certain => s.escaped.as_str(),
@@ -504,7 +501,7 @@ pub fn preserve_chrome_scheme(input: &str, url: String) -> String {
 }
 
 pub fn spaced_address_guess(raw: &str) -> Option<String> {
-    spaced_address(trim_typed(raw))
+    spaced_address(&with_uts46_host(trim_typed(raw)))
         .filter(|s| !s.certain)
         .and_then(|s| fixup_url(&s.escaped))
 }
@@ -1070,6 +1067,106 @@ mod tests {
         assert_eq!(fixup_url("devbox:8080"), Some("http://devbox:8080".into()));
         assert_eq!(fixup_url("1234"), None);
         assert_eq!(fixup_url("1.2.3.4.5"), None);
+    }
+
+    #[test]
+    fn idna_dots_and_fullwidth_hosts_open_like_their_ascii_form() {
+        for (typed, url) in [
+            ("google\u{3002}com", "https://google.com"),
+            ("google\u{ff0e}com", "https://google.com"),
+            ("google\u{ff61}com", "https://google.com"),
+            ("ｇｏｏｇｌｅ．ｃｏｍ", "https://google.com"),
+            ("ｇｏｏｇｌｅ.com", "https://google.com"),
+            ("google．ＣＯＭ", "https://google.com"),
+            ("www。google。com", "https://www.google.com"),
+            ("google。com。cn", "https://google.com.cn"),
+            ("example。com。", "https://example.com."),
+            ("google。com/path?q=1", "https://google.com/path?q=1"),
+            ("google。com/路径", "https://google.com/路径"),
+            ("google。com:8080", "https://google.com:8080"),
+            ("https://google。com", "https://google.com"),
+            ("http://ｇｏｏｇｌｅ。com/a", "http://google.com/a"),
+            ("192。168。1。1", "http://192.168.1.1"),
+            ("１９２．１６８．１．１", "http://192.168.1.1"),
+            ("ｌｏｃａｌｈｏｓｔ", "http://localhost"),
+            ("router。lan", "http://router.lan"),
+            ("readme。md", "https://readme.md"),
+            ("bücher。de", "https://bücher.de"),
+            ("BÜCHER。DE", "https://bücher.de"),
+            ("你好。世界", "https://你好.世界"),
+            ("ありがとう。みんな", "https://ありがとう.みんな"),
+        ] {
+            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
+        }
+        assert_eq!(
+            classify("google。com"),
+            InputKind::Url("https://google.com".into())
+        );
+        assert_eq!(
+            resolve_input("ｇｏｏｇｌｅ．ｃｏｍ", GOOGLE),
+            "https://google.com"
+        );
+        assert_eq!(
+            spaced_address_guess("ja。wikipedia。org/x y"),
+            spaced_address_guess("ja.wikipedia.org/x y")
+        );
+    }
+
+    #[test]
+    fn text_that_uts46_does_not_make_a_host_still_searches() {
+        for typed in [
+            "你好。",
+            "什么是AI。",
+            "今天天气好。明天呢",
+            "3。14",
+            "１。５",
+            "192。168。1",
+            "google。con",
+            "node。js",
+            "文件。txt",
+            "a。b。c",
+            "google。",
+            "。com",
+            "google。。com",
+            "你好 。世界",
+            "what is google。com",
+            "google.com：８０８０",
+            "google。com:８０８０",
+            "localhost：3000",
+            "localhost:３０００",
+            "https：//google。com",
+            "ｈｔｔｐ://google.com",
+            "google.com／path",
+            "google。com？q=1",
+            "google。com＃frag",
+            "google，com",
+            "google、com",
+            "google\u{2024}com",
+            "google\u{fe52}com",
+            "ｊａｖａｓｃｒｉｐｔ：alert(1)",
+            "ｊａｖａｓｃｒｉｐｔ:alert(1)",
+        ] {
+            assert_eq!(fixup_url(typed), None, "{typed}");
+        }
+        assert_eq!(
+            classify("今天天气好。明天呢"),
+            InputKind::Search("今天天气好。明天呢".into())
+        );
+    }
+
+    #[test]
+    fn schemes_keep_text_that_is_not_a_typed_host() {
+        for (typed, url) in [
+            ("mailto:名前@例え。jp", "mailto:名前@例え。jp"),
+            ("https://user@例え。jp/", "https://user@例え。jp/"),
+            (
+                "view-source:https://google。com",
+                "view-source:https://google。com",
+            ),
+            ("/Users/名前/文件。txt", "file:///Users/名前/文件。txt"),
+        ] {
+            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
+        }
     }
 
     #[test]
@@ -1643,6 +1740,18 @@ mod tests {
             let _ = display_url(&input);
             let _ = host_of(&input);
             let _ = clean_url(&input);
+        }
+
+        #[test]
+        fn idna_dots_classify_like_ascii_dots(
+            labels in "[a-z0-9]{1,6}(\\.[a-z0-9]{1,6}){0,2}",
+            tld in prop::sample::select(vec!["com", "md", "lan", "notatld", "7", "世界"]),
+            tail in "(:[0-9]{1,5})?(/[a-z]{0,4})?",
+            dot in prop::sample::select(vec!["\u{3002}", "\u{ff0e}", "\u{ff61}"]),
+        ) {
+            let host = format!("{labels}.{tld}");
+            let typed = format!("{}{tail}", host.replace('.', dot));
+            prop_assert_eq!(fixup_url(&typed), fixup_url(&format!("{host}{tail}")), "{}", typed);
         }
 
         #[test]

@@ -1364,7 +1364,7 @@ impl DesktopShared {
             window,
             wants_window: flag("window"),
             popup: rect_of(payload.get("popup")),
-            from_click: flag("fromClick"),
+            click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
             target_window,
             before,
         };
@@ -3855,7 +3855,7 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_host_takes_the_link_peek_keys_and_other_hosts_refuse_them() {
+    fn windows_and_linux_hosts_take_the_link_peek_keys() {
         let (engine, host, _, _) = desktop();
         engine.set_link_keys("alt", "altShift").unwrap();
         let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
@@ -3863,20 +3863,15 @@ mod tests {
         assert_eq!(args, json!({ "peek": "alt", "split": "altShift" }));
         assert_eq!(native, 0);
         *host.linux.lock() = true;
-        let before = host.calls.lock().len();
-        assert!(matches!(
-            engine.set_link_keys("shift", "altShift"),
-            Err(EngineError::Unsupported(_))
-        ));
-        assert_eq!(
-            host.calls.lock().len(),
-            before,
-            "Linux takes no peek.config"
-        );
+        engine.set_link_keys("shift", "altShift").unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "peek": "shift", "split": "altShift" }));
+        assert_eq!(native, 0);
     }
 
     #[test]
-    fn the_windows_host_learns_which_pages_peek_other_sites_by_their_keys() {
+    fn windows_and_linux_hosts_learn_which_pages_peek_other_sites_by_their_keys() {
         let (engine, host, window, profile) = desktop();
         let pinned = open(&engine, window, profile, true);
         let key = key_of(&engine, pinned);
@@ -3892,12 +3887,11 @@ mod tests {
         let (_, args, _) = host.calls.lock().last().cloned().unwrap();
         assert_eq!(args, json!({ "otherSitePages": [] }));
         *host.linux.lock() = true;
-        let before = host.calls.lock().len();
-        assert!(matches!(
-            engine.set_pages_peeking_other_sites(&[pinned]),
-            Err(EngineError::Unsupported(_))
-        ));
-        assert_eq!(host.calls.lock().len(), before);
+        engine.set_pages_peeking_other_sites(&[pinned]).unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "otherSitePages": [key] }));
+        assert_eq!(native, 0);
     }
 
     #[test]
@@ -5443,6 +5437,43 @@ mod tests {
         );
         send(&host, "bridge", Value::String("not an object".into()));
         assert!(events.drain().is_empty());
+    }
+
+    #[test]
+    fn an_offered_tab_says_whether_a_plain_mouse_click_opened_it() {
+        let (engine, host, window, profile) = desktop();
+        let events = engine.subscribe();
+        let source = open(&engine, window, profile, true);
+        for (told, click) in [
+            (
+                json!({ "fromClick": true, "mouseClick": true }),
+                OfferClick::PlainMouse,
+            ),
+            (
+                json!({ "fromClick": true, "mouseClick": false }),
+                OfferClick::Link,
+            ),
+            (json!({ "fromClick": true }), OfferClick::Link),
+            (
+                json!({ "fromClick": false, "mouseClick": true }),
+                OfferClick::None,
+            ),
+            (json!({}), OfferClick::None),
+        ] {
+            events.drain();
+            let mut offer = json!({
+                "adopt": "offered:31", "url": "https://clicked.test/", "foreground": true,
+                "window": false, "profile": "", "opener": key_of(&engine, source), "parent": "0"
+            });
+            for (key, value) in told.as_object().unwrap() {
+                offer[key] = value.clone();
+            }
+            send(&host, "tab.opened", offer);
+            match events.drain().pop() {
+                Some(EngineEvent::TabOffered { offer }) => assert_eq!(offer.click, click, "{told}"),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
     }
 
     #[test]

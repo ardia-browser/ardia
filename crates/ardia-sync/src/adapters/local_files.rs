@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
 use super::pinned::{home_window, new_tab_id, pinned_members};
 use super::{CycleContext, DEVICE};
+use crate::host::MAIN_TIMEOUT;
 use crate::local_files::{LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
 
 pub const LOCAL_FILE: &str = "lfile:";
@@ -329,25 +330,47 @@ fn redeliver_unsaved(cx: &CycleContext, ledger: &mut Ledger, now: i64) {
     });
 }
 
-fn close_unread_copies(cx: &CycleContext, profile: &ProfileId, ended: &BTreeMap<String, Receipt>) {
-    let state = cx.host.state();
-    let members = pinned_members(&state);
-    let tabs: Vec<TabId> = state
+fn unread_copies(
+    state: &BrowserState,
+    profile: &ProfileId,
+    ended: &BTreeMap<String, Receipt>,
+) -> Vec<TabId> {
+    let members = pinned_members(state);
+    state
         .tabs
         .values()
         .filter(|tab| {
             tab.profile_id == *profile
                 && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
-                && regular_open_tab(&state, tab, &members)
+                && regular_open_tab(state, tab, &members)
                 && cached_blob(&tab.url)
                     .and_then(|blob| ended.get(&blob))
                     .is_some_and(|receipt| tab.last_active_at <= receipt.at)
         })
         .map(|tab| tab.id.clone())
-        .collect();
-    if !tabs.is_empty() {
-        let _ = cx.host.dispatch(Action::CloseTabsClosedElsewhere { tabs });
+        .collect()
+}
+
+fn close_unread_copies(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    ended: &BTreeMap<String, Receipt>,
+) -> bool {
+    let (profile, ended) = (profile.clone(), ended.clone());
+    let close = move |state: &BrowserState, dispatch: &dyn Fn(Action) -> bool| {
+        let tabs = unread_copies(state, &profile, &ended);
+        tabs.is_empty() || dispatch(Action::CloseTabsClosedElsewhere { tabs })
+    };
+    if !cx.host.has_main() {
+        return close(&cx.host.state(), &|action| cx.host.dispatch(action).is_ok());
     }
+    cx.host
+        .on_main(MAIN_TIMEOUT, move |main| {
+            close(&main.store().snapshot(), &|action| {
+                main.dispatch_action(action).is_ok()
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub fn receive(
@@ -382,8 +405,8 @@ pub fn receive(
         .into_iter()
         .partition(|(blob, _)| live.contains(blob.as_str()));
     ledger.received = kept;
-    if !ended.is_empty() {
-        close_unread_copies(cx, profile, &ended);
+    if !ended.is_empty() && !close_unread_copies(cx, profile, &ended) {
+        ledger.received.extend(ended);
     }
     let state = cx.host.state();
     if on

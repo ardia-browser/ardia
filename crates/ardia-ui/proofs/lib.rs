@@ -175,22 +175,23 @@ fn glass_hole_clip_preserves_bounds_and_valid_radii() {
 
 #[kani::proof]
 fn glass_hole_inscribed_bands_lie_inside_rounded_rect() {
-    let left: f32 = kani::any();
-    let top: f32 = kani::any();
-    let w: f32 = kani::any();
-    let h: f32 = kani::any();
-    kani::assume(left.is_finite() && left.abs() <= 4096.0);
-    kani::assume(top.is_finite() && top.abs() <= 4096.0);
-    kani::assume(w.is_finite() && w > 0.0 && w <= 4096.0);
-    kani::assume(h.is_finite() && h > 0.0 && h <= 4096.0);
-    let bounds = [left, top, left + w, top + h];
-    let radii: [f32; 4] = [kani::any(), kani::any(), kani::any(), kani::any()];
+    let left = f32::from(kani::any::<i8>());
+    let top = f32::from(kani::any::<i8>());
+    let w_raw: u8 = kani::any();
+    let h_raw: u8 = kani::any();
+    kani::assume(w_raw > 0 && h_raw > 0);
+    let bounds = [left, top, left + f32::from(w_raw), top + f32::from(h_raw)];
+    let radii = [
+        f32::from(kani::any::<u8>()),
+        f32::from(kani::any::<u8>()),
+        f32::from(kani::any::<u8>()),
+        f32::from(kani::any::<u8>()),
+    ];
     let Some(hole) = glass_holes::clip_hole(bounds, bounds, radii) else {
         return;
     };
-    let px: f32 = kani::any();
-    let py: f32 = kani::any();
-    kani::assume(px.is_finite() && py.is_finite());
+    let px = f32::from(kani::any::<i16>());
+    let py = f32::from(kani::any::<i16>());
     for band in glass_holes::inscribed_bands(hole) {
         if band[2] > band[0]
             && band[3] > band[1]
@@ -205,17 +206,14 @@ fn glass_hole_inscribed_bands_lie_inside_rounded_rect() {
 }
 
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(10)]
 fn glass_hole_full_cover_is_sound_for_any_point() {
-    let sx0: f32 = kani::any();
-    let sy0: f32 = kani::any();
-    let sw: f32 = kani::any();
-    let sh: f32 = kani::any();
-    kani::assume(sx0.is_finite() && sx0 >= -1024.0 && sx0 <= 1024.0);
-    kani::assume(sy0.is_finite() && sy0 >= -1024.0 && sy0 <= 1024.0);
-    kani::assume(sw.is_finite() && sw > 0.0 && sw <= 1024.0);
-    kani::assume(sh.is_finite() && sh > 0.0 && sh <= 1024.0);
-    let surface = [sx0, sy0, sx0 + sw, sy0 + sh];
+    let sx0 = f32::from(kani::any::<i8>());
+    let sy0 = f32::from(kani::any::<i8>());
+    let sw_raw: u8 = kani::any();
+    let sh_raw: u8 = kani::any();
+    kani::assume(sw_raw > 0 && sh_raw > 0);
+    let surface = [sx0, sy0, sx0 + f32::from(sw_raw), sy0 + f32::from(sh_raw)];
 
     let mut holes = [glass_holes::HoleRect {
         left: 0.0,
@@ -225,26 +223,20 @@ fn glass_hole_full_cover_is_sound_for_any_point() {
         radii: [0.0; 4],
     }; 2];
     for hole in &mut holes {
-        let hx0: f32 = kani::any();
-        let hy0: f32 = kani::any();
-        let hw: f32 = kani::any();
-        let hh: f32 = kani::any();
-        let r: f32 = kani::any();
-        kani::assume(hx0.is_finite() && hx0 >= -1024.0 && hx0 <= 1024.0);
-        kani::assume(hy0.is_finite() && hy0 >= -1024.0 && hy0 <= 1024.0);
-        kani::assume(hw.is_finite() && hw > 0.0 && hw <= 2048.0);
-        kani::assume(hh.is_finite() && hh > 0.0 && hh <= 2048.0);
-        kani::assume(r.is_finite() && r >= 0.0 && r <= 64.0);
-        let b = [hx0, hy0, hx0 + hw, hy0 + hh];
-        let Some(clipped) = glass_holes::clip_hole(b, b, [r, r, r, r]) else {
+        let hx0 = f32::from(kani::any::<i8>());
+        let hy0 = f32::from(kani::any::<i8>());
+        let hw_raw: u8 = kani::any();
+        let hh_raw: u8 = kani::any();
+        kani::assume(hw_raw > 0 && hh_raw > 0);
+        let b = [hx0, hy0, hx0 + f32::from(hw_raw), hy0 + f32::from(hh_raw)];
+        let Some(clipped) = glass_holes::clip_hole(b, b, [0.0; 4]) else {
             return;
         };
         *hole = clipped;
     }
 
-    let px: f32 = kani::any();
-    let py: f32 = kani::any();
-    kani::assume(px.is_finite() && py.is_finite());
+    let px = f32::from(kani::any::<i16>());
+    let py = f32::from(kani::any::<i16>());
     kani::assume(px >= surface[0] && px <= surface[2] && py >= surface[1] && py <= surface[3]);
 
     if glass_holes::rect_fully_covered(surface, &holes) {

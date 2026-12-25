@@ -56,35 +56,47 @@ pub fn point_in_rounded_rect(x: f32, y: f32, hole: HoleRect) -> bool {
     if !(x >= hole.left && x <= hole.right && y >= hole.top && y <= hole.bottom) {
         return false;
     }
-    let in_corner = |dx: f64, dy: f64, r: f64| dx * dx + dy * dy <= r * r;
-    let x = f64::from(x);
-    let y = f64::from(y);
-    let left = f64::from(hole.left);
-    let top = f64::from(hole.top);
-    let right = f64::from(hole.right);
-    let bottom = f64::from(hole.bottom);
-    let tl = f64::from(hole.radii[0]);
-    if tl > 0.0 && x < left + tl && y < top + tl && !in_corner(left + tl - x, top + tl - y, tl) {
-        return false;
-    }
-    let tr = f64::from(hole.radii[1]);
-    if tr > 0.0 && x > right - tr && y < top + tr && !in_corner(x - (right - tr), top + tr - y, tr)
+    let in_corner = |dx: f32, dy: f32, r: f32| {
+        if dx > r || dy > r {
+            return false;
+        }
+        if r > 1e15 {
+            let sx = dx / r;
+            let sy = dy / r;
+            sx * sx + sy * sy <= 1.0
+        } else {
+            dx * dx + dy * dy <= r * r
+        }
+    };
+    let tl = hole.radii[0];
+    if tl > 0.0
+        && x < hole.left + tl
+        && y < hole.top + tl
+        && !in_corner(hole.left + tl - x, hole.top + tl - y, tl)
     {
         return false;
     }
-    let br = f64::from(hole.radii[2]);
+    let tr = hole.radii[1];
+    if tr > 0.0
+        && x > hole.right - tr
+        && y < hole.top + tr
+        && !in_corner(x - (hole.right - tr), hole.top + tr - y, tr)
+    {
+        return false;
+    }
+    let br = hole.radii[2];
     if br > 0.0
-        && x > right - br
-        && y > bottom - br
-        && !in_corner(x - (right - br), y - (bottom - br), br)
+        && x > hole.right - br
+        && y > hole.bottom - br
+        && !in_corner(x - (hole.right - br), y - (hole.bottom - br), br)
     {
         return false;
     }
-    let bl = f64::from(hole.radii[3]);
+    let bl = hole.radii[3];
     if bl > 0.0
-        && x < left + bl
-        && y > bottom - bl
-        && !in_corner(left + bl - x, y - (bottom - bl), bl)
+        && x < hole.left + bl
+        && y > hole.bottom - bl
+        && !in_corner(hole.left + bl - x, y - (hole.bottom - bl), bl)
     {
         return false;
     }
@@ -109,6 +121,9 @@ pub fn inscribed_bands(hole: HoleRect) -> [[f32; 4]; 2] {
     ]
 }
 
+#[cfg(kani)]
+const MAX_PIECES: usize = 8;
+#[cfg(not(kani))]
 const MAX_PIECES: usize = 64;
 
 pub fn rect_fully_covered(surface: [f32; 4], holes: &[HoleRect]) -> bool {

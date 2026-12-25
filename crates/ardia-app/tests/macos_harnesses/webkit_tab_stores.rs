@@ -20,6 +20,7 @@ mod macos {
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
     use ardia_ui::UiHost;
+    use ardia_ui::host::HostCommand;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
 
@@ -734,6 +735,93 @@ mod macos {
         page::close(&tab);
     }
 
+    fn the_control_socket_steers_a_webkit_page_as_the_toolbar_does(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let tab = h.new_tab(&format!("{base}/live"));
+        let titled = |title: &str| until(&h, 15, || title_of(&tab).as_deref() == Some(title));
+        let ask = |method: &str, mut params: serde_json::Value| {
+            params["tab"] = serde_json::json!(tab.as_str());
+            let answer = h.app.answer_control(method, &params);
+            if let Err(problem) = &answer {
+                eprintln!("     {method}: {problem:?}");
+            }
+            h.pump();
+            answer.is_ok()
+        };
+        let loads_again = |start: &dyn Fn() -> bool| {
+            let before = page::document_count(&tab);
+            start() && until(&h, 15, || page::document_count(&tab) > before)
+        };
+        run.check("a page opens in WebKit", titled("Live") && page::has(&tab));
+        run.check(
+            "the toolbar's reload loads the WebKit page again",
+            loads_again(&|| {
+                h.app.send(HostCommand::Reload(tab.clone(), false));
+                true
+            }),
+        );
+        run.check(
+            "tabs.reload loads the WebKit page again",
+            loads_again(&|| ask("tabs.reload", serde_json::json!({}))),
+        );
+        run.check(
+            "tabs.reload with bypassCache loads the WebKit page again",
+            loads_again(&|| ask("tabs.reload", serde_json::json!({ "bypassCache": true }))),
+        );
+        let second = format!("{base}/second");
+        let went = ask("tabs.navigate", serde_json::json!({ "url": second }));
+        let can = |back: bool| {
+            until(&h, 15, || {
+                h.state().tab(tab.as_str()).is_some_and(|tab| {
+                    if back {
+                        tab.live.can_go_back
+                    } else {
+                        tab.live.can_go_forward
+                    }
+                })
+            })
+        };
+        run.check(
+            "tabs.navigate loads another page in the WebKit tab",
+            went && titled("page") && page::has(&tab),
+        );
+        run.check(
+            "tabs.back returns to the WebKit page before",
+            can(true) && ask("tabs.back", serde_json::json!({})) && titled("Live"),
+        );
+        run.check(
+            "tabs.forward goes to the WebKit page after",
+            can(false) && ask("tabs.forward", serde_json::json!({})) && titled("page"),
+        );
+        let listed_live = || {
+            let rows = h
+                .app
+                .answer_control("list_tabs", &serde_json::json!({}))
+                .ok()?;
+            let row = rows
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == tab.as_str())?;
+            row["live"].as_bool()
+        };
+        run.check(
+            "the tab list calls an open WebKit page live",
+            listed_live() == Some(true),
+        );
+        let front = h.new_tab(&format!("{base}/front"));
+        h.sleep_background_tab(&tab);
+        run.check(
+            "an unloaded WebKit tab isn't live, and tabs.reload says it has no page",
+            !page::has(&tab)
+                && listed_live() == Some(false)
+                && !ask("tabs.reload", serde_json::json!({})),
+        );
+        page::close(&front);
+    }
+
     fn an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(run: &mut Run) {
         let h = Harness::new();
         let base = serve();
@@ -1065,6 +1153,7 @@ mod macos {
         a_private_tab_closed_right_after_loading_writes_no_tab_history(&mut run);
         a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(&mut run);
         an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(&mut run);
+        the_control_socket_steers_a_webkit_page_as_the_toolbar_does(&mut run);
         a_reopened_webkit_tab_walks_back_through_the_pages_it_had(&mut run);
         back_walks_the_pages_visited_in_webkit_once_across_an_engine_switch(&mut run);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());

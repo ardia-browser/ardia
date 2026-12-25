@@ -55,6 +55,7 @@ mod shown_counts;
 mod split_beside;
 mod split_ops;
 mod split_origins;
+mod split_placeholder;
 mod sync_mark;
 mod tab_mirror;
 mod tab_ops;
@@ -835,7 +836,7 @@ impl<'a> Tx<'a> {
             }
             Action::SplitLinkTab { tab, page } => self.split_link_tab(&tab, &page),
             Action::ReplaceSplitPane { pane, tab } => self.replace_split_pane(&pane, &tab),
-            Action::PutTabInPane { pane, tab } => self.put_tab_in_pane(&pane, &tab),
+            Action::PutTabInPane { pane, tab } => self.drop_into_pane(&pane, &tab),
             Action::RemoveEmptySplitPane { tab } => self.remove_empty_split_pane(&tab),
             Action::CreateProfile { name, color, icon } => {
                 self.create_profile(&name, color, icon, None).map(|_| ())

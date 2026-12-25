@@ -708,7 +708,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   fs.mkdirSync(path.join(dir, "locks"));
   fs.mkdirSync(path.join(dir, "home"));
   const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks"), GIT_CONFIG_GLOBAL: SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM: "1" };
-  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "ARDIA_AGENT_GUARDS"]) delete env[name];
+  delete env.ARDIA_AGENT_GUARDS;
   const git = (cwd, ...args) => {
     const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8", env });
     assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);

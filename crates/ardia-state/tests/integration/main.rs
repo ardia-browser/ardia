@@ -20,6 +20,7 @@ mod cmd_w_termination;
 mod containers;
 mod downloads;
 mod empty_cards;
+mod empty_half_leaves_no_row;
 mod engine_rules;
 mod fixed_bugs_core_rs_props;
 mod fixed_bugs_parsers_sync_props;

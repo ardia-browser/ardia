@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { GATE_ROWS } from "./gate-verdict.mjs";
 import { GPUI_PHASES } from "./gpui-driver.mjs";
 import { findPreviousStable, PAGE_SIZE, previousStable } from "./stable-gate-previous.mjs";
+import "../../lib/scratch-git.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const macOnly = { skip: process.platform !== "darwin" && "stable-gate.sh unpacks with ditto and reads plists with PlistBuddy" };

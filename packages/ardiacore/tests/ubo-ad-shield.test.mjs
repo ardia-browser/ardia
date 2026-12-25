@@ -292,7 +292,8 @@ function snapshotRunner(js, name) {
     "let lastVersionInt = 0;\nlet thisVersionInt = 0;",
     between(start, "const onVersionReady = ", "\n};\n"),
     between(start, "const onCacheSettingsReady = ", "\n};\n"),
-    "return { onVersionReady, onCacheSettingsReady };",
+    `const readMagicNumbers = () => ${between(start, "cacheStorage.getMagicNumbers()", "onCacheSettingsReady(bin);\n            })")};`,
+    "return { onVersionReady, readMagicNumbers };",
   ].join("\n");
   const s14e = {
     isSerialized: (data) => typeof data === "string" && data.startsWith("packed:"),
@@ -405,7 +406,7 @@ function snapshotRunner(js, name) {
       writes: () => writes,
       async start() {
         await hooks.onVersionReady((await local.get("version")).version ?? "0");
-        hooks.onCacheSettingsReady(await cache.get({ compiledMagic: 0, selfieMagic: 0 }));
+        await hooks.readMagicNumbers();
         session.fromSnapshot = await µb.selfieManager.load();
         if (!session.fromSnapshot) await µb.loadFilterLists();
       },
@@ -553,14 +554,19 @@ async function assertSnapshotStore(js, name) {
   for (const key of lists) legacy.local.set(key, "kept");
   const seeded = copyDisk(legacy);
   seeded.idb.clear();
-  for (const disk of [legacy, seeded]) disk.local.set("compiledMagic", "packed:174");
+  const rolledBack = copyDisk(saved);
+  for (const key of lists) rolledBack.local.set(key, "kept");
+  rolledBack.local.set("lists", "r2");
+  rolledBack.local.set("selfieMagic", "packed:174");
+  for (const disk of [legacy, seeded, rolledBack]) disk.local.set("compiledMagic", "packed:174");
   for (const engine of ["Main", "ExtFilteringEngine", "NetFilteringEngine"]) {
     const key = `cache/selfie/staticArdia2${engine}`;
+    rolledBack.local.set(key, 'packed:{"rev":"old"}');
     seeded.local.delete(`cache/selfie/static${engine}`);
     seeded.idb.set(key, { key, value: { rev: "old" } });
   }
   const old = (disk) => [...disk.local.keys(), ...disk.idb.keys()].filter((key) => SNAPSHOT_RECORD.test(key) && !key.includes("Ardia3"));
-  for (const [layout, before] of Object.entries({ seeded, legacy })) {
+  for (const [layout, before] of Object.entries({ seeded, legacy, rolledBack })) {
     const upgrade = (await run(copyDisk(before), {}, startAndSave)).writes();
     for (let quitAfter = 0; quitAfter <= upgrade; quitAfter++) {
       const disk = copyDisk(before);
@@ -575,7 +581,7 @@ async function assertSnapshotStore(js, name) {
       const label = `${name}: a ${layout} upgrade that started with ${JSON.stringify(faults)}`;
       for (let launches = 0; launches < 2; launches++) {
         await run(disk, { faults }, startAndSave);
-        assert.notDeepEqual(old(disk), [], `${label} can't remove everything yet`);
+        if (faults.removal || layout !== "rolledBack") assert.notDeepEqual(old(disk), [], `${label} can't remove everything yet`);
       }
       await run(disk, {}, startAndSave);
       assert.deepEqual([old(disk), snapshotRecords(disk).length], [[], 3], `${label} ends with one snapshot`);

@@ -215,6 +215,16 @@ patch("js/cachestorage.js",
             return snapshotWork;
         },
 
+        async getMagicNumbers() {
+            const [ fetched = {}, local ] = await Promise.all([
+                api.get({ compiledMagic: 0, selfieMagic: 0 }),
+                extensionStorage.get('selfieMagic').catch(( ) => ({})),
+            ]);
+            await decompress(local, 'selfieMagic');
+            if ( local.selfieMagic !== fetched.selfieMagic ) { fetched.selfieMagic = 0; }
+            return fetched;
+        },
+
         async removeOldSnapshots() {
             const keys = [ '', 'Ardia1', 'Ardia2' ].flatMap(format =>
                 snapshotKeys.map(key => key.replace('Ardia3', format))
@@ -585,6 +595,9 @@ patch("js/storage.js",
         return invalidated;
     };
 """)
+patch("js/start.js",
+      "cacheStorage.get({ compiledMagic: 0, selfieMagic: 0 })",
+      "cacheStorage.getMagicNumbers()")
 patch("js/start.js",
       "    µb.selfieManager.destroy({ janitor: true });\n"
       "    cacheStorage.set(µb.systemSettings);\n",

@@ -9,6 +9,7 @@ pub mod parts;
 mod pins;
 pub mod plugins_step;
 pub mod preview;
+mod restore;
 mod screens;
 pub mod section_pager;
 pub mod setup_code;
@@ -386,23 +387,6 @@ impl OnboardingWindowView {
         self.refresh_state();
     }
 
-    fn revert_color(&mut self, touched: bool) {
-        if !touched {
-            return;
-        }
-        if let Some(baseline) = self.look_baseline.take() {
-            self.host.dispatch(Action::UpdateProfile {
-                profile: baseline.profile,
-                patch: ProfilePatch {
-                    color: Some(baseline.color),
-                    theme: Some(baseline.theme),
-                    ..ProfilePatch::default()
-                },
-            });
-            self.refresh_state();
-        }
-    }
-
     fn save_progress(&self) {
         if self.flow.redo {
             return;
@@ -741,9 +725,7 @@ impl OnboardingWindowView {
         if self.leaving.is_some() {
             return;
         }
-        let (effects, color) = self.flow.revert_all();
-        self.apply(effects);
-        self.revert_color(color.is_some());
+        self.restore_previews();
         if self.flow.redo {
             ardia_telemetry::counts::count("onboarding_redo_completed");
         }
@@ -811,9 +793,7 @@ impl OnboardingWindowView {
             return;
         }
         ardia_telemetry::counts::count("onboarding_redo_cancelled");
-        let (effects, color) = self.flow.revert_all();
-        self.apply(effects);
-        self.revert_color(color.is_some());
+        self.restore_previews();
         crate::settings::request_pane(crate::settings::rows::Pane::General, cx);
         self.host.open_utility_window(UtilityWindowKind::Settings);
         window.remove_window();
@@ -1442,9 +1422,10 @@ impl Render for OnboardingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::chrome_slots::sync_thread(cx);
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
+        let root = self.render_root(window, cx);
         crate::profiled::profiled_root(
             ardia_profile::FrameSlot::Onboarding,
-            self.render_root(window, cx),
+            desktop_frame::draw(root, &self.ink().p, self.closes_a_redo(cx), window),
         )
     }
 }
@@ -1454,7 +1435,7 @@ impl OnboardingWindowView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         self.backdrop
             .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
@@ -1494,7 +1475,7 @@ impl OnboardingWindowView {
         }
         if self.flow.step == Step::Intro {
             let intro = self.intro(window, cx);
-            let root = root
+            return root
                 .child(
                     div()
                         .absolute()
@@ -1507,7 +1488,6 @@ impl OnboardingWindowView {
                         }),
                 )
                 .child(intro);
-            return desktop_frame::draw(root, &ink.p, window);
         }
         let flow_cx = self.context();
         self.selected_preview = None;
@@ -1559,7 +1539,7 @@ impl OnboardingWindowView {
                     ),
             )
             .children(preview);
-        desktop_frame::draw(root.child(card), &ink.p, window)
+        root.child(card)
     }
 }
 

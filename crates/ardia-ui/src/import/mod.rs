@@ -1969,7 +1969,12 @@ impl Render for ImportWindowView {
                     .border_color(p.divider)
                     .children(footer),
             );
-        crate::window::desktop_frame::draw(root, &p, window)
+        crate::window::desktop_frame::draw(
+            root,
+            &p,
+            crate::window::caption_buttons::removes_the_window(),
+            window,
+        )
     }
 }
 

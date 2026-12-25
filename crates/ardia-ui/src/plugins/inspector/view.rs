@@ -552,7 +552,7 @@ impl Render for PluginInspectorView {
             }))
             .children(empty.then(|| line("No Plugins v3 plugins are installed.", p.text_secondary)))
             .children(cards);
-        let buttons_row = desktop_frame::missing(window).then(|| {
+        let buttons_row = (desktop_frame::missing(window) && !window.is_fullscreen()).then(|| {
             crate::sidebar::header::window_drag(div().flex_none().h(crate::scale::px(
                 crate::primitives::sheets::WINDOW_DRAG_HEIGHT,
             )))
@@ -565,6 +565,11 @@ impl Render for PluginInspectorView {
             .bg(p.panel)
             .children(buttons_row)
             .child(content);
-        desktop_frame::draw(root, p, window)
+        desktop_frame::draw(
+            root,
+            p,
+            crate::window::caption_buttons::removes_the_window(),
+            window,
+        )
     }
 }

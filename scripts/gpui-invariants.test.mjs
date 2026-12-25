@@ -2960,8 +2960,15 @@ test("every window either draws its own buttons or steps in where the desktop dr
   assert.ok(opening.length >= 6, `expected every window of ardia-ui's lib.rs, found ${opening}`);
   assert.deepEqual(opening.filter((name) => !stepsIn.test(functionBody(source, name))), [], "GNOME on Wayland draws no title bar: ask for client decorations and draw caption buttons, or use desktop_frame::follow and desktop_frame::draw");
   const following = (source.match(/\bdesktop_frame::follow\(/g) ?? []).length;
-  const drawing = rust(ui).filter((path) => /\bdesktop_frame::draw\(/.test(maskLiterals(production(read(path)))));
-  assert.equal(drawing.length, following, `a window that follows the desktop's frame also draws it: ${drawing}`);
+  const calls = /\bdesktop_frame::draw\(/g;
+  const drawing = rust(ui).map((path) => [path, maskLiterals(production(read(path)))]).filter(([, code]) => code.match(calls));
+  assert.equal(drawing.length, following, `a window that follows the desktop's frame also draws it: ${drawing.map(([path]) => path)}`);
+  for (const [path, code] of drawing) {
+    const render = functionBody(code, "render") ?? "";
+    assert.equal(code.match(calls).length, 1, `${path} draws the frame in one place`);
+    assert.equal(render.match(calls)?.length, 1, `${path} draws the frame in render, around everything the window shows`);
+    assert.doesNotMatch(render, /\breturn\b/, `${path}: an early return in render would leave the frame out`);
+  }
 });
 
 const tabPromptWiring = [

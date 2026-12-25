@@ -2889,8 +2889,23 @@ fn linux_windows_get_buttons_and_edges_only_where_the_desktop_draws_no_title_bar
         assert_eq!(edge.is_none(), fixed, "{name}");
         assert_eq!(outer_corners(window, cx), [16.; 4], "{name}");
 
+        if name == "Inspector" {
+            let top = |cx: &mut TestAppContext| {
+                let content = shown(window, cx, "plugin-inspector");
+                f32::from(content.expect("the inspector's content").top())
+            };
+            let below_the_row = top(cx);
+            assert!(below_the_row > 0.0);
+            for (full, expected) in [(true, 0.0), (false, below_the_row)] {
+                VisualTestContext::from_window(window, cx)
+                    .update(|window, _| window.toggle_fullscreen());
+                assert_eq!(top(cx), expected, "full screen: {full}");
+            }
+        }
+
         cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
         assert!(shown(window, cx, "caption-close").is_none(), "{name}");
+        assert_eq!(outer_corners(window, cx), [0.; 4], "{name}");
         cx.simulate_window_decorations_change(window, CLIENT);
         let close = shown(window, cx, "caption-close").expect(name);
         let mut visual = VisualTestContext::from_window(window, cx);
@@ -2898,4 +2913,78 @@ fn linux_windows_get_buttons_and_edges_only_where_the_desktop_draws_no_title_bar
         visual.run_until_parked();
         assert!(!cx.windows().contains(&window), "{name} closes");
     }
+}
+
+#[gpui::test]
+fn the_first_welcome_screen_gets_buttons_where_the_desktop_draws_no_title_bar(
+    cx: &mut TestAppContext,
+) {
+    let _linux = DrawnAsLinux::on();
+    let host: std::sync::Arc<dyn UiHost> = crate::mock::MockUiHost::fresh();
+    let window = cx
+        .update(|cx| crate::open_onboarding_window(host, cx))
+        .expect("Welcome opens");
+    cx.run_until_parked();
+    assert!(shown(window, cx, "caption-close").is_none());
+    cx.simulate_window_decorations_change(window, CLIENT);
+    assert!(shown(window, cx, "onboarding-card").is_none(), "the intro");
+    let close = shown(window, cx, "caption-close").expect("Close");
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(close.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!cx.windows().contains(&window));
+}
+
+#[gpui::test]
+fn close_on_a_welcome_redo_restores_what_was_only_previewed(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::{QuestionId, patch};
+    use crate::onboarding::{OnboardingRecord, OnboardingWindowView};
+    use serde_json::json;
+
+    let _linux = DrawnAsLinux::on();
+    let host = crate::mock::MockUiHost::fresh();
+    host.save_onboarding(OnboardingRecord {
+        completed: true,
+        ..Default::default()
+    });
+    let store = host.store().clone();
+    let window = cx
+        .update(|cx| crate::open_onboarding_picker(host.clone(), true, cx))
+        .expect("Welcome opens");
+    cx.run_until_parked();
+    let look = || {
+        let state = store.snapshot();
+        let color = state.profiles.values().next().map(|p| p.color.preset());
+        (state.settings.appearance, state.settings.address_bar, color)
+    };
+    let before = look();
+    window
+        .downcast::<OnboardingWindowView>()
+        .expect("Welcome")
+        .update(cx, |view, _, cx| {
+            let kept = patch(&[("extendWebsiteColor", json!(false))]);
+            view.change(kept.clone(), true, cx);
+            let flow = view.context();
+            let effects = view
+                .flow
+                .confirm(QuestionId::SiteColor, kept, vec![], &flow);
+            view.apply(effects);
+            let previewed = [
+                ("addressBar", json!("sidebar")),
+                ("appearance", json!("dark")),
+            ];
+            view.change(patch(&previewed), true, cx);
+            view.preview_color(ProfileColor::Green, cx);
+        })
+        .expect("previewed");
+    let previewed = look();
+    assert!(previewed.0 != before.0 && previewed.1 != before.1 && previewed.2 != before.2);
+    cx.simulate_window_decorations_change(window, CLIENT);
+    let close = shown(window, cx, "caption-close").expect("Close");
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(close.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!cx.windows().contains(&window));
+    assert_eq!(look(), before);
+    assert!(!store.snapshot().settings.extend_website_color, "confirmed");
 }

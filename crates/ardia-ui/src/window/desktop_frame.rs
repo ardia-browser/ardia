@@ -1,7 +1,8 @@
 use ardia_state::shortcuts::Platform;
 use gpui::{App, Context, Decorations, Entity, ParentElement, Window};
 
-use super::{caption_buttons, client_frame, utility_captions};
+use super::caption_buttons::{self, CloseWith};
+use super::{client_frame, utility_captions};
 use crate::look::Palette;
 
 pub fn follow<V: 'static>(view: Entity<V>, window: &mut Window, cx: &mut App) -> Entity<V> {
@@ -29,15 +30,15 @@ pub fn buttons_room(window: &Window) -> f32 {
     utility_captions::corner_room(caption_buttons::platform(), frame)
 }
 
-pub fn draw<T: ParentElement>(root: T, p: &Palette, window: &mut Window) -> T {
+pub fn draw<T: ParentElement>(root: T, p: &Palette, close: CloseWith, window: &mut Window) -> T {
     if !missing(window) {
-        return root;
+        return client_frame::decorate(root, window);
     }
     let buttons = utility_captions::caption_buttons(
         ardia_theme::layout::lights::SETTINGS_CENTER,
         p,
         window,
-        caption_buttons::removes_the_window(),
+        close,
     );
     client_frame::decorate(root.children(buttons), window)
 }

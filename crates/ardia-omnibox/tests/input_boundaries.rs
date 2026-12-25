@@ -91,6 +91,12 @@ fn text_no_host_can_hold_is_searched() {
         "http://google.com：8080/",
         "https://me@good.com／x.com",
         "ftp://good.com／x.com",
+        "https://good.com＼x.com",
+        "https://good.com＼x.com\\a",
+        "https://bücher%2Fx.de/",
+        "https://good.com%EF%BC%8Fx.com/",
+        "https://user%EF%BC%A0example.com",
+        "https://a%FF.com",
         "9lives.яндекс.ישראל",
         "9lives.яндекс.ישראל:8080/x",
         "https://9lives.яндекс.ישראל/",
@@ -125,6 +131,10 @@ fn hosts_in_other_scripts_still_open() {
     assert_eq!(fixup_url(path), Some(format!("https://{path}")));
     for typed in [
         "https://bücher.de",
+        "https://bücher%2Ede/",
+        "https://b%C3%BCcher.de/",
+        "https://example.com\\ａ：ｂ",
+        "https:\\\\bücher.de\\ａ：ｂ",
         "http://你好.世界/ａ：ｂ",
         "https://user@例え。jp/",
         "https://bücher.de:8443/?q=ａ＠ｂ",

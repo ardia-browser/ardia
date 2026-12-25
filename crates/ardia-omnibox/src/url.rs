@@ -253,7 +253,7 @@ fn is_tld(part: &str) -> bool {
 }
 
 fn is_host_name(name: &str) -> bool {
-    if !crate::possible_host::maps_to_a_host(name) {
+    if !crate::possible_host::maps_to_a_host(name.as_bytes()) {
         return false;
     }
     if name.eq_ignore_ascii_case("localhost") || is_ipv4(name) {

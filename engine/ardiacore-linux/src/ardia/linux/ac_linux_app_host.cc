@@ -1552,7 +1552,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       Emit("tab.opened", std::move(opened.payload));
       return;
     }
-    const bool plain_click = channel->PlainClick();
+    const uint64_t plain_click = channel->PlainClick();
     OfferClickedTab(std::move(opened.payload), contents->GetWeakPtr(),
                     std::move(opened.opener_key), plain_click, 0);
   }
@@ -1560,7 +1560,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   void OfferClickedTab(base::DictValue payload,
                        base::WeakPtr<content::WebContents> contents,
                        std::string opener_key,
-                       bool plain_click,
+                       uint64_t plain_click,
                        int tries) {
     if (!contents) {
       return;
@@ -1596,7 +1596,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
       if (!match.clicked.empty()) {
         payload.Set("url", std::move(match.clicked));
         payload.Set("fromClick", true);
-        payload.Set("mouseClick", plain_click);
+        payload.Set("mouseClick",
+                    LinuxPageChannel::TakePlainClick(plain_click));
       }
     }
     Emit("tab.opened", std::move(payload));

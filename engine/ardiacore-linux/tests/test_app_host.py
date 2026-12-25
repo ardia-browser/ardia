@@ -175,7 +175,8 @@ class LinuxAppHostTests(unittest.TestCase):
                 'void LinuxPageChannel::Detach()',
                 'bool LinuxPageChannel::PeeksOtherSites() const',
                 'LinuxLinkTabMatch LinuxPageChannel::MatchLinkTab(',
-                'bool LinuxPageChannel::PlainClick() const',
+                'uint64_t LinuxPageChannel::PlainClick() const',
+                'bool LinuxPageChannel::TakePlainClick(uint64_t click)',
                 'void LinuxPageChannel::Greet(content::RenderFrameHost& frame)',
                 'void LinuxPageChannel::PushOptions()',
                 'void LinuxPageChannel::Post(const std::string& kind, const std::string& json)',
@@ -1137,7 +1138,8 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void PushOptions();
   void RefreshPageConfig() {}
   void Post(const std::string& kind, const std::string& json);
-  bool PlainClick() const;
+  uint64_t PlainClick() const;
+  static bool TakePlainClick(uint64_t click);
   LinuxLinkTabMatch MatchLinkTab(std::string_view first_url, std::string_view current_url, bool hidden, int tries, bool in_place);
   void WebContentsDestroyed() override;
  private:
@@ -1565,6 +1567,10 @@ static void TestAnOpenedTabSaysWhichClickOpenedIt() {
   assert(told(Opened(link, "page")) == link + " by keys");
   ClickRelease(page, 0); note(); g_now += 2.1;
   assert(told(Opened(link, "page")) == "no click");
+  auto script_opens = [&](const std::string& url) { SendMsg(page, "newTabLink", "{\"url\":\"" + url + "\"}"); };
+  ClickRelease(page, 0); script_opens("https://a.test/one"); script_opens("https://a.test/two");
+  assert(told(Opened("https://a.test/one", "page")) == "https://a.test/one by mouse");
+  assert(told(Opened("https://a.test/two", "page")) == "https://a.test/two by keys");
   LinuxPageChannel::Instances().clear();
 }
 static void TestAnOpenedTabWaitsBrieflyForThePagesNote() {
@@ -1584,6 +1590,14 @@ static void TestAnOpenedTabWaitsBrieflyForThePagesNote() {
   assert(host.runner.RunAll() == 1 && Told(host) == link + " by mouse");
   open();
   assert(host.runner.RunAll() == kLinuxLinkTabTries && Told(host) == "no click");
+  const std::string next = "https://a.test/next-click";
+  open();
+  ClickRelease(page, 0); SendMsg(page, "newTabLink", "{\"url\":\"" + next + "\"}");
+  host.OfferTab(Opened(next, "page"), opened.get());
+  assert(Told(host) == next + " by mouse");
+  note();
+  host.runner.RunAll();
+  assert(Told(host) == link + " by mouse");
   open(); note(); host.core_.offered = nullptr;
   host.runner.RunAll();
   assert(Told(host) == "nothing" && host.core_.expired == 0);

@@ -73,7 +73,7 @@ if (!window[KEY]) {
       for (let n = w.nextNode(), i = 0; n && text.length < MAX_SAMPLED && i < 20000; n = w.nextNode(), i++) if (eligible(n)) text += n.nodeValue.trim() + " ";
       const count = Math.min(SAMPLE_PARTS, Math.ceil(text.length / SAMPLE_PART));
       const size = Math.min(SAMPLE_PART, Math.ceil(text.length / count));
-      const parts = Array.from({ length: count }, (_, i) => text.substr(count > 1 ? Math.floor((i * (text.length - size)) / (count - 1)) : 0, size));
+      const parts = Array.from({ length: count }, (_, i) => text.substr(count > 1 ? Math.floor((i * (text.length - size)) / (count - 1)) : 0, size).toWellFormed());
       return { lang: document.documentElement.lang || "", parts, active: this.active, born: performance.timeOrigin };
     },
     enqueue(block, eager, size, later) {

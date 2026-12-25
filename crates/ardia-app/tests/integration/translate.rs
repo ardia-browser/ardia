@@ -786,3 +786,28 @@ fn waiting_to_ask_a_page_again_never_keeps_the_app_alive() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn an_answer_from_before_a_web_app_moved_on_is_never_offered() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH]);
+    h.loaded(&tab);
+    h.moved_to(&tab, "https://lemonde.fr/monde/");
+    h.shows("fr", &[FRENCH]);
+    h.engine.gate().hold(|kind| {
+        matches!(kind, ardia_engine::mock_gate::HeldKind::DevTools { method, .. }
+            if method == "Runtime.evaluate")
+    });
+    pass(1000);
+    assert_eq!(h.engine.gate().held().len(), 1);
+    h.engine.gate().stop_holding();
+    h.moved_to(&tab, "https://lemonde.fr/en/");
+    h.shows("en", &[ENGLISH]);
+    assert_eq!(h.engine.gate().release_all(), 1);
+    h.pump();
+    assert_eq!(h.offer(&tab), None, "the French page is already gone");
+    pass(60_000);
+    assert_eq!(h.offer(&tab), None);
+}

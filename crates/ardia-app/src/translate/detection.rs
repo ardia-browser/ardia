@@ -229,7 +229,12 @@ impl AppCoordinator {
     fn next_check(&self, run: &Run, checks: &mut Checks) -> Option<Duration> {
         let chars = run.seen.as_ref().map_or(0, Sample::chars);
         checks.next(chars, || {
-            self.bridge.lock().translate.moved.remove(&run.tab)
+            self.bridge
+                .lock()
+                .translate
+                .moved
+                .remove(&run.tab)
+                .is_some()
         })
     }
 
@@ -249,7 +254,8 @@ impl AppCoordinator {
             self.set_translate_state(tab, TranslateState::default());
             return Next::Stop;
         }
-        let before = self.translate_state(tab);
+        let moves = || self.bridge.lock().translate.moved.get(tab).copied();
+        let (before, moves_before) = (self.translate_state(tab), moves());
         let Some(sample) = self.page_sample(tab).await else {
             return Next::Ask;
         };
@@ -268,6 +274,9 @@ impl AppCoordinator {
         let source = self.offered_source(tab, &sample).await;
         if !current() {
             return Next::Stop;
+        }
+        if moves() != moves_before {
+            return Next::Ask;
         }
         self.set_translate_source(tab, source);
         run.seen = Some(sample);
@@ -349,7 +358,7 @@ impl AppCoordinator {
             if !elsewhere || book.loading.contains(tab) {
                 return;
             }
-            book.moved.insert(tab.clone());
+            *book.moved.entry(tab.clone()).or_default() += 1;
             book.detections.contains_key(tab)
         };
         if !checking && self.translate_state(tab).is_idle() {

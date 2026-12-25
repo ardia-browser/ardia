@@ -258,6 +258,12 @@ pageTest("a short page is sampled once and an empty one not at all", async (page
   assert.deepEqual((await page.call("sample")).parts, []);
 }, "<!doctype html><html><body><p>Nur ein Satz.</p></body></html>");
 
+pageTest("an emoji on the edge of a part never breaks the sample", async (page) => {
+  const { parts } = await page.call("sample");
+  assert.equal(parts.length, 5);
+  assert.ok(parts.every((part) => part.length === 500 && part.isWellFormed()));
+}, `<!doctype html><html><body><p>${"a".repeat(499)}😀${"b".repeat(2000)}</p></body></html>`);
+
 pageTest("the first pass stops at the screen and the next pass takes the whole page", async (page) => {
   assert.equal(await page.call("start", TOKEN), true);
   const first = await page.batch(24, 60, true);

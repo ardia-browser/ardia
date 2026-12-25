@@ -125,7 +125,7 @@ pub struct TranslateBook {
     loading_supported: bool,
     worlds: HashMap<TabId, i64>,
     loading: HashSet<TabId>,
-    moved: HashSet<TabId>,
+    moved: HashMap<TabId, u32>,
     progress_owners: HashMap<WindowId, TabId>,
 }
 
@@ -150,7 +150,7 @@ impl TranslateBook {
             loading_supported: false,
             worlds: HashMap::new(),
             loading: HashSet::new(),
-            moved: HashSet::new(),
+            moved: HashMap::new(),
             progress_owners: HashMap::new(),
         }
     }

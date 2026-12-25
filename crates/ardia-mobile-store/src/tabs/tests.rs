@@ -342,6 +342,14 @@ fn launch_selects_the_most_recent_tab() {
 }
 
 #[test]
+fn relaunch_keeps_the_selected_tab_when_the_clock_moves_back() {
+    let (mut data, a, _, _) = three();
+    select(&mut data, &a.id, 1);
+    let launched = TabsData::launch(data.open, 0);
+    assert_eq!(launched.selected_id, Some(a.id));
+}
+
+#[test]
 fn forgetting_everything_clears_every_list() {
     let (mut data, _, _, _) = three();
     open(&mut data, "https://p.example/", 4, true, None);
@@ -615,12 +623,12 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn random_sequences_keep_the_tab_invariants(steps in prop::collection::vec(step(), 1..60)) {
+    fn random_sequences_keep_the_tab_invariants(steps in prop::collection::vec((step(), -7i64..=7), 1..60)) {
         let mut data = TabsData::default();
         let mut archived: Vec<Tab> = Vec::new();
         let mut now = 1_000i64;
-        for step in steps {
-            now += 7;
+        for (step, elapsed) in steps {
+            now += elapsed;
             let mut delta = Delta::default();
             let opens_behind = matches!(step, Step::Open { selecting: false, .. });
             let shown = TabsData::launch(data.open.clone(), 0).selected_id;

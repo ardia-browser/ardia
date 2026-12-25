@@ -279,7 +279,10 @@ pub fn delete_urls(
 }
 
 fn site_of(url: &str) -> String {
-    host_of(url).trim_end_matches('.').to_owned()
+    let before_backslash = url.split_once('\\').map_or(url, |(before, _)| before);
+    let host = host_of(before_backslash);
+    let host = host.trim_end_matches('.');
+    host.strip_prefix("www.").unwrap_or(host).to_owned()
 }
 
 pub fn urls_of_site(conn: &Connection, url: &str) -> StoreResult<Vec<String>> {

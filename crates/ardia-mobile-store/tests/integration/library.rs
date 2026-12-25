@@ -625,12 +625,15 @@ fn deleting_a_site_takes_every_page_the_row_calls_by_that_name() {
         "https://NEWS.example/upper",
         "https://me:secret@news.example/signed-in",
         "https://news.example./dot",
+        "https://www.www.news.example/twice",
+        r"https://news.example\@evil.example/backslash",
     ];
     let others = [
         "https://mail.news.example/",
         "https://news.example.evil.example/",
         "https://badnews.example/",
         "https://news.example@evil.example/",
+        r"https://evil.example\@news.example/",
         "https://evil.example/news.example/",
         "https://evil.example/?u=https://news.example/",
         "https://news%example/",

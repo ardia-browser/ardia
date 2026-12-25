@@ -43,6 +43,7 @@ test("a mistake in a scenario is named by line before any run starts", (t) => {
     tap: /line 1: tap takes a value/,
     "open https://a.example\nsetting DECK_GRID": /line 2: settings come before the first step/,
     "wait soon": /line 1: wait can't take 'soon'/,
+    "wait 169\nhold Ada": /the waits and holds add up to 170 seconds/,
     "\n\n": /no steps/,
   };
   for (const [scenario, said] of Object.entries(wrong)) {

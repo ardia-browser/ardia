@@ -97,9 +97,9 @@ def parse_scenario(text):
             steps.append((verb, value))
     if not steps:
         raise ScenarioError("the scenario has no steps")
-    held = sum(float(value) for verb, value in steps if verb == "wait")
+    held = sum(float(value) if verb == "wait" else 1 for verb, value in steps if verb in ("wait", "hold"))
     if held >= LONGEST_FILM:
-        raise ScenarioError(f"the waits add up to {held:g} seconds, and a recording ends at {LONGEST_FILM}")
+        raise ScenarioError(f"the waits and holds add up to {held:g} seconds, and a recording ends at {LONGEST_FILM}")
     return settings, steps
 
 

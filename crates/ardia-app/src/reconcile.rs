@@ -6533,6 +6533,55 @@ mod tests {
     }
 
     #[test]
+    fn two_clicked_links_offered_together_both_keep_their_click_on_linux() {
+        const FIRST: &str = "https://first.example/";
+        const SECOND: &str = "https://second.example/";
+        let _scope = crate::control_scope::ControlScope::isolated();
+        crate::peek_links::spend_mouse_up();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        h.app
+            .dispatch_action(ardia_state::Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("newTabLinksOpenIn", "peek"),
+                from_sync: false,
+            })
+            .expect("the setting is saved");
+        let page = h.calls_of("tab.create")[0]["key"]
+            .as_str()
+            .expect("the first tab has a key")
+            .to_owned();
+        let listed = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            state
+                .window(h.window.as_str())
+                .map_or(0, |window| window.tab_ids.len())
+        };
+        let peeked = |h: &SlotApp| {
+            let state = h.app.store().snapshot();
+            let peek = state.shown_peek(h.window.as_str())?;
+            state.tab(peek.tab_id.as_str()).map(|tab| tab.url.clone())
+        };
+        let before = listed(&h);
+        for (adopt, url) in [("ardiacore:81", FIRST), ("ardiacore:82", SECOND)] {
+            h.engine_sends(
+                "tab.opened",
+                json!({
+                    "adopt": adopt, "url": url, "foreground": true, "window": false, "profile": "",
+                    "opener": page, "parent": "0", "fromClick": true, "mouseClick": true
+                }),
+            );
+        }
+        h.wait_until(|h| peeked(h).as_deref() == Some(SECOND) || listed(h) > before);
+        assert_eq!(peeked(&h).as_deref(), Some(SECOND));
+        assert_eq!(listed(&h), before, "neither link became an ordinary tab");
+        assert_eq!(
+            crate::peek_links::last_mouse_up().at,
+            None,
+            "a click the engine reports isn't mistaken for one the app saw"
+        );
+    }
+
+    #[test]
     fn a_tab_chromium_opens_on_its_own_joins_ardias_tabs_on_linux() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let h = SlotApp::build(EngineBackend::Linux, false);

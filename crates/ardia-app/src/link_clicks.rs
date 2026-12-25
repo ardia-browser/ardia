@@ -349,16 +349,12 @@ impl AppCoordinator {
         let Some(opener) = offer.opener.filter(|_| clicked) else {
             return;
         };
-        let now = Instant::now();
-        if offer.click == OfferClick::PlainMouse {
-            crate::peek_links::note_mouse_up(0, now);
-        }
         self.bridge
             .lock()
             .link_notes
             .entry(opener)
             .or_default()
-            .note(&offer.url, false, now);
+            .note(&offer.url, false, Instant::now());
     }
 
     pub(crate) fn shelve_blocked_link_peek(&self, event: &ardia_engine::EngineEvent) {
@@ -432,6 +428,7 @@ impl AppCoordinator {
             notes.forget_blank(tab);
         }
         bridge.link_clicks.remove(&tab);
+        bridge.offered_plain_clicks.remove(&tab);
         bridge.link_waits.remove(&tab);
     }
 
@@ -442,6 +439,26 @@ impl AppCoordinator {
 
     pub(crate) fn opened_by_click(&self, tab: EngineTabId, disposition: &str) -> bool {
         !waits_for_click(disposition) || self.link_click(tab) != LinkClick::Unmatched
+    }
+
+    pub(crate) fn note_offered_plain_click(&self, tab: EngineTabId, click: OfferClick) {
+        if click == OfferClick::PlainMouse {
+            self.bridge.lock().offered_plain_clicks.insert(tab);
+        }
+    }
+
+    pub(crate) fn keys_behind_link_tab(&self, tab: EngineTabId, disposition: &str) -> Option<u8> {
+        if !self.opened_by_click(tab, disposition) {
+            return None;
+        }
+        if self.bridge.lock().offered_plain_clicks.contains(&tab) {
+            return Some(0);
+        }
+        crate::new_tab_links::click_keys(
+            &crate::peek_links::last_mouse_up(),
+            self.clock_now(),
+            crate::peek_links::peek_test_hooks(),
+        )
     }
 
     pub(crate) fn opened_by_plain_mouse_click(&self, tab: EngineTabId) -> bool {

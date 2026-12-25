@@ -75,7 +75,7 @@ interface Tier {
 
 const inkLook = () => document.documentElement.dataset.look === "ink";
 
-type ProgramName = "bakeHeight" | "bakeAux" | "land" | "bed" | "terrain" | "sky" | "grass" | "paint" | "strokes" | "bare" | "light" | "reveal" | "ground" | "probe" | "cells" | "mist" | "blades";
+type ProgramName = "bakeHeight" | "bakeAux" | "land" | "bed" | "terrain" | "sky" | "grass" | "paint" | "strokes" | "bare" | "light" | "reveal" | "ground" | "probe" | "cells" | "mist" | "blades" | "bladeState";
 type DeferredProgramName = "mob" | "particles";
 type Phase = "compile" | "bake" | "live" | "failed";
 type DayMode = "sunrise" | "cycle" | "drag" | "settle" | "rest";
@@ -205,6 +205,8 @@ const STROKE_RELIEF_UNIT = 10;
 const GROUND_UNIT = 11;
 const LAND_UNIT = 12;
 const LAND_FLOW_UNIT = 13;
+const BLADE_STATE_UNIT = 16;
+const BLADE_STATE_NAMES = ["uBladePlace", "uBladeBend", "uBladeLook", "uBladeTint"];
 const MAX_HELD_FRAMES = 2;
 const ACTIVE_HOLD_MS = 700;
 const CYCLE_RAMP_SECONDS = 2.5;
@@ -304,6 +306,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let cellTable: CellTable | null = null;
   let mistTable: FloatTable | null = null;
   let bladeTable: BladeTable | null = null;
+  let bladeState: FloatTable | null = null;
   let groundTable: GroundTable | null = null;
   let landShape: GroundTable["shape"] | null = null;
   const landView: Mat4 = new Float32Array(16);
@@ -475,10 +478,11 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         cells: [SHADERS.fullscreenVs, SHADERS.cellFs],
         mist: [SHADERS.fullscreenVs, SHADERS.mistFs],
         blades: [SHADERS.fullscreenVs, SHADERS.bladeFs],
+        bladeState: [SHADERS.fullscreenVs, SHADERS.bladeStateFs],
       });
       searchProgram = null;
       searchBatch = null;
-      if (!snow || cellTablesOff) startSearch();
+      if (cellTablesOff) startSearch();
       staticGpu = buildStaticGpu();
       phase = "compile";
     } catch (error) {
@@ -761,7 +765,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     targets = { width: paintWidth, height: paintHeight, sceneColor, sceneFlow, depth, sceneFramebuffer, land, landFlow, landDepth, landFramebuffer, flakes: flakeTexture, flakeFramebuffer, paint, paintFramebuffer };
     landShape = null;
     refresh.forget();
-    mistTable = createFloatTable(paintWidth, paintHeight, gl.R32F, 1);
+    mistTable = createFloatTable(paintWidth, paintHeight, [gl.R32F]);
     if (gpu) probe = new ColorProbe(gl, gpu.programs.probe, paintWidth, paintHeight);
     probedCycle = -1;
   };
@@ -787,12 +791,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     return texture;
   };
 
-  const createFloatTable = (width: number, height: number, format: number, count: number): FloatTable | null => {
+  const createFloatTable = (width: number, height: number, formats: number[]): FloatTable | null => {
     if (cellTablesOff || width > maxTableSize || height > maxTableSize) return null;
-    const textures: WebGLTexture[] = [];
-    for (let i = 0; i < count; i++) {
-      textures.push(storageTexture(width, height, format));
-    }
+    const textures = formats.map((format) => storageTexture(width, height, format));
     const framebuffer = createFramebuffer(gl, textures);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { textures, framebuffer, verified: false, drawn: false };
@@ -820,8 +821,10 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     if (same) return bladeTable!.drawn ? bladeTable : null;
     releaseTable(bladeTable);
     if (snow && !cellTablesOff) blades = stubble(columns, rows, area, GRASS_DEPTH_CURVE);
-    const table = createFloatTable(columns, rows, gl.RGBA32F, 2);
+    const table = createFloatTable(columns, rows, [gl.RGBA32F, gl.RGBA32F]);
     bladeTable = table && { ...table, columns, rows, area };
+    releaseTable(bladeState);
+    bladeState = createFloatTable(columns, rows, [gl.RGBA32F, gl.RGBA32F, gl.RGBA16F, gl.RGBA16F]);
     return null;
   };
 
@@ -834,7 +837,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       return;
     }
     const [columns, rows] = tier.gridSize;
-    const table = createFloatTable(columns + 1, rows + 1, gl.R32F, 1);
+    const table = createFloatTable(columns + 1, rows + 1, [gl.R32F]);
     groundTable = table && { ...table, shape };
   };
 
@@ -903,13 +906,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const verifyTables = () => {
     verifyCellTable();
     const mistReady = verifyTable(mistTable);
-    const fieldReady = [bladeTable, groundTable].every((table) => verifyTable(table));
+    const fieldReady = [bladeTable, bladeState, groundTable].every((table) => verifyTable(table));
     if (mistReady && fieldReady) return;
     releaseTable(mistTable);
     releaseTable(bladeTable);
+    releaseTable(bladeState);
     releaseTable(groundTable);
     mistTable = null;
     bladeTable = null;
+    bladeState = null;
     groundTable = null;
     cellTablesOff = true;
     releaseCellTable();
@@ -1715,6 +1720,35 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(g.emptyVao);
     drawTables(g, t, bladeArea);
+    if (bladesTable) {
+      bindTexture(gl, BLADE_ROOT_UNIT, bladesTable.textures[0]);
+      bindTexture(gl, BLADE_SHAPE_UNIT, bladesTable.textures[1]);
+    }
+    const applyBlades = (program: Program) => {
+      applyLake(applyContacts(program));
+      snow?.bind(gl, program, reducedMotion ? 0 : now);
+      return program
+        .int("uWinter", options.winter ? 1 : 0)
+        .int("uBladeTable", bladesTable ? 1 : 0)
+        .int("uBladeRoots", BLADE_ROOT_UNIT)
+        .int("uBladeShapes", BLADE_SHAPE_UNIT)
+        .vec2("uGrid", columns, rows)
+        .vec4("uGrassArea", area.near, area.far, area.rootWidth, area.slope)
+        .float("uWind", windOn ? 1 : 0)
+        .vec2("uWindDir", WIND_DIR[0], WIND_DIR[1])
+        .float("uPixelAngle", pixelAngle)
+        .int("uBrushTex", 0)
+        .int("uHorizonTex", 1);
+    };
+    const swaying = bladesTable && bladeState?.verified ? bladeState : null;
+    if (swaying) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, swaying.framebuffer);
+      gl.viewport(0, 0, columns, rows);
+      bindTexture(gl, 0, g.brushTex);
+      bindTexture(gl, 1, g.horizonTex);
+      applyBlades(applyShared(programs.bladeState.use(), light, skySpan));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     drawLand(g, t, viewProj, inverseViewProj);
     bindTexture(gl, LAND_UNIT, t.land);
     bindTexture(gl, LAND_FLOW_UNIT, t.landFlow);
@@ -1743,26 +1777,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
     bindTexture(gl, 0, g.brushTex);
     bindTexture(gl, 1, g.horizonTex);
-    if (bladesTable) {
-      bindTexture(gl, BLADE_ROOT_UNIT, bladesTable.textures[0]);
-      bindTexture(gl, BLADE_SHAPE_UNIT, bladesTable.textures[1]);
+    const grass = applyBlades(applyMist(applyShared(programs.grass.use(), light, skySpan)))
+      .int("uBladeState", swaying ? 1 : 0)
+      .mat4("uViewProj", viewProj);
+    if (swaying) {
+      BLADE_STATE_NAMES.forEach((name, i) => {
+        bindTexture(gl, BLADE_STATE_UNIT + i, swaying.textures[i]!);
+        grass.int(name, BLADE_STATE_UNIT + i);
+      });
     }
-    const grass = applyContacts(applyMist(applyShared(programs.grass.use(), light, skySpan)));
-    applyLake(grass);
-    snow?.bind(gl, grass, reducedMotion ? 0 : now);
-    grass
-      .int("uWinter", options.winter ? 1 : 0)
-      .int("uBladeTable", bladesTable ? 1 : 0)
-      .int("uBladeRoots", BLADE_ROOT_UNIT)
-      .int("uBladeShapes", BLADE_SHAPE_UNIT)
-      .mat4("uViewProj", viewProj)
-      .vec2("uGrid", columns, rows)
-      .vec4("uGrassArea", area.near, area.far, area.rootWidth, area.slope)
-      .float("uWind", windOn ? 1 : 0)
-      .vec2("uWindDir", WIND_DIR[0], WIND_DIR[1])
-      .float("uPixelAngle", pixelAngle)
-      .int("uBrushTex", 0)
-      .int("uHorizonTex", 1);
     gl.bindVertexArray(g.grassVao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, GRASS_SEGMENTS * 2 + 1, columns * rows);
 
@@ -1904,7 +1927,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     }
 
     const smearing = !!wet && !wet.settled;
-    const searching = cellTablesOff || smearing;
+    const searching = cellTablesOff;
     bindTexture(gl, 0, t.paint);
     bindTexture(gl, 1, t.sceneFlow);
     if (cells && !searching) {
@@ -1940,7 +1963,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
-    if (searching && g.smearTex) bindTexture(gl, 2, g.smearTex);
+    if (g.smearTex) bindTexture(gl, 2, g.smearTex);
     if (snowfall) bindTexture(gl, 2, t.flakes!);
     bindTexture(gl, 3, g.horizonTex);
     const moonShare = Math.min(1, Math.max(0, (light.night - 0.35) / 0.3));
@@ -1951,7 +1974,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const lightAngle = sunAngle + turn * handover;
     const lightDir = [Math.cos(lightAngle) * 0.62, Math.sin(lightAngle) * 0.62, 0.78];
     const specColor = [mix(1, 0.45, handover), mix(0.9, 0.55, handover), mix(0.72, 0.75, handover)];
-    const finish = searching ? searchStrokes() : revealAt < 1 || !cells ? programs.reveal : programs.light;
+    const revealing = revealAt < 1 || !cells || smearing;
+    const finish = searching ? searchStrokes() : revealing ? programs.reveal : programs.light;
     applySurface(applyShared(finish.use(), light, skySpan), width, height, dpr)
       .int("uFlakes", snowfall ? 2 : 0)
       .int("uSnowfall", snowfall ? 1 : 0)
@@ -1972,6 +1996,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         .vec2("uCellOrigin", -CELL_MARGIN, -CELL_MARGIN)
         .ivec2("uCellCount", cells?.columns ?? 0, cells?.rows ?? 0);
     } else {
+      if (revealing) finish.int("uSmear", g.smearTex ? 2 : 0);
       finish.int("uStrokeColor", STROKE_COLOR_UNIT).int("uStrokeRelief", STROKE_RELIEF_UNIT).int("uStroked", cells ? 1 : 0);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2388,6 +2413,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     cellTable = null;
     mistTable = null;
     bladeTable = null;
+    bladeState = null;
     groundTable = null;
     probe = null;
     batch = null;
@@ -2582,6 +2608,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       releaseCellTable();
       releaseTable(bladeTable);
       bladeTable = null;
+      releaseTable(bladeState);
+      bladeState = null;
       releaseTable(groundTable);
       groundTable = null;
       if (inFlight) gl.deleteSync(inFlight);

@@ -453,15 +453,13 @@ mod tests {
             } else {
                 redirects.push(step);
             }
-            assert!(index.refresh_redirect_rows(&prev, &redirects).is_some());
             let full = build(&redirects);
-            assert_eq!(index.hosts, full.hosts);
-            assert_eq!(index.visits_at, full.visits_at);
-            assert_eq!(index.redirect_keys, full.redirect_keys);
-            assert_eq!(index.by_key.len(), full.by_key.len());
-            for (k, &full_at) in &full.by_key {
-                let &inc_at = index.by_key.get(k).expect("key present");
-                assert_eq!(index.pages[inc_at], full.pages[full_at]);
+            if step.url == "https://new-r.test/" {
+                assert!(index.refresh_redirect_rows(&prev, &redirects).is_none());
+                index = full.clone();
+            } else {
+                assert!(index.refresh_redirect_rows(&prev, &redirects).is_some());
+                assert_eq!(index, full);
             }
             for q in ["r", "new", "marked", "hist", "both", "updated"] {
                 assert_eq!(

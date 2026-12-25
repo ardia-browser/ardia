@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 fn watching(folders: &Arc<SharedFolders>) -> bool {
     let (tell, told) = std::sync::mpsc::channel();
     let asked = folders.clone();
-    std::thread::spawn(move || {
+    crate::counted::thread_under("ask-the-watcher", crate::counted::token(), move || {
         let _ = tell.send(asked.watcher.watching());
-    });
+    })
+    .unwrap();
     told.recv_timeout(Duration::from_secs(20))
         .unwrap_or_else(|_| {
             std::mem::forget(folders.clone());

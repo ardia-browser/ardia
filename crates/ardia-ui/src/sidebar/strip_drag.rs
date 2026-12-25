@@ -468,8 +468,19 @@ pub fn take_local_drop(window: &WindowId, now: Instant) -> Option<LocalDrop> {
 }
 
 impl LocalDrag {
+    fn moves_group(&self) -> bool {
+        self.from
+            .and_then(|from| self.slots.get(from))
+            .is_some_and(|slot| matches!(slot.kind, SlotKind::Group { .. }))
+    }
+
     fn tab_left(&self) -> f32 {
-        (self.pointer.0 - self.grab - self.origin_x).max(0.0)
+        let left = (self.pointer.0 - self.grab - self.origin_x).max(0.0);
+        if !self.moves_group() {
+            return left;
+        }
+        let end = self.slots.last().map_or(0.0, |slot| slot.left + slot.width);
+        left.min(end - self.rail.drag_width)
     }
 }
 
@@ -614,7 +625,11 @@ fn update_local(
         drag.spot = None;
     } else {
         let sx = pointer.0 - drag.origin_x;
-        let (armed, next) = hold(drag, sx, now);
+        let (armed, next) = if drag.moves_group() {
+            (None, None)
+        } else {
+            hold(drag, sx, now)
+        };
         next_hold = next;
         if armed.is_some() {
             drag.at = drag.rail.home;

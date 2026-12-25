@@ -942,6 +942,34 @@ fn dragging_a_tab_to_the_end_of_a_crowded_strip_never_scrolls_it(cx: &mut TestAp
     );
 }
 
+#[gpui::test]
+fn a_group_moves_by_its_name_and_keeps_its_tabs(cx: &mut TestAppContext) {
+    let d = drops(cx);
+    let members = |browser: &Browser| {
+        browser
+            .state()
+            .group(d.outer.as_str())
+            .unwrap()
+            .tab_ids
+            .clone()
+    };
+    let kept = members(&d.browser);
+    mouse_drag(
+        &d.browser,
+        cx,
+        id_selector("strip-group", d.outer.as_str()),
+        id_selector("strip-tab", d.lead.as_str()),
+    );
+    assert!(
+        before(&d.browser, &d.g[0], &d.lead) && before(&d.browser, &d.g[3], &d.lead),
+        "the whole group passes the tab before it: {:?}",
+        order(&d.browser)
+    );
+    assert_eq!(members(&d.browser), kept);
+    let is_open = !d.browser.state().group(d.outer.as_str()).unwrap().collapsed;
+    assert!(is_open, "a drag is not a click");
+}
+
 fn rename_from_menu(browser: &Browser, cx: &mut TestAppContext, group: &GroupId) {
     let target = Some(crate::msg::RenameTarget::Group(group.clone()));
     browser.update(cx, |view, window, cx| {

@@ -2,6 +2,7 @@ use crate::primitives::controls::TabControl;
 use ardia_theme::tokens::SHADE;
 mod drag_snapshot;
 mod dragged_tab;
+mod group_drag;
 mod hit_area;
 mod insets;
 mod local_drop;
@@ -10,6 +11,7 @@ mod slots;
 mod widths;
 use drag_snapshot::{DragGeometry, OpenGroups, member_key};
 use dragged_tab::dragged_tab;
+use group_drag::{StripGroupDrag, group_backing, group_commit, lift_group};
 use hit_area::{chip_hit_outset, tile_hit_outset};
 use local_drop::local_commit;
 use peek::disarm_peek_at_edge;
@@ -2131,6 +2133,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
                     move || format!("strip-group:{id}")
                 })
                 .on_drop(group_drop(c, id))
+                .map(|this| lift_group(this, c, id))
                 .group(fill_group)
                 .absolute()
                 .left_0()
@@ -3709,6 +3712,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         keys.push(Some(NEW_TAB_SLOT.to_owned()));
     }
     let offsets = crate::sidebar::strip_motion::with(&c.window.id, |m| m.place(placed, &keys, now));
+    let mut lifted_group: Option<AnyElement> = None;
     let mut items: Vec<AnyElement> = Vec::new();
     let mut slot_index = 0usize;
     let reach = crate::primitives::virtual_list::OVERSCAN;
@@ -3816,6 +3820,20 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             continue;
         };
         let key = top_key(e).unwrap_or_default();
+        if matches!(e, Entry::Group { .. })
+            && crate::sidebar::strip_drag::hides_tab(&c.window.id, &TabId::new(key.as_str()))
+        {
+            let width = drawn.get(slot_index - 1).copied().unwrap_or_default();
+            items.push(
+                div()
+                    .flex_none()
+                    .w(px(width + GROUP_MARGIN_LEFT + GROUP_MARGIN_RIGHT))
+                    .h(px(STRIP_HEIGHT))
+                    .into_any_element(),
+            );
+            lifted_group = Some(group_backing(c, width, element));
+            continue;
+        }
         let is_hidden = matches!(e, Entry::Member(Member::Tab(id))
             if crate::sidebar::strip_drag::hides_tab(&c.window.id, id));
         let opacity = if is_hidden {
@@ -3952,6 +3970,22 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 local_commit(&drop_window, &drop_emit, w, cx);
             }
         })
+        .on_drag_move({
+            let window_id = c.window.id.clone();
+            move |event: &gpui::DragMoveEvent<StripGroupDrag>, w, _| {
+                let pointer = crate::scale::logical_point(event.event.position);
+                if crate::sidebar::strip_drag::local_moved(&window_id, pointer, motion_clock::now())
+                    .0
+                {
+                    w.refresh();
+                }
+            }
+        })
+        .on_drop({
+            let window_id = c.window.id.clone();
+            let emit = c.emit.clone();
+            move |_: &StripGroupDrag, w, cx| group_commit(&window_id, &emit, w, cx)
+        })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             menu_emit.send(
                 Msg::Menu(Some((MenuTarget::NewTab, event.position))),
@@ -4050,7 +4084,16 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 .children(
                     crate::sidebar::strip_drag::floating_tab(&c.window.id, now).and_then(|tab| {
                         let left = flare + dock_span(dock) + tab.left - scrolled - clip_shown;
-                        dragged_tab(c, &tab, left)
+                        lifted_group
+                            .map(|group| {
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(left - GROUP_MARGIN_LEFT))
+                                    .child(group)
+                                    .into_any_element()
+                            })
+                            .or_else(|| dragged_tab(c, &tab, left))
                     }),
                 )
                 .when(pinned, |this| {

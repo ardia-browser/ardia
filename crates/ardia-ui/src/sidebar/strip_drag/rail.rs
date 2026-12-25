@@ -5,7 +5,7 @@ use ardia_state::{GroupId, TabId};
 
 use super::{SlotKind, StripSlot, StripSnapshot, StripSpot};
 use crate::sidebar::drag_motion::{REST_PROGRESS, ROOM_OMEGA, Slide, critical};
-use crate::sidebar::strip_layout::{GAP, GROUP_TAIL_WIDTH};
+use crate::sidebar::strip_layout::{GAP, GROUP_MARGIN_LEFT, GROUP_MARGIN_RIGHT, GROUP_TAIL_WIDTH};
 
 const TAIL_PULL: f32 = 45.0;
 
@@ -87,6 +87,11 @@ impl Rail {
         let mut cells = Vec::new();
         let mut home = None;
         let mut drag_width = snapshot.default_width;
+        let mut margins = 0.0;
+        let moves_group = snapshot
+            .slots
+            .iter()
+            .any(|slot| matches!(slot.kind, SlotKind::Group { .. }) && is_source(slot, tab));
         for (slot_index, slot) in snapshot.slots.iter().enumerate() {
             let cell = |key: Option<&String>, part, left, width| Cell {
                 key: key.cloned(),
@@ -99,7 +104,12 @@ impl Rail {
             if is_source(slot, tab) {
                 home = Some(cells.len());
                 drag_width = slot.width;
-            } else if let Some((_, chip_width, members)) = open_members(slot) {
+                if moves_group {
+                    margins = GROUP_MARGIN_LEFT + GROUP_MARGIN_RIGHT;
+                }
+            } else if let Some((_, chip_width, members)) =
+                open_members(slot).filter(|_| !moves_group)
+            {
                 cells.push(cell(Some(&slot.key), Part::Chip, slot.left, chip_width));
                 for (index, member) in members.iter().enumerate() {
                     if member.is_tab(tab) {
@@ -120,7 +130,7 @@ impl Rail {
                 cells.push(cell(Some(&slot.key), Part::Whole, slot.left, slot.width));
             }
         }
-        let pitch = drag_width + GAP;
+        let pitch = drag_width + GAP + margins;
         for cell in cells.iter_mut().skip(home.unwrap_or(usize::MAX)) {
             cell.left -= pitch;
         }

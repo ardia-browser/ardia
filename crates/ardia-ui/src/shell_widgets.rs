@@ -1651,6 +1651,7 @@ pub fn shell_palette(p: &crate::look::Palette) -> ardia_shell::ThemePalette {
     let mut palette = ardia_shell::ThemePalette::empty();
     for (name, color) in [
         ("background", p.card),
+        ("pane", p.theme_panel.blend(p.card)),
         ("surface", p.panel),
         ("surface-hover", p.row_hover),
         ("selected", p.row_selected),
@@ -1726,6 +1727,7 @@ mod tests {
             let palette = shell_palette(&p);
             assert_eq!(palette.get("selection"), Some(p.selection));
             assert_eq!(palette.get("selected"), Some(p.row_selected));
+            assert_eq!(palette.get("pane").map(|pane| pane.a), Some(1.0));
             for name in ardia_shell::ThemePalette::TOKENS {
                 assert!(palette.get(name).is_some(), "{name}");
             }

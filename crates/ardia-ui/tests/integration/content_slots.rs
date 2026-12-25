@@ -216,3 +216,32 @@ fn plugin_page_actions_require_the_active_tab_and_a_live_contribution(cx: &mut T
     cx.update(|cx| handle.dispose(cx));
     assert!(!show(cx, &active));
 }
+
+#[gpui::test]
+fn a_page_a_plugin_replaces_keeps_the_panes_rounded_corners(cx: &mut TestAppContext) {
+    let opened = Opened::launch(cx, WindowKind::Main, "https://example.org/", |_| {});
+    let page = opened.drawn(cx, "page");
+    let paint = gpui::rgba(0x1ec81eff);
+    let square_fill = |mode| {
+        Contribution::new("viewer", SlotId::ContentRoot, mode, move |_, _| {
+            div().size_full().bg(paint).into_any_element()
+        })
+    };
+    let handle = cx.update(|cx| chrome_slots::register(square_fill(Composition::Replace), cx));
+    opened.settle(cx);
+    opened.visual(cx).update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let pane = page.scale(window.scale_factor());
+        let clip = window
+            .rendered_scene()
+            .polychrome_sprites
+            .iter()
+            .find(|sprite| sprite.tile.texture_id.index >= 0xF100_0000 && sprite.bounds == pane)
+            .copied()
+            .expect("the page is clipped as one piece");
+        assert!(clip.corner_radii.bottom_left.0 > 0.0);
+        assert!(clip.corner_radii.bottom_right.0 > 0.0);
+    });
+    cx.update(|cx| assert!(handle.dispose(cx)));
+}

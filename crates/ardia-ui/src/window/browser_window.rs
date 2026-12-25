@@ -5137,7 +5137,7 @@ impl BrowserWindowView {
                 .into_any_element();
         }
         let slot = |tab: &Arc<Tab>, rect, viewport| {
-            crate::content::slots::pane(chrome, &tab.id, stock(tab, rect, viewport))
+            crate::content::slots::pane(chrome, &tab.id, corners, stock(tab, rect, viewport))
         };
         match self.state.split_of(active.id.as_str()) {
             Some(split) => {

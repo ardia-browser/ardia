@@ -35,6 +35,7 @@ class SiteDeletionGuardTest {
             "https://news.example@evil.example/", "https://mail.news.example/", "https://evil.example/https://news.example/",
             "https://[::1]:8080/", "http://[::1]/", "http://localhost:3000/", "http://localhost:4000/", "https://www.example/", "https://example/",
             "https://www./", "https://www/", "https://www.www./",
+            "https://a.example ", "https://a.example", "https://a.example/",
         )
         for (held in pages) {
             pages.forEach { history.visit(it) }
@@ -47,9 +48,10 @@ class SiteDeletionGuardTest {
 
     @Test
     fun everyShortHostIsDeletedWithTheRowsThatShowIt() = withHistory { history ->
-        val pieces = listOf("www.", "a", ".", "\\", "@", ":1", "[", "]")
+        val pieces = listOf("www.", "a", ".", "\\", "@", ":1", "[", "]", " ")
         val hosts = generateSequence(listOf("")) { shorter -> shorter.flatMap { host -> pieces.map { host + it } } }.take(4).flatten()
-        val rows = hosts.map { "https://$it/" }.distinct().groupBy(::shownHost)
+        val rows = hosts.flatMap { listOf("https://$it", "https://$it/") }.distinct().groupBy(::shownHost)
+        assertEquals(listOf("https://a ", "https://a /"), rows.getValue("a ").take(2))
         assertTrue(rows.getValue("www").containsAll(listOf("https://www./", "https://www.www./")))
         rows.values.flatten().forEach { history.visit(it) }
         for ((host, pages) in rows) assertEquals("rows shown as $host: $pages", pages.size.toULong(), history.deleteSite(pages.first()))

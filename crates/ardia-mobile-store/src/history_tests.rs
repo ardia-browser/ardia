@@ -66,6 +66,10 @@ fn a_site_is_named_as_the_history_row_names_it() {
         ("https://www.www.www.example/", "www.example"),
         (r"https://a.example\@b.example/", "a.example"),
         ("https://./", ""),
+        ("https://a.example ", "a.example "),
+        ("https://a.example", "a.example"),
+        ("https://[::1]:8080/", "[::1]"),
+        ("about:blank#://a.example/", ""),
     ] {
         assert_eq!(site_of(url), site, "{url}");
     }

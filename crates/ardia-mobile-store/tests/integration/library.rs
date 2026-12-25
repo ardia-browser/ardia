@@ -637,6 +637,7 @@ fn deleting_a_site_takes_every_page_the_row_calls_by_that_name() {
         "https://evil.example/news.example/",
         "https://evil.example/?u=https://news.example/",
         "https://news%example/",
+        "https://news.example ",
         "https://news_example/",
     ];
     for start in of_site {

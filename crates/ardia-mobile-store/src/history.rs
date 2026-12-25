@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use ardia_omnibox::url::whole_host_of;
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::error::{StoreError, StoreResult};
@@ -279,8 +278,19 @@ pub fn delete_urls(
 }
 
 fn site_of(url: &str) -> String {
-    let before_backslash = url.split_once('\\').map_or(url, |(before, _)| before);
-    let host = whole_host_of(before_backslash);
+    if !keeps_url(url) {
+        return String::new();
+    }
+    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#', '\\']).next();
+    let authority = authority.unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = if host.starts_with('[') {
+        host.split_inclusive(']').next()
+    } else {
+        host.split(':').next()
+    };
+    let host = host.unwrap_or_default().to_lowercase();
     let host = host.trim_end_matches('.');
     let host = host.strip_prefix("www.").unwrap_or(host);
     host.strip_prefix("www.").unwrap_or(host).to_owned()

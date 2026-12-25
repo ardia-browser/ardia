@@ -13,16 +13,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -63,7 +71,20 @@ class SearchPullTest {
     private val host = Host()
     private val pull = SearchPull(CoroutineScope(Dispatchers.Unconfined), host)
     private val tops = mutableMapOf<String, Float>()
-    private lateinit var activity: ComponentActivity
+    private var opened: ActivityController<ComponentActivity>? = null
+    private val activity get() = opened!!.get()
+
+    private fun open() {
+        opened = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    }
+
+    @After
+    fun nothingIsLeftRunningForTheNextTest() {
+        if (opened == null) return
+        settle()
+        opened!!.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     @Test
     fun theThresholdsAreTheIPhones() {
@@ -83,7 +104,7 @@ class SearchPullTest {
     }
 
     private fun show(): Float {
-        activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        open()
         activity.setContent {
             Box(Modifier.fillMaxSize()) {
                 Column(Modifier.align(Alignment.BottomCenter).pullsDown(pull).fillMaxWidth().onGloballyPositioned { tops["panel"] = it.positionInRoot().y }) {
@@ -169,6 +190,26 @@ class SearchPullTest {
     fun aPullThatStartsOnTheSuggestionsFollowsTheFingerToo() {
         val rest = show()
         drag(rest + 100f, 100f) { assertFollowed(100f, rest) }
+    }
+
+    @Test
+    fun aDisplaySizeChangedWhileSearchIsOpenKeepsThePullAndItsThresholdsRight() {
+        var density by mutableStateOf(1f)
+        var dismissed = 0
+        val seen = mutableListOf<SearchPull>()
+        open()
+        activity.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density)) { seen += rememberSearchPull(1L) { dismissed += 1 } }
+        }
+        settle()
+        seen.last().drag(150f)
+        density = 3f
+        settle()
+        assertEquals("the pull under way is kept", 1, seen.distinct().size)
+        assertEquals(150f, seen.last().offset)
+        assertEquals(50f, seen.last().pull)
+        seen.last().release(0f)
+        assertEquals("50 dp is a short pull", 0, dismissed)
     }
 
     private enum class Step { Down, FarDown, Up, LetGo, Flick, KeyboardSettles, KeyboardIsGone, Closes }

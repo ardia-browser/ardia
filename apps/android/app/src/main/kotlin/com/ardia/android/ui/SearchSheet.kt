@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -437,19 +438,19 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
 }
 
 @Composable
-private fun rememberSearchPull(serial: Long, onDismiss: () -> Unit): SearchPull {
+internal fun rememberSearchPull(serial: Long, onDismiss: () -> Unit): SearchPull {
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
+    val screen by rememberUpdatedState(LocalDensity.current)
     val ime = WindowInsets.ime
     val window = LocalWindowInfo.current
     val keyboard = LocalSoftwareKeyboardController.current
     val haptic = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion by rememberUpdatedState(LocalReduceMotion.current)
     return remember(serial) {
         SearchPull(scope, object : SearchPullHost {
-            override val density get() = density.density
+            override val density get() = screen.density
             override val height get() = window.containerSize.height.toFloat()
-            override val keyboardRoom get() = ime.getBottom(density)
+            override val keyboardRoom get() = ime.getBottom(screen)
 
             override fun hideKeyboard() {
                 keyboard?.hide()
@@ -468,7 +469,7 @@ private fun rememberSearchPull(serial: Long, onDismiss: () -> Unit): SearchPull 
                 animate(from, to, animationSpec = BrowserMotion.returnSpec(reduceMotion)) { value, _ -> move(value) }
 
             override suspend fun keyboardBack(room: Int) {
-                withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) { snapshotFlow { ime.getBottom(density) }.first { it >= room } }
+                withTimeoutOrNull(SearchDismiss.KEYBOARD_RETURN_MILLIS) { snapshotFlow { ime.getBottom(screen) }.first { it >= room } }
             }
         })
     }

@@ -86,7 +86,7 @@ impl ReaderBook {
             })
     }
 
-    fn document(&self, tab: &TabId) -> u64 {
+    pub(crate) fn document(&self, tab: &TabId) -> u64 {
         self.documents.get(tab).copied().unwrap_or(0)
     }
 
@@ -263,20 +263,7 @@ impl AppCoordinator {
         self.wake();
     }
 
-    #[cfg(test)]
-    pub(crate) fn offer_reader(&self, tab: &TabId, available: bool) {
-        let url = self.store.snapshot().tab(tab.as_str()).unwrap().url.clone();
-        let document = self.bridge.lock().readers.document(tab);
-        self.settle_reader(
-            tab,
-            &url,
-            ReaderReport::default(),
-            Some(available),
-            document,
-        );
-    }
-
-    fn settle_reader(
+    pub(crate) fn settle_reader(
         &self,
         tab: &TabId,
         url: &str,

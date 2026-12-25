@@ -231,7 +231,7 @@ pub fn stores_greying(command: &str) -> bool {
 pub struct Greying {
     places: Vec<ItemEnabled>,
     sent: Vec<Option<bool>>,
-    queued: Vec<(usize, ItemEnabled)>,
+    changes: Vec<(usize, ItemEnabled)>,
 }
 
 impl Greying {
@@ -240,8 +240,8 @@ impl Greying {
         self.sent = vec![None; self.places.len()];
     }
 
-    pub fn queue(&mut self, available: &dyn Fn(&str, Option<&str>) -> bool) {
-        self.queued = self
+    pub fn compare(&mut self, available: &dyn Fn(&str, Option<&str>) -> bool) {
+        self.changes = self
             .places
             .iter()
             .zip(&self.sent)
@@ -264,7 +264,7 @@ impl Greying {
         set: impl FnOnce(&[ItemEnabled]) -> EngineResult<()>,
     ) -> EngineResult<()> {
         let (places, items): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.queued).into_iter().unzip();
+            std::mem::take(&mut self.changes).into_iter().unzip();
         if items.is_empty() {
             return Ok(());
         }

@@ -328,7 +328,7 @@ impl Shell {
         });
         let signature = (signature, shortcuts);
         if self.menus.signature == Some(signature) {
-            self.menus.greying.queue(&available);
+            self.menus.greying.compare(&available);
             self.menus.sync_key = Some(key);
             return;
         }
@@ -366,7 +366,7 @@ impl Shell {
                     return;
                 }
                 self.menus.greying.installed(&bar);
-                self.menus.greying.queue(&available);
+                self.menus.greying.compare(&available);
             }
             ShellMode::Standalone => {
                 cx.set_menus(gpui_menus(&bar));

@@ -363,8 +363,17 @@ fn reader_turns_on_in_the_menu_when_only_the_page_check_changed(cx: &mut gpui::T
     native.settle(&mut shell, cx);
     assert!(!native.shows("toggleReader", None));
     let marks = app.menu_marks(&app.shown_state());
+    let page = app
+        .store()
+        .snapshot()
+        .tab(world.front.as_str())
+        .unwrap()
+        .url
+        .clone();
     for available in [true, false] {
-        app.offer_reader(&world.front, available);
+        let report = crate::reader::ReaderReport::default();
+        let document = app.bridge.lock().readers.document(&world.front);
+        app.settle_reader(&world.front, &page, report, Some(available), document);
         native.settle(&mut shell, cx);
         assert_eq!(app.menu_marks(&app.shown_state()), marks);
         assert_eq!(native.installs, 1);

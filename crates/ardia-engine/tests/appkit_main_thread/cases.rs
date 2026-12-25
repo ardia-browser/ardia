@@ -1182,7 +1182,9 @@ mod appkit {
                 if arg.is_some() {
                     let others = (0..holder.numberOfItems())
                         .filter_map(|i| holder.itemAtIndex(i))
-                        .filter(|other| !other.isSeparatorItem() && other.title().to_string() != title);
+                        .filter(|other| {
+                            !other.isSeparatorItem() && other.title().to_string() != title
+                        });
                     for other in others {
                         ensure(other.isEnabled(), "only the asked argument changes")?;
                     }
@@ -1233,7 +1235,10 @@ mod appkit {
             for (menu, what) in [(&shown, "first"), (&inside, "inside")] {
                 let item = menu.itemAtIndex(0).ok_or(what)?;
                 ensure(item.title().to_string() == what, format!("found {what}"))?;
-                ensure(item.isEnabled() == enabled, format!("{what} enabled {enabled}"))?;
+                ensure(
+                    item.isEnabled() == enabled,
+                    format!("{what} enabled {enabled}"),
+                )?;
             }
         }
         Ok(())

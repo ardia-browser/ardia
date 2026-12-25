@@ -2596,8 +2596,9 @@ impl SettingsWindowView {
             .into_any_element()
     }
 
-    fn toolbar(&self) -> AnyElement {
+    fn toolbar(&self, window: &Window) -> AnyElement {
         let p = self.look.p;
+        let title_inset = search_field::title_inset(window);
         div()
             .id("settings-toolbar")
             .debug_selector(|| "settings-toolbar".into())
@@ -2637,8 +2638,8 @@ impl SettingsWindowView {
                     .apply(div())
                     .debug_selector(|| "settings-title".into())
                     .absolute()
-                    .left(px(TITLEBAR * 2.))
-                    .right(px(TITLEBAR * 2.))
+                    .left(px(title_inset))
+                    .right(px(title_inset))
                     .h_full()
                     .flex()
                     .items_center()
@@ -2752,7 +2753,7 @@ impl SettingsWindowView {
                     .bg(p.canvas())
                     .relative()
                     .child(self.rebuilt_pane(cx))
-                    .child(self.toolbar()),
+                    .child(self.toolbar(window)),
             )
             .when_some(self.clean_up_sheet, |this, (unit, invalid)| {
                 this.child(panes::clean_up_sheet(self, unit, invalid))
@@ -2766,12 +2767,10 @@ impl SettingsWindowView {
                 this.child(panes::rename_sheet(self))
             })
             .children(containers::sheet(self))
-            .children(caption_buttons::caption_buttons(
-                ardia_theme::layout::lights::SETTINGS_CENTER,
+            .children(crate::window::utility_captions::caption_buttons(
+                lights::SETTINGS_CENTER,
                 &p,
-                caption_buttons::platform(),
-                caption_buttons::maximized_for_buttons(caption_buttons::platform(), window),
-                caption_buttons::WindowFrame::of(window, window.is_fullscreen()),
+                window,
                 caption_buttons::removes_the_window(),
             ))
             .children(subpages::sheet(self, cx))

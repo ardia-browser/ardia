@@ -23,6 +23,7 @@ use gpui::{
     ParentElement, SharedString, Styled, div, prelude::*,
 };
 
+use crate::little_ardia::dropdown_reach;
 use crate::look::Look;
 use crate::msg::Msg;
 use crate::omnibox::frame::{
@@ -240,7 +241,7 @@ pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
         }
         Variant::Floating => centred_frame(c.layout.card, width),
         Variant::Dropdown => match dropdown_anchor(c) {
-            Some(anchor) => dropdown_frame(anchor, c.layout.trailing, width),
+            Some(anchor) => dropdown_frame(anchor, c.layout.trailing, dropdown_reach(c)),
             None => centred_frame(c.layout.card, width),
         },
         Variant::Panel => {

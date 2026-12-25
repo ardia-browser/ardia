@@ -76,9 +76,14 @@ fn a_square_little_ardia_window_keeps_its_card_inset_trailing_edge(cx: &mut Test
     let profile = visual
         .debug_bounds("little-profile")
         .expect("profile button");
+    let buttons = crate::window::utility_captions::corner_room(
+        crate::window::caption_buttons::platform(),
+        crate::window::caption_buttons::WindowFrame::OWN,
+    );
     assert_eq!(
         width - profile.right(),
-        px(crate::little_ardia::small_chrome::SMALL_INSET)
+        px(crate::little_ardia::small_chrome::SMALL_INSET.max(buttons)),
+        "the bar ends at the card's inset, or before the window's own buttons"
     );
 }
 

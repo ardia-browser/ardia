@@ -355,6 +355,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const bar = document.querySelector<HTMLElement>("[data-bar]");
   const tones = new TextTones(hero, reducedMotion, (tone) => {
     hero.dataset.sky = tone;
+    if (bar) bar.dataset.sky = tone;
   });
   let probe: ColorProbe | null = null;
   let tonesFromScene = false;

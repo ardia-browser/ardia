@@ -365,6 +365,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.apply_tab_settings(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
+        self.tell_open_pages_link_keys(&state, engine.as_ref());
         self.place_adopted_extension_tabs();
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);

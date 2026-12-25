@@ -15,9 +15,9 @@ pub use platform::{
     held_count, held_in_store, history_save_scheduled, history_saved_by, hold_retiring, holds,
     is_held_in_fullscreen, is_in_fullscreen, keep_copied_history, live_tab_for, load, open,
     open_blocked, pages_before, picture, popup_decisions_waiting, profile_of, recolor_backdrop,
-    release_retiring, reload, resolve_external, retiring_tabs, retiring_view, set_history_dir,
-    set_muted, set_visible, set_zoom, shown_in_window, stop, stop_capture, stop_finding, view,
-    view_has_fullscreen_window, when_fullscreen_exits, zoom_step,
+    release_retiring, reload, resolve_external, retiring_tabs, retiring_view, run_bookmarklet,
+    set_history_dir, set_muted, set_visible, set_zoom, shown_in_window, stop, stop_capture,
+    stop_finding, view, view_has_fullscreen_window, when_fullscreen_exits, zoom_step,
 };
 
 pub static FRAUD_WARNINGS: std::sync::atomic::AtomicBool =
@@ -208,6 +208,14 @@ pub fn evaluate_body(code: &str) -> String {
     format!(
         "return await new Promise((resolve) => {{ const post = (kind, json) => {{ if (kind === \"result\") resolve(json); }}; setTimeout(() => resolve(null), {EVALUATE_TIMEOUT_MS}); try {{\n{code}\n}} catch (e) {{ resolve(null); }} }});"
     )
+}
+
+pub fn bookmarklet_body(script: &str) -> String {
+    format!("(() => {{\n{script}\n}})(); void 0;")
+}
+
+pub fn takes_bookmarklets(url: &str) -> bool {
+    url == "about:blank" || url.starts_with("http://") || url.starts_with("https://")
 }
 
 pub fn is_web_scheme(scheme: &str) -> bool {

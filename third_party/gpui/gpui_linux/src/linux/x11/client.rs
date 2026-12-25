@@ -260,7 +260,7 @@ pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 
 impl X11ClientState {
     fn note_active(&mut self, window: xproto::Window) {
-        if !self.floating_windows.contains(&window) {
+        if !self.is_temporary(window) {
             self.last_active_window = Some(window);
             if self
                 .windows
@@ -282,8 +282,17 @@ impl X11ClientState {
         crate::linux::toplevel_role::floating_parent(
             self.keyboard_focused_window,
             self.last_active_window,
-            |window| self.floating_windows.contains(window),
+            |window| self.is_temporary(*window),
         )
+    }
+
+    fn is_temporary(&self, window: xproto::Window) -> bool {
+        self.floating_windows.contains(&window) || self.is_popup(window)
+    }
+
+    fn is_popup(&self, window: xproto::Window) -> bool {
+        let window = self.windows.get(&window);
+        window.is_some_and(|window| window.window.popup_keyboard.is_some())
     }
 }
 
@@ -1396,11 +1405,26 @@ impl X11Client {
                 }
             }
             Event::XinputFocusIn(event) => {
-                self.get_window(event.event)?
-                    .native_views
-                    .move_keys_off_window(event.time);
+                let window = self.get_window(event.event)?;
+                window.native_views.move_keys_off_window(event.time);
+                if let Some(keyboard) = &window.popup_keyboard {
+                    keyboard.focused_at.set(event.time);
+                }
+            }
+            Event::XinputFocusOut(event)
+                if !matches!(
+                    event.mode,
+                    xinput::NotifyMode::GRAB | xinput::NotifyMode::UNGRAB
+                ) =>
+            {
+                crate::fast::x11_keyboard_loss::popup_lost_keyboard(event.time);
             }
             Event::FocusIn(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
+            Event::FocusIn(event) | Event::FocusOut(event)
+                if matches!(
+                    event.mode,
+                    xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB
+                ) && self.0.borrow().is_popup(event.event) => {}
             Event::FocusOut(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) => {
                 let Some(window) = self.get_window(event.event) else {
@@ -1680,6 +1704,14 @@ impl X11Client {
                     .borrow_mut()
                     .fast_unseen_presses
                     .raw_pressed(event.detail);
+                if crate::fast::x11_unseen_presses::WHEEL_BUTTONS.contains(&event.detail) {
+                    return Some(());
+                }
+                for window in self.0.borrow().windows.values() {
+                    if let Some(keyboard) = &window.window.popup_keyboard {
+                        keyboard.pressed_somewhere(&window.window.native_views);
+                    }
+                }
             }
             Event::XinputButtonRelease(event) => {
                 let window = self

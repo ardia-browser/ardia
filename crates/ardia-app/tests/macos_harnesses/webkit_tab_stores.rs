@@ -31,6 +31,7 @@ mod macos {
     const CHROMIUM: &str = "http://localhost:9/";
     const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; document.documentElement.dataset.load = load;</script>";
     const LIVE_RETITLES: u32 = 8;
+    const GREETING_PAGE: &str = "<title>Waiting</title><script>const greet = (name) => { document.title = `Hello ${name}`; };</script>";
     const SHOP_PAGE: &str = "<title>Shop</title><link rel=\"icon\" href=\"/shop.png\"><script>addEventListener(\"pageshow\", (event) => { if (event.persisted) { document.title = \"Shop again\"; history.pushState({}, \"\", \"/shop/item\"); } });</script>";
 
     struct Harness {
@@ -566,6 +567,7 @@ mod macos {
                             "<title>opener</title><script>window.open(\"/popup\");</script>"
                         }
                         "/live" => LIVE_PAGE,
+                        "/greets" => GREETING_PAGE,
                         "/shop" => SHOP_PAGE,
                         _ => "<title>page</title>",
                     };
@@ -635,6 +637,47 @@ mod macos {
             "closing the page answers its waiting pop-up decision instead of leaving it parked",
             page::popup_decisions_waiting() == 0,
         );
+    }
+
+    fn a_bookmarklet_runs_in_a_webkit_pages_own_world(run: &mut Run) {
+        let h = Harness::new();
+        let base = serve();
+        h.app
+            .set_website_engine(&format!("{base}/"), Some(PageEngine::Webkit));
+        let tab = h.new_tab(&format!("{base}/greets"));
+        let titled = |title: &str| until(&h, 5, || title_of(&tab).as_deref() == Some(title));
+        let open = |bookmarklet: &str| {
+            h.app.send(ardia_ui::host::HostCommand::RunBookmarklet(
+                tab.clone(),
+                bookmarklet.to_owned(),
+            ));
+            h.pump();
+        };
+        run.check(
+            "the greeting page opens in WebKit",
+            titled("Waiting") && page::has(&tab),
+        );
+        open("javascript:greet(%22there%22)");
+        run.check(
+            "a bookmarklet calls the WebKit page's own function",
+            titled("Hello there"),
+        );
+        let counting =
+            "javascript:const n = (window.runs || 0) + 1; window.runs = n; greet(n) // counts";
+        open(counting);
+        let first = titled("Hello 1");
+        open(counting);
+        run.check(
+            "a bookmarklet with its own const and a comment at its end runs again on the same page",
+            first && titled("Hello 2"),
+        );
+        open("javascript:missing.call()");
+        open("javascript:greet(%22again%22)");
+        run.check(
+            "a bookmarklet that fails doesn't keep the next one from running",
+            titled("Hello again"),
+        );
+        page::close(&tab);
     }
 
     fn a_private_tab_closed_right_after_loading_writes_no_tab_history(run: &mut Run) {
@@ -1150,6 +1193,7 @@ mod macos {
         a_popup_held_in_another_profiles_store_opens_fresh_in_the_tabs_store(&mut run);
         a_close_the_webkit_page_queued_before_a_switch_to_chromium_leaves_the_tab_open(&mut run);
         a_closing_page_answers_its_waiting_popup_decision(&mut run);
+        a_bookmarklet_runs_in_a_webkit_pages_own_world(&mut run);
         a_private_tab_closed_right_after_loading_writes_no_tab_history(&mut run);
         a_webkit_page_that_retitles_itself_keeps_one_history_visit_per_load(&mut run);
         an_in_page_visit_after_back_from_the_cache_keeps_the_sites_icon(&mut run);

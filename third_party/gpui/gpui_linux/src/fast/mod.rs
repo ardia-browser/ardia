@@ -26,8 +26,11 @@ pub(crate) mod x11_borrowed_keys;
 pub(crate) mod x11_compositor;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_focus;
+pub(crate) mod x11_keyboard_loss;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_pointer_exit;
+#[cfg(feature = "x11")]
+pub(crate) mod x11_popup_keyboard;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_scale;
 #[cfg(feature = "x11")]

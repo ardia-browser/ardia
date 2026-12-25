@@ -490,6 +490,25 @@ fn a_relaunch_in_the_same_pump_as_the_last_window_closing_opens_a_window(
 }
 
 #[gpui::test]
+fn the_search_bar_keeps_the_global_shortcuts_that_close_it(cx: &mut gpui::TestAppContext) {
+    let ids = ardia_state::ids::IdGen::with_launch("search-bar-in-front");
+    let app = crate::AppCoordinator::new(
+        std::sync::Arc::new(crate::test_fixtures::fresh_store(ids)),
+        std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+        crate::CoordinatorConfig::default(),
+    );
+    let bar = cx
+        .update(|cx| ardia_ui::little_search::open(app, true, cx))
+        .expect("the search bar opens");
+    let window = cx
+        .add_empty_window()
+        .update(|window, _| window.window_handle());
+
+    assert!(!super::in_front(Some(bar)));
+    assert!(super::in_front(Some(window)));
+}
+
+#[gpui::test]
 fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::TestAppContext) {
     use std::sync::Arc;
 

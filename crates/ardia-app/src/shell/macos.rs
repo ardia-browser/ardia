@@ -189,7 +189,7 @@ impl Shell {
         });
     }
 
-    pub(super) fn note_app_active(_: &AppCoordinator, _: bool) {}
+    pub(super) fn note_app_active(_: &AppCoordinator, _: bool, _: bool) {}
 
     pub(super) fn ask_about_quitting_with_downloads(
         &mut self,

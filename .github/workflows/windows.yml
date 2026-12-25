@@ -645,7 +645,7 @@ jobs:
           builds=("app:$!")
           verifier="$RUNNER_TEMP/win-verify/ardia-update-verify.exe"
           if [[ "$VERIFIER_READY" != true ]]; then
-            pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/win-verify" >"$work/verify.log" 2>&1 &
+            CARGO_INCREMENTAL=0 pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/win-verify" >"$work/verify.log" 2>&1 &
             builds+=("verify:$!")
           fi
           failed=0

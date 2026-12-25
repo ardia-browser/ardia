@@ -3836,6 +3836,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(rust.fallback_cache_prefix, cpu === "x64" ? prefix + "-pax" : prefix);
     assert.equal(rust.cache_prefix, prefix + "-pax" + (cpu === "x64" ? "${{ inputs.version == '' && '-inc' || '' }}" : ""));
     assert.equal(env.CARGO_INCREMENTAL, cpu === "x64" ? "${{ inputs.version != '' && '0' || '1' }}" : "0", "a release never builds incrementally");
+    assert.match(steps.find((step) => step.id === "build").run, /^ +CARGO_INCREMENTAL=0 pwsh .*update-verify\.ps1/m, "a release can restore the verifier this job caches");
     assert.equal(rust.toolchain_started, "true");
     assert.equal(rust.toolchain, "${{ steps.windows-rust.outputs.channel }}");
     const launch = steps.findIndex((step) => step.id === "windows-rust");

@@ -366,7 +366,7 @@ fn check_container_after_a_kill(computer: &Computer, case: &str) -> bool {
 #[test]
 fn a_kill_at_any_step_keeps_a_deleted_container_whole_or_leaves_nothing_of_it() {
     let _scope = ControlScope::isolated();
-    for shared in shared_or_not() {
+    for shared in [false, true] {
         let (mut kept, mut gone) = (0, 0);
         for first in 0.. {
             let mut first_ended = false;
@@ -434,7 +434,7 @@ fn a_container_whose_deletion_fails_once_goes_at_the_next_launch() {
             vec!["Some data of “Personal” will be deleted when you restart Ardia".to_owned()],
         ),
     ] {
-        for shared in shared_or_not() {
+        for shared in [false, true] {
             let case = format!("{answer:?}, shared {shared}");
             let computer = Computer::new(shared);
             let deleted = computer.containers[0].clone();

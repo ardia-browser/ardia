@@ -96,7 +96,8 @@ export function seedProblems(storage, assets, keys) {
   const problems = [];
   if (typeof storage.version !== "string" || !storage.version) problems.push("no version");
   for (const key of keys) if (typeof storage[key] !== "string" || !storage[key]) problems.push(`no ${key}`);
-  if (typeof storage[keys[0]] === "string" && storage[keys[0]] && !storage[keys[0]].includes("builtFrom")) problems.push("the saved engine doesn't name the lists it was built from, so uBlock Origin would ignore it");
+  const mainKey = keys.find((key) => key.endsWith("Main")) ?? keys[0];
+  if (typeof storage[mainKey] === "string" && storage[mainKey] && !storage[mainKey].includes("builtFrom")) problems.push("the saved engine doesn't name the lists it was built from, so uBlock Origin would ignore it");
   const ignored = unregistered(storage, keys).filter((key) => !key.startsWith("cache/compiled/"));
   if (ignored.length) problems.push(`the asset cache registry doesn't list ${ignored.join(", ")}, so uBlock Origin would ignore it`);
   const selected = storage.selectedFilterLists;
@@ -238,10 +239,13 @@ const STORAGE_SUMMARY = `(async () => {
   const [storage, parts] = [await chrome.storage.local.get(null), await cache.loadSnapshot()];
   return JSON.stringify({ ready: true, version: storage.version ?? null, parts: parts.length, unregistered: (${unregistered})(storage), bytes: JSON.stringify(storage).length });
 })()`;
-const STORAGE_DUMP = (keys) => `(async () => {
+export const STORAGE_DUMP = (keys) => `(async () => {
   const [{ default: cache }, { serialize }] = await Promise.all([import("/js/cachestorage.js"), import("/js/s14e-serializer.js")]);
   const [storage, parts] = [await chrome.storage.local.get(null), await cache.loadSnapshot()];
-  for (const [i, part] of parts.entries()) storage[${JSON.stringify(keys)}[i]] = serialize(part, { compress: true });
+  for (const [i, part] of parts.entries()) {
+    const key = ${JSON.stringify(keys)}[i];
+    storage[key] = serialize(part, { compress: !key.endsWith("Main") });
+  }
   return JSON.stringify({ env: vAPI.webextFlavor.env, storage });
 })()`;
 

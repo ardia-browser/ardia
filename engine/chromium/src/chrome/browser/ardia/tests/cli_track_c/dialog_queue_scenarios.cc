@@ -306,6 +306,31 @@ void TestATabThatGoesAwayEndsItsDialogsAndStopsWatching() {
   assert(content::DevToolsAgentHost::observers.empty());
 }
 
+void TestAPageThatClosesItsTabWhenAnsweredLeavesNothingToTouch() {
+  base::OneShotTimer::ClearAll();
+  content::WebContents contents{1};
+  auto host = std::make_unique<DialogHost>(&contents, OwnedTabDefaultInterceptorPolicy());
+  int answers = 0;
+  auto answered = [&host, &answers](bool accepted, const std::u16string&) {
+    assert(!accepted);
+    if (++answers > 1) return;
+    for (const CapturedDialog& kept : host->dialogs_) {
+      assert(kept.answered && kept.resolution == "client_gone");
+    }
+    host.reset();
+  };
+  for (int i = 0; i < 3; ++i) {
+    host->HandleDialog("confirm", "Proceed?", "", "https://a.example/",
+                       [&answered](bool accepted, const std::u16string& text) {
+                         answered(accepted, text);
+                       });
+  }
+  content::DevToolsAgentHost::Detach(contents);
+  assert(!host && answers == 3);
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(kDefaultDialogTimeoutMs));
+  assert(answers == 3 && content::DevToolsAgentHost::observers.empty());
+}
+
 }
 
 int main() {
@@ -313,6 +338,7 @@ int main() {
   ardia::TestTheLastClientTakesItsDialogsAlong();
   ardia::TestARuleSentBackUnchangedKeepsTheDialogOpen();
   ardia::TestATabThatGoesAwayEndsItsDialogsAndStopsWatching();
+  ardia::TestAPageThatClosesItsTabWhenAnsweredLeavesNothingToTouch();
   ardia::TestAnAnswerEndsOnlyTheNewestDialog();
   std::cout << "track c dialog queue scenarios passed\n";
   return 0;

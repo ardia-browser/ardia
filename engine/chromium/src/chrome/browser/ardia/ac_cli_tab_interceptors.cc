@@ -398,6 +398,8 @@ class TabInterceptorHost
     for (auto& [id, entry] : pending) {
       if (entry.timer) entry.timer->Stop();
       MarkAnswered(id, false, std::string(), reason);
+    }
+    for (auto& [id, entry] : pending) {
       if (entry.callback) std::move(entry.callback).Run(false, std::u16string());
     }
   }

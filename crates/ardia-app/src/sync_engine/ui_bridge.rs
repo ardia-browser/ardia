@@ -426,9 +426,12 @@ pub fn shutdown_saving_choices_by(
         }
         late
     };
-    let folders =
-        shared_folders(coordinator).map_or(Settled::DONE, |shared| shared.stop_by(deadline));
+    let shared = shared_folders(coordinator);
+    if let Some(shared) = &shared {
+        shared.stop();
+    }
     let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
+    let folders = shared.map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let came_back = !coordinator.bridge.lock().sync_init.choices.is_empty();
     choices_saved
         .settled(came_back)
@@ -812,6 +815,71 @@ mod deferred_choice_tests {
             })
             .unwrap();
         assert_eq!(history.strong_count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_quit_saves_sync_while_a_shared_folder_is_still_busy() {
+        use crate::shared_folders::round_tests::hold;
+        use std::time::{Duration, Instant};
+
+        let scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "busy-folder",
+        )));
+        let engine = SyncEngine::with_parts(
+            data.path(),
+            true,
+            store.clone(),
+            None,
+            Box::new(FileKeyStore::new(data.path())),
+            Arc::new(ardia_sync::vault::PlainFolders),
+            "busy-folder".into(),
+            Default::default(),
+        );
+        engine.prepare();
+        let app = AppCoordinator::new(
+            store.clone(),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        let folders = SharedFolders::new(data.path(), true, store, std::sync::Weak::new());
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.sync_engine = Some(engine.clone());
+            bridge.shared_folders = Some(folders.clone());
+        }
+        let at = shared.path().to_string_lossy();
+        let made = crate::shared_folders::create(&at, None, "Team Links").unwrap();
+        let (reached, release) = hold(&folders.after_save_snapshot);
+        let give_up = Duration::from_secs(20);
+        let carried = crate::control_scope::ControlScope::current();
+        let profile = ardia_state::ProfileId::new("default");
+        std::thread::scope(|threads| {
+            threads.spawn(|| folders.bind(&profile, "key", &made.path, Some(made.identity)));
+            reached.recv_timeout(give_up).unwrap();
+            assert!(engine.set_type_synced("history", false), "it saves so far");
+            let quit = threads.spawn(|| {
+                let _scope = carried.enter();
+                let deadline = Instant::now() + give_up * 3;
+                shutdown_saving_choices_by(&app, deadline, deadline)
+            });
+            let limit = Instant::now() + give_up;
+            let mut on = true;
+            let mut ended = false;
+            while !ended && Instant::now() < limit {
+                ended = !engine.set_type_synced("bookmarks", on);
+                on = !on;
+            }
+            let waits_for_the_folder = !quit.is_finished();
+            release.send(()).unwrap();
+            assert!(ended, "sync only ends after the shared folder");
+            assert!(waits_for_the_folder, "the folder's change isn't saved yet");
+            assert!(quit.join().unwrap().finished);
+        });
+        drop(scope);
     }
 
     #[test]

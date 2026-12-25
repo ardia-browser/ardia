@@ -67,6 +67,13 @@ public final class WebSession {
       if mediaPreferences != oldValue { nowPlaying?.update() }
     }
   }
+  @ObservationIgnored public var swipeNavigation: SwipeNavigationMode = .screenEdges {
+    didSet {
+      guard swipeNavigation != oldValue else { return }
+      for tab in tabs.values { tab.applySwipeNavigation(swipeNavigation) }
+      peek?.tab.applySwipeNavigation(swipeNavigation)
+    }
+  }
   @ObservationIgnored private var departingVideos: [() -> Void] = []
   @ObservationIgnored private var pictureInPictureReturn = PictureInPictureReturn()
   @ObservationIgnored private var appObservers: [any NSObjectProtocol] = []
@@ -337,6 +344,10 @@ public final class WebSession {
 
   public func setInsets(top: CGFloat, bottom: CGFloat) {
     liveTab?.setInsets(top: top, bottom: bottom)
+  }
+
+  public func expandBars() {
+    for tab in tabs.values { tab.expandBar() }
   }
 
   func configuration(isPrivate: Bool) -> WKWebViewConfiguration {

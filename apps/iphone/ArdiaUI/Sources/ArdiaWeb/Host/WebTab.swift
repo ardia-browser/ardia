@@ -614,6 +614,11 @@ public final class WebTab: NSObject {
     if state.scrollDirection != .up { state.scrollDirection = .up }
   }
 
+  func applySwipeNavigation(_ mode: SwipeNavigationMode) {
+    webView?.allowsBackForwardNavigationGestures = mode != .disabled
+    edgeSwipe?.apply(mode)
+  }
+
   private func ensureWebView() -> WKWebView? {
     if let webView { return webView }
     guard let session else { return nil }
@@ -633,10 +638,11 @@ public final class WebTab: NSObject {
     }
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
     let view = warm ?? WKWebView(frame: .zero, configuration: configuration)
+    let swipeMode = session.swipeNavigation
     view.overrideUserInterfaceStyle = session.pageStyle
     view.navigationDelegate = self
     view.uiDelegate = self
-    view.allowsBackForwardNavigationGestures = true
+    view.allowsBackForwardNavigationGestures = swipeMode != .disabled
     view.allowsLinkPreview = true
     view.isFindInteractionEnabled = true
     view.scrollView.delegate = self
@@ -652,7 +658,7 @@ public final class WebTab: NSObject {
     view.scrollView.refreshControl = refresh
     apply(insets, to: view, previousTop: 0)
     session.configureWebView?(view, isPrivate)
-    edgeSwipe = PastHistorySwipe(tab: self, view: view)
+    edgeSwipe = PastHistorySwipe(tab: self, view: view, mode: swipeMode)
     loadedView = view
     observe(view)
     installPinchToSummarize()

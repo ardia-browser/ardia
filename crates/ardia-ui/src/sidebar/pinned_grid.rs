@@ -111,7 +111,7 @@ pub const QUIET_LETTER_SCALE: f32 = 12.0 / 34.0;
 pub const ASLEEP_LETTER: f32 = 0.45;
 
 pub fn pin_grid(count: usize, inner_width: f32, balanced: bool) -> (usize, f32) {
-    let gap = sidebar::PINNED_TILE_GAP;
+    let gap = sidebar::pinned_tile_gap();
     let fit = (((inner_width + gap) / (MIN_TILE + gap)).floor() as usize).max(1);
     let count = count.max(1);
     let columns = if balanced {
@@ -191,7 +191,7 @@ impl GridFit {
 
 pub fn fitted_grid(count: usize, inner_width: f32, balanced: bool, scale: DeviceScale) -> GridFit {
     let (columns, width) = pin_grid(count, inner_width, balanced);
-    let gap = sidebar::PINNED_TILE_GAP;
+    let gap = sidebar::pinned_tile_gap();
     let height = sidebar::pinned_tile_height();
     if !scale.usable() {
         return GridFit {

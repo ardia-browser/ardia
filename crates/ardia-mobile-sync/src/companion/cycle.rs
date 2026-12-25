@@ -252,7 +252,7 @@ impl Companion {
         };
         c.ghosts.retain(|g| float(now) - g.since.0 < GHOST_MS);
         let scopes_before = c.scopes.len();
-        let seen_before: usize = c.scopes.values().map(|s| s.seen.len()).sum();
+        let seen_before = seen_by_device(c);
         let work = take_work(c);
         let outcome = scopes_run(c, &work, input, &mut run);
         put_work(c, &work);
@@ -260,8 +260,7 @@ impl Companion {
             self.clear_view();
             return Err(err.into());
         }
-        let scopes_changed = c.scopes.len() != scopes_before
-            || c.scopes.values().map(|s| s.seen.len()).sum::<usize>() != seen_before;
+        let scopes_changed = c.scopes.len() != scopes_before || seen_by_device(c) != seen_before;
         c.clock = Some(run.clock.last());
         forget_old_sends(c, float(now));
         let received = if input.retiring {
@@ -300,4 +299,17 @@ impl Companion {
         self.view_is_new(js_json(&serde_json::to_value(&view).unwrap_or(Value::Null)));
         Ok(view)
     }
+}
+
+fn seen_by_device(c: &CompanionState) -> std::collections::BTreeMap<String, i64> {
+    let mut out = std::collections::BTreeMap::new();
+    for scope in c.scopes.values() {
+        for (device, at) in &scope.seen {
+            let clamped = (*at).max(0);
+            out.entry(device.clone())
+                .and_modify(|prev: &mut i64| *prev = (*prev).max(clamped))
+                .or_insert(clamped);
+        }
+    }
+    out
 }

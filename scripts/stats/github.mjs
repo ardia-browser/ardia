@@ -18,13 +18,22 @@ export function readCache(file) {
 
 export const downloadsOf = (assets, ext) => assets.find((a) => a.name.endsWith(ext))?.downloads ?? 0;
 
+const APP_TAG = /^(?:nightly|v?\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
+const PAGE_SIZE = 100;
+
 export async function releaseDownloads() {
   const token = process.env.GH_TOKEN;
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, {
-    headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-  });
-  if (!res.ok) throw new Error(`GitHub: ${res.status} ${await res.text()}`);
-  return (await res.json()).map((release) => ({
+  const releases = [];
+  for (let page = 1, size = PAGE_SIZE; size === PAGE_SIZE; page += 1) {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=${PAGE_SIZE}&page=${page}`, {
+      headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error(`GitHub: ${res.status} ${await res.text()}`);
+    const batch = await res.json();
+    size = batch.length;
+    releases.push(...batch.filter((release) => APP_TAG.test(release.tag_name)));
+  }
+  return releases.map((release) => ({
     version: release.tag_name.replace(/^v/, ""),
     published: release.published_at ?? "",
     assets: release.assets.map((a) => ({ name: a.name, downloads: a.download_count })),
@@ -33,7 +42,7 @@ export async function releaseDownloads() {
 
 const githubQuery = (releases, after) => `{ repository(owner: "${REPO.split("/")[0]}", name: "${REPO.split("/")[1]}") { stargazerCount forkCount issues(states: OPEN) { totalCount }
   stargazers(last: 100) { edges { starredAt } }
-  releases(first: ${releases}${after ? `, after: "${after}"` : ""}, orderBy: { field: CREATED_AT, direction: DESC }) { pageInfo { endCursor }
+  releases(first: ${releases}${after ? `, after: "${after}"` : ""}, orderBy: { field: CREATED_AT, direction: DESC }) { pageInfo { endCursor hasNextPage }
     nodes { tagName isDraft isPrerelease publishedAt releaseAssets(first: 20) { nodes { name downloadCount } } } } } }`;
 const LIVE_RELEASES = 5;
 export async function github({ now, since }) {
@@ -62,7 +71,15 @@ export async function github({ now, since }) {
   const [repo, older, { views, referrers }] = await Promise.all([
     repoPromise,
     repoPromise.then((r) =>
-      cachedFor(RELEASES_CACHE, 3600e3, async () => ({ after: r.releases.pageInfo.endCursor, nodes: (await graphql(githubQuery(100, r.releases.pageInfo.endCursor))).releases.nodes })),
+      cachedFor(RELEASES_CACHE, 3600e3, async () => {
+        const nodes = [];
+        for (let page = r.releases.pageInfo; page.hasNextPage; ) {
+          const { releases } = await graphql(githubQuery(PAGE_SIZE, page.endCursor));
+          nodes.push(...releases.nodes);
+          page = releases.pageInfo;
+        }
+        return { nodes };
+      }),
     ),
     cachedFor(TRAFFIC_CACHE, 3600e3, async () => {
       const [views, referrers] = await Promise.all([rest("traffic/views"), rest("traffic/popular/referrers")]);
@@ -70,7 +87,7 @@ export async function github({ now, since }) {
     }),
   ]);
   const liveTags = new Set(repo.releases.nodes.map((r) => r.tagName));
-  const releases = { nodes: [...repo.releases.nodes, ...older.nodes.filter((r) => !liveTags.has(r.tagName))] };
+  const releases = { nodes: [...repo.releases.nodes, ...older.nodes.filter((r) => !liveTags.has(r.tagName))].filter((r) => APP_TAG.test(r.tagName)) };
   const starTimes = repo.stargazers.edges.map((e) => Date.parse(e.starredAt));
   const count = (release, ext) => downloadsOf(release.releaseAssets.nodes.map((a) => ({ name: a.name, downloads: a.downloadCount })), ext);
   const latest = releases.nodes.find((r) => !r.isDraft && !r.isPrerelease);

@@ -483,6 +483,13 @@ test("the labels the gate reads are the ones that re-run it", () => {
   for (const name of [gate.HOLD, gate.AI_REVIEW_WAIVED, gate.CODEX_WAIVED, gate.UI_APPROVED, "vouch:trusted", "vouch:unvouched", "vouch:denounced"]) assert.ok(land.includes(`"${name}"`), name);
 });
 
+test(".coderabbit.yaml enables automatic reviews for non-draft vouched or run-ci PRs", () => {
+  const config = YAML.parse(fs.readFileSync(path.resolve(__dirname, "..", "..", ".coderabbit.yaml"), "utf8"));
+  assert.equal(config.reviews?.auto_review?.enabled, true);
+  assert.equal(config.reviews?.auto_review?.drafts, false);
+  assert.deepEqual(config.reviews?.auto_review?.labels, ["vouch:trusted", "run-ci"]);
+});
+
 
 test("events map to the head and the pull requests they name", () => {
   assert.deepEqual(gate.eventTargets("pull_request_target", { pull_request: { number: 5, head: { sha: "s5" } } }), { sha: "s5", numbers: [5] });

@@ -597,7 +597,7 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
 - **No path leaves the device.** The record has the base name without hidden characters, never a folder or an address.
   The list of what was sent, with its addresses, stays in this device's own sync state (`localFiles`).
 - **What is sent.** PDF, PNG, JPEG, GIF, WebP, plain text and Markdown (kept as `.txt`), MP3, M4A, WAV, OGG, FLAC, MP4
-  and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle. The file goes once, as it was
+  and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle over all profiles. The file goes once, as it was
   then; a later change to it isn't sent while its tab stays on it.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
   `Library` (except iCloud Drive and CloudStorage), `AppData`, everything outside the home folder that isn't another
@@ -607,9 +607,10 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   is `SyncedFiles/<scope tag>/<file id>.<type>` in the data folder, readable only by the user, in an unloaded tab with
   the file's name. A file that isn't whole yet, or changed in the last 10
   minutes and doesn't authenticate, is tried again each cycle; after that one that doesn't match is refused for good.
-  A copy whose tab never reached a saved session, because Ardia crashed first, is delivered again.
+  A copy counts as delivered once the session holding its tab is saved; if Ardia crashes first, it is delivered again.
 - **Going away.** When the tab closes or leaves the file, or the profile stops syncing, its device deletes the record and
-  then the sealed file. Copies nobody has opened close; an opened copy stays, asleep or not. Closing a copy never reaches the sender. A
+  then the sealed file. A sealed file the storage won't delete is tried again each cycle, also for a profile that no
+  longer syncs. Copies nobody has opened close; an opened copy stays, asleep or not. Closing a copy never reaches the sender. A
   copy is deleted once no tab, pin or Reopen Closed Tab entry has had it for a day, so Back still finds it. A sealed file with no record is deleted after 30 days, and
   the records of a computer removed from sync are deleted by the others.
   Clean Up keeps the file synced while its tab is in Recently Cleaned, and two tabs on one file send it once.

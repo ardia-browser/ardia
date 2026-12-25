@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ardia_state::actions::{Action, ProfilePatch};
 use ardia_state::model::PageKind;
+use ardia_state::persistence::DataDir;
+use ardia_state::persistence::session::LoadOptions;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId};
 use ardia_sync_protocol::local_files::MAX_FILE_BYTES;
@@ -10,6 +13,7 @@ use url::Url;
 
 use super::local_files::{CACHE_FOLDER, cached_blob};
 use super::profile_scope;
+use super::rebase_tests::create_profile;
 use super::tests::{
     Mac, add_tab, cycle, folder_files, fresh_store, open_engine, open_win, paired, tmp,
 };
@@ -24,23 +28,26 @@ struct Pair {
     b: Mac,
 }
 
+fn sync_open_tabs(mac: &Mac, profile: &ProfileId) {
+    let patch = ProfilePatch {
+        sync_tabs: Some(true),
+        ..ProfilePatch::default()
+    };
+    mac.store
+        .dispatch(Action::UpdateProfile {
+            profile: profile.clone(),
+            patch,
+        })
+        .unwrap();
+    assert!(mac.engine.set_open_tabs_synced(profile, true));
+}
+
 fn pair() -> Pair {
     let (folder, a, b) = paired();
     let home = tmp();
     for mac in [&a, &b] {
         mac.engine.hooks.lock().home = Some(home.path().to_path_buf());
-        let profile = ProfileId::new("default");
-        let patch = ProfilePatch {
-            sync_tabs: Some(true),
-            ..ProfilePatch::default()
-        };
-        mac.store
-            .dispatch(Action::UpdateProfile {
-                profile: profile.clone(),
-                patch,
-            })
-            .unwrap();
-        assert!(mac.engine.set_open_tabs_synced(&profile, true));
+        sync_open_tabs(mac, &ProfileId::new("default"));
         add_tab(mac, "https://example.com/");
     }
     cycle(&[&a, &b, &a, &b]);
@@ -235,24 +242,126 @@ fn a_removed_device_leaves_no_file_records_behind() {
     assert_eq!(live(&p.b), 0);
 }
 
+fn crash_and_restart(p: &mut Pair, session: BrowserState) -> TempDir {
+    p.b.engine.shutdown();
+    p.b.store.abandon_unsaved(Duration::from_secs(20));
+    let data = tmp();
+    let (store, _) = BrowserStore::open(DataDir::new(data.path()), LoadOptions::default()).unwrap();
+    store.hold_saves();
+    store.replace(session);
+    p.b.store = std::sync::Arc::new(store);
+    p.b.engine = open_engine(p.b.data.path(), p.b.store.clone(), &p.b.name);
+    p.b.engine.hooks.lock().home = Some(p.home.path().to_path_buf());
+    data
+}
+
 #[test]
 fn a_crash_before_the_session_is_saved_delivers_the_file_again() {
     let mut p = pair();
     p.open(&p.file("a.pdf", PDF));
     cycle(&[&p.a]);
-    let saved_session = (*p.b.store.snapshot()).clone();
-    cycle(&[&p.b]);
-    assert_eq!(copies(&p.b).len(), 1);
-    for _ in 0..2 {
-        p.b.engine.shutdown();
-        let ids = ardia_state::ids::IdGen::with_launch("after-crash");
-        let store = BrowserStore::in_memory(saved_session.clone(), ids);
-        p.b.store = std::sync::Arc::new(store);
-        p.b.engine = open_engine(p.b.data.path(), p.b.store.clone(), &p.b.name);
-        p.b.engine.hooks.lock().home = Some(p.home.path().to_path_buf());
+    let session = (*p.b.store.snapshot()).clone();
+    for _ in 0..3 {
+        let _data = crash_and_restart(&mut p, session.clone());
         cycle(&[&p.b, &p.b]);
         assert_eq!(copies(&p.b).len(), 1);
     }
+    p.b.store.abandon_unsaved(Duration::from_secs(20));
+}
+
+#[test]
+fn a_copy_counts_as_delivered_only_once_its_session_is_saved() {
+    let mut p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a]);
+    let session = (*p.b.store.snapshot()).clone();
+    let _data = crash_and_restart(&mut p, session);
+    cycle(&[&p.b]);
+    let receipt = |p: &Pair, edit: &dyn Fn(&mut serde_json::Value)| {
+        let scope = scope(&p.b);
+        let mut doc = p.b.engine.doc.lock();
+        let ledger = &mut doc.extra["localFiles"][scope.as_str()]["received"];
+        let receipts = ledger.as_object_mut().unwrap();
+        let (_, receipt) = receipts.iter_mut().next().unwrap();
+        edit(receipt);
+        receipt["saved"].as_bool().unwrap()
+    };
+    receipt(&p, &|receipt| receipt["at"] = 1.into());
+    cycle(&[&p.b]);
+    assert!(!receipt(&p, &|_| {}), "a failing save is no save");
+    let (told, heard) = std::sync::mpsc::channel();
+    p.b.store.when_session_saved(move |saved| {
+        let _ = told.send(saved);
+    });
+    p.b.store.release_saves();
+    assert_eq!(heard.recv_timeout(Duration::from_secs(20)), Ok(true));
+    cycle(&[&p.b]);
+    assert!(receipt(&p, &|_| {}));
+}
+
+#[test]
+fn one_cycle_sends_and_opens_four_files_over_all_profiles() {
+    let p = pair();
+    let work = create_profile(&p.a.store, "Work");
+    cycle(&[&p.a, &p.b, &p.a, &p.b]);
+    let sync_id = p.a.engine.doc.lock().profiles[work.as_str()]
+        .sync_id
+        .clone();
+    let there = p.b.engine.add_remote_profile(&sync_id).unwrap();
+    for (mac, profile) in [(&p.a, &work), (&p.b, &there)] {
+        sync_open_tabs(mac, profile);
+        open_win(&mac.store, profile, Some("https://example.com/"));
+    }
+    cycle(&[&p.a, &p.b, &p.a, &p.b]);
+    for n in 0..4 {
+        let mine = p.file(&format!("mine {n}.pdf"), PDF);
+        p.open(&mine);
+        let bytes = format!("%PDF-1.7 work {n}");
+        let theirs = Url::from_file_path(p.file(&format!("work {n}.pdf"), bytes.as_bytes()));
+        open_win(&p.a.store, &work, Some(theirs.unwrap().as_str()));
+    }
+    let sent = || -> usize {
+        let doc = p.a.engine.doc.lock();
+        let ledgers = doc.extra["localFiles"].as_object().unwrap();
+        let sent = ledgers
+            .values()
+            .map(|l| l["sent"].as_object().unwrap().len());
+        sent.sum()
+    };
+    cycle(&[&p.a]);
+    assert_eq!(sent(), 4);
+    cycle(&[&p.a]);
+    assert_eq!(sent(), 8);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 4);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 8);
+}
+
+#[test]
+fn a_file_the_storage_wont_delete_is_tried_again_after_the_profile_stops() {
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a]);
+    let blob = p.blobs().remove(0);
+    let bytes = std::fs::read(&blob).unwrap();
+    std::fs::remove_file(&blob).unwrap();
+    std::fs::create_dir(&blob).unwrap();
+    std::fs::write(blob.join("in the way"), "x").unwrap();
+    assert!(
+        p.a.engine
+            .set_profile_synced(&ProfileId::new("default"), false)
+    );
+    cycle(&[&p.a, &p.a]);
+    std::fs::remove_dir_all(&blob).unwrap();
+    std::fs::write(&blob, bytes).unwrap();
+    cycle(&[&p.a]);
+    assert!(p.blobs().is_empty());
+    let doc = p.a.engine.doc.lock();
+    assert!(!doc.profiles["default"].extra.contains_key("retire"));
+    assert!(
+        !doc.extra.contains_key("localFiles") || doc.extra["localFiles"] == serde_json::json!({})
+    );
 }
 
 #[test]

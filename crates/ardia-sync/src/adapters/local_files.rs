@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ardia_state::actions::Action;
 use ardia_state::model::{PageKind, TabPage};
@@ -22,7 +23,6 @@ use crate::local_files::{LocalFiles, Received, Refusal, blobs_in_use, cached_blo
 
 pub const LOCAL_FILE: &str = "lfile:";
 const LEDGER: &str = "localFiles";
-const SESSION_SAVED_MS: i64 = 60_000;
 const MOST_FILES: usize = 20;
 const MOST_PER_CYCLE: usize = 4;
 
@@ -43,7 +43,23 @@ struct Receipt {
 }
 
 #[derive(Default)]
-struct OpenedThisLaunch(HashSet<String>);
+struct OpenedThisLaunch(HashMap<String, Arc<AtomicBool>>);
+
+pub struct Round<'a> {
+    files: LocalFiles<'a>,
+    sends: usize,
+    copies: usize,
+}
+
+impl<'a> Round<'a> {
+    pub fn new(files: LocalFiles<'a>) -> Round<'a> {
+        Round {
+            files,
+            sends: MOST_PER_CYCLE,
+            copies: MOST_PER_CYCLE,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Sent {
@@ -75,8 +91,13 @@ fn keep_ledger(cx: &CycleContext, scope: &str, ledger: &Ledger) {
     });
 }
 
-pub fn forget(cx: &CycleContext, scope: &str) {
-    keep_ledger(cx, scope, &Ledger::default());
+pub fn retired(cx: &CycleContext, scope: &str) -> bool {
+    let owed = Ledger {
+        withdrawn: ledger_of(cx, scope).withdrawn,
+        ..Ledger::default()
+    };
+    keep_ledger(cx, scope, &owed);
+    owed.withdrawn.is_empty()
 }
 
 fn to_value(record: &FileRecord, device: &str) -> Value {
@@ -228,7 +249,8 @@ fn takes_part(cx: &CycleContext, profile: &ProfileId, files: &LocalFiles) -> boo
     files.vault.carries_files() && mode(cx, profile) == Mode::On
 }
 
-pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, files: &LocalFiles, on: bool) {
+pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Round, on: bool) {
+    let Round { files, sends, .. } = round;
     let mut ledger = ledger_of(cx, scope);
     let on = on && takes_part(cx, profile, files);
     let state = cx.host.state();
@@ -263,14 +285,13 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, files: &LocalFi
         .into_iter()
         .filter(|url| !ledger.sent.contains_key(url) && !ledger.refused.contains(url))
         .collect();
-    let mut read = 0;
     for url in waiting {
-        if read == MOST_PER_CYCLE || ledger.sent.len() >= MOST_FILES {
+        if *sends == 0 || ledger.sent.len() >= MOST_FILES {
             break;
         }
         match files.send(scope, &url) {
             Ok(record) => {
-                read += 1;
+                *sends -= 1;
                 ardia_telemetry::counts::count("sync_files_sent");
                 let sent = Sent {
                     blob: record.blob.clone(),
@@ -280,7 +301,7 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, files: &LocalFi
             }
             Err(Refusal::TryLater) => {}
             Err(refusal) => {
-                read += 1;
+                *sends -= 1;
                 ardia_telemetry::counts::count("sync_files_kept_here");
                 if let Refusal::TooLarge(name) = refusal {
                     say_too_large(cx, profile, &name);
@@ -315,21 +336,33 @@ fn open_copy(cx: &CycleContext, profile: &ProfileId, name: &str, url: &str, now:
         .unwrap_or(false)
 }
 
-fn redeliver_unsaved(cx: &CycleContext, ledger: &mut Ledger, now: i64) {
+fn redeliver_unsaved(cx: &CycleContext, ledger: &mut Ledger) {
     let mut memory = cx.memory.lock();
     let opened = &memory.slot::<OpenedThisLaunch>(LEDGER).0;
     let kept = blobs_in_use(&cx.host.state());
     ledger.received.retain(|blob, receipt| {
-        let this_launch = opened.contains(blob);
         let in_use = kept.contains(blob);
-        let settled = now - receipt.at > SESSION_SAVED_MS;
-        receipt.saved |= if this_launch {
-            settled || !in_use
-        } else {
-            in_use
+        let this_launch = opened.get(blob);
+        receipt.saved |= match this_launch {
+            Some(saved) => saved.load(Ordering::Acquire) || !in_use,
+            None => in_use,
         };
-        receipt.saved || this_launch
+        receipt.saved || this_launch.is_some()
     });
+}
+
+fn note_opened(cx: &CycleContext, blobs: Vec<String>) {
+    if blobs.is_empty() {
+        return;
+    }
+    let saved = Arc::new(AtomicBool::new(false));
+    let told = saved.clone();
+    cx.host.store().when_session_saved(move |landed| {
+        told.fetch_or(landed, Ordering::AcqRel);
+    });
+    let mut memory = cx.memory.lock();
+    let opened = &mut memory.slot::<OpenedThisLaunch>(LEDGER).0;
+    opened.extend(blobs.into_iter().map(|blob| (blob, saved.clone())));
 }
 
 fn unread_copies(
@@ -379,16 +412,17 @@ pub fn receive(
     cx: &CycleContext,
     profile: &ProfileId,
     scope: &str,
-    files: &LocalFiles,
+    round: &mut Round,
     synced: Option<&ScopeState>,
     on: bool,
 ) {
+    let Round { files, copies, .. } = round;
     let Some(synced) = synced else {
         return;
     };
     let now = ardia_state::store::now_ms();
     let mut ledger = ledger_of(cx, scope);
-    redeliver_unsaved(cx, &mut ledger, now);
+    redeliver_unsaved(cx, &mut ledger);
     let records = synced.visible(LOCAL_FILE);
     let live: HashSet<&str> = records
         .keys()
@@ -431,9 +465,9 @@ pub fn receive(
             .filter_map(|(key, value)| file_record(key, value))
             .filter(|record| !ledger.received.contains_key(&record.blob))
             .collect();
-        let mut settled = 0;
+        let mut settled = Vec::new();
         for record in arrived {
-            if settled == MOST_PER_CYCLE {
+            if *copies == 0 {
                 break;
             }
             let sent_here = ledger
@@ -460,12 +494,8 @@ pub fn receive(
                     }
                 };
             if done {
-                settled += 1;
-                cx.memory
-                    .lock()
-                    .slot::<OpenedThisLaunch>(LEDGER)
-                    .0
-                    .insert(record.blob.clone());
+                *copies -= 1;
+                settled.push(record.blob.clone());
                 let receipt = Receipt {
                     at: if already_open { 0 } else { now },
                     saved: refused,
@@ -473,6 +503,7 @@ pub fn receive(
                 ledger.received.insert(record.blob, receipt);
             }
         }
+        note_opened(cx, settled);
         if synced.pending == 0 && synced.damaged.is_empty() {
             let wanted: HashSet<String> = live
                 .iter()

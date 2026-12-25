@@ -1840,6 +1840,7 @@ impl SyncEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        let mut round = adapters::local_files::Round::new(self.local_files(vault));
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1863,13 +1864,12 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
-            let files = self.local_files(vault);
-            adapters::local_files::send(&cx, &profile, &scope, &files, !retire);
+            adapters::local_files::send(&cx, &profile, &scope, &mut round, !retire);
             let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
             self.sync_one(inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             let synced = inner.scopes.get(&scope);
-            adapters::local_files::receive(&cx, &profile, &scope, &files, synced, !retire);
+            adapters::local_files::receive(&cx, &profile, &scope, &mut round, synced, !retire);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
             if !retire
                 && !self.quitting.load(Ordering::Acquire)
@@ -1883,8 +1883,7 @@ impl SyncEngine {
                 adapters::extensions::reconcile(&cx, &profile, &visible);
                 view.refresh();
             }
-            if retire {
-                adapters::local_files::forget(&cx, &scope);
+            if retire && adapters::local_files::retired(&cx, &scope) {
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
                     link.extra.shift_remove("retire");

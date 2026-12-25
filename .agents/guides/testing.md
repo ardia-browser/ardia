@@ -140,7 +140,7 @@ must invalidate the attempt; confirm a legitimate new attempt still works afterw
 removal preserves an unrelated app Keychain item. Do not claim a dispatched WebKit call can be recalled: check its
 original-document/field binding and count success only after the DOM acknowledgement.
 
-Use the existing `ArdiaPasswordsTests` and sync-logins suites for storage, bounds and transition invariants, through
+Use the existing sync-logins suites for storage, bounds and transition invariants, through
 `scripts/agent/run --check` on the Mac with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. Follow the whole-suite and
 repeat guidance above when those paths change. Screens and native input belong in the real app, not a replacement
 picker or mocked fill sink. Record short action-only clips and decode them before reporting; align video timestamps

@@ -24,6 +24,7 @@ if (-not $NoFeatures) {
   $testCopy = New-GpuiTestCopy (Split-Path -Parent $exe) (Join-Path $outRoot "test-build") -Replace
   $exe = Join-Path $testCopy "Ardia.exe"
 }
+$testBuild = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "Ardia.test-build") -PathType Leaf
 $dataDir = Join-Path $outRoot "scratch-data"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 
@@ -375,7 +376,7 @@ try {
   $blockerReport = [ordered]@{
     app = $appRoot
     dataDir = $dataDir
-    testBuild = [bool]$testCopy
+    testBuild = $testBuild
     status = $blocker
     fixtureTitle = $blockerTitle
     allowedRequests = [int]$pathHits[$allowedPath]

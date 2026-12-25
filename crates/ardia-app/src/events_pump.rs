@@ -534,6 +534,7 @@ impl AppCoordinator {
             ardia_telemetry::counts::counting_under(token, || {
                 self.adjust_page_update(&tab, &mut update);
                 self.reconcile_home_page_update(&tab, &mut update);
+                let finished_loading = update.loading == Some(false);
                 let was_opening = self.store.read(|state| {
                     state
                         .tab(tab.as_str())
@@ -543,6 +544,9 @@ impl AppCoordinator {
                     tab: tab.clone(),
                     update,
                 });
+                if finished_loading {
+                    self.schedule_history_index_capture(tab.clone());
+                }
                 if was_opening
                     && let Some(engine_tab) = self.engine_tab(&tab)
                     && let Some(info) = self
@@ -738,7 +742,6 @@ impl AppCoordinator {
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
-            self.schedule_history_index_capture(tab.clone());
             if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
                 update.theme_color = Some(None);
             }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -92,7 +92,8 @@ test("a private key others can read is refused", { skip: skip || process.platfor
   const dir = testFolder("post-quantum-test-");
   const [key, pub, manifest] = ["key.pem", "pub.pem", "manifest"].map((name) => join(dir, name));
   const keys = generateKeys();
-  writeFileSync(key, keys.privateKey, { mode: 0o644 });
+  writeFileSync(key, keys.privateKey);
+  chmodSync(key, 0o644);
   writeFileSync(pub, keys.publicKey);
   writeFileSync(manifest, MANIFESTS.linux);
   const { status, stderr } = run("sign", "--platform", "linux", "--key", key, "--public-key", pub, "--manifest", manifest, "--signature", join(dir, "signature"));

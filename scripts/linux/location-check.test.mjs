@@ -7,7 +7,7 @@ import { POSITION, answerOf, judge, parseArgs, runCheck, startGeoClue } from "./
 
 const HEARD = [["GetClient", null], ["DesktopId", "ardia"], ["RequestedAccuracyLevel", 4], ["Start", null], ["RequestedAccuracyLevel", 8]].map(([call, value]) => ({ call, value }));
 
-function fakeApp({ installsProvider, ignoresBlock, heard }) {
+function fakeApp({ installsProvider, ignoresBlock, heard, onQuit }) {
   return `#!/usr/bin/env node
 import { appendFileSync } from "node:fs";
 import net from "node:net";
@@ -20,7 +20,10 @@ const answer = ({ method, params }) => {
   if (method === "status") return { started: true, windows: 1 };
   if (method === "sites.set") return (rules[params.origin] = params.value) && {};
   if (method === "list_tabs") return tabs;
-  if (method === "quit") return { quitting: true };
+  if (method === "quit") {
+    if (${Boolean(onQuit)}) appendFileSync(process.env.DBUS_SYSTEM_BUS_ADDRESS, JSON.stringify({ call: "Quit" }) + "\\n");
+    return { quitting: true };
+  }
   const allowed = ${ignoresBlock} || rules[new URL(params.url).origin] === "allow";
   const found = allowed && ${installsProvider};
   if (found) appendFileSync(process.env.DBUS_SYSTEM_BUS_ADDRESS, ${JSON.stringify(heard.map((call) => JSON.stringify(call)).join("\n") + "\n")});
@@ -59,7 +62,7 @@ function check(t, behaviour, flags = [], alive = () => {}) {
     get calls() {
       return readFileSync(heard, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     },
-    alive,
+    alive: () => alive(heard),
     stop: () => (stopped = true),
   });
   const out = join(dir, "out");
@@ -155,4 +158,14 @@ test("a service that exits after it was ready is reported, and one that is stopp
   const lives = await startGeoClue(dir, ["sh", "-c", "echo ready; exec sleep 30"]);
   await lives.stop();
   lives.alive();
+});
+
+test("a location service that dies while Ardia quits fails the check", async (t) => {
+  let quit = false;
+  const dead = check(t, { onQuit: true }, [], (heard) => {
+    quit ||= readFileSync(heard, "utf8").includes("Quit");
+    if (quit) throw new Error("dbus-daemon exited (code=1, signal=null) during the check");
+  });
+  await assert.rejects(dead.run, /dbus-daemon exited/);
+  assert.ok(quit, "the service was alive until Ardia quit");
 });

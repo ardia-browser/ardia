@@ -149,6 +149,7 @@ export async function runCheck(options, { geoclue: startService = startGeoClue }
     results.push(problems.length ? `GAP   ${problems.join("; ")}. This engine was built before #12417 was fixed` : `PASS  an allowed site got ${POSITION} from GeoClue, at city and then exact accuracy`);
     await quitArdia(run);
     run = null;
+    geoclue.alive();
     results.push("PASS  quit -> exited cleanly with code 0");
     return results;
   } catch (error) {

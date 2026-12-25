@@ -208,6 +208,7 @@ test("an edit of the same length as what was committed in the same second still 
     writeFileSync(limit, text);
     utimesSync(limit, second, second);
   };
+  git("config", "core.trustctime", "false");
   write("10\n");
   git("add", "limit.txt");
   git("commit", "-q", "-m", "limit");

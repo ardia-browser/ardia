@@ -94,17 +94,38 @@ pub fn claim_unsynced<'v>(
     visible: &'v IndexMap<String, Value>,
     records: &ApplyRecords,
 ) -> Cow<'v, IndexMap<String, Value>> {
-    if !joining(records.state()) {
-        return Cow::Borrowed(visible);
+    let mut kept = local_files_in_synced_places(s, profile, visible, records);
+    if joining(records.state()) {
+        claim_keys(s, profile, visible, records);
+        kept = local_files_in_synced_places(s, profile, visible, records);
+        kept.extend(local_members_of_synced_groups(s, profile, visible, records));
     }
-    claim_keys(s, profile, visible, records);
-    let kept = local_members_of_synced_groups(s, profile, visible, records);
     if kept.is_empty() {
         return Cow::Borrowed(visible);
     }
     let mut view = visible.clone();
     view.extend(kept);
     Cow::Owned(view)
+}
+
+fn local_files_in_synced_places(
+    s: &BrowserState,
+    profile: &ProfileId,
+    visible: &IndexMap<String, Value>,
+    records: &ApplyRecords,
+) -> Vec<(String, Value)> {
+    let base = |key: &str| records.base(key);
+    let local = super::extract::pinned_values(s, profile, &base, &HashMap::new(), records.now);
+    let files = super::extract::LocalFilePins::of(&local);
+    let listed = |g: &str| {
+        [PIN_GROUP, PIN_NEST_GROUP]
+            .iter()
+            .any(|prefix| visible.contains_key(&format!("{prefix}{g}")))
+    };
+    local
+        .into_iter()
+        .filter(|(k, v)| files.hold(k) && text(v, "g").is_none_or(listed))
+        .collect()
 }
 
 fn local_members_of_synced_groups(

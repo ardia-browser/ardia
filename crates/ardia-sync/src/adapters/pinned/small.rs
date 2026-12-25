@@ -807,6 +807,9 @@ impl Adapter for HomesAdapter {
                 LocalHome::Blank => {
                     held.insert(key);
                 }
+                LocalHome::Address(home) if super::homes::is_local_file(&home) => {
+                    held.insert(key);
+                }
                 LocalHome::Address(home) => {
                     if cx.base(&k).is_some() || cx.remote(&k).is_none_or(Value::is_null) {
                         values.insert(k, json!(home));

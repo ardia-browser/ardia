@@ -359,6 +359,28 @@ fn choice_of(key: &str) -> Option<String> {
     key.strip_prefix(PIN_TAB).map(place_choice_key)
 }
 
+fn names_a_local_file(pin: &Value) -> bool {
+    let address = pin.get("u").and_then(Value::as_str);
+    address.is_some_and(super::homes::is_local_file)
+}
+
+pub(super) struct LocalFilePins(HashSet<String>);
+
+impl LocalFilePins {
+    pub(super) fn of(values: &IndexMap<String, Value>) -> LocalFilePins {
+        let files = values
+            .iter()
+            .filter(|(k, v)| k.starts_with(PIN_TAB) && names_a_local_file(v));
+        LocalFilePins(files.map(|(k, _)| k[PIN_TAB.len()..].to_owned()).collect())
+    }
+
+    pub(super) fn hold(&self, k: &str) -> bool {
+        k.strip_prefix(PIN_TAB)
+            .or_else(|| k.strip_prefix(PIN_NEST_TAB))
+            .is_some_and(|key| self.0.contains(key))
+    }
+}
+
 pub fn extract_pinned(
     cycle: &CycleContext,
     profile: &ProfileId,
@@ -366,7 +388,9 @@ pub fn extract_pinned(
 ) -> Option<Extraction> {
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
-    let values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let local_files = LocalFilePins::of(&values);
+    values.retain(|k, _| !local_files.hold(k));
     let chosen = choices(&s, profile);
     let republished: HashSet<String> = cx
         .state()
@@ -405,7 +429,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || local_files.hold(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

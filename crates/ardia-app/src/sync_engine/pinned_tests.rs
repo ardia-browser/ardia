@@ -1014,3 +1014,96 @@ fn a_cleaned_up_tab_stays_closed_here_and_open_elsewhere_after_clearing_the_hist
         assert_eq!(a.count_url("https://one.example/"), 0);
     }
 }
+
+#[test]
+fn a_pinned_local_file_keeps_its_place_while_others_change_what_is_around_it() {
+    for file in ["id3", "id4", "id5", "id8", "id9"] {
+        let folder = Folder::default();
+        let mut a = Device::new("devA", golden_device());
+        let mut b = Device::base("devB", "wB", "https://b-home.example/", false);
+        a.edit_tab(file, |t| {
+            t.url = "file:///Users/ann/Taxes.pdf".into();
+            t.pinned_url = Some(t.url.clone());
+        });
+        let place = |d: &Device| {
+            let s = d.state();
+            (
+                s.windows["wA"].tab_ids.clone(),
+                s.groups["id7"].tab_ids.clone(),
+                s.tabs[file].pin.clone(),
+            )
+        };
+        let before = place(&a);
+        for turn in 0..3 {
+            a.sync_n(&folder, 2);
+            b.sync_n(&folder, 2);
+            for other in ["id0", "id6", "id8", "id9"]
+                .iter()
+                .filter(|id| **id != file)
+            {
+                let there = b.pins_by_key()[*other].id.clone();
+                b.edit_tab(there.as_str(), |t| {
+                    t.custom_title = Some(format!("{other} renamed {turn}"));
+                });
+            }
+            b.sync_n(&folder, 2);
+            a.sync_n(&folder, 2);
+            assert_eq!(place(&a), before, "{file}, turn {turn}");
+        }
+        assert!(!b.pins_by_key().contains_key(file), "{file}");
+        let sent = format!("{:?}", *folder.files.lock());
+        assert!(!sent.contains("Taxes"), "{file}");
+    }
+}
+
+#[test]
+fn a_synced_pin_that_becomes_a_local_file_keeps_what_its_computer_says() {
+    let folder = Folder::default();
+    let mut a = Device::new("devA", golden_device());
+    let mut b = Device::base("devB", "wB", "https://b-home.example/", false);
+    a.sync_n(&folder, 2);
+    b.sync_n(&folder, 2);
+    a.edit_tab("id8", |t| {
+        t.url = "file:///Users/ann/Taxes.pdf".into();
+        t.pinned_url = Some(t.url.clone());
+        t.custom_title = Some("Mine".into());
+    });
+    a.sync_n(&folder, 2);
+    let there = b.pins_by_key()["id9"].id.clone();
+    b.edit_tab(there.as_str(), |t| t.custom_title = Some("Theirs".into()));
+    b.sync_n(&folder, 2);
+    a.sync_n(&folder, 2);
+    let s = a.state();
+    assert_eq!(s.tabs["id9"].custom_title.as_deref(), Some("Theirs"));
+    assert_eq!(s.tabs["id8"].custom_title.as_deref(), Some("Mine"));
+    assert_eq!(s.tabs["id8"].pin_home(), "file:///Users/ann/Taxes.pdf");
+    assert_eq!(s.groups["id7"].tab_ids.len(), 2);
+    assert_eq!(b.pins_by_key()["id8"].url, "https://g1.example/");
+    assert!(!format!("{:?}", *folder.files.lock()).contains("Taxes"));
+}
+
+#[test]
+fn a_pinned_local_file_never_leaves_and_is_never_taken_away() {
+    let folder = Folder::default();
+    let mut a = Device::base("devA", "wA", "https://a-home.example/", false);
+    let mut b = Device::base("devB", "wB", "https://b-home.example/", false);
+    for (id, url) in [
+        ("file", "file:///Users/ann/Taxes.pdf"),
+        ("web", "https://pinned.example/"),
+    ] {
+        a.add_regular("wA", id, url);
+        a.edit_tab(id, |t| {
+            t.pin = Some(TabPin::TILE);
+            t.pinned_url = Some(url.into());
+        });
+    }
+    for _ in 0..3 {
+        a.sync(&folder);
+        b.sync(&folder);
+    }
+    assert_eq!(b.count_url("https://pinned.example/"), 1);
+    assert!(a.has_tab("file"));
+    let files = folder.files.lock();
+    let sent = format!("{:?}", *files);
+    assert!(sent.contains("pinned.example") && !sent.contains("Taxes"));
+}

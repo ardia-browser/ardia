@@ -1882,7 +1882,7 @@ impl SyncEngine {
                     view.refresh();
                 }
             }
-            if retire && adapters::local_files::retired(&cx, &scope) {
+            if retire && adapters::local_files::retired(&cx, &scope, &round) {
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
                     link.extra.shift_remove("retire");

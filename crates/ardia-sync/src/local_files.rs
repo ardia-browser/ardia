@@ -30,6 +30,7 @@ pub enum Refusal {
     NotShareable,
     TooLarge(String),
     TryLater,
+    NotWritten,
 }
 
 pub enum Received {
@@ -164,7 +165,7 @@ impl LocalFiles<'_> {
         };
         self.vault
             .write_blob(scope, &record.blob, &bytes)
-            .map_err(|_| Refusal::TryLater)?;
+            .map_err(|_| Refusal::NotWritten)?;
         Ok(record)
     }
 

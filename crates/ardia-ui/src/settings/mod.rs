@@ -395,12 +395,7 @@ impl SettingsWindowView {
         );
         let host_link = HostLink::new(
             host.host_signal(),
-            HostTopics::SYNC
-                | HostTopics::APP_ICONS
-                | HostTopics::PLUGINS
-                | HostTopics::PEOPLE
-                | HostTopics::UPDATES
-                | HostTopics::SITE,
+            HostTopics::SETTINGS,
             window,
             cx,
             Self::on_host_data,

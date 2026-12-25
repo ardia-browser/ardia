@@ -1294,6 +1294,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         false
     }
 
+    fn desktop_refused_shortcut(&self, _command: &str) -> bool {
+        false
+    }
+
     fn settings_value(
         &self,
         query: &crate::settings::data::SettingsQuery,

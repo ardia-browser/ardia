@@ -271,6 +271,10 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn desktop_refused_shortcut(&self, command: &str) -> bool {
+        role_of(command).is_some_and(|role| self.shortcuts_refused.lock()[role.index()])
+    }
+
     pub(crate) fn sync_global_hotkey(&self) {
         platform::sync(self);
     }

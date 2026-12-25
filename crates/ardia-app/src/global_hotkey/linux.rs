@@ -83,6 +83,14 @@ impl Backend {
         }
     }
 
+    fn refusals(&self) -> [bool; 2] {
+        match self {
+            Backend::X11(driver) => driver.refusals(),
+            Backend::Portal(driver) => driver.refusals(),
+            Backend::Missing => [false; 2],
+        }
+    }
+
     fn revoked(&mut self, role: HotKeyRole, ticket: u64) {
         match self {
             Backend::X11(driver) => driver.revoked(role, ticket),
@@ -165,7 +173,16 @@ pub(crate) fn sync(coordinator: &AppCoordinator) {
             }
             Backend::Missing => {}
         }
+        note_refused(coordinator, backend.refusals());
     });
+}
+
+fn note_refused(coordinator: &AppCoordinator, refused: [bool; 2]) {
+    if std::mem::replace(&mut *coordinator.shortcuts_refused.lock(), refused) != refused {
+        coordinator
+            .signal
+            .emit(ardia_ui::host_data::HostTopics::SHORTCUTS);
+    }
 }
 
 fn hop(coordinator: &Weak<AppCoordinator>, job: impl FnOnce(&AppCoordinator) + Send + 'static) {
@@ -209,10 +226,11 @@ fn keyboard_remapped(coordinator: &AppCoordinator) {
     });
 }
 
-fn revoked(_: &AppCoordinator, role: HotKeyRole, ticket: u64) {
+fn revoked(coordinator: &AppCoordinator, role: HotKeyRole, ticket: u64) {
     BACKEND.with(|cell| {
         if let Some(backend) = cell.borrow_mut().as_mut() {
             backend.revoked(role, ticket);
+            note_refused(coordinator, backend.refusals());
         }
     });
 }

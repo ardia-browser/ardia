@@ -113,6 +113,10 @@ impl<H: Copy + PartialEq> Registry<H> {
         Some(chord)
     }
 
+    pub fn refused(&self, role: HotKeyRole) -> bool {
+        self.slots[role.index()].refused.is_some()
+    }
+
     pub fn forget_refusal(&mut self, role: HotKeyRole) {
         self.slot(role).refused = None;
     }
@@ -542,6 +546,7 @@ mod tests {
             registry.sync(&mut os, keys, false);
             os.revoke(&mut registry, role);
             assert!(registry.sync(&mut os, keys, false)[role.index()].is_none());
+            assert!(registry.refused(role));
             registry.forget_refusal(role);
             assert!(matches!(
                 registry.sync(&mut os, keys, false)[role.index()],

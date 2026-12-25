@@ -5,15 +5,17 @@ use crate::history::{
     Transition, VisitInput, delete_range, delete_urls, delete_visits, newest, record,
 };
 
-const PAGES: [&str; 3] = [
+const PAGES: [&str; 4] = [
     "https://a.example/page",
     "https://a.example/page/#part",
     "https://a.example/page#/route",
+    "https://a.example/page//",
 ];
 const SPACES: [Option<&str>; 2] = [None, Some("work")];
-const ASKED: [&str; 7] = [
+const ASKED: [&str; 8] = [
     "https://a.example/page",
     "https://a.example/page/",
+    "https://a.example/page//",
     "https://a.example/page#other",
     "https://a.example/page#/route",
     "https://a.example/page2",
@@ -100,10 +102,10 @@ fn a_page_is_gone_exactly_when_a_deletion_left_no_visit_to_it() {
             tx.commit().unwrap();
             check(&before, &visits(&conn), asked, &gone, what);
         };
-        for id in 1..=6 {
+        for id in 1..=8 {
             run("one visit", None, &|tx| delete_visits(tx, &[id]).unwrap().1);
         }
-        for (from, to) in [(0, 6), (0, 3), (2, 5), (4, 4)] {
+        for (from, to) in [(0, 8), (0, 4), (2, 6), (4, 4)] {
             run("a time range", None, &|tx| {
                 delete_range(tx, from, to).unwrap().1
             });
@@ -142,21 +144,36 @@ fn deletions_add_up_until_everything_is_gone() {
 
 #[test]
 fn only_pages_without_a_visit_stay_gone() {
-    let page = PAGES[0];
-    let one = || GonePages {
-        everywhere: HashSet::from([page.to_owned()]),
-        ..GonePages::default()
-    };
+    let every = || PAGES.iter().map(|url| page_key(url));
+    let answers = [
+        GonePages {
+            everywhere: every().collect(),
+            ..GonePages::default()
+        },
+        GonePages {
+            by_space: SPACES
+                .map(|space| (space.map(str::to_owned), every().collect()))
+                .into(),
+            ..GonePages::default()
+        },
+        GonePages::everything(),
+    ];
     for kept in 0..1usize << (PAGES.len() * SPACES.len()) {
-        for mut gone in [one(), GonePages::everything()] {
-            let conn = store_of(kept);
+        let conn = store_of(kept);
+        let left = visits(&conn);
+        for answer in &answers {
+            let mut gone = answer.clone();
             gone.keep_visited(&conn).unwrap();
-            for url in [page, "https://a.example/page/#part"] {
+            for url in PAGES {
                 for space in SPACES {
-                    let is_left = visits(&conn)
+                    let is_left = left
                         .iter()
                         .any(|(of, at)| page_key(of) == page_key(url) && at.as_deref() == space);
-                    assert_eq!(gone.covers(url, space), !is_left, "{url} in {space:?}");
+                    assert_eq!(
+                        gone.covers(url, space),
+                        !is_left,
+                        "{url} in {space:?}, history {left:?}"
+                    );
                 }
             }
         }

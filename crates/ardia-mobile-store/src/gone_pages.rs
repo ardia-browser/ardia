@@ -12,6 +12,10 @@ const VISITS_TO_DOCUMENT: &str = "SELECT DISTINCT url, space_id FROM visits \
      OR (url >= ?1 || '#' AND url < ?1 || '$') \
      OR (url >= ?1 || '/#' AND url < ?1 || '/$')";
 
+fn document_of(page: &str) -> &str {
+    page.split_once('#').map_or(page, |(document, _)| document)
+}
+
 fn visits_left(
     conn: &Connection,
     sql: &str,
@@ -70,7 +74,7 @@ impl GonePages {
                 .everywhere
                 .iter()
                 .chain(self.by_space.values().flatten());
-            let documents: HashSet<&str> = pages.map(|page| document_key(page)).collect();
+            let documents: HashSet<&str> = pages.map(|page| document_of(page)).collect();
             let mut visits = Vec::new();
             for document in documents {
                 visits.extend(visits_left(conn, VISITS_TO_DOCUMENT, [document])?);

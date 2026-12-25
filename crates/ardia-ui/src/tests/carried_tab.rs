@@ -1,6 +1,6 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px, size};
 
-use super::support::{Browser, tab_selector, top_strip};
+use super::support::{Browser, SteppedClock, id_selector, tab_selector, top_strip};
 
 const CARRIED: &str = "carried-tab";
 
@@ -20,12 +20,18 @@ fn off_center(tab: Bounds<Pixels>) -> Point<Pixels> {
     tab.origin + point(px(34.), px(10.))
 }
 
+enum Source {
+    Tab,
+    Selection,
+    Pane(Point<Pixels>),
+}
+
 fn carry(
     browser: &Browser,
     cx: &mut TestAppContext,
     start: Point<Pixels>,
     stops: [Point<Pixels>; 2],
-    multiple: bool,
+    source: Source,
 ) {
     let step = |cx: &mut TestAppContext, at: Point<Pixels>| {
         let mut visual = browser.visual(cx);
@@ -47,12 +53,16 @@ fn carry(
         .update(cx, |_, _, cx| cx.active_drag_cursor_offset())
         .expect("the window is open")
         .expect("the tab is being dragged");
+    let grab = match source {
+        Source::Pane(inset) => grab + inset,
+        _ => grab,
+    };
     for stop in stops {
         step(cx, stop);
         let drawn = browser.drawn(cx, CARRIED);
         assert_eq!(
             browser.bounds(cx, "drag-ghost-count").is_some(),
-            multiple,
+            matches!(source, Source::Selection),
             "the preview shows a count only for multiple tabs at {stop:?}"
         );
         assert!(
@@ -100,7 +110,40 @@ fn a_sidebar_tab_stays_visible_when_it_is_dragged_out_of_its_window(cx: &mut Tes
     with_room(&browser, cx);
     let row = browser.drawn(cx, tab_selector("tab-row", &tab));
     let stops = outside(&browser, cx);
-    carry(&browser, cx, off_center(row), stops, false);
+    carry(&browser, cx, off_center(row), stops, Source::Tab);
+}
+
+fn page_and_outside(browser: &Browser, cx: &mut TestAppContext) -> [Point<Pixels>; 2] {
+    let page = browser
+        .handle
+        .update(cx, |_, window, _| {
+            Bounds::new(Point::default(), window.viewport_size()).center()
+        })
+        .expect("the window is open");
+    [page, outside(browser, cx)[0]]
+}
+
+#[gpui::test]
+fn a_split_pane_keeps_its_grab_point_in_the_expanded_row(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.host.enable_page_slots();
+    let first = browser.new_tab(cx, "https://first.test/");
+    let second = browser.new_tab(cx, "https://second.test/");
+    browser.split_tabs(
+        cx,
+        vec![first, second.clone()],
+        ardia_state::model::Orientation::Horizontal,
+    );
+    browser.settle_rows(cx);
+    with_room(&browser, cx);
+    let state = browser.state();
+    let split = state.split_of(second.as_str()).expect("a split");
+    let row = browser.drawn(cx, id_selector("split-row", split.id.as_str()));
+    let pane = browser.drawn(cx, tab_selector("split-pane", &second));
+    let source = Source::Pane(pane.origin - row.origin);
+    let stops = page_and_outside(&browser, cx);
+    carry(&browser, cx, pane.center(), stops, source);
 }
 
 #[gpui::test]
@@ -114,14 +157,8 @@ fn the_selected_tab_count_follows_the_drag_over_the_page_and_outside(cx: &mut Te
     browser.settle_rows(cx);
     with_room(&browser, cx);
     let from = browser.drawn(cx, tab_selector("tab-row", &first));
-    let page = browser
-        .handle
-        .update(cx, |_, window, _| {
-            Bounds::new(Point::default(), window.viewport_size()).center()
-        })
-        .expect("the window is open");
-    let [right, _] = outside(&browser, cx);
-    carry(&browser, cx, off_center(from), [page, right], true);
+    let stops = page_and_outside(&browser, cx);
+    carry(&browser, cx, off_center(from), stops, Source::Selection);
 }
 
 #[gpui::test]
@@ -133,7 +170,7 @@ fn a_strip_tab_stays_visible_when_it_is_dragged_out_of_its_window(cx: &mut TestA
     with_room(&browser, cx);
     let chip = browser.drawn(cx, tab_selector("strip-tab", &tab));
     let stops = outside(&browser, cx);
-    carry(&browser, cx, off_center(chip), stops, false);
+    carry(&browser, cx, off_center(chip), stops, Source::Tab);
 }
 
 #[gpui::test]
@@ -153,7 +190,7 @@ fn a_strip_tab_grabbed_near_the_bottom_stays_under_the_pointer_in_minimalism(
     let bottom = chip.center().y + px(ardia_theme::layout::tab_strip::ITEM_HEIGHT / 2.);
     let start = point(chip.center().x, bottom - px(1.));
     let stops = outside(&browser, cx);
-    carry(&browser, cx, start, stops, false);
+    carry(&browser, cx, start, stops, Source::Tab);
 }
 
 #[gpui::test]

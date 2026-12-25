@@ -75,22 +75,22 @@ fn sidebar_preview(ghost: &Ghost) -> gpui::Div {
 pub fn carried_tab(c: &Chrome, win: &Window, cx: &App) -> Option<AnyElement> {
     let grab = cx.active_drag_cursor_offset()?;
     let id = carried_out(&c.window.id)?;
-    let preview = match with_drag(c.window.id.as_str(), |s| s.grip.ghost.clone()) {
-        Some(ghost) => sidebar_preview(&ghost),
+    let (preview, (dx, dy)) = match with_drag(c.window.id.as_str(), |s| s.grip.ghost.clone()) {
+        Some(ghost) => (sidebar_preview(&ghost), ghost.landing_shift()),
         None => {
             let drag = cx.active_drag_value::<TabDrag>()?;
             if drag.tab != id || c.state.tab(id.as_str()).is_none() {
                 return None;
             }
-            drag.strip_preview()
+            (drag.strip_preview(), (0.0, 0.0))
         }
     };
     let pointer = win.mouse_position();
     let face = div()
         .debug_selector(|| "carried-tab".into())
         .absolute()
-        .left(-grab.x)
-        .top(-grab.y)
+        .left(px(dx) - grab.x)
+        .top(px(dy) - grab.y)
         .child(preview);
     Some(
         div()

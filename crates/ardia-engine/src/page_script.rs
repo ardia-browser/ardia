@@ -65,7 +65,8 @@ const block = script.slice(script.lastIndexOf("  try {", start), end);
 const sent = [];
 const listeners = new Set();
 class Event {
-  constructor({ cancelable = true } = {}) {
+  constructor({ cancelable = true, trusted = true } = {}) {
+    this.isTrusted = trusted;
     this._cancelable = cancelable;
     this._prevented = false;
   }
@@ -91,19 +92,28 @@ const apply = Reflect.apply;
 const guard = (fn) => function () { try { return apply(fn, this, arguments); } catch (e) {} };
 const send = (kind, data) => sent.push({ kind, data });
 runInNewContext(block, { window, handlers, apply, guard, send, Event, MouseEvent, WheelEvent, EventTarget, Object, Reflect });
-const wheel = ({ deltaY, cancelable = true, metaKey = true }) => {
-  const e = new WheelEvent({ deltaY, cancelable, metaKey });
+const wheel = ({ deltaY, cancelable = true, metaKey = true, prevented = false, trusted = true }) => {
+  const e = new WheelEvent({ deltaY, cancelable, metaKey, trusted });
+  if (prevented) e.preventDefault();
   for (const fn of [...listeners]) fn.call(window, e);
   return e;
 };
-handlers.commandWheel({ armed: true });
+handlers.commandWheel({ armed: true, document: 7 });
 const horizontal = wheel({ deltaY: 0 });
 assert.equal(horizontal.defaultPrevented, false);
 assert.equal(listeners.size, 1);
 assert.deepEqual(sent, []);
 const vertical = wheel({ deltaY: -24 });
 assert.equal(vertical.defaultPrevented, true);
-assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: "commandWheel", data: { handled: false, dy: -24 } }]);
+wheel({ deltaY: 12, prevented: true });
+wheel({ deltaY: 18, cancelable: false });
+wheel({ deltaY: 6, prevented: true, trusted: false });
+assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+  { kind: "commandWheel", data: { document: 7, handled: false, prevented: false, dy: -24 } },
+  { kind: "commandWheel", data: { document: 7, handled: true, prevented: true, dy: 12 } },
+  { kind: "commandWheel", data: { document: 7, handled: true, prevented: false, dy: 18 } },
+  { kind: "commandWheel", data: { document: 7, handled: true, prevented: false, dy: 6 } },
+]);
 const plain = wheel({ deltaY: 12, metaKey: false });
 assert.equal(plain.defaultPrevented, false);
 assert.equal(listeners.size, 0);

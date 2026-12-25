@@ -2434,13 +2434,14 @@
     };
     const withCommand = getterOf(MouseEvent.prototype, "metaKey");
     const cancelable = getterOf(Event.prototype, "cancelable");
-    const prevented = getterOf(Event.prototype, "defaultPrevented");
+    const defaultPrevented = getterOf(Event.prototype, "defaultPrevented");
     const deltaY = getterOf(WheelEvent.prototype, "deltaY");
     const cancel = Event.prototype.preventDefault;
     const listen = EventTarget.prototype.addEventListener;
     const unlisten = EventTarget.prototype.removeEventListener;
     const blocking = { passive: false };
     let armed = false;
+    let wheelDocument;
     const disarm = () => {
       if (!armed) return;
       armed = false;
@@ -2450,12 +2451,14 @@
       if (!withCommand(e)) return disarm();
       const dy = deltaY(e);
       if (!dy) return;
-      const handled = prevented(e) || !cancelable(e);
+      const handled = defaultPrevented(e) || !cancelable(e);
+      const prevented = e.isTrusted === true && defaultPrevented(e);
       if (!handled) apply(cancel, e, []);
-      send("commandWheel", { handled, dy });
+      send("commandWheel", { document: wheelDocument, handled, prevented, dy });
     });
     handlers.commandWheel = (message) => {
       if (!(message && message.armed)) return disarm();
+      wheelDocument = message.document;
       if (armed) return;
       armed = true;
       apply(listen, window, ["wheel", onCommandWheel, blocking]);

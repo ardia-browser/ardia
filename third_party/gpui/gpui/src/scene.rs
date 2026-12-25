@@ -231,6 +231,7 @@ pub struct Scene {
     open_groups: Vec<group::OpenGroup>,
     pub(crate) adopted_native_views: Vec<PaintNativeView>,
     pub native_holes: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
+    pub(crate) pending_native_holes: Vec<(usize, Bounds<ScaledPixels>)>,
     pub lifted_glass_backings: Vec<LiftedGlassBacking>,
     pub(crate) lifted_glass: Vec<u64>,
     attached_in_order: Vec<PaintNativeView>,
@@ -384,6 +385,7 @@ impl Scene {
         self.open_groups.clear();
         self.adopted_native_views.clear();
         self.native_holes.clear();
+        self.pending_native_holes.clear();
         self.lifted_glass_backings.clear();
         self.lifted_glass.clear();
         self.attached_in_order.clear();
@@ -894,13 +896,27 @@ impl Scene {
                     let region = *region;
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.liquid_glass_regions.len();
                     self.place_liquid_glass(region, fallback);
+                    if self.liquid_glass_regions.len() > before
+                        && let Some(placed) = self.liquid_glass_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::VisualEffect(region) => {
                     let region = region.clone();
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.visual_effect_regions.len();
                     self.place_visual_effect(region, fallback);
+                    if self.visual_effect_regions.len() > before
+                        && let Some(placed) = self.visual_effect_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::StartLayer(_)
                 | PaintOperation::EndLayer
@@ -910,6 +926,21 @@ impl Scene {
             }
         }
         self.insert_layer_part(part);
+    }
+
+    fn flush_pending_native_holes(&mut self, op_index: usize, order: DrawOrder) {
+        if self.pending_native_holes.is_empty() {
+            return;
+        }
+        let mut idx = 0;
+        while idx < self.pending_native_holes.len() {
+            if self.pending_native_holes[idx].0 == op_index {
+                let (_, hole) = self.pending_native_holes.swap_remove(idx);
+                self.native_holes.push((order, hole));
+            } else {
+                idx += 1;
+            }
+        }
     }
 
     fn insert_layer_part(&mut self, primitives: Vec<(usize, Primitive)>) {

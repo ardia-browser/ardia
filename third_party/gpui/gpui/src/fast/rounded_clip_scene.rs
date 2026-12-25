@@ -415,6 +415,12 @@ fn attach_rounded_clip(group: &mut crate::PaintGroup, shape: Shape) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum MappedOrder {
+    Immediate(crate::DrawOrder),
+    PendingOp(usize),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn hoist_ordered_clip_overlays(
     parent: &mut Scene,
@@ -448,7 +454,7 @@ fn hoist_ordered_clip_overlays(
     items.sort_by_key(|(order, seq, _)| (*order, *seq));
 
     let mut inserted_glass = 0usize;
-    let mut order_map: Vec<(crate::DrawOrder, crate::DrawOrder)> = Vec::new();
+    let mut order_map: Vec<(crate::DrawOrder, MappedOrder)> = Vec::new();
     for (old_order, _, item) in items {
         match item {
             HoistedClipItem::SurfaceGroup(mut group) => {
@@ -469,9 +475,20 @@ fn hoist_ordered_clip_overlays(
             HoistedClipItem::LiquidGlass(mut region) => {
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
                 if !region.visible_bounds().is_empty() {
-                    parent.insert_liquid_glass(region);
-                    if let Some(inserted) = parent.liquid_glass_regions.last() {
-                        order_map.push((old_order, inserted.order));
+                    if parent.layer_stack.is_empty() {
+                        let before = parent.liquid_glass_regions.len();
+                        parent.insert_liquid_glass(region);
+                        if parent.liquid_glass_regions.len() > before
+                            && let Some(inserted) = parent.liquid_glass_regions.last()
+                        {
+                            order_map.push((old_order, MappedOrder::Immediate(inserted.order)));
+                        }
+                    } else {
+                        let op_index = parent.paint_operations.len();
+                        parent.insert_liquid_glass(region);
+                        if parent.paint_operations.len() > op_index {
+                            order_map.push((old_order, MappedOrder::PendingOp(op_index)));
+                        }
                     }
                     inserted_glass += 1;
                 }
@@ -479,9 +496,20 @@ fn hoist_ordered_clip_overlays(
             HoistedClipItem::VisualEffect(mut region) => {
                 region.content_mask = region.content_mask.intersect(&shape.bounds);
                 if !region.visible_bounds().is_empty() {
-                    parent.insert_visual_effect(region);
-                    if let Some(inserted) = parent.visual_effect_regions.last() {
-                        order_map.push((old_order, inserted.order));
+                    if parent.layer_stack.is_empty() {
+                        let before = parent.visual_effect_regions.len();
+                        parent.insert_visual_effect(region);
+                        if parent.visual_effect_regions.len() > before
+                            && let Some(inserted) = parent.visual_effect_regions.last()
+                        {
+                            order_map.push((old_order, MappedOrder::Immediate(inserted.order)));
+                        }
+                    } else {
+                        let op_index = parent.paint_operations.len();
+                        parent.insert_visual_effect(region);
+                        if parent.paint_operations.len() > op_index {
+                            order_map.push((old_order, MappedOrder::PendingOp(op_index)));
+                        }
                     }
                 }
             }
@@ -491,7 +519,7 @@ fn hoist_ordered_clip_overlays(
                     let new_order = banded_order(parent, view.content_mask.bounds, old_order);
                     view.order = new_order;
                     parent.adopted_native_views.push(view);
-                    order_map.push((old_order, new_order));
+                    order_map.push((old_order, MappedOrder::Immediate(new_order)));
                 }
             }
         }
@@ -501,13 +529,21 @@ fn hoist_ordered_clip_overlays(
         if clipped.is_empty() {
             continue;
         }
-        let mapped = order_map
+        match order_map
             .iter()
             .rev()
             .find(|(old, _)| *old == old_order)
-            .map(|(_, new)| *new)
-            .unwrap_or_else(|| banded_order(parent, clipped, old_order));
-        parent.native_holes.push((mapped, clipped));
+            .map(|(_, target)| *target)
+        {
+            Some(MappedOrder::Immediate(order)) => parent.native_holes.push((order, clipped)),
+            Some(MappedOrder::PendingOp(op_index)) => {
+                parent.pending_native_holes.push((op_index, clipped));
+            }
+            None => {
+                let order = banded_order(parent, clipped, old_order);
+                parent.native_holes.push((order, clipped));
+            }
+        }
     }
     parent.liquid_glass_paints += glass_paints.saturating_sub(inserted_glass);
 }
@@ -1164,6 +1200,188 @@ mod tests {
                 .iter()
                 .any(|(order, hole)| *order == hoisted_glass.order && *hole == cutout_bounds),
             "carried cutout must stay associated with its hoisted liquid glass region order"
+        );
+    }
+
+    #[test]
+    fn forced_rounded_clip_inside_open_paint_layer_preserves_cutout_association() {
+        let outer = Bounds {
+            origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+            size: size(ScaledPixels(260.), ScaledPixels(120.)),
+        };
+        let radius = size(ScaledPixels(12.), ScaledPixels(12.));
+        let shape = Shape {
+            bounds: outer,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+            force_with_effects: true,
+        };
+        let surface_bounds = Bounds {
+            origin: point(ScaledPixels(10.), ScaledPixels(10.)),
+            size: size(ScaledPixels(40.), ScaledPixels(40.)),
+        };
+        let glass_bounds = Bounds {
+            origin: point(ScaledPixels(70.), ScaledPixels(10.)),
+            size: size(ScaledPixels(70.), ScaledPixels(60.)),
+        };
+        let glass_cutout = Bounds {
+            origin: point(ScaledPixels(85.), ScaledPixels(20.)),
+            size: size(ScaledPixels(25.), ScaledPixels(25.)),
+        };
+        let effect_bounds = Bounds {
+            origin: point(ScaledPixels(160.), ScaledPixels(10.)),
+            size: size(ScaledPixels(70.), ScaledPixels(60.)),
+        };
+        let effect_cutout = Bounds {
+            origin: point(ScaledPixels(175.), ScaledPixels(20.)),
+            size: size(ScaledPixels(25.), ScaledPixels(25.)),
+        };
+
+        let mut scene = Scene::default();
+        scene.insert_liquid_glass(crate::LiquidGlassRegion {
+            id: 800,
+            order: 0,
+            bounds: glass_bounds,
+            content_mask: glass_bounds,
+            corner_radius: ScaledPixels(8.),
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            alpha: 1.,
+            group_id: None,
+            triangle: None,
+        });
+        scene.insert_visual_effect(crate::VisualEffectRegion {
+            id: 801,
+            order: 0,
+            bounds: effect_bounds,
+            content_mask: effect_bounds,
+            corner_radii: Corners::all(ScaledPixels(8.)),
+            continuous: true,
+            material: crate::VisualEffectMaterial::HudWindow,
+            blending: crate::VisualEffectBlending::BehindWindow,
+            state: crate::VisualEffectState::Active,
+            emphasized: false,
+            appearance: crate::BackdropAppearance::System,
+            layers: None,
+            alpha: 1.,
+            triangle: None,
+        });
+
+        scene.push_layer(outer);
+        record(&mut scene, ClipOperation::Begin(shape));
+        scene.push_glass_surface(
+            crate::NativeGlassSurface {
+                id: 802,
+                bounds: surface_bounds,
+                content_mask: surface_bounds,
+                corner_radius: ScaledPixels(8.),
+                style: crate::LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.insert_primitive(Quad {
+            bounds: surface_bounds,
+            content_mask: ContentMask {
+                bounds: surface_bounds,
+            },
+            ..Default::default()
+        });
+        scene.pop_group();
+
+        scene.push_group(0.5);
+        scene.insert_liquid_glass(crate::LiquidGlassRegion {
+            id: 803,
+            order: 0,
+            bounds: glass_bounds,
+            content_mask: glass_bounds,
+            corner_radius: ScaledPixels(8.),
+            style: crate::LiquidGlassStyle::Regular,
+            tint: None,
+            alpha: 1.,
+            group_id: None,
+            triangle: None,
+        });
+        scene.insert_primitive(Quad {
+            bounds: glass_cutout,
+            content_mask: ContentMask {
+                bounds: glass_cutout,
+            },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        scene.pop_group();
+
+        scene.push_group(0.5);
+        scene.insert_visual_effect(crate::VisualEffectRegion {
+            id: 804,
+            order: 0,
+            bounds: effect_bounds,
+            content_mask: effect_bounds,
+            corner_radii: Corners::all(ScaledPixels(8.)),
+            continuous: true,
+            material: crate::VisualEffectMaterial::HudWindow,
+            blending: crate::VisualEffectBlending::BehindWindow,
+            state: crate::VisualEffectState::Active,
+            emphasized: false,
+            appearance: crate::BackdropAppearance::System,
+            layers: None,
+            alpha: 1.,
+            triangle: None,
+        });
+        scene.insert_primitive(Quad {
+            bounds: effect_cutout,
+            content_mask: ContentMask {
+                bounds: effect_cutout,
+            },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        scene.pop_group();
+        record(&mut scene, ClipOperation::End);
+        scene.pop_layer();
+        scene.finish();
+
+        let prior_glass = scene
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.id == 800)
+            .expect("prior glass");
+        let hoisted_glass = scene
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.id == 803)
+            .expect("hoisted glass");
+        assert_ne!(prior_glass.order, hoisted_glass.order);
+        assert!(
+            scene
+                .native_holes
+                .iter()
+                .any(|(order, hole)| *order == hoisted_glass.order && *hole == glass_cutout),
+            "glass cutout must map to the deferred hoisted glass region order, not the earlier root region"
+        );
+
+        let prior_effect = scene
+            .visual_effect_regions
+            .iter()
+            .find(|region| region.id == 801)
+            .expect("prior effect");
+        let hoisted_effect = scene
+            .visual_effect_regions
+            .iter()
+            .find(|region| region.id == 804)
+            .expect("hoisted effect");
+        assert_ne!(prior_effect.order, hoisted_effect.order);
+        assert!(
+            scene
+                .native_holes
+                .iter()
+                .any(|(order, hole)| *order == hoisted_effect.order && *hole == effect_cutout),
+            "visual effect cutout must map to the deferred hoisted effect region order, not the earlier root region"
         );
     }
 }

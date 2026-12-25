@@ -995,6 +995,24 @@ mod tests {
     use std::os::windows::ffi::OsStrExt;
 
     #[test]
+    fn a_stamp_dates_a_change_that_an_old_modified_time_hides() {
+        const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, "one").unwrap();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let written = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(written - DAY * 365).unwrap();
+        let changed_at = file_stamp(&file).unwrap().changed_at.unwrap();
+        assert!(changed_at > written - DAY, "{changed_at:?}");
+        assert!(changed_at < written + DAY, "{changed_at:?}");
+    }
+
+    #[test]
     fn a_pointer_is_replaced_while_another_handle_still_reads_it() {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();

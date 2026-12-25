@@ -49,6 +49,7 @@ pub struct Round<'a> {
     files: LocalFiles<'a>,
     sends: usize,
     copies: usize,
+    close_owed: bool,
 }
 
 impl<'a> Round<'a> {
@@ -57,6 +58,7 @@ impl<'a> Round<'a> {
             files,
             sends: MOST_PER_CYCLE,
             copies: MOST_PER_CYCLE,
+            close_owed: false,
         }
     }
 }
@@ -91,7 +93,10 @@ fn keep_ledger(cx: &CycleContext, scope: &str, ledger: &Ledger) {
     });
 }
 
-pub fn retired(cx: &CycleContext, scope: &str) -> bool {
+pub fn retired(cx: &CycleContext, scope: &str, round: &Round) -> bool {
+    if round.close_owed {
+        return false;
+    }
     let owed = Ledger {
         withdrawn: ledger_of(cx, scope).withdrawn,
         ..Ledger::default()
@@ -300,6 +305,7 @@ pub fn send(cx: &CycleContext, profile: &ProfileId, scope: &str, round: &mut Rou
                 ledger.sent.insert(url, sent);
             }
             Err(Refusal::TryLater) => {}
+            Err(Refusal::NotWritten) => *sends -= 1,
             Err(refusal) => {
                 *sends -= 1;
                 ardia_telemetry::counts::count("sync_files_kept_here");
@@ -416,7 +422,13 @@ pub fn receive(
     synced: Option<&ScopeState>,
     on: bool,
 ) {
-    let Round { files, copies, .. } = round;
+    let Round {
+        files,
+        copies,
+        close_owed,
+        ..
+    } = round;
+    *close_owed = false;
     let Some(synced) = synced else {
         return;
     };
@@ -445,6 +457,7 @@ pub fn receive(
         .partition(|(blob, _)| live.contains(blob.as_str()));
     ledger.received = kept;
     if !ended.is_empty() && !close_unread_copies(cx, profile, &ended) {
+        *close_owed = true;
         ledger.received.extend(ended);
     }
     let state = cx.host.state();
@@ -454,10 +467,10 @@ pub fn receive(
         && holds_open_tabs(&state, profile)
         && !cx.host.quitting()
     {
-        let open: HashSet<String> = state
+        let open: HashMap<String, i64> = state
             .tabs
             .values()
-            .filter_map(|tab| cached_blob(&tab.url))
+            .filter_map(|tab| Some((cached_blob(&tab.url)?, tab.created_at)))
             .collect();
         let arrived: Vec<FileRecord> = records
             .iter()
@@ -475,9 +488,9 @@ pub fn receive(
                 .values()
                 .any(|sent| sent.record.get("h").and_then(Value::as_str) == Some(&record.sha256));
             let mut refused = sent_here;
-            let already_open = open.contains(&record.blob);
+            let already_open = open.get(&record.blob).copied();
             let done = sent_here
-                || already_open
+                || already_open.is_some()
                 || match files.receive(scope, &record) {
                     Received::Here(url) => {
                         let opened = open_copy(cx, profile, &record.name, &url, now);
@@ -497,7 +510,7 @@ pub fn receive(
                 *copies -= 1;
                 settled.push(record.blob.clone());
                 let receipt = Receipt {
-                    at: if already_open { 0 } else { now },
+                    at: already_open.unwrap_or(now),
                     saved: refused,
                 };
                 ledger.received.insert(record.blob, receipt);

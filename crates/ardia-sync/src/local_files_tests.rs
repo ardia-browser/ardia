@@ -789,6 +789,75 @@ fn a_close_that_got_no_answer_is_tried_again() {
 }
 
 #[test]
+fn a_close_that_got_no_answer_is_tried_again_after_the_profile_stops() {
+    let p = pair();
+    let tab = p.open(&p.file("a.pdf", PDF));
+    cycle(&[&p.a, &p.b]);
+    close(&p.a, tab);
+    cycle(&[&p.a]);
+    assert!(
+        p.b.engine
+            .set_profile_synced(&ProfileId::new("default"), false)
+    );
+    let unanswered = &p.b.engine.host().unanswered;
+    unanswered.store(1, std::sync::atomic::Ordering::Release);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 1);
+    cycle(&[&p.b]);
+    assert!(copies(&p.b).is_empty());
+    let doc = p.b.engine.doc.lock();
+    assert!(!doc.profiles["default"].extra.contains_key("retire"));
+}
+
+#[test]
+fn a_copy_whose_receipt_was_lost_still_closes_with_its_file() {
+    for read in [false, true] {
+        let p = pair();
+        let tab = p.open(&p.file("a.pdf", PDF));
+        cycle(&[&p.a, &p.b]);
+        p.b.engine.doc.lock().extra.shift_remove("localFiles");
+        if read {
+            let mut state = (*p.b.store.snapshot()).clone();
+            for tab in copies(&p.b) {
+                let mut opened = tab.clone();
+                opened.last_active_at += 1;
+                std::sync::Arc::make_mut(&mut state.tabs)
+                    .insert(tab.id, std::sync::Arc::new(opened));
+            }
+            p.b.store.replace(state);
+        }
+        cycle(&[&p.b]);
+        close(&p.a, tab);
+        cycle(&[&p.a, &p.b]);
+        assert_eq!(copies(&p.b).len(), usize::from(read));
+    }
+}
+
+#[test]
+fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
+    let p = pair();
+    for n in 0..6 {
+        p.open(&p.file(&format!("{n}.pdf"), PDF));
+    }
+    let device = p.a.dev_id();
+    let cx = p.a.engine.context(&p.a.engine.inner.lock(), &device, None);
+    let vault = p.vault();
+    let files = p.a.engine.local_files(&vault);
+    let mut round = super::adapters::local_files::Round::new(files);
+    super::vault::FAIL_WRITES.with(|fails| fails.set(true));
+    let profile = ProfileId::new("default");
+    super::adapters::local_files::send(&cx, &profile, &scope(&p.a), &mut round, true);
+    super::vault::FAIL_WRITES.with(|fails| fails.set(false));
+    super::adapters::local_files::send(&cx, &profile, &scope(&p.a), &mut round, true);
+    assert!(
+        p.blobs().is_empty(),
+        "the four tries of this cycle are used up"
+    );
+    cycle(&[&p.a]);
+    assert_eq!(p.blobs().len(), 4);
+}
+
+#[test]
 fn a_dismissed_copy_stays_away_after_a_restart() {
     let mut p = pair();
     p.open(&p.file("a.pdf", PDF));

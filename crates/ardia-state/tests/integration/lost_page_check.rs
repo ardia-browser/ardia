@@ -384,17 +384,85 @@ fn replacing_a_split_pane_still_loses_the_page_of_a_top_app_asleep_in_it() {
 }
 
 #[test]
-fn closing_a_pin_that_keeps_its_page_still_loses_the_page_of_its_sleeping_copy() {
+fn closing_a_pin_that_keeps_its_page_lists_the_page_its_sleeping_copy_leaves() {
     for kind in KINDS {
         let why = format!("{kind:?}");
         let mut p = Pins::asleep_on_two_pages(kind);
         p.w.set_setting("pinnedTabsReopenAtPinnedUrl", false);
         p.visit(1, OTHER);
+        let sleeping = p.copy(0);
         let close = Action::CloseTabs {
             tabs: vec![p.copy(1)],
             last_closes_window: false,
         };
-        is_known(&Step::take(p.w, close), PAGE, "#16406", &why);
+        let mut step = Step::take(p.w, close);
+        assert_eq!(step.w.state.tabs[&sleeping].url, OTHER, "{why}: it follows");
+        let listed: Vec<_> = step.w.state.closed.tabs.iter().collect();
+        let pages: Vec<_> = listed.iter().map(|c| c.tab.url.as_str()).collect();
+        assert_eq!(pages, [PAGE, OTHER], "{why}: the closed page is the newest");
+        assert!(listed[0].tab.pin.is_none(), "{why}: as a regular tab");
+        assert_eq!(step.explained(), [], "{why}");
+        Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+        assert_eq!(step.unexplained(), [sleeping], "{why}");
+    }
+}
+
+#[test]
+fn closing_a_pin_that_keeps_its_page_lists_the_pages_of_all_its_sleeping_copies() {
+    const THIRD: &str = "https://third.example/";
+    for kind in KINDS {
+        for (third, left) in [(THIRD, vec![PAGE, THIRD]), (PAGE, vec![PAGE])] {
+            let why = format!("{kind:?}, the third window's copy sleeps on {third}");
+            let mut p = Pins::new(kind);
+            p.w.set_setting("pinnedTabsReopenAtPinnedUrl", false);
+            let closing = p.windows[1].clone();
+            for (window, url) in [(p.windows[0].clone(), PAGE), (p.w.open(), third)] {
+                p.w.open_tab(&window, FRONT);
+                p.windows[1] = window;
+                p.visit(1, url);
+                p.sleep(1);
+            }
+            p.windows[1] = closing;
+            p.visit(1, OTHER);
+            let close = Action::CloseTabs {
+                tabs: vec![p.copy(1)],
+                last_closes_window: false,
+            };
+            let step = Step::take(p.w, close);
+            let listed = step.w.state.closed.tabs.iter();
+            let mut pages: Vec<_> = listed.map(|c| c.tab.url.as_str()).collect();
+            assert_eq!(
+                pages.pop(),
+                Some(OTHER),
+                "{why}: the closed page is the newest"
+            );
+            pages.sort_unstable();
+            assert_eq!(pages, left, "{why}");
+            assert_eq!(step.explained(), [], "{why}");
+        }
+    }
+}
+
+#[test]
+fn closing_a_pin_that_keeps_its_page_lists_nothing_else_if_no_page_is_left() {
+    for kind in KINDS {
+        for sleeps_on in [HOME, OTHER, "about:blank"] {
+            let why = format!("{kind:?}, the copy sleeps on {sleeps_on}");
+            let mut p = Pins::new(kind);
+            p.w.set_setting("pinnedTabsReopenAtPinnedUrl", false);
+            p.visit(0, sleeps_on);
+            p.sleep(0);
+            p.visit(1, OTHER);
+            let close = Action::CloseTabs {
+                tabs: vec![p.copy(1)],
+                last_closes_window: false,
+            };
+            let step = Step::take(p.w, close);
+            let listed = step.w.state.closed.tabs.iter();
+            let pages: Vec<_> = listed.map(|c| c.tab.url.as_str()).collect();
+            assert_eq!(pages, [OTHER], "{why}");
+            assert_eq!(step.explained(), [], "{why}");
+        }
     }
 }
 
@@ -463,9 +531,16 @@ fn a_sleeping_pin_stays_on_its_page_when_other_pins_change() {
                 },
             };
             let step = Step::take(p.w, action);
-            let order = |s: &BrowserState| s.windows[&p.windows[0]].tab_ids.clone();
-            let pins = |s: &BrowserState| (s.tabs.clone(), s.groups.clone(), order(s));
-            let (before, after) = (pins(&step.before), pins(&step.w.state));
+            let there = |s: &BrowserState| {
+                let window = &s.windows[&p.windows[0]];
+                let tabs = window.tab_ids.iter().map(|t| Arc::clone(&s.tabs[t]));
+                let groups = s.groups.values().filter(|g| g.window_id == window.id);
+                (
+                    tabs.collect::<Vec<_>>(),
+                    groups.cloned().collect::<Vec<_>>(),
+                )
+            };
+            let (before, after) = (there(&step.before), there(&step.w.state));
             assert!(before != after, "{why}: reached the other window");
             assert_eq!(step.w.state.tabs[&sleeping].url, PAGE, "{why}");
             assert_eq!(step.explained(), [], "{why}");

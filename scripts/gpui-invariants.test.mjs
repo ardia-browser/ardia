@@ -1704,6 +1704,11 @@ test("a pending WebKit navigation waits for the request before sampling the docu
     "wait for the held request because isLoading can be true before it reaches the server");
 });
 
+test("a launch starts the thread that saves files before anything else, while threads can still start (#16455)", () => {
+  const boot = functionBody(production(read(`${app}/coordinator/launch.rs`)), "boot_session") ?? "";
+  assert.match(boot, /^\{\s*if !ardia_fs::durable::start_saving\(\) \{/, "without a thread, a save writes the file on its caller's thread, which can be the main thread");
+});
+
 function linkTestsStartedWithoutTheRules(text) {
   const source = maskLiterals(withoutComments(text));
   const bodies = Object.fromEntries([...source.matchAll(/\bfn\s+(\w+)[^{;]*\{/g)].map((match) => {

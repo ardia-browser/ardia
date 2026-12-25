@@ -166,9 +166,12 @@ execution environment.
   lockfile per UTC day by default. Setting `cache_window_hours` switches `main` to a fixed UTC window on both
   GitHub-hosted and non-Clippy Blacksmith runners (the window must divide 24; daily keys end in `YYYYMMDD` and
   shorter windows append their zero-padded starting hour, such as `-08` for 08:00 through 09:59 UTC). In `gpui.yml`,
-  `macos-lint` (`gpui-macos-clippy-v2` on Blacksmith, `components: clippy`) and `macos` (`gpui-macos-v3` on
+  `macos-lint` (`gpui-macos-clippy-v3` on Blacksmith, `components: clippy`) and `macos` (`gpui-macos-v3` on
   Blacksmith) both rotate on the Rust source tree. A two-hour window left Clippy rechecking `ardia-state` and
-  everything above it on most pull requests, which kept the job over 60 seconds. The Windows GPUI
+  everything above it on most pull requests, which kept the job over 60 seconds. `macos-lint` sets
+  `CARGO_INCREMENTAL=1`: Cargo ignored `profile.dev.package.<crate>.incremental` on the runner, so its caches held no
+  incremental state and an `ardia-app` edit took 33 seconds of Clippy instead of 13. `prune-lint` now fails when that
+  state is missing. In `lint`, rustfmt and the pattern lints run under `nice` so that Clippy gets the 4 vCPUs first (#16433). The Windows GPUI
   tests compile and run in `GPUI Windows (x64)` on `blacksmith-16vcpu-windows-2025`, which alone restores and saves that cache. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.

@@ -209,6 +209,150 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("A new tab opens in the Space being viewed and a private tab has none")
+  func newTabOpensInTheViewedSpace() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    model.refreshTabs()
+    #expect(source.perform(.selectSpace(id: "work")))
+    let id = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    #expect(runtime.tabsSnapshot().tabs.first { $0.id == id }?.spaceId == "work")
+    let privateId = try #require(try runtime.apply(.open(url: "https://b.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2).selectedId)
+    #expect(runtime.tabsSnapshot().tabs.first { $0.id == privateId }?.spaceId == nil)
+    await runtime.close()
+  }
+
+  @Test("A link opens in the Space of the page it is on, whichever Space is being viewed")
+  func linkOpensInTheSpaceOfItsPage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
+    let web = WebSession(
+      snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))
+    web.attach(model)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let request = OpenRequest(
+      url: "https://work.example/", title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: "work",
+      received: nil, pinnedKey: nil)
+    _ = try runtime.applyMobile(.open(request: request), nowMs: 1)
+    model.refreshTabs()
+    let page = web.show(try #require(model.selectedTab), owner: UUID())
+    let space = { (url: String) in runtime.tabsSnapshot().tabs.first { $0.url == url }?.spaceId }
+
+    web.openInNewTab(try #require(URL(string: "https://unviewed.example/")), from: page, background: true)
+    #expect(model.tabs.selectedId == page.id)
+    #expect(space("https://unviewed.example/") == "work")
+    #expect(source.perform(.selectSpace(id: "home")))
+    web.openInNewTab(try #require(URL(string: "https://viewed.example/")), from: page, background: true)
+    #expect(model.tabs.selectedId == page.id)
+    #expect(space("https://viewed.example/") == "work")
+    #expect(source.snapshot.currentSpaceId == "home")
+    web.peek(try #require(URL(string: "https://peek.example/")), from: page)
+    let peek = try #require(web.peek).tab
+    web.openInNewTab(try #require(URL(string: "https://peeked.example/")), from: peek, background: true)
+    #expect(model.tabs.selectedId == page.id)
+    #expect(space("https://peeked.example/") == "work")
+    web.closePeek()
+    await runtime.close()
+  }
+
+  @Test("The Space being viewed follows the page, at launch and when another tab is opened or picked")
+  func viewedSpaceFollowsThePage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let request = OpenRequest(
+      url: "https://work.example/", title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: "work",
+      received: nil, pinnedKey: nil)
+    let work = try #require(try runtime.applyMobile(.open(request: request), nowMs: 1).opened?.id)
+
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
+    #expect(source.snapshot.currentSpaceId == "work")
+    let deck = DeckController(app: model, source: source)
+    #expect(model.spaceScope.current == "work")
+    let open = { (url: String, isPrivate: Bool) throws -> CoreTab? in
+      model.openPage(try runtime.validateExternalUrl(url, source: .typed), isPrivate: isPrivate)
+      return model.selectedTab
+    }
+    #expect(try open("https://launch.example/", false)?.spaceId == "work")
+
+    #expect(source.perform(.selectSpace(id: "home")))
+    model.handle(.resync)
+    #expect(source.snapshot.currentSpaceId == "home")
+    let home = try #require(try open("https://home.example/", false))
+    #expect(home.spaceId == "home")
+    deck.deck.refresh()
+    #expect(model.spaceScope.current == "home")
+    model.selectTab(id: work)
+    #expect(source.snapshot.currentSpaceId == "work")
+    #expect(model.spaceScope.current == "work")
+    #expect(try open("https://picked.example/", false)?.spaceId == "work")
+
+    _ = try open("https://private.example/", true)
+    #expect(source.snapshot.currentSpaceId == "work")
+    #expect(source.perform(.selectSpace(id: "home")))
+    model.closeTab(id: home.id)
+    #expect(source.snapshot.currentSpaceId == "home")
+
+    #expect(source.perform(.moveToSpace(id: work, spaceId: "deleted")))
+    #expect(source.perform(.selectSpace(id: "work")))
+    model.selectTab(id: work)
+    #expect(source.currentSpaceId == "home")
+    await runtime.close()
+  }
+
+  @Test("A tab opened before sync has loaded the spaces keeps the space being viewed")
+  func newTabKeepsItsSpaceBeforeTheSpacesLoad() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    #expect(client.tabs.spaces().isEmpty)
+    runtime.setNewTabSpace("work")
+    let opened = try runtime.apply(.open(url: "https://mail.example/", isPrivate: false, fromAnotherApp: true), nowMs: 1)
+    #expect(opened.selected?.spaceId == "work")
+    await runtime.close()
+  }
+
+  @Test("Closing the page on screen shows the space of the page that takes its place, and closing it from Tabs doesn't")
+  func viewedSpaceFollowsTheReplacementPage() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
+    let model = AppModel(core: runtime)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
+    let open = { (space: String) throws -> CoreTab in
+      #expect(source.perform(.selectSpace(id: space)))
+      model.openPage(try runtime.validateExternalUrl("https://\(space).example/", source: .typed))
+      return try #require(model.selectedTab)
+    }
+    let home = try open("home")
+    var work = try open("work")
+    #expect(source.snapshot.currentSpaceId == "work")
+    model.closeTab(id: work.id)
+    #expect(model.tabs.selectedId == home.id)
+    #expect(source.snapshot.currentSpaceId == "home")
+
+    work = try open("work")
+    model.send(.openDeck)
+    model.closeTab(id: work.id)
+    #expect(source.snapshot.currentSpaceId == "work")
+    await runtime.close()
+  }
+
   @Test("Close Duplicates keeps the copy in use and closes the others")
   func closeDuplicatesKeepsTheCopyInUse() async throws {
     let scratch = try Scratch()

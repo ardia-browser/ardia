@@ -3085,10 +3085,6 @@ impl AppCoordinator {
         });
     }
 
-    pub fn answer_close_with_downloads(&self, request: u64, close: bool) {
-        self.answer_downloads_question(request, close, true);
-    }
-
     pub fn answer_downloads_question(&self, request: u64, close: bool, chosen: bool) {
         let key = PromptKey::CloseWithDownloads(request);
         let (asked, was_quitting) = {

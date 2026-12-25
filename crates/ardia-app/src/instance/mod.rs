@@ -250,6 +250,7 @@ pub fn hand_off_with(
     1
 }
 
+#[cfg(test)]
 pub fn forward_lines(
     reader: &mut impl io::BufRead,
     writer: &mut impl Write,

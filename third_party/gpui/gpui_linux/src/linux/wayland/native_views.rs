@@ -217,7 +217,7 @@ fn shm_pixel([red, green, blue]: [u32; 3]) -> [u8; 4] {
     [byte(blue), byte(green), byte(red), u8::MAX]
 }
 
-fn shm_file(contents: &[u8]) -> anyhow::Result<std::os::fd::OwnedFd> {
+pub(crate) fn shm_file(contents: &[u8]) -> anyhow::Result<std::os::fd::OwnedFd> {
     use std::os::fd::FromRawFd as _;
     let name = c"gpui-native-view-backdrop";
     let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };

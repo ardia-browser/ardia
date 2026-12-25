@@ -91,6 +91,8 @@ pub(crate) struct TestWindowState {
     scale_factor: f32,
     appearance: WindowAppearance,
     decorations: Decorations,
+    draws_client_shadow: bool,
+    client_shadow: bool,
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
@@ -218,6 +220,8 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
+            draws_client_shadow: false,
+            client_shadow: false,
             decorations: Decorations::Client {
                 tiling: Tiling::default(),
             },
@@ -528,6 +532,14 @@ impl TestWindow {
         drop(lock);
         callback();
         self.0.lock().appearance_change_callback = Some(callback);
+    }
+
+    pub(crate) fn draw_client_shadow(&self) {
+        self.0.lock().draws_client_shadow = true;
+    }
+
+    pub(crate) fn client_shadow(&self) -> bool {
+        self.0.lock().client_shadow
     }
 
     pub fn simulate_decorations_change(&self, decorations: Decorations) {
@@ -1242,6 +1254,12 @@ impl PlatformWindow for TestWindow {
 
     fn window_decorations(&self) -> Decorations {
         self.0.lock().decorations
+    }
+
+    fn set_client_shadow(&self, shadow: bool) -> bool {
+        let mut lock = self.0.lock();
+        lock.client_shadow = shadow && lock.draws_client_shadow;
+        lock.client_shadow
     }
 
     fn request_decorations(&self, decorations: WindowDecorations) {

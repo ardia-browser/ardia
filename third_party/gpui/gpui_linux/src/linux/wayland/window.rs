@@ -174,6 +174,7 @@ pub struct WaylandWindowState {
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
+    fast_shadow: crate::fast::window_shadow::WindowShadow,
     hosts_native_views: bool,
     native_view_input: Option<Vec<NativeViewInputStep>>,
     staged_native_view_input: Option<Option<Vec<NativeViewInputStep>>>,
@@ -695,6 +696,7 @@ impl WaylandWindowState {
             window_controls: WindowControls::default(),
             client_inset: None,
             client_corner_radii: Corners::default(),
+            fast_shadow: Default::default(),
             hosts_native_views: false,
             native_view_input: None,
             staged_native_view_input: None,
@@ -740,6 +742,30 @@ impl WaylandWindowState {
         }
         self.display = current_output;
         scale
+    }
+
+    fn shadow_globals(&self) -> Option<crate::fast::window_shadow::ShadowGlobals> {
+        Some(crate::fast::window_shadow::ShadowGlobals {
+            compositor: self.globals.compositor.clone(),
+            subcompositor: self.globals.subcompositor.clone()?,
+            viewporter: self.globals.viewporter.clone()?,
+            shm: self.globals.shm.clone(),
+            shm_file: crate::linux::shm_file,
+            qh: self.globals.qh.clone(),
+        })
+    }
+
+    fn shadow_frame(&self) -> crate::fast::window_shadow::ShadowFrame {
+        crate::fast::window_shadow::ShadowFrame {
+            wanted: self.fast_shadow.wanted,
+            draws_own_frame: self.decorations == WindowDecorations::Client,
+            fills_screen: self.fullscreen || self.maximized,
+            tiling: self.tiling,
+            size: self.bounds.size,
+            radii: self.client_corner_radii,
+            scale: self.scale,
+            focused: self.fast_shadow.activated,
+        }
     }
 
     pub fn inset(&self) -> Pixels {
@@ -1146,6 +1172,8 @@ impl Drop for WaylandWindow {
 
         crate::fast::composition::wayland::Composition::destroy(&state.fast_composition);
         state.renderer.take();
+
+        state.fast_shadow.destroy();
 
         // Destroy blur first, this has no dependencies.
         if let Some(blur) = &state.kde_blur {
@@ -1839,6 +1867,8 @@ impl WaylandWindowStatePtr {
                     Some(size(px(width as f32), px(height as f32)))
                 };
 
+                self.state.borrow_mut().fast_shadow.activated =
+                    crate::fast::window_shadow::is_activated(&states);
                 let states = extract_states::<xdg_toplevel::State>(&states);
 
                 let mut tiling = Tiling::default();
@@ -2730,6 +2760,8 @@ impl PlatformWindow for WaylandWindow {
             state.tiling,
         );
         let window_area = native_window_area(window_area, state.client_corner_radii);
+        let shadow_globals = state.shadow_globals();
+        let shadow_frame = state.shadow_frame();
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -2784,6 +2816,7 @@ impl PlatformWindow for WaylandWindow {
         let globals = &state.globals;
         let staged_input = &mut state.staged_native_view_input;
         let applied_input = &mut state.native_view_input;
+        let shadow = &mut state.fast_shadow;
         let drew = present_frame(
             &mut *renderer,
             |renderer| renderer.acquire_frame(),
@@ -2796,6 +2829,7 @@ impl PlatformWindow for WaylandWindow {
             },
             |_| {
                 native_views.place(scene);
+                shadow.sync(shadow_globals, surface, shadow_frame);
                 if let Some(steps) = staged_input.take() {
                     apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
                     *applied_input = steps;
@@ -3047,6 +3081,18 @@ impl PlatformWindow for WaylandWindow {
             update_window(state);
             self.0.request_redraw();
         }
+    }
+
+    fn set_client_shadow(&self, shadow: bool) -> bool {
+        let mut state = self.borrow_mut();
+        let changed = state.fast_shadow.wanted != shadow;
+        state.fast_shadow.wanted = shadow;
+        let drawn = shadow && state.shadow_globals().is_some();
+        drop(state);
+        if changed {
+            self.0.request_redraw();
+        }
+        drawn
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {

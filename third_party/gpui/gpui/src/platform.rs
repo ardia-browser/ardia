@@ -1846,6 +1846,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn set_client_inset(&self, _inset: Pixels) {}
     fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
+    #[allow(missing_docs)]
+    fn set_client_shadow(&self, _shadow: bool) -> bool {
+        false
+    }
     fn shapes_native_window(&self) -> bool {
         false
     }

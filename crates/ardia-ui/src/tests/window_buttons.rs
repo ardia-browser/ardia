@@ -1335,6 +1335,45 @@ fn linux_corners_follow_tiling_maximize_and_fullscreen(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_linux_window_has_a_shadow_only_while_it_floats_in_its_own_frame(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    let window: gpui::AnyWindowHandle = browser.handle.into();
+    let shadow_and_line = |cx: &mut TestAppContext| {
+        outer_corners(window, cx);
+        let line = VisualTestContext::from_window(window, cx).debug_bounds("window-inner-line");
+        (cx.window_draws_shadow(window), line.is_some())
+    };
+    assert_eq!(shadow_and_line(cx), (false, false), "X11 draws no shadow");
+    cx.simulate_client_shadow_support(window);
+    assert_eq!(shadow_and_line(cx), (true, true));
+
+    let own = |tiling| gpui::Decorations::Client { tiling };
+    let right = gpui::Tiling {
+        right: true,
+        ..Default::default()
+    };
+    for (decorations, expected) in [
+        (gpui::Decorations::Server, (false, false)),
+        (own(right), (true, false)),
+        (own(gpui::Tiling::default()), (true, true)),
+    ] {
+        cx.simulate_window_decorations_change(window, decorations);
+        assert_eq!(shadow_and_line(cx), expected, "{decorations:?}");
+    }
+    for toggle in [gpui::Window::zoom_window, gpui::Window::toggle_fullscreen] {
+        for expected in [(false, false), (true, true)] {
+            VisualTestContext::from_window(window, cx).update(|window, _| toggle(window));
+            assert_eq!(shadow_and_line(cx), expected);
+        }
+    }
+    for (desktop, expected) in [("sway", (false, false)), ("KDE", (true, true))] {
+        crate::window::client_frame::run_on_desktop(desktop);
+        assert_eq!(shadow_and_line(cx), expected, "{desktop}");
+    }
+}
+
+#[gpui::test]
 fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
     cx: &mut TestAppContext,
 ) {

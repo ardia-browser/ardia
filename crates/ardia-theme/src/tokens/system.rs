@@ -6,6 +6,7 @@ pub const SHADE: RgbaColor = RgbaColor::BLACK;
 pub const READER_PAPER_DARK: RgbaColor = RgbaColor::hex(0x1C1C1E);
 pub const WINDOW_GROUND_DARK: RgbaColor = RgbaColor::hex(0x1E1E1E);
 pub const WINDOW_GROUND_LIGHT: RgbaColor = RgbaColor::hex(0xF4F4F4);
+pub const WINDOW_INNER_LINE: RgbaColor = RgbaColor::hexa(0xFFFF_FF12);
 pub const CAUTION_AMBER: RgbaColor = RgbaColor::hex(0xF2B33D);
 pub const MASTERCARD_RED: RgbaColor = RgbaColor::hex(0xEB001B);
 pub const MASTERCARD_ORANGE: RgbaColor = RgbaColor::hex(0xF79E1B);

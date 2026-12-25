@@ -5500,6 +5500,11 @@ impl Window {
         self.platform_window.set_client_corner_radii(radii);
     }
 
+    #[allow(missing_docs)]
+    pub fn set_client_shadow(&mut self, shadow: bool) -> bool {
+        self.platform_window.set_client_shadow(shadow)
+    }
+
     /// Returns the client_inset value by [`Self::set_client_inset`].
     pub fn client_inset(&self) -> Option<Pixels> {
         self.client_inset

@@ -155,7 +155,12 @@ impl PsiTracker {
         let since_base = level_since(base);
         let since_trigger = self.measuring.and_then(level_since);
         if let Some(level) = since_base.into_iter().chain(since_trigger).reduce(worse) {
-            self.level = level;
+            let still_measuring = self.measuring.is_some() && since_trigger.is_none();
+            self.level = if still_measuring {
+                worse(self.level, level)
+            } else {
+                level
+            };
         }
         let horizon = now_us.saturating_sub(TRIGGER_WINDOW_US);
         let expired = self.samples[1..].partition_point(|&(_, at)| at <= horizon);
@@ -455,6 +460,28 @@ mod tests {
                 );
                 assert_eq!(tracker.wait_ms(true), wait, "{step}");
             }
+        }
+    }
+
+    #[test]
+    fn an_early_wake_never_ends_a_warning_that_is_still_being_measured() {
+        let (normal, warning) = (MemoryPressure::Normal, MemoryPressure::Warning);
+        let steps = [
+            (0, 0, false, normal, ARMED_WAIT_MS),
+            (130_000, 60_000_000, false, normal, ARMED_WAIT_MS),
+            (150_000, 60_300_000, true, warning, MEASURE_WAIT_MS),
+            (150_000, 60_500_000, false, warning, MEASURE_WAIT_MS),
+            (208_300, 61_300_000, false, warning, ELEVATED_WAIT_MS),
+            (208_300, 91_300_000, false, normal, ARMED_WAIT_MS),
+        ];
+        let mut tracker = PsiTracker::default();
+        for (step, (some, now_us, triggered, level, wait)) in steps.into_iter().enumerate() {
+            assert_eq!(
+                tracker.observe(totals(some, 0.0, 0), now_us, triggered),
+                level,
+                "{step}"
+            );
+            assert_eq!(tracker.wait_ms(true), wait, "{step}");
         }
     }
 

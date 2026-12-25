@@ -197,7 +197,9 @@ LinuxMemoryLevel LinuxMemoryPressureTracker::Observe(const LinuxPsiTotals& total
   };
   const auto since_base = level_since(measured_);
   const auto since_trigger = measuring_ ? level_since(*measuring_) : std::nullopt;
-  level_ = std::max(since_base, since_trigger).value_or(level_);
+  const bool still_measuring = measuring_ && !since_trigger;
+  const auto measured_level = std::max(since_base, since_trigger).value_or(level_);
+  level_ = still_measuring ? std::max(level_, measured_level) : measured_level;
   const uint64_t horizon = now_us - std::min(now_us, kTriggerWindowUs);
   while (samples_.size() > 1 && samples_[1].second <= horizon) samples_.pop_front();
   if (triggered && totals.some - samples_.front().first.some >= kTriggerStallUs)

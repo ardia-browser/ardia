@@ -133,6 +133,19 @@ void Levels() {
     assert(follow_up.Observe(*ParseLinuxPsi(Psi(0, 270000, 0, 120000)), 1400000, false) == LinuxMemoryLevel::kCritical);
     assert(follow_up.NextWaitMs(true) == 2000);
   }
+  const Step early_wake[] = {
+      {0, 0, false, normal, 30000},
+      {130000, 60000000, false, normal, 30000},
+      {150000, 60300000, true, warning, 1000},
+      {150000, 60500000, false, warning, 1000},
+      {208300, 61300000, false, warning, 2000},
+      {208300, 91300000, false, normal, 30000},
+  };
+  LinuxMemoryPressureTracker measuring;
+  for (const Step& step : early_wake) {
+    assert(measuring.Observe(*ParseLinuxPsi(Psi(0, step.some, 0, 0)), step.now_us, step.triggered) == step.level);
+    assert(measuring.NextWaitMs(true) == step.wait_ms);
+  }
   LinuxMemoryPressureTracker partial;
   LinuxPsiTotals reading;
   uint64_t now_us = 0;

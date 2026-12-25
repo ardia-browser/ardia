@@ -17,9 +17,8 @@ first build. Each area also runs on its own:
 | `packages/ardiacore` | `node --test "packages/ardiacore/tests/*.test.mjs"` | Engine wiring, uBlock Origin filters/scriptlets and Chromium helper tests |
 | `extras/raycast-ardia` | `node --test extras/raycast-ardia/src/scripts.test.ts` | AppleScript quoting and parsing |
 
-End-to-end checks need a built app and are run by hand. Each runs hidden instances through `scripts/lib/instance.mjs`
-and prints one line per check (PASS/FAIL, ms), a failure's first lines, then a summary with the path of the log that
-holds the rest.
+End-to-end checks need a built app and are run by hand. Checks written in Node start their hidden instances through
+`scripts/lib/instance.mjs`.
 
 | Check | Run | Guards |
 | --- | --- | --- |

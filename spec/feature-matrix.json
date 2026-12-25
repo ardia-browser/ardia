@@ -223,6 +223,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "sidebar-library": {
+      "title": "Library page past the first Space",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
     "spaces": {
       "title": "Spaces / Profiles",
       "core": "ardia-sync-merge, ardia-mobile-store",

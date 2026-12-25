@@ -1,9 +1,9 @@
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::layout::sidebar;
-use gpui::TestAppContext;
+use gpui::{Modifiers, ScrollPhase, TestAppContext};
 
-use super::support::{Browser, row_selector};
+use super::support::{Browser, SteppedClock, row_selector, swipe_event};
 
 fn look(doc: serde_json::Value) -> Option<ardia_theme::theme_look::ThemeLook> {
     let mut problems = Vec::new();
@@ -143,4 +143,81 @@ fn a_themes_gap_under_the_top_apps_holds_when_they_scroll_and_nothing_is_pinned(
             }
         }
     }
+}
+
+fn swipe_past_the_first_space(browser: &Browser, cx: &mut TestAppContext) {
+    let at = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+    for _ in 0..12 {
+        visual.simulate_event(swipe_event(at, 40.0, ScrollPhase::Changed));
+    }
+    visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Ended));
+    visual.run_until_parked();
+    browser.settle_rows(cx);
+}
+
+#[gpui::test]
+fn a_theme_opens_the_library_past_the_first_space_and_leaving_shows_the_tabs(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let first = browser.new_tab(cx, "https://first.test/");
+    let second = browser.new_tab(cx, "https://second.test/");
+    browser.settle_rows(cx);
+    swipe_past_the_first_space(&browser, cx);
+    assert!(
+        browser.bounds(cx, "sidebar-library").is_none(),
+        "no theme asked for the Library"
+    );
+
+    let _look = wear(serde_json::json!({"layout": {"library": "swipe"}}));
+    browser.redraw(cx);
+    swipe_past_the_first_space(&browser, cx);
+    let sidebar = browser.drawn(cx, "sidebar");
+    let library = browser.drawn(cx, "sidebar-library");
+    assert_eq!(library.left(), sidebar.left());
+    assert_eq!(library.size.width, sidebar.size.width);
+    assert!(
+        browser.bounds(cx, row_selector(&first)).is_none(),
+        "the Space's tabs are gone from the window while the Library rests"
+    );
+
+    browser.click(cx, "sidebar-library-back");
+    browser.settle_rows(cx);
+    assert!(browser.bounds(cx, "sidebar-library").is_none());
+    let row = browser.drawn(cx, row_selector(&first));
+    assert!(row.left() >= sidebar.left() && row.right() <= sidebar.right());
+
+    swipe_past_the_first_space(&browser, cx);
+    assert!(browser.bounds(cx, "sidebar-library").is_some());
+    browser.activate_tab(cx, &first);
+    browser.settle_rows(cx);
+    assert!(
+        browser.bounds(cx, "sidebar-library").is_none(),
+        "picking another tab goes back to the Space"
+    );
+    assert!(browser.bounds(cx, row_selector(&second)).is_some());
+}
+
+#[gpui::test]
+fn closing_a_window_forgets_its_library_list(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let _look = wear(serde_json::json!({"layout": {"library": "swipe"}}));
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://first.test/");
+    let download = serde_json::json!({
+        "id": "d1", "url": "https://files.test/a.zip", "filename": "a.zip", "path": "",
+        "state": "finished", "received": 1.0, "total": 1.0
+    });
+    browser.upsert_download(cx, serde_json::from_value(download).expect("a download"));
+    swipe_past_the_first_space(&browser, cx);
+    assert!(browser.bounds(cx, "download-row-d1").is_some());
+    let key = format!("library-downloads:{}", browser.window);
+    let kept = || crate::primitives::virtual_list::keeps_key(|kept| kept == key);
+    assert!(kept());
+    crate::primitives::virtual_list::forget_window(browser.window.as_str());
+    assert!(!kept());
 }

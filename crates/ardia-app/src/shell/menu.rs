@@ -144,9 +144,7 @@ pub(in crate::platform::app_shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
-    places: Vec<(Vec<usize>, String)>,
-    greyed: std::collections::BTreeSet<String>,
-    pub(super) greying: Vec<ardia_engine::macos::menu::ItemEnabled>,
+    greying: crate::menu_bridge::native::Greying,
     #[cfg(test)]
     pub(super) shortcut_resolutions: usize,
     sync_key: Option<MenuSyncKey>,
@@ -218,11 +216,16 @@ impl Shell {
             app.isActive().then(|| app.keyWindow().is_some())
         });
         self.sync_menu_with(cx, active_has_key_window, install_hosted);
-        let greying = std::mem::take(&mut self.menus.greying);
-        if !greying.is_empty()
-            && let Err(problem) = ardia_engine::macos::menu::set_items_enabled(&greying)
-        {
+        self.send_greying(ardia_engine::macos::menu::set_items_enabled);
+    }
+
+    pub(super) fn send_greying(
+        &mut self,
+        set: impl FnOnce(&[ardia_engine::macos::menu::ItemEnabled]) -> ardia_engine::EngineResult<()>,
+    ) {
+        if let Err(problem) = self.menus.greying.send(set) {
             log::warn!("the menu bar kept its old greyed items: {problem}");
+            self.menus.sync_key = None;
         }
     }
 
@@ -325,14 +328,7 @@ impl Shell {
         });
         let signature = (signature, shortcuts);
         if self.menus.signature == Some(signature) {
-            if self.menus.greyed != live_marks.disabled {
-                let changed = |command: &str| {
-                    self.menus.greyed.contains(command) != live_marks.disabled.contains(command)
-                };
-                self.menus.greying =
-                    native::greying_to_set(&self.menus.places, changed, &available);
-                self.menus.greyed = live_marks.disabled;
-            }
+            self.menus.greying.queue(&available);
             self.menus.sync_key = Some(key);
             return;
         }
@@ -369,10 +365,8 @@ impl Shell {
                 if !install(&bar, &dock, shortcuts_changed, coordinator) {
                     return;
                 }
-                self.menus.places = bar.command_places();
-                self.menus.greying =
-                    native::greying_to_set(&self.menus.places, |_| true, &available);
-                self.menus.greyed = live_marks.disabled;
+                self.menus.greying.installed(&bar);
+                self.menus.greying.queue(&available);
             }
             ShellMode::Standalone => {
                 cx.set_menus(gpui_menus(&bar));

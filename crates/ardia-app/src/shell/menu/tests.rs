@@ -217,94 +217,277 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     assert_eq!(installs.get(), 4);
 }
 
-fn settle_hosted(
-    shell: &mut super::Shell,
-    cx: &mut gpui::TestAppContext,
-    mut installed: impl FnMut(&ardia_engine::macos::menu::MenuBar),
-) {
-    use futures::FutureExt as _;
-    let mut sync = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
+#[derive(Default)]
+struct NativeMenu {
+    bar: ardia_engine::macos::menu::MenuBar,
+    enabled: std::collections::BTreeMap<(String, Option<String>), bool>,
+    installs: usize,
+    last_set: Vec<(String, bool)>,
+    refuses: bool,
+}
+
+impl NativeMenu {
+    fn sync(&mut self, shell: &mut super::Shell, cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             shell.sync_menu_with(cx, None, |bar, _, _, _| {
-                installed(bar);
+                self.installs += 1;
+                self.bar = bar.clone();
+                self.enabled = bar
+                    .commands()
+                    .into_iter()
+                    .map(|item| ((item.command.clone(), item.arg.clone()), true))
+                    .collect();
                 true
             })
         });
+        shell.send_greying(|items| {
+            if self.refuses {
+                return Err(ardia_engine::EngineError::NotStarted);
+            }
+            for item in items {
+                self.last_set.push((item.command.clone(), item.enabled));
+                for ((command, arg), enabled) in &mut self.enabled {
+                    if *command == item.command && (item.every || *arg == item.arg) {
+                        *enabled = item.enabled;
+                    }
+                }
+            }
+            Ok(())
+        });
         cx.run_until_parked();
-    };
-    sync(shell, cx);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(150));
-    cx.run_until_parked();
-    let (_sender, mut wakes) = crate::shell::wake_channel();
-    let _ = shell
-        .wait_for_pump(&mut wakes, |shell| sync(shell, cx))
-        .now_or_never();
+    }
+
+    fn settle(&mut self, shell: &mut super::Shell, cx: &mut gpui::TestAppContext) {
+        use futures::FutureExt as _;
+        self.last_set.clear();
+        self.sync(shell, cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        let (_sender, mut wakes) = crate::shell::wake_channel();
+        let _ = shell
+            .wait_for_pump(&mut wakes, |shell| self.sync(shell, cx))
+            .now_or_never();
+    }
+
+    fn shows(&self, command: &str, arg: Option<&str>) -> bool {
+        self.enabled[&(command.to_owned(), arg.map(str::to_owned))]
+    }
+}
+
+fn open_window(
+    app: &crate::AppCoordinator,
+    kind: ardia_state::windows::WindowKind,
+) -> ardia_state::WindowId {
+    app.dispatch_action(ardia_state::Action::OpenWindow {
+        kind,
+        profile: None,
+        url: None,
+        frame: None,
+    })
+    .unwrap()
+    .window
+    .unwrap()
+}
+
+fn set_loading(app: &crate::AppCoordinator, tab: &ardia_state::TabId, loading: bool) {
+    app.dispatch_action(ardia_state::Action::UpdatePage {
+        tab: tab.clone(),
+        update: ardia_state::actions::PageUpdate {
+            loading: Some(loading),
+            ..Default::default()
+        },
+    })
+    .unwrap();
 }
 
 #[gpui::test]
 fn a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked(cx: &mut gpui::TestAppContext) {
-    use ardia_state::actions::{Action, PageUpdate};
-
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
-    let mut installs = 0;
-    settle_hosted(&mut shell, cx, |_| installs += 1);
-    assert_eq!(installs, 1);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    assert_eq!(native.installs, 1);
     for loading in [true, false, true, false] {
         let syncs = shell.menu_rebuilds();
-        app.dispatch_action(Action::UpdatePage {
-            tab: world.front.clone(),
-            update: PageUpdate {
-                loading: Some(loading),
-                ..PageUpdate::default()
-            },
-        })
-        .unwrap();
-        settle_hosted(&mut shell, cx, |_| installs += 1);
+        set_loading(app, &world.front, loading);
+        native.settle(&mut shell, cx);
         assert!(shell.menu_rebuilds() > syncs, "the menu was compared again");
-        assert_eq!(installs, 1, "loading {loading} installed the menu bar");
-        let set: Vec<(&str, bool)> = shell
-            .menus
-            .greying
-            .iter()
-            .map(|item| (item.command.as_str(), item.enabled))
-            .collect();
-        assert_eq!(set, [("stop", loading)], "only Stop is set, in place");
+        assert_eq!(native.installs, 1, "loading {loading} installed the bar");
+        assert_eq!(native.last_set, [("stop".to_owned(), loading)]);
+        assert_eq!(native.shows("stop", None), loading);
         assert_eq!(app.command_enabled("stop", None), loading);
     }
 }
 
 #[gpui::test]
+fn bookmarks_bar_items_are_grey_while_a_private_window_is_in_front(cx: &mut gpui::TestAppContext) {
+    use ardia_state::windows::WindowKind;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    let profile = app.store().snapshot().profile_order[0].to_string();
+    let check = |native: &NativeMenu, shown: bool| {
+        for arg in ["always", "newTab", "never"] {
+            assert_eq!(native.shows("setBookmarksBar", Some(arg)), shown, "{arg}");
+        }
+        assert!(native.shows("setAppearance", Some("dark")));
+    };
+    native.settle(&mut shell, cx);
+    check(&native, true);
+    for _ in 0..2 {
+        let private = open_window(app, WindowKind::Incognito);
+        native.settle(&mut shell, cx);
+        check(&native, false);
+        app.dispatch_action(ardia_state::Action::CloseWindow { window: private })
+            .unwrap();
+        world.pump();
+        native.settle(&mut shell, cx);
+        check(&native, true);
+    }
+    assert!(!native.shows("moveTabToProfile", Some(&profile)));
+}
+
+#[gpui::test]
+fn reader_turns_on_in_the_menu_when_only_the_page_check_changed(cx: &mut gpui::TestAppContext) {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    assert!(!native.shows("toggleReader", None));
+    let marks = app.menu_marks(&app.shown_state());
+    for available in [true, false] {
+        app.offer_reader(&world.front, available);
+        native.settle(&mut shell, cx);
+        assert_eq!(app.menu_marks(&app.shown_state()), marks);
+        assert_eq!(native.installs, 1);
+        assert_eq!(native.shows("toggleReader", None), available);
+    }
+}
+
+#[gpui::test]
+fn greying_that_failed_is_sent_again_on_the_next_sync(cx: &mut gpui::TestAppContext) {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    native.settle(&mut shell, cx);
+    native.refuses = true;
+    set_loading(app, &world.front, true);
+    native.settle(&mut shell, cx);
+    assert!(!native.shows("stop", None));
+    native.refuses = false;
+    native.settle(&mut shell, cx);
+    assert!(native.shows("stop", None), "nothing else changed");
+    assert_eq!(native.last_set, [("stop".to_owned(), true)]);
+    assert_eq!(native.installs, 1);
+    let syncs = shell.menu_rebuilds();
+    native.settle(&mut shell, cx);
+    assert_eq!(
+        shell.menu_rebuilds(),
+        syncs,
+        "a sent value is not sent again"
+    );
+}
+
+#[gpui::test]
+fn one_place_stands_for_every_bookmark_folder(cx: &mut gpui::TestAppContext) {
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(0);
+    let app = &world.app;
+    let profile = app.store().snapshot().profile_order[0].clone();
+    let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
+    let mut native = NativeMenu::default();
+    let mut places = Vec::new();
+    for count in [1, 20] {
+        for i in 0..count {
+            let parent = app
+                .dispatch_action(Action::AddBookmarkFolder {
+                    profile: profile.clone(),
+                    parent: None,
+                    title: format!("Folder {count} {i}"),
+                    index: None,
+                })
+                .unwrap()
+                .bookmark;
+            app.dispatch_action(Action::AddBookmark {
+                profile: profile.clone(),
+                parent,
+                title: format!("Kept {count} {i}"),
+                url: format!("https://kept-{count}-{i}.example/"),
+            })
+            .unwrap();
+        }
+        native.settle(&mut shell, cx);
+        places.push(shell.menus.greying.places());
+    }
+    assert_eq!(places[0], places[1]);
+    let folders = |native: &NativeMenu| -> Vec<bool> {
+        native
+            .enabled
+            .iter()
+            .filter(|((command, _), _)| command == "addFolderToSidebar")
+            .map(|(_, enabled)| *enabled)
+            .collect()
+    };
+    assert_eq!(folders(&native), [true; 21]);
+    open_window(app, WindowKind::LittleArdia);
+    native.settle(&mut shell, cx);
+    assert_eq!(folders(&native), [false; 21]);
+}
+
+#[gpui::test]
 fn hosted_greying_answers_as_it_did_when_every_mark_was_stored(cx: &mut gpui::TestAppContext) {
     use crate::menu_bridge::native;
-    use ardia_engine::macos::menu::MenuBar;
-    use ardia_state::actions::{Action, PageUpdate};
+    use ardia_state::actions::Action;
     use ardia_state::windows::WindowKind;
 
     fn check(
         shell: &mut super::Shell,
         cx: &mut gpui::TestAppContext,
-        shown: &mut Option<MenuBar>,
-        state: &str,
+        shown: &mut NativeMenu,
+        what: &str,
     ) {
-        settle_hosted(shell, cx, |installed| *shown = Some(installed.clone()));
+        shown.settle(shell, cx);
         let app = &shell.coordinator;
-        let bar = shown.as_ref().expect("an installed menu bar");
-        let mut all_stored = bar.clone();
-        native::apply_marks(&mut all_stored, &app.menu_marks(&app.shown_state()));
-        for (now, before) in bar.commands().into_iter().zip(all_stored.commands()) {
+        let state = app.shown_state();
+        let mut context = native::menu_context(&state, &app.recently_closed());
+        context.extensions = app.menu_extensions(&state);
+        let mut before = native::menu_bar(&context);
+        native::add_tile_pin_item(&mut before, app.command_enabled("togglePin", Some("tile")));
+        native::apply_marks(&mut before, &app.menu_marks(&state));
+        let layer = crate::global_hotkey::live_shift_layer();
+        let keys = state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer);
+        let windowless = app.has_key_utility() || state.window_order.is_empty();
+        native::apply_shortcuts_on(&mut before, &keys, &layer, windowless);
+        let (now, before) = (shown.bar.commands(), before.commands());
+        assert_eq!(now.len(), before.len(), "{what}");
+        for (now, before) in now.into_iter().zip(before) {
+            assert_eq!((&now.command, &now.arg), (&before.command, &before.arg));
+            if now.command == "noop" {
+                continue;
+            }
             let arg = now.arg.as_deref();
             let live = app.command_enabled(&now.command, arg);
+            let name = format!("{what}: {} {arg:?}", now.command);
+            assert_eq!(now.enabled && live, before.enabled && live, "{name}");
             assert_eq!(
-                now.enabled && live,
+                shown.shows(&now.command, arg),
                 before.enabled && live,
-                "{state}: {} {arg:?}",
-                now.command
+                "{name}, set in place"
             );
-            assert_eq!(now.hidden, before.hidden, "{state}: {}", now.command);
+            assert_eq!(now.hidden, before.hidden, "{name}");
         }
     }
 
@@ -312,22 +495,15 @@ fn hosted_greying_answers_as_it_did_when_every_mark_was_stored(cx: &mut gpui::Te
     let world = crate::tab_lifecycle::tests::World::new(0);
     let app = &world.app;
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Hosted);
-    let mut bar = None;
+    let mut shown = NativeMenu::default();
     let window = app.store().snapshot().window_order[0].clone();
     let settings = Some(ardia_ui::UtilityWindowKind::Settings);
-    check(&mut shell, cx, &mut bar, "a finished page");
+    check(&mut shell, cx, &mut shown, "a finished page");
     for loading in [true, false] {
-        app.dispatch_action(Action::UpdatePage {
-            tab: world.front.clone(),
-            update: PageUpdate {
-                loading: Some(loading),
-                ..PageUpdate::default()
-            },
-        })
-        .unwrap();
-        check(&mut shell, cx, &mut bar, "a page load");
+        set_loading(app, &world.front, loading);
+        check(&mut shell, cx, &mut shown, "a page load");
         app.follow_key_utility(settings);
-        check(&mut shell, cx, &mut bar, "Settings over a page load");
+        check(&mut shell, cx, &mut shown, "Settings over a page load");
         app.follow_key_utility(None);
     }
     app.dispatch_action(Action::NewTab {
@@ -335,41 +511,26 @@ fn hosted_greying_answers_as_it_did_when_every_mark_was_stored(cx: &mut gpui::Te
         tab: ardia_state::actions::NewTab::default(),
     })
     .unwrap();
-    check(&mut shell, cx, &mut bar, "an empty tab");
+    check(&mut shell, cx, &mut shown, "an empty tab");
     app.follow_key_utility(settings);
-    check(&mut shell, cx, &mut bar, "Settings over an empty tab");
+    check(&mut shell, cx, &mut shown, "Settings over an empty tab");
     app.follow_key_utility(None);
     for kind in [WindowKind::Incognito, WindowKind::LittleArdia] {
-        let opened = app
-            .dispatch_action(Action::OpenWindow {
-                kind,
-                profile: None,
-                url: None,
-                frame: None,
-            })
-            .unwrap()
-            .window
-            .unwrap();
-        check(&mut shell, cx, &mut bar, "another kind of window");
+        let opened = open_window(app, kind);
+        check(&mut shell, cx, &mut shown, "another kind of window");
         app.follow_key_utility(settings);
-        check(&mut shell, cx, &mut bar, "Settings over another window");
+        check(&mut shell, cx, &mut shown, "Settings over another window");
         app.follow_key_utility(None);
         app.dispatch_action(Action::CloseWindow { window: opened })
             .unwrap();
+        world.pump();
     }
     app.dispatch_action(Action::CloseWindow { window }).unwrap();
     world.pump();
     app.follow_key_utility(settings);
-    check(&mut shell, cx, &mut bar, "Settings with no window");
-    let bar = bar.unwrap();
-    for (command, stored) in [("closeTab", true), ("reload", false), ("stop", false)] {
-        let item = bar
-            .commands()
-            .into_iter()
-            .find(|item| item.command == command)
-            .unwrap();
-        assert_eq!(!item.enabled, stored, "{command}");
-        assert_eq!(app.command_enabled(command, None), stored, "{command}");
+    check(&mut shell, cx, &mut shown, "Settings with no window");
+    for command in ["closeTab", "reload", "stop"] {
+        assert!(!shown.shows(command, None), "{command}");
     }
 }
 

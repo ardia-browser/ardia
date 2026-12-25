@@ -263,6 +263,19 @@ impl AppCoordinator {
         self.wake();
     }
 
+    #[cfg(test)]
+    pub(crate) fn offer_reader(&self, tab: &TabId, available: bool) {
+        let url = self.store.snapshot().tab(tab.as_str()).unwrap().url.clone();
+        let document = self.bridge.lock().readers.document(tab);
+        self.settle_reader(
+            tab,
+            &url,
+            ReaderReport::default(),
+            Some(available),
+            document,
+        );
+    }
+
     fn settle_reader(
         &self,
         tab: &TabId,

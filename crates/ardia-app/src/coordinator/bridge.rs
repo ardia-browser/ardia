@@ -398,6 +398,7 @@ pub struct Bridge {
     pub toolbar_snapshots: HashMap<WindowId, (Option<TabId>, ExtensionList)>,
     pub snapshots_pending: HashSet<WindowId>,
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
+    pub(crate) popup_heights: HashMap<WindowId, crate::extensions::popup_height::PopupHeight>,
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
     pub strip_tabs: HashMap<EngineTabId, EngineWindowId>,

@@ -2968,6 +2968,10 @@ NSDictionary<NSString *, TabOp> *TabOps() {
         ardia_pip::NoteHostShown(tab, shown);
       }),
       @"noteInShownSlot" : TAB_VOID([tab noteInShownSlot]),
+      @"setPopupMaxHeight" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        if ([tab respondsToSelector:@selector(setPopupMaxHeight:)]) [tab setPopupMaxHeight:Int(a, @"height")];
+        return nil;
+      },
       @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
       @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
       @"discard" : TAB_BOOL([tab discard]),

@@ -1256,6 +1256,13 @@ void Host::DispatchExtensionViewOp(HostedExtensionView& hosted,
         ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
     return;
   }
+  if (op == "setPopupMaxHeight") {
+    const int height = args.FindInt("height").value_or(0);
+    std::move(reply).Run(base::Value(hosted.view->SetMaximumHeight(height)
+                                         ? Ok()
+                                         : Error("bad arguments")));
+    return;
+  }
   std::move(reply).Run(base::Value(Error("unsupported")));
 }
 

@@ -50,18 +50,20 @@ test("native-bench refuses a GPUI run with a JS-only phase before it prepares or
 
 const dataDirWithSocketBytes = (bytes) => `/${"d".repeat(bytes - SOCKET.length - 2)}`;
 
-test("the control socket path limit is the platform's sun_path size less its terminator, and Windows pipes have none", () => {
-  assert.equal(socketPathLimit("darwin"), 103);
-  assert.equal(socketPathLimit("linux"), 107);
-  assert.equal(socketPathLimit("freebsd"), 103);
-  assert.equal(socketPathLimit("win32"), null);
-  for (const [platform, limit] of [["darwin", 103], ["linux", 107]]) {
+test("the benchmark accepts exactly the Unix socket paths Ardia allows", () => {
+  const source = readFileSync(join(here, "../../../crates/ardia-app/src/ipc/unix/folder.rs"), "utf8");
+  const match = source.match(/\bconst MAX_SOCKET_PATH:\s*usize\s*=\s*(\d+);/);
+  assert.ok(match, "missing MAX_SOCKET_PATH in the app's Unix socket code");
+  const limit = Number(match[1]);
+  for (const platform of ["darwin", "linux", "freebsd"]) {
+    assert.equal(socketPathLimit(platform), limit, platform);
     const fits = dataDirWithSocketBytes(limit);
     assert.equal(Buffer.byteLength(join(fits, SOCKET)), limit);
     assert.equal(socketPathProblem(fits, platform), "", platform);
-    assert.match(socketPathProblem(`${fits}d`, platform), new RegExp(`${limit + 1} bytes, past ${platform}'s ${limit}-byte Unix socket path limit`));
+    const tooLong = fits.replace("d", "é");
+    assert.match(socketPathProblem(tooLong, platform), new RegExp(`${limit + 1} bytes, past Ardia's ${limit}-byte Unix socket path limit`));
   }
-  assert.equal(socketPathProblem(dataDirWithSocketBytes(106), "linux"), "");
+  assert.equal(socketPathLimit("win32"), null);
   assert.equal(socketPathProblem(dataDirWithSocketBytes(400), "win32"), "");
 });
 
@@ -79,7 +81,7 @@ test("native-bench refuses a GPUI run whose template's control socket path is to
     const out = join(dir, "o".repeat(120));
     const r = spawnSync(process.execPath, [join(here, "native-bench.mjs"), "--app", app, "--out", out, "--only", "launch"], { encoding: "utf8", timeout: 30_000 });
     assert.equal(r.status, 64, r.stderr);
-    assert.match(r.stderr, /template\/ArdiaControl\.sock is \d+ bytes, past \w+'s \d+-byte Unix socket path limit/);
+    assert.match(r.stderr, /template\/ArdiaControl\.sock is \d+ bytes, past Ardia's \d+-byte Unix socket path limit/);
     assert.throws(() => statSync(join(out, ".tools")), /ENOENT/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

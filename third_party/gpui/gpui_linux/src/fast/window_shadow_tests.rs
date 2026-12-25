@@ -1,7 +1,7 @@
 use std::{collections::HashMap, io::Read as _, os::unix::net::UnixStream};
 
 use gpui::{px, size};
-use wayland_client::{Connection, EventQueue, Proxy as _, protocol::wl_registry};
+use wayland_client::{Connection, EventQueue, protocol::wl_registry};
 
 use super::*;
 

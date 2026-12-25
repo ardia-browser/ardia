@@ -2182,6 +2182,69 @@ fn layout_shape(layout: &Value) -> Value {
 }
 
 #[test]
+fn a_plugin_opens_a_search_in_a_split_beside_its_tab_and_only_there() {
+    let world = World::new();
+    let store = Arc::clone(world.host.store());
+    let page = store
+        .dispatch(Action::NewTab {
+            window: world.window.clone(),
+            tab: NewTab {
+                url: Some("https://papers.example/a.pdf".into()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a tab")
+        .tab
+        .expect("a tab id");
+    world.plugin(
+        "splitter",
+        manifest("splitter", json!({ "tabs": true })),
+        &[(
+            "main.ts",
+            r#"
+import { active, openInSplit, searchUrl } from "ardia/tabs";
+import { set } from "ardia/storage";
+async function run() {
+  const page = active()!.id;
+  const url = searchUrl("dissolution consent");
+  const opened = await openInSplit(url, { beside: page });
+  const refusals: string[] = [];
+  for (const attempt of [
+    () => openInSplit("javascript:alert(1)", { beside: page }),
+    () => openInSplit("file:///etc/passwd", { beside: page }),
+    () => openInSplit(url, { beside: "gone" }),
+  ]) {
+    await attempt().catch((error: any) => refusals.push(String(error?.message ?? error)));
+  }
+  await set("result", { page, url, opened, refusals });
+}
+void run();
+"#,
+        )],
+    );
+    world.approve("splitter");
+    let result = world.wait_for_storage("splitter", "result");
+    let state = store.snapshot();
+    let opened = result["opened"]["tabId"].as_str().expect("a tab id");
+    assert_eq!(result["page"], page.as_str());
+    assert_eq!(result["opened"]["split"], true);
+    assert_eq!(result["refusals"].as_array().map(Vec::len), Some(3));
+    let split = state.split_of(page.as_str()).expect("the page is split");
+    assert_eq!(split.tab_ids(), vec![page.clone(), TabId::new(opened)]);
+    assert_eq!(
+        state.tab(opened).map(|tab| tab.url.as_str()),
+        result["url"].as_str()
+    );
+    assert_eq!(
+        state
+            .active_tab(world.window.as_str())
+            .map(|tab| tab.id.clone()),
+        Some(page),
+        "the document keeps the focus"
+    );
+}
+
+#[test]
 fn a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all() {
     let world = World::new();
     let store = Arc::clone(world.host.store());

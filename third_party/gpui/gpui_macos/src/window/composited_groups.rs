@@ -17,7 +17,6 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Bool, ProtocolObject},
 };
 use objc2_app_kit::{NSView, NSWindowOrderingMode};
-use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGMutablePath, CGPath};
 use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 use objc2_metal::{MTLPixelFormat, MTLTexture};
@@ -339,7 +338,7 @@ fn add_rounded_rect(
     CGMutablePath::close_subpath(Some(path));
 }
 
-fn rect_cg_path([left, bottom, width, height]: [f64; 4]) -> CFRetained<CGPath> {
+fn rect_cg_path([left, bottom, width, height]: [f64; 4]) -> impl std::ops::Deref<Target = CGPath> {
     let path = CGMutablePath::new();
     unsafe {
         CGMutablePath::add_rect(
@@ -351,20 +350,9 @@ fn rect_cg_path([left, bottom, width, height]: [f64; 4]) -> CFRetained<CGPath> {
     CGPath::new_copy(Some(&path)).expect("cg path copy")
 }
 
-fn rounded_rect_cg_path(frame: [f64; 4], radii: [f64; 4]) -> CFRetained<CGPath> {
+fn rounded_rect_cg_path(frame: [f64; 4], radii: [f64; 4]) -> impl std::ops::Deref<Target = CGPath> {
     let path = CGMutablePath::new();
     add_rounded_rect(&path, frame, radii);
-    CGPath::new_copy(Some(&path)).expect("cg path copy")
-}
-
-fn triangle_cg_path(points: [[f64; 2]; 3]) -> CFRetained<CGPath> {
-    let path = CGMutablePath::new();
-    unsafe {
-        CGMutablePath::move_to_point(Some(&path), ptr::null(), points[0][0], points[0][1]);
-        CGMutablePath::add_line_to_point(Some(&path), ptr::null(), points[1][0], points[1][1]);
-        CGMutablePath::add_line_to_point(Some(&path), ptr::null(), points[2][0], points[2][1]);
-    }
-    CGMutablePath::close_subpath(Some(&path));
     CGPath::new_copy(Some(&path)).expect("cg path copy")
 }
 
@@ -372,25 +360,46 @@ fn build_container_mask_path(
     size: [f64; 2],
     rounded_clips: &[ContainerClip],
     holes: &[ContainerHole],
-) -> CFRetained<CGPath> {
-    let mut visible = rect_cg_path([0., 0., size[0], size[1]]);
+) -> impl std::ops::Deref<Target = CGPath> {
+    let base = CGMutablePath::new();
+    unsafe {
+        CGMutablePath::add_rect(
+            Some(&base),
+            ptr::null(),
+            NSRect::new(NSPoint::new(0., 0.), NSSize::new(size[0], size[1])),
+        );
+    }
+    let mut visible = CGPath::new_copy(Some(&base)).expect("cg path copy");
     for clip in rounded_clips {
         let clip_path = rounded_rect_cg_path(clip.frame, clip.radii);
         if let Some(next) =
-            CGPath::new_copy_by_intersecting_path(Some(&visible), Some(&clip_path), false)
+            CGPath::new_copy_by_intersecting_path(Some(&visible), Some(&*clip_path), false)
         {
             visible = next;
         }
     }
     for hole in holes {
         let mut hole_path = match hole.triangle {
-            Some(tri) => triangle_cg_path(tri),
-            None => rounded_rect_cg_path(hole.frame, hole.radii),
+            Some(tri) => {
+                let p = CGMutablePath::new();
+                unsafe {
+                    CGMutablePath::move_to_point(Some(&p), ptr::null(), tri[0][0], tri[0][1]);
+                    CGMutablePath::add_line_to_point(Some(&p), ptr::null(), tri[1][0], tri[1][1]);
+                    CGMutablePath::add_line_to_point(Some(&p), ptr::null(), tri[2][0], tri[2][1]);
+                }
+                CGMutablePath::close_subpath(Some(&p));
+                CGPath::new_copy(Some(&p)).expect("cg path copy")
+            }
+            None => {
+                let p = CGMutablePath::new();
+                add_rounded_rect(&p, hole.frame, hole.radii);
+                CGPath::new_copy(Some(&p)).expect("cg path copy")
+            }
         };
         if hole.clip != hole.frame {
             let clip_path = rect_cg_path(hole.clip);
             if let Some(next) =
-                CGPath::new_copy_by_intersecting_path(Some(&hole_path), Some(&clip_path), false)
+                CGPath::new_copy_by_intersecting_path(Some(&hole_path), Some(&*clip_path), false)
             {
                 hole_path = next;
             }

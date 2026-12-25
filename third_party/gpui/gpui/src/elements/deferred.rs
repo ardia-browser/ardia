@@ -618,7 +618,7 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let assert_order = |cx: &mut VisualTestContext, plugin_hex: u32| {
+        let assert_order = |cx: &mut crate::VisualTestContext, plugin_hex: u32| {
             cx.update(|window, _| {
                 let scene = window.rendered_scene();
                 let order_of = |hex: u32| {

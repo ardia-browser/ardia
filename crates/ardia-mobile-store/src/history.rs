@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use ardia_omnibox::url::host_of;
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::error::{StoreError, StoreResult};
@@ -275,6 +276,27 @@ pub fn delete_urls(
         deleted.asked(url, space.map(|space| space.map(str::to_owned)));
     }
     Ok((removed, deleted.without_visits_left(tx)?))
+}
+
+fn site_of(url: &str) -> String {
+    host_of(url).trim_end_matches('.').to_owned()
+}
+
+pub fn urls_of_site(conn: &Connection, url: &str) -> StoreResult<Vec<String>> {
+    let site = site_of(url);
+    let mut urls = vec![url.to_owned()];
+    if site.is_empty() {
+        return Ok(urls);
+    }
+    let mut statement = conn.prepare_cached("SELECT DISTINCT url FROM visits")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let visited: String = row.get(0)?;
+        if visited != url && site_of(&visited) == site {
+            urls.push(visited);
+        }
+    }
+    Ok(urls)
 }
 
 pub fn delete_visits(tx: &Transaction<'_>, ids: &[i64]) -> StoreResult<(Vec<i64>, GonePages)> {

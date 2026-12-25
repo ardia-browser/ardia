@@ -181,7 +181,7 @@ async fn every_history_delete_says_icons_may_be_unlisted_and_a_visit_does_not() 
     let core = Core::open(config(dir.path(), None)).await.unwrap();
     let history = core.history();
     let page = "https://gone.example/";
-    for delete in 0..6 {
+    for delete in 0..7 {
         let events = core.events();
         let visit = history.record_visit(visit_to(page)).await.unwrap().unwrap();
         history
@@ -204,6 +204,10 @@ async fn every_history_delete_says_icons_may_be_unlisted_and_a_visit_does_not() 
                 history.clear().await.unwrap();
             }
             4 => core.prune().await.unwrap(),
+            5 => {
+                let other_page = format!("{page}other");
+                history.delete_site(other_page).await.unwrap();
+            }
             _ => {
                 let receipt = "a".repeat(64);
                 let removal = history.apply_legacy_removal(pages, None, false, receipt);

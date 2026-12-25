@@ -64,6 +64,16 @@ test("a label matches the start of visible text or an accessibility label", () =
   assert.equal(said, "(25, 150) (110, 150) None");
 });
 
+test("hold presses one spot for a second, tap touches it and expect only looks", () => {
+  const said = python(`tree = film.ElementTree.fromstring('<hierarchy><node text="Ada" content-desc="" bounds="[0,100][50,200]"/></hierarchy>')
+class Fake(film.Device):
+    def screen(self): return tree
+    def shell(self, command, limit=60, may_fail=False): print(command)
+for verb in ("hold", "tap", "expect"): print(verb, Fake().step(verb, "Ada", None))
+print(Fake().step("hold", "Bob", None) if setattr(film.time, "sleep", lambda _: None) is None else "")`);
+  assert.equal(said, "input swipe 25 150 25 150 1000\nhold None\ninput tap 25 150\ntap None\nexpect None\nno 'Bob' on screen, only ['Ada']");
+});
+
 test("the runner's half refuses any machine but a GitHub-hosted runner and changes nothing there", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "film-android-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

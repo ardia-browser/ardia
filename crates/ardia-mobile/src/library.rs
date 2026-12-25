@@ -178,6 +178,14 @@ impl History {
             .await
     }
 
+    pub async fn delete_site(&self, url: String) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || Ok(store.delete_history_site(url)?))
+            .await
+    }
+
     pub async fn take_gone_pages(&self) -> CoreResult<Option<Arc<GonePages>>> {
         let store = Arc::clone(&self.inner.store);
         let answer = self

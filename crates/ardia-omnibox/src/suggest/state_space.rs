@@ -421,7 +421,7 @@ fn exhaustive(typed: &str, pages: &[PageRow<'_>], limit: usize) -> Option<Rows> 
             ),
             None => (shown[end..].to_owned(), page.url.to_owned()),
         };
-        let key = (cut.is_some(), best);
+        let key = (std::cmp::Reverse(cut.is_some()), best);
         if (cut.is_some() || lower.starts_with(&q))
             && pick.as_ref().is_none_or(|(held, _)| key < *held)
         {
@@ -548,6 +548,12 @@ fn every_edit_matches_an_exhaustive_scoring_of_every_page() {
     assert!(compared > 300, "{compared}");
 }
 
+fn unpruned_index(index: &SuggestionIndex) -> SuggestionIndex {
+    let mut copy = index.clone();
+    copy.filters = index.filters.unpruned();
+    copy
+}
+
 fn visited<'a>(url: &'a str, title: &'a str, visits: u32, days: i64) -> PageRow<'a> {
     PageRow {
         url,
@@ -617,7 +623,7 @@ fn a_page_that_only_just_reaches_the_floors_is_kept() {
         favicon: None,
     };
     let result = build_suggestions("site", &index, &[tab], &options);
-    let expected = build_suggestions("site", &index.unpruned(), &[tab], &options);
+    let expected = build_suggestions("site", &unpruned_index(&index), &[tab], &options);
     assert_eq!(result, expected);
     let (_, with_tab) = shown(&index, &[tab]);
     assert!(with_tab.contains(&Some(urls[7].clone())), "{with_tab:?}");
@@ -694,7 +700,7 @@ fn skipping_low_pages_never_changes_a_row_a_tag_or_a_tab() {
             })
             .collect();
 
-        let unpruned = index.unpruned();
+        let unpruned = unpruned_index(&index);
         let source = Arc::new(());
         let mut kept = SuggestionSession::default();
         for text in ["site299.example", "site650", "site.example/deep", "deep"] {
@@ -711,7 +717,10 @@ fn skipping_low_pages_never_changes_a_row_a_tag_or_a_tab() {
         }
 
         let result = build_suggestions("site", &index, &tabs, &options);
-        assert_eq!(result, build_suggestions("site", &unpruned, &tabs, &options));
+        assert_eq!(
+            result,
+            build_suggestions("site", &unpruned, &tabs, &options)
+        );
         let Suggestion::Page { url, tab_id, .. } = &result.items[0] else {
             panic!("{:?}", result.items[0]);
         };

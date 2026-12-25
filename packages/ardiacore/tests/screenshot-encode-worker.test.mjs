@@ -34,7 +34,10 @@ const program = (body) => `
   }
   struct SkBitmap { int w, h; uint8_t id; };
   struct SkBitmapOperations {
-    static SkBitmap CreateTiledBitmap(const SkBitmap& from, int, int, int w, int h) { return {w, h, from.id}; }
+    static SkBitmap CreateTiledBitmap(const SkBitmap& from, int, int, int w, int h) {
+      if (!on_worker) printf("cropped-on-ui ");
+      return {w, h, from.id};
+    }
   };
   struct Encoder {
     std::optional<Bytes> Run(const SkBitmap& bitmap) const {
@@ -122,6 +125,8 @@ test("screenshots are cropped and encoded on a worker, answered in order, and a 
   assert.equal(run(capture), "| 1:90x80 3:50x40 4:90x80 failed");
   const inline = "AnswerScreenshot(std::move(request->callback), EncodeScreenshot(*image.ToSkBitmap(), {}, request->encoder));";
   assert.match(run(inline), /encoded-on-ui/, "the test sees an encode on the UI thread");
+  const croppedFirst = `SkBitmap cropped = SkBitmapOperations::CreateTiledBitmap(*image.ToSkBitmap(), 0, 0, 1, 1);\n${capture}`;
+  assert.match(run(croppedFirst), /cropped-on-ui/, "the test sees a crop on the UI thread");
 });
 
 test("one sequence encodes for the whole browser, so answers can't overtake each other", () => {

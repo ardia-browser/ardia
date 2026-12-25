@@ -398,7 +398,10 @@
             else if (data) resolve(data);
             else reject(new Error("The worker could not compile the demo"));
           };
-          worker.onerror = reject;
+          worker.onerror = event => {
+            event.preventDefault();
+            reject(event);
+          };
           worker.onmessageerror = reject;
           worker.postMessage([new URL(WASM_PATH, location.href).href, WASM_INTEGRITY]);
         }).finally(() => {

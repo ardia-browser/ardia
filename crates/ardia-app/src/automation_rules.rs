@@ -16,6 +16,10 @@ use serde_json::Value;
 use crate::coordinator::AppCoordinator;
 use crate::plugins::folders::FoundFile;
 
+mod link_rules;
+
+pub(crate) use link_rules::{DecideRules, LINK_RULES_WAIT};
+
 const MAX_HOOKS_BYTES: u64 = 1 << 20;
 const MAX_APPROVALS_BYTES: u64 = 16 << 20;
 const LAUNCH_UI_WAIT: Duration = Duration::from_millis(50);
@@ -76,6 +80,32 @@ struct RuleSlot {
     loaded: Mutex<Option<Loaded>>,
     refreshing: AtomicBool,
     notices: Mutex<crate::approval_notices::Notices>,
+    links: link_rules::LinkReads,
+    #[cfg(test)]
+    crashes: AtomicBool,
+}
+
+struct Refreshing(std::sync::Arc<RuleSlot>);
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        self.0.refreshing.store(false, Ordering::Release);
+    }
+}
+
+impl RuleSlot {
+    fn claim_refresh(self: &std::sync::Arc<Self>) -> Option<Refreshing> {
+        let free = !self.refreshing.swap(true, Ordering::AcqRel);
+        free.then(|| Refreshing(std::sync::Arc::clone(self)))
+    }
+
+    #[cfg(test)]
+    fn crash_if_told(&self) {
+        assert!(
+            !self.crashes.swap(false, Ordering::Relaxed),
+            "told to crash"
+        );
+    }
 }
 
 type RuleSlots = std::collections::HashMap<(PathBuf, PathBuf), std::sync::Arc<RuleSlot>>;
@@ -101,13 +131,12 @@ fn refresh_in_background_then(
     data: PathBuf,
     then: Option<Box<dyn FnOnce() + Send>>,
 ) {
-    if slot.refreshing.swap(true, Ordering::AcqRel) {
+    let Some(refreshing) = slot.claim_refresh() else {
         if let Some(then) = then {
             then();
         }
         return;
-    }
-    let running = slot.clone();
+    };
     let scope = crate::control_scope::ControlScope::current();
     let carried = crate::counted::carried();
     let spawned = std::thread::Builder::new()
@@ -115,14 +144,16 @@ fn refresh_in_background_then(
         .spawn(move || {
             let _counting = carried.enter();
             let _scope = scope.enter();
-            refresh_detached(&running.loaded, &config, &data);
-            running.refreshing.store(false, Ordering::Release);
+            refresh_detached(&refreshing.0.loaded, &config, &data);
+            #[cfg(test)]
+            refreshing.0.crash_if_told();
+            drop(refreshing);
             if let Some(then) = then {
                 then();
             }
         });
-    if spawned.is_err() {
-        slot.refreshing.store(false, Ordering::Release);
+    if let Err(problem) = spawned {
+        log::warn!("[automation] couldn't refresh the rules: {problem}");
     }
 }
 
@@ -149,9 +180,9 @@ fn read_snapshot<R>(
     })
 }
 
-fn refresh_detached(slot: &Mutex<Option<Loaded>>, config_dir: &Path, data_dir: &Path) {
+fn refresh_detached(slot: &Mutex<Option<Loaded>>, config_dir: &Path, data_dir: &Path) -> bool {
     let copy = slot.lock().clone().unwrap_or_default();
-    commit_refresh(slot, reread(copy, config_dir, data_dir));
+    commit_refresh(slot, reread(copy, config_dir, data_dir))
 }
 
 fn reread(mut copy: Loaded, config_dir: &Path, data_dir: &Path) -> (Loaded, u64, bool) {
@@ -165,17 +196,18 @@ fn reread(mut copy: Loaded, config_dir: &Path, data_dir: &Path) -> (Loaded, u64,
 fn commit_refresh(
     slot: &Mutex<Option<Loaded>>,
     (mut copy, generation, changed): (Loaded, u64, bool),
-) {
+) -> bool {
     let mut guard = slot.lock();
     let current = guard.get_or_insert_with(Loaded::default);
     if current.generation != generation {
         ardia_telemetry::counts::count("automation_rules_stale_refreshes_dropped");
-        return;
+        return false;
     }
     copy.folders_stale = current.folders_stale || changed;
     copy.generation = generation + 1;
     copy.settle_decisions();
     *current = copy;
+    true
 }
 
 fn stamp_of(path: &Path) -> Stamp {
@@ -331,6 +363,11 @@ pub fn is_key_approved(approvals: &Approvals, key: &str) -> bool {
     approvals.is_approved(key)
         || (!key.starts_with(OMNIBOX_PROVIDER_PREFIX)
             && approvals.is_approved(&format!("{OMNIBOX_PROVIDER_PREFIX}{key}")))
+}
+
+fn decide_rules(loaded: &Loaded) -> DecideRules {
+    let deciding = loaded.hooks.iter().filter(|hook| hook.decide.is_some());
+    (deciding.cloned().collect(), loaded.approvals.clone())
 }
 
 fn download_folders(loaded: &Loaded) -> Vec<String> {
@@ -529,19 +566,8 @@ impl AppCoordinator {
             .unwrap_or_default()
     }
 
-    pub(crate) fn active_decide_hooks(&self) -> (Vec<HookSpec>, Approvals) {
-        self.with_rules(|loaded| {
-            (
-                loaded
-                    .hooks
-                    .iter()
-                    .filter(|h| h.decide.is_some())
-                    .cloned()
-                    .collect(),
-                loaded.approvals.clone(),
-            )
-        })
-        .unwrap_or_default()
+    pub(crate) fn active_decide_hooks(&self) -> DecideRules {
+        self.with_rules(decide_rules).unwrap_or_default()
     }
 
     pub(crate) fn active_omnibox_hooks(&self) -> Vec<HookSpec> {
@@ -618,6 +644,14 @@ pub(crate) mod tests {
     pub(crate) fn coordinator_with_hooks(
         hooks: &str,
     ) -> (tempfile::TempDir, std::sync::Arc<AppCoordinator>) {
+        let patient = crate::CoordinatorConfig::default().link_rules_wait;
+        coordinator_waiting(hooks, patient)
+    }
+
+    pub(super) fn coordinator_waiting(
+        hooks: &str,
+        link_rules_wait: Duration,
+    ) -> (tempfile::TempDir, std::sync::Arc<AppCoordinator>) {
         use ardia_engine::{BrowserEngine, MockBrowserEngine};
         let dir = tempfile::tempdir().expect("dir");
         std::fs::create_dir_all(dir.path().join("config")).expect("config");
@@ -633,10 +667,28 @@ pub(crate) mod tests {
             crate::CoordinatorConfig {
                 data_dir: Some(dir.path().to_path_buf()),
                 scratch: true,
+                link_rules_wait,
                 ..crate::CoordinatorConfig::default()
             },
         );
         (dir, app)
+    }
+
+    #[test]
+    fn a_crashed_refresh_lets_the_next_one_start() {
+        let dir = tempfile::tempdir().expect("dir");
+        let config = dir.path().join("config");
+        let slot = std::sync::Arc::new(RuleSlot::default());
+        slot.crashes.store(true, Ordering::Relaxed);
+        refresh_in_background(slot.clone(), config, dir.path().to_path_buf());
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while slot.refreshing.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < until, "the claim is stuck");
+            std::thread::yield_now();
+        }
+        assert!(!slot.crashes.load(Ordering::Relaxed), "the refresh crashed");
+        assert!(slot.claim_refresh().is_some());
+        assert!(slot.claim_refresh().is_some(), "a dropped claim is free");
     }
 
     #[test]

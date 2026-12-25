@@ -62,6 +62,7 @@ These count migration outcomes and retries, so they do not measure unique phones
   signing certificate in the same Google project as the Mac client.
 - Only a sync key that is gone or damaged asks people to set up sync again. A key or `pairing.json` that is there but
   can't be read is tried again each minute, with Connect still on screen in case the pairing never can be.
+- Lists of old sync devices are newest first and `SyncPairing.uniqueIds` keeps the first 16, so the oldest are forgotten.
 - Stop Syncing runs in the app's scope, not the page's, and takes turns with connecting and renaming on one lock.
 - Password filling requires a compatible WebView, synced logins and device authentication.
 - Browse for Me and Pinch to Summarize can use a connected ChatGPT plan. Reader supports images, text
@@ -95,6 +96,12 @@ A page counts as using the camera or microphone from the moment it is allowed to
 after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855). Such a page, or one
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
+
+## Download addresses
+
+Clearing history or Clear Data on Exit blanks the addresses of the downloads it covers, and a finished download keeps only
+its site. A blanked address stays blank when that download ends, so Retry on it only says to download the file again from its
+page (#15935).
 
 ## System entry points
 

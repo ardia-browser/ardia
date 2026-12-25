@@ -8,6 +8,7 @@ use state::sync_engine::assign_positions;
 use state::sync_engine::scope::{ExtractContext, Extraction};
 use state::{BrowserState, ProfileId};
 
+use super::homes::is_local_file;
 use super::{
     PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
     group_choice_key, home_window, is_row, legacy_color, pin_sync, place_choice_key,
@@ -247,13 +248,19 @@ pub fn pinned_values(
                     .and_then(|e| e.get("w"))
                     .and_then(Value::as_f64)
                     .map_or(0, |w| w as i64);
-        let url = match group {
-            Some(_) => t.url.clone(),
-            None => t
-                .pinned_url
-                .clone()
-                .filter(|u| !state::tabs::is_blank_address(u))
-                .unwrap_or_else(|| t.url.clone()),
+        let home = t
+            .pinned_url
+            .as_deref()
+            .filter(|u| !state::tabs::is_blank_address(u));
+        let showing_file = is_local_file(&t.url);
+        let url = match home {
+            Some(home) if group.is_none() || showing_file || is_local_file(home) => home,
+            _ => &t.url,
+        };
+        let title = if showing_file && !is_local_file(url) {
+            ""
+        } else {
+            &t.title
         };
         let g = if waiting {
             was_g.map_or(Value::Null, Value::String)
@@ -268,7 +275,7 @@ pub fn pinned_values(
         } else {
             Value::String(pos.to_owned())
         };
-        json!({ "g": g, "u": url, "t": opt(&t.custom_title), "i": opt(&t.custom_icon), "ti": t.title, "pos": pos })
+        json!({ "g": g, "u": url, "t": opt(&t.custom_title), "i": opt(&t.custom_icon), "ti": title, "pos": pos })
     };
     let mut values: IndexMap<String, Value> = IndexMap::new();
     fn nest(area: &Area, key: &str, values: &mut IndexMap<String, Value>) {
@@ -369,26 +376,57 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
 }
 
 fn names_a_local_file(pin: &Value) -> bool {
-    pin.get("u")
-        .and_then(Value::as_str)
-        .and_then(|u| u.get(..5))
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+    let address = pin.get("u").and_then(Value::as_str);
+    address.is_some_and(super::homes::is_local_file)
 }
 
-pub(super) struct LocalFilePins(HashSet<String>);
+#[derive(Default)]
+pub(super) struct LocalFilePins {
+    pub(super) tabs: HashSet<String>,
+    pub(super) groups: HashSet<String>,
+}
 
 impl LocalFilePins {
-    pub(super) fn of(values: &IndexMap<String, Value>) -> LocalFilePins {
-        let files = values
+    pub(super) fn of(values: &IndexMap<String, Value>) -> Self {
+        let mut files = Self::default();
+        if !values
             .iter()
-            .filter(|(k, v)| k.starts_with(PIN_TAB) && names_a_local_file(v));
-        LocalFilePins(files.map(|(k, _)| k[PIN_TAB.len()..].to_owned()).collect())
+            .any(|(k, v)| k.starts_with(PIN_TAB) && names_a_local_file(v))
+        {
+            return files;
+        }
+        let mut shared = HashSet::new();
+        for (k, v) in values {
+            let Some(key) = k.strip_prefix(PIN_TAB) else {
+                continue;
+            };
+            let groups = if names_a_local_file(v) {
+                files.tabs.insert(k.clone());
+                files.tabs.insert(format!("{PIN_NEST_TAB}{key}"));
+                &mut files.groups
+            } else {
+                &mut shared
+            };
+            let inner = values.get(&format!("{PIN_NEST_TAB}{key}")).unwrap_or(v);
+            let mut group = inner.get("g").and_then(Value::as_str);
+            while let Some(g) = group {
+                let nested = format!("{PIN_NEST_GROUP}{g}");
+                if !groups.insert(nested.clone()) {
+                    break;
+                }
+                groups.insert(format!("{PIN_GROUP}{g}"));
+                group = values
+                    .get(&nested)
+                    .and_then(|v| v.get("p"))
+                    .and_then(Value::as_str);
+            }
+        }
+        files.groups.retain(|key| !shared.contains(key));
+        files
     }
 
-    pub(super) fn hold(&self, k: &str) -> bool {
-        k.strip_prefix(PIN_TAB)
-            .or_else(|| k.strip_prefix(PIN_NEST_TAB))
-            .is_some_and(|key| self.0.contains(key))
+    fn hold(&self, k: &str) -> bool {
+        self.tabs.contains(k) || self.groups.contains(k)
     }
 }
 
@@ -407,7 +445,7 @@ pub fn extract_pinned(
         (&s, profile),
         (PIN_TAB, "ti"),
         &mut values,
-        &|k| cx.base(k),
+        &|k| cx.base(k).filter(|v| !names_a_local_file(v)),
         &|k| !cx.has_pulled() || has_news(cx, k),
         cx.now,
     );

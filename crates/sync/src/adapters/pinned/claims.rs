@@ -92,28 +92,6 @@ pub fn claim_in_host(cx: &CycleContext, profile: &ProfileId, records: &ApplyReco
     });
 }
 
-fn local_files_in_synced_places(
-    s: &BrowserState,
-    profile: &ProfileId,
-    visible: &IndexMap<String, Value>,
-    records: &ApplyRecords,
-) -> Vec<(String, Value)> {
-    let base = |key: &str| records.base(key);
-    let local = super::extract::pinned_values(s, profile, &base, &HashMap::new(), records.now);
-    let files = super::extract::LocalFilePins::of(&local);
-    let listed = |g: &str| {
-        [PIN_GROUP, PIN_NEST_GROUP]
-            .iter()
-            .any(|prefix| visible.contains_key(&format!("{prefix}{g}")))
-    };
-    local
-        .into_iter()
-        .filter(|(k, v)| {
-            files.hold(k) && !visible.contains_key(k) && text(v, "g").is_none_or(listed)
-        })
-        .collect()
-}
-
 pub fn claim_unsynced<'v>(
     s: &mut BrowserState,
     profile: &ProfileId,
@@ -121,9 +99,25 @@ pub fn claim_unsynced<'v>(
     records: &ApplyRecords,
 ) -> Cow<'v, IndexMap<String, Value>> {
     let mut view = joining_view(s, profile, visible, records);
-    let kept = local_files_in_synced_places(s, profile, &view, records);
-    if !kept.is_empty() {
-        view.to_mut().extend(kept);
+    if !s
+        .tabs
+        .values()
+        .any(|t| t.profile_id == *profile && super::homes::is_local_file(t.pin_home()))
+    {
+        return view;
+    }
+    let base = |key: &str| records.base(key);
+    let local = super::extract::pinned_values(s, profile, &base, &HashMap::new(), records.now);
+    let files = super::extract::LocalFilePins::of(&local);
+    if files.tabs.is_empty() {
+        return view;
+    }
+    let merged = view.to_mut();
+    merged.retain(|k, _| !files.tabs.contains(k));
+    for (k, v) in local {
+        if files.tabs.contains(&k) || (files.groups.contains(&k) && !records.known(&k)) {
+            merged.insert(k, v);
+        }
     }
     view
 }

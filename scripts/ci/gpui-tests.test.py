@@ -810,10 +810,25 @@ class DiscoveryTest(unittest.TestCase):
             ):
                 with self.subTest(platform=platform, test=test):
                     self.assertTrue(gpui.is_selected(selectors, "ardia_app", test))
-            self.assertTrue(gpui.is_selected(
-                gpui.discover_selectors("ardia-ui", platform=platform), "ardia_ui",
+            selectors = gpui.discover_selectors("ardia-ui", platform=platform)
+            for test in (
                 "tests::us_english_copy::shipped_json_copy_uses_us_english",
-            ))
+                "tests::design_system_leftovers::warning_text_and_glyphs_draw_in_the_readable_warning_ink",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_ui", test))
+
+    def test_a_helper_that_reads_all_sources_selects_its_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "guard.rs"
+            source.write_text(
+                'fn sources() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("src") }\n'
+                'const QUOTED: &str = "fn quoted() {";\n'
+                '#[test] fn uses_it() { scan(sources()); }\n'
+                '#[test] fn names_a_quoted_one() { quoted(); }\n'
+                '#[test] fn portable() { resources(); }\n'
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (set(), {("", "uses_it")}))
 
     def test_a_module_in_a_string_or_comment_is_no_module(self):
         text = (

@@ -62,7 +62,16 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
   const probes = [];
   const observed = [];
   const observers = [];
-  const mutations = (records) => observers.forEach((callback) => callback(records));
+  const within = (node, root) => !!node && (node === root || within(node.parentElement, root));
+  const hears = ({ target, options }, record) =>
+    (target === record.target || (options.subtree && within(record.target, target))) &&
+    (record.type === "attributes" ? options.attributes && (options.attributeFilter?.includes(record.attributeName) ?? true) : options[record.type]);
+  const mutations = (records) => {
+    for (const { callback, watched } of observers) {
+      const heard = records.filter((record) => watched.some((watch) => hears(watch, record)));
+      if (heard.length) callback(heard);
+    }
+  };
   let pendingMutations = [];
   let timers = [];
   let frames = [];
@@ -116,9 +125,11 @@ function page({ top = true, protocol = "https:", metas = [], headerColor = null,
     parseFloat,
     MutationObserver: class {
       constructor(callback) {
-        observers.push(callback);
+        this.watched = [];
+        observers.push({ callback, watched: this.watched });
       }
       observe(target, options) {
+        this.watched.push({ target, options });
         observed.push({ target, options });
       }
     },
@@ -431,6 +442,20 @@ test("a stylesheet added or removed after loading retints the toolbar, wherever 
   assert.equal(last(), "#010203", "a linked stylesheet once it has loaded");
 });
 
+test("a removed head and a replaced body retint the toolbar, and the new body is watched", () => {
+  const env = page();
+  env.run();
+  env.advance(5000);
+  const last = () => env.themes().at(-1).color;
+  env.removeStyle(env.head(), "rgb(16, 56, 32)");
+  env.advance(2000);
+  assert.equal(last(), "#103820");
+  const body = env.addStyle("body", env.root, "rgb(1, 2, 3)");
+  env.advance(2000);
+  assert.equal(last(), "#010203");
+  assert.ok(env.watches(body) && env.watches(body, "class"));
+});
+
 test("a page is read again when its window or tab is shown", () => {
   const env = page();
   env.run();
@@ -468,6 +493,9 @@ const SHARED = [
   "queueStyleTheme",
   "holdsStyles",
   "watchStyles",
+  "watchParent",
+  "watchPage",
+  "pagePart",
   "stylesChanged",
   "startStyleTheme",
 ];

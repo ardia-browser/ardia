@@ -2177,6 +2177,32 @@ for (const platform of ["Mac", "Linux"]) {
     changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
     assert.deepEqual(env.pendingDelays(), []);
   });
+
+  test(`${platform}: a head that is removed takes its stylesheets with it`, () => {
+    const { env, changed, settle, root, head } = styledPage(scriptOf(platform));
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(root, { removedNodes: [head] });
+    assert.equal(settle(), "#103820");
+  });
+
+  test(`${platform}: a body that replaces the first one is watched like it, with the styles already in it`, () => {
+    const { env, element, changed, settle, root } = styledPage(scriptOf(platform));
+    const body = element("body", root);
+    const early = element("style", body);
+    body.children = [early];
+    env.document.body = body;
+    env.setPageColor("rgb(1, 0, 0)");
+    changed(root, { removedNodes: [element("body", root)], addedNodes: [body] });
+    assert.equal(settle(), "#010000", "the new body itself");
+    env.setPageColor("rgb(2, 0, 0)");
+    changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+    assert.equal(settle(), "#020000", "a style that came with it");
+    env.setPageColor("rgb(3, 0, 0)");
+    changed(body, { addedNodes: [element("style", body)] });
+    assert.equal(settle(), "#030000", "a style added to it");
+    const attributes = env.observed.filter((o) => o.target === body && o.options.attributeFilter?.includes("class"));
+    assert.equal(attributes.length, 1, "its class and style are watched");
+  });
 }
 
 function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {

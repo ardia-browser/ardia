@@ -95,12 +95,17 @@ impl ShimsCache {
     }
 }
 
-pub(super) fn finish_reading() {
-    CACHE.with(|cache| cache.reading = false);
+pub(super) struct ReadingClaim(());
+
+impl Drop for ReadingClaim {
+    fn drop(&mut self) {
+        CACHE.with(|cache| cache.reading = false);
+    }
 }
 
-pub(super) fn claim_reading() -> bool {
-    CACHE.with(|cache| !std::mem::replace(&mut cache.reading, true))
+pub(super) fn claim_reading() -> Option<ReadingClaim> {
+    let free = CACHE.with(|cache| !std::mem::replace(&mut cache.reading, true));
+    free.then(|| ReadingClaim(()))
 }
 
 pub(super) fn read(folder: &ShimsFolder, began: Instant) -> bool {
@@ -328,6 +333,10 @@ mod tests {
     use super::super::{captured_profile, captures_link_for_app};
     use super::*;
     use crate::coordinator::AppCoordinator;
+
+    fn last_read_saw_an_older_folder() {
+        CACHE.with(|cache| cache.seen.shims = Some(SystemTime::UNIX_EPOCH));
+    }
 
     fn write_shim(dir: &Path, name: &str, start_url: &str, data_dir: &Path) {
         write_shim_with(dir, name, start_url, data_dir, None, None);
@@ -650,8 +659,8 @@ mod tests {
         };
         clear_injected_shims();
         assert_eq!(shown("https://first.test/", start), (None, true));
-        assert!(claim_reading());
-        assert!(!claim_reading(), "one read at a time");
+        let claim = claim_reading().expect("nobody reads yet");
+        assert!(claim_reading().is_none(), "one read at a time");
         assert!(read(&f, start), "the first read finds the app");
         assert_eq!(
             shown("https://first.test/", start),
@@ -659,6 +668,7 @@ mod tests {
         );
 
         write("Second", "_crx_2");
+        last_read_saw_an_older_folder();
         let later = start + SHIMS_RECHECK_AFTER;
         assert_eq!(
             shown("https://first.test/", later),
@@ -666,8 +676,12 @@ mod tests {
             "a stale answer still shows while the folder is read again"
         );
         assert_eq!(shown("https://second.test/", later), (None, true));
-        finish_reading();
-        assert!(claim_reading(), "a finished read lets the next one start");
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _claim = claim;
+            panic!("told to crash");
+        }));
+        assert!(crashed.is_err());
+        let _claim = claim_reading().expect("a read that ended lets the next one start");
         read(&f, later);
         assert_eq!(
             shown("https://second.test/", later),
@@ -700,6 +714,44 @@ mod tests {
     }
 
     #[test]
+    fn a_clicks_read_that_beats_the_background_one_still_tells_the_menu() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = AppCoordinator::new(
+            std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_ui::mock::fresh_state(),
+                ardia_state::ids::IdGen::with_launch("installed-apps-menu"),
+            )),
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        app.start();
+        app.pump();
+        let scratch = tempfile::tempdir().unwrap();
+        write_shim(
+            scratch.path(),
+            "Notes",
+            "https://notes.test/",
+            &web_app_dir("Default", "_crx_1"),
+        );
+        let f = folder(scratch.path(), "Default");
+        clear_injected_shims();
+        let began = Instant::now();
+        let in_background = Reading::of(&f, None);
+        let before = app.menu_revision();
+        app.read_shims_now(&f);
+        app.pump();
+        assert!(
+            !commit(&f, in_background, began),
+            "the late read says nothing"
+        );
+        assert_eq!(app.menu_revision(), before + 1);
+        app.read_shims_now(&f);
+        app.pump();
+        assert_eq!(app.menu_revision(), before + 1, "nothing changed");
+        clear_injected_shims();
+    }
+
+    #[test]
     fn an_app_taken_out_of_a_profile_is_not_opened_from_a_remembered_answer() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let scratch = tempfile::tempdir().unwrap();
@@ -714,6 +766,7 @@ mod tests {
         let start = Instant::now();
         read(&f, start);
         std::fs::remove_dir_all(scratch.path().join("Notes.app")).unwrap();
+        last_read_saw_an_older_folder();
         let acted = start + Duration::from_millis(1);
         let shown = installed_app_matching(&f, "https://notes.test/", acted).0;
         assert!(shown.is_some(), "the button may still show it");

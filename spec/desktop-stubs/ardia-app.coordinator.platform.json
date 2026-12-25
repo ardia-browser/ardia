@@ -12,6 +12,7 @@
     "AppCoordinator::open_meadow_view": "tracked:#5077",
     "close_meadow": "tracked:#5077",
     "cover_screen": "tracked:#5077",
+    "document_pip_just_pressed": "tracked:#12460",
     "forget_replaced_host": "tracked:#5077",
     "pip_window_is_key": "tracked:#5077",
     "press_uptime_seconds": "tracked:#5077",

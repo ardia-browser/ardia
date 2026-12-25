@@ -55,7 +55,7 @@ fn send_start_failure(client: &Client, dir: &DataDir, consent: Option<&Consent>)
             return native_crash::report_start_failure(client, written, &props, consent);
         }
     }
-    if let Err(problem) = dir.remove(START_FAILURE) {
+    if let Some(Err(problem)) = client.write_under_profile(|| dir.remove(START_FAILURE)) {
         log::warn!("couldn't clear the last failed start: {problem}");
     }
     false
@@ -97,6 +97,15 @@ mod start_failure_tests {
         let dir = DataDir::new(started.client.data_dir());
         dir.write_atomic(START_FAILURE, BLOCKED.as_bytes()).unwrap();
         dir
+    }
+
+    fn date(dir: &DataDir, at: SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(dir.path(START_FAILURE).unwrap())
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
     }
 
     pub(super) fn send(started: &Started, dir: &DataDir) -> bool {
@@ -158,6 +167,16 @@ mod start_failure_tests {
     }
 
     #[test]
+    fn a_record_stays_once_shutdown_has_ended_all_writes() {
+        let started = sharing_since_long_ago(false);
+        let dir = fail_a_start(&started);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        assert!(started.client.seal_by(deadline));
+        assert!(!send(&started, &dir));
+        assert!(dir.exists(START_FAILURE));
+    }
+
+    #[test]
     fn a_record_that_cannot_be_dated_is_dropped() {
         let started = start_isolated(true);
         let dir = fail_a_start(&started);
@@ -168,12 +187,7 @@ mod start_failure_tests {
             sharing_since_long_ago(true)
         };
         let dir = fail_a_start(&started);
-        std::fs::File::options()
-            .write(true)
-            .open(dir.path(START_FAILURE).unwrap())
-            .unwrap()
-            .set_modified(SystemTime::now() + Duration::from_secs(3600))
-            .unwrap();
+        date(&dir, SystemTime::now() + Duration::from_secs(3600));
         assert!(!send(&started, &dir), "written in the future");
         assert!(!dir.exists(START_FAILURE));
     }
@@ -182,8 +196,11 @@ mod start_failure_tests {
     fn only_the_kind_the_code_and_the_block_leave_the_record() {
         let started = sharing_since_long_ago(true);
         let dir = DataDir::new(started.client.data_dir());
-        let take = |record: &str| {
+        let mut written = SystemTime::now();
+        let mut take = |record: &str| {
             dir.write_atomic(START_FAILURE, record.as_bytes()).unwrap();
+            written -= Duration::from_secs(1);
+            date(&dir, written);
             let sent = send(&started, &dir);
             let props = dir.read_json(START_FAILURE, Limits::DOCUMENT);
             let props = props.ok().flatten().as_ref().and_then(start_failure_props);

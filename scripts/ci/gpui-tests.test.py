@@ -1950,12 +1950,22 @@ class RunnerTest(unittest.TestCase):
     def test_every_linux_test_built_on_a_fixed_wait_runs_in_a_waiting_lane(self):
         source = gpui.REPO / "crates/ardia-app/src"
         idle = r"\b(?:blocked_and_idle|blocked_and_idle_on|left_without_pages)\("
-        hook = r"wait_for\((?:&buffer, &app|Duration::from_millis\(\d+\)), \|_\| false\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
+        hook = r"wait_for\(\s*(?:&buffer\s*,\s*&app|Duration::from_\w+\([^)]+\))\s*,\s*\|_\|\s*false\b|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
+        regression_children = tuple(
+            (
+                child.relative_to(source).as_posix(),
+                "control_events::regressions::" + "::".join(child.relative_to(source / "control_events/regressions").with_suffix("").parts) + "::",
+                hook,
+                0,
+            )
+            for child in sorted((source / "control_events/regressions").rglob("*.rs"))
+        )
         for path, module, waits, least in (
             ("content_blocker/mod.rs", "content_blocker::tests::", idle, 10),
             ("content_blocker/tests/adopted_pages.rs", "content_blocker::tests::adopted_pages::", idle, 3),
             ("control_events.rs", "control_events::tests::", hook, 3),
             ("control_events/regressions.rs", "control_events::regressions::", hook, 1),
+            *regression_children,
         ):
             bodies = re.findall(
                 r"^( *)#\[test\]\n(?: *#\[[^\n]*\n)*\1fn (\w+)\(\)[^{]*\{\n(.*?)^\1\}", (source / path).read_text(), re.MULTILINE | re.DOTALL,

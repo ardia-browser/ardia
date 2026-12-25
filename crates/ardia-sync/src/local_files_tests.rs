@@ -576,7 +576,40 @@ fn a_cached_copy_stays_while_any_place_still_points_at_it() {
                 .parked_pins
                 .insert(ProfileId::new("default"), pins);
         }
-        super::local_files::remove_unused_copies(data.path(), &state);
+        store.replace(state);
+        super::local_files::remove_unused_copies(data.path(), &store);
         assert_eq!(copy.exists(), places != 0, "{places:05b}");
     }
+}
+
+#[test]
+fn a_copy_outlives_the_last_saved_session_that_points_at_it() {
+    use ardia_state::persistence::{DataDir, session::LoadOptions};
+    let data = tmp();
+    let folder = data.path().join(CACHE_FOLDER).join("scope");
+    std::fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join(format!("{}.pdf", "a".repeat(26)));
+    std::fs::write(&copy, PDF).unwrap();
+    let dir = DataDir::new(data.path());
+    let (store, _) = BrowserStore::open(dir, LoadOptions::default()).unwrap();
+    let url = Url::from_file_path(&copy).unwrap();
+    open_win(&store, &ProfileId::new("default"), Some(url.as_str()));
+    let wait = std::time::Duration::from_secs(20);
+    assert!(store.flush(wait));
+    store.hold_saves();
+    let tabs: Vec<TabId> = {
+        let state = store.snapshot();
+        let shown = state.tabs.values().filter(|tab| tab.url == url.as_str());
+        shown.map(|tab| tab.id.clone()).collect()
+    };
+    store.dispatch(Action::ForgetTabs { tabs }).unwrap();
+    super::local_files::remove_unused_copies(data.path(), &store);
+    assert!(copy.exists(), "the saved session still points at it");
+    store.release_saves();
+    let (told, heard) = std::sync::mpsc::channel();
+    store.when_session_saved(move |saved| {
+        let _ = told.send(saved);
+    });
+    assert_eq!(heard.recv_timeout(wait), Ok(true));
+    assert!(!copy.exists());
 }

@@ -2293,7 +2293,9 @@ mod tests {
                 BEFORE_SHAPE_DIRECTWRITE.with(|hook| {
                     *hook.borrow_mut() = Some(Box::new(move || {
                         let _ = entered_tx.send(());
-                        let _ = resume_rx.recv_timeout(std::time::Duration::from_secs(5));
+                        resume_rx
+                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .expect("writer signaled shaping to resume");
                     }));
                 });
                 let width = system.layout_line("Main", px(16.0), &[run]).width;
@@ -2307,7 +2309,7 @@ mod tests {
                 .expect("shaping reached DirectWrite");
             let acquired = system
                 .state
-                .try_write_for(std::time::Duration::from_secs(5))
+                .try_write_for(std::time::Duration::from_secs(2))
                 .is_some();
             let _ = resume_tx.send(());
             assert!(acquired, "a writer waited while shaping ran DirectWrite");

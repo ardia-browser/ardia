@@ -252,4 +252,39 @@ class InsetHoldTest {
         assertEquals(typing, seen!!.getInsets(WindowInsetsCompat.Type.ime()))
         InsetHold.window.configurationChanged(Configuration(activity.resources.configuration).apply { orientation = Configuration.ORIENTATION_LANDSCAPE; screenWidthDp = 2000 })
     }
+
+    @Test
+    fun fullscreenHoldsStatusBarsAcrossEnterRotationAndExitButLightDarkDoesNot() {
+        val status = Insets.of(0, 120, 0, 0)
+        val landscapeStatus = Insets.of(0, 80, 0, 0)
+        settled()
+        assertEquals(status, hold.statusBars(status))
+        hold.configurationChanged(config(night = true))
+        assertEquals(gone, hold.statusBars(gone))
+        now += InsetHold.HOLD_MILLIS
+        assertEquals(status, hold.statusBars(status))
+        hold.fullscreenStarts()
+        assertEquals(status, hold.statusBars(gone, status))
+        hold.configurationChanged(config(landscape = true, width = 844, height = 392))
+        assertEquals(landscapeStatus, hold.statusBars(gone, landscapeStatus))
+        hold.configurationChanged(config())
+        hold.fullscreenEnds()
+        assertEquals(status, hold.statusBars(gone, status))
+        now += InsetHold.RETURN_MILLIS
+        assertEquals(gone, hold.statusBars(gone))
+    }
+
+    @Test
+    fun fullscreenHoldsStatusBarsEvenWhenNavigationBarIsNone() {
+        val status = Insets.of(0, 96, 0, 0)
+        hold.configurationChanged(config())
+        assertEquals(gone, hold.navigationBars(gone))
+        assertEquals(status, hold.statusBars(status))
+        hold.fullscreenStarts()
+        assertEquals(status, hold.statusBars(gone, status))
+        hold.fullscreenEnds()
+        assertEquals(status, hold.statusBars(gone, status))
+        now += InsetHold.RETURN_MILLIS
+        assertEquals(gone, hold.statusBars(gone))
+    }
 }

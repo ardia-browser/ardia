@@ -2,21 +2,25 @@ package com.ardia.phone
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import android.view.View
 import android.webkit.WebChromeClient
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.FullscreenVideo
 import com.ardia.browser.PageMediaWebView
 import com.ardia.browser.PageSetup
+import com.ardia.browser.PageState
 import com.ardia.browser.VisitKind
 import com.ardia.browser.WebViewPage
 import com.ardia.browser.WebViewPageChromeClient
 import com.ardia.browser.holdWindow
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,5 +103,52 @@ class FullscreenHoldTest {
         host.show(activity, FullscreenVideo(view) {})
         activity.window.decorView.dispatchWindowVisibilityChanged(View.GONE)
         assertEquals(View.GONE, view.visibilities.last())
+    }
+
+    @Test
+    fun exitingFullscreenRestoresThePagesScrollWhenWebViewResetsItToZero() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val web = PageMediaWebView(activity)
+        val page = pageWith(activity, web)
+        val chrome = WebViewPageChromeClient(page)
+        web.scrollTo(40, 1250)
+        chrome.onShowCustomView(Seen(activity), WebChromeClient.CustomViewCallback { })
+        web.scrollTo(0, 0)
+        chrome.onHideCustomView()
+        assertEquals(40, web.scrollX)
+        assertEquals(1250, web.scrollY)
+        web.scrollTo(0, 0)
+        shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+        assertEquals(40, web.scrollX)
+        assertEquals(1250, web.scrollY)
+    }
+
+    @Test
+    fun exitingViaCallbackRestoresScrollAndTouchOrNavigationCancelsLaterRestores() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val web = PageMediaWebView(activity)
+        val page = pageWith(activity, web)
+        val chrome = WebViewPageChromeClient(page)
+        web.scrollTo(12, 900)
+        chrome.onShowCustomView(Seen(activity), WebChromeClient.CustomViewCallback { })
+        web.scrollTo(0, 0)
+        page.mutableFullscreen.value!!.exit()
+        assertEquals(12, web.scrollX)
+        assertEquals(900, web.scrollY)
+        web.scrollTo(0, 0)
+        val cancelRestore = WebViewPage::class.java.getDeclaredMethod("cancelFullscreenScrollRestore").apply { isAccessible = true }
+        cancelRestore.invoke(page)
+        shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
+        assertEquals(0, web.scrollY)
+        web.scrollTo(0, 800)
+        chrome.onShowCustomView(Seen(activity), WebChromeClient.CustomViewCallback { })
+        val stateField = WebViewPage::class.java.getDeclaredField("mutableState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val state = stateField.get(page) as kotlinx.coroutines.flow.MutableStateFlow<PageState>
+        state.value = state.value.copy(navigationGeneration = state.value.navigationGeneration + 1)
+        web.scrollTo(0, 0)
+        chrome.onHideCustomView()
+        shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
+        assertEquals(0, web.scrollY)
     }
 }

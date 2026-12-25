@@ -141,8 +141,8 @@ except film.Problem as problem:
 
 test("filming waits until GNOME has started and its overview is closed", () => {
   const source = python(`import inspect\nprint(inspect.getsource(film.film))`);
-  const [started, closed, recording] = ["until(desktop.ready, 60", "until(desktop.ready, 10", "recorder.start()"].map((part) => source.indexOf(part));
-  assert.ok(0 < started && started < source.indexOf('start("editor"') && source.indexOf('start("ardia"') < closed && closed < recording);
+  const [started, closed, filmed] = ["until(desktop.ready, 60", "until(desktop.ready, 10", "recorder.mark()"].map((part) => source.indexOf(part));
+  assert.ok(0 < started && started < source.indexOf('start("editor"') && source.indexOf('start("ardia"') < closed && closed < filmed);
   const shell = python(`
 desktop = film.Desktop({}, "after", "ardia", None)
 desktop.js = lambda body: body
@@ -165,6 +165,99 @@ test("each step starts at the same moment on both sides, and a side that stopped
   assert.deepEqual(after, [["a0", 0.25], ["a1", 2.75], ["a1", 0.5], ["a2", 3], ["a2", 2]]);
   const length = (frames) => frames.reduce((sum, [, seconds]) => sum + seconds, 0);
   assert.equal(length(before), length(after));
+});
+
+test("a film opens on the last picture before its first step, and a side that never got there shows where it stopped", () => {
+  const { before, after } = JSON.parse(python(`print(json.dumps(film.in_step({
+    "before": ([["empty", 1.0], ["stuck", 60.0]], [61.0]),
+    "after": ([["empty", 1.0], ["opened", 9.0], ["a1", 11.0]], [10.0, 13.0]),
+})))`));
+  assert.deepEqual(before, [["stuck", 3]]);
+  assert.deepEqual(after, [["opened", 1], ["a1", 2]]);
+  assert.deepEqual(JSON.parse(python(`print(json.dumps(film.in_step({"before": ([["b", 1.0]], [2.0]), "after": ([["a", 1.0]], [2.0])})))`)), { before: [["b", 1]], after: [["a", 1]] });
+});
+
+test("a window that closes between two looks fails its step instead of ending the whole run", (t) => {
+  for (const step of [["place", "ardia 10,20 800x500"], ["focus", "ardia"], ["click", "ardia:1,1"]]) {
+    const said = python(`
+film.time.sleep = lambda seconds: None
+clock = iter(range(10**6))
+film.time.monotonic = lambda: next(clock)
+desktop = film.Desktop({}, "before", "ardia", pathlib.Path(${JSON.stringify(scratch(t))}))
+desktop.js = lambda body: None
+desktop.change = lambda name, code: None
+desktop.window = lambda name: None
+for look in (lambda: desktop.step(*${JSON.stringify(step)}), lambda: desktop.drawn("ardia")):
+    try:
+        look()
+        print("passed")
+    except film.Problem as problem:
+        print(problem)`);
+    assert.match(said, /^.*there is no ardia window.*\n.*there is no ardia window.*$/, step[0]);
+  }
+});
+
+function filmed(t, { steps = [["wait", "1"]], opens = true, exit = null, exitsAt = null } = {}) {
+  const dir = scratch(t);
+  return JSON.parse(python(`
+import types
+film.OUT = pathlib.Path(${JSON.stringify(dir)})
+steps, opens, exit_code, exits_at = json.loads(sys.stdin.read())
+now, code = [0.0], [None]
+def sleep(seconds): now[0] += seconds
+film.time.sleep, film.time.monotonic = sleep, lambda: now[0]
+film.subprocess.run = lambda *command, **options: None
+film.os.killpg = lambda *process: None
+class Process:
+    pid, returncode = 0, None
+    def __init__(self, command, **options): self.app = "--no-onboarding" in command
+    def poll(self):
+        self.returncode = code[0] if self.app else None
+        return self.returncode
+    def wait(self, seconds): return 0
+film.subprocess.Popen = Process
+done = []
+class Desktop:
+    def __init__(self, *rest): pass
+    def ready(self): return True
+    def js(self, body): return None
+    def place(self, *rest): pass
+    def focus(self, name): pass
+    def settle(self): pass
+    def window(self, name): return opens
+    def drawn(self, name): return opens
+    def step(self, verb, value):
+        done.append(verb)
+        if len(done) - 1 == exits_at: code[0] = exit_code
+class Recorder:
+    def __init__(self, *rest): self.frames, self.marks = 0, []
+    def start(self): pass
+    @property
+    def taken(self):
+        self.frames += 1
+        return [["frame", at] for at in range(self.frames)]
+    def mark(self): self.marks.append(now[0])
+    def finish(self): self.mark()
+film.Desktop, film.Recorder = Desktop, Recorder
+problems, take = film.film("before", "ardia", {}, steps, pathlib.Path(${JSON.stringify(dir)}))
+print(json.dumps({"problems": problems, "recorded": bool(take), "steps": done}))`, { input: JSON.stringify([steps, opens, exit, exitsAt]) }).split("\n").at(-1));
+}
+
+test("a side whose app never opens still brings back a recording and says why", (t) => {
+  const { problems, recorded, steps } = filmed(t, { opens: false });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /starting Ardia took over 60 s/);
+  assert.equal(recorded, true);
+  assert.deepEqual(steps, []);
+});
+
+test("Ardia may quit after its window is closed on purpose, but not badly and not before", (t) => {
+  const steps = [["close", "ardia"], ["wait", "1"], ["shot", "end"]];
+  for (const exitsAt of [0, 1]) assert.deepEqual(filmed(t, { steps, exit: 0, exitsAt }), { problems: [], recorded: true, steps: ["close", "wait", "shot"] });
+  assert.deepEqual(filmed(t, { steps, exit: -11, exitsAt: 1 }).problems, ["Ardia quit badly (exit code -11) at wait 1"]);
+  const early = filmed(t, { steps: [["wait", "1"], ["close", "ardia"]], exit: 0, exitsAt: 0 });
+  assert.deepEqual([early.problems, early.steps], [["Ardia closed by itself (exit code 0) at wait 1"], ["wait"]]);
+  assert.deepEqual(filmed(t, { steps: [["close", "settings"]], exit: 0, exitsAt: 0 }).problems, ["Ardia closed by itself (exit code 0) at close settings"]);
 });
 
 test("a step waits until the picture stops changing, and never past its deadline", (t) => {

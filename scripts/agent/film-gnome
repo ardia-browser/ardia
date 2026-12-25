@@ -160,7 +160,7 @@ class Desktop:
 
     def drawn(self, name):
         path = self.scratch / "drawn.png"
-        frame = map(str, self.window(name)["frame"])
+        frame = map(str, self.shown(name)["frame"])
         self.call("org.gnome.Shell.Screenshot", "/org/gnome/Shell/Screenshot", "org.gnome.Shell.Screenshot.ScreenshotArea", *frame, "false", str(path))
         return path.stat().st_size > DRAWN_BYTES
 
@@ -181,6 +181,12 @@ class Desktop:
     def window(self, name):
         return next((window for window in self.windows() if window["name"] == WINDOWS[name]), None)
 
+    def shown(self, name):
+        window = self.window(name)
+        if not window:
+            raise Problem(f"there is no {name} window")
+        return window
+
     def change(self, name, code):
         until(lambda: self.window(name), 20, f"waiting for the {name} window")
         self.js(f"const w = global.get_window_actors().map(a => a.meta_window).find(w => w.get_wm_class() == {json.dumps(WINDOWS[name])}); {code}")
@@ -190,10 +196,8 @@ class Desktop:
         x, y = map(int, at.split(","))
         if not name:
             return x, y
-        window = self.window(name)
-        if not window:
-            raise Problem(f"there is no {name} window")
-        return window["frame"][0] + x, window["frame"][1] + y
+        left, top = self.shown(name)["frame"][:2]
+        return left + x, top + y
 
     def button(self, name, down):
         self.js(f"{DEVICES} pointer.notify_button(now, {BUTTONS[name or 'left']}, {int(down)});")
@@ -209,16 +213,16 @@ class Desktop:
 
         def sized():
             self.change(name, f"w.move_resize_frame(true, {x}, {y}, {width}, {height});")
-            return self.window(name)["frame"][2:] == [width, height]
+            return self.shown(name)["frame"][2:] == [width, height]
 
         try:
             until(sized, 10, "sizing")
         except Problem:
-            raise Problem(f"{name} is {self.window(name)['frame'][2:]}, not {[width, height]}; it may not go that small") from None
+            raise Problem(f"{name} is {self.shown(name)['frame'][2:]}, not {[width, height]}; it may not go that small") from None
 
     def focus(self, name):
         self.change(name, "w.activate(global.get_current_time());")
-        until(lambda: self.window(name)["focused"], 10, f"focusing {name}")
+        until(lambda: self.shown(name)["focused"], 10, f"focusing {name}")
 
     def maximize(self, name):
         self.change(name, "w.maximize(3);")
@@ -329,7 +333,8 @@ def in_step(takes):
             lengths[step] = max(lengths.get(step, 0), end - start)
     timed = {}
     for side, (taken, marks) in takes.items():
-        shown, held = [], taken[0][0]
+        shown, held = [], [frame for frame, when in taken if when < marks[0]][-1:]
+        held = held[0] if held else taken[0][0]
         for step, length in sorted(lengths.items()):
             at = 0.0
             if step + 1 < len(marks):
@@ -338,7 +343,7 @@ def in_step(takes):
                         shown.append((held, when - marks[step] - at))
                         held, at = frame, when - marks[step]
             shown.append((held, length - at))
-        timed[side] = [(frame, seconds) for frame, seconds in shown if seconds > 0]
+        timed[side] = [(frame, seconds) for frame, seconds in shown if seconds > 0] or [(held, 1.0)]
     return timed
 
 
@@ -400,6 +405,9 @@ def film(side, app, settings, steps, temp):
         start("gnome-shell", "gnome-shell", "--headless", "--wayland", "--no-x11", "--unsafe-mode", "--virtual-monitor", f"{SCREEN[0]}x{SCREEN[1]}", "--wayland-display=film")
         until(desktop.ready, 60, "starting GNOME Shell")
         desktop.js(DEVICES)
+        recorder = Recorder(desktop, temp / f"frames-{side}")
+        recorder.start()
+        until(lambda: recorder.taken, 20, "starting the recording")
         env["WAYLAND_DISPLAY"] = "film"
         start("editor", "gnome-text-editor", "--standalone")
         desktop.place("editor", "1180,600", "380x340")
@@ -409,11 +417,11 @@ def film(side, app, settings, steps, temp):
         desktop.focus("ardia")
         until(desktop.ready, 10, "closing GNOME's overview")
         desktop.settle()
-        recorder = Recorder(desktop, temp / f"frames-{side}")
-        recorder.start()
-        until(lambda: recorder.taken, 20, "starting the recording")
+        early, closes = len(recorder.taken), False
+        until(lambda: len(recorder.taken) > early, 20, "recording the opened windows")
         for verb, value in steps:
             recorder.mark()
+            closes = closes or (verb, value) == ("close", "ardia")
             print(f"{side}: {verb} {value}".rstrip(), flush=True)
             try:
                 desktop.step(verb, value)
@@ -421,9 +429,10 @@ def film(side, app, settings, steps, temp):
                 problems.append(f"{verb} {value}".rstrip() + f": {error}")
                 break
             finally:
-                if ardia.poll() is not None:
-                    problems.append(f"Ardia closed by itself (exit code {ardia.returncode}) at {verb} {value}".rstrip())
-            if ardia.poll() is not None:
+                failed = ardia.poll() is not None and not (closes and ardia.returncode == 0)
+                if failed:
+                    problems.append(f"Ardia {'quit badly' if closes else 'closed by itself'} (exit code {ardia.returncode}) at {verb} {value}".rstrip())
+            if failed:
                 break
     except (Problem, subprocess.TimeoutExpired) as error:
         problems.append(str(error))

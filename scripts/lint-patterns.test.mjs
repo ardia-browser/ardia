@@ -31,7 +31,8 @@ fi
 `,
   );
   chmodSync(join(tree, "bin/ast-grep"), 0o755);
-  const result = spawnSync("bash", [join(tree, "scripts/lint-patterns.sh"), ...args, "crates"], { encoding: "utf8", env: { ...process.env, PATH: `${join(tree, "bin")}:${process.env.PATH}` } });
+  const { ARDIA_DESIGN_BASE: _, ...inherited } = process.env;
+  const result = spawnSync("bash", [join(tree, "scripts/lint-patterns.sh"), ...args, "crates"], { encoding: "utf8", env: { ...inherited, PATH: `${join(tree, "bin")}:${process.env.PATH}` } });
   const calls = join(tree, "calls");
   return { ...result, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
 }

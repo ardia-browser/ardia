@@ -98,6 +98,7 @@ pub(super) enum DeferredPurge {
 pub struct HistoryIndexHost {
     pub(super) enabled: bool,
     pub(super) opening: bool,
+    pub(super) wipe_pending: bool,
     pub(super) epoch: u64,
     pub(super) retention_days: u32,
     pub(super) excluded_sites: HashSet<String>,
@@ -114,6 +115,7 @@ impl Default for HistoryIndexHost {
         Self {
             enabled: false,
             opening: false,
+            wipe_pending: false,
             epoch: 0,
             retention_days: DEFAULT_RETENTION_DAYS,
             excluded_sites: HashSet::new(),

@@ -42,8 +42,8 @@ impl AppCoordinator {
         let data_dir = self.config.data_dir.clone();
         let scratch = self.config.scratch;
 
-        let mut wipe_worker: Option<(Arc<FullTextWorker>, u64)> = None;
-        let mut wipe_disk: Option<u64> = None;
+        let mut wipe_worker: Option<Arc<FullTextWorker>> = None;
+        let mut wipe_disk = false;
         let mut need_open: Option<u64> = None;
         let mut newly_excluded: Vec<String> = Vec::new();
         let mut prune_now: Option<(Arc<FullTextWorker>, u32)> = None;
@@ -64,11 +64,11 @@ impl AppCoordinator {
                 host.excluded_sites = excluded;
                 if was_on {
                     host.epoch = host.epoch.wrapping_add(1);
-                    let wipe_epoch = host.epoch;
+                    host.wipe_pending = true;
                     if let Some(worker) = host.worker.take() {
-                        wipe_worker = Some((worker, wipe_epoch));
+                        wipe_worker = Some(worker);
                     } else {
-                        wipe_disk = Some(wipe_epoch);
+                        wipe_disk = true;
                     }
                 }
             } else {
@@ -110,39 +110,41 @@ impl AppCoordinator {
             }
         }
 
-        if let Some((worker, wipe_epoch)) = wipe_worker {
+        if let Some(worker) = wipe_worker {
             let me = self.weak();
             let _ = crate::counted::utility_under(
                 "ardia-history-index-wipe",
                 crate::counted::token(),
                 move || {
                     let _io = io_gate.lock();
-                    let still_disabled = me.upgrade().is_none_or(|app| {
-                        let host = app.history_index.lock();
-                        !host.enabled && host.epoch == wipe_epoch
-                    });
-                    if still_disabled {
+                    let should_wipe = me
+                        .upgrade()
+                        .is_none_or(|app| app.history_index.lock().wipe_pending);
+                    if should_wipe {
                         finish_wipe_worker(worker, data_dir.as_deref());
+                        if let Some(app) = me.upgrade() {
+                            app.history_index.lock().wipe_pending = false;
+                        }
                     }
                 },
             );
             return;
         }
-        if let Some(wipe_epoch) = wipe_disk
-            && let Some(dir) = data_dir
-        {
+        if wipe_disk && let Some(dir) = data_dir {
             let me = self.weak();
             let _ = crate::counted::utility_under(
                 "ardia-history-index-wipe",
                 crate::counted::token(),
                 move || {
                     let _io = io_gate.lock();
-                    let still_disabled = me.upgrade().is_none_or(|app| {
-                        let host = app.history_index.lock();
-                        !host.enabled && host.epoch == wipe_epoch
-                    });
-                    if still_disabled {
+                    let should_wipe = me
+                        .upgrade()
+                        .is_none_or(|app| app.history_index.lock().wipe_pending);
+                    if should_wipe {
                         let _ = FullTextStore::wipe(&db_path(&dir));
+                        if let Some(app) = me.upgrade() {
+                            app.history_index.lock().wipe_pending = false;
+                        }
                     }
                 },
             );
@@ -158,7 +160,7 @@ impl AppCoordinator {
         }
         if let (Some(epoch), Some(dir)) = (need_open, data_dir) {
             let me = self.weak();
-            let _ = crate::counted::utility_under(
+            if crate::counted::utility_under(
                 "ardia-history-index-open",
                 crate::counted::token(),
                 move || {
@@ -166,18 +168,22 @@ impl AppCoordinator {
                     let Some(app) = me.upgrade() else {
                         return;
                     };
-                    let still_current = {
+                    let (still_current, must_wipe) = {
                         let host = app.history_index.lock();
-                        host.enabled && host.epoch == epoch
+                        (host.enabled && host.epoch == epoch, host.wipe_pending)
                     };
                     if !still_current {
                         return;
+                    }
+                    let path = db_path(&dir);
+                    if must_wipe {
+                        let _ = FullTextStore::wipe(&path);
+                        app.history_index.lock().wipe_pending = false;
                     }
                     let Some(key) = load_or_create_master_key(Some(&dir), scratch) else {
                         app.finish_history_index_open(epoch, None);
                         return;
                     };
-                    let path = db_path(&dir);
                     let worker = FullTextWorker::spawn(path.clone(), *key, DEFAULT_QUEUE_CAPACITY)
                         .or_else(|_| {
                             let _ = FullTextStore::wipe(&path);
@@ -187,7 +193,11 @@ impl AppCoordinator {
                         .map(Arc::new);
                     app.finish_history_index_open(epoch, worker);
                 },
-            );
+            )
+            .is_err()
+            {
+                self.finish_history_index_open(epoch, None);
+            }
         }
     }
 
@@ -197,7 +207,6 @@ impl AppCoordinator {
             if host.epoch == epoch {
                 host.opening = false;
                 host.opening_docs.clear();
-                host.opening_purges.clear();
             }
             return;
         };
@@ -224,25 +233,28 @@ impl AppCoordinator {
                 let _ = worker.try_index(doc);
             }
         }
-        let mut host = self.history_index.lock();
-        if host.epoch != epoch || !host.enabled {
-            return;
-        }
-        let purges = std::mem::take(&mut host.opening_purges);
-        let docs = std::mem::take(&mut host.opening_docs);
-        let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
-        let _ = worker.prune_expired(host.retention_days, ardia_state::store::now_ms());
-        for site in &excluded {
-            let _ = worker.purge_site(site.clone());
-        }
-        replay_purges(&worker, purges);
-        for doc in docs {
-            if is_url_indexable(&doc.url, false, &excluded) {
-                let _ = worker.try_index(doc);
+        {
+            let mut host = self.history_index.lock();
+            if host.epoch != epoch || !host.enabled {
+                return;
             }
+            let purges = std::mem::take(&mut host.opening_purges);
+            let docs = std::mem::take(&mut host.opening_docs);
+            let excluded: Vec<String> = host.excluded_sites.iter().cloned().collect();
+            let _ = worker.prune_expired(host.retention_days, ardia_state::store::now_ms());
+            for site in &excluded {
+                let _ = worker.purge_site(site.clone());
+            }
+            replay_purges(&worker, purges);
+            for doc in docs {
+                if is_url_indexable(&doc.url, false, &excluded) {
+                    let _ = worker.try_index(doc);
+                }
+            }
+            host.opening = false;
+            host.worker = Some(Arc::clone(&worker));
         }
-        host.opening = false;
-        host.worker = Some(Arc::clone(&worker));
+        self.wake();
     }
 
     pub(crate) fn cancel_history_index_captures(&self, tabs: &[TabId]) {
@@ -357,6 +369,16 @@ impl AppCoordinator {
         {
             return;
         }
+        let still_in_history =
+            fresh_state
+                .history_of(&fresh_tab.profile_id)
+                .is_some_and(|history| {
+                    history.get(&expected_url).is_some()
+                        || history.get(canonical_url(&expected_url)).is_some()
+                });
+        if !still_in_history {
+            return;
+        }
         let now = ardia_state::store::now_ms();
         let title = if extracted.title.is_empty() {
             fresh_tab.title.clone()
@@ -372,25 +394,23 @@ impl AppCoordinator {
             retention_days: fresh_state.settings.history_full_text_retention_days,
             now_ms: now,
         };
-        let worker = {
+        let dropped = {
             let mut host = self.history_index.lock();
             if !host.enabled || host.capture_generations.get(&tab).copied() != Some(generation) {
                 return;
             }
             host.capture_generations.remove(&tab);
-            match host.worker.clone() {
-                Some(worker) => Some(worker),
+            match host.worker.as_ref() {
+                Some(worker) => !worker.try_index(doc),
                 None => {
                     if host.opening && host.opening_docs.len() < MAX_OPENING_DOCS {
                         host.opening_docs.push(doc);
                     }
-                    return;
+                    false
                 }
             }
         };
-        if let Some(worker) = worker
-            && !worker.try_index(doc)
-        {
+        if dropped {
             ardia_telemetry::counts::count("history_index_queue_drops");
         }
     }
@@ -412,7 +432,7 @@ impl AppCoordinator {
             match host.worker.clone() {
                 Some(worker) => Some(worker),
                 None => {
-                    if host.opening {
+                    if host.opening || host.enabled {
                         host.opening_purges.push(DeferredPurge::Urls {
                             profile: ns.clone(),
                             urls: urls.to_vec(),
@@ -444,7 +464,7 @@ impl AppCoordinator {
             .iter()
             .map(|url| canonical_url(url).to_owned())
             .collect();
-        let worker = {
+        let (worker, deferred) = {
             let mut host = self.history_index.lock();
             host.capture_generations.clear();
             host.opening_docs.retain(|doc| {
@@ -460,9 +480,10 @@ impl AppCoordinator {
                 }
             });
             match host.worker.clone() {
-                Some(worker) => Some(worker),
+                Some(worker) => (Some(worker), false),
                 None => {
-                    if host.opening {
+                    let defer = host.opening || host.enabled;
+                    if defer {
                         host.opening_purges.push(DeferredPurge::Range {
                             profile: ns.clone(),
                             since_ms,
@@ -475,12 +496,12 @@ impl AppCoordinator {
                             });
                         }
                     }
-                    None
+                    (None, defer)
                 }
             }
         };
         let Some(worker) = worker else {
-            let _ = answer.send(true);
+            let _ = answer.send(!deferred);
             return reply;
         };
         let rx_range = worker.purge_range(ns.clone(), since_ms, until_ms);
@@ -525,7 +546,7 @@ impl AppCoordinator {
             match host.worker.clone() {
                 Some(worker) => Some(worker),
                 None => {
-                    if host.opening {
+                    if host.opening || host.enabled {
                         host.opening_purges.push(DeferredPurge::Profile(ns.clone()));
                     }
                     None

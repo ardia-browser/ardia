@@ -859,9 +859,7 @@ BladeSite bladeSite(vec2 cellIndex, float h1, float h2) {
 }
 `;
 
-const GRASS_VS = `${HEADER}${COMMON}${LAKE}
-layout(location = 0) in vec2 aBlade;
-uniform mat4 uViewProj;
+const BLADE_STATE = `
 uniform float uWind;
 uniform vec2 uWindDir;
 uniform float uPixelAngle;
@@ -872,22 +870,20 @@ ${TRACKS}
 uniform bool uBladeTable;
 uniform highp sampler2D uBladeRoots;
 uniform highp sampler2D uBladeShapes;
-out vec3 vWorld;
-out vec3 vNormal;
-out vec3 vTint;
-out float vAlong;
-out float vLit;
-out float vSide;
-out float vBrushed;
-out float vGlow;
-out float vFlower;
-out float vShade;
-
-const float SEGMENTS = ${float(GRASS_SEGMENTS)};
 ${BLADE_SITE}
-void main() {
-  int columns = int(uGrid.x);
-  vec2 cellIndex = vec2(float(gl_InstanceID % columns), float(gl_InstanceID / columns));
+struct Blade {
+  vec2 root;
+  float ground;
+  float height;
+  vec2 bend;
+  float facing;
+  float width;
+  vec4 look;
+  vec3 tint;
+  float flower;
+};
+
+Blade bladeAt(vec2 cellIndex) {
   float h1 = hash12(cellIndex + 0.37);
   float h2 = hash12(cellIndex + 17.3);
   float h3 = hash12(cellIndex + 41.7);
@@ -957,7 +953,6 @@ void main() {
     shade = max(shade, (1.0 - min(dot(footprint, footprint), 1.0)) * mob.w);
   }
   height *= 1.0 - 0.75 * trample;
-  vShade = shade;
   float pixelWorld = z * uPixelAngle;
   float width = max(mix(0.01, 0.02, h4) * mix(1.3, 0.9, clump), pixelWorld * 1.6);
 
@@ -969,13 +964,83 @@ void main() {
   float flutter = sin(uTime * (2.4 + h1 * 1.6) + h2 * 6.2831853 + dot(root, uWindDir) * 1.4);
   float windBend = uWind * (0.1 + 0.62 * gust + 0.12 * ripple + 0.06 * flutter + flower * 0.12 * flutter);
   vec2 bendVec = facingDir * mix(0.08, 0.42, h1) * (1.0 - flower * 0.7) + uWindDir * windBend;
-  vec3 brushSample = texture(uBrushTex, vec2(cellX, depthT)).xyz;
+  vec3 brushSample = textureLod(uBrushTex, vec2(cellX, depthT), 0.0).xyz;
   vec2 brush = brushSample.xy;
   bendVec += brush * (1.0 + flower * 0.4) + away * 0.9;
-  vBrushed = clamp(length(brush) / 1.1, 0.0, 1.0);
-  vGlow = brushSample.z * mix(0.12, 1.0, step(0.58, h3) * (0.6 + 0.4 * h5)) * (1.0 - smoothstep(10.0, 30.0, z));
-  float bend = length(bendVec);
-  vec2 bendDir = bend > 1e-4 ? bendVec / bend : facingDir;
+  float glow = brushSample.z * mix(0.12, 1.0, step(0.58, h3) * (0.6 + 0.4 * h5)) * (1.0 - smoothstep(10.0, 30.0, z));
+  vec3 deep = ${rgb("#355d2f")};
+  vec3 fresh = ${rgb("#7a963f")};
+  vec3 dry = ${rgb("#b8a764")};
+  vec3 tint = mix(mix(fresh, deep, h2 * 0.75), dry, smoothstep(0.86, 0.98, h4) * 0.7);
+  tint = mix(tint, ${rgb("#94a24b")}, smoothstep(0.55, 0.9, meadowPatch) * 0.45);
+  float lit = smoothstep(-0.014, 0.014, uKeyElev - shadowHorizon(textureLod(uHorizonTex, terrainUv(root), 0.0)));
+  return Blade(root, ground, height, bendVec, h5, width, vec4(lit, shade, clamp(length(brush) / 1.1, 0.0, 1.0), glow), tint, flower);
+}
+`;
+
+const BLADE_STATE_FS = `${HEADER}${COMMON}${LAKE}${BLADE_STATE}
+layout(location = 0) out vec4 outPlace;
+layout(location = 1) out vec4 outBend;
+layout(location = 2) out vec4 outLook;
+layout(location = 3) out vec4 outTint;
+
+void main() {
+  Blade blade = bladeAt(floor(gl_FragCoord.xy));
+  outPlace = vec4(blade.root, blade.ground, blade.height);
+  outBend = vec4(blade.bend, blade.facing, blade.width);
+  outLook = blade.look;
+  outTint = vec4(blade.tint, blade.flower);
+}
+`;
+
+const GRASS_VS = `${HEADER}${COMMON}${LAKE}
+layout(location = 0) in vec2 aBlade;
+uniform mat4 uViewProj;
+uniform bool uBladeState;
+uniform highp sampler2D uBladePlace;
+uniform highp sampler2D uBladeBend;
+uniform highp sampler2D uBladeLook;
+uniform highp sampler2D uBladeTint;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vTint;
+out float vAlong;
+out float vLit;
+out float vSide;
+out float vBrushed;
+out float vGlow;
+out float vFlower;
+out float vShade;
+
+
+const float SEGMENTS = ${float(GRASS_SEGMENTS)};
+${BLADE_STATE}
+void main() {
+  int columns = int(uGrid.x);
+  ivec2 slot = ivec2(gl_InstanceID % columns, gl_InstanceID / columns);
+  vec2 cellIndex = vec2(slot);
+  Blade blade;
+  if (uBladeState) {
+    vec4 place = texelFetch(uBladePlace, slot, 0);
+    if (place.w <= 0.0) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      return;
+    }
+    vec4 bending = texelFetch(uBladeBend, slot, 0);
+    vec4 tinted = texelFetch(uBladeTint, slot, 0);
+    blade = Blade(place.xy, place.z, place.w, bending.xy, bending.z, bending.w, texelFetch(uBladeLook, slot, 0), tinted.rgb, tinted.a);
+  } else {
+    blade = bladeAt(cellIndex);
+  }
+  vec2 root = blade.root;
+  float ground = blade.ground;
+  float height = blade.height;
+  float width = blade.width;
+  float flower = blade.flower;
+  float facing = blade.facing * 6.2831853;
+  vec2 facingDir = vec2(cos(facing), sin(facing));
+  float bend = length(blade.bend);
+  vec2 bendDir = bend > 1e-4 ? blade.bend / bend : facingDir;
   bend = min(bend, 1.5);
 
   float s = aBlade.x / SEGMENTS;
@@ -999,18 +1064,16 @@ void main() {
   if (dot(normal, toCamera) < 0.0) normal = -normal;
   vNormal = normalize(normal + across * aBlade.y * 0.55);
 
-  vec3 deep = ${rgb("#355d2f")};
-  vec3 fresh = ${rgb("#7a963f")};
-  vec3 dry = ${rgb("#b8a764")};
-  vTint = mix(mix(fresh, deep, h2 * 0.75), dry, smoothstep(0.86, 0.98, h4) * 0.7);
-  vTint = mix(vTint, ${rgb("#94a24b")}, smoothstep(0.55, 0.9, meadowPatch) * 0.45);
   float petal = hash12(cellIndex + 91.0);
   vec3 bloom = petal < 0.35 ? ${rgb("#f6efe0")} : petal < 0.6 ? ${rgb("#f2bf3a")} : petal < 0.8 ? ${rgb("#e98aa0")} : ${rgb("#9c8fd6")};
-  vTint = mix(vTint, bloom, flower * step(0.8, s));
+  vTint = mix(blade.tint, bloom, flower * step(0.8, s));
   vFlower = flower;
   vAlong = s;
   vSide = aBlade.y;
-  vLit = smoothstep(-0.014, 0.014, uKeyElev - shadowHorizon(texture(uHorizonTex, terrainUv(root))));
+  vLit = blade.look.x;
+  vShade = blade.look.y;
+  vBrushed = blade.look.z;
+  vGlow = blade.look.w;
   vWorld = position;
   gl_Position = uViewProj * vec4(position, 1.0);
 }
@@ -1503,6 +1566,25 @@ const LIGHT_STROKED = `
   Surface surface = Surface(texelFetch(uStrokeColor, at, 0).rgb * COLOR_ROOM, relief - shine * SHINE_STEP, shine / 255.0 * SHINE_ROOM);
 `;
 
+const LIGHT_SMEARED = `
+  vec2 painted = pixel;
+  if (!uWinter) painted -= texture(uSmear, pixel / uResolution).xy * uResolution * mix(0.35, 1.0, texture(uFlow, pixel / uResolution).a);
+  vec2 from = clamp(painted, vec2(0.5), uResolution - 0.5) - 0.5;
+  ivec2 at = ivec2(from);
+  vec2 part = from - vec2(at);
+  ivec2 last = textureSize(uStrokeRelief, 0) - 1;
+  ivec2 beyond = min(at + 1, last);
+  vec4 relief = vec4(
+    texelFetch(uStrokeRelief, at, 0).r, texelFetch(uStrokeRelief, ivec2(beyond.x, at.y), 0).r,
+    texelFetch(uStrokeRelief, ivec2(at.x, beyond.y), 0).r, texelFetch(uStrokeRelief, beyond, 0).r);
+  vec4 shine = floor((relief + 1.0) / SHINE_STEP);
+  vec4 height = relief - shine * SHINE_STEP;
+  vec4 share = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+  vec3 color = texelFetch(uStrokeColor, at, 0).rgb * share.x + texelFetch(uStrokeColor, ivec2(beyond.x, at.y), 0).rgb * share.y
+    + texelFetch(uStrokeColor, ivec2(at.x, beyond.y), 0).rgb * share.z + texelFetch(uStrokeColor, beyond, 0).rgb * share.w;
+  Surface surface = Surface(color * COLOR_ROOM, dot(height, share), dot(shine, share) / 255.0 * SHINE_ROOM);
+`;
+
 const LIGHT_BARE = `
   vec3 base = texture(uPaint, pixel / uResolution).rgb;
   Surface surface = surfaceAt(pixel, base, base, 0.0, 0.0, texture(uFlow, pixel / uResolution).a);
@@ -1512,7 +1594,7 @@ const lightFs = (revealing: boolean) => `${HEADER}${COMMON}${STROKE_FRAME}${GRAI
 uniform highp sampler2D uStrokeColor;
 uniform highp sampler2D uStrokeRelief;
 uniform bool uStroked;
-out vec4 outColor;
+${revealing ? "uniform sampler2D uSmear;\n" : ""}out vec4 outColor;
 
 void main() {
   vec2 pixel = gl_FragCoord.xy;
@@ -1520,8 +1602,9 @@ ${revealing ? `  if (!uStroked) {${LIGHT_BARE}
     outColor = lit(pixel, pixel / uResolution, surface);
     return;
   }
-` : ""}${LIGHT_STROKED}
-  outColor = lit(pixel, pixel / uResolution, surface);
+${LIGHT_SMEARED}
+  outColor = lit(pixel, painted / uResolution, surface);` : `${LIGHT_STROKED}
+  outColor = lit(pixel, pixel / uResolution, surface);`}
 }
 `;
 
@@ -1749,6 +1832,7 @@ export const SHADERS = {
   groundFs: GROUND_FS,
   mistFs: MIST_FS,
   bladeFs: BLADE_FS,
+  bladeStateFs: BLADE_STATE_FS,
   particleVs: PARTICLE_VS,
   particleFs: PARTICLE_FS,
   mobVs: MOB_VS,

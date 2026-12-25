@@ -84,14 +84,22 @@ mod tests {
             ask.send(()).unwrap();
             told.recv().unwrap()
         };
-        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
-        let first = thread.hurried();
-        let second = thread.hurried();
-        assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
-        drop(first);
-        assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
-        drop(second);
-        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+        for order in 0..3_u32.pow(6) {
+            let mut waits = std::collections::VecDeque::new();
+            for step in 0..6 {
+                match order / 3_u32.pow(step) % 3 {
+                    0 => waits.push_back(thread.hurried()),
+                    1 => drop(waits.pop_front()),
+                    _ => drop(waits.pop_back()),
+                }
+                let expected = if waits.is_empty() {
+                    THREAD_PRIORITY_BELOW_NORMAL
+                } else {
+                    THREAD_PRIORITY_ABOVE_NORMAL
+                };
+                assert_eq!(priority(), expected, "order {order}, step {step}");
+            }
+        }
         drop(ask);
         thread.join().unwrap();
     }

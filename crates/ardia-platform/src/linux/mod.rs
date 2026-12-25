@@ -30,14 +30,14 @@ pub(crate) fn start_lowered(
     thread.spawn(crate::scheduling::background(work))
 }
 
-pub(crate) struct Raised;
+pub(crate) enum Raised {}
 
 pub(crate) fn raise(_: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
-    Ok(Raised)
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 pub(crate) fn lower(_: &std::thread::JoinHandle<()>) -> std::io::Result<()> {
-    Ok(())
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {

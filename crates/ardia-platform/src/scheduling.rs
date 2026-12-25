@@ -23,7 +23,24 @@ pub fn background<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
 
 pub struct BackgroundThread {
     thread: std::thread::JoinHandle<()>,
-    waits: std::sync::Mutex<usize>,
+    waits: std::sync::Mutex<Waits>,
+}
+
+#[derive(Default)]
+struct Waits(usize);
+
+impl Waits {
+    fn begin<T>(&mut self, raise: impl FnOnce() -> T) -> T {
+        self.0 += 1;
+        raise()
+    }
+
+    fn end(&mut self, lower: impl FnOnce()) {
+        self.0 -= 1;
+        if self.0 == 0 {
+            lower();
+        }
+    }
 }
 
 #[must_use = "the thread goes back to the background when this is dropped"]
@@ -38,22 +55,23 @@ impl BackgroundThread {
         let thread = crate::native::start_lowered(named, work)?;
         Ok(Self {
             thread,
-            waits: std::sync::Mutex::new(0),
+            waits: std::sync::Mutex::default(),
         })
     }
 
     pub fn hurried(&self) -> Hurried<'_> {
-        let mut waits = self.waits();
-        *waits += 1;
+        let raised = self
+            .waits()
+            .begin(|| crate::native::raise(&self.thread).ok());
         Hurried {
             waited_for: self,
-            _raised: crate::native::raise(&self.thread).ok(),
+            _raised: raised,
         }
     }
 
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn waits_now(&self) -> usize {
-        *self.waits()
+        self.waits().0
     }
 
     pub fn join(self) -> std::thread::Result<()> {
@@ -61,7 +79,7 @@ impl BackgroundThread {
         self.thread.join()
     }
 
-    fn waits(&self) -> std::sync::MutexGuard<'_, usize> {
+    fn waits(&self) -> std::sync::MutexGuard<'_, Waits> {
         self.waits
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -70,11 +88,9 @@ impl BackgroundThread {
 
 impl Drop for Hurried<'_> {
     fn drop(&mut self) {
-        let mut waits = self.waited_for.waits();
-        *waits -= 1;
-        if *waits == 0 {
+        self.waited_for.waits().end(|| {
             let _ = crate::native::lower(&self.waited_for.thread);
-        }
+        });
     }
 }
 
@@ -125,6 +141,39 @@ fn verify_sample_priority(granted: bool, captured: bool) {
     assert_eq!(result, granted.then_some(captured));
     assert_eq!(transitions, if granted { 2 } else { 1 });
     assert_eq!(role.get(), ThreadRole::Utility);
+}
+
+#[cfg(any(test, kani))]
+fn verify_waits(begins: impl IntoIterator<Item = bool>) {
+    use std::cell::Cell;
+    let raised = Cell::new(false);
+    let mut waits = Waits::default();
+    let mut waiting = 0;
+    for begin in begins {
+        if begin {
+            waits.begin(|| raised.set(true));
+            waiting += 1;
+        } else if waiting > 0 {
+            waits.end(|| raised.set(false));
+            waiting -= 1;
+        }
+        assert_eq!(raised.get(), waiting > 0);
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(9)]
+fn a_thread_is_raised_exactly_while_someone_waits() {
+    verify_waits(kani::any::<[bool; 8]>());
+}
+
+#[test]
+fn every_order_of_waits_keeps_the_thread_raised_exactly_while_someone_waits() {
+    const STEPS: u32 = 14;
+    for order in 0_u32..1 << STEPS {
+        verify_waits((0..STEPS).map(|step| order >> step & 1 == 1));
+    }
 }
 
 #[cfg(kani)]

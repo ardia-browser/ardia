@@ -298,16 +298,9 @@ fn a_click_ends_a_slow_read_and_makes_a_plain_check_download() {
     };
     let limit = std::time::Duration::from_secs(20);
     let held = slow.feed.lock();
-    let session = start(true);
-    while backend.reading.lock().0 != session {
-        std::thread::yield_now();
-    }
-    backend.stop_reading(session - 1);
-    assert!(
-        wait.recv_timeout(std::time::Duration::from_millis(50))
-            .is_err()
-    );
-    backend.stop_reading(session);
+    let session = start(false);
+    let click = |until| backend.join_click(UpdateChannel::Stable, until);
+    assert_eq!(click(Some(Instant::now())), Some(session));
     assert_eq!(
         wait.recv_timeout(limit).unwrap(),
         Session::Failed(Failure::Unreachable("no answer in time".to_owned()))
@@ -317,7 +310,14 @@ fn a_click_ends_a_slow_read_and_makes_a_plain_check_download() {
 
     let stages = *slow.stages.lock();
     let session = start(false);
-    backend.want_package(session);
+    let later = Some(Instant::now() + limit);
+    assert_eq!(click(later), Some(session));
+    assert_eq!(click(Some(Instant::now())), Some(session));
+    assert_eq!(
+        backend.worker.0.lock().check.read_until,
+        later,
+        "a second click keeps the first limit"
+    );
     drop(held);
     assert_eq!(wait.recv_timeout(limit).unwrap(), Session::Ready(SIZED));
     start(false);

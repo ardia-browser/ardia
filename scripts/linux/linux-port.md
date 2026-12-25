@@ -1295,8 +1295,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     refused past the signed size, renamed only at the signed size and SHA-256; other version folders are pruned, and
     a package already there is kept). Then the Update button lights with "Relaunch to update to <V>". Clicking it reads
     the feed again for at most 5 s (#16187, Windows too): a newer release is downloaded and installed instead, and the
-    package already there installs when the read or that download fails. A feed that offers nothing newer than the running
-    version drops the package. A channel switch, Check Now during the read, or a quit drops the click. The click, or
+    package already there installs when the read or that download fails. A click during a running check joins it and
+    gives that read the same 5 s; no check replaces an answer a click still waits for. A feed that offers nothing newer
+    than the running version drops the package. A channel switch, Check Now during the read, or a quit drops the click,
+    also when that quit is then cancelled. The click, or
     Update when it isn't downloaded yet (which downloads first), then runs
     `pkexec --disable-internal-agent <helper> install <folder>` for a `.deb` or tarball, or the helper as the user with
     `APPIMAGE` and `APPDIR` for an AppImage, with a 10 min deadline, reading only its last line as the engine does. The

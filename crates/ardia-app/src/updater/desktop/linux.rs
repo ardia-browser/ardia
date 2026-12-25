@@ -9,6 +9,7 @@ use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready};
 use crate::net::Transport;
+use crate::updater::lifecycle::SessionBackend;
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",
@@ -66,8 +67,8 @@ impl DesktopUpdateDriver for LinuxDriver {
         }
     }
 
-    fn installing() -> bool {
-        false
+    fn installing(backend: &Self::Backend) -> bool {
+        backend.active_session().is_none() && backend.busy()
     }
 
     fn installed_awaiting_relaunch() -> bool {
@@ -116,7 +117,6 @@ mod tests {
     use crate::windows_updates::Prefs;
 
     use crate::relaunch::names_data_dir;
-    use crate::updater::lifecycle::SessionBackend;
 
     static RELAUNCH_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 

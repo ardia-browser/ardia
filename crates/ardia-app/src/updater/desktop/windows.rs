@@ -226,7 +226,7 @@ impl DesktopUpdateDriver for WindowsDriver {
         OFFERED.with(|offered| offered.set(Some((channel, offer.build))));
     }
 
-    fn installing() -> bool {
+    fn installing(_backend: &Self::Backend) -> bool {
         INSTALLING.with(Cell::get)
     }
 

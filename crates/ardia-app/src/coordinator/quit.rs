@@ -103,6 +103,7 @@ impl AppCoordinator {
         }
         if fresh {
             self.drop_held_update_if(|held_for, _| held_for != id, "a new quit began");
+            crate::updater::clear_install_when_ready();
         }
         fresh.then_some(id)
     }
@@ -373,6 +374,7 @@ impl AppCoordinator {
         self.take_quit_attempt(|attempt| attempt.handed_to_engine);
         self.download_quit_holds.lock().clear();
         self.shutting_down.store(false, Ordering::Release);
+        crate::updater::clear_install_when_ready();
         crate::gpu_access::resume(self);
         self.hidden_wake();
         self.wake_lifecycle();

@@ -13,6 +13,16 @@
   const requests = new Map();
   let permission = "default";
   let next = 0;
+  const watched = new Set();
+  const setPermission = (value) => {
+    if (value === permission) return;
+    permission = value;
+    for (const status of [...watched]) {
+      try {
+        apply(dispatch, status, [new Plain("change")]);
+      } catch (e) {}
+    }
+  };
   const token = Math.random().toString(36).slice(2, 10);
   const send = (detail) => {
     try {
@@ -84,7 +94,7 @@
         }
         const id = "p" + token + "-" + ++next;
         requests.set(id, (answer) => {
-          permission = answer;
+          setPermission(answer);
           if (typeof callback === "function") {
             try {
               callback(answer);
@@ -97,6 +107,39 @@
     }
   }
   Object.defineProperty(window, "Notification", { configurable: true, writable: true, value: Notification });
+  const nativeQuery = window.Permissions && window.Permissions.prototype.query;
+  const nativeState = window.PermissionStatus && Object.getOwnPropertyDescriptor(window.PermissionStatus.prototype, "state");
+  if (typeof nativeQuery === "function" && nativeState && nativeState.get) {
+    const WATCHED_KEPT = 100;
+    const ours = new WeakSet();
+    const states = { default: "prompt", granted: "granted", denied: "denied" };
+    Object.defineProperty(window.PermissionStatus.prototype, "state", {
+      ...nativeState,
+      get() {
+        const state = apply(nativeState.get, this, []);
+        return ours.has(this) ? states[permission] : state;
+      },
+    });
+    Object.defineProperty(window.Permissions.prototype, "query", {
+      ...Object.getOwnPropertyDescriptor(window.Permissions.prototype, "query"),
+      value: {
+        query(descriptor) {
+          const answer = apply(nativeQuery, this, arguments);
+          let name = "";
+          try {
+            name = String(descriptor.name);
+          } catch (e) {}
+          if (name !== "notifications") return answer;
+          return answer.then((status) => {
+            ours.add(status);
+            watched.add(status);
+            if (watched.size > WATCHED_KEPT) watched.delete(watched.values().next().value);
+            return status;
+          });
+        },
+      }.query,
+    });
+  }
   const listings = new Map();
   class ShownNotification {
     constructor(entry) {
@@ -188,7 +231,7 @@
       } catch (error) {}
       if (!reply || typeof reply.type !== "string") return;
       if (reply.type === "permission") {
-        if (reply.origin === location.origin) permission = reply.value;
+        if (reply.origin === location.origin) setPermission(reply.value);
       } else if (reply.type === "answer") {
         const done = requests.get(reply.id);
         requests.delete(reply.id);

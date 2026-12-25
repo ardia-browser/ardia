@@ -217,6 +217,7 @@ chromium chromium-page-storage-open-retry.patch
 chromium chromium-blank-page-embedded-document.patch
 chromium chromium-native-hosts-end-after-quit.patch mac,linux
 chromium chromium-mac-page-menu-without-spelling-wait.patch mac
+chromium chromium-mac-correction-bubble-on-its-own-turn.patch mac
 
 layer engine/chromium
 layer engine/ardiacore mac

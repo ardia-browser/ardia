@@ -355,7 +355,7 @@ async fn learning_spaces_while_they_are_listed_never_blocks() {
                 theme: None,
                 send_targets: Vec::new(),
                 device_tabs: Vec::new(),
-                pinned: Default::default(),
+                pinned: <_>::default(),
                 bookmarks: Vec::new(),
                 history: Vec::new(),
                 logins_owner: String::new(),
@@ -368,7 +368,7 @@ async fn learning_spaces_while_they_are_listed_never_blocks() {
         }
     });
     while !learning.is_finished() {
-        tabs.spaces();
+        assert!(tabs.spaces().len() <= 3);
     }
     learning.join().unwrap();
     assert_eq!(tabs.snapshot().spaces.known, ["space-1"]);

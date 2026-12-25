@@ -12,23 +12,40 @@ const method = (start) => {
   assert.notEqual(from, -1, start);
   return added.slice(from, added.indexOf("\n}\n", from) + 3);
 };
+const hunk = (pattern) => {
+  const found = patch.split(/^@@.*$/m).slice(1).map((one) => one.split("\n").filter((line) => !line.startsWith("-")).map((line) => line.slice(1)).join("\n")).map((one) => one.match(pattern)).filter(Boolean);
+  assert.equal(found.length, 1, String(pattern));
+  return found[0][1];
+};
 const change = {
   branch: added.match(/  if \(textCheckingTypes == NSTextCheckingTypeReplacement\) \{[^]+?\n  \}\n/)[0],
-  methods: ["- (BOOL)textBeforeCursorMayBeReplaced {", "- (void)requestTextReplacement:", "- (void)didFindCorrection:"].map(method).join("\n"),
+  state: hunk(/(  struct LateReplacement \{[^]+?  BOOL _isTextSelectionGuessed;\n)/),
+  methods: ["- (BOOL)textBeforeCursorMayBeReplaced {", "- (void)requestTextReplacement:", "- (void)didFindCorrection:", "- (void)applyLateReplacements {", "- (void)willSendReplacement:", "- (void)didReceiveText {", "- (void)cancelLateReplacements {"].map(method).join("\n"),
+  sent: hunk(/_substitutionWasApplied = YES;\n([^]+?)  \[self insertText:acceptedString/),
+  received: hunk(/  _textSelectionRange = range;\n([^]+?)  _substitutionWasApplied = NO;/),
+  settled: hunk(/    \[self requestTextSubstitutions\];\n  \}\n([^]+?)  \[self requestTextSuggestions\];/),
+  command: hunk(/(  if \(!isInsertCommand\) \{[^]+?\n  \}\n)  if \(_pendingCorrectionResult/),
+  leaving: hunk(/  _pendingCorrectionResult = nil;\n([^]+?)\n  if \(!_hasMarkedText\)/),
+  typed: hunk(/  if \(replacementRange\.location == NSNotFound\) \{\n([^]+?)    \/\/ Cancel selection/),
 };
 
 const program = (change) => `
 #import <AppKit/AppKit.h>
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 namespace base {
 NSString* SysUTF16ToNSString(const std::u16string& s) { return [[NSString alloc] initWithCharacters:(const unichar*)s.data() length:s.size()]; }
 std::u16string SysNSStringToUTF16(NSString* s) { std::u16string all(s.length, 0); [s getCharacters:(unichar*)all.data() range:NSMakeRange(0, s.length)]; return all; }
 }
 static std::vector<void (^)()> late;
-static bool direct;
+static std::vector<size_t> askedAt;
+static size_t now;
+static NSString* replacement = @"MO";
+static bool direct, leaves, answersFirst, never, together;
 static const size_t window = 100;
 static int waited, asked, entries = 1;
 #define dispatch_async(queue, block) (block)()
@@ -45,7 +62,7 @@ static int waited, asked, entries = 1;
 @end
 @implementation Checker
 - (NSDictionary*)userReplacementsDictionary {
-  NSMutableDictionary* all = [@{@"om" : @"MO"} mutableCopy];
+  NSMutableDictionary* all = [@{@"om" : replacement} mutableCopy];
   for (int i = 1; i < entries; i++) all[[NSString stringWithFormat:@"entry %d", i]] = @"other";
   return all;
 }
@@ -56,31 +73,49 @@ static int waited, asked, entries = 1;
     if (![[text substringWithRange:NSMakeRange(i, 2)] isEqual:@"om"]) continue;
     if (i && [letters characterIsMember:[text characterAtIndex:i - 1]]) continue;
     if (i + 2 < text.length && [letters characterIsMember:[text characterAtIndex:i + 2]]) continue;
-    Result* r = [Result new]; r.resultType = NSTextCheckingTypeReplacement; r.range = NSMakeRange(i, 2); r.replacementString = @"MO"; [all addObject:r];
+    Result* r = [Result new]; r.resultType = NSTextCheckingTypeReplacement; r.range = NSMakeRange(i, 2); r.replacementString = replacement; [all addObject:r];
   }
   return all;
 }
 - (NSArray*)checkString:(NSString*)s range:(NSRange)a types:(NSTextCheckingType)b options:(id)c inSpellDocumentWithTag:(NSInteger)d orthography:(id)e wordCount:(id)f { waited++; return [self find:s]; }
-- (void)requestCheckingOfString:(NSString*)s range:(NSRange)a types:(NSTextCheckingType)b options:(id)c inSpellDocumentWithTag:(NSInteger)d completionHandler:(void (^)(NSInteger, NSArray*, NSOrthography*, NSInteger))done { asked++; NSArray* found = [self find:s]; late.push_back(^{ done(0, found, nil, 0); }); }
+- (void)requestCheckingOfString:(NSString*)s range:(NSRange)a types:(NSTextCheckingType)b options:(id)c inSpellDocumentWithTag:(NSInteger)d completionHandler:(void (^)(NSInteger, NSArray*, NSOrthography*, NSInteger))done { asked++; askedAt.push_back(now); NSArray* found = [self find:s]; late.push_back(^{ done(0, found, nil, 0); }); }
 @end
 #define NSTextCheckingResult Result
 struct Range { size_t at; size_t start() const { return at; } };
+struct Message { int key; NSRange range; std::u16string text; size_t at; };
 @interface RenderWidgetHostViewCocoa : NSObject {
  @public
   std::u16string _availableText, _pendingCorrectionText;
   size_t _availableTextOffset;
   Range _textSelectionRange;
-  NSUInteger _availableTextChangeCounter, _pendingCorrectionChangeNumber, _textReplacementCancellations;
+  NSUInteger _availableTextChangeCounter, _pendingCorrectionChangeNumber;
   Result* _pendingCorrectionResult;
-  BOOL _hasMarkedText, _should;
-  std::u16string document; size_t caret;
+  BOOL _hasMarkedText, _shouldRequestTextSubstitutions, _substitutionWasApplied;
+${change.state}
+  std::u16string document; size_t caret, slow;
+  std::vector<Message> page;
 }
 @property(readonly) Checker* spellChecker;
 @property NSTextCheckingType allowedTextCheckingTypes, enabledTextCheckingTypes;
+- (void)send:(Message)message;
 @end
 @implementation RenderWidgetHostViewCocoa
 - (Checker*)spellChecker { static Checker* one = [Checker new]; return one; }
-- (void)insertText:(NSString*)text replacementRange:(NSRange)range { document.replace(range.location, range.length, base::SysNSStringToUTF16(text)); if (caret >= NSMaxRange(range)) caret += text.length - range.length; [self changed]; }
+- (void)insertText:(NSString*)text replacementRange:(NSRange)replacementRange {
+  if (replacementRange.location != NSNotFound) [self send:{-1, replacementRange, base::SysNSStringToUTF16(text), now}];
+  if (replacementRange.location == NSNotFound) {
+${change.typed}
+    _textSelectionRange = {0};
+  }
+}
+- (void)doCommand:(bool)isInsertCommand {
+${change.command}
+  if (!isInsertCommand) _pendingCorrectionResult = nil;
+}
+- (void)cancelComposition {
+  _pendingCorrectionResult = nil;
+${change.leaving}
+}
 ${change.methods}
 - (void)requestTextSubstitutions {
   NSTextCheckingType textCheckingTypes = self.allowedTextCheckingTypes & self.enabledTextCheckingTypes;
@@ -131,35 +166,72 @@ ${change.branch}
       return;
   }
 
+  _substitutionWasApplied = YES;
+${change.sent}
   [self insertText:acceptedString replacementRange:correction.range];
 }
 - (void)offer:(Result*)r { _pendingCorrectionResult = r; _pendingCorrectionChangeNumber = _availableTextChangeCounter; _pendingCorrectionText = _availableText.substr(r.range.location - _availableTextOffset, r.range.length); }
+- (void)find {
+  if (never) return;
+  if (!direct) { [self requestTextSubstitutions]; return; }
+  waited++;
+  Result* found;
+  for (Result* r in [self.spellChecker find:base::SysUTF16ToNSString(_availableText)]) if (NSMaxRange(r.range) + _availableTextOffset == caret) found = [r resultByAdjustingRangesWithOffset:_availableTextOffset];
+  if (found) [self offer:found];
+}
 - (void)changed {
   const size_t from = caret > window ? caret - window : 0;
-  _availableText = document.substr(from, caret - from + window); _availableTextOffset = from; _availableTextChangeCounter++; _textSelectionRange = {caret};
+  _availableText = document.substr(from, caret - from + window); _availableTextOffset = from; _availableTextChangeCounter++;
+  const Range range = {caret};
+  _textSelectionRange = range;
+${change.received}
+  _substitutionWasApplied = NO;
   Result* pending = _pendingCorrectionResult; const BOOL same = pending && [self isPendingCorrectionTextUnchanged];
   _pendingCorrectionResult = nil;
-  if (same) { [self didAcceptReplacementString:pending.replacementString forTextCheckingResult:pending withChangeNumber:_pendingCorrectionChangeNumber]; return; }
-  if (_should) { _should = NO; if (direct) { waited++; Result* found; for (Result* r in [self.spellChecker find:base::SysUTF16ToNSString(_availableText)]) if (NSMaxRange(r.range) + from == caret) found = [r resultByAdjustingRangesWithOffset:from]; if (found) [self offer:found]; } else { [self requestTextSubstitutions]; } }
+  if (same) [self didAcceptReplacementString:pending.replacementString forTextCheckingResult:pending withChangeNumber:_pendingCorrectionChangeNumber];
+  if (_shouldRequestTextSubstitutions && !_substitutionWasApplied) { _shouldRequestTextSubstitutions = NO; [self find]; }
+${change.settled}
+}
+- (void)send:(Message)message { page.push_back(message); }
+- (void)answer {
+  while (!page.empty() && page.front().at + slow <= now) {
+    const Message one = page.front();
+    page.erase(page.begin());
+    if (one.key == -1) { document.replace(one.range.location, one.range.length, one.text); if (caret >= NSMaxRange(one.range)) caret += one.text.size() - one.range.length; }
+    else if (one.key == 6) std::reverse(document.begin(), document.end());
+    else if (one.key == 4) { if (caret) document.erase(--caret, 1); }
+    else if (one.key == 5) { if (caret) caret--; }
+    else document.insert(caret++, one.text);
+    [self changed];
+  }
+}
+- (void)press:(int)key {
+  const std::u16string typed(1, u"om x"[key & 3]);
+  if (key < 4) { _shouldRequestTextSubstitutions = YES; [self insertText:base::SysUTF16ToNSString(typed) replacementRange:NSMakeRange(NSNotFound, 0)]; }
+  else if (key == 6) _pendingCorrectionResult = nil;
+  else if (key == 5 && leaves) [self cancelComposition];
+  else [self doCommand:false];
+  [self send:{key, {}, typed, now}];
 }
 @end
-static std::u16string Play(const std::vector<int>& keys, const std::vector<int>& answers) {
+static std::u16string Play(std::vector<int> keys, size_t answerDelay, size_t pageDelay) {
   late.clear();
+  askedAt.clear();
+  keys.push_back(2);
   RenderWidgetHostViewCocoa* view = [RenderWidgetHostViewCocoa new];
   view.allowedTextCheckingTypes = view.enabledTextCheckingTypes = NSTextCheckingTypeReplacement;
+  view->slow = pageDelay;
   size_t given = 0;
-  for (size_t i = 0; i <= keys.size(); i++) {
-    if (i < keys.size()) {
-      const int key = keys[i];
-      if (key < 4) { view->document.insert(view->caret, 1, u"om x"[key]); view->caret++; view->_should = YES; [view changed]; }
-      else if (key == 6) { std::reverse(view->document.begin(), view->document.end()); view->_pendingCorrectionResult = nil; [view changed]; }
-      else { view->_textReplacementCancellations++; view->_pendingCorrectionResult = nil; if (key == 4 && view->caret) view->document.erase(--view->caret, 1); if (key == 5 && view->caret) view->caret--; [view changed]; }
+  for (now = 0; now < keys.size() || given < late.size() || !view->page.empty(); now++) {
+    if (now < keys.size()) [view press:keys[now]];
+    for (bool more = true; more;) {
+      const size_t before = given + view->_availableTextChangeCounter;
+      if (answersFirst) for (; given < late.size() && (together ? 4 : askedAt[given]) + answerDelay <= now; given++) late[given]();
+      [view answer];
+      for (; given < late.size() && (together ? 4 : askedAt[given]) + answerDelay <= now; given++) late[given]();
+      more = before != given + view->_availableTextChangeCounter;
     }
-    const size_t allow = i == keys.size() ? late.size() : std::min<size_t>(late.size(), i + 1 > (size_t)answers[i] ? given + 1 : given);
-    for (; given < allow; given++) late[given]();
   }
-  view->document.insert(view->caret, 1, u' '); view->caret++; [view changed];
-  for (; given < late.size(); given++) late[given]();
   return view->document;
 }
 static std::u16string Typed(std::u16string text) {
@@ -168,29 +240,43 @@ static std::u16string Typed(std::u16string text) {
 }
 int main() {
   const int length = 5, kinds = 7;
-  long total = 1, runs = 0, same = 0, typedOnly = 0, changedWhileTyping = 0, wrongText = 0, replaced = 0;
+  long total = 1, runs = 0, changedWhileTyping = 0, wrongText = 0, replaced = 0, twice = 0;
   for (int i = 0; i < length; i++) total *= kinds;
-  for (long code = 0; code < total; code++) @autoreleasepool {
+  for (NSString* one in @[ @"MO", @"HELLO", @"O" ]) for (long code = 0; code < total; code++) @autoreleasepool {
+    replacement = one;
     std::vector<int> keys;
-    bool typing = true;
+    bool typing = true, pageChanges = false;
     for (long i = 0, c = code; i < length; i++, c /= kinds) {
       keys.push_back(c % kinds);
       typing &= c % kinds < 4;
+      pageChanges |= c % kinds == 6;
     }
+    if (!typing && one.length != 2) continue;
+    leaves = code % 2;
+    std::vector<std::u16string> waiting;
+    answersFirst = together = false;
     direct = true;
-    const auto today = Play(keys, std::vector<int>(length + 1, 0));
+    for (int slow = 0; slow <= 3; slow++) waiting.push_back(Play(keys, 0, slow));
+    never = true;
+    const auto plain = Play(keys, 0, 0);
+    never = false;
     direct = false;
-    replaced += typing && today.find(u"MO") != std::u16string::npos;
-    for (int delay = 0; delay <= length; delay++) {
-      const auto now = Play(keys, std::vector<int>(length + 1, delay));
+    const auto& today = waiting[0];
+    const size_t first = today.find(base::SysNSStringToUTF16(one));
+    replaced += typing && first != std::u16string::npos;
+    twice += typing && first != std::u16string::npos && today.find(base::SysNSStringToUTF16(one), first + 1) != std::u16string::npos;
+    for (int wait = 0; wait <= length; wait++) for (int slow = 0; slow <= (pageChanges ? 0 : 3); slow++) for (int order = 0; order < (pageChanges ? 1 : 3); order++) {
+      answersFirst = order == 1;
+      together = order == 2;
+      const auto text = Play(keys, wait, slow);
       runs++;
-      typedOnly += typing;
-      same += now == today;
-      if (now == today) continue;
+      if (text == waiting[slow]) continue;
       changedWhileTyping += typing;
-      wrongText += Typed(now) != Typed(today);
+      wrongText += one.length == 2 && Typed(text) != plain && Typed(text) != Typed(waiting[slow]);
     }
   }
+  replacement = @"MO";
+  now = 0;
   int questions[2] = {};
   waited = 0;
   for (int longList : {0, 1}) {
@@ -201,12 +287,12 @@ int main() {
     for (char16_t key : std::u16string(u"all these words stay as they are but om")) {
       view->document.push_back(key);
       view->caret++;
-      view->_should = YES;
+      view->_shouldRequestTextSubstitutions = YES;
       [view changed];
     }
     questions[longList] = asked;
   }
-  printf("%ld %ld %ld %ld %ld %d %d %d", runs, typedOnly, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited);
+  printf("%ld %ld %ld %ld %ld %d %d %d", runs, twice, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited);
 }
 `;
 
@@ -221,25 +307,30 @@ function run(change) {
     compile.stdin.end(program(change));
   }).finally(() => rmSync(scratch, { recursive: true, force: true }));
 }
-const without = (from, to) => {
-  assert.ok(change.methods.includes(from), from);
-  return { ...change, methods: change.methods.replace(from, to) };
+const without = (part, from, to = "") => {
+  assert.ok(change[part].includes(from), from);
+  return run({ ...change, [part]: change[part].replace(from, to) });
 };
 
 test("typing asks for a text replacement without waiting, and a late answer changes only the word it was for", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
-  const [now, everyKey, anyText, tooEarly] = await Promise.all([
+  const [now, everyKey, ...broken] = await Promise.all([
     run(change),
-    run({ ...change, branch: change.branch.replace("[self textBeforeCursorMayBeReplaced]", "YES") }),
-    run({ ...change, methods: without("isTextUnchanged && cursor == end", "cursor == end").methods.replace("else if (isTextUnchanged)", "else") }),
-    run(without("isTextUnchanged && cursor == end", "NO")),
+    without("branch", "[self textBeforeCursorMayBeReplaced]", "YES"),
+    without("methods", "_availableText.compare(range.location - _availableTextOffset,\n                               range.length, late.text) != 0", "false"),
+    without("methods", "!_sentReplacement && "),
+    without("methods", "range.location += _replacementShifts[i].second;"),
+    without("methods", "!_isTextSelectionGuessed &&"),
+    without("command", "[self cancelLateReplacements];"),
+    without("leaving", "[self cancelLateReplacements];"),
+    without("typed", "_isTextSelectionGuessed = YES;"),
+    without("settled", "[self applyLateReplacements];"),
   ]);
-  const [runs, typedOnly, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited] = now;
-  assert.deepEqual({ runs, typedOnly }, { runs: 6 * 7 ** 5, typedOnly: 6 * 4 ** 5 });
-  assert.ok(replaced > 0, "some of the sequences replace a word");
-  assert.equal(changedWhileTyping, 0, "for somebody who only types, every delay gives the text a waiting check gives");
+  const [runs, twice, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited] = now;
+  assert.ok(replaced > 0 && twice > 0, "some of the sequences replace one word, some two");
+  assert.ok(runs > 100_000, `${runs} runs`);
+  assert.equal(changedWhileTyping, 0, "for somebody who only types, every delay of macOS and the page gives the text a waiting check gives");
   assert.equal(wrongText, 0, "no other text changes, whatever the person or the page does meanwhile");
   assert.deepEqual({ asked, askedWithLongList, waited }, { asked: 1, askedWithLongList: 39, waited: 0 }, "39 characters, one of them ends an entry of the list; comparing more than 100 entries isn't worth it");
   assert.equal(everyKey[5], 39, "without the list check every character asks");
-  assert.ok(anyText[3] > 0, "without comparing the text, a late answer replaces something else");
-  assert.ok(tooEarly[2] > 0, "accepting right behind the word replaces the start of a longer one");
+  assert.deepEqual(broken.map((one) => one[2] + one[3] > 0), broken.map(() => true), "every part of the change is needed");
 });

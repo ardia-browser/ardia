@@ -75,7 +75,6 @@ use ardia_state::{BrowserStore, ProfileId};
 use ardia_telemetry::Consent;
 use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
-use zeroize::Zeroizing;
 
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};

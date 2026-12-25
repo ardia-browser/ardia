@@ -6,6 +6,9 @@ use serde_json::Value;
 use crate::color::RgbaColor;
 use crate::tokens::{self, ColorRoles};
 
+mod schema;
+pub use schema::theme_schema;
+
 pub const THEME_KEYS: [&str; 6] = ["dark", "light", "type", "metrics", "layout", "icons"];
 pub const COLOR_RULE: &str = "a colour (#RGB, #RRGGBB, #RRGGBBAA, or rgb or rgba with r, g, b from 0 to 255 and a from 0 to 1)";
 
@@ -122,6 +125,7 @@ fn slot<'a>(roles: &'a mut ColorRoles, name: &str) -> Option<Slot<'a>> {
         "destructive" => Slot::Color(&mut roles.destructive),
         "warning" => Slot::Color(&mut roles.warning),
         "success" => Slot::Color(&mut roles.success),
+        "done" => Slot::Color(&mut roles.done),
         "searchFlash" => Slot::Color(&mut roles.search_flash),
         "badgeFill" => Slot::Color(&mut roles.badge_fill),
         "chipFill" => Slot::Color(&mut roles.chip_fill),
@@ -415,7 +419,7 @@ pub fn revision() -> u64 {
 }
 
 pub fn base_roles(dark: bool) -> ColorRoles {
-    crate::plugin_overlay::over(dark, unlayered_roles(dark))
+    crate::dev_tokens::overlay_roles(crate::plugin_overlay::over(dark, unlayered_roles(dark)))
 }
 
 fn current_base() -> Option<Arc<Base>> {
@@ -522,6 +526,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "destructive",
     "warning",
     "success",
+    "done",
     "searchFlash",
     "badgeFill",
     "chipFill",
@@ -529,7 +534,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "toastFill",
 ];
 
-fn css_color(color: RgbaColor) -> String {
+pub(crate) fn css_color(color: RgbaColor) -> String {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let alpha = byte(color.a);
     let rgb = format!(

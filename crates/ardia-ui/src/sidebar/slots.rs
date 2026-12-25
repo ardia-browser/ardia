@@ -7,6 +7,11 @@ pub fn sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     })
 }
 
+pub(super) fn page_keys<'a>(c: &'a Chrome) -> (&'a str, ardia_state::ProfileId) {
+    let (space, _) = super::drag::page_of(c.sections.profile.as_ref(), &c.window.profile_id);
+    (c.window.id.as_str(), space)
+}
+
 pub(super) fn header(c: &Chrome) -> AnyElement {
     compose(SlotId::SidebarHeader, c.window.id.as_str(), None, || {
         super::header::header(c)
@@ -14,15 +19,24 @@ pub(super) fn header(c: &Chrome) -> AnyElement {
 }
 
 pub(super) fn page_requires_live_render(window: &str) -> bool {
-    [
-        SlotId::SidebarTabRow,
-        SlotId::SidebarGroupRow,
-        SlotId::SidebarTabs,
-        SlotId::SidebarPinned,
-        SlotId::ComponentButton,
-    ]
-    .into_iter()
-    .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+    tile_transition::in_motion(window)
+        || pinned_grid::glide::in_motion(window)
+        || [
+            SlotId::SidebarTabRow,
+            SlotId::SidebarGroupRow,
+            SlotId::SidebarTabs,
+            SlotId::SidebarPinned,
+            SlotId::ComponentButton,
+        ]
+        .into_iter()
+        .any(|slot| crate::chrome_slots::inspection::inspecting(slot) || shown_in(slot, window))
+}
+
+pub(super) fn tiles_shown(c: &Chrome, profile: &ProfileId, empty: bool) -> bool {
+    if empty {
+        tile_transition::grid_emptied(c, profile.as_str());
+    }
+    !empty || has_pinned(c, profile)
 }
 
 pub(super) fn has_pinned(c: &Chrome, profile: &ProfileId) -> bool {
@@ -45,6 +59,7 @@ pub(super) fn tile_grid(
         Some(profile.as_str()),
         || {
             if c.sections.tiles.is_empty() {
+                tile_transition::grid_emptied(c, profile.as_str());
                 div().into_any_element()
             } else {
                 pinned_grid::pinned_grid(c, profile, &c.sections.tiles, inner, place)
@@ -129,18 +144,18 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     let arc = c.layout.sidebar_field;
     let index = paging_index(c);
     let window_key = c.window.id.as_str().to_owned();
-    let (position, pager_moving) = with_pager(&window_key, |pager| {
-        let position = pager.sync(&c.window.profile_id, index, now);
-        (position, pager.animating())
-    });
+    let (position, pager_moving) = super::library::sync(c, index, now);
     let field = if arc {
         ARC_FIELD_ROW + ARC_FIELD_GAP
     } else {
         0.0
     };
     let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
-    let frames = Frames::for_motion(pager_moving, footer_moving(&window_key, now));
-    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width));
+    let frames = Frames::for_motion(
+        pager_moving || tile_transition::in_motion(&window_key),
+        footer_moving(&window_key, now),
+    );
+    let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width, index));
     let surface = c;
     let ink = c.ink();
     let c = &ink;

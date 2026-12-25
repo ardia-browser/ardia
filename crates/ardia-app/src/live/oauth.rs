@@ -412,6 +412,9 @@ impl LiveHub {
                         "google-sign-in-reply",
                         crate::counted::token(),
                         move || {
+                            let _claim = crate::if_it_crashes::IfItCrashes(|| {
+                                done.fetch_sub(1, Ordering::AcqRel);
+                            });
                             if let Some(callback) = answer_google_request(stream, &state) {
                                 let _ = replied.send(callback);
                             }
@@ -513,10 +516,7 @@ impl LiveHub {
         if cancel.load(Ordering::Acquire) {
             return Err(signed_out("Cancelled"));
         }
-        if !self.secrets.set(
-            &self.endpoints.account(LiveSourceId::Gdrive),
-            &stored_google_tokens(&tokens),
-        ) {
+        if !self.store_account_secret(LiveSourceId::Gdrive, &stored_google_tokens(&tokens)) {
             return Err(LiveError::new(
                 LiveErrorKind::Other,
                 "The Keychain didn't save the sign-in",

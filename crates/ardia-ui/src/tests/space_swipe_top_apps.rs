@@ -3,9 +3,10 @@ use std::time::Duration;
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::TestAppContext;
+use gpui::{Modifiers, ScrollPhase, TestAppContext, px};
 
-use super::support::{Browser, row_selector};
+use super::support::{Browser, FRAME, SteppedClock, row_selector, swipe_event};
+use crate::sidebar::list_motion::{self, SectionEdge};
 use crate::sidebar::motion_clock;
 
 #[derive(Clone, Copy, Debug)]
@@ -42,33 +43,16 @@ fn fill(browser: &Browser, cx: &mut TestAppContext, name: &str, space: Space) ->
     }
     for i in 0..space.pinned_rows {
         let tab = browser.new_tab(cx, &format!("https://{name}-pin-{i}.test/"));
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Row));
         rows.push(tab);
     }
     rows.push(browser.new_tab(cx, &format!("https://{name}-row.test/")));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: rows[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &rows[0]);
     rows
 }
 
 fn switch(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: profile.clone(),
-        },
-    );
+    browser.switch_profile(cx, profile);
 }
 
 fn spaces(
@@ -90,21 +74,9 @@ fn spaces(
             from_sync: false,
         },
     );
-    let home_id = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let home_id = browser.profile();
     let home_rows = fill(&browser, cx, "home", home);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work_id = browser
         .state()
         .profile_order
@@ -246,6 +218,96 @@ fn assert_clean(wrong: Vec<String>) {
         "a space switch misplaced sidebar rows or left them unchecked:\n{}",
         wrong.join("\n")
     );
+}
+
+fn swipe_back(s: &Spaces, cx: &mut TestAppContext) {
+    let at = s.browser.drawn(cx, "sidebar").center();
+    let mut visual = s.browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+    for _ in 0..8 {
+        visual.simulate_event(swipe_event(at, 30.0, ScrollPhase::Changed));
+    }
+    visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Ended));
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn a_tab_opened_as_a_swipe_settles_slides_new_tab_down_from_its_own_space(cx: &mut TestAppContext) {
+    let empty = Space {
+        top_apps: 0,
+        pinned_rows: 0,
+    };
+    let fuller = Space {
+        top_apps: 0,
+        pinned_rows: 4,
+    };
+    let s = spaces(cx, &look(LOOKS[0]), empty, fuller);
+    let _clock = SteppedClock;
+    let window = s.browser.window.as_str().to_owned();
+    let pitch = crate::scale::px(ardia_theme::layout::sidebar::row_pitch());
+    let rest = s.browser.drawn(cx, "new-tab-row").origin;
+    switch(&s.browser, cx, &s.work);
+    s.browser.settle_rows(cx);
+    swipe_back(&s, cx);
+    assert_eq!(s.browser.profile(), s.home, "the swipe went back home");
+    let mut slid = 0;
+    loop {
+        motion_clock::advance(FRAME);
+        let settles = crate::sidebar::pager::with_pager(&window, |pager| {
+            pager.position(motion_clock::now());
+            !pager.moving()
+        });
+        if settles {
+            break;
+        }
+        s.browser.redraw(cx);
+        slid += 1;
+        assert!(slid < 120, "the swipe never settled");
+    }
+    assert!(slid > 0, "both spaces were drawn while the swipe slid");
+    s.browser.new_tab(cx, "https://opened-as-it-settles.test/");
+    let first = s.browser.drawn(cx, "new-tab-row").origin;
+    assert!(
+        (first - rest).x.abs() < px(0.5) && (first - rest).y.abs() < px(0.5),
+        "New Tab starts its slide where it rested at {rest:?}, not at {first:?}"
+    );
+    s.browser.settle_rows(cx);
+    let last = s.browser.drawn(cx, "new-tab-row").origin;
+    assert!(
+        (last - rest).x.abs() < px(0.5) && (last.y - rest.y - pitch).abs() < px(0.5),
+        "New Tab ends one row below {rest:?}, not at {last:?}"
+    );
+}
+
+#[gpui::test]
+fn a_held_swipe_leaves_the_current_space_its_own_section_edges(cx: &mut TestAppContext) {
+    let empty = Space {
+        top_apps: 0,
+        pinned_rows: 0,
+    };
+    let fuller = Space {
+        top_apps: 0,
+        pinned_rows: 4,
+    };
+    let s = spaces(cx, &look(LOOKS[0]), empty, fuller);
+    let window = s.browser.window.as_str().to_owned();
+    let edges = || {
+        [SectionEdge::ListTop, SectionEdge::PinnedTail]
+            .map(|edge| list_motion::section_edge(&window, s.home.as_str(), edge))
+    };
+    let rest = edges();
+    assert!(rest.iter().all(Option::is_some), "{rest:?}");
+    crate::sidebar::trim_page_snapshots(&Default::default());
+    let at = s.browser.drawn(cx, "sidebar").center();
+    let mut visual = s.browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, ScrollPhase::Began));
+    visual.simulate_event(swipe_event(at, -30.0, ScrollPhase::Changed));
+    visual.run_until_parked();
+    s.browser.redraw(cx);
+    assert_eq!(s.browser.profile(), s.home, "the swipe is still held");
+    assert_eq!(edges(), rest, "the next space's page moved home's edges");
 }
 
 #[gpui::test]

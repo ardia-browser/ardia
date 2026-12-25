@@ -133,6 +133,32 @@ fn a_view_edit_restarts_only_that_plugin_and_records_how_long_it_took() {
 }
 
 #[test]
+fn a_plan_waiting_to_run_cannot_restart_a_replacement_at_the_same_path() {
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    plugin(data.path(), json!({}));
+    let engine = FakeEngine::with_profiles(&["Default"]);
+    let manager = manager(data.path(), config.path(), &engine, false);
+    started(&manager, PLUGIN);
+    let hot = HotReloader::new(&manager);
+    hot.track(manager.hot_targets());
+    assert!(hot.idle(WAIT));
+    let dir = manager.running(PLUGIN).unwrap().dir.clone();
+    std::fs::write(dir.join("main.ts"), "export const v = 2;\n").unwrap();
+    let (epoch, plan) = hot.rescan_with_epoch(PLUGIN).unwrap();
+    assert!(plan.restarts_runtime());
+
+    manager.reload(PLUGIN).unwrap();
+    hot.track_replacing(manager.hot_targets(), Some(PLUGIN));
+    let replacement = manager.running(PLUGIN).unwrap();
+    hot.dispatch(PLUGIN, epoch, &plan);
+    assert!(Arc::ptr_eq(&replacement, &manager.running(PLUGIN).unwrap()));
+    assert_eq!(manager.last_reload_ms(PLUGIN), None);
+    assert!(hot.idle(WAIT));
+    manager.shutdown();
+}
+
+#[test]
 fn a_css_edit_reapplies_page_styles_without_restarting_the_plugin() {
     let data = tempfile::tempdir().unwrap();
     let config = tempfile::tempdir().unwrap();
@@ -279,4 +305,33 @@ fn a_save_that_breaks_the_plugin_keeps_it_watched_so_saving_the_fix_brings_it_ba
         "a plugin turned off is no longer watched"
     );
     manager.shutdown();
+}
+
+#[test]
+fn a_hot_reload_that_crashed_lets_the_next_one_run() {
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    plugin(data.path(), json!({}));
+    let engine = FakeEngine::with_profiles(&["Default"]);
+    let manager = manager(data.path(), config.path(), &engine, false);
+    started(&manager, PLUGIN);
+    let scans = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&scans);
+    let hot = HotReloader::build(
+        &manager,
+        true,
+        Arc::new(move |dir: &Path| {
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::panic::resume_unwind(Box::new("told to crash"));
+            }
+            Fingerprint::scan(dir)
+        }),
+    );
+    hot.track(vec![tracked(&manager, PLUGIN)]);
+    assert!(hot.idle(WAIT), "later reloads wait for good");
+    assert_eq!(scans.load(Ordering::SeqCst), 1);
+    hot.track(Vec::new());
+    hot.track(vec![tracked(&manager, PLUGIN)]);
+    assert!(hot.idle(WAIT));
+    assert!(scans.load(Ordering::SeqCst) > 1, "the next one never ran");
 }

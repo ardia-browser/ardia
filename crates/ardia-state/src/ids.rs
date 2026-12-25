@@ -66,6 +66,14 @@ impl ProfileId {
             _ => ProfileId::default_profile(),
         }
     }
+
+    pub fn suggestion_source(&self) -> ProfileId {
+        if self.is_incognito() {
+            self.incognito_original()
+        } else {
+            self.clone()
+        }
+    }
 }
 
 pub fn to_base36(mut n: u64) -> String {
@@ -109,6 +117,12 @@ impl IdGen {
 
     pub fn launch(&self) -> &str {
         &self.launch
+    }
+
+    pub fn made(&self, id: &str) -> bool {
+        id.split_once('-')
+            .and_then(|(_, rest)| rest.strip_prefix(self.launch.as_str()))
+            .is_some_and(|count| count.starts_with('-'))
     }
 
     pub fn next(&self, prefix: &str) -> String {
@@ -163,6 +177,15 @@ mod tests {
         let live = IdGen::new(1_795_624_452_665);
         assert!(live.launch().starts_with(&to_base36(1_795_624_452_665)));
         assert_eq!(live.launch().len(), to_base36(1_795_624_452_665).len() + 4);
+    }
+
+    #[test]
+    fn ids_know_which_launch_made_them() {
+        let ids = IdGen::with_launch("mwb3icp3gkxs");
+        assert!(ids.made(ids.tab().as_str()));
+        for other in ["tab-mwb3icp3gkxt-1", "tab-mwb3icp3gkxs", "tab-1", "", "tab"] {
+            assert!(!ids.made(other), "{other}");
+        }
     }
 
     #[test]

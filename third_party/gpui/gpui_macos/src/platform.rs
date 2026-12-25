@@ -7,15 +7,14 @@ use crate::{
 use anyhow::{Context as _, anyhow};
 use block2::RcBlock;
 use core_foundation::{runloop::CFRunLoopRun, string::CFStringRef};
-use ctor::ctor;
 use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
 use gpui::{
     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem,
-    CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem,
-    OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
-    Task, ThermalState, WindowAppearance, WindowParams, WindowingRequest,
+    CursorStyle, DisplayId, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu,
+    MenuItem, OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
+    Result, SystemMenuType, Task, ThermalState, WindowAppearance, WindowParams, WindowingRequest,
 };
 use gpui_apple::{
     keychain,
@@ -48,7 +47,7 @@ use std::{
     rc::Rc,
     slice, str,
     sync::{
-        Arc, OnceLock,
+        Arc, Once, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -58,7 +57,13 @@ const MAC_PLATFORM_IVAR: &CStr = c"platform";
 static mut APP_CLASS: *const AnyClass = ptr::null();
 static mut APP_DELEGATE_CLASS: *const AnyClass = ptr::null();
 
-#[ctor(unsafe)]
+fn ensure_classes() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| unsafe { build_classes() });
+    crate::window::ensure_classes();
+    crate::window::native_views::container_class();
+}
+
 unsafe fn build_classes() {
     unsafe {
         APP_CLASS = {
@@ -231,6 +236,7 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
+        ensure_classes();
         if !headless {
             crate::metal_prewarm::start();
         }
@@ -835,6 +841,10 @@ impl Platform for MacPlatform {
             .collect()
     }
 
+    fn known_display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
+        MacDisplay::known(id).map(|screen| Rc::new(screen) as Rc<_>)
+    }
+
     fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().on_displays_changed = Some(callback);
     }
@@ -864,6 +874,12 @@ impl Platform for MacPlatform {
     // window is the first one in the returned vec.
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         Some(MacWindow::ordered_windows())
+    }
+
+    fn trim_memory(&self) {
+        MacWindow::trim_memory_all();
+        let renderer_context = self.0.lock().renderer_context.clone();
+        renderer_context.lock().shrink_if_every_user_idle();
     }
 
     fn open_window(
@@ -1593,8 +1609,18 @@ extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut
 }
 
 extern "C-unwind" fn on_screen_parameters_change(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    crate::screen_rates::ask_again(this);
+    report_displays_changed(this);
+}
+
+pub(crate) fn report_rates_changed(delegate: &AnyObject) {
+    report_displays_changed(delegate);
+    crate::window::push_refresh_intervals();
+}
+
+fn report_displays_changed(delegate: &AnyObject) {
     crate::window::bump_display_generation();
-    defer_platform_callback(this, |state| &mut state.on_displays_changed);
+    defer_platform_callback(delegate, |state| &mut state.on_displays_changed);
 }
 
 // Deferred to the main queue like the wake and thermal notifications. The

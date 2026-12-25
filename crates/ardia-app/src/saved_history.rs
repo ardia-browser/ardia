@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +15,35 @@ pub const CLEARED_MARKER: &str = "Ardia Tab History Cleared";
 pub const MAX_SAVED_HISTORY_BYTES: u64 = 32 * 1024 * 1024;
 pub const LAUNCH_HISTORY_RESTORED: &str = "launch_history_restored";
 pub const LAUNCH_HISTORY_MISSING: &str = "launch_history_missing";
+pub const REOPEN_HISTORY_FROM_FILE: &str = "reopen_history_from_file";
+const READ_IN_PLACE_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Default)]
+pub(crate) struct HistoryPages(HashMap<TabId, bool>);
+
+impl HistoryPages {
+    pub(crate) fn bind(&mut self, tab: &TabId) {
+        self.0.insert(tab.clone(), true);
+    }
+
+    pub(crate) fn unload(&mut self, tab: &TabId) {
+        if let Some(bound) = self.0.get_mut(tab) {
+            *bound = false;
+        }
+    }
+
+    pub(crate) fn is_bound(&self, tab: &TabId) -> bool {
+        self.0.get(tab).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn forget(&mut self, tab: &TabId) {
+        self.0.remove(tab);
+    }
+
+    pub(crate) fn retain(&mut self, listed: impl Fn(&TabId) -> bool) {
+        self.0.retain(|tab, _| listed(tab));
+    }
+}
 
 pub fn history_file(profile_dir: &Path, tab: &TabId) -> PathBuf {
     let name: String = tab
@@ -69,19 +99,112 @@ fn read_capped(file: &Path) -> Option<Vec<u8>> {
     .filter(|bytes| !bytes.is_empty())
 }
 
+fn retire_history_file(
+    profile_dir: &Path,
+    key: &TabId,
+    tab: &TabId,
+    adopt: bool,
+) -> std::io::Result<()> {
+    let source = history_file(profile_dir, key);
+    let target = history_file(profile_dir, tab);
+    if adopt && std::fs::symlink_metadata(&target).is_err() {
+        return std::fs::rename(source, target);
+    }
+    match std::fs::remove_file(source) {
+        Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
 impl AppCoordinator {
+    pub(crate) fn begin_restore(&self, tab: &TabId) -> u64 {
+        let mut bridge = self.bridge.lock();
+        bridge.next_restore += 1;
+        let generation = bridge.next_restore;
+        bridge.runtime_mut(tab).engine.pending_restore = Some(generation);
+        generation
+    }
+
+    pub(crate) fn end_restore(&self, tab: &TabId, generation: u64) -> bool {
+        let mut bridge = self.bridge.lock();
+        let Some(runtime) = bridge.tab_runtime.get_mut(tab) else {
+            return false;
+        };
+        let current = runtime.engine.pending_restore == Some(generation);
+        if current {
+            runtime.engine.pending_restore = None;
+        }
+        current
+    }
+
+    pub(crate) fn finish_reopen_restore(
+        &self,
+        tab: &TabId,
+        key: &TabId,
+        generation: u64,
+        saved: Option<Value>,
+        folder: &str,
+        engine: &Arc<dyn BrowserEngine>,
+    ) -> bool {
+        let state = saved.as_ref().and_then(|reply| reply.get("state"));
+        let taken = state
+            .and_then(Value::as_str)
+            .is_some_and(|state| !state.is_empty());
+        let current = self.bridge.lock().runtime(tab).engine.pending_restore == Some(generation);
+        let snapshot = self.store().snapshot();
+        let listed = snapshot.tab(tab.as_str()).filter(|_| current && !taken);
+        if listed.is_some_and(|listed| self.restore_saved_history(listed, key, engine)) {
+            return false;
+        }
+        let restored = self.finish_restore(tab, generation, saved);
+        if restored && taken {
+            self.retire_saved_history(Path::new(folder), key, tab, false);
+        }
+        restored
+    }
+
+    pub(crate) fn retire_saved_history(
+        &self,
+        folder: &Path,
+        key: &TabId,
+        tab: &TabId,
+        adopt: bool,
+    ) {
+        if key == tab || self.store().snapshot().tab(key.as_str()).is_some() {
+            return;
+        }
+        if let Err(problem) = retire_history_file(folder, key, tab, adopt) {
+            log::debug!("{tab} couldn't retire the saved history of {key}: {problem}");
+        }
+    }
+
+    pub(crate) fn never_had_a_page(&self, listed: &Tab) -> bool {
+        listed.restored_at.is_none()
+            && self.store().ids().made(listed.id.as_str())
+            && !self
+                .bridge
+                .lock()
+                .lifecycle
+                .history_pages
+                .0
+                .contains_key(&listed.id)
+    }
+
     pub(crate) fn restore_saved_history(
         &self,
         listed: &Tab,
+        key: &TabId,
         engine: &Arc<dyn BrowserEngine>,
     ) -> bool {
         let tab = listed.id.clone();
         let user_load = listed.live.navigation.is_some();
         if user_load
+            || (*key != tab && self.store().snapshot().tab(key.as_str()).is_some())
             || listed.is_incognito()
             || listed.url.is_empty()
             || ardia_ui::pages::is_internal(&listed.url)
-            || self.bridge.lock().lifecycle.history_bound.contains(&tab)
+            || self.bridge.lock().lifecycle.history_pages.is_bound(&tab)
+            || (*key == tab && self.never_had_a_page(listed))
         {
             return false;
         }
@@ -89,43 +212,65 @@ impl AppCoordinator {
             return false;
         };
         let profile_dir = PathBuf::from(&folder);
-        let file = history_file(&profile_dir, &tab);
-        if !file.is_file() {
+        let file = history_file(&profile_dir, key);
+        let Some(size) = std::fs::metadata(&file)
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+        else {
             return false;
-        }
+        };
         let restore = self.begin_restore(&tab);
         let generation = engine.call_service("ac_tab_history_generation", &folder, "{}");
+        let read_in_place = (size <= READ_IN_PLACE_BYTES).then(|| read_capped(&file));
+        let reading = if read_in_place.is_none() {
+            let (done, read) = futures::channel::oneshot::channel();
+            std::thread::Builder::new()
+                .name("ardia-tab-history".into())
+                .spawn(move || {
+                    let _ = done.send(read_capped(&file));
+                })
+                .ok()
+                .map(|_| read)
+        } else {
+            None
+        };
         let url = listed.url.clone();
+        let key = key.clone();
         let me = self.weak();
         self.spawn(async move {
             let generation = generation
                 .await
                 .ok()
                 .and_then(|reply| generation_of(&reply, &profile_dir));
-            let (done, read) = futures::channel::oneshot::channel();
-            let reading = std::thread::Builder::new()
-                .name("ardia-tab-history".into())
-                .spawn(move || {
-                    let _ = done.send(read_capped(&file));
-                });
-            let bytes = match reading {
-                Ok(_) => read.await.ok().flatten(),
-                Err(_) => None,
+            let bytes = match (read_in_place, reading) {
+                (Some(bytes), _) => bytes,
+                (None, Some(read)) => read.await.ok().flatten(),
+                (None, None) => None,
             };
             let state = match (bytes, generation) {
                 (Some(bytes), Some(generation)) => saved_state(&bytes, &url, &generation),
                 _ => None,
             };
             if let Some(me) = me.upgrade() {
-                if state.is_none() {
+                let own = key == tab;
+                if state.is_none() && own {
                     ardia_telemetry::counts::count(LAUNCH_HISTORY_MISSING);
                 }
-                me.finish_restore(&tab, restore, state.map(|state| json!({ "state": state })));
+                if me.finish_restore(&tab, restore, state.map(|state| json!({ "state": state })))
+                    && !own
+                {
+                    ardia_telemetry::counts::count(REOPEN_HISTORY_FROM_FILE);
+                    me.retire_saved_history(&profile_dir, &key, &tab, true);
+                }
             }
         });
         true
     }
 }
+
+#[cfg(test)]
+mod quit_tests;
 
 #[cfg(test)]
 mod tests {

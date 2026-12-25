@@ -8,6 +8,7 @@ import Testing
 nonisolated final class RefusingCore: CoreServices {
   let base: PreviewCoreServices
   let refusesOpen = Mutex(false)
+  let refusesSelect = Mutex(false)
   let refusedCloses = Mutex<Set<String>>([])
 
   init(_ base: PreviewCoreServices) {
@@ -25,6 +26,8 @@ nonisolated final class RefusingCore: CoreServices {
   func apply(_ action: CoreTabAction, nowMs: Int64) throws(CoreError) -> CoreTabsSnapshot {
     switch action {
     case .open where refusesOpen.withLock({ $0 }):
+      throw .storage(code: .busy)
+    case .select where refusesSelect.withLock({ $0 }):
       throw .storage(code: .busy)
     case .close(let id) where refusedCloses.withLock({ $0.contains(id) }):
       throw .storage(code: .busy)
@@ -68,7 +71,7 @@ struct DeckTabCleanupTests {
 
   static let duplicates = [
     CoreTab(id: "a", url: "https://dup.example/", title: "A", isPrivate: false, lastActiveMs: 1),
-    CoreTab(id: "b", url: "https://dup.example/#section", title: "B", isPrivate: false, lastActiveMs: 2),
+    CoreTab(id: "b", url: "https://dup.example/#", title: "B", isPrivate: false, lastActiveMs: 2),
     CoreTab(id: "c", url: "https://dup.example", title: "C", isPrivate: false, lastActiveMs: 3),
     CoreTab(id: "d", url: "https://other.example/", title: "D", isPrivate: false, lastActiveMs: 4),
     CoreTab(id: "p", url: "https://dup.example/", title: "P", isPrivate: true, lastActiveMs: 5),
@@ -78,19 +81,28 @@ struct DeckTabCleanupTests {
     CoreTab(id: "t\($0)", url: "https://example.com/\($0)", title: "Tab \($0)", isPrivate: false, lastActiveMs: Int64($0))
   } + [CoreTab(id: "p1", url: "https://secret.example/", title: "Secret", isPrivate: true, lastActiveMs: 9)]
 
-  @Test func `same page keys drop plain fragments and a trailing slash but keep app routes`() {
+  @Test func `same page keys keep the fragment and drop an empty one and a trailing slash`() {
     #expect(DeckDuplicates.samePageKey("https://dup.example/") == "https://dup.example")
-    #expect(DeckDuplicates.samePageKey("https://dup.example/#top") == "https://dup.example")
+    #expect(DeckDuplicates.samePageKey("https://dup.example/#") == "https://dup.example")
+    #expect(DeckDuplicates.samePageKey("https://dup.example/#top") == "https://dup.example#top")
+    #expect(DeckDuplicates.samePageKey("https://app.example/#/inbox/") == "https://app.example#/inbox")
     #expect(DeckDuplicates.samePageKey("https://dup.example/path/") == "https://dup.example/path")
-    #expect(DeckDuplicates.samePageKey("https://app.example/#/inbox") == "https://app.example/#/inbox")
-    #expect(DeckDuplicates.samePageKey("https://app.example/#!/inbox") == "https://app.example/#!/inbox")
+    #expect(DeckDuplicates.samePageKey("https://app.example/#!/inbox") == "https://app.example#!/inbox")
     #expect(DeckDuplicates.samePageKey("") == "")
+  }
+
+  @Test func `page keys drop path slashes and preserve query slashes`() {
+    for path in ["https://a.example/x", "https://a.example#/search"] {
+      #expect(DeckDuplicates.samePageKey(path + "?q=/") != DeckDuplicates.samePageKey(path + "?q="))
+      #expect(DeckDuplicates.samePageKey(path + "/?q=1") == DeckDuplicates.samePageKey(path + "?q=1"))
+      #expect(DeckDuplicates.samePageKey(path + "/?q=/") == path + "?q=/")
+    }
   }
 
   @Test func `duplicates keep the selected tab, else the most recent one, and list the rest in tab order`() {
     let candidates = [
       DeckDuplicates.Candidate(id: "a", url: "https://x.example/", lastActiveMs: 5),
-      DeckDuplicates.Candidate(id: "b", url: "https://x.example/#a", lastActiveMs: 9),
+      DeckDuplicates.Candidate(id: "b", url: "https://x.example/#", lastActiveMs: 9),
       DeckDuplicates.Candidate(id: "c", url: "https://x.example", lastActiveMs: 1),
       DeckDuplicates.Candidate(id: "d", url: "https://y.example/", lastActiveMs: 3),
       DeckDuplicates.Candidate(id: "e", url: "", lastActiveMs: 4),
@@ -109,6 +121,19 @@ struct DeckTabCleanupTests {
       DeckDuplicates.Candidate(id: "sent", url: "https://app.example/#/sent", lastActiveMs: 2),
     ]
     #expect(DeckDuplicates.ids(in: tied, selected: nil) == ["second"])
+  }
+
+  @Test func `tabs on different screens of one web app are never duplicates of each other`() {
+    let candidates = [
+      DeckDuplicates.Candidate(id: "inbox", url: "https://mail.example/mail/u/0/#inbox", lastActiveMs: 9),
+      DeckDuplicates.Candidate(id: "spam", url: "https://mail.example/mail/u/0/#spam", lastActiveMs: 5),
+      DeckDuplicates.Candidate(id: "mail", url: "https://mail.example/mail/u/0/#inbox/FMfcgz", lastActiveMs: 4),
+      DeckDuplicates.Candidate(id: "copy", url: "https://mail.example/mail/u/0/#inbox", lastActiveMs: 2),
+      DeckDuplicates.Candidate(id: "anchor", url: "https://wiki.example/Cat#History", lastActiveMs: 3),
+      DeckDuplicates.Candidate(id: "article", url: "https://wiki.example/Cat", lastActiveMs: 1),
+    ]
+    #expect(DeckDuplicates.ids(in: candidates, selected: "inbox") == ["copy"])
+    #expect(DeckDuplicates.ids(in: Array(candidates.prefix(3)), selected: "inbox").isEmpty)
   }
 
   @Test func `a pinned copy is held open and every unpinned copy of that page closes`() {
@@ -267,5 +292,26 @@ struct DeckTabCleanupTests {
     undo.perform()
     #expect(deck.recentlyClosed.isEmpty)
     #expect(deck.tabs.count == 4)
+  }
+}
+
+@MainActor struct BackgroundOpenTests {
+  @Test func `a background open follows the space only when it can't go back to the page`() throws {
+    let core = RefusingCore(.demo())
+    let model = AppModel(core: core)
+    model.selectTab(id: "demo-2")
+    var followed: [String?] = []
+    model.followSpace = { id, _ in followed.append(id) }
+    let link = try core.validateExternalUrl("https://background.example/", source: .typed)
+
+    model.openPageInBackground(link, isPrivate: false, openerId: "demo-2")
+    #expect(model.tabs.selectedId == "demo-2")
+    #expect(followed.isEmpty)
+
+    core.refusesSelect.withLock { $0 = true }
+    model.openPageInBackground(link, isPrivate: false, openerId: "demo-2")
+    #expect(model.selectedTab?.url == "https://background.example/")
+    #expect(followed == [model.tabs.selectedId])
+    #expect(model.shell.surface == .browsing)
   }
 }

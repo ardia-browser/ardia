@@ -4,6 +4,10 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+#[cfg(test)]
+mod shipped_keys;
+mod text_fields;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Platform {
     Mac,
@@ -13,12 +17,10 @@ pub enum Platform {
 
 impl Platform {
     pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Platform::Mac
-        } else if cfg!(target_os = "windows") {
-            Platform::Windows
-        } else {
-            Platform::Linux
+        match ardia_platform::OsKind::current() {
+            ardia_platform::OsKind::Mac => Self::Mac,
+            ardia_platform::OsKind::Windows => Self::Windows,
+            ardia_platform::OsKind::Linux => Self::Linux,
         }
     }
 
@@ -130,7 +132,7 @@ impl Key {
         Some(key)
     }
 
-    fn from_appkit(text: &str) -> Option<Key> {
+    pub fn from_appkit(text: &str) -> Option<Key> {
         let mut chars = text.chars();
         let c = chars.next()?;
         if chars.next().is_some() {
@@ -429,7 +431,7 @@ pub const PROFILE_SHORTCUTS: usize = 9;
 
 pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<ShortcutSource> {
     let mut sources = Vec::with_capacity(COMMANDS.len() + profiles.len() * 2);
-    for spec in COMMANDS {
+    for spec in COMMANDS.iter().filter(|spec| spec.offered_on(platform)) {
         let id = spec.command.id();
         sources.push(ShortcutSource {
             id: id.to_owned(),
@@ -940,6 +942,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn desktop_browser_shortcuts_leave_ctrl_y_free_for_redo() {
+        for platform in [Platform::Linux, Platform::Windows] {
+            let map = ShortcutMap::resolve(&default_sources(platform, &[]), &IndexMap::new());
+            for (keys, command) in [
+                ("⌘H", "showHistory"),
+                ("⌘U", "viewSource"),
+                ("⇧⌘⌦", "clearBrowsingData"),
+                ("⇧⌘O", "manageBookmarks"),
+                ("F3", "findNext"),
+                ("⇧F3", "findPrevious"),
+                ("⌘G", "findNext"),
+                ("⇧⌘G", "findPrevious"),
+            ] {
+                assert_eq!(
+                    map.command_for(&glyph(keys)),
+                    Some(command),
+                    "{keys} on {platform:?}"
+                );
+            }
+            assert_eq!(
+                map.command_for(&glyph("⌘Y")),
+                None,
+                "Ctrl+Y stays redo on {platform:?}"
+            );
+            assert_eq!(map.hint("showHistory", platform).as_deref(), Some("Ctrl+H"));
+        }
+        let mac = ShortcutMap::resolve(&default_sources(Platform::Mac, &[]), &IndexMap::new());
+        assert_eq!(mac.command_for(&glyph("⌘Y")), Some("showHistory"));
+        assert_eq!(mac.command_for(&glyph("⌘H")), Some("std:hide:"));
+    }
+
     fn norwegian() -> ShiftLayer {
         ShiftLayer::from_keys([
             ('1', '!'),
@@ -1100,7 +1134,29 @@ mod tests {
                 .as_deref(),
             Some("Alt+1")
         );
-        assert!(map.bindings("std:hide:").is_empty());
+        assert_eq!(map.bindings_for("std:hide:"), None);
+    }
+
+    #[test]
+    fn a_command_its_platform_refuses_holds_no_key_and_takes_none() {
+        for platform in crate::platform::Platform::ALL {
+            let sources = default_sources(platform, &[]);
+            let mut overrides = IndexMap::new();
+            for command in Command::ALL {
+                if command.refusal_on(platform).is_some() {
+                    set_override(&mut overrides, command.id(), Some(&glyph("⌘T")));
+                }
+            }
+            let map = ShortcutMap::resolve(&sources, &overrides);
+            assert_eq!(map.command_for(&glyph("⌘T")), Some("newTab"));
+            for command in Command::ALL {
+                assert_eq!(
+                    map.bindings_for(command.id()).is_some(),
+                    command.refusal_on(platform).is_none(),
+                    "{platform:?} {command:?}"
+                );
+            }
+        }
     }
 
     #[test]

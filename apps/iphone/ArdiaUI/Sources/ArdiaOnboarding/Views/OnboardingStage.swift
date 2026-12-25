@@ -28,6 +28,12 @@ struct OnboardingStage: View {
           .accessibilityHidden(layer.isLeaving)
           .transition(layer.isLeaving ? .identity : .asymmetric(insertion: .offset(x: layer.enterOffset).combined(with: .opacity), removal: .identity))
       }
+      if controller.step != .welcome {
+        stepProgress
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+          .padding(.top, Spacing.small)
+          .transition(.opacity)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(.rect)
@@ -35,9 +41,8 @@ struct OnboardingStage: View {
     .animation(OnboardingMotion.step(reduceMotion: reduceMotion), value: drag == 0)
     .gesture(swipe)
     .background {
-      Rectangle()
-        .fill(OnboardingInk.background(for: controller.step).style)
-        .animation(OnboardingMotion.step(reduceMotion: reduceMotion), value: controller.step)
+      SpaceGradient(look: model.spaceLook, incognito: false, dark: colorScheme == .dark)
+        .animation(OnboardingMotion.step(reduceMotion: reduceMotion), value: model.spaceLook)
         .ignoresSafeArea()
     }
     .environment(controller)
@@ -46,7 +51,23 @@ struct OnboardingStage: View {
     .onAppear(perform: controller.start)
     .onChange(of: controller.step) { _, step in show(step) }
     .onChange(of: model.onboardingStep) { controller.restoreFromModel() }
+    .onChange(of: controller.settings.offer) { controller.offerChanged() }
     .onChange(of: model.shell.isPresenting) { _, presenting in controller.presentationChanged(isPresenting: presenting) }
+  }
+
+  private var stepProgress: some View {
+    let steps = OnboardingFlow.steps(for: controller.settings.offer).filter { $0 != .welcome }
+    let accent = RGBA(SpaceInk.accent(for: model.spaceLook, dark: colorScheme == .dark).fill).color
+    return HStack(spacing: Spacing.tight) {
+      ForEach(steps, id: \.self) { step in
+        let active = step == controller.step
+        Capsule()
+          .fill(active ? accent : SemanticColor.supporting.color.opacity(0.28))
+          .frame(width: active ? 22 : 7, height: 6)
+          .animation(OnboardingMotion.step(reduceMotion: reduceMotion), value: controller.step)
+      }
+    }
+    .accessibilityHidden(true)
   }
 
   private var swipe: some Gesture {

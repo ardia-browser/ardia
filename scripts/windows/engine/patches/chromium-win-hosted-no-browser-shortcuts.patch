@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -6,6 +6,18 @@
+@@ -6,6 +6,19 @@
  
  #include <stdint.h>
  
@@ -8,6 +8,7 @@
 +
 +#if BUILDFLAG(IS_WIN)
 +#include "ardia/win/hooks.h"  // nogncheck
++#include "chrome/browser/extensions/extension_commands_global_registry.h"
 +
 +bool (*g_ardia_win_dispatch_reserved_shortcut)(
 +    const views::FocusManager* focus,
@@ -19,7 +20,7 @@
  #include <algorithm>
  #include <memory>
  #include <optional>
-@@ -1674,6 +1686,18 @@
+@@ -1674,6 +1687,18 @@
        return true;
      }
    }
@@ -38,12 +39,21 @@
    return false;
  }
  
-@@ -4008,6 +4032,29 @@
+@@ -4008,6 +4033,38 @@
    }
  
    int id;
 +#if BUILDFLAG(IS_WIN)
 +  if (g_ardia_win_hosts_normal_windows && GetIsNormalType()) {
++    // Ardia: Chromium pauses the shortcuts of the window it saw activated, and
++    // a hosted window never is, so the shortcuts page's recording asks here.
++    const extensions::ExtensionCommandsGlobalRegistry* const commands =
++        extensions::ExtensionCommandsGlobalRegistry::Get(
++            browser_->GetProfile());
++    if (commands && commands->shortcut_handling_suspended()) {
++      return content::KeyboardEventProcessingResult::NOT_HANDLED;
++    }
++
 +    const bool key_down =
 +        event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
 +        event.windows_key_code != ui::VKEY_PROCESSKEY;
@@ -68,7 +78,7 @@
    if (!FindCommandIdForAccelerator(accelerator, &id)) {
      // |accelerator| is not a browser command, it may be handled by ash (e.g.
      // F4-F10). Report if we handled it.
-@@ -6489,6 +6536,14 @@
+@@ -6489,6 +6546,14 @@
    views::FocusManager* focus_manager = GetFocusManager();
    CHECK(focus_manager, base::NotFatalUntil::M162);
  

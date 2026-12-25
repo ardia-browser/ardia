@@ -58,14 +58,6 @@ fn wipe(value: &mut Value) {
     }
 }
 
-pub fn sealed_logins(
-    reply: &str,
-    seal: &dyn Fn(&str, &str, &str) -> Option<String>,
-) -> Option<Vec<SealedLogin>> {
-    let (logins, _) = read_logins(reply, seal, &PartialRevisions::new(), |_, _, _| false)?;
-    Some(logins)
-}
-
 fn read_logins(
     reply: &str,
     seal: &dyn Fn(&str, &str, &str) -> Option<String>,
@@ -680,6 +672,14 @@ mod tests {
             }
             _ => None,
         });
+    }
+
+    fn sealed_logins(
+        reply: &str,
+        seal: &dyn Fn(&str, &str, &str) -> Option<String>,
+    ) -> Option<Vec<SealedLogin>> {
+        let (logins, _) = read_logins(reply, seal, &PartialRevisions::new(), |_, _, _| false)?;
+        Some(logins)
     }
 
     #[test]

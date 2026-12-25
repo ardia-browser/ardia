@@ -321,10 +321,12 @@ fn redeliver_unsaved(cx: &CycleContext, ledger: &mut Ledger, now: i64) {
     let kept = blobs_in_use(&cx.host.state());
     ledger.received.retain(|blob, receipt| {
         let this_launch = opened.contains(blob);
+        let in_use = kept.contains(blob);
+        let settled = now - receipt.at > SESSION_SAVED_MS;
         receipt.saved |= if this_launch {
-            now - receipt.at > SESSION_SAVED_MS
+            settled || !in_use
         } else {
-            kept.contains(blob)
+            in_use
         };
         receipt.saved || this_launch
     });

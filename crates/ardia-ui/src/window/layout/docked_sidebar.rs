@@ -17,7 +17,7 @@ pub(super) struct Placed {
     pub light_spot: Option<[f32; 2]>,
 }
 
-pub(super) fn strip_card_top(inset: f32, dock: f32) -> f32 {
+pub(crate) fn strip_card_top(inset: f32, dock: f32) -> f32 {
     let dock = ease(dock);
     let to = ardia_theme::layout::tab_strip::CARD_TOP;
     if dock <= 0.0 {

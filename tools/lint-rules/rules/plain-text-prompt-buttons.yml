@@ -26,6 +26,7 @@ rule:
               - has:
                   any:
                     - kind: string_literal
+                    - kind: raw_string_literal
                     - kind: call_expression
                       has:
                         field: function

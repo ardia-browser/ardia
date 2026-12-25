@@ -179,9 +179,12 @@ struct StopBeforeStartTests {
       server.answers = true
       tab.load(page)
       try await Self.until("the page to open") { tab.lastCommittedURL == page && !tab.state.isLoading }
+      server.answers = false
       _ = try await view.evaluateJavaScript("location.href = '\(page.absoluteString.replacing("127.0.0.1", with: "localhost"))'; 1")
       try await Self.until("the link to be asked for") { view.isLoading }
       tab.stopLoading()
+      #expect(tab.lastCommittedURL == page)
+      server.answers = true
       let asked = server.asked.count
       _ = try await view.evaluateJavaScript(
         "const form = document.createElement('form'); form.method = 'post'; form.action = '/#sent'; document.body.append(form); form.submit(); 1")

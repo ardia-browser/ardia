@@ -72,6 +72,10 @@ mod macos {
     static HELD_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     static HOLD_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+    static UNREACHED_WAITS: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static UNREACHED_ANSWER: Mutex<Option<&str>> = Mutex::new(None);
+
     struct Server {
         port: u16,
         requests: Mutex<HashSet<String>>,
@@ -89,6 +93,7 @@ mod macos {
             return;
         }
         let mut length = 0usize;
+        let mut referrer = String::new();
         loop {
             let mut header = String::new();
             if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
@@ -96,6 +101,9 @@ mod macos {
             }
             if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
                 length = v.trim().parse().unwrap_or(0);
+            }
+            if let Some(v) = header.to_ascii_lowercase().strip_prefix("referer:") {
+                referrer = v.trim().to_owned();
             }
         }
         let mut body = vec![0u8; length];
@@ -123,12 +131,34 @@ mod macos {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        if path.starts_with("/stop-unreached") {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while UNREACHED_WAITS.load(std::sync::atomic::Ordering::SeqCst)
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let answer = *UNREACHED_ANSWER.lock().expect("unreached answer");
+            if let Some(answer) = answer {
+                let _ = stream.write_all(answer.as_bytes());
+                return;
+            }
+        }
         let other_site = format!("Location: http://localhost:{}/pending\r\n", server.port);
         if path == "/restored-held" && HOLD_RESTORED.load(std::sync::atomic::Ordering::SeqCst) {
             *server.pending.lock().expect("held restore") = Some(stream);
             return;
         }
         let (status, kind, extra, content): (&str, &str, &str, Vec<u8>) = match path.as_str() {
+            stop if stop.starts_with("/stop-") => {
+                let method = line.split_whitespace().next().unwrap_or_default();
+                (
+                    "200 OK",
+                    "text/html",
+                    "Cache-Control: no-store\r\n",
+                    format!("<title>{method} {stop} from {referrer}</title><a id=next href=\"/stop-next\">next</a><a id=app href=\"ardia-no-such-app:x\">app</a><form id=form method=post action=\"/stop-next\"><input name=q value=1></form>").into_bytes(),
+                )
+            }
             "/to-other-site" => ("302 Found", "text/plain", other_site.as_str(), Vec::new()),
             "/" | "/again" | "/third" | "/held" | "/restored-waits" | "/restored-closed" => {
                 ("200 OK", "text/html", "", INDEX.as_bytes().to_vec())
@@ -1082,6 +1112,430 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         if let Some(window) = window {
             let _: () = unsafe { msg_send![&*window, close] };
         }
+    }
+
+    fn trail(tab: &TabId) -> String {
+        let Some(web) = page::web_of(tab) else {
+            return String::new();
+        };
+        let list = unsafe { web.backForwardList() };
+        let name = |at: isize| {
+            let url = unsafe { list.itemAtIndex(at)?.URL() }.absoluteString()?;
+            let url = url.to_string();
+            Some(url.rsplit("/stop-").next()?.to_owned())
+        };
+        let behind = (1isize..).take_while(|at| name(-at).is_some()).count() as isize;
+        (-behind..)
+            .map_while(|at| match at {
+                0 => name(0).map(|shown| format!("[{shown}]")),
+                _ => name(at),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn settles_after(tab: &TabId, act: impl FnOnce()) -> bool {
+        let before = page::document_count(tab);
+        act();
+        wait(10, || {
+            page::document_count(tab) > before && !services::page_loading(tab)
+        })
+    }
+
+    fn run_in_page(code: &'static str) -> impl Fn(&TabId) {
+        move |tab| services::run(tab, None, code, None)
+    }
+
+    struct UnfinishedMove<'a> {
+        tab: TabId,
+        server: &'a Server,
+        ready: bool,
+    }
+
+    impl<'a> UnfinishedMove<'a> {
+        fn visits(server: &'a Server, name: &str, visits: &[String]) -> Self {
+            use std::sync::atomic::Ordering::SeqCst;
+            let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let tab = TabId::new(name);
+            UNREACHED_WAITS.store(false, SeqCst);
+            let mut ready = page::open(spec(&tab, String::new(), &seen)).is_some();
+            if let Some(web) = page::web_of(&tab) {
+                unsafe {
+                    let preferences = web.configuration().preferences();
+                    let _: () = msg_send![&*preferences, _setUsesPageCache: false];
+                }
+            }
+            for url in visits {
+                ready &= settles_after(&tab, || page::load(&tab, url));
+            }
+            Self { tab, server, ready }
+        }
+
+        fn starts(server: &'a Server, name: &str, visits: &[String], step: fn(&TabId)) -> Self {
+            let mut moving = Self::visits(server, name, visits);
+            if visits
+                .last()
+                .is_some_and(|last| last.ends_with("/stop-unreached"))
+            {
+                moving.ready &= settles_after(&moving.tab, || page::go_back(&moving.tab));
+            }
+            moving.leave(step, "/stop-unreached");
+            moving
+        }
+
+        fn leave(&mut self, step: fn(&TabId), path: &str) {
+            UNREACHED_WAITS.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Ok(mut requests) = self.server.requests.lock() {
+                requests.remove(path);
+            }
+            step(&self.tab);
+            self.ready &= wait(10, || requested(self.server, path));
+            pump(Duration::from_millis(50));
+        }
+
+        fn is_answered(&self, answer: &'static str) {
+            *UNREACHED_ANSWER.lock().expect("unreached answer") = Some(answer);
+            UNREACHED_WAITS.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn page_says(&self, what: &str) -> bool {
+            let script = format!("post(\"result\", JSON.stringify(!!({what})))");
+            let said = self.ready
+                && wait(5, || {
+                    evaluated_on(&self.tab, &script).as_deref() == Some("true")
+                });
+            if !said {
+                eprintln!("{}: never became {what}", self.tab.as_str());
+            }
+            said
+        }
+
+        fn trail_becomes(&self, expected: &str) -> bool {
+            let same = self.ready && wait(5, || trail(&self.tab) == expected);
+            if !same {
+                eprintln!(
+                    "{}: ready {}, list {:?}, expected {expected:?}",
+                    self.tab.as_str(),
+                    self.ready,
+                    trail(&self.tab)
+                );
+            }
+            same
+        }
+
+        fn lands_on(&self, act: impl FnOnce(&TabId), path: &str) -> bool {
+            let settled = settles_after(&self.tab, || act(&self.tab));
+            UNREACHED_WAITS.store(false, std::sync::atomic::Ordering::SeqCst);
+            let at = services::page_url(&self.tab).unwrap_or_default();
+            let landed = self.ready && settled && at.ends_with(path);
+            if !landed {
+                eprintln!(
+                    "{}: settled {settled} at {at:?}, expected {path}, list {:?}",
+                    self.tab.as_str(),
+                    trail(&self.tab)
+                );
+            }
+            landed
+        }
+
+        fn titled(&self, title: &str) -> bool {
+            let shown = || {
+                page::web_of(&self.tab)
+                    .and_then(|web| unsafe { web.title() })
+                    .map_or_else(String::new, |title| title.to_string())
+            };
+            let same = wait(5, || shown() == title);
+            if !same {
+                eprintln!(
+                    "{}: titled {:?}, expected {title:?}",
+                    self.tab.as_str(),
+                    shown()
+                );
+            }
+            same
+        }
+    }
+
+    impl Drop for UnfinishedMove<'_> {
+        fn drop(&mut self) {
+            *UNREACHED_ANSWER.lock().expect("unreached answer") = None;
+            UNREACHED_WAITS.store(false, std::sync::atomic::Ordering::SeqCst);
+            page::close(&self.tab);
+        }
+    }
+
+    const FOLLOW_LINK: &str = "document.getElementById('next').click(); true";
+
+    fn a_page_opened_during_a_history_move_keeps_the_shown_page(
+        run: &mut Run,
+        base: &str,
+        server: &Server,
+    ) {
+        let here = |name: &str| format!("{base}/stop-{name}");
+        let there = |name: &str| format!("http://localhost:{}/stop-{name}", server.port);
+        let far = [here("a"), there("unreached"), here("b")];
+        let near = [here("a"), here("unreached"), here("b")];
+        let far_ahead = [here("a"), here("b"), there("unreached")];
+        let near_ahead = [here("a"), here("b"), here("unreached")];
+        let link = run_in_page(FOLLOW_LINK);
+
+        type Step = fn(&TabId);
+        let (back, forward): (Step, Step) = (page::go_back, page::go_forward);
+        for (name, what, visits, step, list) in [
+            (
+                "move-back",
+                "Back to another site",
+                &far,
+                back,
+                "a unreached b [next]",
+            ),
+            (
+                "move-back-near",
+                "Back within a site",
+                &near,
+                back,
+                "a unreached b [next]",
+            ),
+            (
+                "move-forward",
+                "Forward to another site",
+                &far_ahead,
+                forward,
+                "a b [next]",
+            ),
+            (
+                "move-forward-near",
+                "Forward within a site",
+                &near_ahead,
+                forward,
+                "a b [next]",
+            ),
+        ] {
+            let moving = UnfinishedMove::starts(server, name, visits, step);
+            run.check(
+                &format!("a link clicked during {what} opens and keeps the shown page in history"),
+                moving.lands_on(&link, "/stop-next") && moving.trail_becomes(list),
+            );
+            run.check(
+                &format!("Back after a link clicked during {what} shows the page it was on"),
+                moving.lands_on(page::go_back, "/stop-b"),
+            );
+        }
+
+        let form = UnfinishedMove::starts(server, "move-form", &far, back);
+        let submit = run_in_page("document.getElementById('form').submit(); true");
+        run.check(
+            "a form sent during Back arrives as a form with its referrer",
+            form.lands_on(submit, "/stop-next")
+                && form.titled(&format!("POST /stop-next from {base}/stop-b"))
+                && form.trail_becomes("a unreached b [next]"),
+        );
+        drop(form);
+
+        let mut twice = UnfinishedMove::starts(
+            server,
+            "move-twice",
+            &[
+                here("a"),
+                there("unreached-first"),
+                there("unreached"),
+                here("b"),
+            ],
+            back,
+        );
+        twice.leave(back, "/stop-unreached-first");
+        run.check(
+            "a link clicked after Back pressed twice keeps every page in history",
+            twice.lands_on(&link, "/stop-next")
+                && twice.trail_becomes("a unreached-first unreached b [next]"),
+        );
+        drop(twice);
+
+        let typed = UnfinishedMove::starts(server, "move-typed", &far, back);
+        run.check(
+            "an address opened during Back keeps the shown page in history",
+            typed.lands_on(|tab| page::load(tab, &here("next")), "/stop-next")
+                && typed.trail_becomes("a unreached b [next]"),
+        );
+        drop(typed);
+
+        let reloaded = UnfinishedMove::starts(server, "move-reload", &far, back);
+        run.check(
+            "Reload during Back reloads the shown page in its own place in history",
+            reloaded.lands_on(|tab| page::reload(tab, false), "/stop-b")
+                && reloaded.trail_becomes("a unreached [b]"),
+        );
+        drop(reloaded);
+
+        let arrived = UnfinishedMove::visits(server, "move-arrives", &far);
+        run.check(
+            "Back that isn't interrupted arrives, and a link from there drops the pages ahead",
+            arrived.lands_on(page::go_back, "/stop-unreached")
+                && arrived.trail_becomes("a [unreached] b")
+                && arrived.lands_on(&link, "/stop-next")
+                && arrived.trail_becomes("a unreached [next]"),
+        );
+        drop(arrived);
+
+        let page_back = UnfinishedMove::starts(server, "move-page-back", &far, back);
+        run.check(
+            "a page going back itself during Back lands where it asked and leaves the tab usable",
+            page_back.lands_on(run_in_page("history.back(); true"), "/stop-a")
+                && page_back.lands_on(&link, "/stop-next")
+                && page_back.lands_on(|tab| page::load(tab, &here("b")), "/stop-b")
+                && page_back.lands_on(page::go_back, "/stop-next"),
+        );
+        drop(page_back);
+
+        let refused = UnfinishedMove::starts(server, "move-refused", &far, back);
+        services::run(
+            &refused.tab,
+            None,
+            "document.getElementById('app').click(); true",
+            None,
+        );
+        pump(Duration::from_millis(300));
+        run.check(
+            "a tab whose link was refused during Back still opens the next one",
+            refused.lands_on(&link, "/stop-next")
+                && refused.trail_becomes("a unreached b [next]")
+                && refused.lands_on(page::go_back, "/stop-b"),
+        );
+        drop(refused);
+
+        let failed = UnfinishedMove::starts(server, "move-fails", &far, back);
+        let shows_error = settles_after(&failed.tab, || failed.is_answered(""));
+        run.check(
+            "the error page of a Back that fails stays in that page's place in history",
+            shows_error
+                && failed.trail_becomes("a [unreached] b")
+                && failed.lands_on(page::go_back, "/stop-a"),
+        );
+        drop(failed);
+
+        let posted = UnfinishedMove::visits(server, "move-to-form", &far[..1]);
+        let sent = posted.lands_on(
+            run_in_page("document.getElementById('form').submit(); true"),
+            "/stop-next",
+        ) && posted.lands_on(|tab| page::load(tab, &far[2]), "/stop-b");
+        run.check(
+            "Back to a form's answer keeps its place in history",
+            sent && posted.lands_on(page::go_back, "/stop-next")
+                && posted.trail_becomes("a [next] b"),
+        );
+        drop(posted);
+
+        let empty = UnfinishedMove::starts(server, "move-empty", &far, back);
+        empty.is_answered("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        run.check(
+            "a link clicked after a Back that had nothing to show keeps the shown page in history",
+            wait(5, || !services::page_loading(&empty.tab))
+                && empty.lands_on(&link, "/stop-next")
+                && empty.trail_becomes("a unreached b [next]"),
+        );
+        drop(empty);
+
+        const ADD_LINK_INSIDE: &str = "const l = document.createElement('a'); l.id = 'inside'; l.href = '#s'; document.body.append(l); true";
+        const FOLLOW_LINK_INSIDE: &str = "document.getElementById('inside').click(); true";
+        for (name, what, prepare, prepared, enter, inside, entered, outside, left) in [
+            (
+                "move-in-page",
+                "Back within a page",
+                ADD_LINK_INSIDE,
+                "document.getElementById('inside')",
+                FOLLOW_LINK_INSIDE,
+                "location.hash === '#s'",
+                "a b [b#s]",
+                "location.hash === ''",
+                "a [b] b#s",
+            ),
+            (
+                "move-in-frame",
+                "Back within a frame",
+                "const f = document.createElement('iframe'); f.src = '/stop-framed'; document.body.append(f); true",
+                "frames[0]?.document.readyState === 'complete' && frames[0].document.getElementById('next')",
+                "frames[0].document.getElementById('next').click(); true",
+                "frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/stop-next'",
+                "a b [b]",
+                "frames[0].document.readyState === 'complete' && frames[0].location.pathname === '/stop-framed'",
+                "a [b] b",
+            ),
+        ] {
+            let moving = UnfinishedMove::visits(server, name, &[here("a"), here("b")]);
+            services::run(&moving.tab, None, prepare, None);
+            let ready = moving.page_says(prepared);
+            services::run(&moving.tab, None, enter, None);
+            let ready = ready && moving.page_says(inside) && moving.trail_becomes(entered);
+            page::go_back(&moving.tab);
+            let ready = ready && moving.page_says(outside) && moving.trail_becomes(left);
+            run.check(
+                &format!("a link clicked after {what} drops the entry ahead"),
+                ready && moving.lands_on(&link, "/stop-next") && moving.trail_becomes("a b [next]"),
+            );
+        }
+
+        for (name, what, again) in [
+            ("move-stopped-in-page", "a link clicked", false),
+            (
+                "move-stopped-again",
+                "a link clicked during the next Back",
+                true,
+            ),
+        ] {
+            let visits = [here("unreached-first"), here("b")];
+            let mut moving = UnfinishedMove::visits(server, name, &visits);
+            services::run(&moving.tab, None, ADD_LINK_INSIDE, None);
+            services::run(&moving.tab, None, FOLLOW_LINK_INSIDE, None);
+            moving.ready &= moving.page_says("location.hash === '#s'")
+                && settles_after(&moving.tab, || page::load(&moving.tab, &here("unreached")))
+                && settles_after(&moving.tab, || page::go_back(&moving.tab))
+                && moving.trail_becomes("unreached-first b [b#s] unreached");
+            moving.leave(forward, "/stop-unreached");
+            page::stop(&moving.tab);
+            moving.ready &= wait(5, || !services::page_loading(&moving.tab))
+                && moving.trail_becomes("unreached-first b [b#s] unreached");
+            services::run(&moving.tab, None, "history.back(); true", None);
+            moving.ready &= moving.page_says("location.hash === ''")
+                && moving.trail_becomes("unreached-first [b] b#s unreached");
+            if again {
+                moving.leave(back, "/stop-unreached-first");
+            }
+            run.check(
+                &format!("{what} after a stopped Forward and the page's own Back within itself keeps only the pages behind"),
+                moving.lands_on(&link, "/stop-next")
+                    && moving.trail_becomes("unreached-first b [next]"),
+            );
+        }
+
+        let stopped = UnfinishedMove::visits(server, "move-stopped", &far);
+        let forget_request = || drop(server.pending.lock().expect("pending request").take());
+        let ended = stops_between_question_and_start_end_the_load(
+            &stopped.tab,
+            || {
+                forget_request();
+                UNREACHED_WAITS.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Ok(mut requests) = server.requests.lock() {
+                    requests.remove("/stop-unreached");
+                }
+                page::go_back(&stopped.tab);
+                wait(10, || requested(server, "/stop-unreached"));
+                pump(Duration::from_millis(50));
+                page::load(
+                    &stopped.tab,
+                    &format!("http://localhost:{}/pending", server.port),
+                );
+            },
+            || server.pending.lock().is_ok_and(|request| request.is_some()),
+            || {
+                wait(5, || !services::page_loading(&stopped.tab))
+                    && stopped.trail_becomes("a unreached [b]")
+            },
+        );
+        forget_request();
+        run.check(
+            "a Stop kept for an address opened during Back ends it on the shown page's entry",
+            ended,
+        );
     }
 
     fn last_navigation(seen: &Seen, from: usize) -> Option<WebKitNavigation> {
@@ -3496,6 +3950,7 @@ true"#,
 
         theme_removals_resample_the_page(&mut run, &base);
         an_early_stop_ends_only_the_load_it_was_pressed_for(&mut run, &base, &server);
+        a_page_opened_during_a_history_move_keeps_the_shown_page(&mut run, &base, &server);
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(&mut run, &base, &server);
         webkit_switch_frame_follows_native_visibility(&mut run, &base);
         worker_opener_follows_native_visibility(&mut run, &base);

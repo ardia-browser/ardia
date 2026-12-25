@@ -268,9 +268,9 @@ test("a digest that crashes is tried once more, and never costs the log or blame
   copyFileSync(reader, real);
   const raw = ['exec bash -c "$AGENT_COMMAND"', "##[endgroup]", "test the_only_one ... ok"].map((line) => `Command\tRun\t2026-12-25T01:02:03.4567890Z ${line}\n`).join("");
   writeFileSync(log, raw);
-  const digestCrashing = (times) => {
+  const digestCrashing = (times, crash = "kill -BUS $$") => {
     writeFileSync(tries, "");
-    writeFileSync(reader, `#!/bin/bash\necho try >> "${tries}"\n[ "$(grep -c "" "${tries}")" -gt ${times} ] || kill -BUS $$\nexec node "${real}" "$@"\n`);
+    writeFileSync(reader, `#!/bin/bash\necho try >> "${tries}"\n[ "$(grep -c "" "${tries}")" -gt ${times} ] || ${crash}\nexec node "${real}" "$@"\n`);
     const result = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /the_only_one \.\.\. ok/);
@@ -284,6 +284,10 @@ test("a digest that crashes is tried once more, and never costs the log or blame
     const always = digestCrashing(2);
     assert.match(always.stderr, /ci-log-digest\.mjs couldn't read the log \(exit 1(?:35|38)\).*the whole log is in \S+5150\.log/);
     assert.equal(always.saved, raw);
+    const threw = digestCrashing(2, `exec node -e 'throw new Error("read-only log")'`);
+    assert.match(threw.stderr, /ci-log-digest\.mjs couldn't read the log \(exit 1\)/);
+    assert.doesNotMatch(threw.stderr, /holds no output/);
+    assert.equal(threw.saved, raw);
   } finally {
     copyFileSync(real, reader);
   }

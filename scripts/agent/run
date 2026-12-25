@@ -860,11 +860,11 @@ gh run view "$run_id" --log >"$raw" 2>/dev/null
 for _ in 1 2; do
   "$here/ci-log-digest.mjs" --save "$logs/$run_id.log" ${digest_flags[@]+"${digest_flags[@]}"} <"$raw"
   digested=$?
-  ((digested > 1)) || break
+  ((digested == 0 || digested == 3)) && break
 done
 if ((digested == 0)); then
   say "whole output in $logs/$run_id.log"
-elif ((digested == 1)) && [[ -s "$raw" ]]; then
+elif ((digested == 3)) && [[ -s "$raw" ]]; then
   mv -f "$raw" "$logs/$run_id.log"
   say "the log holds no output of the command; all GitHub sent is in $logs/$run_id.log"
 elif [[ -s "$raw" ]]; then

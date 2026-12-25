@@ -104,6 +104,7 @@ idle-wakeup crates/ardia-app/src/control_ops/logpoints.rs::held_for opening an i
 idle-wakeup crates/ardia-app/src/intro_music/macos.rs::ramp finite intro volume fade
 idle-wakeup crates/ardia-app/src/update_prewarm.rs::end_group process teardown until its deadline
 idle-wakeup crates/ardia-app/src/ipc/unix/connection.rs::wait_until_at_most backpressure only above the active request limit with peer checks
+chromium-tab-as-any-page crates/ardia-app/src/control_ops/tab_fork.rs::has_copyable_page only Chromium can copy a page with its history
 idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::pick_folder checks shutdown while a native folder panel is open
 idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::save_panel checks shutdown while the recovery kit save panel is open
 idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs::ask_engine active authentication prompt cancellation

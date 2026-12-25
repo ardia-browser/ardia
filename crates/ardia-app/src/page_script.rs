@@ -229,6 +229,10 @@ fn refused(body: &str) -> Option<LocalBoxFuture<'static, Option<Value>>> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn has_loaded_page(&self, tab: &TabId) -> bool {
+        page::has(tab) || self.engine_tab(tab).is_some()
+    }
+
     pub(crate) fn evaluate_page(
         &self,
         tab: &TabId,

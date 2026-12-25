@@ -22,7 +22,7 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
-use crate::fast::text_format_cache::{self, ShapeError, Shaper, TextFormatCache};
+use crate::fast::text_format_cache::{self, TextFormatCache};
 use crate::*;
 use gpui::*;
 
@@ -408,18 +408,20 @@ impl DirectWriteState {
         }
         None
     }
+}
 
+impl DirectWriteTextSystem {
     pub(crate) fn shape_line(
-        shaper: &mut Shaper<'_>,
-        components: &DirectWriteComponents,
+        &self,
         text: &str,
         font_size: Pixels,
         font_runs: &[FontRun],
         text_wide: &mut Vec<u16>,
-    ) -> Result<LineLayout, ShapeError> {
+        used_write: &mut bool,
+    ) -> Result<LineLayout> {
         if !text.contains(is_line_separator) {
-            return Self::layout_line_without_separators(
-                shaper, components, text, font_size, font_runs, text_wide,
+            return self.shape_line_without_separators(
+                text, font_size, font_runs, text_wide, used_write,
             );
         }
 
@@ -452,13 +454,12 @@ impl DirectWriteState {
                 }
             }
 
-            let segment_layout = Self::layout_line_without_separators(
-                shaper,
-                components,
+            let segment_layout = self.shape_line_without_separators(
                 segment,
                 font_size,
                 &segment_runs,
                 text_wide,
+                used_write,
             )?;
             for mut run in segment_layout.runs {
                 for glyph in &mut run.glyphs {
@@ -481,17 +482,20 @@ impl DirectWriteState {
         Ok(layout)
     }
 
-    fn layout_line_without_separators(
-        shaper: &mut Shaper<'_>,
-        components: &DirectWriteComponents,
+    fn shape_line_without_separators(
+        &self,
         text: &str,
         font_size: Pixels,
         font_runs: &[FontRun],
         text_wide: &mut Vec<u16>,
-    ) -> Result<LineLayout, ShapeError> {
+        used_write: &mut bool,
+    ) -> Result<LineLayout> {
         if font_runs.is_empty() {
             return Ok(glyphless_layout(text, font_size));
         }
+        let components = &self.components;
+        let (format, fonts) =
+            text_format_cache::format_and_fonts(self, font_runs, font_size, used_write)?;
         unsafe {
             text_wide.clear();
             text_wide.extend(text.encode_utf16());
@@ -500,16 +504,13 @@ impl DirectWriteState {
             let mut utf16_offset = 0u32;
             let text_layout = {
                 let first_run = &font_runs[0];
-                let format =
-                    text_format_cache::format(shaper, components, first_run.font_id, font_size)?;
-
                 let layout = components.factory.CreateTextLayout(
                     text_wide,
-                    format,
+                    &format,
                     f32::INFINITY,
                     f32::INFINITY,
                 )?;
-                let font_info = &shaper.fonts[first_run.font_id.0];
+                let font_info = &fonts[0];
                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
                 utf8_offset += first_run.len;
                 let current_text_utf16_length = current_text.encode_utf16().count() as u32;
@@ -533,8 +534,7 @@ impl DirectWriteState {
                 )
             };
             let mut break_ligatures = true;
-            for run in &font_runs[1..] {
-                let font_info = &shaper.fonts[run.font_id.0];
+            for (run, font_info) in font_runs.iter().zip(&fonts).skip(1) {
                 let current_text = &text[utf8_offset..(utf8_offset + run.len)];
                 utf8_offset += run.len;
                 let current_text_utf16_length = current_text.encode_utf16().count() as u32;
@@ -562,9 +562,8 @@ impl DirectWriteState {
 
             let mut runs = Vec::new();
             let mut renderer_context = RendererContext {
-                text_system: shaper,
-                needs_write: false,
-                components,
+                text_system: self,
+                used_write,
                 index_converter: StringIndexConverter::new(text),
                 runs: &mut runs,
                 layout: &text_layout,
@@ -576,9 +575,6 @@ impl DirectWriteState {
                 0.0,
                 0.0,
             )?;
-            if renderer_context.needs_write {
-                return Err(ShapeError::NeedsWrite);
-            }
             let width = px(renderer_context.width);
 
             Ok(LineLayout {
@@ -591,7 +587,9 @@ impl DirectWriteState {
             })
         }
     }
+}
 
+impl DirectWriteState {
     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
         unsafe {
             let font_info = &self.fonts[font_id.0];
@@ -1179,11 +1177,10 @@ impl TextRenderer {
     }
 }
 
-struct RendererContext<'t, 'a, 'b> {
-    text_system: &'t mut Shaper<'a>,
-    needs_write: bool,
-    components: &'b DirectWriteComponents,
-    index_converter: StringIndexConverter<'b>,
+struct RendererContext<'a, 'b> {
+    text_system: &'a DirectWriteTextSystem,
+    used_write: &'b mut bool,
+    index_converter: StringIndexConverter<'a>,
     runs: &'b mut Vec<ShapedRun>,
     layout: &'b IDWriteTextLayout,
     width: f32,
@@ -1347,31 +1344,30 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
         };
 
         let font_face_key = font_face.cast::<IUnknown>().unwrap().as_raw().addr();
-        let known_font_id = context
-            .text_system
+        let text_system = context.text_system;
+        let cached = text_system
+            .state
+            .read()
             .font_info_cache
             .get(&font_face_key)
             .copied();
-        let font_id = if let Some(font_id) = known_font_id {
-            font_id
-        } else {
-            // in some circumstances, we might be getting served a FontFace that we did not create ourselves
-            // so create a new font from it and cache it accordingly. The usual culprit here seems to be Segoe UI Symbol
-            let Shaper::Write(state) = context.text_system else {
-                context.needs_write = true;
-                return Ok(());
-            };
-            let font = font_face_to_font(font_face, &self.locale)
-                .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?;
-            let font_id = match state.font_to_font_id.get(&font) {
-                Some(&font_id) => font_id,
-                None => state
-                    .select_and_cache_font(context.components, &font)
-                    .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
-            };
-            state.font_info_cache.insert(font_face_key, font_id);
-            font_id
-        };
+        let font_id = cached.map_or_else(
+            || {
+                *context.used_write = true;
+                let font = font_face_to_font(font_face, &self.locale)
+                    .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?;
+                let mut state = text_system.state.write();
+                let font_id = match state.font_to_font_id.get(&font) {
+                    Some(&font_id) => font_id,
+                    None => state
+                        .select_and_cache_font(&text_system.components, &font)
+                        .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
+                };
+                state.font_info_cache.insert(font_face_key, font_id);
+                windows::core::Result::Ok(font_id)
+            },
+            Ok,
+        )?;
 
         if let Some(text) = text {
             // Tabs have layout advances but no glyph advances. Keep invisible
@@ -1456,8 +1452,8 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                     .enumerate()
                 {
                     let id = GlyphId(*glyph_id as u32);
-                    let is_emoji =
-                        color_font && is_color_glyph(font_face, id, &context.components.factory);
+                    let is_emoji = color_font
+                        && is_color_glyph(font_face, id, &text_system.components.factory);
                     let this_glyph_idx = glyph_idx + cluster_glyph_idx;
                     let offset = &glyph_offsets[this_glyph_idx];
                     glyphs.push(ShapedGlyph {
@@ -2257,5 +2253,26 @@ mod tests {
         assert_eq!(next, Some((5, 1)));
         let next = analyzer.next();
         assert_eq!(next, None);
+    }
+
+    #[test]
+    fn lines_are_shaped_while_another_thread_reads_the_text_system() -> Result<()> {
+        let system = DirectWriteTextSystem::new()?;
+        let font_id = system.font_id(&gpui::font("Segoe UI"))?;
+        let run = gpui::FontRun { len: 4, font_id };
+        let expected = system.layout_line("Main", px(16.0), &[run]).width;
+        std::thread::scope(|scope| {
+            let reader = system.state.read();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let system = &system;
+            scope.spawn(move || sender.send(system.layout_line("Main", px(16.0), &[run]).width));
+            let width = receiver.recv_timeout(std::time::Duration::from_secs(5));
+            drop(reader);
+            assert_eq!(
+                width.expect("shaping waited for the text system lock"),
+                expected
+            );
+        });
+        Ok(())
     }
 }

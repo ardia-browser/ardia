@@ -1028,6 +1028,7 @@ impl<'a> Tx<'a> {
             Action::RestoreBookmarks { profile, removed } => {
                 self.restore_bookmarks(profile, removed)
             }
+            Action::BookmarkClipboard(command) => self.bookmark_clipboard(command),
         }
     }
 }

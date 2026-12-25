@@ -1,4 +1,13 @@
 use crate::host::NativeMenuItem;
+use ardia_state::shortcuts::Platform;
+
+fn primary_modifier() -> &'static str {
+    if Platform::current().is_mac() {
+        "command"
+    } else {
+        "control"
+    }
+}
 
 fn sections(groups: Vec<Vec<NativeMenuItem>>) -> Vec<NativeMenuItem> {
     let mut out: Vec<NativeMenuItem> = Vec::new();
@@ -71,6 +80,23 @@ pub fn copy_link_items(count: usize) -> Vec<NativeMenuItem> {
     ]
 }
 
+fn bookmark_clipboard_items(can_paste: bool) -> Vec<NativeMenuItem> {
+    let primary = primary_modifier();
+    vec![
+        NativeMenuItem::new("bookmarkCut", "Cut", "scissors").key_equivalent("x", &[primary]),
+        NativeMenuItem::new("bookmarkCopy", "Copy", "doc.on.doc").key_equivalent("c", &[primary]),
+        NativeMenuItem::new("bookmarkPaste", "Paste", "doc.on.clipboard")
+            .key_equivalent("v", &[primary])
+            .enabled(can_paste),
+    ]
+}
+
+fn bookmark_paste_item(can_paste: bool) -> NativeMenuItem {
+    NativeMenuItem::new("bookmarkPaste", "Paste", "doc.on.clipboard")
+        .key_equivalent("v", &[primary_modifier()])
+        .enabled(can_paste)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowTarget {
     Url {
@@ -93,7 +119,7 @@ fn show_in_folder(show_path: bool) -> Option<NativeMenuItem> {
     show_path.then(|| NativeMenuItem::new("show", "Show in Folder", "folder"))
 }
 
-pub fn page_row_menu(target: &RowTarget, split: bool) -> Vec<NativeMenuItem> {
+pub fn page_row_menu(target: &RowTarget, split: bool, can_paste: bool) -> Vec<NativeMenuItem> {
     match target {
         RowTarget::Url { show_path } => {
             let mut open = open_link_items(split);
@@ -101,6 +127,7 @@ pub fn page_row_menu(target: &RowTarget, split: bool) -> Vec<NativeMenuItem> {
             sections(vec![
                 open,
                 copy_link_items(1),
+                bookmark_clipboard_items(can_paste),
                 vec![NativeMenuItem::new("edit", "Edit…", "pencil")],
                 vec![NativeMenuItem::new("delete", "Delete", "trash")],
             ])
@@ -126,6 +153,7 @@ pub fn page_row_menu(target: &RowTarget, split: bool) -> Vec<NativeMenuItem> {
             open.extend(show_in_folder(*show_path));
             sections(vec![
                 open,
+                bookmark_clipboard_items(can_paste),
                 vec![NativeMenuItem::new("edit", "Rename…", "pencil")],
                 vec![NativeMenuItem::new("delete", "Delete Folder", "trash")],
             ])
@@ -133,6 +161,7 @@ pub fn page_row_menu(target: &RowTarget, split: bool) -> Vec<NativeMenuItem> {
         RowTarget::Several { links, items, noun } => sections(vec![
             open_all_items(*links, Some(*links), true),
             copy_link_items(*links),
+            bookmark_clipboard_items(can_paste),
             vec![NativeMenuItem::new(
                 "delete",
                 format!("Delete {items} {noun}"),
@@ -142,7 +171,7 @@ pub fn page_row_menu(target: &RowTarget, split: bool) -> Vec<NativeMenuItem> {
     }
 }
 
-pub fn organize_menu(exports: bool) -> Vec<NativeMenuItem> {
+pub fn organize_menu(exports: bool, can_paste: bool) -> Vec<NativeMenuItem> {
     let mut io = vec![NativeMenuItem::new(
         "import",
         "Import Bookmarks…",
@@ -156,6 +185,7 @@ pub fn organize_menu(exports: bool) -> Vec<NativeMenuItem> {
         ));
     }
     sections(vec![
+        vec![bookmark_paste_item(can_paste)],
         vec![
             NativeMenuItem::new("bookmark", "Add Page…", "bookmark"),
             NativeMenuItem::new("folder", "New Folder…", "folder.badge.plus"),
@@ -175,11 +205,17 @@ pub enum BarTarget {
     Bar,
 }
 
-pub fn bar_menu(target: &BarTarget, bar_shown: bool, split: bool) -> Vec<NativeMenuItem> {
+pub fn bar_menu(
+    target: &BarTarget,
+    bar_shown: bool,
+    split: bool,
+    can_paste: bool,
+) -> Vec<NativeMenuItem> {
     match target {
         BarTarget::Url => sections(vec![
             open_link_items(split),
             copy_link_items(1),
+            bookmark_clipboard_items(can_paste),
             vec![NativeMenuItem::new("edit", "Edit…", "pencil")],
             vec![NativeMenuItem::new("delete", "Delete", "trash")],
         ]),
@@ -202,11 +238,13 @@ pub fn bar_menu(target: &BarTarget, bar_shown: bool, split: bool) -> Vec<NativeM
             }
             sections(vec![
                 open,
+                bookmark_clipboard_items(can_paste),
                 vec![NativeMenuItem::new("rename", "Rename…", "pencil")],
                 vec![NativeMenuItem::new("delete", "Delete Folder", "trash")],
             ])
         }
         BarTarget::Bar => sections(vec![
+            vec![bookmark_paste_item(can_paste)],
             vec![
                 NativeMenuItem::new("addPage", "Add Page…", "bookmark"),
                 NativeMenuItem::new("addFolder", "New Folder…", "folder.badge.plus"),
@@ -248,9 +286,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_and_bar_menus_read_like_the_old_app() {
+    fn bookmark_menus_keep_link_copy_separate_from_tree_clipboard_actions() {
+        let url = page_row_menu(&RowTarget::Url { show_path: true }, true, true);
         assert_eq!(
-            titles(&page_row_menu(&RowTarget::Url { show_path: true }, true)),
+            titles(&url),
             [
                 "Open in New Tab",
                 "Open in Split View",
@@ -260,11 +299,28 @@ mod tests {
                 "Copy Link",
                 "⌥ Copy Link as Markdown",
                 "—",
+                "Cut",
+                "Copy",
+                "Paste",
+                "—",
                 "Edit…",
                 "—",
                 "Delete"
             ]
         );
+        let item = |id: &str| url.iter().find(|item| item.id == id).unwrap();
+        assert_eq!(item("copy").title, "Copy Link");
+        assert_eq!(item("bookmarkCut").key, "x");
+        assert_eq!(
+            item("bookmarkCut")
+                .modifiers
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [primary_modifier()]
+        );
+        assert_eq!(item("bookmarkCopy").key, "c");
+        assert_eq!(item("bookmarkPaste").key, "v");
         let folder = page_row_menu(
             &RowTarget::Folder {
                 links: 2,
@@ -273,6 +329,7 @@ mod tests {
                 show_path: false,
             },
             true,
+            true,
         );
         assert_eq!(
             titles(&folder),
@@ -280,6 +337,10 @@ mod tests {
                 "Open All in New Tabs",
                 "Add to Sidebar as Group",
                 "Restore Arc Folders as Groups",
+                "—",
+                "Cut",
+                "Copy",
+                "Paste",
                 "—",
                 "Rename…",
                 "—",
@@ -293,13 +354,16 @@ mod tests {
                     items: 2,
                     noun: "Items"
                 },
+                true,
                 true
             ))[..2],
             ["Open 1 in New Tab", "Open 1 in New Window"]
         );
         assert_eq!(
-            titles(&organize_menu(true)),
+            titles(&organize_menu(true, true)),
             [
+                "Paste",
+                "—",
                 "Add Page…",
                 "New Folder…",
                 "—",
@@ -307,10 +371,13 @@ mod tests {
                 "Export Bookmarks…"
             ]
         );
-        let bar = bar_menu(&BarTarget::Bar, true, true);
+        assert!(!organize_menu(true, false)[0].enabled);
+        let bar = bar_menu(&BarTarget::Bar, true, true, true);
         assert_eq!(
             titles(&bar),
             [
+                "Paste",
+                "—",
                 "Add Page…",
                 "New Folder…",
                 "—",
@@ -318,7 +385,7 @@ mod tests {
                 "Show Bookmarks Bar"
             ]
         );
-        assert!(bar[4].checked);
+        assert!(bar[6].checked);
         let open_in = &open_link_items(true)[2];
         assert_eq!(open_in.children.len(), 2);
     }

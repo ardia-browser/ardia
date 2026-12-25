@@ -3,7 +3,7 @@ use std::rc::Rc;
 use ardia_state::BookmarkId;
 use gpui::{AnyElement, AnyWindowHandle, App, Pixels, Point, Window};
 
-use super::{BarCtx, escape, popup, run_bar_choice, show_native};
+use super::{BarCtx, choice, escape, popup, show_native};
 use crate::host::NativeMenuItem;
 
 pub(super) struct BarMenu {
@@ -25,7 +25,7 @@ pub(super) fn show(
     let target = node.clone();
     if show_native(&ctx.host, items.clone(), cx, move |choice, cx| {
         let _ = window_handle.update(cx, |_, window, cx| {
-            run_bar_choice(&run_ctx, target, &choice, window, cx)
+            choice::run_bar_choice(&run_ctx, target, &choice, window, cx)
         });
     }) {
         return;
@@ -58,7 +58,7 @@ pub(super) fn render(ctx: &BarCtx, window: &Window, cx: &App) -> Option<AnyEleme
         menu.open_in,
         Rc::new(move |choice, window, cx| {
             escape(&chooser.window, cx);
-            run_bar_choice(&chooser, node.clone(), &choice, window, cx);
+            choice::run_bar_choice(&chooser, node.clone(), &choice, window, cx);
         }),
         Rc::new(move |cx| {
             escape(&closer, cx);

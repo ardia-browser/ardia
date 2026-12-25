@@ -1,4 +1,4 @@
-use crate::ids::{BookmarkId, IdGen};
+use crate::ids::{BookmarkId, IdGen, ProfileId};
 use crate::json;
 use crate::model::Millis;
 use crate::omnibox::suggest::PageRow;
@@ -6,6 +6,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod batch;
+mod clipboard;
+pub use clipboard::{BookmarkClipboard, BookmarkClipboardCommand, RemovedBookmarks};
 
 pub use ardia_browsing_core::bookmarks::{
     BAR_ROOT, MAX_BOOKMARK_DEPTH, OTHER_ROOT, UNTITLED_FOLDER, bookmark_uuid_for, is_bookmark_uuid,
@@ -673,13 +675,6 @@ pub struct BookmarkPlace {
     pub id: BookmarkId,
     pub parent: BookmarkId,
     pub index: usize,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct RemovedBookmarks {
-    pub nodes: Vec<BookmarkNode>,
-    pub places: Vec<BookmarkPlace>,
-    pub looks: Vec<(BookmarkId, crate::groups::FolderLook)>,
 }
 
 impl BookmarkTree {

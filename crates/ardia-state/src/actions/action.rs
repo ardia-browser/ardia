@@ -667,6 +667,7 @@ pub enum Action {
         profile: ProfileId,
         removed: crate::bookmarks::RemovedBookmarks,
     },
+    BookmarkClipboard(crate::bookmarks::BookmarkClipboardCommand),
 }
 
 #[cfg(test)]

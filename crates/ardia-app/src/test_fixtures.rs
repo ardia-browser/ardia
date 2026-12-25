@@ -121,9 +121,17 @@ impl AppThreads {
     }
 }
 
+struct OptInEnds;
+
+impl Drop for OptInEnds {
+    fn drop(&mut self) {
+        OPT_IN.set(OptIn::Missing);
+    }
+}
+
 impl Drop for AppThreads {
     fn drop(&mut self) {
-        let opted_in = OPT_IN.replace(OptIn::Missing);
+        let _ends = OptInEnds;
         if std::thread::panicking() {
             return;
         }
@@ -131,7 +139,7 @@ impl Drop for AppThreads {
             panic!("the test ended with {waiting} window updates still waiting");
         }
         assert!(
-            opted_in == OptIn::Used,
+            OPT_IN.get() == OptIn::Used,
             "AppThreads::may_wake_windows turns GPUI's thread check off, so only a test that starts the app may call it"
         );
     }
@@ -283,6 +291,24 @@ mod tests {
         start();
         drop(threads);
         assert!(failure(start).contains("may_wake_windows(cx) first"));
+    }
+
+    #[gpui::test]
+    fn an_app_started_by_the_last_updates_is_still_opted_in(cx: &mut TestAppContext) {
+        use crate::tab_lifecycle::tests::World;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let threads = AppThreads::may_wake_windows(cx);
+        let started = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&started);
+        cx.spawn(async move |_| {
+            drop(World::new(0));
+            seen.set(true);
+        })
+        .detach();
+        assert!(!started.get());
+        drop(threads);
+        assert!(started.get());
+        assert!(failure(|| drop(World::new(0))).contains("may_wake_windows(cx) first"));
     }
 
     #[gpui::test]

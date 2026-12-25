@@ -70,6 +70,7 @@ impl RawLock {
         }
         loop {
             let seen = self.0.load(Ordering::Relaxed);
+            let left = until.map(|at| at.saturating_duration_since(Instant::now()));
             match take(seen, me) {
                 Take::Hold(to) => {
                     if self.swap(seen, to).is_ok() {
@@ -77,6 +78,7 @@ impl RawLock {
                         return true;
                     }
                 }
+                _ if left == Some(Duration::ZERO) => return false,
                 Take::Await(to) => {
                     let _ = self.swap(seen, to);
                 }
@@ -88,12 +90,10 @@ impl RawLock {
                     }
                 }
                 Take::Sleep => {
-                    let limit = match until.map(|at| at.saturating_duration_since(Instant::now())) {
-                        None => INFINITE,
-                        Some(Duration::ZERO) => return false,
-                        Some(left) => u32::try_from(left.as_millis() + 1)
-                            .map_or(INFINITE - 1, |limit| limit.min(INFINITE - 1)),
-                    };
+                    let limit = left.map_or(INFINITE, |left| {
+                        u32::try_from(left.as_millis() + 1)
+                            .map_or(INFINITE - 1, |limit| limit.min(INFINITE - 1))
+                    });
                     self.sleep_while(seen, limit);
                 }
             }
@@ -235,6 +235,24 @@ mod tests {
                 let waiter = scope.spawn(|| {
                     ThreadRole::Utility.apply();
                     shared.try_lock_for(Duration::from_millis(20)).is_none()
+                });
+                assert!(waiter.join().unwrap());
+                assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+                drop(guard);
+            });
+        });
+    }
+
+    #[test]
+    fn a_wait_that_is_already_over_raises_nobody() {
+        let shared = Mutex::new(());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                ThreadRole::Utility.apply();
+                let guard = shared.lock();
+                let waiter = scope.spawn(|| {
+                    shared.try_lock_until(Instant::now()).is_none()
+                        && shared.try_lock_for(Duration::ZERO).is_none()
                 });
                 assert!(waiter.join().unwrap());
                 assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);

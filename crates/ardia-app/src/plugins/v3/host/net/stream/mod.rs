@@ -125,6 +125,7 @@ pub(super) fn open_stream(
     Ok(json!({ "id": id }))
 }
 
+#[cfg(any(unix, test))]
 fn resolved_socket_path(path: &std::path::Path) -> std::path::PathBuf {
     if let Ok(real) = std::fs::canonicalize(path) {
         return real;
@@ -137,6 +138,7 @@ fn resolved_socket_path(path: &std::path::Path) -> std::path::PathBuf {
     path.to_path_buf()
 }
 
+#[cfg(any(unix, test))]
 fn validated_unix_socket_path(path: &str) -> Result<std::path::PathBuf, String> {
     if path.is_empty() || path.contains('\0') {
         return Err("socket path isn't valid".into());

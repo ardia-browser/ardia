@@ -8,12 +8,38 @@ fn base_value(base: &[BaseEntry]) -> Value {
     serde_json::to_value(base).unwrap_or(Value::Array(Vec::new()))
 }
 
+fn valid_doc(bytes: &[u8]) -> bool {
+    let Ok(doc) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    let Some(obj) = doc.as_object() else {
+        return false;
+    };
+    obj.get("version")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| v > DOC_VERSION)
+        || obj.get("folders").is_some_and(Value::is_object)
+}
+
 pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String), Folder>> {
     use std::io::{Error, ErrorKind};
+    let path = data_dir.join(DOC);
+    match std::fs::File::open(&path) {
+        Ok(file) => {
+            if file.metadata()?.len() > MAX_DOC_BYTES {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "shared folders list exceeds size limit",
+                ));
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(error),
+        Err(_) => {}
+    }
     let recovered = crate::state_files::read_recovering(
-        &data_dir.join(DOC),
+        &path,
         MAX_DOC_BYTES,
-        crate::state_files::json_object,
+        valid_doc,
         crate::state_files::Restore::NowUnderCallersLock,
     )?;
     let doc: Value = match recovered.bytes {
@@ -96,12 +122,18 @@ pub fn save_folders(
         .map(|(k, v)| (k, Value::Object(v)))
         .collect();
     let text = json!({"folders": folders, "version": DOC_VERSION}).to_string();
+    if text.len() as u64 > MAX_DOC_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "shared folders list exceeds size limit",
+        ));
+    }
     let target = data_dir.join(DOC);
     let replace = || {
         ardia_fs::durable::replace(
             &target,
             text.as_bytes(),
-            ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
+            ardia_fs::durable::Options::keeping_backup(valid_doc),
         )
     };
     match store {

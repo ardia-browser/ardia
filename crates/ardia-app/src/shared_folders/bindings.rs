@@ -395,6 +395,11 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
+        if self.file_unusable {
+            self.save_failed
+                .store(true, std::sync::atomic::Ordering::Release);
+            return false;
+        }
         self.folders.lock().insert(
             (profile.as_str().to_owned(), key.to_owned()),
             Folder {
@@ -426,6 +431,11 @@ impl SharedFolders {
         let Some(_pass) = self.admit() else {
             return false;
         };
+        if self.file_unusable {
+            self.save_failed
+                .store(true, std::sync::atomic::Ordering::Release);
+            return false;
+        }
         let r = (profile.as_str().to_owned(), key.to_owned());
         if self.folders.lock().remove(&r).is_none() {
             return true;

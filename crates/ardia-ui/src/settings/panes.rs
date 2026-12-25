@@ -634,10 +634,9 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         "general.engineMode" if view.host.engine_mode_switching() => {
             Some(crate::settings::engines::mode_footer(view))
         }
-        "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => Some(
-            crate::platform_copy::open_at_login_approval(crate::platform_copy::PLATFORM)
-                .to_owned(),
-        ),
+        "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => {
+            Some(crate::platform_copy::OPEN_AT_LOGIN_APPROVAL.to_owned())
+        }
         "profiles.icon"
         | "profiles.syncThisProfile"
         | "profiles.clearBrowsingData"

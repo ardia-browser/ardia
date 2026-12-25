@@ -2105,11 +2105,7 @@ fn folding_with_the_active_tab_inside_costs_what_folding_without_it_does(cx: &mu
     );
     for (what, inside_count, outside_count) in [
         ("rows built", inside.built, outside.built),
-        (
-            "shapes painted",
-            inside.painted as u64,
-            outside.painted as u64,
-        ),
+        ("row paints", inside.painted as u64, outside.painted as u64),
     ] {
         assert!(
             inside_count * 100 <= outside_count * (100 + FOLD_EXTRA_PERCENT),

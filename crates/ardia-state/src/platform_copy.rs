@@ -209,6 +209,7 @@ pub const APP_ICON_PLACES: &str = app_icon_places(PLATFORM);
 pub const AUTO_UPDATE_TITLE: &str = auto_update_title(PLATFORM);
 pub const AUTO_UPDATE_EXPLAINS: &str = auto_update_explains(PLATFORM);
 pub const ALT_KEY_LABEL: &str = alt_key_label(PLATFORM);
+pub const OPEN_AT_LOGIN_APPROVAL: &str = open_at_login_approval(PLATFORM);
 pub const OS_NAME: &str = os_name(PLATFORM);
 
 pub const MAC_ONLY_WORDS: [&str; 7] = [

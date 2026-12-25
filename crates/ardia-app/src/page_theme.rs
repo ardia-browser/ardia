@@ -114,16 +114,17 @@ impl AppCoordinator {
                 ..PageUpdate::default()
             },
         });
+        let covered = self.internal_page_of(&state_tab).is_some();
         let generation = {
             let mut bridge = self.bridge.lock();
             let theme = &mut bridge.runtime_mut(&state_tab).engine.theme;
             theme.picture = next_picture_generation();
-            theme.picture_shown = picture;
-            theme.picture_aside = false;
+            theme.picture_shown = picture && !covered;
+            theme.picture_aside = picture && covered;
             theme.reported = color;
             theme.picture
         };
-        if picture {
+        if picture && !covered {
             self.read_picture_theme(state_tab, tab, generation);
         }
     }
@@ -485,6 +486,29 @@ mod tests {
         assert!(plain.world.app.back_from_internal_page(&plain.tab));
         assert!(!plain.has_picture(), "a page without a picture gets none");
         assert_eq!(clock.waiting(), others, "and no read");
+    }
+
+    #[test]
+    fn a_picture_reported_under_an_internal_page_waits_until_the_page_comes_back() {
+        for (first, late, waits) in [
+            (r##"{"color":"#445566"}"##, PICTURE, true),
+            (PICTURE, PICTURE, true),
+            (PICTURE, r##"{"color":"#445566"}"##, false),
+        ] {
+            let covered = Covered::reporting(first);
+            let clock = crate::held_clock_tests::HeldClock::start();
+            covered.opens_history();
+            covered.world.app.note_page_theme(covered.page, late);
+            assert!(!covered.has_picture(), "{first} then {late}");
+            let under = covered.starts_reading();
+            covered.picture_arrives(under);
+            assert_ne!(covered.color(), Some(HERO), "{first} then {late}");
+            let others = clock.waiting();
+            assert!(covered.world.app.back_from_internal_page(&covered.tab));
+            assert_eq!(covered.has_picture(), waits, "{first} then {late}");
+            let reads = usize::from(waits && AppCoordinator::USES_PAGE_SCRIPT_TINT);
+            assert_eq!(clock.waiting(), others + reads, "{first} then {late}");
+        }
     }
 
     #[test]

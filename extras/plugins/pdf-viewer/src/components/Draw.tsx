@@ -185,6 +185,7 @@ export function panelPlace(doc: DocumentStore, covered: number): { x: number; y:
   const x = covered + 12;
   const { width } = doc.viewport;
   const clear = x + PANEL_WIDTH + 8 <= (width - subBar("draw", width, false, true).width) / 2;
+  if (doc.toolbarEdge === "bottom") return { x, y: BAR.top };
   return { x, y: clear || !doc.sketching || doc.bars === "one" ? 62 : 62 + BAR.drop };
 }
 
@@ -194,11 +195,19 @@ function PanelPicker(props: { doc: DocumentStore }) {
   const open = !!doc.picker && !!subject && subject !== "selected";
   const room = doc.viewport.width >= 2 * PICKER_WIDTH + PANEL_WIDTH && roomForPanel(doc);
   const down = Math.min(40, Math.max(0, doc.viewport.height - PICKER_HEIGHT - 80));
+  const wheel = open && subject ? <ColorPicker value={doc.pickedColor(subject)} swatches={subject === "mark" ? HIGHLIGHT_COLORS : subject === "fill" ? FILLS.filter(Boolean) : STROKES} hexText={doc.picker?.hex ?? null} onText={(hex) => doc.typeHex(hex)} onMove={(color) => doc.pickColor(subject, color, false)} onDone={(color) => doc.pickColor(subject, color, true)} /> : null;
+  if (!room && doc.toolbarEdge === "bottom") {
+    return (
+      <div class="absolute left-0 bottom-0">
+        <Presence id="panel-picker-up" open={open} at={{ y: 0 }} away={{ y: 8 }} class="relative">
+          {wheel}
+        </Presence>
+      </div>
+    );
+  }
   return (
     <Presence id="panel-picker" open={open} at={room ? { x: PANEL_WIDTH + 8 } : { y: down }} away={room ? { x: PANEL_WIDTH } : { y: down - 8 }} class={room ? "absolute top-0" : "absolute left-0"}>
-      {open && subject ? (
-        <ColorPicker value={doc.pickedColor(subject)} swatches={subject === "mark" ? HIGHLIGHT_COLORS : subject === "fill" ? FILLS.filter(Boolean) : STROKES} hexText={doc.picker?.hex ?? null} onText={(hex) => doc.typeHex(hex)} onMove={(color) => doc.pickColor(subject, color, false)} onDone={(color) => doc.pickColor(subject, color, true)} />
-      ) : null}
+      {wheel}
     </Presence>
   );
 }

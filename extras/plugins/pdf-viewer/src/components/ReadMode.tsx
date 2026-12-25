@@ -233,11 +233,12 @@ export function ReadMode(props: { doc: DocumentStore }) {
   const pages = empty ? [] : Array.from({ length: end - first }, (_, index) => first + index);
   const width = doc.beside;
   const size = doc.readSize;
+  const room = doc.toolbarEdge === "top" ? `bottom-0 top-[${px(READ_INSET)}]` : `top-0 bottom-[${px(READ_INSET)}]`;
   return (
     <div class={`relative size-full ${corners} ${paper.groundClass}`}>
       <div key="read-measures" class="absolute inset-0">
         {doc.readMeasures().map((page) => (
-          <div key={`read-measure-${page}-${width}-${size}`} class={`absolute inset-x-0 bottom-0 top-[${px(READ_INSET)}] opacity-0`}>
+          <div key={`read-measure-${page}-${width}-${size}`} class={`absolute inset-x-0 ${room} opacity-0`}>
             <ScrollView
               key="scroll"
               direction="vertical"
@@ -255,7 +256,7 @@ export function ReadMode(props: { doc: DocumentStore }) {
           </div>
         ))}
       </div>
-      <div key="read-live" class={`absolute inset-x-0 bottom-0 top-[${px(READ_INSET)}]`}>
+      <div key="read-live" class={`absolute inset-x-0 ${room}`}>
         <ScrollView key="read-scroll" direction="vertical" class="size-full" scrollTop={doc.readTarget.top} scrollNonce={doc.readTarget.nonce} onViewport={(event: { scrollTop: number; viewportWidth: number; viewportHeight: number }) => doc.noteReadScroll(event)}>
           <div
             class="relative"

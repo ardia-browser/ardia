@@ -55,6 +55,9 @@ import { leavesOf, lineAt, orderPage, rectsUnderRead, washesOn, wordsUnder } fro
 import type { Leaf, ReadWash, TextPage } from "./anchor.ts";
 import { LEAST_SHAPE, clampPoint, constrained, dashOf, extentOf, handleAt, handlesFor, innerRect, isShapeTool, isStraight, mapped, resizedRect, wireOutline, wireShape } from "./draw.ts";
 import { GAP_INTENT_MS } from "./gaps.ts";
+import { BAR } from "./ui/tokens.ts";
+import { BarDock } from "./dock.ts";
+import type { Edge } from "./dock.ts";
 import type { DrawStyle, Edges, MarkStyle, Sketch, StrokeStyle } from "./draw.ts";
 import { EVERY_SKILL, drawsWithout, keepsStyle, keepsText, skillsOf } from "./skills.ts";
 import type { Edit, Skills } from "./skills.ts";
@@ -121,6 +124,7 @@ export const DEFAULT_PREFS: Prefs = {
   cover: false,
   r2l: false,
   bars: "one",
+  toolbarPosition: "top",
 };
 
 export const HIGHLIGHT_COLORS = ["#ffd400", "#5fd068", "#4cc2ff", "#ff6fb5", "#b28dff", "#ff8a3d"];
@@ -261,6 +265,8 @@ export class DocumentStore {
   docId: string | null = null;
   viewport: Viewport = { width: 0, height: 0, scale: 2 };
   inset = TOP_INSET;
+  readonly dock: BarDock;
+  private easing: unknown = null;
   scroll: Point = { x: 0, y: 0 };
   scrollBase = 0;
   target: ScrollTarget = { top: 0, left: 0, nonce: 0 };
@@ -466,6 +472,8 @@ export class DocumentStore {
     this.perRow = prefs.perRow;
     this.cover = prefs.cover;
     this.r2l = prefs.r2l;
+    this.dock = new BarDock(prefs.toolbarPosition);
+    this.makeRoom(true);
     this.paper = prefs.paper;
     this.sidebarOpen = prefs.sidebarOpen;
     this.color = prefs.color;
@@ -577,7 +585,7 @@ export class DocumentStore {
       washed: (annot) => this.isWashed(annot),
       range: this.visibleRange(),
       scroll: this.scroll,
-      viewport: this.viewport,
+      viewport: { width: this.viewport.width, height: this.viewport.height - this.foot },
       covered: this.sidebarOpen ? SIDEBAR_COVER : 0,
       focused: this.focusedNote,
       draft: this.draft,
@@ -1039,7 +1047,7 @@ export class DocumentStore {
   }
 
   private fitZoom(mode: ZoomMode, page: number): number {
-    const view: [number, number] = [Math.max(1, this.beside), Math.max(1, this.viewport.height - this.inset + GAP)];
+    const view: [number, number] = [Math.max(1, this.beside), Math.max(1, this.viewport.height - TOP_INSET + GAP)];
     const arrange = { ...DEFAULT_ARRANGE, perRow: this.perRow === "auto" ? 1 : this.perRow, cover: this.cover };
     if (mode === "fitPage") return fitPageZoom(this.sizes, arrange, page, view);
     const width = fitWidthZoom(this.sizes, arrange, page, view[0]);
@@ -1127,7 +1135,7 @@ export class DocumentStore {
 
   private keepWindow(): void {
     const top = this.scroll.y + this.inset;
-    const base = windowBase(this.layout().height + this.inset, top, this.viewport.height, this.scrollBase);
+    const base = windowBase(this.layout().height + this.inset + this.foot, top, this.viewport.height, this.scrollBase);
     if (base === this.scrollBase) return;
     this.scrollBase = base;
     this.target = { top, left: this.scroll.x, nonce: this.target.nonce + 1 };
@@ -1152,12 +1160,12 @@ export class DocumentStore {
 
   private moveTo(point: Point): void {
     const layout = this.layout();
-    const total = { ...layout, height: layout.height + this.inset };
+    const total = { ...layout, height: layout.height + this.inset + this.foot };
     const scale = this.viewport.scale > 0 ? this.viewport.scale : 1;
     const snap = (value: number) => (this.gesture ? value : Math.round(value * scale) / scale);
     const clamped = clampScroll(total, { x: snap(point.x), y: snap(point.y + this.inset) }, [this.viewport.width, this.viewport.height]);
     this.scroll = { x: clamped.x, y: clamped.y - this.inset };
-    this.scrollBase = windowBase(layout.height + this.inset, clamped.y, this.viewport.height, this.scrollBase);
+    this.scrollBase = windowBase(layout.height + this.inset + this.foot, clamped.y, this.viewport.height, this.scrollBase);
     this.target = { top: clamped.y, left: clamped.x, nonce: this.target.nonce + 1 };
     this.updatePage();
     this.changed();
@@ -1173,7 +1181,7 @@ export class DocumentStore {
   }
 
   private glides(): boolean {
-    return this.status === "ready" && this.mode === "page" && this.viewport.width > 0 && this.sizes.length > 0 && !(this.services.stillness?.() ?? false);
+    return this.status === "ready" && this.mode === "page" && this.viewport.width > 0 && this.sizes.length > 0 && !this.still;
   }
 
   private nextFrame(): void {
@@ -2086,6 +2094,34 @@ export class DocumentStore {
     return this.registry.prefs.bars;
   }
 
+  get toolbarEdge(): Edge {
+    return this.registry.prefs.toolbarPosition;
+  }
+
+  get still(): boolean {
+    return this.services.stillness?.() ?? false;
+  }
+
+  get foot(): number {
+    const { tool } = this;
+    const under = this.toolbarEdge === "bottom" && this.bars === "two" && this.mode === "page" && (this.sketching || tool === "highlight" || tool === "underline" || tool === "strikeout");
+    return TOP_INSET - this.inset + (under ? BAR.drop : 0);
+  }
+
+  makeRoom(atOnce = false): void {
+    const wanted = this.toolbarEdge === "top" ? TOP_INSET : 0;
+    if (this.easing !== null) this.services.cancel(this.easing);
+    this.easing = null;
+    if (this.inset === wanted) return;
+    const atTop = this.scroll.y <= 1 - this.inset;
+    const shows = wanted < this.inset ? this.scroll.y < 0 : atTop;
+    const still = atOnce || !shows || this.mode === "read" || this.status !== "ready";
+    const step = Math.sign(wanted - this.inset) * Math.max(1, Math.ceil(Math.abs(wanted - this.inset) * 0.28));
+    this.inset = still ? wanted : this.inset + step;
+    if (this.status === "ready" && this.mode === "page") this.moveTo({ x: this.scroll.x, y: atTop ? -this.inset : this.scroll.y });
+    if (this.inset !== wanted) this.easing = this.services.defer(() => this.makeRoom(), 16);
+  }
+
   toggleBars(): void {
     this.registry.savePrefs({ bars: this.bars === "one" ? "two" : "one" });
     this.changed();
@@ -2933,7 +2969,7 @@ export class DocumentStore {
     if (this.mode === "read") void this.setMode("page");
     const target = rectToView(this.layout(), page, rect);
     const { width, height } = this.viewport;
-    const away = target.y < this.scroll.y + this.inset + GAP || target.y + target.h > this.scroll.y + height - GAP;
+    const away = target.y < this.scroll.y + this.inset + GAP || target.y + target.h > this.scroll.y + height - this.foot - GAP;
     const aside = target.x < this.scroll.x + this.side || target.x + target.w > this.scroll.x + width;
     if (away || aside) this.scrollTo({ x: aside ? target.x + target.w / 2 - this.middle : this.scroll.x, y: away ? target.y - height / 3 : this.scroll.y });
     this.changed();
@@ -5691,6 +5727,9 @@ export class DocumentStore {
       case "pdf-viewer.insertBlank":
         await this.insertBlank(this.page);
         return true;
+      case "pdf-viewer.moveToolbar":
+        this.registry.placeToolbar(this.toolbarEdge === "top" ? "bottom" : "top");
+        return true;
       case "pdf-viewer.runOcr":
         await this.runOcr(this.page);
         return true;
@@ -5772,6 +5811,7 @@ export function mergePrefs(stored: unknown): Prefs {
     cover: typeof raw.cover === "boolean" ? raw.cover : DEFAULT_PREFS.cover,
     r2l: typeof raw.r2l === "boolean" ? raw.r2l : DEFAULT_PREFS.r2l,
     bars: raw.bars === "two" ? "two" : "one",
+    toolbarPosition: raw.toolbarPosition === "bottom" ? "bottom" : "top",
   };
 }
 
@@ -5833,6 +5873,7 @@ export class Registry {
         ]);
         this.prefs = mergePrefs(prefs);
         this.signatures = mergeSignatures(signatures);
+        for (const doc of this.docs.values()) doc.makeRoom(true);
         this.emit();
       })();
     }
@@ -5846,6 +5887,13 @@ export class Registry {
 
   get bindings(): Bindings {
     return this.prefs.shortcuts;
+  }
+
+  placeToolbar(edge: Edge): void {
+    if (this.prefs.toolbarPosition === edge) return;
+    this.savePrefs({ toolbarPosition: edge });
+    for (const doc of this.docs.values()) doc.makeRoom();
+    this.emit();
   }
 
   bindKey(id: string, chord: string | null): void {

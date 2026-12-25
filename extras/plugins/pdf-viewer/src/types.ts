@@ -1,3 +1,4 @@
+import type { Edge } from "./dock.ts";
 import type { TextLook } from "./typing.ts";
 import type { Cover } from "./lift.ts";
 import type { FindMatch, FindProgress, TileEvent } from "./client.ts";
@@ -126,6 +127,7 @@ export type Prefs = {
   cover: boolean;
   r2l: boolean;
   bars: "one" | "two";
+  toolbarPosition: Edge;
 };
 
 export type PickerFor = "mark" | "stroke" | "fill" | "selected";

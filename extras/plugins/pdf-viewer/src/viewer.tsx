@@ -467,7 +467,7 @@ export default function PdfViewer(props: Props, cx: ViewContext<Props>) {
       <div key="ground" class={`absolute inset-0 ${pane.corners} ${pane.fill}`} />
       {!comparing ? shown ? doc.mode === "read" ? <ReadMode doc={doc} /> : <PageCanvas doc={doc} mac={isMac()} onDrop={onDrop} /> : <DocumentStatus doc={doc} onOriginal={onOriginal} /> : null}
       {shown ? (
-        <Presence id="sidebar-host" open={sidebarVisible} kind="panel" at={{ x: 12 }} away={{ x: -(SIDEBAR_WIDTH + 12) }} class={`absolute top-[62px] bottom-3 w-[${px(SIDEBAR_WIDTH)}]`}>
+        <Presence id="sidebar-host" open={sidebarVisible} kind="panel" at={{ x: 12, y: doc.toolbarEdge === "top" ? 62 : 12 }} away={{ x: -(SIDEBAR_WIDTH + 12) }} class={`absolute h-[${px(Math.max(0, room.height - 74))}] w-[${px(SIDEBAR_WIDTH)}]`}>
           {sidebarVisible ? <Sidebar doc={doc} ui={ui} setUi={setUi} /> : null}
         </Presence>
       ) : null}
@@ -508,7 +508,7 @@ export default function PdfViewer(props: Props, cx: ViewContext<Props>) {
       <SheetStage open={sheetOpen} onPress={() => doc.blockCanvasPointer()} onDismiss={dismissSheet}>
         {sheet}
       </SheetStage>
-      {shown ? <TrailPill doc={doc} covered={covered} left={sidebarVisible ? SIDEBAR_WIDTH + 28 : 16} /> : null}
+      {shown ? <TrailPill doc={doc} covered={covered} left={sidebarVisible ? SIDEBAR_WIDTH + 28 : 16} lift={doc.toolbarEdge === "bottom" ? 62 : 12} /> : null}
       <ProblemPill doc={doc} covered={covered} />
       <StatusPill doc={doc} covered={covered} />
     </div>

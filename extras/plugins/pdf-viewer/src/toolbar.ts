@@ -64,7 +64,7 @@ export function menuHeight(density: Density, reading: boolean, creates = true): 
   const mini = density === "mini" ? 3 * MENU.row + MENU.rule : 0;
   const history = density === "roomy" ? 0 : 2 * MENU.row + MENU.rule;
   const layout = reading ? 0 : (hasScale(density) ? 0 : MENU.zoom) + MENU.label + MENU.rows + 3 * MENU.row + MENU.rule;
-  return mini + tools * MENU.row + (tools ? MENU.rule : 0) + history + (creates ? 4 : 3) * MENU.row + MENU.rule + layout + MENU.label + MENU.papers + MENU.rule + 4 * MENU.row + MENU.edges;
+  return mini + tools * MENU.row + (tools ? MENU.rule : 0) + history + (creates ? 4 : 3) * MENU.row + MENU.rule + layout + MENU.label + MENU.papers + MENU.rule + MENU.rows + 4 * MENU.row + MENU.edges;
 }
 
 export function hasScale(density: Density): boolean {

@@ -89,6 +89,10 @@
         "title": "Insert Blank PDF Page"
       },
       {
+        "id": "pdf-viewer.moveToolbar",
+        "title": "Move PDF Toolbar to the Other Edge"
+      },
+      {
         "id": "pdf-viewer.runOcr",
         "title": "Run Offline OCR on Page"
       }

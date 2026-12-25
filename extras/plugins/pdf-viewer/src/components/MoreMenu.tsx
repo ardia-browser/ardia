@@ -1,5 +1,6 @@
 import { Icon, ScrollView } from "ardia/widgets";
 import { PAPER, TOOL_FACE, keysLabel, percent } from "../look.ts";
+import type { Edge } from "../dock.ts";
 import { labelFor } from "../shortcuts.ts";
 import type { DocumentStore } from "../store.ts";
 import { hasScale, hiddenTools, menuHeight } from "../toolbar.ts";
@@ -17,6 +18,11 @@ const ROWS: Array<{ id: RowSetting; label: string }> = [
   { id: 2, label: "2" },
   { id: 4, label: "4" },
   { id: 8, label: "8" },
+];
+
+const EDGES: Array<{ id: Edge; label: string }> = [
+  { id: "top", label: "Top" },
+  { id: "bottom", label: "Bottom" },
 ];
 
 export function PaperDot(props: { paper: Paper; active: boolean }) {
@@ -99,6 +105,10 @@ export function MoreMenu(props: { doc: DocumentStore; density: Density; mac: boo
       {reading ? null : <MenuRow id="menu-insert-blank" icon="doc.badge.plus" label="Insert Blank Page" onClick={leave(() => void doc.insertBlank(doc.page))} />}
       <MenuRow id="menu-ocr" icon="text.viewfinder" label="Recognize Text on This Page" onClick={leave(() => void doc.runOcr(doc.page))} />
       <MenuRow id="menu-export" icon="doc.plaintext" label="Export as Markdown…" onClick={leave(() => void doc.exportMarkdown())} />
+      <div class="flex flex-row items-center shrink-0 h-[34px] pl-2 pr-1">
+        <div class={`flex-1 ${TEXT.body}`}>Toolbar</div>
+        <SegmentedControl id="menu-toolbar" value={doc.toolbarEdge} choices={EDGES} width={128} onSelect={(edge) => leave(() => doc.registry.placeToolbar(edge))()} />
+      </div>
       <MenuRow id="menu-shortcuts" icon="keyboard" label="Keyboard Shortcuts" detail={keys("shortcuts")} onClick={leave(props.onShortcuts)} />
       <MenuRow id="menu-original" icon="doc.on.doc" label="Use the Original Viewer" onClick={leave(props.onOriginal)} />
     </div>

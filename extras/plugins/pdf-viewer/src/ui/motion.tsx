@@ -87,7 +87,7 @@ export function Glide(props: { id: string; to: Place; motion: Motion; class?: st
   );
 }
 
-export function Presence(props: { id: string; open: boolean; kind?: Kind; at?: { x?: number; y?: number }; away?: { x?: number; y?: number }; class?: string; children?: unknown }, cx?: ViewContext<unknown>) {
+export function Presence(props: { id: string; open: boolean; kind?: Kind; at?: { x?: number; y?: number }; away?: { x?: number; y?: number }; motion?: Motion; class?: string; children?: unknown }, cx?: ViewContext<unknown>) {
   const { id, open } = props;
   const kind = props.kind ?? "enter";
   const kept = cx ? memoryOf(cx).kept : new Map<string, Kept>();
@@ -109,7 +109,7 @@ export function Presence(props: { id: string; open: boolean; kind?: Kind; at?: {
     before.leaving = setTimeout(leave, LEAVE_MS[kind]);
   }
   const place = { ...props.at, ...(open ? {} : props.away) };
-  const motion = open ? MOTION[kind] : { enter: MOTION.leave, morph: MOTION.swap, panel: MOTION.panel, unfold: MOTION.unfold }[kind];
+  const motion = props.motion ?? (open ? MOTION[kind] : { enter: MOTION.leave, morph: MOTION.swap, panel: MOTION.panel, unfold: MOTION.unfold }[kind]);
   return (
     <Glide id={id} to={{ ...place, opacity: open ? 1 : 0 }} motion={motion} class={props.class}>
       {open ? props.children : kept.get(id)?.node ?? null}
@@ -187,12 +187,13 @@ export function Chevron(props: { id: string; up: boolean; size: number }, cx?: V
   return <Canvas class={`shrink-0 size-[${px(size)}]`} commands={[{ type: "polyline", points: [spot(-0.36, -0.18), spot(0, 0.18), spot(0.36, -0.18)], stroke: "foreground", width: 1.6 }]} />;
 }
 
-export function Tray(props: { id: string; open: boolean; width: number; children?: unknown }) {
-  const { open } = props;
+export function Tray(props: { id: string; open: boolean; up: boolean; width: number; children?: unknown }) {
+  const { open, up } = props;
+  const at = up ? { y: TRAY_SHADOW } : { y: BAR.drop - BAR.height };
   return (
-    <div class={`absolute top-[${px(BAR.height)}] left-0 right-0 flex flex-row justify-center`}>
+    <div class={`absolute ${up ? "bottom" : "top"}-[${px(BAR.height)}] left-0 right-0 flex flex-row justify-center`}>
       <Glide id={`${props.id}-fold`} to={{ height: open ? BAR.drop + TRAY_SHADOW : 0 }} motion={MOTION.unfold} class={`relative shrink-0 overflow-hidden w-[${px(props.width)}]`}>
-        <Presence id={props.id} open={open} kind="unfold" at={{ y: BAR.drop - BAR.height }} away={{ y: -BAR.height }} class="absolute left-0 right-0 flex flex-row justify-center">
+        <Presence id={props.id} open={open} kind="unfold" at={at} away={up ? at : { y: -BAR.height }} class="absolute left-0 right-0 flex flex-row justify-center">
           {props.children}
         </Presence>
       </Glide>

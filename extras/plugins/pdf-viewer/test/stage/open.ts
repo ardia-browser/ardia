@@ -139,11 +139,12 @@ export async function openStage(options: Options = {}) {
     tree: () => tree,
     nodes: () => placedNodes(tree),
     has: (key: string) => placedNodes(tree).some(({ node }) => node.key === key),
-    async press(key: string) {
+    async press(key: string, between: () => void = () => {}) {
       const target = find(key);
       if (!target) throw new Error(`${key} isn't on screen`);
       const chain = [target.node, ...[...target.path].reverse()];
       for (const node of chain) (node.props.onMouseDown as ((event: unknown) => void) | undefined)?.({ x: 1, y: 1, clickCount: 1, modifiers: {} });
+      between();
       for (const node of chain) (node.props.onClick as ((event: unknown) => void) | undefined)?.({ x: 1, y: 1, modifiers: {} });
       await sync();
     },

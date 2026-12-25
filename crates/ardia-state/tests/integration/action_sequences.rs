@@ -1,6 +1,4 @@
-use crate::common::{
-    T0, World, check_invariants, lost_for_good, pages_taken_from_the_front, reloaded,
-};
+use crate::common::{World, check_invariants, lost_for_good, pages_taken_from_the_front, reloaded};
 use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfileLane};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::docks::{DockEdge, DockOp};
@@ -451,27 +449,47 @@ fn closed_entries(s: &BrowserState) -> Vec<EntryId> {
         .collect()
 }
 
-fn unused_ids(s: &BrowserState) -> IdGen {
-    let saved = format!("{}{:?}", s.session_json(), s.closed);
-    let launch = (0..)
-        .map(|n| format!("moved{n}"))
-        .find(|launch| {
-            let used = format!("-{launch}-");
-            !saved.contains(&used) && !s.groups.keys().any(|g| g.as_str().contains(&used))
-        })
-        .expect("an unused launch name");
-    IdGen::with_launch(launch)
-}
-
-fn rearranged_as_after(s: &BrowserState, op: &Op) -> Option<Action> {
-    let moved = action(s, op)?;
-    let from = Arrangement::touched_by(s, &moved)?;
-    let (after, _) = s.reduce(moved, T0, &unused_ids(s)).ok()?;
-    let to = from.current(&after)?;
-    (from.same_tabs(&to) && from != to).then(|| Action::Rearrange {
-        from: Box::new(from),
-        to: Box::new(to),
-    })
+fn run_op<E>(
+    w: &mut World,
+    op: &Op,
+    mut run: impl FnMut(&mut World, Action, bool) -> Result<bool, E>,
+) -> Result<(), E> {
+    if let Op::Rearrange(moved_op) = op {
+        let Some(moved) = action(&w.state, moved_op) else {
+            return Ok(());
+        };
+        let from = Arrangement::touched_by(&w.state, &moved);
+        if !run(w, moved, false)? {
+            return Ok(());
+        }
+        let Some(from) = from else {
+            return Ok(());
+        };
+        let Some(to) = from.current(&w.state) else {
+            return Ok(());
+        };
+        if !from.same_tabs(&to) || from == to {
+            return Ok(());
+        }
+        let undo = Action::Rearrange {
+            from: Box::new(to.clone()),
+            to: Box::new(from.clone()),
+        };
+        if !run(w, undo, false)? {
+            return Ok(());
+        }
+        let redo = Action::Rearrange {
+            from: Box::new(from),
+            to: Box::new(to),
+        };
+        let _ = run(w, redo, false)?;
+        return Ok(());
+    }
+    let Some(action) = action(&w.state, op) else {
+        return Ok(());
+    };
+    let _ = run(w, action, matches!(op, Op::RestoreCrafted(..)))?;
+    Ok(())
 }
 
 fn tidied_into(s: &BrowserState, group: &GroupId, turn: u8, pins: bool) -> Option<Tidied> {
@@ -1004,7 +1022,7 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
                 moved,
             }
         }
-        Op::Rearrange(op) => rearranged_as_after(s, op)?,
+        Op::Rearrange(_) => return None,
         Op::UntidyTabs(g, turn, pins) => Action::UntidyTabs {
             tidied: tidied_into(s, &pick(&p.groups, *g)?, *turn, *pins)?,
         },
@@ -1042,110 +1060,121 @@ proptest! {
 fn keeps_the_state_consistent(ops: &[Op]) -> Result<(), TestCaseError> {
     let mut w = World::new();
     w.open();
-    for (step, op) in ops.iter().enumerate() {
-        let Some(action) = action(&w.state, op) else {
-            continue;
-        };
-        let before = w.state.session_json();
-        let shown = format!("{action:?}");
-        let asked = (w.state.clone(), action.clone());
-        let held = step.is_multiple_of(2).then(|| {
-            let tabs: Vec<_> = w
-                .state
-                .tabs
-                .iter()
-                .map(|(id, tab)| (id.clone(), (**tab).clone()))
-                .collect();
-            (w.state.clone(), tabs)
-        });
-        let restored_into = match &action {
-            Action::RestoreLayout { window, .. }
-                if matches!(op, Op::RestoreCrafted(..))
-                    && !has_split_unpinned_group(&w.state, window) =>
-            {
-                Some(window.clone())
-            }
-            _ => None,
-        };
-        match w.try_act(action) {
-            Ok(_) => {
-                check_invariants(&w.state);
-                let (was, action) = &asked;
-                let lost = lost_for_good(was, action, &w.state, w.now);
-                prop_assert!(lost.is_empty(), "{} lost {:?} for good", shown, lost);
-                let taken = pages_taken_from_the_front(was, &w.state);
-                prop_assert!(
-                    taken.is_empty(),
-                    "{} took {:?} from the front",
-                    shown,
-                    taken
-                );
-                if let Action::ClearUnpinned { window } = action
-                    && was.cleared.get(window) != w.state.cleared.get(window)
-                    && let Some(cleared) = w.state.cleared.get(window)
-                    && cleared.entries.iter().any(|e| e.tab_id == cleared.selected)
-                    && let Some(replacement) = &cleared.replacement
+    let mut step = 0usize;
+    for op in ops {
+        run_op(&mut w, op, |w, action, crafted| {
+            let check_snapshot = step.is_multiple_of(2);
+            step += 1;
+            let before = w.state.session_json();
+            let shown = format!("{action:?}");
+            let asked = (w.state.clone(), action.clone());
+            let held = check_snapshot.then(|| {
+                let tabs: Vec<_> = w
+                    .state
+                    .tabs
+                    .iter()
+                    .map(|(id, tab)| (id.clone(), (**tab).clone()))
+                    .collect();
+                (w.state.clone(), tabs)
+            });
+            let restored_into = match &action {
+                Action::RestoreLayout { window, .. }
+                    if crafted && !has_split_unpinned_group(&w.state, window) =>
                 {
-                    let mut undone = World {
-                        state: w.state.clone(),
-                        ids: IdGen::with_launch("undo"),
-                        now: w.now,
-                    };
-                    if undone
-                        .try_act(Action::UndoClear {
-                            window: window.clone(),
-                        })
-                        .is_ok()
+                    Some(window.clone())
+                }
+                _ => None,
+            };
+            let applied = match w.try_act(action) {
+                Ok(_) => {
+                    check_invariants(&w.state);
+                    let (was, action) = &asked;
+                    let lost = lost_for_good(was, action, &w.state, w.now);
+                    prop_assert!(lost.is_empty(), "{} lost {:?} for good", shown, lost);
+                    let taken = pages_taken_from_the_front(was, &w.state);
+                    prop_assert!(
+                        taken.is_empty(),
+                        "{} took {:?} from the front",
+                        shown,
+                        taken
+                    );
+                    if let Action::ClearUnpinned { window } = action
+                        && was.cleared.get(window) != w.state.cleared.get(window)
+                        && let Some(cleared) = w.state.cleared.get(window)
+                        && cleared.entries.iter().any(|e| e.tab_id == cleared.selected)
+                        && let Some(replacement) = &cleared.replacement
                     {
-                        check_invariants(&undone.state);
-                        prop_assert!(
-                            !undone.state.tabs.contains_key(replacement),
-                            "undoing {} left its New Tab open",
+                        let mut undone = World {
+                            state: w.state.clone(),
+                            ids: IdGen::with_launch("undo"),
+                            now: w.now,
+                        };
+                        if undone
+                            .try_act(Action::UndoClear {
+                                window: window.clone(),
+                            })
+                            .is_ok()
+                        {
+                            check_invariants(&undone.state);
+                            prop_assert!(
+                                !undone.state.tabs.contains_key(replacement),
+                                "undoing {} left its New Tab open",
+                                shown
+                            );
+                        }
+                    }
+                    if let Action::Rearrange { to, .. } = action
+                        && !w.state.settings.share_tabs_across_windows
+                        && !arranges_a_split_across_groups(&w.state, to)
+                    {
+                        let landed = to.current(&w.state);
+                        prop_assert_eq!(
+                            landed.as_ref(),
+                            Some(&**to),
+                            "{} missed its target",
                             shown
                         );
                     }
+                    if let Some(window) = restored_into
+                        && !has_split_across_groups(&w.state, &window)
+                    {
+                        prop_assert!(
+                            !has_split_unpinned_group(&w.state, &window)
+                                || no_order_keeps_groups_whole(&w.state, &window),
+                            "{} cut a group in two",
+                            shown
+                        );
+                    }
+                    true
                 }
-                if let Action::Rearrange { to, .. } = action
-                    && !w.state.settings.share_tabs_across_windows
-                    && !arranges_a_split_across_groups(&w.state, to)
-                {
-                    let landed = to.current(&w.state);
-                    prop_assert_eq!(landed.as_ref(), Some(&**to), "{} missed its target", shown);
-                }
-                if let Some(window) = restored_into
-                    && !has_split_across_groups(&w.state, &window)
-                {
-                    prop_assert!(
-                        !has_split_unpinned_group(&w.state, &window)
-                            || no_order_keeps_groups_whole(&w.state, &window),
-                        "{} cut a group in two",
+                Err(_) => {
+                    prop_assert_eq!(
+                        &w.state.session_json(),
+                        &before,
+                        "{} failed but changed the state",
                         shown
                     );
+                    false
                 }
+            };
+            if let Some((held, tabs)) = held {
+                prop_assert_eq!(
+                    &held.session_json(),
+                    &before,
+                    "{} changed a snapshot taken before it",
+                    shown
+                );
+                prop_assert!(
+                    held.tabs
+                        .iter()
+                        .map(|(id, tab)| (id, &**tab))
+                        .eq(tabs.iter().map(|(id, tab)| (id, tab))),
+                    "{} changed a tab in a snapshot taken before it",
+                    shown
+                );
             }
-            Err(_) => prop_assert_eq!(
-                &w.state.session_json(),
-                &before,
-                "{} failed but changed the state",
-                shown
-            ),
-        }
-        if let Some((held, tabs)) = held {
-            prop_assert_eq!(
-                &held.session_json(),
-                &before,
-                "{} changed a snapshot taken before it",
-                shown
-            );
-            prop_assert!(
-                held.tabs
-                    .iter()
-                    .map(|(id, tab)| (id, &**tab))
-                    .eq(tabs.iter().map(|(id, tab)| (id, tab))),
-                "{} changed a tab in a snapshot taken before it",
-                shown
-            );
-        }
+            Ok(applied)
+        })?;
     }
     let once = reloaded(&w.state, w.now + 1);
     check_invariants(&once);
@@ -1190,9 +1219,9 @@ fn restores_each_window_unchanged(ops: &[Op]) -> Result<(), TestCaseError> {
         .iter()
         .filter(|op| !matches!(op, Op::RestoreCrafted(..)))
     {
-        if let Some(action) = action(&w.state, op) {
-            let _ = w.try_act(action);
-        }
+        let _ = run_op(&mut w, op, |w, action, _| {
+            Ok::<_, std::convert::Infallible>(w.try_act(action).is_ok())
+        });
     }
     let windows: Vec<WindowId> = w
         .state
@@ -1473,19 +1502,19 @@ fn every_generated_action_changes_the_saved_session() {
         let mut w = World::new();
         w.open();
         for op in &ops {
-            let Some(action) = action(&w.state, op) else {
-                continue;
-            };
-            let watched = generated_name(&action)
-                .filter(|name| unseen.contains(name))
-                .map(|name| (name, w.state.session_json()));
-            let applied = w.try_act(action).is_ok();
-            if let Some((name, before)) = watched
-                && applied
-                && w.state.session_json() != before
-            {
-                unseen.remove(name);
-            }
+            let _ = run_op(&mut w, op, |w, action, _| {
+                let watched = generated_name(&action)
+                    .filter(|name| unseen.contains(name))
+                    .map(|name| (name, w.state.session_json()));
+                let applied = w.try_act(action).is_ok();
+                if let Some((name, before)) = watched
+                    && applied
+                    && w.state.session_json() != before
+                {
+                    unseen.remove(name);
+                }
+                Ok::<_, std::convert::Infallible>(applied)
+            });
         }
     }
     assert!(
@@ -1942,4 +1971,55 @@ fn deleting_a_profile_two_windows_show_through_one_mirrored_tile_moves_both_off_
     for window in [&first, &second] {
         assert_ne!(w.state.windows[window].profile_id, profile);
     }
+}
+
+#[test]
+fn rearranging_after_a_move_out_of_a_split_lands_on_its_target() {
+    use Op::*;
+    let setup = [
+        SplitBeside(77, 3),
+        NewTab(226, true, None, true),
+        OpenWindow(0, false),
+        SplitPane(72, 2),
+        Pin(41, 1),
+        DropPinnedRows(vec![236, 153, 38], None),
+    ];
+    let step = Rearrange(Box::new(Move(81, 91, 156)));
+    let mut full = setup.to_vec();
+    full.push(step.clone());
+    replay(&full);
+
+    let mut w = World::new();
+    w.open();
+    for op in &setup {
+        let _ = run_op(&mut w, op, |w, action, _| {
+            Ok::<_, std::convert::Infallible>(w.try_act(action).is_ok())
+        });
+    }
+    let Some(Action::MoveTab { tab, .. }) = action(&w.state, &Move(81, 91, 156)) else {
+        panic!("expected a tab move");
+    };
+    assert!(
+        w.state.split_of(tab.as_str()).is_some(),
+        "the moved tab starts inside a split"
+    );
+    let mut rearranges = 0usize;
+    let _ = run_op(&mut w, &step, |w, action, _| {
+        let target = match &action {
+            Action::Rearrange { to, .. } => Some((**to).clone()),
+            _ => None,
+        };
+        let applied = w.try_act(action).is_ok();
+        assert!(applied, "every step of move, undo and redo succeeds");
+        if let Some(expected) = target {
+            rearranges += 1;
+            assert_eq!(expected.current(&w.state), Some(expected));
+        }
+        Ok::<_, std::convert::Infallible>(applied)
+    });
+    assert!(
+        w.state.split_of(tab.as_str()).is_none(),
+        "the move took the tab out of its split"
+    );
+    assert_eq!(rearranges, 2, "both undo and redo rearranged the sidebar");
 }

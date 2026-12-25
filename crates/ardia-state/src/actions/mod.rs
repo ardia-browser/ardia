@@ -698,6 +698,7 @@ impl<'a> Tx<'a> {
                         && let Some(at) = at
                     {
                         t.page.request(&at);
+                        t.live.progress = 0.0;
                     }
                 })
                 .map(|_| ()),
@@ -708,6 +709,7 @@ impl<'a> Tx<'a> {
                 .edit_tab(&tab, Topics::LIVE, true, |t| {
                     if t.page.has_page() {
                         t.page.renew();
+                        t.live.progress = 0.0;
                     }
                 })
                 .map(|_| ()),

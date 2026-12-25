@@ -441,8 +441,10 @@ fn sharing_saved_without_an_install_id_reads_as_off_and_turning_on_keeps_the_id(
     ardia_telemetry::set_sharing(false, SharingSource::Settings, None);
     ardia_telemetry::set_sharing(true, SharingSource::Settings, None);
     assert_eq!(client.shown().install_id, Some(first.clone()));
+    client.save_fields(Map::from_iter([("crashCursor".to_owned(), json!(1))]));
     let replaced = client.replace_install_id();
     assert_ne!(replaced, first);
+    assert!(client.saved_number("crashCursor") > Some(1));
     assert!(client.is_sharing());
     stop();
 }

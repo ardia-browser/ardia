@@ -1047,6 +1047,7 @@ impl Client {
         patch.shift_remove("watchEndedNotice");
         patch.insert("sharing".into(), json!(keeps_sharing));
         patch.insert("installId".into(), json!(install_id));
+        patch.insert("crashCursor".into(), json!(now_ms()));
         patch.insert(
             "sessionId".into(),
             if had_session {

@@ -52,7 +52,7 @@ pub fn report_new(
     sent.accepted
 }
 
-pub(super) fn sharing_since(client: &Client) -> Option<i64> {
+pub fn sharing_since(client: &Client) -> Option<i64> {
     let since = client.saved_number("crashCursor");
     if since.is_none() {
         client.save_fields(Map::from_iter([(

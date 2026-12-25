@@ -15,7 +15,7 @@ pub fn quiet_unless_counting() -> Option<crate::counts::CountingNothing> {
 
 pub struct Started {
     pub client: Arc<crate::Client>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     _serial: MutexGuard<'static, ()>,
     _scope: Option<crate::scope::Entered>,
 }
@@ -31,6 +31,27 @@ impl Drop for Started {
         crate::client::stop();
         COUNTING_HERE.with(|here| here.set(false));
     }
+}
+
+impl Started {
+    pub fn restart(&mut self) {
+        self.client = client_in(self.dir.path());
+    }
+}
+
+fn client_in(dir: &std::path::Path) -> Arc<crate::Client> {
+    let (client, _) = crate::client::start(crate::Config {
+        data_dir: dir.to_path_buf(),
+        info: crate::AppInfo {
+            isolated: true,
+            ..crate::AppInfo::default()
+        },
+        url: None,
+        poster: None,
+        continuing: true,
+        launch_props: Map::new(),
+    });
+    client
 }
 
 pub fn serial() -> MutexGuard<'static, ()> {
@@ -58,21 +79,11 @@ pub fn start_shared(sharing: bool) -> Started {
             json!({"version": 2, "sharing": sharing, "installId": "11111111-2222-4333-8444-555555555555", "decidedAt": 1, "askDoneAt": 1, "epoch": "app-test-period"}).to_string(),
         )
         .expect("doc");
-    let (client, _) = crate::client::start(crate::Config {
-        data_dir: dir.path().to_path_buf(),
-        info: crate::AppInfo {
-            isolated: true,
-            ..crate::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: Map::new(),
-    });
+    let client = client_in(dir.path());
     let _ = crate::counts::take(crate::consent_now().as_ref());
     Started {
         client,
-        _dir: dir,
+        dir,
         _serial: serial,
         _scope: None,
     }

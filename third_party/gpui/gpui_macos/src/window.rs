@@ -1387,6 +1387,7 @@ impl MacWindowState {
             return;
         }
         self.attach_display_link(window_state);
+        fetch_landing::start_without_link(self, window_state);
         schedule_link_detach(self, window_state);
     }
 
@@ -1410,6 +1411,7 @@ impl MacWindowState {
         );
         if !attached {
             self.attach_display_link(window_state);
+            fetch_landing::serve_without_link(self, window_state);
         }
         schedule_link_detach(self, window_state);
     }
@@ -1776,6 +1778,7 @@ fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
             if let Some(source) = source {
                 source.wake().log_err();
             }
+            fetch_landing::serve_without_link(state, window_state);
         }
     }
 }
@@ -5618,6 +5621,7 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
     } else {
         lock.exit_gesture_mode();
         lock.stop_display_link();
+        lock.commit_request.withdraw_stand_in();
         lock.park_drawables();
         drop(lock);
     }
@@ -6471,6 +6475,7 @@ extern "C" fn step(view: *mut c_void) {
     if idle && let FrameSource::DisplayLink(Some(source)) = &mut lock.frame_source {
         source.pause();
     }
+    fetch_landing::serve_without_link(&mut lock, &window_state);
     let park = idle && lock.idle_park_task.is_none();
     drop(lock);
     if park {
@@ -6686,6 +6691,7 @@ fn metal_frame(
             commit_request::LinkCommit::None => false,
         }
     };
+    fetch_landing::serve_without_link(&mut lock, window_state);
     drop(lock);
     if recommit {
         schedule_commit_display(window_state);

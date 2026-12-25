@@ -916,7 +916,7 @@ impl AppCoordinator {
         })
     }
 
-    fn webkit_notify_reply(&self, tab: &TabId, detail: Value) {
+    pub(super) fn webkit_notify_reply(&self, tab: &TabId, detail: Value) {
         services::run(tab, None, &reply_script(&detail), None);
     }
 
@@ -929,7 +929,7 @@ impl AppCoordinator {
         ))
     }
 
-    fn webkit_page_site(&self, tab: &TabId) -> Option<String> {
+    pub(super) fn webkit_page_site(&self, tab: &TabId) -> Option<String> {
         services::page_url(tab).and_then(|url| url_origin(&url))
     }
 
@@ -967,14 +967,7 @@ impl AppCoordinator {
             if c.webkit_page_site(&tab).as_deref() != Some(origin.as_str()) {
                 return;
             }
-            let value = match site_answers::answer(&profile, &origin, NOTIFICATIONS) {
-                Some(true) => "granted",
-                Some(false) => "denied",
-                None => "default",
-            };
-            log::debug!("{tab} shares notification permission {value} for {origin}");
             c.webkit_answers_changed(&profile, &origin);
-            c.webkit_notify_reply(&tab, json!({ "type": "permission", "value": value }));
         });
     }
 

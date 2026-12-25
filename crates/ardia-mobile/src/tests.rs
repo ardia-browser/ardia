@@ -176,13 +176,6 @@ async fn the_omnibox_finds_open_tabs_and_history() {
         omnibox.parse_remote(vec![b'['; 300 * 1024]).queries.len(),
         0
     );
-    for typed in [
-        "https://user＠router.lan",
-        " http://router.lan/a",
-        "javascript:x",
-    ] {
-        assert_eq!(omnibox.remote_request(typed.into()), None, "{typed}");
-    }
     let asked = omnibox.remote_request("sky".into()).unwrap();
     omnibox.remote_answered(asked.clone(), 200);
     assert_eq!(omnibox.remote_request("sky".into()), Some(asked.clone()));

@@ -1322,3 +1322,43 @@ fn reordering_again_leaves_splits_on_two_groups_where_they_are() {
         assert_eq!(w.order(&win), arranged);
     }
 }
+
+#[test]
+fn a_restored_pinned_group_stays_together_even_when_its_tabs_are_interleaved() {
+    let mut w = World::new();
+    let win = w.open();
+    let layout = SavedLayout {
+        tabs: vec![
+            grouped("a.example", 0),
+            grouped("b.example", 1),
+            grouped("c.example", 0),
+        ],
+        groups: vec![
+            LayoutGroup {
+                name: "First".into(),
+                pinned: true,
+                ..LayoutGroup::default()
+            },
+            LayoutGroup {
+                name: "Second".into(),
+                pinned: true,
+                ..LayoutGroup::default()
+            },
+        ],
+        ..SavedLayout::default()
+    };
+    let made = restore(&mut w, &win, layout, true)
+        .layout
+        .expect("restored");
+    check_invariants(&w.state);
+    let order = w.order(&win);
+    let first = order
+        .iter()
+        .position(|id| id == &made.tabs[0])
+        .expect("first tab");
+    let third = order
+        .iter()
+        .position(|id| id == &made.tabs[2])
+        .expect("third tab");
+    assert_eq!(first.abs_diff(third), 1, "pinned group stays contiguous");
+}

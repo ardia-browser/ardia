@@ -596,7 +596,7 @@ impl Tx<'_> {
             .s
             .groups
             .values()
-            .filter(|g| g.window_id == *window && !g.pinned)
+            .filter(|g| g.window_id == *window)
             .all(|g| together(&mut g.tab_ids.iter()));
         let splits_together = self
             .s

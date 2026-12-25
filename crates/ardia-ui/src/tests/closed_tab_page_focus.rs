@@ -487,6 +487,19 @@ fn leaving_bookmarks_gives_the_keyboard_to_the_next_page(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_control_that_lets_go_of_the_keyboard_while_on_screen_leaves_it_with_nothing(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _) = pages_with_views(cx, 1);
+    browser.new_tab(cx, "ardia://history");
+    frames(&browser, cx, retry_frames());
+    browser.click(cx, "page-search");
+    browser.update(cx, |_, window, cx| window.blur(cx));
+    frames(&browser, cx, retry_frames());
+    assert!(browser.update(cx, |_, window, cx| window.focused(cx).is_none()));
+}
+
+#[gpui::test]
 fn two_windows_each_give_the_keyboard_to_their_own_page(cx: &mut TestAppContext) {
     let windows = [0, 10].map(|first| pages_with_views_from(cx, first, 1));
     for (browser, tabs) in &windows {

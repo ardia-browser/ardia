@@ -509,17 +509,50 @@ fn walk(p: &Pair, steps: &[Step]) {
     assert!(copies(&p.a).is_empty(), "{steps:?}");
 }
 
+fn does_something(steps: &[Step]) -> bool {
+    steps.iter().enumerate().all(|(at, step)| {
+        let before = &steps[..at];
+        let needs = match step {
+            Step::ReceiverCloses | Step::ReceiverReadsAndSleeps => Some(Step::ReceiverSyncs),
+            Step::FileComesBack => Some(Step::FileGoesMissing),
+            _ => None,
+        };
+        before.last() != Some(step) && needs.is_none_or(|needed| before.contains(&needed))
+    })
+}
+
+fn clear(p: &Pair) {
+    sender_tabs(p).into_iter().for_each(|tab| close(&p.a, tab));
+    copies(&p.b).into_iter().for_each(|tab| close(&p.b, tab.id));
+    for mac in [&p.a, &p.b] {
+        let forget = Action::ClearRecentlyClosed { window: None };
+        mac.store.dispatch(forget).unwrap();
+    }
+    cycle(&[&p.a, &p.b]);
+    p.blobs()
+        .iter()
+        .for_each(|b| std::fs::remove_file(b).unwrap());
+    assert!(folder_files(&p.b.data.path().join(CACHE_FOLDER)).is_empty());
+}
+
 #[test]
 fn every_short_run_of_events_settles_with_no_file_lost_or_left_behind() {
+    let runs: Vec<[Step; 4]> = STEPS
+        .iter()
+        .flat_map(|a| STEPS.iter().map(move |b| (*a, *b)))
+        .flat_map(|(a, b)| STEPS.iter().map(move |c| [Step::SenderSyncs, a, b, *c]))
+        .filter(|steps| does_something(steps))
+        .collect();
+    assert!(runs.len() > 100, "{}", runs.len());
+    let share = runs.len().div_ceil(8);
     std::thread::scope(|threads| {
-        for first in STEPS {
+        for runs in runs.chunks(share) {
             threads.spawn(move || {
-                for second in STEPS {
-                    for third in STEPS {
-                        let p = pair();
-                        p.file("a.pdf", PDF);
-                        walk(&p, &[Step::SenderSyncs, first, second, third]);
-                    }
+                let p = pair();
+                p.file("a.pdf", PDF);
+                for steps in runs {
+                    walk(&p, steps);
+                    clear(&p);
                 }
             });
         }

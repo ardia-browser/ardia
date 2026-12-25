@@ -1,7 +1,8 @@
 # Ardia for Android
 
 The native app uses Compose, WebView and the Rust mobile core. The default build installs as Ardia Rust
-(`com.shivamhwp.ardiarust`) alongside Expo. The release workflow still ships Expo.
+(`com.shivamhwp.ardiarust`), beside the released app. `android-release.yml` ships this app as
+`com.ardia.browser.android`, in place of the older Expo app.
 
 ## Build
 

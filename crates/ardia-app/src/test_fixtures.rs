@@ -223,3 +223,31 @@ mod tests {
         );
     }
 }
+
+#[cfg(unix)]
+pub(crate) mod programs {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    fn in_a_child(script: &str, path: &Path, input: &[u8]) {
+        let mut child = Command::new("sh")
+            .args(["-c", script, "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let mut stdin = child.stdin.take().expect("its input");
+        stdin.write_all(input).expect("write");
+        drop(stdin);
+        assert!(child.wait().expect("wait").success(), "{script}");
+    }
+
+    pub(crate) fn write(path: &Path, body: &str) {
+        in_a_child(r#"cat > "$1" && chmod 755 "$1""#, path, body.as_bytes());
+    }
+
+    pub(crate) fn append(path: &Path, bytes: &[u8]) {
+        in_a_child(r#"cat >> "$1""#, path, bytes);
+    }
+}

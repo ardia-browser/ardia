@@ -158,11 +158,12 @@ pub(crate) mod programs {
     }
 
     pub(crate) fn run_script(interpreter: &Path, script: &Path) -> Program {
-        let child = Command::new(interpreter)
-            .arg(script)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn");
+        let child = crate::spawn::spawn(
+            Command::new(interpreter)
+                .arg(script)
+                .stdin(std::process::Stdio::piped()),
+        )
+        .expect("spawn");
         program(child)
     }
 
@@ -195,11 +196,7 @@ pub(crate) mod programs {
 
     pub(crate) fn run(path: &Path) -> Program {
         use std::os::unix::process::CommandExt;
-        let child = Command::new(path)
-            .arg0("sleep")
-            .arg("60")
-            .spawn()
-            .expect("spawn");
+        let child = crate::spawn::spawn(Command::new(path).arg0("sleep").arg("60")).expect("spawn");
         program(child)
     }
 }
@@ -523,20 +520,11 @@ fn hashing_refuses_special_unlinked_and_oversized_files() {
 
 #[test]
 fn repeated_linux_peer_resolution_hits_digest_cache() {
-    use std::io::Write;
     use std::time::Instant;
 
     let dir = tempfile::tempdir().expect("dir");
     let path = programs::install(dir.path());
-    let mut padded = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .expect("open");
-    let block = vec![0x90u8; 1024 * 1024];
-    for _ in 0..32 {
-        padded.write_all(&block).expect("pad");
-    }
-    drop(padded);
+    crate::test_fixtures::programs::append(&path, &vec![0x90u8; 32 << 20]);
 
     let running = programs::run(&path);
     use ardia_fs::settled_times::{FILE_TIME_STEP, clock::after_the_last_change};

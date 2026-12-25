@@ -5,6 +5,7 @@ mod cloud_folders;
 pub mod commits;
 mod cycle_crash;
 mod drive;
+pub mod file_exchange;
 mod folder_news;
 pub mod host;
 pub mod keys;
@@ -1840,7 +1841,7 @@ impl SyncEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let mut round = adapters::local_files::Round::new(self.local_files(vault));
+        let mut round = file_exchange::Round::new(self.local_files(vault));
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);

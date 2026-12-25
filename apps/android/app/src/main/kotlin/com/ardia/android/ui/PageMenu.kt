@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +34,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -56,7 +57,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
@@ -216,18 +220,20 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                     TonalAction(ArdiaSymbols.squareAndArrowUp, "Share", Modifier.weight(1f)) {
                         dismiss { shareLink(context, url, state.title) }
                     }
-                    TonalAction(ArdiaSymbols.docOnDoc, "Copy", Modifier.weight(1f)) {
+                    TonalAction(
+                        ArdiaSymbols.docOnDoc,
+                        "Copy",
+                        Modifier.weight(1f),
+                        alternate = TonalAlternate(PageMenuWords.COPY_MARKDOWN) {
+                            copyLink(context, url, tab.isPrivate, markdownTitle = state.title)
+                            feedback = "Link Copied"
+                        },
+                    ) {
                         copyLink(context, url, tab.isPrivate)
                         feedback = "Link Copied"
                     }
                 }
                 MenuGroup {
-                    item {
-                        MenuRow(ArdiaSymbols.docOnDoc, PageMenuWords.COPY_MARKDOWN) {
-                            copyLink(context, url, tab.isPrivate, markdownTitle = state.title)
-                            feedback = "Link Copied"
-                        }
-                    }
                     item { MenuRow(ArdiaSymbols.plus, if (tab.isPrivate) "New Incognito Tab" else "New Tab") { dismiss { browser.newTabLike(tab) } } }
                     if (!tab.isPrivate) item { MenuRow(ArdiaSymbols.eyes, "New Incognito Tab") { dismiss(browser::newIncognitoTab) } }
                     if (page != null && TranslationConsent.offered(url)) {
@@ -318,18 +324,47 @@ private fun paneTransition(forward: Boolean, reduceMotion: Boolean): ContentTran
         (slideOutHorizontally(BrowserMotion.snap.spec()) { -it * direction / 3 } + exit)
 }
 
+internal class TonalAlternate(val title: String, val onClick: () -> Unit)
+
 @Composable
-internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 72.dp),
-        shape = Corners.field,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Symbol(vector, size = 22.dp)
-            Text(label, style = MaterialType.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, alternate: TonalAlternate? = null, onClick: () -> Unit) {
+    val colors = ButtonDefaults.filledTonalButtonColors()
+    val haptics = LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .clip(Corners.field)
+                .background(if (enabled) colors.containerColor else colors.disabledContainerColor)
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onLongClickLabel = alternate?.title,
+                    onLongClick = alternate?.let {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menu = true
+                        }
+                    },
+                    onClick = onClick,
+                )
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+        ) {
+            val ink = if (enabled) colors.contentColor else colors.disabledContentColor
+            Symbol(vector, size = 22.dp, tint = ink)
+            Text(label, style = MaterialType.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (alternate != null) {
+            ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                menuItem(text = { Text(alternate.title) }, leadingIcon = { Symbol(vector) }, onClick = {
+                    menu = false
+                    alternate.onClick()
+                })
+            }
         }
     }
 }

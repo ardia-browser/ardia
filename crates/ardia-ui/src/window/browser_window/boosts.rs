@@ -1,0 +1,445 @@
+use ardia_state::Action;
+use ardia_state::boosts::{SiteBoost, canonical_origin};
+use ardia_theme::{ProfileColor, ThemeMode};
+use gpui::{AnyElement, Context, Entity, Window};
+
+use crate::boosts::{
+    BoostCodeTab, BoostMsg, BoostTray, active_theme_or_default, can_boost_tab, clamp_zap_intensity,
+    render_overlay, snippet_for, step_size_pct,
+};
+use crate::host::{BoostCommand, HostCommand};
+use crate::primitives::text_input::{InputEvent, TextInput};
+use crate::window::chrome::Chrome;
+use crate::window::layout::Rect;
+
+use super::BrowserWindowView;
+
+impl BrowserWindowView {
+    pub(super) fn boost_overlay(
+        &self,
+        chrome: &Chrome,
+        active: Option<&ardia_state::tabs::Tab>,
+        page: Rect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tab = active?;
+        let pane = self.active_pane(page, &tab.id);
+        render_overlay(chrome, &self.boosts, tab, pane, window, cx)
+    }
+
+    pub(super) fn on_boost_code_input(
+        &mut self,
+        _: &Entity<TextInput>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(event, InputEvent::Changed { .. }) {
+            return;
+        }
+        let Some((tab, origin, mut boost)) = self.active_boost_target() else {
+            return;
+        };
+        let text = self.boosts.code_input.read(cx).text().to_owned();
+        match self.boosts.code_tab {
+            BoostCodeTab::Css => {
+                if boost.css == text {
+                    return;
+                }
+                boost.css = text;
+            }
+            BoostCodeTab::Js => {
+                if boost.js == text {
+                    return;
+                }
+                boost.js = text;
+            }
+        }
+        self.save_boost(tab.profile_id, origin, boost, window, cx);
+    }
+
+    pub(crate) fn boost_open_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.state.active_tab(self.window_id.as_str()).cloned() else {
+            return;
+        };
+        if !can_boost_tab(&tab) {
+            return;
+        }
+        if self.boosts.is_open_for(&tab.id) {
+            self.boost_msg(BoostMsg::Close, window, cx);
+        } else {
+            self.boost_msg(BoostMsg::Open(tab.id), window, cx);
+        }
+    }
+
+    pub(crate) fn boost_toggle_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((tab, origin, mut boost)) = self.active_boost_target() else {
+            return;
+        };
+        if !boost.has_changes() {
+            self.boost_msg(BoostMsg::Open(tab.id), window, cx);
+            return;
+        }
+        boost.enabled = !boost.enabled;
+        self.save_boost(tab.profile_id, origin, boost, window, cx);
+    }
+
+    pub(super) fn boost_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.boosts.open_tab.clone() else {
+            return false;
+        };
+        if self.boosts.tray != BoostTray::None {
+            self.boost_msg(BoostMsg::SetTray(BoostTray::None), window, cx);
+            return true;
+        }
+        if self
+            .state
+            .active_tab(self.window_id.as_str())
+            .map(|t| &t.id)
+            == Some(&tab)
+        {
+            self.boost_msg(BoostMsg::Close, window, cx);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn boost_key_down(
+        &mut self,
+        key: &str,
+        platform: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(tab) = self.state.active_tab(self.window_id.as_str()) else {
+            return false;
+        };
+        if !self.boosts.is_zap_open_for(&tab.id) {
+            return false;
+        }
+        match key {
+            "[" => {
+                self.boost_msg(BoostMsg::StepZapIntensity(-1), window, cx);
+                true
+            }
+            "]" => {
+                self.boost_msg(BoostMsg::StepZapIntensity(1), window, cx);
+                true
+            }
+            "z" if platform => {
+                self.boost_msg(BoostMsg::UndoZap, window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn active_boost_target(&self) -> Option<(ardia_state::tabs::Tab, String, SiteBoost)> {
+        let tab = self
+            .boosts
+            .open_tab
+            .as_ref()
+            .and_then(|id| self.state.tab(id.as_str()))
+            .or_else(|| self.state.active_tab(self.window_id.as_str()))?
+            .clone();
+        if !can_boost_tab(&tab) {
+            return None;
+        }
+        let origin = canonical_origin(&tab.url)?;
+        let engine_profile = self.state.engine_profile(&tab.profile_id);
+        let boost = self
+            .state
+            .boosts
+            .get(&engine_profile, &origin)
+            .cloned()
+            .unwrap_or_default();
+        Some((tab, origin, boost))
+    }
+
+    fn save_boost(
+        &mut self,
+        profile: ardia_state::ProfileId,
+        origin: String,
+        boost: SiteBoost,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dispatch(Action::UpsertBoost {
+            profile,
+            origin,
+            boost,
+        });
+        cx.notify();
+    }
+
+    fn sync_code_editor(
+        &mut self,
+        origin: &str,
+        boost: &SiteBoost,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (origin.to_owned(), self.boosts.code_tab);
+        if !force && self.boosts.synced_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.boosts.synced_key = Some(key);
+        let (text, placeholder) = match self.boosts.code_tab {
+            BoostCodeTab::Css => (boost.css.clone(), "Custom CSS for this site…"),
+            BoostCodeTab::Js => (boost.js.clone(), "JavaScript to run on this page…"),
+        };
+        self.boosts.code_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, cx);
+            input.set_text(text, false, cx);
+        });
+    }
+
+    pub(super) fn boost_msg(&mut self, msg: BoostMsg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            BoostMsg::Open(tab_id) => {
+                if let Some(prev) = self.boosts.open_tab.clone().filter(|t| *t != tab_id) {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::StopZap(prev.clone())));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(prev)));
+                }
+                if let Some(tab) = self.state.tab(tab_id.as_str()).cloned()
+                    && can_boost_tab(&tab)
+                {
+                    self.boosts.open_tab = Some(tab_id);
+                    self.boosts.tray = BoostTray::Theme;
+                    self.boosts.synced_key = None;
+                    cx.notify();
+                }
+            }
+            BoostMsg::Close => {
+                if let Some(tab) = self.boosts.open_tab.take() {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::StopZap(tab.clone())));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab)));
+                }
+                self.boosts.tray = BoostTray::None;
+                self.boosts.synced_key = None;
+                self.return_focus_to_page(window, cx);
+                cx.notify();
+            }
+            BoostMsg::SetTray(tray) => {
+                let Some((tab, origin, boost)) = self.active_boost_target() else {
+                    return;
+                };
+                let prev = self.boosts.tray;
+                self.boosts.tray = tray;
+                if prev == BoostTray::Zap && tray != BoostTray::Zap {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::StopZap(tab.id.clone())));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(
+                            tab.id.clone(),
+                        )));
+                }
+                if tray == BoostTray::Zap && prev != BoostTray::Zap {
+                    let level = self.host.boost_session(&tab.id).zap_intensity.clamp(1, 4);
+                    self.host.send(HostCommand::Boost(BoostCommand::StartZap {
+                        tab: tab.id.clone(),
+                        intensity: level,
+                    }));
+                }
+                if tray == BoostTray::Code {
+                    self.sync_code_editor(&origin, &boost, true, cx);
+                }
+                cx.notify();
+            }
+            BoostMsg::SetEnabled(enabled) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.enabled = enabled;
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetTheme(theme) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.theme = Some(theme);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::ChoosePreset(color) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    let mode = boost.theme.as_ref().map_or(ThemeMode::Auto, |t| t.mode);
+                    let mut next = crate::theme_editor::preset_starting_theme(color.spec().swatch);
+                    next.mode = mode;
+                    boost.theme = Some(next);
+                    self.boosts.selected_stop = 0;
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetThemeMode(mode) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    let mut next = active_theme_or_default(&boost);
+                    next.mode = mode;
+                    boost.theme = Some(next);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SelectStop(index) => {
+                self.boosts.selected_stop = index;
+                cx.notify();
+            }
+            BoostMsg::SetTexture(texture) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    let next = crate::theme_editor::with_texture(
+                        &active_theme_or_default(&boost),
+                        texture,
+                    );
+                    boost.theme = Some(next);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetFont(font) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.font = font;
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetSizePct(pct) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.size_pct = ardia_state::boosts::clamp_size_pct(pct);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::StepSizePct(delta) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.size_pct = step_size_pct(boost.size_pct, delta);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetTextCase(text_case) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.text_case = text_case;
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::SetZapIntensity(intensity) => {
+                if let Some((tab, _, _)) = self.active_boost_target() {
+                    let level = clamp_zap_intensity(i32::from(intensity));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::SetZapIntensity {
+                            tab: tab.id,
+                            intensity: level,
+                        }));
+                    cx.notify();
+                }
+            }
+            BoostMsg::StepZapIntensity(delta) => {
+                if let Some((tab, _, _)) = self.active_boost_target() {
+                    let cur = i32::from(self.host.boost_session(&tab.id).zap_intensity);
+                    let next = clamp_zap_intensity(cur + i32::from(delta));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::SetZapIntensity {
+                            tab: tab.id,
+                            intensity: next,
+                        }));
+                    cx.notify();
+                }
+            }
+            BoostMsg::UndoZap => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target()
+                    && boost.undo_zap().is_some()
+                {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::RestoreZap(id) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target()
+                    && boost.restore_zap(&id).is_some()
+                {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::ClearZaps => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target()
+                    && boost.clear_zaps()
+                {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::GhostPreview(selectors) => {
+                if let Some((tab, _, _)) = self.active_boost_target() {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::GhostPreview {
+                            tab: tab.id,
+                            selectors,
+                        }));
+                }
+            }
+            BoostMsg::ClearGhostPreview => {
+                if let Some((tab, _, _)) = self.active_boost_target() {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
+                }
+            }
+            BoostMsg::SetCodeTab(code_tab) => {
+                self.boosts.code_tab = code_tab;
+                if let Some((_, origin, boost)) = self.active_boost_target() {
+                    self.sync_code_editor(&origin, &boost, true, cx);
+                }
+                cx.notify();
+            }
+            BoostMsg::SetCodeEnabled(enabled) => {
+                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+                    boost.code_enabled = enabled;
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::InsertSnippet(index) => {
+                if let Some((_, code)) = snippet_for(self.boosts.code_tab, index)
+                    && let Some((tab, origin, mut boost)) = self.active_boost_target()
+                {
+                    let target = match self.boosts.code_tab {
+                        BoostCodeTab::Css => &mut boost.css,
+                        BoostCodeTab::Js => &mut boost.js,
+                    };
+                    if !target.trim().is_empty() {
+                        target.push('\n');
+                    }
+                    target.push_str(code);
+                    self.sync_code_editor(&origin, &boost, true, cx);
+                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                }
+            }
+            BoostMsg::RunJs => {
+                if let Some((tab, _, boost)) = self.active_boost_target()
+                    && !boost.js.trim().is_empty()
+                {
+                    self.host.send(HostCommand::Boost(BoostCommand::RunJs {
+                        tab: tab.id,
+                        code: boost.js,
+                    }));
+                }
+            }
+            BoostMsg::ResetAll => {
+                if let Some((tab, origin, _)) = self.active_boost_target() {
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::StopZap(tab.id.clone())));
+                    self.host
+                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
+                    self.dispatch(Action::RemoveBoost {
+                        profile: tab.profile_id,
+                        origin: origin.clone(),
+                    });
+                    self.boosts.synced_key = None;
+                    if self.boosts.tray == BoostTray::Code {
+                        self.sync_code_editor(&origin, &SiteBoost::default(), true, cx);
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+}

@@ -170,6 +170,7 @@ impl AppCoordinator {
                 self.toggle_reader_in(&need_tab()?);
                 ran
             }
+            Command::BoostThisSite | Command::ToggleBoost => self.for_ui(window, command, arg),
             Command::CaptureVisiblePage => {
                 self.capture_visible_page_in(&need_tab()?)?;
                 ran

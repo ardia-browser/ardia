@@ -1567,6 +1567,8 @@ impl BrowserWindowView {
                     self.host.send(HostCommand::ToggleReader(tab));
                 }
             }
+            Command::BoostThisSite => self.boost_open_command(window, cx),
+            Command::ToggleBoost => self.boost_toggle_command(window, cx),
             Command::ToggleAdaptiveDarkModeForSite => {
                 if let Some(tab) = tab {
                     self.site_msg(

@@ -396,7 +396,8 @@ impl Gesture {
                         || s.look.stops.len() == before.look.stops.len()
                 });
                 let bounds = if matches!(part, Part::Color(_)) {
-                    bounds.get().inset(px(surface::INSET))
+                    let side = crate::scale::points(bounds.get().size.width);
+                    bounds.get().inset(px(surface::pad_inset(side)))
                 } else {
                     bounds.get()
                 };

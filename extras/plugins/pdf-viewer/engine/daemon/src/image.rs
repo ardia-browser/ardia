@@ -1,5 +1,7 @@
+use reader_core::PageTheme;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Theme {
@@ -8,9 +10,6 @@ pub enum Theme {
     Dark,
     Invert,
 }
-
-const DARK_SURFACE: [f32; 3] = [26.0, 27.0, 30.0];
-const DARK_INK: [f32; 3] = [230.0, 232.0, 236.0];
 
 impl Theme {
     pub fn parse(s: Option<&str>) -> Result<Theme, String> {
@@ -34,9 +33,13 @@ impl Theme {
         }
     }
 
+    pub fn page_theme(self) -> PageTheme {
+        PageTheme::from_dark(self == Theme::Dark)
+    }
+
     pub fn apply(self, rgba: &mut [u8]) {
         match self {
-            Theme::Paper => {}
+            Theme::Paper | Theme::Dark => {}
             Theme::Sepia => {
                 let lut = sepia_luts();
                 for px in rgba.as_chunks_mut::<4>().0 {
@@ -52,18 +55,28 @@ impl Theme {
                     px[2] = 255 - px[2];
                 }
             }
-            Theme::Dark => {
-                let grey = dark_grey_lut();
-                for px in rgba.as_chunks_mut::<4>().0 {
-                    if px[0] == px[1] && px[1] == px[2] {
-                        let out = grey[px[0] as usize];
-                        px[..3].copy_from_slice(&out);
-                    } else {
-                        let out = dark_pixel([px[0], px[1], px[2]]);
-                        px[..3].copy_from_slice(&out);
-                    }
-                }
-            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Look {
+    pub theme: Theme,
+    pub paper: Option<[u8; 3]>,
+}
+
+impl Look {
+    pub fn name(self) -> String {
+        match self.paper {
+            Some([r, g, b]) => format!("{}-{r:02x}{g:02x}{b:02x}", self.theme.name()),
+            None => self.theme.name().to_string(),
+        }
+    }
+
+    pub fn apply(self, rgba: &mut [u8]) {
+        match self.paper {
+            Some(paper) => on_paper(rgba, self.theme, paper),
+            None => self.theme.apply(rgba),
         }
     }
 
@@ -71,6 +84,47 @@ impl Theme {
         let mut px = rgba;
         self.apply(&mut px);
         px
+    }
+}
+
+fn on_paper(rgba: &mut [u8], theme: Theme, paper: [u8; 3]) {
+    let luts = paper_luts(theme, paper);
+    for px in rgba.as_chunks_mut::<4>().0 {
+        for (value, lut) in px.iter_mut().zip(&luts) {
+            *value = lut[usize::from(*value)];
+        }
+    }
+}
+
+fn paper_luts(theme: Theme, paper: [u8; 3]) -> [[u8; 256]; 3] {
+    let base = theme.page_theme().paper();
+    std::array::from_fn(|c| {
+        let (from, to) = (f32::from(base[c]), f32::from(paper[c]));
+        std::array::from_fn(|value| {
+            let value = value as f32;
+            let mapped = if from >= 255.0 {
+                value * to / 255.0
+            } else {
+                to + (value - from) * (255.0 - to) / (255.0 - from)
+            };
+            mapped.round().clamp(0.0, 255.0) as u8
+        })
+    })
+}
+
+pub fn as_ink(rgba: &mut [u8], ink: [u8; 3]) {
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let low = px[0].min(px[1]).min(px[2]);
+        let high = px[0].max(px[1]).max(px[2]);
+        let alpha = 255 - low;
+        if u16::from(high - low) * 4 <= u16::from(alpha) {
+            *px = [ink[0], ink[1], ink[2], alpha];
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = (u16::from(*c - low) * 255 / u16::from(alpha)) as u8;
+        }
+        px[3] = alpha;
     }
 }
 
@@ -83,62 +137,6 @@ fn sepia_luts() -> [[u8; 256]; 3] {
         }
     }
     out
-}
-
-fn dark_grey_lut() -> [[u8; 3]; 256] {
-    let mut out = [[0u8; 3]; 256];
-    for (v, slot) in out.iter_mut().enumerate() {
-        *slot = dark_map([1.0 - v as f32 / 255.0; 3]);
-    }
-    out
-}
-
-fn dark_map(inverted: [f32; 3]) -> [u8; 3] {
-    let mut out = [0u8; 3];
-    for c in 0..3 {
-        out[c] = (DARK_SURFACE[c] + (DARK_INK[c] - DARK_SURFACE[c]) * inverted[c])
-            .round()
-            .clamp(0.0, 255.0) as u8;
-    }
-    out
-}
-
-fn dark_pixel(rgb: [u8; 3]) -> [u8; 3] {
-    let [r, g, b] = rgb.map(|v| v as f32 / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) * 0.5;
-    let d = max - min;
-    let s = if d == 0.0 {
-        0.0
-    } else {
-        d / (1.0 - (2.0 * l - 1.0).abs())
-    };
-    let h = if d == 0.0 {
-        0.0
-    } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    dark_map(hsl_to_rgb(h, s, 1.0 - l))
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    [r + m, g + m, b + m]
 }
 
 pub fn solid(rgba: &[u8]) -> Option<[u8; 4]> {
@@ -183,14 +181,73 @@ pub fn encode_bmp(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+pub fn write_staged(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    static STAGED: AtomicU64 = AtomicU64::new(0);
+    let turn = STAGED.fetch_add(1, Ordering::Relaxed);
+    let staged = path.with_file_name(format!(".ardia-{}-{turn}.tmp", std::process::id()));
+    let mut file = std::fs::File::create_new(&staged)?;
+    if let Err(e) = file.write_all(bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(&staged);
+        return Err(e);
+    }
+    Ok(staged)
+}
+
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    let written = f.write_all(bytes);
-    drop(f);
-    if let Err(e) = written.and_then(|_| std::fs::rename(&tmp, path)) {
+    let tmp = write_staged(path, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_takes_the_window_color_and_keeps_its_ink() {
+        let warm = [46, 38, 40];
+        let mut dark = [24, 24, 26, 255, 255, 255, 255, 255, 0, 0, 0, 255];
+        on_paper(&mut dark, Theme::Dark, warm);
+        assert_eq!(dark[..3], warm);
+        assert_eq!(dark[4..7], [255; 3]);
+        assert!(
+            dark[8..11]
+                .iter()
+                .zip(warm)
+                .all(|(ink, paper)| *ink < paper)
+        );
+        let mut light = [255, 255, 255, 255, 0, 0, 0, 255];
+        on_paper(&mut light, Theme::Paper, [250, 244, 245]);
+        assert_eq!(light[..3], [250, 244, 245]);
+        assert_eq!(light[4..7], [0; 3]);
+    }
+
+    #[test]
+    fn a_written_file_leaves_its_neighbors_alone() {
+        let dir = std::env::temp_dir().join(format!("darkline-staged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (report, neighbor) = (dir.join("report.pdf"), dir.join("report.tmp"));
+        std::fs::write(&neighbor, b"mine").unwrap();
+        write_atomic(&report, b"new").unwrap();
+        assert_eq!(std::fs::read(&neighbor).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&report).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dark_pages_are_drawn_dark_and_never_filtered_afterwards() {
+        assert_eq!(Theme::Dark.page_theme(), PageTheme::Night);
+        for theme in [Theme::Paper, Theme::Sepia, Theme::Invert] {
+            assert_eq!(theme.page_theme(), PageTheme::Original);
+        }
+        let photo = [200, 40, 30, 255];
+        let plain = |theme| Look { theme, paper: None };
+        assert_eq!(plain(Theme::Dark).apply_one(photo), photo);
+        assert_eq!(plain(Theme::Invert).apply_one(photo), [55, 215, 225, 255]);
+    }
 }

@@ -201,6 +201,7 @@ pub(crate) fn write(blocks: &[Block], opts: &Options, info: &DocInfo) -> String 
             }
             Block::Figure { path: Some(p), alt } => format!("![{}]({})", escape(alt), p.replace(' ', "%20")),
             Block::Figure { path: None, .. } => continue,
+            Block::Formula { number, text } => escape_start(escape(&crate::model::numbered(text, number.as_deref()))),
             Block::Footnote { n, mark, text, referenced } => {
                 if *referenced {
                     format!("[^{n}]: {}", inline(text).trim())

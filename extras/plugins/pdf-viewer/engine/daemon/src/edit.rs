@@ -1,6 +1,7 @@
 use crate::info::open_state;
 use crate::rpc::{self, Params, RpcError, RpcResult};
-use crate::{DocState, Engine};
+use crate::{DocState, Engine, Step};
+use reader_core::Document;
 use reader_ops::edit::annots::{LineEnding, Markup, Shape};
 use reader_ops::edit::forms::{Kind, Value as FieldValue};
 use reader_ops::edit::{AssembleOptions, EditDoc, Op, SaveMode, SaveOptions};
@@ -39,7 +40,7 @@ impl Built {
     }
 }
 
-fn edit_doc(st: &mut DocState) -> Result<&mut EditDoc, RpcError> {
+pub fn edit_doc(st: &mut DocState) -> Result<&mut EditDoc, RpcError> {
     if st.edit.is_none() {
         let pdf = st
             .base
@@ -51,7 +52,29 @@ fn edit_doc(st: &mut DocState) -> Result<&mut EditDoc, RpcError> {
     Ok(st.edit.as_mut().expect("edit session"))
 }
 
-fn refresh(engine: &Engine, st: &mut DocState) -> Result<(), RpcError> {
+pub fn view_without(
+    engine: &Engine,
+    p: &Params<'_>,
+    op: &Value,
+) -> Result<(String, Document, u64), RpcError> {
+    if !matches!(op["type"].as_str(), Some("deleteAnnot" | "deleteImage")) {
+        return Err(RpcError::params(
+            "`without` must delete an annotation or an image",
+        ));
+    }
+    let shared = engine.doc(p)?;
+    let mut st = shared.lock().unwrap();
+    let built = build_op(&mut st, op)?;
+    let mut edit = edit_doc(&mut st)?.clone();
+    edit.apply(built.op)?;
+    let view = st.base.with_overlay(edit.overlay()?)?;
+    for (layer, visible) in &st.layers {
+        view.set_layer_visible(*layer, *visible);
+    }
+    Ok((st.id.clone(), view, st.revision))
+}
+
+pub fn refresh(engine: &Engine, st: &mut DocState) -> Result<(), RpcError> {
     let old = st.view.id();
     let edit = st.edit.as_ref().expect("edit session");
     st.view = if edit.has_overlay() {
@@ -87,7 +110,7 @@ fn resolve(st: &DocState, touched: Touched) -> Vec<usize> {
     }
 }
 
-fn result(st: &DocState, changed: &[usize], annot_id: Option<String>) -> Value {
+pub fn result(st: &DocState, changed: &[usize], annot_id: Option<String>) -> Value {
     let mut out = st.status();
     out["changed"] = json!(changed);
     out["annotId"] = json!(annot_id);
@@ -103,8 +126,10 @@ fn markup(p: &Params<'_>, shape: Shape, default_color: [f64; 3], default_opacity
             .unwrap_or(default_opacity)
             .clamp(0.05, 1.0),
         width: p.opt_f64("width").unwrap_or(1.5).clamp(0.1, 100.0),
+        dash: crate::marks::dash(p),
         contents: p.opt_str("contents").map(str::to_string),
         author: p.opt_str("author").map(str::to_string),
+        subject: p.opt_str("subject").map(str::to_string),
         ..Markup::default()
     }
 }
@@ -225,6 +250,7 @@ fn edit_note(
     if let Some(color) = p.color("color") {
         m.color = color;
     }
+    reader_ops::edit::annots::hold_text(&mut m)?;
     let (_, date) = reader_ops::edit::annots::stamp();
     Ok(Built {
         annot_id: Some(format!("{page}:{index}")),
@@ -335,6 +361,7 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
                 border_color: None,
                 fill_color: None,
                 font: None,
+                fit: false,
             };
             let mut m = markup(&p, shape, [0.0, 0.0, 0.0], 1.0);
             m.contents = Some(
@@ -342,6 +369,7 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
                     .ok_or_else(|| RpcError::params("`text` must be a string"))?
                     .to_string(),
             );
+            reader_ops::edit::annots::hold_text(&mut m)?;
             let page = page()?;
             Built::adding(add_markup(page, m), page)
         }
@@ -359,6 +387,7 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
             let shape = match p.str("kind")? {
                 "rect" => Shape::Square(p.rect("rect")?),
                 "circle" => Shape::Circle(p.rect("rect")?),
+                "polygon" => Shape::Polygon(crate::marks::points(&p)?),
                 "arrow" => Shape::Arrow(p.point("start")?, p.point("end")?),
                 "line" => Shape::Line {
                     from: p.point("start")?,
@@ -368,21 +397,21 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
                 },
                 other => {
                     return Err(RpcError::params(format!(
-                        "unknown shape `{other}` (rect, circle, arrow or line)"
+                        "unknown shape `{other}` (rect, circle, polygon, arrow or line)"
                     )));
                 }
             };
             let page = page()?;
-            Built::adding(
-                add_markup(page, markup(&p, shape, [0.9, 0.15, 0.15], 1.0)),
-                page,
-            )
+            let mut m = markup(&p, shape, [0.9, 0.15, 0.15], 1.0);
+            m.fill_color = p.color("fillColor");
+            Built::adding(add_markup(page, m), page)
         }
         "redact" => {
             let page = page()?;
             let areas = vec![(page, p.rects("rects")?)];
             let edit = edit_doc(st)?;
-            let images = reader_ops::edit::redact::images_under(edit, &areas).unwrap_or_default();
+            crate::pictures::refuse_unsaved_pictures(edit, &areas)?;
+            let images = reader_ops::edit::redact::images_under(edit, &areas)?;
             Built::on(
                 Op::Redact {
                     areas,
@@ -415,10 +444,12 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
                     border_color: None,
                     fill_color: None,
                     font: None,
+                    fit: false,
                 };
                 let mut m = markup(&p, shape, color, 1.0);
                 m.color = color;
                 m.contents = Some(text.to_string());
+                reader_ops::edit::annots::hold_text(&mut m)?;
                 return Ok(Built::adding(add_markup(page, m), page));
             }
             let sig = reader_ops::edit::sign::drawn(
@@ -545,16 +576,50 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
             let (width, height) = size_param(&p);
             let w = width.or(like.map(|s| s.w as f64)).unwrap_or(612.0);
             let h = height.or(like.map(|s| s.h as f64)).unwrap_or(792.0);
+            let size = [w.clamp(3.0, 14400.0), h.clamp(3.0, 14400.0)];
+            let edit = edit_doc(st)?;
+            let mut picks = edit.picks();
+            let blank = crate::organize::blank_pick(edit, size)?;
+            picks.insert((after + 1) as usize, blank);
             Built {
-                op: Op::InsertBlank {
-                    at: (after + 1) as usize,
-                    count: 1,
-                    size: [w.clamp(3.0, 14400.0), h.clamp(3.0, 14400.0)],
+                op: Op::SetPages {
+                    picks,
+                    options: AssembleOptions::default(),
                 },
                 touched: Touched::All,
                 adds_to: None,
                 annot_id: None,
             }
+        }
+        "moveAnnot" => {
+            let page = page()?;
+            let index = annot_index(&p)
+                .ok_or_else(|| RpcError::params("`index` must be an annotation index"))?;
+            let rect = p.rect("rect")?;
+            Built {
+                annot_id: Some(format!("{page}:{index}")),
+                ..Built::on(crate::marks::fit(st, page, index, rect)?, page)
+            }
+        }
+        "restyle" => {
+            let page = page()?;
+            let index = annot_index(&p)
+                .ok_or_else(|| RpcError::params("`index` must be an annotation index"))?;
+            Built {
+                annot_id: Some(format!("{page}:{index}")),
+                ..Built::on(crate::marks::restyle(st, &p, page, index)?, page)
+            }
+        }
+        "resolve" => {
+            let page = page()?;
+            let index = annot_index(&p)
+                .ok_or_else(|| RpcError::params("`index` must be an annotation index"))?;
+            let resolved = p.get("resolved").and_then(Value::as_bool).unwrap_or(true);
+            Built::on(crate::marks::resolve(st, page, index, resolved)?, page)
+        }
+        "deleteAnnots" => {
+            let page = page()?;
+            Built::on(crate::marks::delete_many(st, &p, page)?, page)
         }
         "deleteAnnot" => {
             let page = page()?;
@@ -567,6 +632,27 @@ fn build_op(st: &mut DocState, op: &Value) -> Result<Built, RpcError> {
             Built::on(
                 Op::DeleteAnnots {
                     items: vec![(page, annot)],
+                },
+                page,
+            )
+        }
+        "moveImage" => {
+            let page = page()?;
+            Built::on(
+                Op::MoveImage {
+                    page,
+                    id: p.str("imageId")?.to_string(),
+                    rect: p.rect("rect")?,
+                },
+                page,
+            )
+        }
+        "deleteImage" => {
+            let page = page()?;
+            Built::on(
+                Op::RemoveImage {
+                    page,
+                    id: p.str("imageId")?.to_string(),
                 },
                 page,
             )
@@ -613,7 +699,7 @@ pub fn edit(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
     };
     refresh(engine, &mut st)?;
     let changed = resolve(&st, built.touched);
-    st.done.push(changed.clone());
+    st.done.push(Step::Edit(changed.clone()));
     st.undone.clear();
     Ok(result(&st, &changed, annot_id))
 }
@@ -626,21 +712,34 @@ pub fn apply_op(
 ) -> Result<(), RpcError> {
     edit_doc(st)?.apply(op)?;
     refresh(engine, st)?;
-    st.done.push(pages);
+    st.done.push(Step::Edit(pages));
     st.undone.clear();
     Ok(())
+}
+
+fn swap_back(st: &mut DocState, step: Step) -> Result<Step, RpcError> {
+    let Step::Swap { pages, mut other } = step else {
+        return Ok(step);
+    };
+    std::mem::swap(edit_doc(st)?, &mut *other);
+    Ok(Step::Swap { pages, other })
 }
 
 pub fn undo(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
     let shared = engine.doc(p)?;
     let mut st = shared.lock().unwrap();
     let mut changed = Vec::new();
-    if st.edit.as_ref().is_some_and(EditDoc::can_undo) {
-        st.edit.as_mut().expect("edit session").undo()?;
+    if st.can_undo() {
+        let step = if matches!(st.done.last(), Some(Step::Swap { .. })) {
+            let step = st.done.pop().expect("the step just seen");
+            swap_back(&mut st, step)?
+        } else {
+            st.edit.as_mut().expect("edit session").undo()?;
+            st.done.pop().unwrap_or_else(|| Step::Edit(all_pages(&st)))
+        };
         refresh(engine, &mut st)?;
-        let pages = st.done.pop().unwrap_or_else(|| all_pages(&st));
-        changed = resolve(&st, Touched::Pages(pages.clone()));
-        st.undone.push(pages);
+        changed = resolve(&st, Touched::Pages(step.pages().to_vec()));
+        st.undone.push(step);
     }
     Ok(result(&st, &changed, None))
 }
@@ -649,12 +748,19 @@ pub fn redo(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
     let shared = engine.doc(p)?;
     let mut st = shared.lock().unwrap();
     let mut changed = Vec::new();
-    if st.edit.as_ref().is_some_and(EditDoc::can_redo) {
-        st.edit.as_mut().expect("edit session").redo()?;
+    if st.can_redo() {
+        let step = if matches!(st.undone.last(), Some(Step::Swap { .. })) {
+            let step = st.undone.pop().expect("the step just seen");
+            swap_back(&mut st, step)?
+        } else {
+            st.edit.as_mut().expect("edit session").redo()?;
+            st.undone
+                .pop()
+                .unwrap_or_else(|| Step::Edit(all_pages(&st)))
+        };
         refresh(engine, &mut st)?;
-        let pages = st.undone.pop().unwrap_or_else(|| all_pages(&st));
-        changed = resolve(&st, Touched::Pages(pages.clone()));
-        st.done.push(pages);
+        changed = resolve(&st, Touched::Pages(step.pages().to_vec()));
+        st.done.push(step);
     }
     Ok(result(&st, &changed, None))
 }

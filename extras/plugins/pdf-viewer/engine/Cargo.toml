@@ -5,6 +5,7 @@ members = [
   "darkline/crates/core",
   "darkline/crates/pdf3d",
   "darkline/crates/ops",
+  "darkline/crates/sign",
   "darkline/crates/export",
   "darkline/crates/ocr",
 ]
@@ -34,3 +35,7 @@ hayro-cmap = { path = "darkline/vendor/hayro-cmap" }
 hayro-jpeg2000 = { path = "darkline/vendor/hayro-jpeg2000" }
 hayro-jbig2 = { path = "darkline/vendor/hayro-jbig2" }
 zune-jpeg = { path = "darkline/vendor/zune-jpeg" }
+vello_common = { path = "darkline/vendor/vello_common" }
+vello_cpu = { path = "darkline/vendor/vello_cpu" }
+p12-keystore = { path = "darkline/vendor/p12-keystore" }
+pkcs12 = { path = "darkline/vendor/pkcs12" }

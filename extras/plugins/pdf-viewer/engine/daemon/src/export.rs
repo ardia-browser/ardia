@@ -4,7 +4,7 @@ use crate::rpc::{self, Params, RpcError, RpcResult};
 use crate::{DocState, Engine, Shared, check_page};
 use reader_core::{CancelToken, Document, OcrParams};
 use reader_export::images::{PageImageFormat, bundle_zip, render_page_image};
-use reader_export::{Block, Format, Options, Pass, plain};
+use reader_export::{Block, Format, Inline, Options, Pass, plain};
 use reader_ops::edit::Op;
 use reader_ops::edit::scan::LayerWord;
 use serde_json::{Value, json};
@@ -47,9 +47,66 @@ fn block_kind(b: &Block) -> (&'static str, Option<u8>, String) {
                 .join("\n"),
         ),
         Block::Figure { alt, .. } => ("figure", None, alt.clone()),
+        Block::Formula { text, .. } => ("formula", None, text.clone()),
         Block::Caption(t) => ("caption", None, plain(t)),
         Block::Footnote { text, .. } => ("footnote", None, plain(text)),
         Block::Page { .. } => ("page", None, String::new()),
+    }
+}
+
+fn scripts(b: &Block) -> Option<Value> {
+    let inlines: Vec<&Inline> = match b {
+        Block::Title(t) | Block::Heading { text: t, .. } | Block::Para(t) | Block::Caption(t) => {
+            vec![t]
+        }
+        Block::Footnote { text, .. } => vec![text],
+        Block::List { items, .. } => items.iter().map(|(_, _, t)| t).collect(),
+        _ => return None,
+    };
+    if !inlines.iter().any(|t| t.iter().any(|s| s.sup || s.sub)) {
+        return None;
+    }
+    let mut out: Vec<(String, i8)> = Vec::new();
+    for (k, t) in inlines.into_iter().enumerate() {
+        if k > 0 {
+            out.push(("\n".into(), 0));
+        }
+        for s in t {
+            let shift = i8::from(s.sup) - i8::from(s.sub);
+            match out.last_mut() {
+                Some((text, last)) if *last == shift => text.push_str(&s.text),
+                _ => out.push((s.text.clone(), shift)),
+            }
+        }
+    }
+    Some(json!(out))
+}
+
+fn block_markdown(kind: &str, level: Option<u8>, text: &str) -> String {
+    match kind {
+        "title" => format!("# {text}"),
+        "heading" => format!(
+            "{} {text}",
+            "#".repeat(level.unwrap_or(1).clamp(1, 6) as usize)
+        ),
+        "list" => text
+            .lines()
+            .map(|line| format!("- {}", line.trim_start_matches(['-', '•', '*', ' '])))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "orderedList" => text
+            .lines()
+            .enumerate()
+            .map(|(i, line)| format!("{}. {}", i + 1, line.trim()))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "quote" => text
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "code" => format!("```\n{text}\n```"),
+        _ => text.to_string(),
     }
 }
 
@@ -66,9 +123,15 @@ pub fn flow(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
         .map(|fb| {
             let (kind, level, text) = block_kind(&fb.block);
             let page = fb.source.first().map(|s| s.page).or(fb.region.map(|r| r.0)).unwrap_or(0);
-            let mut v = json!({ "kind": kind, "page": page, "text": text, "markdown": reader_export::blocks_markdown(std::slice::from_ref(&fb.block)).trim_end() });
+            let mut v = json!({ "kind": kind, "page": page, "text": text, "markdown": block_markdown(kind, level, &text) });
             if let Some(level) = level {
                 v["level"] = json!(level);
+            }
+            if let Block::Formula { number: Some(number), .. } = &fb.block {
+                v["number"] = json!(number);
+            }
+            if let Some(spans) = scripts(&fb.block) {
+                v["spans"] = spans;
             }
             if let Some((rp, r)) = fb.region {
                 v["region"] = json!({ "page": rp, "rect": crate::rpc::rect_json(r) });

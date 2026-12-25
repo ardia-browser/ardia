@@ -7,8 +7,19 @@ use kurbo::{BezPath, Rect, Shape};
 
 /// A trait for a device that can be used to process PDF drawing instructions.
 pub trait Device<'a> {
+    /// The isolated group's layer is open, but the form clip has not yet been
+    /// installed. Return true if the device supplied the group's contents itself.
+    fn draw_isolated(&mut self, _form: &crate::IsolatedForm<'_, 'a>) -> bool {
+        false
+    }
+
     /// Draw a path.
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, draw_mode: &DrawMode);
+    /// Draw an owned path that the interpreter is done with, letting the device drop it
+    /// as soon as it has been flattened. Patched.
+    fn draw_path_owned(&mut self, path: BezPath, props: DrawProps<'a>, draw_mode: &DrawMode) {
+        self.draw_path(&path, props, draw_mode);
+    }
     /// Push a new clip path to the clip stack.
     fn push_clip_path(&mut self, clip_path: &ClipPath);
     /// Push a rectangular clip to the clip stack.
@@ -25,6 +36,30 @@ pub trait Device<'a> {
         mask: Option<SoftMask<'a>>,
         blend_mode: BlendMode,
     );
+    /// Push a form XObject's transparency group with its `/I` (isolated) and `/K` (knockout)
+    /// flags. Patched: hayro pushed every group the same way; a device that draws them all
+    /// isolated and non-knockout keeps this default.
+    fn push_group(
+        &mut self,
+        opacity: f32,
+        mask: Option<SoftMask<'a>>,
+        blend_mode: BlendMode,
+        _isolated: bool,
+        _knockout: bool,
+    ) {
+        self.push_transparency_group(opacity, mask, blend_mode);
+    }
+    /// Whether what's drawn next is an element of a knockout group, which first clears what the
+    /// group's earlier elements left under its shape. A caller drawing a group or an image as
+    /// one element draws it once between `push_knockout_shape` and `pop_knockout_shape` (its
+    /// shape: what's cleared), then as usual.
+    fn knocks_out(&self) -> bool {
+        false
+    }
+    /// Begin drawing an element's shape (see `knocks_out`).
+    fn push_knockout_shape(&mut self) {}
+    /// End drawing an element's shape: clear the group under it.
+    fn pop_knockout_shape(&mut self) {}
     /// Draw a run of positioned glyphs.
     fn draw_glyph_run(
         &mut self,

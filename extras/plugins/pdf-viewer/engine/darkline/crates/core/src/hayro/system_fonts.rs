@@ -5,6 +5,10 @@
 //! glyphs through Unicode (the collection's UCS2 CMap). The system's font list is read on the
 //! first such font and never otherwise; everything else goes to hayro's own resolver.
 //!
+//! A simple font named but not embedded that isn't one of the standard 14 (Verdana-Bold, Tahoma)
+//! gets the system's font of that family when it has one (`by_name`), as Poppler and PDFium do;
+//! without it, hayro fits a standard font to the font's widths.
+//!
 //! The editor sets text a document's fonts lack (a form value in Japanese) in the system's font
 //! for it too (`covering`).
 
@@ -25,22 +29,63 @@ struct System {
     collection: Collection,
     sources: SourceCache,
     chosen: HashMap<Key, Option<(FontData, u32)>>,
+    /// Index display names only when matching a page's fonts, once for the whole collection.
+    families: Option<HashMap<String, String>>,
     /// `named`'s answers: (the family's letters and digits, bold, italic).
     named: HashMap<(String, bool, bool), Option<(FontData, u32)>>,
 }
 
 static SYSTEM: OnceLock<Mutex<System>> = OnceLock::new();
 
-/// `base`, with the system's fonts for non-embedded Chinese, Japanese and Korean fonts.
+/// `base`, with the system's fonts for non-embedded Chinese, Japanese and Korean fonts, and for
+/// other non-embedded fonts of a family the system has.
 pub(crate) fn resolver(base: FontResolverFn) -> FontResolverFn {
     Arc::new(move |query| {
+        // A CID font of the Identity collection by its name: no language says more.
         if let FontQuery::Fallback(f) = query
-            && let Some(found) = cjk(f)
+            && let Some(found) = if language(f).is_some() { cjk(f) } else { by_name(f) }
         {
             return Some(found);
         }
         base(query)
     })
+}
+
+/// The families a non-embedded font's names may stand for, most likely first: its descriptor's
+/// `/FontFamily`, then its PostScript name before a style (`Verdana-Bold`, `Verdana,Bold`), then
+/// that without a style or vendor suffix run into it (`VerdanaBold`, `ArialNarrowMT`).
+fn families(f: &FallbackFontQuery) -> Vec<String> {
+    let mut out: Vec<String> = f.font_family.iter().cloned().collect();
+    if let Some(name) = &f.post_script_name {
+        let mut base = name.split([',', '-']).next().unwrap_or_default();
+        out.push(base.to_string());
+        while let Some(rest) = ["Bold", "Italic", "Oblique", "Regular", "MT", "PS"].iter().find_map(|s| base.strip_suffix(s).filter(|r| !r.is_empty())) {
+            base = rest;
+        }
+        out.push(base.to_string());
+    }
+    out.dedup();
+    out
+}
+
+fn by_name(f: &FallbackFontQuery) -> Option<(FontData, u32)> {
+    let bold = f.is_bold || f.font_weight >= 600;
+    let italic = f.is_italic || f.post_script_name.as_deref().is_some_and(|n| n.contains("Oblique"));
+    let families = families(f);
+    families.iter().find_map(|family| named(family, bold, italic)).or_else(|| families.iter().flat_map(|family| metric_twins(family)).find_map(|family| named(family, bold, italic)))
+}
+
+/// Families made to the metrics of the ones PDFs most often name without embedding, which Linux
+/// systems have in their place (fontconfig's substitutes): a non-embedded CID font named Arial
+/// drew its Cyrillic as nothing there (pdf.js's issue2840.pdf), the standard font having none.
+fn metric_twins(family: &str) -> &'static [&'static str] {
+    let key: String = family_key(family).collect();
+    match key.as_str() {
+        "arial" | "helvetica" => &["Liberation Sans", "Arimo"],
+        "timesnewroman" | "times" => &["Liberation Serif", "Tinos"],
+        "couriernew" | "courier" => &["Liberation Mono", "Cousine"],
+        _ => &[],
+    }
 }
 
 /// The language a CID collection is written in, and a character its fonts must have.
@@ -58,13 +103,11 @@ fn language(f: &FallbackFontQuery) -> Option<(&'static str, char)> {
 /// in a family's or a PDF font's name (KozMinPr6N, Ryumin, STSong, MSung), as Poppler reads them.
 fn serif_name(name: &str) -> bool {
     let f = name.to_ascii_lowercase();
-    ["serif", "mincho", "minpr", "heiseimin", "ryumin", "song", "ming", "sung", "myeong", "myungjo", "batang", "明朝"].iter().any(|n| f.contains(n)) && !f.contains("sans")
+    ["serif", "mincho", "minpr", "heiseimin", "ryumin", "song", "ming", "sung", "simsun", "myeong", "myungjo", "batang", "明朝"].iter().any(|n| f.contains(n)) && !f.contains("sans")
 }
 
 fn system() -> &'static Mutex<System> {
-    SYSTEM.get_or_init(|| {
-        Mutex::new(System { collection: Collection::new(CollectionOptions { shared: false, system_fonts: true }), sources: SourceCache::default(), chosen: HashMap::new(), named: HashMap::new() })
-    })
+    SYSTEM.get_or_init(|| Mutex::new(System { collection: Collection::new(CollectionOptions { shared: false, system_fonts: true }), sources: SourceCache::default(), chosen: HashMap::new(), families: None, named: HashMap::new() }))
 }
 
 /// A regular face of the system's fonts that has `c`: of the fallback families for its script
@@ -100,11 +143,39 @@ pub(crate) fn covering(c: char, script: [u8; 4], lang: Option<&str>) -> Option<(
     None
 }
 
+fn family_key(name: &str) -> impl Iterator<Item = char> + '_ {
+    name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase())
+}
+
+/// The installed family's display name, excluding internal families and placeholder glyphs.
+pub(crate) fn canonical_family(family: &str) -> Option<String> {
+    let key: String = family_key(family).collect();
+    if key.is_empty() || family.starts_with('.') || key == "lastresort" {
+        return None;
+    }
+    let mut s = system().lock().unwrap_or_else(|e| e.into_inner());
+    let System { collection, families, .. } = &mut *s;
+    let names = families.get_or_insert_with(|| {
+        let mut names = HashMap::new();
+        let ids: Vec<_> = collection.family_ids().collect();
+        for id in ids {
+            if let Some(name) = collection.family_name(id)
+                && !name.starts_with('.')
+                && !name.contains("LastResort")
+            {
+                names.entry(family_key(name).collect::<String>()).or_insert_with(|| name.to_owned());
+            }
+        }
+        names
+    });
+    names.get(&key).cloned()
+}
+
 /// The face of the system's family named `family` (compared by its letters and digits, case
 /// aside: "TimesNewRoman" is Times New Roman) nearest that weight and slant; none when the system
 /// has no such family. The family list is read once; each answer is kept.
 pub(crate) fn named(family: &str, bold: bool, italic: bool) -> Option<(FontData, u32)> {
-    let key: String = family.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).collect();
+    let key: String = family_key(family).collect();
     if key.is_empty() {
         return None;
     }
@@ -113,7 +184,7 @@ pub(crate) fn named(family: &str, bold: bool, italic: bool) -> Option<(FontData,
         return found.clone();
     }
     let System { collection, sources, named, .. } = &mut *s;
-    let same = |n: &str| n.chars().filter(char::is_ascii_alphanumeric).flat_map(char::to_lowercase).eq(key.chars());
+    let same = |n: &str| family_key(n).eq(key.chars());
     let mut ids: Vec<_> = collection.family_ids().collect();
     ids.retain(|id| collection.family_name(*id).is_some_and(same));
     let mut found = None;
@@ -142,22 +213,30 @@ fn cjk(f: &FallbackFontQuery) -> Option<(FontData, u32)> {
     }
     let System { collection, sources, chosen, .. } = &mut *s;
     let fallback = FallbackKey::new(Script::from_bytes(*b"Hani"), Language::parse(lang).ok().as_ref());
-    let mut families: Vec<_> = collection.fallback_families(fallback).collect();
-    // The flags' design first: serif families for a serif font, the others otherwise.
-    families.sort_by_key(|id| collection.family_name(*id).is_some_and(serif_name) != serif);
-    let mut query = collection.query(sources);
-    query.set_families(families.into_iter().map(QueryFamily::Id));
+    let preferred: Vec<_> = collection.fallback_families(fallback).collect();
+    let all: Vec<_> = collection.family_ids().collect();
     let style = if f.is_italic { FontStyle::Italic } else { FontStyle::Normal };
-    query.set_attributes(Attributes::new(FontWidth::NORMAL, style, if bold { FontWeight::BOLD } else { FontWeight::NORMAL }));
+    let attrs = Attributes::new(FontWidth::NORMAL, style, if bold { FontWeight::BOLD } else { FontWeight::NORMAL });
     let mut found = None;
-    query.matches_with(|font| {
-        if font.charmap().is_some_and(|c| c.map(probe).is_some()) {
-            found = Some((Arc::new(font.blob.clone()) as FontData, font.index));
-            QueryStatus::Stop
-        } else {
-            QueryStatus::Continue
+    for mut families in [preferred, all] {
+        families.retain(|id| !collection.family_name(*id).is_some_and(|n| n.contains("LastResort")));
+        // The flags' design first: serif families for a serif font, the others otherwise.
+        families.sort_by_key(|id| collection.family_name(*id).is_some_and(serif_name) != serif);
+        let mut query = collection.query(sources);
+        query.set_families(families.into_iter().map(QueryFamily::Id));
+        query.set_attributes(attrs);
+        query.matches_with(|font| {
+            if font.charmap().is_some_and(|c| c.map(probe).is_some()) {
+                found = Some((Arc::new(font.blob.clone()) as FontData, font.index));
+                QueryStatus::Stop
+            } else {
+                QueryStatus::Continue
+            }
+        });
+        if found.is_some() {
+            break;
         }
-    });
+    }
     chosen.insert(key, found.clone());
     found
 }

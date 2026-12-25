@@ -123,6 +123,9 @@ fn snippet(tp: &TextPage, start: usize, end: usize) -> String {
     s
 }
 
+const FIND_EVERY: Duration = Duration::from_millis(30);
+const FIND_MOST: usize = 200;
+
 pub fn find(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
     let shared = engine.doc(p)?;
     let search_id = p
@@ -164,6 +167,9 @@ pub fn find(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
             let mut scanned = 0usize;
             let mut index = 0usize;
             let mut last_progress = Instant::now();
+            let mut held: Vec<Value> = Vec::new();
+            let mut held_page = -1i64;
+            let mut last_sent: Option<Instant> = None;
             let emit = |page: i64, matches: Vec<Value>, scanned: usize, done: bool| {
                 out.event("findProgress", json!({ "docId": doc_id, "searchId": search_id, "page": page, "matches": matches, "scanned": scanned, "total": total, "done": done }));
             };
@@ -176,7 +182,8 @@ pub fn find(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
                         scanned = pr.pages_searched;
                         if last_progress.elapsed() > Duration::from_millis(100) {
                             last_progress = Instant::now();
-                            emit(-1, Vec::new(), scanned, false);
+                            emit(held_page, std::mem::take(&mut held), scanned, false);
+                            held_page = -1;
                         }
                     }
                     FindEvent::Page(pm) => {
@@ -197,7 +204,17 @@ pub fn find(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
                                 m
                             })
                             .collect();
-                        emit(pm.page as i64, matches, scanned, false);
+                        if held.is_empty() {
+                            held_page = pm.page as i64;
+                        }
+                        held.extend(matches);
+                        if held.len() >= FIND_MOST
+                            || last_sent.is_none_or(|sent| sent.elapsed() >= FIND_EVERY)
+                        {
+                            last_sent = Some(Instant::now());
+                            emit(held_page, std::mem::take(&mut held), scanned, false);
+                            held_page = -1;
+                        }
                     }
                 }
                 true
@@ -206,10 +223,10 @@ pub fn find(engine: &Arc<Engine>, p: &Params<'_>) -> RpcResult {
                 return;
             }
             match result {
-                Ok(summary) => emit(-1, Vec::new(), summary.progress.pages_searched.max(scanned), true),
+                Ok(summary) => emit(held_page, held, summary.progress.pages_searched.max(scanned), true),
                 Err(e) => {
                     eprintln!("ardia-darkline: find failed: {e}");
-                    emit(-1, Vec::new(), scanned, true);
+                    emit(held_page, held, scanned, true);
                 }
             }
         })

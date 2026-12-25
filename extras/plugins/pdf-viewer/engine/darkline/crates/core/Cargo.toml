@@ -26,7 +26,8 @@ serde = ["dep:serde"]
 # editor's font index.
 store = ["dep:blake3", "dep:serde_json"]
 ocr = ["dep:reader-ocr", "store", "serde"]
-# Non-embedded Chinese, Japanese and Korean fonts drawn with the system's fonts (src/hayro/system_fonts.rs).
+# Non-embedded Chinese, Japanese and Korean fonts, and other non-embedded fonts the system has by
+# name, drawn with the system's fonts (src/hayro/system_fonts.rs).
 system-fonts = ["dep:fontique"]
 
 [dependencies]
@@ -36,6 +37,7 @@ system-fonts = ["dep:fontique"]
 # carrying them (below); native builds embed them as before.
 hayro-interpret = { version = "0.9", default-features = false }
 vello_cpu = { version = "0.3", default-features = false, features = ["std", "png", "u8_pipeline"] }
+vello_common = { version = "0.3", default-features = false, features = ["std"] }
 kurbo = "0.13"
 ab_glyph_rasterizer = { version = "0.1.10", default-features = false, features = ["std"] }
 bytemuck = { version = "1", features = ["derive"] }
@@ -49,6 +51,8 @@ self_cell = "1"
 unicode-normalization = "0.1"
 # Search: SIMD substring search and regular expressions (src/search.rs).
 memchr = "2"
+# SyncTeX `.synctex.gz` decompression (src/synctex.rs), using the same zlib-rs backend as ops/pdf3d.
+flate2 = { version = "1", features = ["zlib-rs"] }
 regex = "1"
 # Compare: the patience diff of lines and words (src/compare).
 similar = "2"
@@ -56,7 +60,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 # 3D annotations: U3D/PRC scene decoding, the viewer state machine and the
 # software poster rasteriser (crates/pdf3d).
 reader-3d = { path = "../pdf3d" }
-reader-ocr = { path = "../ocr", optional = true, default-features = false, features = ["vision", "windows"] }
+reader-ocr = { path = "../ocr", optional = true }
 blake3 = { version = "1", default-features = false, features = ["std", "pure"], optional = true }
 serde_json = { version = "1", optional = true }
 # The system's fonts (CoreText, DirectWrite, fontconfig loaded at run time, Android), as Rune's text uses.

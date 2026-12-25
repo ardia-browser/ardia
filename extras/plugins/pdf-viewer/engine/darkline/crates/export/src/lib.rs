@@ -19,6 +19,7 @@
 
 mod copy;
 mod doc;
+mod formulas;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "files")]
@@ -155,6 +156,7 @@ pub struct BlockCounts {
     pub figures: usize,
     pub captions: usize,
     pub footnotes: usize,
+    pub formulas: usize,
 }
 
 /// What an export did.
@@ -284,6 +286,7 @@ fn count(blocks: &[Block], c: &mut BlockCounts) {
             Block::Figure { .. } => c.figures += 1,
             Block::Caption(_) => c.captions += 1,
             Block::Footnote { .. } => c.footnotes += 1,
+            Block::Formula { .. } => c.formulas += 1,
             Block::Page { .. } => {}
         }
     }
@@ -336,8 +339,7 @@ pub fn export(doc: &Document, pages: &[usize], opts: &Options, images: Option<&d
         }
         #[cfg(feature = "xlsx")]
         (Format::Xlsx, _) => {
-            // The flow reading mode shows, so both read a document alike.
-            let f = flow(doc, pages, &Pass::sample(doc, cancel)?, cancel)?;
+            let f = flow_with_tables(doc, pages, &Pass::sample(doc, cancel)?, opts.tables, cancel)?;
             let (bytes, _, chars) = xlsx::write(&f, opts, cancel)?;
             go()?;
             out.write_all(&bytes)?;
@@ -517,8 +519,13 @@ pub fn figures(doc: &Document, pass: &Pass, cancel: &CancelToken) -> Result<Vec<
 /// `pages` (0-based, in order) flowed: their blocks in reading order with their sources, the
 /// document's measures from `pass`.
 pub fn flow(doc: &Document, pages: &[usize], pass: &Pass, cancel: &CancelToken) -> Result<Flow> {
-    let opts = Options::default();
-    let (drafts, failed_pages) = flow_drafts(doc, pages, pass, Tables::Auto, None, opts.threads, cancel)?;
+    flow_with_tables(doc, pages, pass, Tables::Auto, cancel)
+}
+
+/// Like [`flow`], with the caller's table detection mode.
+pub fn flow_with_tables(doc: &Document, pages: &[usize], pass: &Pass, tables: Tables, cancel: &CancelToken) -> Result<Flow> {
+    let opts = Options { tables, ..Default::default() };
+    let (drafts, failed_pages) = flow_drafts(doc, pages, pass, tables, None, opts.threads, cancel)?;
     let page_ops = drafts.iter().fold(0usize, |acc, d| acc.saturating_add(d.scan_ops));
     let built = doc::build(drafts, pass.tagged, &opts, &[&pass.measures, &flow_edges(doc, pages)], false, cancel)?;
     let scan_ops = page_ops.saturating_add(built.scan_ops);
@@ -560,7 +567,7 @@ fn number_notes(blocks: &mut [FlowBlock]) {
             }
             Block::Title(t) | Block::Para(t) | Block::Caption(t) | Block::Heading { text: t, .. } => renote(t),
             Block::List { items, .. } => items.iter_mut().for_each(|(_, _, t)| renote(t)),
-            Block::Code(_) | Block::Table { .. } | Block::Figure { .. } | Block::Page { .. } => {}
+            Block::Code(_) | Block::Table { .. } | Block::Figure { .. } | Block::Formula { .. } | Block::Page { .. } => {}
         }
     }
 }
@@ -654,7 +661,3 @@ pub fn text_blocks(doc: &Document, page: usize, pass: &Pass, cancel: &CancelToke
 mod json;
 #[cfg(feature = "json")]
 pub use json::figures_json;
-
-pub fn blocks_markdown(blocks: &[Block]) -> String {
-    markdown::write(blocks, &Options::default(), &reader_core::DocInfo::default())
-}

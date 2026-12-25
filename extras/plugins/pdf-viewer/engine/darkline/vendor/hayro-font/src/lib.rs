@@ -25,11 +25,12 @@ use crate::type1::Type1Font;
 use crate::util::{CacheKey, hash128};
 use bitflags::bitflags;
 use hayro_cmap::{BfString, CMap, CMapName, CharacterCollection};
+use hayro_syntax::object;
 use hayro_syntax::object::Name;
 use hayro_syntax::object::dict::keys::SUBTYPE;
 use hayro_syntax::object::dict::keys::*;
-use hayro_syntax::object::{Dict, Stream};
-use kurbo::{BezPath, Vec2};
+use hayro_syntax::object::{Dict, ObjectIdentifier, Stream};
+use kurbo::{Affine, BezPath, Vec2};
 use outline::OutlineFont;
 use program::FontProgram;
 use rustc_hash::FxHashMap;
@@ -38,7 +39,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::ops::Deref;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 mod cid;
@@ -142,14 +143,14 @@ impl<'a> Font<'a> {
         FontGlyph::Outline(OutlineGlyph::new(font, glyph, char_code))
     }
 
-    /// Return the horizontal scale factor that stretches a glyph to the width the PDF
-    /// font expects for it.
-    pub fn glyph_stretch(&self, glyph: GlyphId, code: u32) -> f64 {
+    /// Patched: return the transform that fits a substitute's glyph to the width the PDF font
+    /// gives it (`glyph_fit`), identity for a font's own glyphs.
+    pub fn glyph_fit(&self, glyph: GlyphId, code: u32) -> Affine {
         match &self.0 {
-            FontType::Type1(t) => t.glyph_stretch(glyph, code as u8),
-            FontType::TrueType(t) => t.glyph_stretch(glyph, code as u8),
-            FontType::Type0(t) => t.glyph_stretch(glyph, code),
-            FontType::Type3(_) => 1.0,
+            FontType::Type1(t) => t.glyph_fit(glyph, code as u8),
+            FontType::TrueType(t) => t.glyph_fit(glyph, code as u8),
+            FontType::Type0(t) => t.glyph_fit(glyph, code),
+            FontType::Type3(_) => Affine::IDENTITY,
         }
     }
 
@@ -211,7 +212,11 @@ impl<'a> Font<'a> {
             // PDFBOX-5463: PDF viewers seem to accept OpenType as well.
             TRUE_TYPE | OPEN_TYPE => FontType::TrueType(Rc::new(TrueTypeFont::new(dict, loader)?)),
             TYPE0 => FontType::Type0(Rc::new(Type0Font::new(dict, loader)?)),
-            TYPE3 => FontType::Type3(Rc::new(Type3Font::new(dict, loader.cmap_resolver)?)),
+            TYPE3 => FontType::Type3(Rc::new(Type3Font::new(
+                dict,
+                loader.cmap_resolver,
+                dict.cache_key(),
+            )?)),
             _ => return None,
         };
 
@@ -245,18 +250,56 @@ impl<'a> FontCache<'a> {
     ) -> Option<Font<'a>> {
         let key = dict.cache_key();
 
-        if let Some(font) = self.0.fonts.borrow().get(&key) {
-            return font.clone();
+        let cached = self.0.fonts.borrow_mut().get(key);
+        if let Some(font) = cached {
+            return font;
         }
 
-        let loader = FontLoader {
-            programs: self.program_loader(font_resolver),
-            cmap_resolver,
+        let font = if dict.get::<Name<'_>>(SUBTYPE).as_deref() == Some(TYPE3) {
+            let canonical_key = Type3Font::canonical_cache_key(dict, &self.0.to_unicode_hashes);
+            let shared = self
+                .0
+                .type3_fonts
+                .borrow()
+                .get(&canonical_key)
+                .and_then(Weak::upgrade);
+            let t3 = shared.or_else(|| {
+                let created = Rc::new(Type3Font::new(dict, cmap_resolver, canonical_key)?);
+                self.0
+                    .type3_fonts
+                    .borrow_mut()
+                    .insert(canonical_key, Rc::downgrade(&created));
+                Some(created)
+            });
+            t3.map(|f| Font(FontType::Type3(f)))
+        } else {
+            let loader = FontLoader {
+                programs: self.program_loader(font_resolver),
+                cmap_resolver,
+            };
+            Font::new(dict, &loader)
         };
-        let font = Font::new(dict, &loader);
         self.0.fonts.borrow_mut().insert(key, font.clone());
 
         font
+    }
+
+    /// Patched: start a new generation of fonts, as a new page starts. A font no page has asked
+    /// for since the generation before goes: a cache living as long as its document (a thread's
+    /// render cache) kept every font of every page drawn, and a document with a few hundred
+    /// distinct Type 3 fonts on each page held gigabytes until it was closed. A font the
+    /// last page used is moved on and not built again. Font programs stay: fonts that go are
+    /// rebuilt from them, cheaply.
+    pub fn age(&self) {
+        self.0.fonts.borrow_mut().age();
+        self.0.type3_fonts.borrow_mut().retain(|_, f| f.strong_count() > 0);
+        self.0.to_unicode_hashes.borrow_mut().clear();
+    }
+
+    /// Patched: drop every font, as `age` drops the ones gone unused, keeping their programs.
+    pub fn clear_fonts(&self) {
+        self.age();
+        self.age();
     }
 
     /// Return one of the 14 standard fonts.
@@ -323,7 +366,7 @@ pub struct OutlineGlyph {
     font: OutlineFont,
     char_code: u32,
     /// Patched: the glyph turned in vertical text (`Type0Font::turn`).
-    turn: Option<kurbo::Affine>,
+    turn: Option<Affine>,
 }
 
 impl OutlineGlyph {
@@ -370,7 +413,7 @@ impl OutlineGlyph {
     ///
     /// Returns `None` for Type1 fonts.
     pub fn font_data(&self) -> Option<OutlineFontData> {
-        self.font.font_data()
+        self.font.font_data(&self.program)
     }
 
     /// Get the glyph ID within the font.
@@ -391,10 +434,23 @@ impl OutlineGlyph {
         self.font.glyph_advance_width(self.char_code)
     }
 
+    /// Patched: in vertical text, where the glyph's vertical origin is in its own space and how
+    /// far it moves down a column, from its font's `/W2` or `/DW2` (half its width and 880 up,
+    /// 1000 by default); `None` in horizontal text. Its cell along the column.
+    pub fn vertical_metrics(&self) -> Option<(Vec2, f32)> {
+        self.font.vertical_metrics(self.char_code)
+    }
+
+    /// Patched: how the glyph is fitted to its width in the PDF (`Font::glyph_fit`), the last
+    /// step of its transform: the glyph's cell, `0..advance_width`, is the transform without it.
+    pub fn fit(&self) -> Affine {
+        self.font.glyph_fit(self.id, self.char_code)
+    }
+
     fn new(font: OutlineFont, id: GlyphId, char_code: u32) -> Self {
         Self {
             id,
-            program: font.program(),
+            program: font.program(char_code),
             hidden: id == GlyphId::NOTDEF && font.hides_notdef(),
             turn: font.turn(id, char_code),
             font,
@@ -470,12 +526,20 @@ impl FallbackFontQuery {
         };
 
         if let Some(descriptor) = dict.get::<Dict<'_>>(FONT_DESC) {
-            data.font_name = dict
+            // Patched: /FontName lives in FontDescriptor (not the Font dict), /FontFamily is
+            // a byte string per ISO 32000-1 Table 122 (some producers write a Name), and a
+            // non-zero /ItalicAngle marks italic faces just as select_standard_font checks.
+            data.font_name = descriptor
                 .get::<Name<'_>>(FONT_NAME)
                 .map(|n| strip_subset_prefix(n.as_str()).to_string());
             data.font_family = descriptor
                 .get::<Name<'_>>(FONT_FAMILY)
-                .map(|n| n.as_str().to_string());
+                .map(|n| n.as_str().to_string())
+                .or_else(|| {
+                    descriptor
+                        .get::<object::String<'_>>(FONT_FAMILY)
+                        .and_then(|s| std::str::from_utf8(s.deref()).ok().map(str::to_string))
+                });
             data.font_stretch = descriptor
                 .get::<Name<'_>>(FONT_STRETCH)
                 .map(|n| FontStretch::from_string(n.as_str()))
@@ -489,6 +553,12 @@ impl FallbackFontQuery {
                 data.is_serif = flags.contains(FontFlags::SERIF);
                 data.is_italic = flags.contains(FontFlags::ITALIC);
                 data.is_small_cap = flags.contains(FontFlags::SMALL_CAP);
+            }
+            if descriptor
+                .get::<f32>(ITALIC_ANGLE)
+                .is_some_and(|a| a != 0.0)
+            {
+                data.is_italic = true;
             }
         }
 
@@ -591,8 +661,46 @@ impl FontStretch {
 
 #[derive(Default)]
 struct FontCacheInner<'a> {
-    fonts: RefCell<FxHashMap<u128, Option<Font<'a>>>>,
+    fonts: RefCell<Generations<Option<Font<'a>>>>,
+    /// Patched: equivalent Type 3 fonts by their canonical key, so they share one font. Weak:
+    /// one lives as long as a font in `fonts` uses it (`FontCache::age`).
+    type3_fonts: RefCell<FxHashMap<u128, Weak<Type3Font<'a>>>>,
+    to_unicode_hashes: RefCell<FxHashMap<ObjectIdentifier, u128>>,
     programs: ProgramMap,
+}
+
+/// Patched: entries of this generation and the last one (`FontCache::age`).
+struct Generations<V> {
+    current: FxHashMap<u128, V>,
+    last: FxHashMap<u128, V>,
+}
+
+impl<V> Default for Generations<V> {
+    fn default() -> Self {
+        Self {
+            current: FxHashMap::default(),
+            last: FxHashMap::default(),
+        }
+    }
+}
+
+impl<V: Clone> Generations<V> {
+    /// The entry for `key`, moved into this generation if it was in the last.
+    fn get(&mut self, key: u128) -> Option<V> {
+        if let Some(v) = self.last.remove(&key) {
+            self.current.insert(key, v);
+        }
+        self.current.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u128, v: V) {
+        self.current.insert(key, v);
+    }
+
+    /// Start a new generation, dropping what the last one didn't move on.
+    fn age(&mut self) {
+        self.last = std::mem::take(&mut self.current);
+    }
 }
 
 type ProgramMap = RefCell<FxHashMap<u128, Option<FontProgram>>>;
@@ -690,11 +798,18 @@ bitflags! {
     }
 }
 
-pub(crate) fn stretch_factor(expected_width: f32, actual_width: f32) -> f64 {
-    if actual_width != 0.0 && actual_width != expected_width {
-        f64::from(expected_width / actual_width)
+/// Patched: fit a substitute's glyph, `actual_width` wide, to the `expected_width` the PDF gives
+/// it (both in 1000 units per em). A glyph wider than its cell is condensed into it, so it overlaps
+/// nothing; a narrower one is centred in it and never widened, as pdf.js and PDFium draw them:
+/// widening only a glyph's width thickens its stems (Helvetica-Bold's `/`, 278 units, stretched
+/// to Verdana-Bold's 689 was a slab 2.5 times as thick).
+pub(crate) fn glyph_fit(expected_width: f32, actual_width: f32) -> Affine {
+    if actual_width == 0.0 || actual_width == expected_width {
+        Affine::IDENTITY
+    } else if expected_width < actual_width {
+        Affine::scale_non_uniform(f64::from(expected_width / actual_width), 1.0)
     } else {
-        1.0
+        Affine::translate((f64::from(expected_width - actual_width) / 2.0, 0.0))
     }
 }
 
@@ -809,6 +924,35 @@ pub(crate) fn read_to_unicode(dict: &Dict<'_>, cmap_resolver: &CMapResolverFn) -
             let cmap_resolver = cmap_resolver.clone();
             CMap::parse(&data, move |name| (cmap_resolver)(name))
         })
+}
+
+/// Patched: what a `ToUnicode` map says `code` shows, as an override of the font's other
+/// sources, which are asked for what it leaves out: its `bfchar`/`bfrange` string, else, in one
+/// that maps codes to CIDs instead (`/ToUnicode /Identity-H`, pdf.js's issue11915.pdf), the CID
+/// as the character, as a substitute's glyph is picked through it (`Type0Font::map_via_unicode`).
+/// U+0000 says nothing: a writer's placeholder.
+pub(crate) fn to_unicode_lookup(to_unicode: &CMap, code: u32) -> Option<BfString> {
+    to_unicode
+        .lookup_bf_string(code)
+        .or_else(|| {
+            (1..=4)
+                .find_map(|len| to_unicode.lookup_cid_code(code, len))
+                .and_then(char::from_u32)
+                .map(BfString::Char)
+        })
+        .filter(|s| *s != BfString::Char('\0'))
+}
+
+/// Patched: the character of glyph `glyph` of a TrueType font in the standard Macintosh glyph
+/// order (the 258 names of a format 1 `post` table), which Arial, Times New Roman and their
+/// peers keep: a non-embedded CID TrueType font's codes are often its glyph IDs (pdf.js's
+/// issue4722.pdf: `0x27` is `D`), as Ghostscript reads them.
+pub(crate) fn mac_glyph_char(glyph: u32) -> Option<char> {
+    let name = skrifa::raw::tables::post::DEFAULT_GLYPH_NAMES.get(usize::try_from(glyph).ok()?)?;
+    match glyph_name_to_unicode(name, false)? {
+        BfString::Char(c) if !c.is_control() => Some(c),
+        _ => None,
+    }
 }
 
 // When mapping to glyphs, some fonts might only have a glyph for the "normalized"
@@ -1038,5 +1182,316 @@ mod cid_tests {
         // Down a column: 〜 by its `vert` glyph, ー (which has none) turned.
         assert_eq!(drawn("UniJIS-UTF16-V", 0x301C), (3, 100.0, 800.0));
         assert_eq!(drawn("UniJIS-UTF16-V", 0x30FC), (1, 100.0, 800.0));
+    }
+
+    /// A minimal synthetic TrueType font whose `cmap` maps each char in `chars` to a non-empty
+    /// square glyph outline (glyphs 1..=chars.len()).
+    fn cjk_substitute(chars: &[char]) -> Vec<u8> {
+        let mut sq = Vec::new();
+        fields(&mut sq, &[1, 100, 100, 900, 900, 3, 0], &[2; 7]);
+        sq.extend_from_slice(&[1; 4]);
+        fields(&mut sq, &[100, 800, 0, -800, 100, 0, 800, 0], &[2; 8]);
+        let sq_words = (sq.len() / 2) as i32;
+        let n = (chars.len() + 1) as i32;
+        let glyf: Vec<u8> = (0..chars.len()).flat_map(|_| sq.iter().copied()).collect();
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = Vec::new();
+        let mut head = Vec::new();
+        fields(
+            &mut head,
+            &[0x10000, 0x10000, 0, 0x5F0F_3CF5, 0, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0],
+            &[4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+        );
+        tables.push((b"head", head));
+        let mut hhea = Vec::new();
+        fields(
+            &mut hhea,
+            &[0x10000, 880, -120, 0, 1000, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, n],
+            &[4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+        );
+        tables.push((b"hhea", hhea));
+        let mut maxp = Vec::new();
+        fields(&mut maxp, &[0x10000, n], &[4, 2]);
+        maxp.resize(32, 0);
+        tables.push((b"maxp", maxp));
+        tables.push((b"hmtx", [0x03, 0xE8, 0, 0].repeat(n as usize)));
+        let mut loca = Vec::new();
+        let mut loca_vals = vec![0i32, 0];
+        for i in 1..=chars.len() as i32 {
+            loca_vals.push(i * sq_words);
+        }
+        fields(&mut loca, &loca_vals, &vec![2; loca_vals.len()]);
+        tables.push((b"loca", loca));
+        tables.push((b"glyf", glyf));
+        let mut sorted: Vec<(u32, i32)> = chars
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| (c as u32, (i + 1) as i32))
+            .collect();
+        sorted.sort_by_key(|&(cp, _)| cp);
+        let mut cmap = Vec::new();
+        fields(
+            &mut cmap,
+            &[0, 1, 3, 10, 12, 12, 0, 16 + 12 * sorted.len() as i32, 0, sorted.len() as i32],
+            &[2, 2, 2, 2, 4, 2, 2, 4, 4, 4],
+        );
+        for (cp, gid) in sorted {
+            fields(&mut cmap, &[cp as i32, cp as i32, gid], &[4, 4, 4]);
+        }
+        tables.push((b"cmap", cmap));
+        tables.sort_by_key(|t| *t.0);
+        let mut out = Vec::new();
+        fields(&mut out, &[0x10000, tables.len() as i32, 0, 0, 0], &[4, 2, 2, 2, 2]);
+        let mut offset = 12 + 16 * tables.len();
+        for (tag, data) in &tables {
+            out.extend_from_slice(*tag);
+            fields(&mut out, &[0, offset as i32, data.len() as i32], &[4; 3]);
+            offset += data.len().next_multiple_of(4);
+        }
+        for (_, data) in &tables {
+            out.extend_from_slice(data);
+            out.resize(out.len().next_multiple_of(4), 0);
+        }
+        out
+    }
+
+    fn type0_pdf(
+        base_font: &str,
+        subtype: &str,
+        encoding: &str,
+        ordering: &str,
+        flags: u32,
+        weight: u32,
+        to_unicode: Option<&[(u16, char)]>,
+    ) -> Vec<u8> {
+        let tu_entry = to_unicode.map(|_| " /ToUnicode 7 0 R").unwrap_or("");
+        let mut objs = vec![
+            format!("<< /Type /Font /Subtype /Type0 /BaseFont /{base_font} /Encoding /{encoding} /DescendantFonts [2 0 R]{tu_entry} >>"),
+            format!("<< /Type /Font /Subtype /{subtype} /BaseFont /{base_font} /CIDSystemInfo << /Registry (Adobe) /Ordering ({ordering}) /Supplement 0 >> /FontDescriptor 3 0 R /DW 1000 >>"),
+            format!("<< /Type /FontDescriptor /FontName /{base_font} /Flags {flags} /FontWeight {weight} /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>"),
+            "<< /Type /Catalog /Pages 5 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [6 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 5 0 R >>".to_string(),
+        ];
+        if let Some(entries) = to_unicode {
+            let rows: String = entries
+                .iter()
+                .map(|&(code, c)| format!("<{code:04X}> <{:04X}>\n", c as u32))
+                .collect();
+            let cmap = format!(
+                "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n{} beginbfchar\n{rows}endbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end",
+                entries.len()
+            );
+            objs.push(format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()));
+        }
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = vec![];
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f\r\n", objs.len() + 1).as_bytes());
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n\r\n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 4 0 R >>\nstartxref\n{xref}\n%%EOF", objs.len() + 1).as_bytes());
+        out
+    }
+
+    #[test]
+    fn cjk_type0_with_sans_serif_mono_name_uses_collection_fallback() {
+        use hayro_cmap::{CMapName, CidFamily};
+        use std::sync::Mutex;
+
+        let sub: crate::FontData = Arc::new(cjk_substitute(&['中', '文', '测', '试', '體', 'あ', '한']));
+        let queries: Arc<Mutex<Vec<crate::FallbackFontQuery>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = queries.clone();
+        let fonts: FontResolverFn = Arc::new(move |q| match q {
+            FontQuery::Standard(s) => s.try_get_font_data(),
+            FontQuery::Fallback(f) => {
+                recorded.lock().unwrap().push(f.clone());
+                if f.character_collection.as_ref().is_some_and(|cc| cc.family.ucs2_cmap().is_some()) {
+                    Some((sub.clone(), 0))
+                } else {
+                    StandardFont::Helvetica.try_get_font_data()
+                }
+            }
+        });
+        let cmaps: CMapResolverFn = Arc::new(|name| match name {
+            CMapName::UniGbUtf16H => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 5 >> def /CMapName /UniGB-UTF16-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <4E2D> <4E2D> 1 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            CMapName::UniCnsUtf16H => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (CNS1) /Supplement 5 >> def /CMapName /UniCNS-UTF16-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <9AD4> <9AD4> 1 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            CMapName::UniJisUtf16H => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> def /CMapName /UniJIS-UTF16-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <3042> <3042> 1 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            CMapName::UniKsUtf16H => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> def /CMapName /UniKS-UTF16-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <D55C> <D55C> 1 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            CMapName::GbkEucH => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> def /CMapName /GBK-EUC-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <D6D0> <D6D0> 7716 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            CMapName::AdobeGb1Ucs2 => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-GB1-UCS2 def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <1E24> <4E2D> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            _ => None,
+        });
+
+        let cases = [
+            ("QBDroidSansFallBack", "CIDFontType0", "UniGB-UTF16-H", "GB1", 4, 400, 0x4E2Du32, CidFamily::AdobeGB1, false),
+            ("NotoSansCJKtc-Regular", "CIDFontType0", "UniCNS-UTF16-H", "CNS1", 4, 400, 0x9AD4, CidFamily::AdobeCNS1, false),
+            ("SourceHanSerifJP-Bold", "CIDFontType0", "UniJIS-UTF16-H", "Japan1", 6, 700, 0x3042, CidFamily::AdobeJapan1, true),
+            ("NotoSansMonoCJKkr", "CIDFontType2", "UniKS-UTF16-H", "Korea1", 4, 400, 0xD55C, CidFamily::AdobeKorea1, false),
+            ("DroidSansFallback", "CIDFontType2", "GBK-EUC-H", "GB1", 4, 400, 0xD6D0, CidFamily::AdobeGB1, false),
+        ];
+
+        for (name, subtype, encoding, ordering, flags, weight, code, expected_family, expected_serif) in cases {
+            queries.lock().unwrap().clear();
+            let pdf = Pdf::new(type0_pdf(name, subtype, encoding, ordering, flags, weight, None)).unwrap();
+            let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+            let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+            let glyph = font.map_code(code);
+            assert_ne!(glyph, crate::GlyphId::NOTDEF, "{name} ({encoding}) mapped to .notdef");
+            let crate::FontGlyph::Outline(g) = font.glyph(glyph, code) else {
+                panic!("expected outline glyph for {name}");
+            };
+            assert!(!g.outline().is_empty(), "{name} ({encoding}) drew empty outline");
+            let q = queries.lock().unwrap();
+            assert_eq!(q.len(), 1, "{name} should resolve via Fallback once");
+            assert_eq!(q[0].character_collection.as_ref().map(|cc| &cc.family), Some(&expected_family), "{name}");
+            assert_eq!(q[0].is_serif, expected_serif, "{name} descriptor SERIF flag");
+            assert_eq!(q[0].font_weight, weight, "{name} descriptor FontWeight");
+        }
+    }
+
+    #[test]
+    fn identity_type0_with_cjk_tounicode_upgrades_and_latin_keeps_standard() {
+        use hayro_cmap::{CMapName, CidFamily};
+        use std::sync::Mutex;
+
+        let sub: crate::FontData = Arc::new(cjk_substitute(&['中', '文', '體', 'あ', '한']));
+        let families: Arc<Mutex<Vec<Option<CidFamily>>>> = Arc::new(Mutex::new(Vec::new()));
+        let rec = families.clone();
+        let fonts: FontResolverFn = Arc::new(move |q| match q {
+            FontQuery::Standard(s) => s.try_get_font_data(),
+            FontQuery::Fallback(f) => {
+                rec.lock().unwrap().push(f.character_collection.as_ref().map(|cc| cc.family.clone()));
+                if f.character_collection.as_ref().is_some_and(|cc| cc.family.ucs2_cmap().is_some()) {
+                    Some((sub.clone(), 0))
+                } else {
+                    StandardFont::Helvetica.try_get_font_data()
+                }
+            }
+        });
+        let cmaps: CMapResolverFn = Arc::new(|name| match name {
+            CMapName::UniGbUtf16H => Some(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 5 >> def /CMapName /UniGB-UTF16-H def /CMapType 1 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <4E2D> <4E2D> 1 endcidrange endcmap CMapName currentdict /CMap defineresource pop end end".as_slice()),
+            _ => None,
+        });
+
+        for (name, ch, expected) in [
+            ("QBDroidSansFallBack", '中', CidFamily::AdobeGB1),
+            ("SimSun", '文', CidFamily::AdobeGB1),
+            ("NotoSansCJKtc", '體', CidFamily::AdobeCNS1),
+            ("ArialUnicodeMS", 'あ', CidFamily::AdobeJapan1),
+            ("MalgunGothic", '한', CidFamily::AdobeKorea1),
+        ] {
+            families.lock().unwrap().clear();
+            let pdf = Pdf::new(type0_pdf(name, "CIDFontType2", "Identity-H", "Identity", 32, 400, Some(&[(1, ch)]))).unwrap();
+            let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+            let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+            assert_ne!(font.map_code(1), crate::GlyphId::NOTDEF, "{name} should map {ch}");
+            assert!(families.lock().unwrap().contains(&Some(expected.clone())), "{name} should infer {expected:?}");
+        }
+
+        // Latin Identity Type 0 fonts keep their standard font without querying a CJK fallback.
+        for name in ["Helvetica", "DejaVuSans"] {
+            families.lock().unwrap().clear();
+            let pdf = Pdf::new(type0_pdf(name, "CIDFontType2", "Identity-H", "Identity", 32, 400, Some(&[(1, 'H'), (2, 'i')]))).unwrap();
+            let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+            let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+            assert_ne!(font.map_code(1), crate::GlyphId::NOTDEF, "{name} maps Latin H");
+            assert!(families.lock().unwrap().is_empty(), "{name} should stay on Standard font");
+        }
+
+        // Standard-only resolver (returns None for Fallback) still loads and decodes CJK Type 0.
+        let std_only: FontResolverFn = Arc::new(|q| match q {
+            FontQuery::Standard(s) => s.try_get_font_data(),
+            FontQuery::Fallback(_) => None,
+        });
+        let pdf = Pdf::new(type0_pdf("QBDroidSansFallBack", "CIDFontType0", "UniGB-UTF16-H", "GB1", 4, 400, None)).unwrap();
+        let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+        let font = FontCache::new().font(&dict, &std_only, &cmaps).unwrap();
+        let crate::FontGlyph::Outline(g) = font.glyph(font.map_code(0x4E2D), 0x4E2D) else {
+            panic!("expected outline font");
+        };
+        assert_eq!(g.as_unicode(), Some(hayro_cmap::BfString::Char('中')));
+    }
+
+    #[test]
+    fn covering_substitute_handles_shared_punctuation_per_script_fonts_and_wide_faces() {
+        use hayro_cmap::CidFamily;
+
+        // Per-script non-pan-CJK substitutes mimicking CoreText on macOS:
+        // Japan1 lacks simplified 测/试 and Hangul; GB1 covers 测/试; Korea1 covers 한글가.
+        let jp_sub: crate::FontData = Arc::new(cjk_substitute(&['・', 'あ', '中', '文', '体']));
+        let gb_sub: crate::FontData = Arc::new(cjk_substitute(&['あ', '中', '文', '测', '试', '体']));
+        let kr_sub: crate::FontData = Arc::new(cjk_substitute(&['・', '한', '글', '가']));
+        let wide_chars: Vec<char> = (0x0100u32..0x0360).filter_map(char::from_u32).collect();
+        let wide_sub: crate::FontData = Arc::new(cjk_substitute(&wide_chars));
+
+        let fonts: FontResolverFn = Arc::new(move |q| match q {
+            FontQuery::Standard(s) => s.try_get_font_data(),
+            FontQuery::Fallback(f) => match f.character_collection.as_ref().map(|cc| &cc.family) {
+                Some(CidFamily::AdobeJapan1) => Some((jp_sub.clone(), 0)),
+                Some(CidFamily::AdobeGB1) => Some((gb_sub.clone(), 0)),
+                Some(CidFamily::AdobeKorea1) => Some((kr_sub.clone(), 0)),
+                _ if f.post_script_name.as_deref() == Some("WideInstalled") => Some((wide_sub.clone(), 0)),
+                _ => StandardFont::Helvetica.try_get_font_data(),
+            },
+        });
+        let cmaps: CMapResolverFn = Arc::new(|_| None);
+
+        // Leading U+30FB '・' must not hijack Simplified Chinese into Japan1 (which drops 测/试).
+        let pdf = Pdf::new(type0_pdf(
+            "SimSun",
+            "CIDFontType2",
+            "Identity-H",
+            "Identity",
+            32,
+            400,
+            Some(&[(1, '・'), (2, '中'), (3, '文'), (4, '测'), (5, '试')]),
+        ))
+        .unwrap();
+        let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+        let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+        assert_ne!(font.map_code(4), crate::GlyphId::NOTDEF, "测 must be covered by GB1");
+        assert_ne!(font.map_code(5), crate::GlyphId::NOTDEF, "试 must be covered by GB1");
+
+        // Leading U+30FB '・' must not hijack Korean into Japan1 (which drops 한글가).
+        let pdf = Pdf::new(type0_pdf(
+            "MalgunGothic",
+            "CIDFontType2",
+            "Identity-H",
+            "Identity",
+            32,
+            400,
+            Some(&[(1, '・'), (2, '한'), (3, '글'), (4, '가')]),
+        ))
+        .unwrap();
+        let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+        let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+        assert_ne!(font.map_code(2), crate::GlyphId::NOTDEF, "한 must be covered by Korea1");
+
+        // A wide installed font covering 600+ non-ASCII glyphs plus 1 missing '中' must not be
+        // replaced by a CJK font that drops those 600+ glyphs.
+        let mut wide_entries: Vec<(u16, char)> = wide_chars
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| ((i + 1) as u16, c))
+            .collect();
+        wide_entries.push(((wide_entries.len() + 1) as u16, '中'));
+        let pdf = Pdf::new(type0_pdf(
+            "WideInstalled",
+            "CIDFontType2",
+            "Identity-H",
+            "Identity",
+            32,
+            400,
+            Some(&wide_entries),
+        ))
+        .unwrap();
+        let dict: Dict<'_> = pdf.xref().get(ObjectIdentifier::new(1, 0)).unwrap();
+        let font = FontCache::new().font(&dict, &fonts, &cmaps).unwrap();
+        assert_ne!(font.map_code(600), crate::GlyphId::NOTDEF, "wide installed glyph #600 must remain covered");
     }
 }

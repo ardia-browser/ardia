@@ -281,7 +281,7 @@ pub(crate) fn probe_dict<'a>(
     })
 }
 
-fn parse_dict_with<'a, F>(
+pub(crate) fn parse_dict_with<'a, F>(
     r: &mut Reader<'a>,
     ctx: &ReaderContext<'a>,
     start_tag: Option<&[u8]>,
@@ -443,6 +443,7 @@ pub mod keys {
     key!(BORDER, b"Border");
     key!(BOUNDS, b"Bounds");
     key!(BPC, b"BPC");
+    key!(BROTLI_DECODE, b"BrotliDecode");
     key!(BS, b"BS");
     key!(BTN, b"Btn");
     key!(BYTERANGE, b"ByteRange");

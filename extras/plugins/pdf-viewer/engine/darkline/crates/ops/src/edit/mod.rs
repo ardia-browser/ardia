@@ -16,12 +16,15 @@
 //! front and held about 30 times the file's size: memory here follows the object count (the
 //! renumbering map, the cross-reference table), not the file's bytes.
 
+pub mod accessibility;
 pub mod annots;
 pub mod artwork;
 pub mod assemble;
 pub mod attachments;
 pub mod blank;
 pub mod catalog;
+#[cfg(feature = "signing")]
+pub mod certificate;
 pub mod compress;
 pub mod content;
 pub mod crop;
@@ -48,6 +51,8 @@ pub mod script_author;
 pub mod page_images;
 pub mod pdfa;
 pub mod picture;
+pub mod plugin;
+pub mod recipe;
 pub(crate) mod scripts;
 pub mod sign;
 pub mod split_merge;
@@ -71,7 +76,7 @@ pub use picture::PlaceOpts;
 pub use pages::{Metadata, get_metadata};
 pub use redact::{RedactImage, RedactReport};
 pub use scan::{LayerWord, ScanColour, ScanEncoding, ScanPage, scans_to_pdf};
-pub use stamp::{Anchor, HeaderFooterSlot, HeaderFooterSpec, Numbering, StampFont, StampSpec, number_labels, stamp_labels, stamp_labels_ex, unknown_macro};
+pub use stamp::{Anchor, HeaderFooterSlot, HeaderFooterSpec, ImageStampSpec, Numbering, StampFont, StampSpec, number_labels, stamp_labels, stamp_labels_ex, unknown_macro};
 
 use crate::pdf::{Dict, Obj, Ref};
 use crate::util::Bytes;
@@ -80,6 +85,8 @@ use reader_core::Result;
 use std::sync::Arc;
 
 /// One output page: page `page` (0-based) of source `source`, rotated by `rotate` degrees more.
+/// [`Op::SetPages`] turns the page object itself by `rotate` (its /Rotate) and keeps 0 here, so the
+/// document's own page list never holds a turn that `PageGeom::of` wouldn't see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pick {
     pub source: usize,

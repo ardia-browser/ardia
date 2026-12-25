@@ -18,6 +18,7 @@ pub struct Span {
     pub code: bool,
     /// Raised and smaller than its line (a footnote mark, an exponent).
     pub sup: bool,
+    pub sub: bool,
     pub link: Option<Link>,
     /// A reference to footnote `n` (`Block::Footnote`), in place of the mark.
     pub note: Option<u32>,
@@ -28,7 +29,7 @@ impl Span {
         Self { text: text.into(), ..Default::default() }
     }
     pub(crate) fn same_style(&self, o: &Span) -> bool {
-        self.bold == o.bold && self.italic == o.italic && self.code == o.code && self.sup == o.sup && self.link == o.link && self.note.is_none() && o.note.is_none()
+        self.bold == o.bold && self.italic == o.italic && self.code == o.code && self.sup == o.sup && self.sub == o.sub && self.link == o.link && self.note.is_none() && o.note.is_none()
     }
 }
 
@@ -90,10 +91,18 @@ pub enum Block {
     /// An image (its file, relative to the output, when saved) and its caption's start.
     Figure { path: Option<String>, alt: String },
     Caption(Inline),
+    Formula { number: Option<String>, text: String },
     /// A footnote: its number (unique in the document; `Span::note` refers to it), its mark on
     /// the page, and its text.
     Footnote { n: u32, mark: String, text: Inline, referenced: bool },
     /// Before the first block of a page (0-based), when page markers are on; `empty` when the page has no text;
     /// `reflows` false when its text is mostly a form's, to read and fill as the page.
     Page { page: usize, empty: bool, reflows: bool },
+}
+
+pub(crate) fn numbered(text: &str, number: Option<&str>) -> String {
+    match number {
+        Some(n) => format!("{text} {n}"),
+        None => text.to_string(),
+    }
 }

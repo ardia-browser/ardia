@@ -133,6 +133,7 @@ pub(crate) fn write(blocks: &[Block], opts: &Options) -> String {
                 }
                 out.push_str(plain(text).trim());
             }
+            Block::Formula { number, text } => out.push_str(&crate::model::numbered(text, number.as_deref())),
             Block::Figure { .. } | Block::Page { .. } => {}
         }
         out.push('\n');

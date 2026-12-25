@@ -25,7 +25,7 @@ fn spans(s: &[Span]) -> Value {
             .map(|s| {
                 let mut o = Map::new();
                 o.insert("text".into(), json!(s.text));
-                for (k, on) in [("bold", s.bold), ("italic", s.italic), ("code", s.code), ("sup", s.sup)] {
+                for (k, on) in [("bold", s.bold), ("italic", s.italic), ("code", s.code), ("sup", s.sup), ("sub", s.sub)] {
                     if on {
                         o.insert(k.into(), json!(true));
                     }
@@ -141,6 +141,7 @@ impl Flow {
                     }).collect::<Vec<_>>()}),
                     Block::Code(lines) => json!({"kind": "code", "lines": lines}),
                     Block::Footnote { n, mark, text, .. } => json!({"kind": "footnote", "n": n, "mark": mark, "spans": spans(text)}),
+                    Block::Formula { number, text } => json!({"kind": "formula", "text": text, "number": number}),
                     Block::Figure { alt, .. } => json!({"kind": "figure", "alt": alt}),
                     Block::Table { rows, header_rows, method, spans, widths } => {
                         let mut t = json!({"kind": "table", "rows": rows, "header_rows": header_rows, "method": match method {

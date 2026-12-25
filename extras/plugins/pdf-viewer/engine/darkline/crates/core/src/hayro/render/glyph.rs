@@ -4,8 +4,7 @@ use hayro_interpret::font::{Glyph, GlyphRun, OutlineGlyph};
 use hayro_interpret::hayro_cmap::WritingMode;
 use hayro_interpret::{DrawMode, DrawProps, FillRule, Paint, StrokeProps};
 use kurbo::{Affine, BezPath, Rect, Shape};
-use std::sync::Arc;
-use vello_cpu::color::AlphaColor;
+use std::sync::{Arc, Weak};
 
 const MIN_HINTING_PPEM: f64 = 4.0;
 pub(crate) const MAX_HINTING_PPEM: f64 = 32.0;
@@ -64,11 +63,11 @@ impl Renderer<'_> {
 
     // TODO: Also hint stroked and clipping text, which can be off from hinted fills.
     // TODO: Don't hint text that is filled with a pattern.
-    fn hint(&self, glyph_run: &GlyphRun<'_, '_>) -> bool {
+    pub(super) fn hint(&self, glyph_run: &GlyphRun<'_, '_>) -> bool {
         self.global.hinting && glyph_run.writing_mode() == WritingMode::Horizontal
     }
 
-    fn fill_outline(
+    pub(super) fn fill_outline(
         &self,
         glyph: &OutlineGlyph,
         id: u128,
@@ -176,18 +175,6 @@ impl Renderer<'_> {
             .unwrap_or(Rect::ZERO)
     }
 
-    fn begin_fill_run(&mut self, props: &DrawProps<'_>, bbox: Rect) -> Option<BezPath> {
-        self.ctx.set_fill_rule(convert_fill_rule(FillRule::NonZero));
-        self.apply_draw_props(props);
-
-        let clip_path = self.set_paint(&props.paint, || bbox, false);
-        if let Some(clip_path) = clip_path.as_ref() {
-            self.push_clip_path_inner(clip_path, FillRule::NonZero);
-        }
-
-        clip_path
-    }
-
     fn begin_stroke_run(
         &mut self,
         props: &DrawProps<'_>,
@@ -195,9 +182,9 @@ impl Renderer<'_> {
         bbox: Rect,
     ) -> Option<BezPath> {
         self.apply_draw_props(props);
-        self.set_stroke_properties(stroke_props, true);
+        let coverage = self.set_stroke_properties(stroke_props, true);
 
-        let clip_path = self.set_paint(&props.paint, || bbox, true);
+        let clip_path = self.set_paint(&props.paint, || bbox, Some(coverage));
         if let Some(clip_path) = clip_path.as_ref() {
             self.push_clip_path_inner(clip_path, FillRule::NonZero);
         }
@@ -212,15 +199,16 @@ impl Renderer<'_> {
     }
 
     fn fill_outline_run(&mut self, glyph_run: &GlyphRun<'_, '_>, props: &DrawProps<'_>) {
+        self.ctx.set_fill_rule(convert_fill_rule(FillRule::NonZero));
+        self.apply_draw_props(props);
         match &props.paint {
             Paint::Color(color) => {
-                let color = color.to_rgba().to_rgba8();
-                let color = AlphaColor::from_rgba8(color[0], color[1], color[2], color[3]);
+                self.ctx.set_paint_transform(Affine::IDENTITY);
+                let color = self.solid_color(color.to_rgba().to_rgba8());
                 let hint = self.hint(glyph_run);
                 let use_cache = self.global.glyph_caching
                     && self.global.aliasing_threshold.is_none()
                     && glyph_run.writing_mode() == WritingMode::Horizontal;
-                let clip_path = self.begin_fill_run(props, Rect::ZERO);
                 for glyph in glyph_run.glyphs() {
                     let Glyph::Outline(outline) = &**glyph else {
                         continue;
@@ -255,7 +243,6 @@ impl Renderer<'_> {
                         self.ctx.fill_path(path.as_ref());
                     }
                 }
-                self.finish_run(clip_path);
             }
             Paint::Pattern(_) => {
                 // Glyphs that can be hinted, drawn as paths: a list keeps its scale.
@@ -263,7 +250,10 @@ impl Renderer<'_> {
                     self.ctx.scale_bound();
                 }
                 let outlines = self.transformed_fill_outlines(glyph_run, props.transform);
-                let clip_path = self.begin_fill_run(props, Self::outline_bbox(&outlines));
+                let clip_path = self.set_paint(&props.paint, || Self::outline_bbox(&outlines), None);
+                if let Some(clip_path) = clip_path.as_ref() {
+                    self.push_clip_path_inner(clip_path, FillRule::NonZero);
+                }
                 for outline in &outlines {
                     self.ctx.fill_path(outline);
                 }
@@ -355,5 +345,208 @@ impl Renderer<'_> {
             }
             DrawMode::Invisible => {}
         }
+    }
+}
+
+/// A bitmap to paint: a phase index when a strong stamp phase holds it (no refcount traffic),
+/// or an owned reference otherwise.
+pub(super) enum Bitmap {
+    Phase(usize),
+    Owned(Arc<super::glyph_cache::CachedGlyph>),
+}
+
+enum Phase {
+    Blank,
+    Strong(Arc<super::glyph_cache::CachedGlyph>),
+    Weak(Weak<super::glyph_cache::CachedGlyph>),
+}
+
+// Horizontal outline text repeats a small alphabet at one scale. Cache the
+// four possible bitmap phases next to the glyph, including a proven blank
+// result. A tiny outline can still cover a pixel: only skip it when the
+// actual glyph rasterizer produced zero alpha at the selected phase.
+pub(super) struct Stamp {
+    id: u128,
+    linear: [f64; 4],
+    bounds: Rect,
+    path: Arc<BezPath>,
+    hinted: bool,
+    phases: [Option<Phase>; 4],
+}
+
+impl Stamp {
+    pub(super) fn prepare(
+        renderer: &Renderer<'_>,
+        glyph: &OutlineGlyph,
+        id: u128,
+        transform: Affine,
+        slot: &mut Option<Self>,
+        stamp_bytes: &mut usize,
+    ) {
+        let [a, b, c, d, ..] = transform.as_coeffs();
+        let linear = [a, b, c, d];
+        if slot.as_ref().is_some_and(|s| s.id == id && s.linear == linear) {
+            return;
+        }
+        if let Some(old) = slot.as_ref() {
+            *stamp_bytes = stamp_bytes.saturating_sub(old.strong_bytes());
+        }
+        let (path, _, hinted) = renderer.fill_outline(glyph, id, transform, true);
+        let bounds = Affine::new([a, b, c, d, 0., 0.])
+            .transform_rect_bbox(path.control_box())
+            .inflate(1., 1.);
+        *slot = Some(Self {
+            id,
+            linear,
+            bounds,
+            path,
+            hinted,
+            phases: Default::default(),
+        });
+    }
+
+    fn strong_bytes(&self) -> usize {
+        self.phases
+            .iter()
+            .filter_map(|phase| match phase {
+                Some(Phase::Strong(g)) => Some(g.bytes()),
+                _ => None,
+            })
+            .sum()
+    }
+
+    /// The bitmap to paint for the glyph at `transform` on a target of `size`, and where; none
+    /// (inner) when it leaves no ink there, or none at all when it has to be drawn as a path.
+    pub(super) fn bitmap(
+        &mut self,
+        renderer: &Renderer<'_>,
+        (w, h): (u16, u16),
+        transform: Affine,
+        stamp_bytes: &mut usize,
+    ) -> Option<Option<(Bitmap, i32, i32)>> {
+        let [a, b, c, d, e, f] = transform.as_coeffs();
+        if self.bounds.x1 + e <= 0. || self.bounds.y1 + f <= 0. || self.bounds.x0 + e >= f64::from(w) || self.bounds.y0 + f >= f64::from(h)
+        {
+            return Some(None);
+        }
+        let steps = (e * 4.).round() as i64;
+        let phase = steps.rem_euclid(4) as usize;
+        let x = steps.div_euclid(4) as i32;
+        let y = f.round() as i32;
+        if matches!(&self.phases[phase], Some(Phase::Blank)) {
+            return Some(None);
+        }
+        if matches!(&self.phases[phase], Some(Phase::Strong(_))) {
+            return Some(Some((Bitmap::Phase(phase), x, y)));
+        }
+        let cap = (super::glyph_cache::glyph_budget().min(super::glyph_cache::REPLAYED_BYTES) / 4)
+            .min(2 * 1024 * 1024);
+        let cached = match &self.phases[phase] {
+            Some(Phase::Weak(g)) => g.upgrade(),
+            _ => None,
+        };
+        let g = if let Some(g) = cached {
+            let bytes = g.bytes();
+            if stamp_bytes.saturating_add(bytes) <= cap {
+                *stamp_bytes += bytes;
+                self.phases[phase] = Some(Phase::Strong(g));
+                return Some(Some((Bitmap::Phase(phase), x, y)));
+            }
+            return Some(Some((Bitmap::Owned(g), x, y)));
+        } else {
+            let limit = super::glyph_cache::glyph_budget().min(super::glyph_cache::REPLAYED_BYTES);
+            let placed = super::glyph_cache::place(
+                &mut renderer.global.glyph_cache.borrow_mut(),
+                self.id,
+                self.hinted,
+                &self.path,
+                Affine::new([a, b, c, d, phase as f64 / 4., 0.]),
+                limit,
+            )?;
+            let g = placed
+                .map(|p| p.0)
+                .filter(|g| g.pixmap().data_as_u8_slice().as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+            let Some(g) = g else {
+                self.phases[phase] = Some(Phase::Blank);
+                return Some(None);
+            };
+            let bytes = g.bytes();
+            if stamp_bytes.saturating_add(bytes) <= cap {
+                *stamp_bytes += bytes;
+                self.phases[phase] = Some(Phase::Strong(g));
+                return Some(Some((Bitmap::Phase(phase), x, y)));
+            }
+            self.phases[phase] = Some(Phase::Weak(Arc::downgrade(&g)));
+            g
+        };
+        Some(Some((Bitmap::Owned(g), x, y)))
+    }
+
+    pub(super) fn phase_glyph(&self, phase: usize) -> &super::glyph_cache::CachedGlyph {
+        match &self.phases[phase] {
+            Some(Phase::Strong(g)) => g,
+            _ => unreachable!(),
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> (u128, [f64; 4], Rect, [u8; 4]) {
+        let phases = self.phases.each_ref().map(|p| match p {
+            Some(Phase::Blank) => 1,
+            Some(Phase::Strong(_)) => 2,
+            _ => 0,
+        });
+        (self.id, self.linear, self.bounds, phases)
+    }
+
+    /// Paint `g` (placed at whole pixels `x`, `y`) in `color`.
+    pub(super) fn blit(
+        renderer: &Renderer<'_>,
+        g: &super::glyph_cache::CachedGlyph,
+        x: i32,
+        y: i32,
+        pixels: &mut vello_cpu::Pixmap,
+        color: [u8; 4],
+    ) {
+        let (w, h) = (usize::from(pixels.width()), usize::from(pixels.height()));
+        renderer.global.guard.stream(g.bytes() / 4);
+        let rect = g.rect(x, y);
+        let image = g.pixmap();
+        let pixels = pixels.data_as_u8_slice_mut().as_chunks_mut::<4>().0;
+        for (row, line) in image
+            .data_as_u8_slice()
+            .chunks_exact(usize::from(image.width()) * 4)
+            .enumerate()
+        {
+            let y = (rect.y0 as i64 + row as i64) as usize;
+            if y >= h {
+                continue;
+            }
+            for (col, src) in line.as_chunks::<4>().0.iter().enumerate() {
+                let x = (rect.x0 as i64 + col as i64) as usize;
+                if x < w && src[3] != 0 {
+                    super::sequential::over(&mut pixels[y * w + x], color, src[3]);
+                }
+            }
+        }
+    }
+
+    /// Whether the glyph is proven to leave no ink at every horizontal phase: anywhere it's
+    /// placed at this transform (vertically it's snapped to whole pixels).
+    pub(super) fn blank(&self) -> bool {
+        self.phases.iter().all(|p| matches!(p, Some(Phase::Blank)))
+    }
+
+    // Uncached, horizontally stretched glyphs still use the same snapped
+    // baseline as the bitmap and the ordinary hinted-outline path.
+    pub(super) fn outline_transform(&self, transform: Affine) -> Affine {
+        let mut coeffs = transform.as_coeffs();
+        if self.hinted {
+            coeffs[5] = coeffs[5].round();
+        }
+        Affine::new(coeffs)
+    }
+
+    pub(super) fn outline(&self) -> &BezPath {
+        &self.path
     }
 }

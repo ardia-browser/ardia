@@ -51,7 +51,7 @@ pub(crate) fn append_text_string<'a>(
             let transform = ctx.text_state().full_transform()
                 * Affine::scale(1.0 / UNITS_PER_EM as f64)
                 * Affine::translate(origin_displacement)
-                * Affine::scale_non_uniform(font.glyph_stretch(glyph_id, code), 1.0);
+                * font.glyph_fit(glyph_id, code);
             let glyph = get_glyph(&font, glyph_id, code, ctx, resources);
 
             ctx.glyph_scratch.push(PositionedGlyph { glyph, transform });
@@ -147,6 +147,8 @@ pub(crate) fn show_glyph_run<'a>(ctx: &mut Context<'a>, device: &mut impl Device
     };
 
     if let Some(clip_path) = clip_path {
+        let shown = ctx.glyph_scratch.iter().any(|g| matches!(&**g, Glyph::Outline(_)));
+        ctx.text_state_mut().clip_shown |= shown;
         ctx.text_state_mut().clip_paths.extend(clip_path);
     }
 

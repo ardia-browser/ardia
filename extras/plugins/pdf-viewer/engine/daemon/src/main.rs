@@ -1,8 +1,14 @@
+mod convert;
 mod edit;
 mod export;
 mod image;
 mod info;
+mod layout_ops;
+mod marks;
+mod organize;
+mod pictures;
 mod rpc;
+mod security;
 mod text;
 mod tiles;
 
@@ -16,7 +22,23 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub enum Step {
+    Edit(Vec<usize>),
+    Swap {
+        pages: Vec<usize>,
+        other: Box<EditDoc>,
+    },
+}
+
+impl Step {
+    pub fn pages(&self) -> &[usize] {
+        match self {
+            Step::Edit(pages) | Step::Swap { pages, .. } => pages,
+        }
+    }
+}
 
 pub struct DocState {
     pub id: String,
@@ -29,8 +51,8 @@ pub struct DocState {
     pub saved_mark: u64,
     pub find: Option<CancelToken>,
     pub layers: Vec<(reader_core::layers::LayerId, bool)>,
-    pub done: Vec<Vec<usize>>,
-    pub undone: Vec<Vec<usize>>,
+    pub done: Vec<Step>,
+    pub undone: Vec<Step>,
 }
 
 impl DocState {
@@ -38,6 +60,16 @@ impl DocState {
         self.edit
             .as_ref()
             .is_some_and(|e| e.state_mark() != self.saved_mark)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        matches!(self.done.last(), Some(Step::Swap { .. }))
+            || self.edit.as_ref().is_some_and(EditDoc::can_undo)
+    }
+
+    pub fn can_redo(&self) -> bool {
+        matches!(self.undone.last(), Some(Step::Swap { .. }))
+            || self.edit.as_ref().is_some_and(EditDoc::can_redo)
     }
 
     pub fn restore_layers(&self) {
@@ -50,8 +82,8 @@ impl DocState {
         json!({
             "docId": self.id,
             "dirty": self.dirty(),
-            "canUndo": self.edit.as_ref().is_some_and(EditDoc::can_undo),
-            "canRedo": self.edit.as_ref().is_some_and(EditDoc::can_redo),
+            "canUndo": self.can_undo(),
+            "canRedo": self.can_redo(),
             "revision": self.revision,
             "pageCount": self.view.page_count(),
             "pages": info::pages_json(&self.view),
@@ -60,6 +92,8 @@ impl DocState {
 }
 
 pub type Shared = Arc<Mutex<DocState>>;
+const DISPLAY_LIST_BYTES: usize = 96 << 20;
+
 pub type Docs = Arc<Mutex<HashMap<String, Shared>>>;
 
 pub struct Engine {
@@ -74,6 +108,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(out: Out, cache_dir: PathBuf) -> Arc<Engine> {
+        reader_core::set_display_list_budget(DISPLAY_LIST_BYTES);
         let docs: Docs = Arc::new(Mutex::new(HashMap::new()));
         let tiler = tiles::Tiler::start(out.clone(), cache_dir.clone(), docs.clone());
         Arc::new(Engine {
@@ -202,24 +237,51 @@ fn is_slow(method: &str) -> bool {
     matches!(
         method,
         "renderThumbnail"
+            | "renderRegion"
             | "flow"
             | "export"
             | "ocrPage"
+            | "ocrDocument"
             | "save"
             | "saveAttachment"
             | "outline"
             | "annots"
+            | "mergePdfs"
+            | "splitPdf"
+            | "extractPages"
+            | "compressPdf"
+            | "estimateCompression"
+            | "insertImage"
+            | "insertPdf"
+            | "repairPdf"
+            | "protectPdf"
+            | "unlockPdf"
+            | "imagesToPdf"
+            | "pdfToImages"
+            | "convertPdfA"
+            | "exportDocument"
+            | "comparePdfs"
     )
+}
+
+fn accepts() -> Value {
+    let contract: Value =
+        serde_json::from_str(include_str!("../contract.json")).unwrap_or(Value::Null);
+    json!({ "methods": contract["methods"], "edits": contract["edits"], "shapes": contract["shapes"], "looks": contract["looks"] })
 }
 
 fn call(engine: &Arc<Engine>, method: &str, params: &Value) -> RpcResult {
     let p = Params(params);
     match method {
-        "ping" => Ok(json!({ "ok": true, "version": VERSION, "engine": "darkline-ardia" })),
+        "ping" => Ok(
+            json!({ "ok": true, "version": VERSION, "engine": "darkline-ardia", "accepts": accepts() }),
+        ),
         "open" => info::open(engine, &p),
         "close" => info::close(engine, &p),
         "renderTiles" => info::render_tiles(engine, &p),
+        "dropTiles" => info::drop_tiles(engine, &p),
         "renderThumbnail" => info::render_thumbnail(engine, &p),
+        "renderRegion" => info::render_region(engine, &p),
         "textPage" => text::text_page(engine, &p),
         "selectText" => text::select_text(engine, &p),
         "find" => text::find(engine, &p),
@@ -227,6 +289,8 @@ fn call(engine: &Arc<Engine>, method: &str, params: &Value) -> RpcResult {
         "outline" => info::outline(engine, &p),
         "links" => info::links(engine, &p),
         "annots" => info::annots(engine, &p),
+        "annotStyle" => marks::style(engine, &p),
+        "glyphs" => marks::glyphs(&p),
         "layers" => info::layers(engine, &p),
         "setLayer" => info::set_layer(engine, &p),
         "attachments" => info::attachments(engine, &p),
@@ -239,6 +303,29 @@ fn call(engine: &Arc<Engine>, method: &str, params: &Value) -> RpcResult {
         "save" => edit::save(engine, &p),
         "ocrPage" => export::ocr_page(engine, &p),
         "export" => export::export(engine, &p),
+        "mergePdfs" => organize::merge_pdfs(engine, &p),
+        "splitPdf" => organize::split_pdf(engine, &p),
+        "extractPages" => organize::extract_pages(engine, &p),
+        "organizePages" => organize::organize_pages(engine, &p),
+        "compressPdf" => security::compress_pdf(engine, &p),
+        "estimateCompression" => security::estimate_compression(engine, &p),
+        "repairPdf" => security::repair_pdf(engine, &p),
+        "ocrDocument" => security::ocr_document(engine, &p),
+        "protectPdf" => security::protect_pdf(engine, &p),
+        "unlockPdf" => security::unlock_pdf(engine, &p),
+        "imagesToPdf" => convert::images_to_pdf(engine, &p),
+        "pdfToImages" => convert::pdf_to_images(engine, &p),
+        "convertPdfA" => convert::convert_pdfa(engine, &p),
+        "exportDocument" => convert::export_document(engine, &p),
+        "addPageNumbers" => layout_ops::add_page_numbers(engine, &p),
+        "addWatermark" => layout_ops::add_watermark(engine, &p),
+        "cropPages" => layout_ops::crop_pages(engine, &p),
+        "insertImage" => pictures::insert(engine, &p),
+        "placed" => pictures::placed(engine, &p),
+        "dropRedaction" => pictures::drop_redaction(engine, &p),
+        "insertPdf" => organize::insert_pdf(engine, &p),
+        "addShape" => layout_ops::add_shape(engine, &p),
+        "comparePdfs" => layout_ops::compare_pdfs(engine, &p),
         _ => Err(RpcError::new(
             rpc::METHOD_NOT_FOUND,
             format!("unknown method `{method}`"),

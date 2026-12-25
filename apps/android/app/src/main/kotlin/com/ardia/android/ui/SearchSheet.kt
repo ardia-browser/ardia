@@ -138,7 +138,7 @@ private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSu
 private const val REMOTE_SUGGESTION_PAUSE_MS = 160L
 
 @Composable
-fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit = {}) {
+fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit = {}, leaving: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -188,7 +188,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
         }
     }
     val dismiss: () -> Unit = { closing = true }
-    BackHandler(onBack = dismiss)
+    BackHandler(enabled = !leaving, onBack = dismiss)
     fun showLocal(query: String, items: List<Suggestion>, completion: String): Boolean {
         if (!address.complete(query, completion)) return false
         results = results?.followedBy(query, items) { it.rowKey() } ?: SearchRows(query, items)
@@ -251,7 +251,8 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
             results = results?.takeIf { it.query == query }?.copy(held = emptyList())
         }
     }
-    val submit = { text: String ->
+    val submit = submit@{ text: String ->
+        if (browser.search.value?.serial != session.serial) return@submit
         val active = searchScope
         val url = if (active != null && text.isNotBlank()) browser.store.omnibox.scopedSearchUrl(active, text.trim()) else null
         if (url != null) browser.go(url, TabOrigin.SEARCH) else browser.submit(text)

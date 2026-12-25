@@ -48,6 +48,17 @@ impl NativeViewPlacement {
         })
     }
 
+    fn view_window(&self) -> [i32; 4] {
+        let [x, y, width, height] = self.view;
+        let at_least = |shown: i32, layout: ScaledPixels| shown.max(layout.0.round() as i32);
+        [
+            x,
+            y,
+            at_least(width, self.layout.width),
+            at_least(height, self.layout.height),
+        ]
+    }
+
     fn rounded_rect(&self) -> [i32; 4] {
         if self.round_visible {
             [0, 0, self.container[2], self.container[3]]
@@ -1277,7 +1288,7 @@ impl X11NativeViews {
     fn apply_placement(&self, attached: &mut AttachedView) {
         match attached.placement {
             Some(placement) => {
-                let [x, y, width, height] = placement.view;
+                let [x, y, width, height] = placement.view_window();
                 self.xcb
                     .configure_window(
                         attached.view,
@@ -1983,6 +1994,37 @@ mod tests {
         let shape = rounded_container_shape(&squashed, corners(20., 20.), 1.);
         assert!(shape.is_some());
         assert_exact(shape, 400, 150, [(10., 5.); 4]);
+    }
+
+    #[test]
+    fn a_page_keeps_one_window_size_while_its_card_grows_and_shrinks() {
+        let rest = [936, 652];
+        let steps = [0.12f32, 0.3, 0.55, 0.8, 0.97, 1., 0.8, 0.3, 0.12];
+        for scale in steps {
+            let shown = rest.map(|side| (side as f32 * scale).round() as i32);
+            let page = scaled_placement(
+                [600 - shown[0] / 2, 400 - shown[1] / 2, shown[0], shown[1]],
+                rest.map(|side| side as f32),
+                [scale, scale],
+            );
+            assert_eq!(page.view_window(), [0, 0, rest[0], rest[1]], "at {scale}");
+            assert_eq!(
+                page.container[2..],
+                shown,
+                "the card still clips at {scale}"
+            );
+            assert_eq!(page.rounded_rect(), [0, 0, shown[0], shown[1]]);
+        }
+    }
+
+    #[test]
+    fn a_page_pinched_past_its_layout_still_fills_its_card() {
+        let page = scaled_placement([0, 0, 1030, 717], [936., 652.], [1.1, 1.1]);
+        assert_eq!(page.view_window(), [0, 0, 1030, 717]);
+        let stretched = scaled_placement([0, 0, 1030, 326], [936., 652.], [1.1, 0.5]);
+        assert_eq!(stretched.view_window(), [0, 0, 1030, 652]);
+        let clipped = placement([240, 52, 700, 500], [-20, -10, 800, 600], false);
+        assert_eq!(clipped.view_window(), [-20, -10, 800, 600]);
     }
 
     #[test]

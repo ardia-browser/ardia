@@ -667,6 +667,89 @@ mod linux_host {
         scene
     }
 
+    fn a_growing_card_never_resizes_its_page(
+        host: &PollLoop,
+        engine: &RustConnection,
+        window: &dyn PlatformWindow,
+        (xid, container, page): (xproto::Window, xproto::Window, xproto::Window),
+        id: NativeViewId,
+        scale: f32,
+    ) {
+        let full = device(PAGE, scale);
+        let listens = engine
+            .get_window_attributes(page)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .your_event_mask;
+        let listen = |mask: xproto::EventMask| {
+            engine
+                .change_window_attributes(
+                    page,
+                    &xproto::ChangeWindowAttributesAux::new().event_mask(mask),
+                )
+                .unwrap()
+                .check()
+                .unwrap();
+        };
+        listen(listens | xproto::EventMask::STRUCTURE_NOTIFY);
+        engine_events(engine);
+        for grown in [0.12f32, 0.35, 0.6, 0.85, 1.] {
+            let shown = [
+                PAGE[0] + PAGE[2] * (1. - grown) / 2.,
+                PAGE[1] + PAGE[3] * (1. - grown) / 2.,
+                PAGE[2] * grown,
+                PAGE[3] * grown,
+            ];
+            let mut scene = Scene::default();
+            let mut view = PaintNativeView::new(
+                id,
+                HitboxId::placeholder(),
+                scaled(shown, scale),
+                ContentMask {
+                    bounds: scaled([0., 0., 800., 600.], scale),
+                },
+                Hsla::default(),
+            );
+            view.layout_size = scaled(PAGE, scale).size;
+            view.scale = grown;
+            scene.insert_primitive(view);
+            scene.finish();
+            window.draw(&scene);
+            let edges = scaled(shown, scale);
+            let left = edges.origin.x.0.round() as i32;
+            let top = edges.origin.y.0.round() as i32;
+            let card = [
+                left,
+                top,
+                (edges.origin.x.0 + edges.size.width.0).round() as i32 - left,
+                (edges.origin.y.0 + edges.size.height.0).round() as i32 - top,
+            ];
+            host.pump_until(
+                || rect_in(engine, container, xid) == card,
+                "the page's host to follow the card",
+            );
+            assert_eq!(rect_in(engine, page, xid)[2..], full[2..], "at {grown}");
+        }
+        let sizes: Vec<_> = engine_events(engine)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::ConfigureNotify(notify) if notify.window == page => {
+                    Some([i32::from(notify.width), i32::from(notify.height)])
+                }
+                _ => None,
+            })
+            .filter(|size| size[..] != full[2..])
+            .collect();
+        assert!(sizes.is_empty(), "the page was resized to {sizes:?}");
+        listen(listens);
+        window.draw(&scene_with_page(id, scale));
+        host.pump_until(
+            || rect_in(engine, page, xid) == full,
+            "the page to rest in place",
+        );
+    }
+
     fn parent_of(engine: &RustConnection, window: xproto::Window) -> xproto::Window {
         engine
             .query_tree(window)
@@ -860,6 +943,14 @@ mod linux_host {
             child_at(engine, container, 50, 70),
             page,
             "and the host routes it to the page"
+        );
+        a_growing_card_never_resizes_its_page(
+            host,
+            engine,
+            window.as_ref(),
+            (xid, container, page),
+            page_id,
+            scale,
         );
         page_holes_show_what_gpui_draws_under_them(
             host,

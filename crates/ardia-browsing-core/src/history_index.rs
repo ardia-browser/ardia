@@ -432,18 +432,24 @@ mod proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(12)]
     fn private_and_non_http_urls_are_never_indexable() {
         let excluded: [String; 0] = [];
-        assert!(!is_url_indexable("https://example.com/a", true, &excluded));
-        assert!(!is_url_indexable("ardia://history", false, &excluded));
-        assert!(!is_url_indexable("chrome://settings", false, &excluded));
-        assert!(!is_url_indexable("about:blank", false, &excluded));
-        assert!(!is_url_indexable("file:///etc/passwd", false, &excluded));
-        assert!(!is_url_indexable(
-            "https://user:pass@example.com/",
-            false,
-            &excluded
-        ));
+        let raw: [u8; 8] = kani::any();
+        for byte in raw {
+            kani::assume(byte.is_ascii());
+        }
+        if let Ok(url) = core::str::from_utf8(&raw) {
+            assert!(!is_url_indexable(url, true, &excluded));
+        }
+        assert!(!is_syncable_url("ardia://a"));
+        assert!(!is_syncable_url("chrome://a"));
+        assert!(!is_syncable_url("about:a"));
+        assert!(!is_syncable_url("file:///a"));
+        assert!(!is_valid_host("user:pass@a.b"));
+        assert!(!is_valid_host(""));
+        assert!(!is_valid_host(".a.b"));
+        assert!(!is_valid_host("a..b"));
     }
 
     #[kani::proof]

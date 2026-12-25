@@ -10,6 +10,10 @@ pub(super) struct NoThread {
     timer: bool,
     #[cfg(test)]
     pub(super) refusals: u32,
+    #[cfg(test)]
+    refuses_timers: bool,
+    #[cfg(test)]
+    tries_after: Option<Duration>,
 }
 
 #[cfg(test)]
@@ -22,32 +26,47 @@ pub(super) fn is_refused(coordinator: &AppCoordinator) -> bool {
 
 pub(super) fn gave_up(coordinator: &AppCoordinator, problem: &io::Error) {
     log::warn!("[sync] sync couldn't start in the background: {problem}");
-    let starts_timer = {
+    let (waits, has_timer) = {
         let mut bridge = coordinator.bridge.lock();
         let init = &mut bridge.sync_init;
         init.building = false;
         init.cold_start = None;
         let waits = !init.choices.is_empty() && !init.closed;
-        waits && !std::mem::replace(&mut init.no_thread.timer, true)
+        let has_timer = init.no_thread.timer;
+        init.no_thread.timer |= waits;
+        (waits, has_timer)
     };
-    super::answer_waiters(coordinator, None);
-    if starts_timer {
-        let token = crate::counted::token();
-        let started = coordinator.later_under("sync start", token, TRY_AGAIN_AFTER, try_again);
-        if !started {
-            coordinator.bridge.lock().sync_init.no_thread.timer = false;
-            log::warn!("[sync] the sync settings are saved at the next sync start or the quit");
-        }
+    if !waits {
+        super::answer_waiters(coordinator, None);
+    } else if !has_timer && !start_timer(coordinator) {
+        coordinator.bridge.lock().sync_init.no_thread.timer = false;
+        log::warn!("[sync] the sync settings are saved at the next sync start or the quit");
     }
 }
 
-fn try_again(coordinator: &AppCoordinator) {
-    let waits = {
-        let mut bridge = coordinator.bridge.lock();
-        bridge.sync_init.no_thread.timer = false;
-        !bridge.sync_init.choices.is_empty()
+fn start_timer(coordinator: &AppCoordinator) -> bool {
+    let after = TRY_AGAIN_AFTER;
+    #[cfg(test)]
+    let after = {
+        let no_thread = &coordinator.bridge.lock().sync_init.no_thread;
+        if no_thread.refuses_timers {
+            return false;
+        }
+        no_thread.tries_after.unwrap_or(after)
     };
-    if waits {
+    coordinator.later_under("sync start", crate::counted::token(), after, try_again)
+}
+
+fn try_again(coordinator: &AppCoordinator) {
+    let (waits, closed) = {
+        let mut bridge = coordinator.bridge.lock();
+        let init = &mut bridge.sync_init;
+        init.no_thread.timer = false;
+        (!init.choices.is_empty(), init.closed)
+    };
+    if closed {
+        super::answer_waiters(coordinator, None);
+    } else if waits {
         super::warm(coordinator);
     }
 }
@@ -58,7 +77,9 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Instant;
 
-    use super::super::{ChoiceAck, SyncChoice, choose_then, running, shutdown_by};
+    use ardia_ui::sync_api::{SyncAction, SyncAnswer, SyncReply};
+
+    use super::super::{ChoiceAck, SyncChoice, action, choose_then, engine, running, shutdown_by};
     use super::*;
 
     const GIVE_UP: Duration = Duration::from_secs(60);
@@ -132,5 +153,202 @@ mod tests {
         assert!(saved_as_off(data.path()));
         try_again(&app);
         assert_eq!(waits(&app), (0, false));
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Step {
+        HistoryOff,
+        HistoryOn,
+        Stop,
+        ThreadsComeBack,
+        TimersFail,
+        TimersWork,
+        TimerFires,
+        SomeoneAsksForSync,
+    }
+
+    const STEPS: [Step; 8] = [
+        Step::HistoryOff,
+        Step::HistoryOn,
+        Step::Stop,
+        Step::ThreadsComeBack,
+        Step::TimersFail,
+        Step::TimersWork,
+        Step::TimerFires,
+        Step::SomeoneAsksForSync,
+    ];
+
+    struct Launch {
+        data: tempfile::TempDir,
+        _folder: tempfile::TempDir,
+        app: Arc<AppCoordinator>,
+        settings: Vec<Receiver<bool>>,
+        stops: Vec<SyncReply>,
+        history: Option<bool>,
+    }
+
+    type State = (Option<bool>, bool, bool, bool, bool, bool);
+
+    impl Launch {
+        fn with_sync_on() -> Self {
+            let data = tempfile::tempdir().unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let doc = serde_json::json!({"v": 1, "enabled": true, "folder": folder.path(), "deviceId": "dev-1"});
+            std::fs::write(data.path().join("sync.json"), doc.to_string()).unwrap();
+            let app = app(data.path(), u32::MAX);
+            app.bridge.lock().sync_init.no_thread.tries_after = Some(GIVE_UP * 60);
+            Self {
+                data,
+                _folder: folder,
+                app,
+                settings: Vec::new(),
+                stops: Vec::new(),
+                history: None,
+            }
+        }
+
+        fn set_history(&mut self, on: bool) {
+            let (tell, told) = channel();
+            let ack = ChoiceAck::new(move |landed| tell.send(landed).unwrap());
+            choose_then(&self.app, SyncChoice::Type("history".into(), on), Some(ack));
+            self.settings.push(told);
+            self.history = Some(on);
+        }
+
+        fn take(&mut self, step: Step) {
+            let edit = |edit: &dyn Fn(&mut NoThread)| {
+                edit(&mut self.app.bridge.lock().sync_init.no_thread);
+            };
+            match step {
+                Step::HistoryOff => self.set_history(false),
+                Step::HistoryOn => self.set_history(true),
+                Step::Stop => {
+                    let stop = SyncAction::Stop { delete_data: false };
+                    self.stops.push(action(&self.app, stop));
+                }
+                Step::ThreadsComeBack => edit(&|no_thread| no_thread.refusals = 0),
+                Step::TimersFail => edit(&|no_thread| no_thread.refuses_timers = true),
+                Step::TimersWork => edit(&|no_thread| no_thread.refuses_timers = false),
+                Step::TimerFires => {
+                    if waits(&self.app).1 {
+                        try_again(&self.app);
+                    }
+                }
+                Step::SomeoneAsksForSync => {
+                    engine(&self.app);
+                }
+            }
+            if self.app.bridge.lock().sync_init.building() {
+                self.finish_starting();
+            }
+        }
+
+        fn finish_starting(&mut self) {
+            let until = Instant::now() + GIVE_UP;
+            while running(&self.app).is_none() {
+                assert!(Instant::now() < until, "sync never starts");
+                self.app.pump();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            for told in self.settings.drain(..) {
+                assert_eq!(told.recv_timeout(GIVE_UP), Ok(true));
+            }
+            for mut stop in self.stops.drain(..) {
+                let answer = loop {
+                    assert!(Instant::now() < until, "the stop is never answered");
+                    match stop.try_recv() {
+                        Ok(Some(answer)) => break answer,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                        Err(_) => panic!("the stop was dropped"),
+                    }
+                };
+                assert!(matches!(answer, SyncAnswer::Done), "{answer:?}");
+            }
+        }
+
+        fn state(&self, stopped: bool) -> State {
+            let bridge = self.app.bridge.lock();
+            let no_thread = &bridge.sync_init.no_thread;
+            (
+                self.history,
+                stopped,
+                no_thread.refusals > 0,
+                no_thread.refuses_timers,
+                no_thread.timer,
+                bridge.sync_engine.is_some(),
+            )
+        }
+
+        fn quit_keeps(self, stopped: bool, steps: &[Step]) {
+            assert!(shutdown_by(&self.app, Instant::now() + GIVE_UP).succeeded);
+            let (doc, problem) = crate::sync_engine::commits::head_or_legacy_doc(self.data.path());
+            assert_eq!(problem, None, "{steps:?}");
+            assert_eq!(doc.enabled, !stopped, "{steps:?}");
+            if let Some(on) = self.history {
+                assert_eq!(doc.types.get("history"), Some(&on), "{steps:?}");
+            }
+        }
+    }
+
+    fn after(steps: &[Step]) -> (Launch, bool) {
+        let mut launch = Launch::with_sync_on();
+        for step in steps {
+            launch.take(*step);
+        }
+        (launch, steps.contains(&Step::Stop))
+    }
+
+    #[test]
+    fn no_order_of_failures_and_tries_loses_a_setting_or_a_stop() {
+        let mut seen = std::collections::HashSet::new();
+        let mut paths = vec![Vec::new()];
+        while let Some(steps) = paths.pop() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (launch, stopped) = after(&steps);
+            let state = launch.state(stopped);
+            if !seen.insert(state) {
+                continue;
+            }
+            let (.., refuses_timers, timer, runs) = state;
+            let asked = launch.history.is_some() || stopped;
+            assert!(!timer || (asked && !runs), "a needless timer: {steps:?}");
+            let last_failed = steps.last().is_some_and(|step| {
+                matches!(step, Step::HistoryOff | Step::HistoryOn | Step::Stop)
+            });
+            assert!(
+                runs || timer || refuses_timers || !last_failed,
+                "nobody tries again: {steps:?}"
+            );
+            launch.quit_keeps(stopped, &steps);
+
+            let (mut launch, _) = after(&steps);
+            launch.take(Step::ThreadsComeBack);
+            launch.take(Step::TimerFires);
+            launch.take(Step::SomeoneAsksForSync);
+            assert!(running(&launch.app).is_some(), "{steps:?}");
+            launch.quit_keeps(stopped, &steps);
+
+            if !runs {
+                paths.extend(STEPS.map(|step| [steps.as_slice(), &[step]].concat()));
+            }
+        }
+        assert!(seen.len() > 40, "only {} states", seen.len());
+    }
+
+    #[test]
+    fn the_timer_starts_sync_by_itself_and_a_stop_still_counts() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let mut launch = Launch::with_sync_on();
+        {
+            let mut bridge = launch.app.bridge.lock();
+            let no_thread = &mut bridge.sync_init.no_thread;
+            no_thread.tries_after = Some(Duration::from_millis(5));
+            no_thread.refusals = 3;
+        }
+        launch.set_history(false);
+        let stop = SyncAction::Stop { delete_data: false };
+        launch.stops.push(action(&launch.app, stop));
+        launch.finish_starting();
+        launch.quit_keeps(true, &[]);
     }
 }

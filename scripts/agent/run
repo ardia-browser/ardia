@@ -57,7 +57,8 @@
 #                    then with PATH as it was where this branch left origin/main, which has to fail. The run passes only
 #                    then. Name only files that origin/main has: a new file would go away, and its tests with it, so a
 #                    path that holds one is refused, and so is a path that reverts no line. `cargo test` has to build
-#                    without the fix, too; give it as the command itself, not inside a script.
+#                    without the fix, too; give it as the command itself, not inside a script, and with --lib,
+#                    --test NAME or another target, since doctests can't be built on their own.
 #                    It goes to CI, or to --host, and can't take --local or --artifact:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src/lib.rs -- cargo test -p ardia-app --lib replaced
 #   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.

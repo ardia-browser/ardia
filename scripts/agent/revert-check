@@ -16,12 +16,17 @@ git rm -rqf -- "$AGENT_REVERT_FROM" || exit 70
 unset AGENT_REVERT_FROM
 trap 'rm -f "${kept:?}/check" "${kept:?}/patch"; rmdir "${kept:?}"' EXIT
 
-build=() cargo=0 tests=0
+build=() cargo=0 tests=0 targets=0
 for word in "$@"; do
-  [ "$word" != -- ] || break
-  case $word in cargo | */cargo) cargo=1 ;; test | t) tests=$cargo ;; esac
+  [ "$cargo$word" != 1-- ] || break
+  case $word in
+    cargo | */cargo) cargo=1 ;;
+    test | t) tests=$cargo ;;
+    --lib | --bin | --bin=* | --bins | --test | --test=* | --tests | --example | --example=* | --examples | --bench | --bench=* | --benches | --all-targets) targets=1 ;;
+  esac
   build+=("$word")
 done
+[ "$tests$targets" != 10 ] || not_proven "this cargo test also runs doctests, and whether those build can't be checked first. Name what to test, such as --lib or --test NAME"
 
 say "1 of 2: the command with the fix"
 "$@"
@@ -41,7 +46,7 @@ status=$?
 case $status in
   0) not_proven "the command still passes without the fix. A test inside a reverted file was taken out with it" ;;
   124) not_proven "without the fix the command ran out of time (exit 124), which isn't a failing test" ;;
-  126 | 127 | 137 | 143) not_proven "without the fix the command didn't run to its end (exit $status)" ;;
+  126 | 127 | 130 | 137 | 143) not_proven "without the fix the command didn't run to its end (exit $status)" ;;
   101) [ "$tests" = 1 ] || not_proven "exit 101 is also how cargo reports code that doesn't build; give 'cargo test ...' itself as the command, so that its build is checked first" ;;
 esac
 say "PROVEN: the command passes with the fix and fails without it (exit $status)"

@@ -155,6 +155,7 @@ test("a command that fails with the fix, or doesn't run to its end without it, p
   const cases = [
     ["exit 3\n", /already fails with the fix \(exit 3\)/],
     ['[ "$(cat src/limit.txt)" = 200 ] || no-such-program\n', /didn't run to its end \(exit 127\)/],
+    ['[ "$(cat src/limit.txt)" = 200 ] || exit 130\n', /didn't run to its end \(exit 130\)/],
     ['[ "$(cat src/limit.txt)" = 200 ] || exit 124\n', /ran out of time \(exit 124\)/],
     ['[ "$(cat src/limit.txt)" = 200 ] || exit 101\n', /give 'cargo test \.\.\.' itself as the command/],
   ];
@@ -176,17 +177,23 @@ test("cargo test is proof only when the code without the fix still builds, whate
     rmSync(calls, { force: true });
     fresh(FIX);
     const { status, said } = agentRun("--fail-on-revert", "src", "--", ...command);
-    return { status, said, calls: readFileSync(calls, "utf8").trim().split("\n") };
+    return { status, said, calls: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [] };
   };
   try {
-    const proven = run(true, "env", "A=b", "cargo", "+nightly", "test", "-p", "demo", "limit", "--", "--exact");
+    const proven = run(true, "env", "A=b", "cargo", "+nightly", "test", "-p", "demo", "--lib", "limit", "--", "--exact");
     assert.equal(proven.status, 0, proven.said);
     assert.match(proven.said, /: PROVEN: .*\(exit 101\)/);
-    assert.deepEqual(proven.calls, ["+nightly test -p demo limit -- --exact", "+nightly test -p demo limit --no-run", "+nightly test -p demo limit -- --exact"]);
-    const broken = run(false, "cargo", "t", "limit");
+    assert.deepEqual(proven.calls, ["+nightly test -p demo --lib limit -- --exact", "+nightly test -p demo --lib limit --no-run", "+nightly test -p demo --lib limit -- --exact"]);
+    const broken = run(false, "env", "--", "cargo", "t", "--test", "limit");
     assert.equal(broken.status, 1, broken.said);
     assert.match(broken.said, /NOT PROVEN: without the fix the code doesn't build/);
-    assert.deepEqual(broken.calls, ["t limit", "t limit --no-run"]);
+    assert.deepEqual(broken.calls, ["t --test limit", "t --test limit --no-run"]);
+    for (const command of [["cargo", "test", "limit"], ["cargo", "test", "--doc"], ["cargo", "test", "limit", "--", "--lib"]]) {
+      const doctests = run(true, ...command);
+      assert.equal(doctests.status, 1, doctests.said);
+      assert.match(doctests.said, /NOT PROVEN: this cargo test also runs doctests/);
+      assert.deepEqual(doctests.calls, []);
+    }
     const wrapped = run(true, "bash", "-c", "cargo test limit");
     assert.match(wrapped.said, /NOT PROVEN: exit 101 is also how cargo reports code that doesn't build/);
   } finally {

@@ -963,7 +963,32 @@ test("a tab switch wakes its page while earlier chrome frames wait for the GPU",
   assert.doesNotMatch(wake, /deferred_presents\s*\.\s*(?:is_empty|len|holds_layouts?)\s*\(/, "standard-refresh chrome frames are nearly always pending, so gating the wake on them refuses most tab switch wakes");
   assert.match(wake, /target\.warming = true;[\s\S]*?deferred_presents\s*\.revise_layouts\(\|layout\| layout\.forget_placement\(id\)\)/, "layouts planned before the wake must not hide, show or move the woken page when they present");
   const forget = views.find((fn) => fn.name === "forget_placement")?.body;
-  assert.match(forget ?? "", /placements\.retain\(\|\(placed, _, _\)\| \*placed != id\)/, "every queued placement of the woken page goes, so the wake's alpha 0 and warming state stand");
+  assert.match(forget ?? "", /placements\.retain\(\|placed\| placed\.id != id\)/, "every queued placement of the woken page goes, so the wake's alpha 0 and warming state stand");
+});
+
+test("a warped page changes its corners and its warp only with the frame that was drawn for them", () => {
+  const source = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window/native_views.rs")));
+  const problems = (text) => {
+    const views = rustFns(text);
+    const found = [];
+    for (const { name, body } of views) {
+      if (name !== "take_new_corners" && /\bCornerShape::new\s*\(/.test(body)) found.push(`${name} works out a view's corners without asking whether a warp is on screen`);
+      if (!["planned", "set_warp"].includes(name) && /\bwarp\s*\.\s*wanted\b|\bself\s*\.\s*wanted\b/.test(body)) {
+        if (name !== "plan_layout") found.push(`${name} reads the newest warp instead of the one its frame was planned with`);
+      }
+    }
+    const corners = views.find((fn) => fn.name === "take_new_corners")?.body ?? "";
+    if (!/match self\.warp\.shown \{\s*Some\(_\) => \[0\.; 4\],/.test(corners)) found.push("a warp on screen keeps its stage square");
+    return found;
+  };
+  assert.deepEqual(problems(source), []);
+  const broken = (from, to) => {
+    assert.ok(source.includes(from), from);
+    return problems(source.replace(from, to)).length;
+  };
+  assert.equal(broken("let job = attached.warp.show(warp);", "let job = attached.warp.show(attached.warp.wanted.clone());"), 1);
+  assert.equal(broken("match self.warp.shown {", "match self.warp.wanted {"), 2);
+  assert.equal(broken("let corners = target.take_new_corners();", "let corners = CornerShape::new(&placement, target.corner_radii);"), 1);
 });
 
 test("visible IOSurface frames keep their cadence budget without a drawable ID", () => {

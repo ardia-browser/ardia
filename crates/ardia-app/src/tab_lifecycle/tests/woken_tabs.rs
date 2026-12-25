@@ -343,7 +343,7 @@ fn a_report_right_after_the_wake_up_is_not_lost() {
 #[test]
 fn what_the_engine_answers_keeps_a_woken_tab_awake_too() {
     for code in [
-        4, 5, 6, 8, 15, 16, 17, 20, 24, 26, 27, 100, 101, 102, 103, 104,
+        4, 5, 6, 8, 15, 16, 17, 20, 24, 26, 27, 100, 101, 102, 103, 104, 106, 107, 108, 109,
     ] {
         let pair = Pair::new();
         pair.world.engine.set_sleeps_unused_natively(false);

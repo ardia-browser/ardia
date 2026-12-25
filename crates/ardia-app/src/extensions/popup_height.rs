@@ -85,14 +85,19 @@ impl AppCoordinator {
     fn popup_height_rested(&self, window: &WindowId, tab: EngineTabId, seen: u32) {
         let next = {
             let mut bridge = self.bridge.lock();
-            if bridge.popups.get(window).map(|popup| popup.engine_tab) != Some(tab) {
+            let shown = bridge.popups.get(window).map(|popup| popup.engine_tab);
+            let Some(held) = bridge
+                .popup_heights
+                .get_mut(window)
+                .filter(|held| held.tab == tab)
+            else {
+                return;
+            };
+            if shown != Some(tab) {
                 bridge.popup_heights.remove(window);
                 return;
             }
-            match bridge.popup_heights.get_mut(window) {
-                Some(held) if held.tab == tab => held.rested(seen),
-                _ => return,
-            }
+            held.rested(seen)
         };
         self.follow_popup_height(window, tab, next);
     }
@@ -129,26 +134,21 @@ mod tests {
         PopupHeight::new(EngineTabId::from_raw(7).unwrap())
     }
 
-    #[test]
-    fn an_engine_without_the_limit_keeps_the_popup_open_and_is_asked_once() {
-        use std::sync::Arc;
-
-        use ardia_engine::BrowserEngine as _;
-
-        let store = Arc::new(crate::test_fixtures::fresh_store(
+    fn app() -> std::sync::Arc<AppCoordinator> {
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("popup-height"),
         ));
-        let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
-        let app = AppCoordinator::new(
+        AppCoordinator::new(
             store,
-            engine.clone(),
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
             crate::coordinator::CoordinatorConfig {
                 scratch: true,
                 ..Default::default()
             },
-        );
-        let window = WindowId::new("popup-window");
-        let tab = EngineTabId::from_raw(4242).unwrap();
+        )
+    }
+
+    fn show(app: &AppCoordinator, window: &WindowId, tab: EngineTabId, sized: bool) {
         app.bridge.lock().popups.insert(
             window.clone(),
             crate::extensions::PopupEntry {
@@ -159,9 +159,18 @@ mod tests {
                 opened_on: ardia_state::TabId::from("source"),
                 size: (350.0, 540.0),
                 content_scale: None,
-                sized: false,
+                sized,
             },
         );
+    }
+
+    #[test]
+    fn an_engine_without_the_limit_keeps_the_popup_open_and_is_asked_once() {
+        let app = app();
+        let window = WindowId::new("popup-window");
+        let tab = EngineTabId::from_raw(4242).unwrap();
+        show(&app, &window, tab, false);
+        let engine = app.engine().expect("the engine");
         assert!(
             engine
                 .tab_command(tab, TabCommand::SetPopupMaxHeight { height: 380 })
@@ -173,6 +182,28 @@ mod tests {
         assert_eq!(bridge.popups[&window].size, (350.0, 540.0));
         assert_eq!(bridge.popup_heights[&window].sent, 380);
         assert!(!bridge.popup_heights[&window].waiting);
+    }
+
+    #[test]
+    fn an_old_popups_timer_leaves_the_popup_that_replaced_it_alone() {
+        let app = app();
+        let window = WindowId::new("popup-window");
+        let [old, new] = [4242, 4243].map(|id| EngineTabId::from_raw(id).unwrap());
+        show(&app, &window, old, true);
+        app.limit_popup_height(&window, 400);
+        show(&app, &window, new, true);
+        app.limit_popup_height(&window, 300);
+        app.popup_height_rested(&window, old, 400);
+        let held = app.bridge.lock().popup_heights.get(&window).copied();
+        assert_eq!(
+            held.map(|held| (held.tab, held.wanted, held.waiting)),
+            Some((new, 300, true))
+        );
+        app.popup_height_rested(&window, new, 300);
+        assert_eq!(app.bridge.lock().popup_heights[&window].sent, 300);
+        app.bridge.lock().popups.remove(&window);
+        app.popup_height_rested(&window, new, 300);
+        assert!(!app.bridge.lock().popup_heights.contains_key(&window));
     }
 
     #[test]

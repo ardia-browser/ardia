@@ -434,6 +434,7 @@ impl BrowserWindowView {
                 this.commit_rename(window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
+            cx.on_focus_lost(window, Self::take_back_lost_focus),
             cx.observe_self(|this, cx| {
                 this.sidebar_pane.redraw_keeping_parts(cx);
                 this.strip_pane.redraw_keeping_parts(cx);

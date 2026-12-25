@@ -602,12 +602,5 @@ pub(super) fn dispatch(inner: &WindowsWindowInner, input: PlatformInput) -> Opti
 
 /// Tells the GPUI window whether the pointer is over it, popups included.
 pub(super) fn set_hovered(inner: &Rc<WindowsWindowInner>, hovered: bool) {
-    if let Some(mut callback) = inner.state.callbacks.hovered_status_change.take() {
-        callback(hovered);
-        inner
-            .state
-            .callbacks
-            .hovered_status_change
-            .set(Some(callback));
-    }
+    inner.report_hovered(hovered);
 }

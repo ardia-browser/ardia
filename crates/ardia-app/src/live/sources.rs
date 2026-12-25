@@ -1820,13 +1820,15 @@ mod tests {
             google_tokens_of(&secrets.get("mock:gdrive").unwrap_or_default()).expect("saved");
         assert_eq!(saved.access_token, "new");
         assert_eq!(saved.expires_at, 61_000);
-        let recency_items = ardia_state::live::documents::map_drive(&json!({
+        let mut recency_items = ardia_state::live::documents::map_drive(&json!({
             "files": [
                 {"id": "older-mod-recent-view", "name": "Viewed", "mimeType": "application/pdf", "webViewLink": "https://d/1", "modifiedTime": "2026-01-01T00:00:00Z", "viewedByMeTime": "2026-06-01T00:00:00Z"},
                 {"id": "newer-mod", "name": "Modified", "mimeType": "application/pdf", "webViewLink": "https://d/2", "modifiedTime": "2026-02-01T00:00:00Z"}
             ]
         }));
-        assert!(recency_items[0].updated_at > recency_items[1].updated_at);
+        assert!(recency_items[0].updated_at < recency_items[1].updated_at);
+        ardia_state::live::order_items(&mut recency_items);
+        assert_eq!(recency_items[0].id, "gdrive:older-mod-recent-view");
         let partial = StubTransport::new(Box::new(|_, _, _| {
             reply(200, json!({"incompleteSearch": true, "files": []}))
         }));

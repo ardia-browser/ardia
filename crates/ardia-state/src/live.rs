@@ -300,6 +300,8 @@ pub struct DocumentInfo {
     pub edited_by: Option<String>,
     #[serde(default)]
     pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recency_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,11 +704,17 @@ pub fn folder_rows(
 }
 
 pub fn order_items(items: &mut [LiveItem]) {
+    let sort_time = |item: &LiveItem| {
+        item.doc
+            .as_ref()
+            .and_then(|doc| doc.recency_at)
+            .unwrap_or(item.updated_at)
+    };
     items.sort_by(|a, b| {
         a.section_or_authored()
             .order()
             .cmp(&b.section_or_authored().order())
-            .then(b.updated_at.cmp(&a.updated_at))
+            .then(sort_time(b).cmp(&sort_time(a)))
     });
 }
 

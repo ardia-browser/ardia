@@ -126,6 +126,7 @@ pub fn map_notion(search: &Value, users: Option<&Value>, workspace: Option<&str>
                         .and_then(Value::as_str)
                         .and_then(name_of),
                     place: workspace.map(str::to_owned),
+                    recency_at: None,
                 }),
             })
         })
@@ -177,6 +178,7 @@ pub fn map_confluence(search: &Value, site: &str) -> Vec<LiveItem> {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     place: space,
+                    recency_at: None,
                 }),
             })
         })
@@ -237,7 +239,7 @@ pub fn map_drive(files: &Value) -> Vec<LiveItem> {
                     .to_owned(),
                 subtitle: kind.unwrap_or("Google Drive").to_owned(),
                 icon: None,
-                updated_at: drive_recency(f),
+                updated_at: parse_time(text(f, "modifiedTime").unwrap_or_default()),
                 section: None,
                 pr: None,
                 doc: Some(DocumentInfo {
@@ -247,6 +249,7 @@ pub fn map_drive(files: &Value) -> Vec<LiveItem> {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     place: None,
+                    recency_at: Some(drive_recency(f)).filter(|&t| t > 0),
                 }),
             })
         })

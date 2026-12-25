@@ -120,13 +120,16 @@ function staleObjectsIn(dir, names) {
   return stale;
 }
 
-export function staleObjects(target) {
+const isTargetRoot = (dir) => Boolean(lstatOrNull(path.join(dir, ".rustc_info.json")));
+
+export function staleObjects(target, { skip = () => false } = {}) {
   const stale = [];
   const visit = (dir) => {
     const names = [];
     for (const entry of entriesOf(dir)) {
       if (entry.isDirectory()) {
-        if (!SKIPPED.has(entry.name)) visit(path.join(dir, entry.name));
+        const child = path.join(dir, entry.name);
+        if (!SKIPPED.has(entry.name) && !skip(child)) visit(child);
       } else if (entry.isFile()) names.push(entry.name);
     }
     stale.push(...staleObjectsIn(dir, names));
@@ -231,14 +234,14 @@ export function supersededCaches(profile, { statOf = lstatOrNull } = {}) {
 }
 
 function ownProfiles(target) {
-  const inNestedTarget = (dir) => path.dirname(dir) !== target && lstatOrNull(path.join(path.dirname(dir), ".rustc_info.json"));
+  const inNestedTarget = (dir) => isTargetRoot(dir) || (path.dirname(dir) !== target && isTargetRoot(path.dirname(dir)));
   return [...new Set(cargoLocks(target).map((lock) => path.dirname(lock)))].filter((dir) => dir !== target && !inNestedTarget(dir));
 }
 
 export function tidyTarget(target, { statOf = lstatOrNull } = {}) {
   const profiles = ownProfiles(target);
   const caches = profiles.flatMap((profile) => supersededCaches(profile, { statOf }));
-  const objects = profiles.flatMap(staleObjects);
+  const objects = profiles.flatMap((profile) => staleObjects(profile, { skip: isTargetRoot }));
   for (const file of objects) fs.rmSync(file, { force: true });
   for (const cache of caches) fs.rmSync(cache, { recursive: true, force: true });
   return { objects: objects.length, caches: caches.length };

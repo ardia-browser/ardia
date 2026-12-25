@@ -71,6 +71,8 @@ mod macos {
 
     static HELD_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
     static HOLD_RESTORED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static ISOLATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static ISOLATED_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
     struct Server {
         port: u16,
@@ -128,7 +130,35 @@ mod macos {
             *server.pending.lock().expect("held restore") = Some(stream);
             return;
         }
+        let isolating = ISOLATING.load(std::sync::atomic::Ordering::SeqCst);
+        if path.starts_with("/isolated") {
+            ISOLATED_LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        if path == "/isolated-slowly" {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 90000\r\nCross-Origin-Opener-Policy: same-origin\r\nConnection: close\r\n\r\n<title>isolated</title>");
+            let _ = stream.write_all(&b"<p>slowly</p>".repeat(1000));
+            *server.pending.lock().expect("slow isolated page") = Some(stream);
+            return;
+        }
         let (status, kind, extra, content): (&str, &str, &str, Vec<u8>) = match path.as_str() {
+            "/isolates" if isolating => {
+                ("302 Found", "text/plain", "Location: /isolated\r\n", Vec::new())
+            }
+            "/isolates-slowly" if isolating => {
+                ("302 Found", "text/plain", "Location: /isolated-slowly\r\n", Vec::new())
+            }
+            "/isolated" | "/isolated-in-place" if isolating => (
+                "200 OK",
+                "text/html",
+                "Cache-Control: no-store\r\nCross-Origin-Opener-Policy: same-origin\r\n",
+                b"<title>isolated</title>".to_vec(),
+            ),
+            "/isolates" | "/isolates-slowly" | "/isolated-in-place" => (
+                "200 OK",
+                "text/html",
+                "Cache-Control: no-store\r\n",
+                b"<title>open</title>".to_vec(),
+            ),
             "/to-other-site" => ("302 Found", "text/plain", other_site.as_str(), Vec::new()),
             "/" | "/again" | "/third" | "/held" | "/restored-waits" | "/restored-closed" => {
                 ("200 OK", "text/html", "", INDEX.as_bytes().to_vec())
@@ -988,6 +1018,272 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
                 page::document_count(tab) > documents && !services::page_loading(tab)
             }),
         );
+    }
+
+    fn reopens_with_the_pages_before(
+        tab: &TabId,
+        shown: &str,
+        address: &str,
+        seen: &Seen,
+        slow: bool,
+    ) -> bool {
+        let opened = page::open(spec(tab, shown.to_owned(), seen)).is_some()
+            && wait(10, || page::document_count(tab) > 0);
+        if slow {
+            pump(Duration::from_millis(300));
+            page::stop(tab);
+        }
+        let at_rest =
+            || !services::page_loading(tab) && services::page_url(tab).as_deref() == Some(address);
+        let ended = wait(5, at_rest);
+        pump(Duration::from_millis(300));
+        let kept = at_rest();
+        let before = page::pages_before(tab);
+        let earlier = before.first().is_some_and(|url| url.ends_with("/strict"));
+        eprintln!(
+            "{tab} reopened at {shown}: opened {opened}, ended {ended}, kept {kept}, earlier page {earlier}, pages before {before:?}, loading {}, shown {:?}",
+            services::page_loading(tab),
+            services::page_url(tab),
+        );
+        opened && ended && kept && earlier
+    }
+
+    fn a_redirected_back_keeps_its_history(
+        run: &mut Run,
+        source: &TabId,
+        from: &str,
+        address: &str,
+        slow: bool,
+        server: &Server,
+    ) {
+        let copy = TabId::new(format!("{source}-copy"));
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let mut shown = services::page_url(source).unwrap_or_default();
+        page::copy_history(&copy, source, "native-test");
+        run.check(
+            &format!("a copy of a tab {from} keeps the pages before it"),
+            reopens_with_the_pages_before(&copy, &shown, address, &seen, slow),
+        );
+        shown = services::page_url(&copy).unwrap_or_default();
+        page::close(&copy);
+        page::flush_history();
+        run.check(
+            &format!("reopening a tab {from} keeps the pages before it"),
+            reopens_with_the_pages_before(&copy, &shown, address, &seen, slow),
+        );
+        drop(server.pending.lock().expect("slow isolated page").take());
+        page::load(&copy, &format!("http://127.0.0.1:{}/pending", server.port));
+        let held = wait(10, || {
+            server.pending.lock().is_ok_and(|request| request.is_some())
+        });
+        seen.lock().expect("events before Stop").clear();
+        page::stop(&copy);
+        let settled = wait(5, || {
+            any(
+                &seen,
+                |e| matches!(e, WebKitEvent::Navigation(n) if !n.loading && n.url == address && n.committed_url == address),
+            )
+        });
+        drop(server.pending.lock().expect("pending request").take());
+        eprintln!("{copy} stopped a later load: held {held}, settled {settled}");
+        run.check(
+            &format!("a load stopped in a tab {from} leaves it settled at its address"),
+            held && settled,
+        );
+        shown = services::page_url(&copy).unwrap_or_default();
+        page::close(&copy);
+        page::flush_history();
+        run.check(
+            &format!("reopening a tab {from} after a stopped load keeps the pages before it"),
+            reopens_with_the_pages_before(&copy, &shown, address, &seen, slow),
+        );
+        page::close(&copy);
+    }
+
+    fn back_to_an_isolated_page_ends_at_its_address(run: &mut Run, base: &str, server: &Server) {
+        use std::sync::atomic::Ordering::SeqCst;
+        for (item, landing, restored) in [
+            ("/isolates", "/isolated", false),
+            ("/isolates", "/isolated", true),
+            ("/isolated-in-place", "/isolated-in-place", false),
+            ("/isolated-in-place", "/isolated-in-place", true),
+            ("/isolates-slowly", "/isolated-slowly", false),
+            ("/isolates-slowly", "/isolated-slowly", true),
+        ] {
+            ISOLATING.store(false, SeqCst);
+            let kind = if restored {
+                "a restored"
+            } else {
+                "an ordinary"
+            };
+            let tab = TabId::new(format!("native{}-{restored}", item.replace('/', "-")));
+            let mut seen: Seen = Arc::new(Mutex::new(Vec::new()));
+            let mut ready = page::open(spec(&tab, format!("{base}/strict"), &seen)).is_some()
+                && wait(10, titled(&seen, "strict"));
+            page::load(&tab, &format!("{base}{item}"));
+            ready &= wait(10, titled(&seen, "open"));
+            if let Some(web) = page::web_of(&tab) {
+                let key = NSString::from_str("usesPageCache");
+                unsafe {
+                    let configuration: Retained<AnyObject> = msg_send![&*web, configuration];
+                    let preferences: Retained<AnyObject> = msg_send![&*configuration, preferences];
+                    let off: Retained<AnyObject> =
+                        msg_send![class!(NSNumber), numberWithBool: false];
+                    let _: () = msg_send![&*preferences, setValue: &*off, forKey: &*key];
+                }
+            }
+            page::load(&tab, &format!("{base}/theme"));
+            ready &= wait(10, titled(&seen, "Theme removal"));
+            if restored {
+                page::close(&tab);
+                page::flush_history();
+                seen = Arc::new(Mutex::new(Vec::new()));
+                ready &= page::open(spec(&tab, format!("{base}/theme"), &seen)).is_some()
+                    && wait(15, titled(&seen, "Theme removal"));
+            }
+            ISOLATING.store(true, SeqCst);
+            ISOLATED_LOADS.store(0, SeqCst);
+            let documents = page::document_count(&tab);
+            page::go_back(&tab);
+            let committed = wait(10, || page::document_count(&tab) > documents);
+            let address = format!("{base}{landing}");
+            let at = |wanted: &str| services::page_url(&tab).as_deref() == Some(wanted);
+            let slow = landing == "/isolated-slowly";
+            let mut busy_until_stop = true;
+            if slow {
+                pump(Duration::from_millis(300));
+                busy_until_stop = services::page_loading(&tab) && at(&address);
+                page::stop(&tab);
+            }
+            let ended = wait(5, || !services::page_loading(&tab)) && at(&address);
+            pump(Duration::from_millis(300));
+            let kept = !services::page_loading(&tab) && at(&address);
+            let requests = ISOLATED_LOADS.load(SeqCst);
+            let (shown, loading) = (services::page_url(&tab), services::page_loading(&tab));
+            if item != landing {
+                a_redirected_back_keeps_its_history(
+                    run,
+                    &tab,
+                    &format!("Back redirected from {item} in {kind} tab"),
+                    &address,
+                    slow,
+                    server,
+                );
+            }
+            if item != landing {
+                drop(server.pending.lock().expect("slow isolated page").take());
+                page::load(&tab, &format!("{base}/pending"));
+                let held = wait(10, || {
+                    server.pending.lock().is_ok_and(|request| request.is_some())
+                });
+                seen.lock().expect("events before Stop").clear();
+                page::stop(&tab);
+                let settled = wait(5, || {
+                    any(
+                        &seen,
+                        |e| matches!(e, WebKitEvent::Navigation(n) if !n.loading && n.url == address && n.committed_url == address),
+                    )
+                }) && at(&address);
+                drop(server.pending.lock().expect("pending request").take());
+                let stopped = TabId::new(format!("{tab}-stopped"));
+                let copied: Seen = Arc::new(Mutex::new(Vec::new()));
+                page::copy_history(&stopped, &tab, "native-test");
+                let reopened =
+                    reopens_with_the_pages_before(&stopped, &address, &address, &copied, slow);
+                page::close(&stopped);
+                eprintln!(
+                    "{tab} stopped a later load itself: held {held}, settled {settled}, reopened {reopened}"
+                );
+                run.check(
+                    &format!("a load stopped right after Back redirected from {item} in {kind} tab keeps its address and the pages before it"),
+                    held && settled && reopened,
+                );
+            }
+            services::run(
+                &tab,
+                None,
+                "history.pushState(null, '', location.origin + '/pushed'); true",
+                None,
+            );
+            let pushed = wait(5, || {
+                any(
+                    &seen,
+                    |e| matches!(e, WebKitEvent::Navigation(n) if n.url.ends_with("/pushed") && !n.loading),
+                )
+            });
+            eprintln!(
+                "Back to {item} in {kind} tab: ready {ready}, committed {committed}, busy until Stop {busy_until_stop}, ended {ended}, kept {kept}, requests {requests}, loading {loading}, shown {shown:?}, pushed {pushed}, then {:?}",
+                services::page_url(&tab),
+            );
+            run.check(
+                &format!("Back in {kind} tab to {item}, now isolated, ends at its address after one request"),
+                ready && committed && busy_until_stop && ended && kept && requests == 1,
+            );
+            run.check(
+                &format!(
+                    "the isolated page Back opened in {kind} tab from {item} can change its address"
+                ),
+                pushed,
+            );
+            let documents = page::document_count(&tab);
+            page::load(&tab, &format!("{base}/strict"));
+            run.check(
+                &format!("the next load in {kind} tab after Back to {item} finishes"),
+                wait(10, || {
+                    page::document_count(&tab) > documents && !services::page_loading(&tab)
+                }) && at(&format!("{base}/strict")),
+            );
+            drop(server.pending.lock().expect("slow isolated page").take());
+            page::close(&tab);
+        }
+        ISOLATING.store(false, SeqCst);
+    }
+
+    fn a_newer_address_takes_over_a_page_still_arriving(
+        run: &mut Run,
+        base: &str,
+        server: &Server,
+    ) {
+        let tab = TabId::new("native-still-arriving");
+        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let (arriving, newer) = (format!("{base}/isolated-slowly"), format!("{base}/strict"));
+        let ready = page::open(spec(&tab, arriving.clone(), &seen)).is_some()
+            && wait(10, || {
+                page::document_count(&tab) > 0
+                    && server.pending.lock().is_ok_and(|request| request.is_some())
+            })
+            && wait(5, || {
+                content_rules::state()["ready"].as_bool() == Some(true)
+                    && content_rules::loads_waiting() == 0
+            })
+            && services::page_loading(&tab)
+            && services::page_url(&tab).as_deref() == Some(arriving.as_str());
+        let before = event_count(&seen);
+        page::load(&tab, &newer);
+        let sent = content_rules::loads_waiting() == 0;
+        let shown = services::page_url(&tab);
+        let at_once = services::page_loading(&tab) && shown.as_deref() == Some(newer.as_str());
+        drop(server.pending.lock().expect("slow isolated page").take());
+        let arrived = wait(10, || {
+            page::document_count(&tab) > 1
+                && !services::page_loading(&tab)
+                && services::page_url(&tab).as_deref() == Some(newer.as_str())
+        });
+        let went_back = seen.lock().is_ok_and(|events| {
+            events
+                .iter()
+                .skip(before)
+                .any(|(_, e)| matches!(e, WebKitEvent::Navigation(n) if n.url == arriving))
+        });
+        eprintln!(
+            "a newer address over a page still arriving: ready {ready}, sent {sent}, at once {at_once} at {shown:?}, arrived {arrived}, went back {went_back}, {}",
+            load_state(&tab),
+        );
+        run.check(
+            "a newer address shows as loading at once while the page before it is still arriving",
+            ready && sent && at_once && arrived && !went_back,
+        );
+        page::close(&tab);
     }
 
     fn an_early_stop_ends_only_the_load_it_was_pressed_for(
@@ -2933,6 +3229,8 @@ true"#,
         );
         page::close(&tab);
         a_stop_before_a_restored_load_starts_ends_it(&mut run, &base, &server);
+        back_to_an_isolated_page_ends_at_its_address(&mut run, &base, &server);
+        a_newer_address_takes_over_a_page_still_arriving(&mut run, &base, &server);
         a_restored_loads_stop_waits_only_for_its_own_start(&mut run, &base, &server);
         reload_loads_a_tab_left_without_a_page(&mut run, &base, &server);
 

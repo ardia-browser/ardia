@@ -124,6 +124,7 @@ pub struct Ivars {
     reported_theme: RefCell<Option<String>>,
     sampled_tint_counted: Cell<bool>,
     error_document: Cell<bool>,
+    committed_item: Cell<usize>,
     asked_address: RefCell<Option<String>>,
     first_load: FirstLoadSlot,
     stopped_load: Cell<StoppedLoad>,
@@ -184,6 +185,7 @@ impl Ivars {
             reported_theme: RefCell::new(None),
             sampled_tint_counted: Cell::new(false),
             error_document: Cell::new(false),
+            committed_item: Cell::new(0),
             asked_address: RefCell::new(None),
             first_load: FirstLoadSlot::default(),
             stopped_load: Cell::default(),
@@ -362,7 +364,14 @@ impl PageDelegate {
     }
 
     fn on_commit(&self, web: &WKWebView, finished_pending: bool) {
-        self.track_stop(StoppedLoad::settled);
+        let showing_error = known_safety(self, |s| s.showing_error).unwrap_or(false);
+        self.track_stop(|load| {
+            if showing_error {
+                load.settled();
+            } else {
+                load.committed();
+            }
+        });
         self.ivars().asked_address.take();
         self.reveal_after_first_paint(web);
         let url = current_url(web);
@@ -378,9 +387,10 @@ impl PageDelegate {
         self.ivars().find.borrow_mut().active = 0;
         self.ivars().reported_theme.replace(None);
         self.ivars().sampled_tint_counted.set(false);
+        self.ivars().error_document.set(showing_error);
         self.ivars()
-            .error_document
-            .set(known_safety(self, |s| s.showing_error).unwrap_or(false));
+            .committed_item
+            .set(if showing_error { 0 } else { current_item(web) });
         let next = self.ivars().committed_document.get().saturating_add(1);
         self.ivars().committed_document.set(next);
         *self.ivars().committed_origin.borrow_mut() = crate::site_settings::origin_of(&url);

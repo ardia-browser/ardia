@@ -4,6 +4,7 @@ enum Stage {
     Idle,
     Provisional,
     HandedOver,
+    Committed,
     Dropped,
 }
 
@@ -11,14 +12,35 @@ enum Stage {
 pub struct StoppedLoad {
     stage: Stage,
     stopped: bool,
+    newer_sent: bool,
 }
 
 impl StoppedLoad {
     pub fn started(&mut self) {
         *self = Self {
             stage: Stage::Provisional,
-            stopped: false,
+            ..Self::default()
         };
+    }
+
+    pub fn committed(&mut self) {
+        if self.stage != Stage::Idle {
+            self.stage = if self.newer_sent {
+                Stage::Idle
+            } else {
+                Stage::Committed
+            };
+        }
+    }
+
+    pub fn finished(&mut self, still_loading: bool) {
+        if self.stage == Stage::Committed {
+            self.stage = if still_loading {
+                Stage::Dropped
+            } else {
+                Stage::Idle
+            };
+        }
     }
 
     pub fn settled(&mut self) -> bool {
@@ -26,12 +48,15 @@ impl StoppedLoad {
     }
 
     pub fn replaced(&mut self) -> bool {
-        let dropped = self.dropped();
-        if dropped {
-            self.stage = Stage::HandedOver;
-        }
+        let showed_committed = self.shows_committed();
+        self.stage = match self.stage {
+            Stage::Committed => Stage::Idle,
+            Stage::Dropped => Stage::HandedOver,
+            stage => stage,
+        };
         self.stopped = false;
-        dropped
+        self.newer_sent = true;
+        showed_committed
     }
 
     pub fn progress_filled(&mut self) -> bool {
@@ -47,6 +72,7 @@ impl StoppedLoad {
 
     pub fn stop_pressed(&mut self) {
         self.stopped = self.stage != Stage::Idle;
+        self.newer_sent = false;
     }
 
     pub fn stop_sent(&mut self, still_loading: bool) -> bool {
@@ -61,6 +87,10 @@ impl StoppedLoad {
 
     pub fn dropped(self) -> bool {
         self.stage == Stage::Dropped
+    }
+
+    pub fn shows_committed(self) -> bool {
+        matches!(self.stage, Stage::Committed | Stage::Dropped)
     }
 }
 

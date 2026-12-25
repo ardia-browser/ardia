@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use ardia_state::actions::{Action, ActionError, NewTab, Outcome, same_address};
+use ardia_state::actions::{
+    Action, ActionError, NewTab, Outcome, reopens_at_pinned_url, same_address,
+};
 use ardia_state::ids::{IdGen, ProfileId, TabId, WindowId};
 use ardia_state::model::{Millis, PageKind, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
@@ -209,7 +211,12 @@ fn other_copies<'a>(s: &'a BrowserState, tab: &'a Tab) -> impl Iterator<Item = &
 }
 
 fn closed_asleep_while_open_elsewhere(before: &BrowserState, action: &Action, tab: &Tab) -> bool {
-    matches!(action, Action::CloseTabs { tabs, .. } if tabs.contains(&tab.id))
+    let closes = match action {
+        Action::CloseTabs { tabs, .. } => tabs.contains(&tab.id),
+        Action::ReplaceSplitPane { pane, .. } => *pane == tab.id,
+        _ => false,
+    };
+    closes
         && !tab.page.has_page()
         && other_copies(before, tab).any(|t| t.page.has_page() && t.url != tab.url)
 }
@@ -273,6 +280,31 @@ fn replaced_by_opening(action: &Action, was: &Tab) -> bool {
     }
 }
 
+fn takes_the_page_of_a_closed_copy(
+    before: &BrowserState,
+    action: &Action,
+    was: &Tab,
+    now: &Tab,
+) -> bool {
+    let Action::CloseTabs { tabs, .. } = action else {
+        return false;
+    };
+    !reopens_at_pinned_url(&before.settings, was)
+        && !tabs.contains(&was.id)
+        && other_copies(before, was).any(|t| tabs.contains(&t.id) && t.url == now.url)
+}
+
+fn reopened_in_place(before: &BrowserState, action: &Action, was: &Tab, now: &Tab) -> bool {
+    matches!(
+        action,
+        Action::ReopenClosed { .. } | Action::RestoreClosed { .. }
+    ) && before
+        .closed
+        .tabs
+        .iter()
+        .any(|c| c.pinned_tile && c.tab_id.as_ref() == Some(&was.id) && c.tab.url == now.url)
+}
+
 fn known_replacement(
     before: &BrowserState,
     action: &Action,
@@ -288,12 +320,17 @@ fn known_replacement(
     if replaced_by_opening(action, was) || matches!(now.page.kind, PageKind::Frozen { .. }) {
         return None;
     }
+    if takes_the_page_of_a_closed_copy(before, action, was, now) {
+        return Some("#16406");
+    }
+    if reopened_in_place(before, action, was, now) {
+        return Some("#15912");
+    }
     let home = now.pinned_url.as_ref().or(was.pinned_url.as_ref());
     if !home.is_some_and(|home| same_address(home, &now.url)) {
         return None;
     }
-    let closed = closed_asleep_while_open_elsewhere(before, action, was);
-    Some(if closed { "#16026" } else { "#15373" })
+    closed_asleep_while_open_elsewhere(before, action, was).then_some("#16026")
 }
 
 fn asked_for(before: &BrowserState, action: &Action, was: &Tab, now: &Tab) -> bool {

@@ -345,7 +345,7 @@ fn is_known(step: &Step, page: &str, issue: &'static str, why: &str) {
 }
 
 #[test]
-fn a_sleeping_pin_still_loses_its_page_in_these_known_ways() {
+fn closing_a_sleeping_pin_still_loses_its_page() {
     for kind in KINDS {
         let why = format!("{kind:?}");
         let mut p = Pins::asleep_on_two_pages(kind);
@@ -355,29 +355,146 @@ fn a_sleeping_pin_still_loses_its_page_in_these_known_ways() {
             last_closes_window: false,
         };
         is_known(&Step::take(p.w, close), PAGE, "#16026", &why);
-
-        let mut p = Pins::asleep_on_two_pages(kind);
-        p.visit(1, OTHER);
-        let tab = p.w.open_tab(&p.windows[1].clone(), "https://new.example/");
-        let pin = Some(TabPin::Row);
-        let another = Step::take(p.w, Action::SetPin { tab, pin });
-        if kind == Kind::FolderTab {
-            assert!(another.holds(PAGE), "{why}");
-            assert_eq!(another.explained(), [], "{why}");
-        } else {
-            is_known(&another, PAGE, "#15373", &why);
-        }
-
-        let mut p = Pins::asleep_on_two_pages(kind);
-        p.visit(1, OTHER);
-        let (tab, url) = (p.copy(1), Some("https://moved.example/".into()));
-        let address = Step::take(p.w, Action::SetPinnedUrl { tab, url });
-        is_known(&address, PAGE, "#15373", &why);
     }
 }
 
 #[test]
-fn a_split_that_adds_a_pinned_row_still_loses_the_page_of_a_sleeping_copy() {
+fn replacing_a_split_pane_still_loses_the_page_of_a_top_app_asleep_in_it() {
+    let mut p = Pins::new(Kind::TopApp);
+    p.visit(0, PAGE);
+    let one = p.windows[0].clone();
+    let beside = p.w.open_tab(&one, "https://beside.example/");
+    let tab = p.w.open_tab(&one, "https://taker.example/");
+    p.w.act(Action::SplitTabs {
+        tabs: vec![p.copy(0), beside.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    let split = p.w.state.split_of(beside.as_str()).expect("a split");
+    let mut panes = split.tab_ids().into_iter();
+    let pane = panes.find(|t| p.w.state.tabs[t].url == PAGE);
+    let pane = pane.expect("the Top App is in the split");
+    p.w.act(Action::ActivateTab { tab: tab.clone() });
+    p.w.act(Action::SleepTabs {
+        tabs: vec![pane.clone()],
+    });
+    p.visit(1, OTHER);
+    assert_eq!(p.w.state.tabs[&pane].url, PAGE);
+    let step = Step::take(p.w, Action::ReplaceSplitPane { pane, tab });
+    is_known(&step, PAGE, "#16026", "a Top App asleep in a split pane");
+}
+
+#[test]
+fn closing_a_pin_that_keeps_its_page_still_loses_the_page_of_its_sleeping_copy() {
+    for kind in KINDS {
+        let why = format!("{kind:?}");
+        let mut p = Pins::asleep_on_two_pages(kind);
+        p.w.set_setting("pinnedTabsReopenAtPinnedUrl", false);
+        p.visit(1, OTHER);
+        let close = Action::CloseTabs {
+            tabs: vec![p.copy(1)],
+            last_closes_window: false,
+        };
+        is_known(&Step::take(p.w, close), PAGE, "#16406", &why);
+    }
+}
+
+#[test]
+fn reopening_a_closed_pin_still_loses_an_address() {
+    for kind in [Kind::Row, Kind::TopApp] {
+        let why = format!("{kind:?}: this check misses {PAGE}, but the app loses {OTHER}");
+        let mut p = Pins::new(kind);
+        p.visit(0, OTHER);
+        let close = Action::CloseTabs {
+            tabs: vec![p.copy(0)],
+            last_closes_window: false,
+        };
+        p.w.act(close);
+        p.visit(0, PAGE);
+        p.sleep(0);
+        let step = Step::take(p.w, Action::ReopenClosed { window: None });
+        is_known(&step, PAGE, "#15912", &why);
+    }
+}
+
+#[test]
+fn a_sleeping_pin_stays_on_its_page_when_other_pins_change() {
+    for kind in KINDS {
+        for change in ["rename", "pin", "unpin", "move", "close a folder"] {
+            let why = format!("{kind:?}, {change}");
+            let mut p = Pins::new(kind);
+            let two = p.windows[1].clone();
+            let [first, second, foldered] = ["first", "second", "foldered"]
+                .map(|name| p.w.open_tab(&two, &format!("https://{name}.example/")));
+            for tab in [&first, &second] {
+                p.w.set_pin(tab, Some(TabPin::Row));
+            }
+            p.w.act(Action::GroupTabs {
+                tabs: vec![foldered.clone()],
+                name: "Papers".into(),
+                pinned: true,
+            });
+            let plain = p.w.open_tab(&two, "https://plain.example/");
+            p.visit(0, PAGE);
+            p.sleep(0);
+            p.visit(1, OTHER);
+            p.sleep(1);
+            let sleeping = p.copy(0);
+            assert_eq!(p.w.state.tabs[&sleeping].url, PAGE, "{why}");
+            let action = match change {
+                "rename" => Action::RenameTab {
+                    tab: first,
+                    title: Some("Renamed".into()),
+                },
+                "pin" => Action::SetPin {
+                    tab: plain,
+                    pin: Some(TabPin::Row),
+                },
+                "unpin" => Action::SetPin {
+                    tab: first,
+                    pin: None,
+                },
+                "move" => Action::MoveTab {
+                    tab: second,
+                    window: two,
+                    index: 0,
+                },
+                _ => Action::DeleteGroup {
+                    group: p.w.state.group_of(foldered.as_str()).unwrap().id.clone(),
+                },
+            };
+            let step = Step::take(p.w, action);
+            let order = |s: &BrowserState| s.windows[&p.windows[0]].tab_ids.clone();
+            let pins = |s: &BrowserState| (s.tabs.clone(), s.groups.clone(), order(s));
+            let (before, after) = (pins(&step.before), pins(&step.w.state));
+            assert!(before != after, "{why}: reached the other window");
+            assert_eq!(step.w.state.tabs[&sleeping].url, PAGE, "{why}");
+            assert_eq!(step.explained(), [], "{why}");
+        }
+    }
+}
+
+#[test]
+fn a_sleeping_pin_goes_to_its_new_pinned_address_and_its_page_is_listed() {
+    let moved = "https://moved.example/";
+    for kind in KINDS {
+        let why = format!("{kind:?}");
+        let mut p = Pins::asleep_on_two_pages(kind);
+        p.visit(1, OTHER);
+        let (sleeping, tab, url) = (p.copy(0), p.copy(1), Some(moved.into()));
+        let mut step = Step::take(p.w, Action::SetPinnedUrl { tab, url });
+        assert_eq!(step.w.state.tabs[&sleeping].url, moved, "{why}");
+        let listed = step.w.state.closed.tabs.iter();
+        let listed: Vec<_> = listed.filter(|c| c.tab.url == PAGE).collect();
+        assert_eq!(listed.len(), 1, "{why}");
+        assert!(listed[0].tab.pin.is_none(), "{why}: as a regular tab");
+        assert_eq!(step.explained(), [], "{why}");
+        Arc::make_mut(&mut step.w.state.closed).tabs.clear();
+        assert_eq!(step.unexplained(), [sleeping], "{why}");
+    }
+}
+
+#[test]
+fn a_sleeping_copy_stays_on_its_page_when_a_split_gets_another_pinned_row() {
     let mut p = Pins::new(Kind::Row);
     let pane = p.w.open_tab(&p.windows[1].clone(), "https://pane.example/");
     p.w.set_pin(&pane, Some(TabPin::Row));
@@ -389,10 +506,11 @@ fn a_split_that_adds_a_pinned_row_still_loses_the_page_of_a_sleeping_copy() {
     p.visit(0, PAGE);
     p.sleep(0);
     p.visit(1, OTHER);
-    assert_eq!(p.w.state.tabs[&p.copy(0)].url, PAGE);
+    let sleeping = p.copy(0);
     let (tab, side) = (p.copy(1), SplitSide::Left);
     let step = Step::take(p.w, Action::SplitBeside { tab, side });
-    is_known(&step, PAGE, "#15373", "a third row in the split");
+    assert_eq!(step.w.state.tabs[&sleeping].url, PAGE);
+    assert_eq!(step.explained(), []);
 }
 
 #[test]

@@ -1438,6 +1438,7 @@ impl App {
 
         init_app_menus(platform.as_ref(), &app.borrow());
         SystemWindowTabController::init(&mut app.borrow_mut());
+        app.borrow().install_late_fonts();
         #[cfg(feature = "profiler")]
         crate::profiler::journal::observe_power(&app.borrow());
 
@@ -3088,6 +3089,21 @@ impl App {
         &self.text_system
     }
 
+    fn install_late_fonts(&self) {
+        let platform_text_system = self.text_system.platform_text_system.clone();
+        if let Some(installed) = platform_text_system.install_late_fonts() {
+            self.spawn(async move |cx| {
+                if installed.await && cx.app.upgrade().is_some() {
+                    cx.update(|cx| {
+                        cx.text_system.fonts_changed();
+                        cx.refresh_windows();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
     /// Invokes a callback with grapheme clusters that exhausted font fallback.
     ///
     /// Registering a callback replaces the previous callback and enables missing-glyph
@@ -3467,6 +3483,11 @@ impl App {
         }))
     }
 
+    #[expect(missing_docs)]
+    pub fn on_session_end(&self, callback: impl FnMut(crate::SessionEnd) + 'static) {
+        self.platform.on_session_end(Box::new(callback));
+    }
+
     /// Register a callback to be invoked when the application is about to restart.
     ///
     /// These callbacks are called before any `on_app_quit` callbacks.
@@ -3547,6 +3568,13 @@ impl App {
         entries: Vec<SmallVec<[PathBuf; 2]>>,
     ) -> Task<Vec<SmallVec<[PathBuf; 2]>>> {
         self.platform.update_jump_list(menus, entries)
+    }
+
+    pub(crate) fn dispatch_menu_action(&mut self, action: &dyn Action) {
+        self.dispatch_action(action);
+        for window in self.windows() {
+            let _ = window.update(self, |_, window, cx| window.recover_stalled_frames(cx));
+        }
     }
 
     /// Dispatch an action to the currently active window or global action handler
@@ -4007,6 +4035,11 @@ impl App {
                 invalidator.invalidate_view(entity_id, self);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_window_invalidator_entry(&self, entity_id: EntityId) -> bool {
+        self.window_invalidators_by_entity.contains_key(&entity_id)
     }
 
     /// Returns the name for this [`App`].

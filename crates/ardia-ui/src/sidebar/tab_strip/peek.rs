@@ -102,7 +102,7 @@ impl PeekState {
 
     pub fn sliding(&self, now: std::time::Instant) -> bool {
         self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < crate::window::motion::PEEK_MOVE.0
+            now.saturating_duration_since(at) < crate::window::motion::STRIP_PEEK_MOVE.0
         })
     }
 }
@@ -333,6 +333,7 @@ pub struct PeekSurface {
 
 pub fn cover_page(
     card_view: AnyElement,
+    strip_view: Option<AnyElement>,
     c: &Chrome,
     page: Rect,
     cover: f32,
@@ -344,13 +345,25 @@ pub fn cover_page(
     if drop <= 0.0 {
         return [Some(card_view), None];
     }
-    let band = Rect::new(card.x, cover, card.w, layout.toolbar + layout.frame.radius);
+    let covers_strip = cover > page.y;
+    let backdrop_top = if covers_strip { page.y } else { cover };
+    let backdrop_radius = if covers_strip {
+        0.0
+    } else {
+        layout.frame.radius
+    };
+    let band = Rect::new(
+        card.x,
+        backdrop_top,
+        card.w,
+        (cover + layout.toolbar + layout.frame.radius - backdrop_top).max(0.0),
+    );
     let backdrop = SidebarBackdrop::new(
         "strip-peek-backdrop",
         c.look,
         [layout.width, layout.height],
         band,
-        layout.frame.radius,
+        backdrop_radius,
     )
     .keep_active(surface.keep_active)
     .painted(surface.painted);
@@ -361,7 +374,8 @@ pub fn cover_page(
         .right_0()
         .h(px((cover + layout.toolbar).max(0.0)))
         .overflow_hidden()
-        .child(div().place_at(band).child(backdrop))
+        .child(div().place_at(band).occlude().child(backdrop))
+        .children(strip_view)
         .child(card_view)
         .child(
             div()

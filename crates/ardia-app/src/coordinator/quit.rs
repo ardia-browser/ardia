@@ -27,6 +27,14 @@ impl AppCoordinator {
         self.begin_shutdown_within(crate::sync_engine::QUIT_WAIT)
     }
 
+    pub fn begin_shutdown_with_a_drain_to_follow(&self) -> bool {
+        self.hold_for_quit();
+        let deadline = std::time::Instant::now() + crate::sync_engine::QUIT_WAIT;
+        let stopped = crate::sync_engine::ui_bridge::stop_with_another_to_follow_by(self, deadline);
+        self.stop_extras();
+        stopped.succeeded
+    }
+
     pub fn begin_shutdown_within(&self, sync_wait: std::time::Duration) -> bool {
         self.hold_for_quit();
         self.finish_shutdown_by(std::time::Instant::now() + sync_wait)
@@ -370,6 +378,7 @@ impl AppCoordinator {
         self.wake_lifecycle();
         self.resume_new_tab_wait_expiry();
         self.control_quit_cancelled();
+        self.place_every_page_again();
     }
 
     pub(crate) fn quit_cancelled_by_engine(&self) {
@@ -381,6 +390,7 @@ impl AppCoordinator {
             .store(applied.saturating_add(1).min(seen), Ordering::Release);
         let ended = self.system_quit.lock().cancelled();
         self.engine_quit_ended(ended.app);
+        self.bridge.lock().asking_tab = None;
         if !self.engine_shutting_down_again() {
             self.leave_shutdown();
         }
@@ -562,7 +572,18 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store.is_shut_down() || saving::finish(&self.store, self.config.data_dir.as_deref())
+        let waited = *self.waited_for_session_end.lock();
+        self.store.is_shut_down()
+            || saving::finish_after(&self.store, self.config.data_dir.as_deref(), waited)
+    }
+
+    pub fn save_before_the_session_ends(&self) {
+        saving::before_the_session_ends(self);
+    }
+
+    pub fn session_goes_on(&self) {
+        *self.waited_for_session_end.lock() = std::time::Duration::ZERO;
+        saving::after_the_session_goes_on(self);
     }
 }
 
@@ -576,11 +597,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn show_update_notice(&self, message: String) -> bool {
+        const NOTICE_MS_PER_CHARACTER: i64 = 60;
+        const SHORTEST_NOTICE_MS: i64 = 10_000;
         let state = self.store().snapshot();
         let Some(window) = crate::approval_notices::notice_window(&state) else {
             return false;
         };
         let now = ardia_state::store::now_ms();
+        let reading_time = message.chars().count() as i64 * NOTICE_MS_PER_CHARACTER;
         self.dispatch_quietly(ardia_state::Action::PushToast {
             window,
             toast: ardia_state::windows::Toast {
@@ -590,7 +614,7 @@ impl AppCoordinator {
                 action: None,
                 icon: None,
                 created_at: now,
-                expires_at: Some(now + ardia_ui::popovers::toast::TOAST_MS),
+                expires_at: Some(now + reading_time.max(SHORTEST_NOTICE_MS)),
             },
         });
         true

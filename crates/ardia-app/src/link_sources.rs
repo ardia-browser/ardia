@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,6 +17,7 @@ pub use crate::platform::link_sources::current_sender;
 const REMEMBERED: usize = 64;
 
 static SAVER: PerScope<Arc<Saver>> = PerScope::new();
+static RECENT: PerScope<Recent> = PerScope::new();
 static SENDERS: Mutex<VecDeque<(String, LinkSource)>> = Mutex::new(VecDeque::new());
 
 pub fn remember(urls: &[String], source: &LinkSource) {
@@ -75,6 +76,37 @@ pub fn with_recent_app(recent: &[SourceApp], source: &LinkSource) -> Option<Vec<
     Some(next)
 }
 
+#[derive(Default)]
+struct Recent {
+    known: HashMap<PathBuf, Vec<SourceApp>>,
+    asked: HashSet<PathBuf>,
+}
+
+pub fn recent(data_dir: &Path, loaded: impl FnOnce() + Send + 'static) -> Vec<SourceApp> {
+    let (apps, ask) = RECENT.with(|recent| match recent.known.get(data_dir) {
+        Some(apps) => (apps.clone(), false),
+        None => (Vec::new(), recent.asked.insert(data_dir.to_path_buf())),
+    });
+    if ask {
+        let (dir, scope) = (data_dir.to_path_buf(), ControlScope::current());
+        let started =
+            crate::counted::utility_under("link-history", crate::counted::token(), move || {
+                scope.run(|| {
+                    let apps = load_recent_apps(&DataDir::new(dir.clone()));
+                    RECENT.with(|recent| {
+                        recent.known.entry(dir).or_insert(apps);
+                    });
+                    loaded();
+                })
+            });
+        if let Err(problem) = started {
+            RECENT.with(|recent| recent.asked.remove(data_dir));
+            log::warn!("[airTraffic] couldn't start reading link-sources.json: {problem}");
+        }
+    }
+    apps
+}
+
 type Noted = VecDeque<crate::counted::Counted<(PathBuf, LinkSource)>>;
 
 #[derive(Default)]
@@ -118,6 +150,22 @@ impl Unsaved {
 struct Saver {
     unsaved: Mutex<Unsaved>,
     settled: Condvar,
+    #[cfg(test)]
+    crashes: std::sync::atomic::AtomicBool,
+}
+
+struct Saving<'a>(&'a Saver);
+
+impl Drop for Saving<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let mut unsaved = self.0.unsaved.lock();
+            unsaved.saving = false;
+            unsaved.failed = true;
+            drop(unsaved);
+            self.0.settled.notify_all();
+        }
+    }
 }
 
 impl Saver {
@@ -142,12 +190,19 @@ impl Saver {
     }
 
     fn save_all(&self) {
+        let _saving = Saving(self);
         loop {
             let taken = self.unsaved.lock().take();
             if taken.is_empty() {
                 self.settled.notify_all();
                 return;
             }
+            #[cfg(test)]
+            assert!(
+                !self
+                    .crashes
+                    .swap(false, std::sync::atomic::Ordering::Relaxed)
+            );
             let saved = save(taken);
             self.unsaved.lock().failed = !saved;
         }
@@ -193,14 +248,19 @@ fn save(noted: Noted) -> bool {
         }
     }
     let mut saved = true;
-    for (dir, sources) in by_dir {
-        let dir = DataDir::new(dir);
+    for (root, sources) in by_dir {
+        let dir = DataDir::new(root.clone());
         let recent = load_recent_apps(&dir);
-        if let Some(next) = with_recent_apps(&recent, &sources)
-            && let Err(problem) = save_recent_apps(&dir, &next)
-        {
-            log::warn!("[airTraffic] couldn't save link-sources.json: {problem}");
-            saved = false;
+        let Some(next) = with_recent_apps(&recent, &sources) else {
+            continue;
+        };
+        match save_recent_apps(&dir, &next) {
+            Ok(true) => drop(RECENT.with(|recent| recent.known.insert(root, next))),
+            Ok(false) => {}
+            Err(problem) => {
+                log::warn!("[airTraffic] couldn't save link-sources.json: {problem}");
+                saved = false;
+            }
         }
     }
     saved
@@ -221,6 +281,58 @@ mod tests {
             bundle_id: bundle.map(str::to_owned),
             app_name: name.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn the_list_is_read_once_in_the_background_and_follows_every_save() {
+        let _scope = ControlScope::isolated();
+        let folder = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(folder.path().to_path_buf());
+        let app = |name: &str| SourceApp {
+            bundle_id: Some(format!("com.{name}")),
+            name: name.into(),
+        };
+        save_recent_apps(&dir, &[app("mail")]).unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let ask = || {
+            let tell = tell.clone();
+            recent(folder.path(), move || tell.send(()).unwrap())
+        };
+        assert!(ask().is_empty());
+        told.recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
+        assert_eq!(ask(), [app("mail")]);
+        note(folder.path(), &source(Some("com.chat"), Some("chat")));
+        assert_eq!(
+            saved_by(Instant::now() + std::time::Duration::from_secs(20)),
+            Settled::DONE
+        );
+        save_recent_apps(&dir, &[]).unwrap();
+        assert_eq!(ask(), [app("chat"), app("mail")]);
+        assert!(told.try_recv().is_err(), "it was read again");
+    }
+
+    #[test]
+    fn an_app_that_a_newer_file_refuses_is_not_listed() {
+        let _scope = ControlScope::isolated();
+        let folder = tempfile::tempdir().unwrap();
+        DataDir::new(folder.path().to_path_buf())
+            .write_atomic("link-sources.json", br#"{"version": 99, "apps": []}"#)
+            .unwrap();
+        note(folder.path(), &source(Some("com.chat"), Some("chat")));
+        assert_eq!(
+            saved_by(Instant::now() + std::time::Duration::from_secs(20)),
+            Settled::DONE
+        );
+        let (tell, told) = std::sync::mpsc::channel();
+        let ask = || {
+            let tell = tell.clone();
+            recent(folder.path(), move || tell.send(()).unwrap())
+        };
+        assert!(ask().is_empty());
+        told.recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
+        assert!(ask().is_empty());
     }
 
     #[test]
@@ -310,6 +422,29 @@ mod tests {
         let worker = std::thread::spawn(save);
         assert_eq!(saver.settled_by(soon()), Settled::DONE);
         worker.join().expect("the worker");
+        let saved = load_recent_apps(&DataDir::new(dir.path().to_path_buf()));
+        assert_eq!(saved.len(), 1);
+    }
+
+    #[test]
+    fn a_quit_never_waits_for_a_save_that_crashed_and_the_next_one_works() {
+        let dir = tempfile::tempdir().expect("dir");
+        let saver = Arc::new(Saver::default());
+        let note = |app: &str| {
+            let source = source(Some(app), None);
+            saver.unsaved.lock().add(dir.path(), &source);
+            saver.start(|save| {
+                let _ = std::thread::spawn(save).join();
+                Ok(())
+            });
+        };
+        saver
+            .crashes
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        note("app.lost");
+        assert_eq!(saver.settled_by(Instant::now()), Settled::FAILED);
+        note("app.next");
+        assert_eq!(saver.settled_by(Instant::now()), Settled::DONE);
         let saved = load_recent_apps(&DataDir::new(dir.path().to_path_buf()));
         assert_eq!(saved.len(), 1);
     }

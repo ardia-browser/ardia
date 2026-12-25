@@ -51,8 +51,10 @@ use super::{
 use crate::fast::click_count::ClickCount;
 use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
 use crate::linux::{
-    capslock_from_xkb, get_xkb_compose_state, keystroke_from_xkb, keystroke_underlying_dead_key,
-    modifiers_from_xkb, new_xkb_context, open_uri_internal,
+    capslock_from_xkb,
+    compose::Compose,
+    keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
+    open_uri_internal,
     platform::SCROLL_LINES,
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
@@ -180,7 +182,7 @@ struct ScrollAxisState {
     /// This gets set to `None` whenever it might be invalid - when devices change or when window focus changes.
     /// The logic errs on the side of invalidating this, since the consequence is just skipping the delta of one scroll event.
     /// The consequence of not invalidating it can be large invalid deltas, which are much more user visible.
-    scroll_value: Option<f32>,
+    scroll_value: Option<i64>,
 }
 
 pub struct X11ClientState {
@@ -229,7 +231,7 @@ pub struct X11ClientState {
     pub last_modifiers_changed_event: Modifiers,
     pub last_capslock_changed_event: Capslock,
 
-    pub(crate) compose_state: Option<xkbc::compose::State>,
+    compose: Compose,
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
@@ -525,7 +527,6 @@ impl X11Connection {
             );
             xkbc::x11::state_new_from_device(&xkb_keymap, &xcb_connection, xkb_device_id)
         };
-        let compose_state = get_xkb_compose_state(&xkb_context);
         let layout_idx = xkb_state.serialize_layout(STATE_LAYOUT_EFFECTIVE);
         let keyboard_layout = LinuxKeyboardLayout::from_keymap(&xkb_state.get_keymap(), layout_idx);
 
@@ -600,7 +601,7 @@ impl X11Connection {
                 ximc,
                 xim_handler,
 
-                compose_state,
+                compose: Compose::load(),
                 pre_edit_text: None,
                 pre_key_char_down: None,
                 composing: false,
@@ -757,10 +758,8 @@ impl X11Client {
                             Event::ButtonPress(press)
                                 if press.response_type == xproto::BUTTON_PRESS_EVENT =>
                             {
-                                if press.detail == u8::from(xproto::ButtonIndex::M3)
-                                    && let Some((window, _)) = self.native_view_owner(press.child)
-                                {
-                                    window.native_views.focus_for_context_press(&press);
+                                if let Some((window, _)) = self.native_view_owner(press.child) {
+                                    window.native_views.focus_for_page_press(&press);
                                 }
                                 xcb_connection
                                     .allow_events(xproto::Allow::REPLAY_POINTER, press.time)
@@ -1143,12 +1142,24 @@ impl X11Client {
         state
             .windows
             .get(&win)
+            .or_else(|| {
+                state.windows.values().find(|window_reference| {
+                    window_reference.window.native_views.is_key_window(win)
+                })
+            })
             .map(|window_reference| window_reference.window.clone())
             .or_else(|| crate::fast::composition::x11::input_window(win))
     }
 
     fn handle_event(&self, event: Event) -> Option<()> {
         crate::fast::composition::x11::observe_stacking(&self.0.borrow().xcb_connection, &event);
+        if let Event::XinputEnter(crossing) | Event::XinputLeave(crossing) = &event
+            && let Some(window) = self
+                .get_window(crossing.event)
+                .or_else(|| crate::fast::composition::x11::pointer_window(crossing.event))
+        {
+            window.native_views.pointer_crossed();
+        }
         match event {
             Event::DestroyNotify(event) => {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
@@ -1236,13 +1247,21 @@ impl X11Client {
                     window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
                     self.0.borrow_mut().xdnd_state = Xdnd::default();
                 } else if event.type_ == state.atoms.XdndPosition {
+                    let root = window.state.borrow().x_root_window;
+                    let (root_x, root_y) = xdnd_root_position(arg2);
                     if let Ok(pos) = get_reply(
-                        || "Failed to query pointer position",
-                        state.xcb_connection.query_pointer(event.window),
-                    ) {
+                        || "Failed to translate XDnD position",
+                        state.xcb_connection.translate_coordinates(
+                            root,
+                            event.window,
+                            root_x,
+                            root_y,
+                        ),
+                    ) && pos.same_screen
+                    {
                         state.xdnd_state.position = Point::new(
-                            px(pos.win_x as f32 / state.scale_factor),
-                            px(pos.win_y as f32 / state.scale_factor),
+                            px(pos.dst_x as f32 / state.scale_factor),
+                            px(pos.dst_y as f32 / state.scale_factor),
                         );
                     }
                     if !state.xdnd_state.retrieved {
@@ -1322,6 +1341,9 @@ impl X11Client {
                     self.0.borrow_mut().xdnd_state.retrieved = true;
                 }
             }
+            Event::ReparentNotify(event) => {
+                self.get_window(event.window)?.reparented(event.parent);
+            }
             Event::ConfigureNotify(event) => {
                 let bounds = Bounds {
                     origin: Point {
@@ -1335,7 +1357,7 @@ impl X11Client {
                 };
                 let window = self.get_window(event.window)?;
                 window
-                    .set_bounds(bounds)
+                    .set_bounds(bounds, event.response_type & 0x80 != 0)
                     .context("X11: Failed to set window bounds")
                     .log_err();
             }
@@ -1352,12 +1374,17 @@ impl X11Client {
                     handle_visibility_changed(self.0.borrow_mut(), event.window);
                 }
             }
-            Event::FocusIn(event) | Event::FocusOut(event)
-                if crate::fast::x11_focus::is_inferior(event.detail) => {}
+            Event::XinputFocusIn(event) => {
+                self.get_window(event.event)?
+                    .native_views
+                    .move_keys_off_window(event.time);
+            }
+            Event::FocusIn(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
+            Event::FocusOut(event) if crate::fast::x11_focus::is_inferior(event.detail) => {}
             Event::FocusIn(event) => {
                 let Some(window) = self.get_window(event.event) else {
                     if let Some((window, id)) = self.native_view_owner(event.event) {
-                        window.native_views.notify_focused(id);
+                        window.native_views.view_focused(id);
                         self.0.borrow_mut().note_active(window.x_window);
                     }
                     return Some(());
@@ -1378,12 +1405,13 @@ impl X11Client {
                 {
                     return Some(());
                 }
+                window.native_views.window_lost_focus();
                 window.set_active(false);
                 let mut state = self.0.borrow_mut();
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
-                if let Some(compose_state) = state.compose_state.as_mut() {
+                if let Some(compose_state) = state.compose.loaded() {
                     compose_state.reset();
                 }
                 state.pre_edit_text.take();
@@ -1474,7 +1502,7 @@ impl X11Client {
                         return Some(());
                     }
 
-                    if let Some(mut compose_state) = state.compose_state.take() {
+                    if let Some(mut compose_state) = state.compose.take() {
                         compose_state.feed(keysym);
                         match compose_state.status() {
                             xkbc::Status::Composed => {
@@ -1509,7 +1537,7 @@ impl X11Client {
                             }
                             _ => {}
                         }
-                        state.compose_state = Some(compose_state);
+                        state.compose.put_back(compose_state);
                     }
                     keystroke
                 };
@@ -1574,7 +1602,7 @@ impl X11Client {
                     window.handle_ime_unmark();
                     state = self.0.borrow_mut();
                 } else if let Some(text) = state.pre_edit_text.take() {
-                    if let Some(compose_state) = state.compose_state.as_mut() {
+                    if let Some(compose_state) = state.compose.loaded() {
                         compose_state.reset();
                     }
                     drop(state);
@@ -1909,6 +1937,9 @@ impl X11Client {
     fn xim_handle_event(&self, event: Event) -> Option<()> {
         match event {
             Event::KeyPress(event) | Event::KeyRelease(event) => {
+                let focus_window = self
+                    .get_window(event.event)
+                    .map_or(event.event, |window| window.x_window);
                 let mut state = self.0.borrow_mut();
                 state.pre_key_char_down = Some(keystroke_from_xkb(
                     &state.xkb,
@@ -1917,7 +1948,7 @@ impl X11Client {
                 ));
                 let (mut ximc, mut xim_handler) = state.take_xim()?;
                 drop(state);
-                xim_handler.window = event.event;
+                xim_handler.window = focus_window;
                 ximc.forward_event(
                     xim_handler.im_id,
                     xim_handler.ic_id,
@@ -2720,8 +2751,12 @@ fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xp
     window.set_visibility(visibility);
 }
 
-fn fp3232_to_f32(value: xinput::Fp3232) -> f32 {
-    value.integral as f32 + value.frac as f32 / u32::MAX as f32
+fn fp3232_bits(value: xinput::Fp3232) -> i64 {
+    (i64::from(value.integral) << 32) | i64::from(value.frac)
+}
+
+fn xdnd_root_position(packed: u32) -> (i16, i16) {
+    ((packed >> 16) as i16, packed as i16)
 }
 
 fn detect_compositor_gpu(
@@ -2992,7 +3027,7 @@ fn scroll_data_to_axis_state(
 ) -> ScrollAxisState {
     ScrollAxisState {
         valuator_number: Some(data.number),
-        multiplier: SCROLL_LINES / fp3232_to_f32(data.increment),
+        multiplier: SCROLL_LINES / fp3232_bits(data.increment) as f32,
         scroll_value: old_axis_state_with_valid_scroll_value.and_then(|state| state.scroll_value),
     }
 }
@@ -3030,10 +3065,10 @@ fn get_axis_scroll_delta_and_update_state(
 ) -> Option<f32> {
     let axis_index = get_valuator_axis_index(&event.valuator_mask, axis.valuator_number?)?;
     if let Some(axis_value) = event.axisvalues.get(axis_index) {
-        let new_scroll = fp3232_to_f32(*axis_value);
+        let new_scroll = fp3232_bits(*axis_value);
         let delta_scroll = axis
             .scroll_value
-            .map(|old_scroll| (old_scroll - new_scroll) * axis.multiplier);
+            .map(|old_scroll| old_scroll.wrapping_sub(new_scroll) as f32 * axis.multiplier);
         axis.scroll_value = Some(new_scroll);
         delta_scroll
     } else {
@@ -3495,6 +3530,47 @@ mod tests {
                 .is_some_and(|(modifiers, _)| modifiers.shift),
             "a focused window gets Shift"
         );
+    }
+
+    #[test]
+    fn an_xdnd_position_unpacks_signed_root_coordinates() {
+        assert_eq!(xdnd_root_position((240 << 16) | 180), (240, 180));
+        assert_eq!(xdnd_root_position(0xFFF6_FFEC), (-10, -20));
+    }
+
+    #[test]
+    fn a_fraction_of_a_notch_scrolls_at_large_valuator_positions() {
+        let mut pointer = PointerDeviceState {
+            horizontal: ScrollAxisState::default(),
+            vertical: scroll_data_to_axis_state(
+                &xinput::DeviceClassDataScroll {
+                    number: 3,
+                    scroll_type: xinput::ScrollType::VERTICAL,
+                    flags: xinput::ScrollFlags::default(),
+                    increment: xinput::Fp3232 {
+                        integral: 1,
+                        frac: 0,
+                    },
+                },
+                None,
+            ),
+        };
+        let mut motion = |step: u32| {
+            let event = xinput::MotionEvent {
+                valuator_mask: vec![1 << 3],
+                axisvalues: vec![xinput::Fp3232 {
+                    integral: (1 << 21) + (step / 8) as i32,
+                    frac: (step % 8) << 29,
+                }],
+                ..Default::default()
+            };
+            get_scroll_delta_and_update_state(&mut pointer, &event).map(|delta| delta.y)
+        };
+        assert_eq!(motion(0), None);
+        for step in 1..=8 {
+            assert_eq!(motion(step), Some(-SCROLL_LINES / 8.0));
+        }
+        assert_eq!(motion(7), Some(SCROLL_LINES / 8.0));
     }
 
     #[test]

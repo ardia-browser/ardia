@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ardia_mobile_store::downloads::{DownloadCursor, DownloadRecord};
 use ardia_mobile_store::history::{HistoryDays, VisitCursor};
 use ardia_mobile_store::outbox::{self, OutboxAction};
-use ardia_mobile_store::{SettingKey, SettingValue, Tab, TabSpaces, now_ms};
+use ardia_mobile_store::{SettingKey, SettingValue, Store, Tab, TabSpaces, now_ms};
 use ardia_mobile_sync::companion::view::View;
 use parking_lot::Mutex;
 
@@ -180,12 +180,36 @@ impl History {
 
     pub async fn take_gone_pages(&self) -> CoreResult<Option<Arc<GonePages>>> {
         let store = Arc::clone(&self.inner.store);
-        let pages = self
+        let answer = self
             .inner
             .worker
-            .run(move || Ok(store.take_gone_pages()?))
+            .run(move || GoneAnswer::take(store))
             .await?;
+        let pages = answer.received();
         Ok((!pages.is_empty()).then(|| Arc::new(GonePages { pages })))
+    }
+}
+
+pub(crate) struct GoneAnswer {
+    store: Arc<Store>,
+    pages: ardia_mobile_store::gone_pages::GonePages,
+}
+
+impl GoneAnswer {
+    pub(crate) fn take(store: Arc<Store>) -> CoreResult<Self> {
+        let pages = store.take_gone_pages()?;
+        Ok(Self { store, pages })
+    }
+
+    pub(crate) fn received(mut self) -> ardia_mobile_store::gone_pages::GonePages {
+        std::mem::take(&mut self.pages)
+    }
+}
+
+impl Drop for GoneAnswer {
+    fn drop(&mut self) {
+        self.store
+            .return_gone_pages(std::mem::take(&mut self.pages));
     }
 }
 

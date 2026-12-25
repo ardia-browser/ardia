@@ -93,6 +93,13 @@ impl GonePages {
         Ok(())
     }
 
+    pub(crate) fn unchecked(self) -> Self {
+        Self {
+            visited: HashMap::new(),
+            ..self
+        }
+    }
+
     pub(crate) fn add(&mut self, more: Self) {
         if more.everything {
             *self = more;

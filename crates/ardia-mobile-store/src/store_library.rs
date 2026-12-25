@@ -269,10 +269,14 @@ impl Store {
         let saved = self.db.writer().flush();
         let checked = saved.and_then(|()| self.db.read(|conn| gone.keep_visited(conn)));
         if let Err(error) = checked {
-            self.gone_pages.lock().add(gone);
+            self.return_gone_pages(gone);
             return Err(error);
         }
         Ok(gone)
+    }
+
+    pub fn return_gone_pages(&self, gone: GonePages) {
+        self.gone_pages.lock().add(gone.unchecked());
     }
 
     fn emit_cleared_addresses(&self, cleared: u64) {

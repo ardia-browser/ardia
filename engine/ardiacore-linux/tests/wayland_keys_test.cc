@@ -13,6 +13,8 @@ using ardiacore::linux_app::PagePlacement;
 using ardiacore::linux_app::PlanKeyboardRequest;
 using ardiacore::linux_app::PlacementClips;
 using ardiacore::linux_app::PopupAnchorOffset;
+using ardiacore::linux_app::PageCorners;
+using ardiacore::linux_app::ValidPageCorners;
 using ardiacore::linux_app::ValidPagePlacement;
 using ardiacore::linux_app::WantedKeyboardPages;
 
@@ -177,6 +179,16 @@ void TestPlacementsClampTheClipIntoTheFrame() {
          800);
 }
 
+void TestCornersAreFiniteAndFitThePage() {
+  const PagePlacement popup = *ValidPagePlacement({10, 20, 340, 40, 0, 0, 340, 40});
+  const PageCorners round = ValidPageCorners({12, 11.5, 10, 9}, popup);
+  assert(round.upper_left == 12 && round.upper_right == 11.5f);
+  assert(round.lower_right == 10 && round.lower_left == 9);
+  const PageCorners odd = ValidPageCorners({900, -3, NAN, INFINITY}, popup);
+  assert(odd.upper_left == 20 && odd.upper_right == 0);
+  assert(odd.lower_right == 0 && odd.lower_left == 0);
+}
+
 void TestPopupsAnchorOnTheFullFrameOfAPageClippedAtTheLeftAndTop() {
   std::optional<PagePlacement> clipped =
       ValidPagePlacement({120, 80, 800, 600, 200, 150, 600, 450});
@@ -254,6 +266,7 @@ int main() {
   TestACommitNoticeNeverSwallowsTheFocusNoticeAfterIt();
   TestCommitNoticesNeverEvictAQueuedFocusNotice();
   TestPlacementsClampTheClipIntoTheFrame();
+  TestCornersAreFiniteAndFitThePage();
   TestPopupsAnchorOnTheFullFrameOfAPageClippedAtTheLeftAndTop();
   TestANewPageGetsTheKeyboardItWasPromisedOnceShown();
   TestFocusMovingToAPendingPageTakesTheKeyboardFromTheShownOne();

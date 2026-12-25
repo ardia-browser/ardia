@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -265,6 +266,7 @@ using linux_app::ParkX11PageWindow;
 using linux_app::PlaceWaylandNative;
 using linux_app::PlanKeyboardRequest;
 using linux_app::PageNoticeJson;
+using linux_app::PageCorners;
 using linux_app::PagePlacement;
 using linux_app::PageFramePx;
 using linux_app::PageHoleCut;
@@ -286,6 +288,7 @@ using linux_app::ShowX11PageInParent;
 using linux_app::TableSelection;
 using linux_app::ValidateWindowSurface;
 using linux_app::WaylandHooks;
+using linux_app::ValidPageCorners;
 using linux_app::ValidPagePlacement;
 using linux_app::WaylandHostFromSurface;
 using linux_app::WaylandPageAttachedTo;
@@ -2565,6 +2568,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return nullptr;
   }
 
+  static gfx::RoundedCornersF PageCornersArg(const base::DictValue& args,
+                                             const PagePlacement& placement) {
+    std::array<double, 4> radii = {};
+    const base::ListValue* list = args.FindList("radii");
+    for (size_t i = 0; list && i < std::min(list->size(), radii.size()); ++i) {
+      radii[i] = (*list)[i].GetIfDouble().value_or(0);
+    }
+    const PageCorners corners = ValidPageCorners(radii, placement);
+    return gfx::RoundedCornersF(corners.upper_left, corners.upper_right,
+                                corners.lower_right, corners.lower_left);
+  }
+
   base::DictValue PlaceNativePage(const base::DictValue& args,
                                   uint64_t window_handle) {
     if (!IsRunningOnWayland()) {
@@ -2586,8 +2601,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
         ParseDecimalUint64(StringArg(args, "seq")).value_or(0);
     if (HostedExtensionView* extension_view =
             view ? ExtensionViewWithSurface(*view) : nullptr) {
-      return placement ? PlaceExtensionView(*extension_view, *placement, seq,
-                                            window_handle)
+      return placement ? PlaceExtensionView(*extension_view, *placement,
+                                            PageCornersArg(args, *placement),
+                                            seq, window_handle)
                        : ErrorDict("bad arguments");
     }
     Browser* browser = view ? HostedBrowserWithSurface(*view) : nullptr;
@@ -3107,9 +3123,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
     ardia::desktop::DesktopExtensionViewOptions options;
     if (IsRunningOnWayland()) {
       options.configure_params =
-          base::BindOnce([](views::Widget::InitParams* params) {
-            params->wayland_app_id = kHostedPageWindowClass;
-          });
+          base::BindOnce(
+              [](bool rounds, views::Widget::InitParams* params) {
+                params->wayland_app_id = kHostedPageWindowClass;
+                if (rounds) {
+                  params->opacity =
+                      views::Widget::InitParams::WindowOpacity::kTranslucent;
+                }
+              },
+              kind == AppExtensionViewKind::kPopup);
       options.before_widget_close =
           base::BindOnce([](gfx::NativeWindow window) {
             linux_app::DetachWaylandNative(window);
@@ -3288,11 +3310,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
 
   base::DictValue PlaceExtensionView(HostedExtensionView& hosted,
                                      const PagePlacement& placement,
+                                     const gfx::RoundedCornersF& corners,
                                      uint64_t seq,
                                      uint64_t window_handle) {
     if (window_handle == 0 || hosted.parent != window_handle) {
       return ErrorDict("the extension view belongs to another window");
     }
+    hosted.view->SetCornerRadii(corners);
     const gfx::NativeWindow native = hosted.view->native_window();
     const auto [anchor_x, anchor_y] = PopupAnchorOffset(placement);
     if (!PlaceWaylandNative(

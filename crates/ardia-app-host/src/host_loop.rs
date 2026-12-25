@@ -97,7 +97,7 @@ pub(crate) fn clipboard_write_args(text: &str) -> String {
 }
 
 pub(crate) fn place_args(view: u64, placement: &NativeViewFrame, seq: u64) -> String {
-    json!({
+    let mut args = json!({
         "view": view.to_string(),
         "seq": seq.to_string(),
         "x": placement.frame.origin.x,
@@ -109,8 +109,17 @@ pub(crate) fn place_args(view: u64, placement: &NativeViewFrame, seq: u64) -> St
         "clipWidth": placement.visible.size.width,
         "clipHeight": placement.visible.size.height,
         "scale": placement.scale,
-    })
-    .to_string()
+    });
+    let radii = placement.radii;
+    if radii != gpui::Corners::default() {
+        args["radii"] = json!([
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left
+        ]);
+    }
+    args.to_string()
 }
 
 static DISPLAY_DISPATCH_THREAD: Mutex<Option<ThreadId>> = Mutex::new(None);
@@ -690,6 +699,7 @@ mod tests {
                 size: gpui::size(300, 600),
             },
             scale: 1.5,
+            radii: gpui::Corners::default(),
         };
         let args: Value = serde_json::from_str(&place_args(77, &placement, 12)).unwrap();
         assert_eq!(args["view"], "77");
@@ -708,6 +718,18 @@ mod tests {
             [&json!(100), &json!(0), &json!(300), &json!(600)]
         );
         assert_eq!(args["scale"], 1.5);
+        assert!(args.get("radii").is_none(), "a square view says nothing");
+        let popup = NativeViewFrame {
+            radii: gpui::Corners {
+                top_left: 12.0,
+                top_right: 11.0,
+                bottom_right: 10.0,
+                bottom_left: 9.0,
+            },
+            ..placement
+        };
+        let args: Value = serde_json::from_str(&place_args(77, &popup, 13)).unwrap();
+        assert_eq!(args["radii"], json!([12.0, 11.0, 10.0, 9.0]));
     }
 
     #[test]

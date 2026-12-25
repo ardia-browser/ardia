@@ -157,11 +157,32 @@ pub(crate) fn native_view_frame(
     scale: f32,
 ) -> Option<NativeViewFrame> {
     let (frame, visible) = native_view.logical_placement(scale)?;
+    let device = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let radii = native_view
+        .hole_corner_radii
+        .map(|radius| (radius.0 / device * 4.).round() / 4.);
     Some(NativeViewFrame {
         frame,
         visible,
         scale,
+        radii,
     })
+}
+
+fn square_where_no_page_is_beneath(pages: &[NativeViewFrame], index: usize) -> gpui::Corners<f32> {
+    let placement = pages[index];
+    if pages[..index]
+        .iter()
+        .any(|beneath| beneath.visible.intersects(&placement.visible))
+    {
+        placement.radii
+    } else {
+        gpui::Corners::default()
+    }
 }
 
 pub(crate) struct BackdropGlobals {
@@ -571,7 +592,10 @@ impl WaylandNativeViews {
             placed.iter().map(|(_, placement, _)| *placement).collect();
         let window = self.window_area.get();
         for (index, (_, placement, _)) in placed.iter_mut().enumerate() {
-            *placement = crop_where_uncovered(&pages, index, window);
+            *placement = NativeViewFrame {
+                radii: square_where_no_page_is_beneath(&pages, index),
+                ..crop_where_uncovered(&pages, index, window)
+            };
         }
         placed
     }
@@ -1718,7 +1742,46 @@ mod tests {
             frame,
             visible,
             scale: 1.0,
+            radii: gpui::Corners::default(),
         }
+    }
+
+    #[test]
+    fn only_a_view_over_another_page_asks_the_engine_for_round_corners() {
+        let rounded = |x: i32, width: i32| NativeViewFrame {
+            radii: gpui::Corners::all(12.),
+            ..page(rect(x, 0, width, 300), rect(x, 0, width, 300))
+        };
+        let (tab, popup, beside) = (rounded(200, 800), rounded(100, 340), rounded(1000, 300));
+        let pages = [tab, popup, beside];
+        assert_eq!(
+            [0, 1, 2].map(|index| square_where_no_page_is_beneath(&pages, index)),
+            [
+                gpui::Corners::default(),
+                gpui::Corners::all(12.),
+                gpui::Corners::default()
+            ],
+            "the page under a popup shows at the popup's corners; the window covers the others"
+        );
+    }
+
+    #[test]
+    fn the_engine_gets_the_radii_of_the_hole_in_logical_pixels() {
+        let (id, hitbox) = (NativeViewId::for_test(1), gpui::HitboxId::placeholder());
+        let at = bounds(30., 30., 600., 450.);
+        let mut popup = PaintNativeView::new(
+            id,
+            hitbox,
+            at,
+            gpui::ContentMask { bounds: at },
+            Hsla::default(),
+        );
+        popup.hole_corner_radii = gpui::Corners::all(ScaledPixels(18.));
+        let radii =
+            |popup: &PaintNativeView| super::native_view_frame(popup, 1.5).expect("placed").radii;
+        assert_eq!(radii(&popup), gpui::Corners::all(12.));
+        popup.hole_corner_radii = gpui::Corners::default();
+        assert_eq!(radii(&popup), gpui::Corners::default());
     }
 
     #[test]

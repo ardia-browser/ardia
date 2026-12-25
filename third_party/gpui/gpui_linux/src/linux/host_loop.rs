@@ -86,6 +86,7 @@ pub struct NativeViewFrame {
     pub frame: gpui::Bounds<i32>,
     pub visible: gpui::Bounds<i32>,
     pub scale: f32,
+    pub radii: gpui::Corners<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

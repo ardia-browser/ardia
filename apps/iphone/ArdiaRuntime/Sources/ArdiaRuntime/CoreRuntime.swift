@@ -451,7 +451,8 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   private func newTabSpace(in client: CoreClient, openerId: String?) -> String? {
     if let openerId, let opener = currentTabsSnapshot(client).open.first(where: { $0.id == openerId }) { return opener.spaceId }
     guard let id = state.withLock({ $0.newTabSpaceId }) else { return nil }
-    return client.tabs.spaces().contains(where: { $0.id == id }) ? id : nil
+    let spaces = client.tabs.spaces()
+    return spaces.isEmpty || spaces.contains(where: { $0.id == id }) ? id : nil
   }
 
   @discardableResult

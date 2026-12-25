@@ -312,6 +312,19 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("A tab opened before sync has loaded the spaces keeps the space being viewed")
+  func newTabKeepsItsSpaceBeforeTheSpacesLoad() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    #expect(client.tabs.spaces().isEmpty)
+    runtime.setNewTabSpace("work")
+    let opened = try runtime.apply(.open(url: "https://mail.example/", isPrivate: false, fromAnotherApp: true), nowMs: 1)
+    #expect(opened.selected?.spaceId == "work")
+    await runtime.close()
+  }
+
   @Test("Closing the page on screen shows the space of the page that takes its place, and closing it from Tabs doesn't")
   func viewedSpaceFollowsTheReplacementPage() async throws {
     let scratch = try Scratch()

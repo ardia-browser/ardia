@@ -485,6 +485,7 @@ public final class AppModel {
     isIncognito = false
     send(.dismissAll)
     refreshTabs()
+    followSpace(tabs.selectedId, false)
     send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
   }
 

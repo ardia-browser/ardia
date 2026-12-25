@@ -14,7 +14,18 @@ rule:
         field: name
         regex: (^|::)Action::(RemoveDownload|RemoveHistory|RemoveBookmark)$
     - inside:
-        stopBy: end
+        stopBy:
+          kind: closure_expression
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                kind: field_expression
+                has:
+                  field: field
+                  regex: ^(on_\w+|listener)$
         any:
           - kind: for_expression
           - kind: while_expression

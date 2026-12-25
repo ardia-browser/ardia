@@ -78,6 +78,7 @@ pub mod tile_letters;
 pub mod unread;
 pub mod window_fit;
 pub mod windows;
+pub mod work;
 pub mod zoom;
 
 pub use actions::{

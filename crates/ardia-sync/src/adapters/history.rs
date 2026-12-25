@@ -473,7 +473,8 @@ mod tests {
                     }))
                     .unwrap()
                 })
-                .to_vec();
+                .to_vec()
+                .into();
             state
         };
         let profile = ProfileId::default_profile();

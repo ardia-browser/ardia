@@ -180,6 +180,19 @@ class DesktopHostParityTests(unittest.TestCase):
                 self.assertIn('Emit("bridge", std::move(event));', start)
                 self.assertIn('ardia::desktop::UninstallDesktopExtensionInstallPrompt();', stop)
 
+    def test_both_hosts_answer_extension_popups_for_their_lifetime(self):
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.linux, r'bool StartLibrary\('))
+        self.assertIn('ardia::desktop::InstallDesktopExtensionRequests(', body(self.win_host, r'void Host::Start\(\)'))
+        for host, source in (('linux', self.linux), ('windows', self.win_host)):
+            with self.subTest(host=host):
+                self.assertEqual(source.count('UninstallDesktopExtensionRequests();'),
+                                 source.count('UninstallDesktopExtensionInstallPrompt();'))
+        view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
+        opened = body(view, r'DesktopExtensionView::Open\(')
+        self.assertLess(opened.index('TakePendingExtensionPopup('), opened.index('CreateRendererSoon()'))
+        self.assertIn('std::move(shown_).Run(', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
+        self.assertIn('std::move(shown_).Run(nullptr);', body(view, r'DesktopExtensionView::~DesktopExtensionView\(\)'))
+
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())
         naming = re.search(r'DesktopNameOfProfile\(\s*profile,\s*base::BindRepeating\(&(\w+)\)',

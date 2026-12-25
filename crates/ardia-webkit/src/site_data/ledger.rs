@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use ardia_state::model::PageEngine;
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Base, DOC_VERSION, MAX_COOKIE_KEYS, MAX_HOPS, MAX_ORIGINS, MAX_SITES, MAX_STORAGE_ORIGINS,
-    TOUCH_STEP_MS, covered_by, domain_of_key, with_ledger,
+    TOUCH_STEP_MS, covered_by, domain_of_key, now_ms, with_ledger,
 };
 
 type DomainGroup = (Vec<String>, Vec<String>, HashSet<String>);
@@ -48,6 +49,35 @@ pub struct SiteEntry {
     pub hops: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnsavedChange {
+    pub run: String,
+    pub at: f64,
+}
+
+static THIS_RUN: LazyLock<String> =
+    LazyLock::new(|| format!("{}-{:.0}", std::process::id(), now_ms()));
+
+impl UnsavedChange {
+    pub fn now() -> Self {
+        UnsavedChange {
+            run: THIS_RUN.clone(),
+            at: now_ms(),
+        }
+    }
+
+    pub fn is_from_this_run(&self) -> bool {
+        self.run == *THIS_RUN
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChromiumStore {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved: Option<UnsavedChange>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProfileLedger {
     #[serde(default)]
@@ -58,6 +88,8 @@ pub struct ProfileLedger {
     pub webkit_cookie_expiries: BTreeMap<String, i64>,
     #[serde(default)]
     pub storage: BTreeMap<String, Base>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chromium_store: Option<ChromiumStore>,
 }
 
 impl ProfileLedger {

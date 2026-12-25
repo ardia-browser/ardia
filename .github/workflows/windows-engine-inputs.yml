@@ -150,6 +150,7 @@ jobs:
           launch launch-switches-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
           launch profile-path-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
           launch crash-folder-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_crash_folder.py
+          launch native-hosts-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_native_hosts.py
           launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"
           launch_cc region-shape-cc scripts/windows/engine/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"
           launch_cc extension-view-policy-cc scripts/windows/engine/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"
@@ -184,3 +185,20 @@ jobs:
             fi
           done
           exit "$failed"
+
+  processes:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: scripts/windows/engine
+      - name: End real native messaging hosts
+        shell: bash
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -I scripts/windows/engine/src scripts/windows/engine/tests/native_hosts_test.cc -o "$RUNNER_TEMP/native_hosts_test.exe" && "$RUNNER_TEMP/native_hosts_test.exe"

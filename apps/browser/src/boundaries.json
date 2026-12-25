@@ -762,11 +762,12 @@
       "detected": false
     },
     {
-      "id": "deep-link:appUrlRoute",
+      "id": "deep-link:app_url_route",
       "source": "other-app",
-      "guard": "ardia: URLs map to fixed routes; unknown routes are refused by admitIncomingUrl",
+      "guard": "ardia: URLs map to fixed routes; unknown routes are refused by admit_incoming_url",
       "checks": [
-        "packages/core/src/appUrls.ts#appUrlRoute"
+        "crates/ardia-omnibox/src/url/app_route.rs#pub fn app_url_route",
+        "crates/ardia-app/src/links.rs#pub fn admit_incoming_url"
       ],
       "findings": [
         "D5"

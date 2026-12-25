@@ -150,11 +150,25 @@ pub fn a_link_whose_drawables_never_come_back_draws_again() {
         layer,
         "the old picture stays until the new layer has one"
     );
+    let gpu = gpui_macos::stall_gpu_queue(&*window).expect("hold the GPU");
     drop(hold);
+    assert!(
+        run_main_queue_until(|| window.debug_state()["renderer"]["deferred_presents_pending"] == 1),
+        "the first frame waits for the GPU: {}",
+        window.debug_state()
+    );
+    assert_eq!(layer_of(view), layer, "a frame the GPU still holds");
+    gpu.release();
     assert!(
         run_main_queue_until(|| layer_of(view) != layer),
         "the first frame brings the new layer: {}",
         window.debug_state()
+    );
+    run_main_queue(0.1);
+    let state = window.debug_state();
+    assert_eq!(
+        state["frame_source"]["attached"], true,
+        "a window that wants more frames gets its link without input: {state}"
     );
     let revived_from = link_frames.get();
     assert!(

@@ -1752,14 +1752,14 @@ impl MacWindowState {
 
 pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMarker);
 
-fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) {
+fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
     let (view, renewed) = {
         let mut lock = window_state.lock();
         if !std::mem::take(&mut lock.renewed_layer_unseen) {
-            return;
+            return false;
         }
         let Some(layer) = lock.renderer.layer() else {
-            return;
+            return false;
         };
         (lock.native_view, layer.retain())
     };
@@ -1774,6 +1774,7 @@ fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) {
         }
         let _: () = msg_send![view.as_ref(), setLayer: &*renewed];
     });
+    true
 }
 
 fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {

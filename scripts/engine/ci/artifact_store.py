@@ -482,9 +482,9 @@ def token():
     return value
 
 
-def api_request(path):
+def api_request(path, accept="application/vnd.github+json"):
     return urllib.request.Request(f"{API}{path}", headers={
-        "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token()}", "Accept": accept,
         "User-Agent": f"ardia-engine-ci ({REPO})", "X-GitHub-Api-Version": "2022-11-28"})
 
 
@@ -586,8 +586,8 @@ class SignedUrl:
 def redirect_location(artifact, sleep=None, uniform=None, now=None):
     wait = SLEEP if sleep is None else sleep
     opener = urllib.request.build_opener(NoRedirect)
-    path = f"/repos/{REPO}/actions/artifacts/{artifact['id']}/zip"
-    request = api_request(path)
+    path = artifact.get("path") or f"/repos/{REPO}/actions/artifacts/{artifact['id']}/zip"
+    request = api_request(path, "application/octet-stream" if "/releases/assets/" in path else "application/vnd.github+json")
     rate_budget = RATE_LIMIT_BUDGET
     for attempt in range(API_ATTEMPTS):
         try:

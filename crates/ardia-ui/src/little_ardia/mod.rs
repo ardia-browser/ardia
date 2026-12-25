@@ -1311,6 +1311,7 @@ impl LittleArdiaWindowView {
             toolbar: 0.0,
             lights: Some(ardia_theme::layout::lights::LITTLE_ARDIA_CENTER),
             caption_corner: None,
+            window_frame: base.window_frame.with_full_screen(window.is_fullscreen()),
             ..base
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
@@ -1508,8 +1509,8 @@ impl LittleArdiaWindowView {
         let history_menu = self.history_menu.render_history_under(
             &chrome,
             crate::window::layout::Rect::new(0.0, card.y, width, card.h),
-            nav_center(chrome.layout.window_frame, 0.0),
-            nav_center(chrome.layout.window_frame, 1.0),
+            nav_center(bar_frame(&chrome), 0.0),
+            nav_center(bar_frame(&chrome), 1.0),
         );
         let panel_open = self.panel.is_open();
         let popup = self.host.extension_popup(&self.window_id);
@@ -1676,14 +1677,14 @@ pub fn nav_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     let first = ardia_theme::layout::lights::LITTLE_ARDIA_CENTER;
     let platform = crate::window::caption_buttons::platform();
     let windowed = frame.with_full_screen(false);
-    if crate::window::utility_captions::corner_room(platform, windowed) > 0.0
-        && crate::window::utility_captions::row_right(first, platform, windowed) == 0.0
-    {
-        return bar_trailing(crate::window::layout::WINDOW_CORNER_RADIUS);
+    let gap = SMALL_BAR_GAP * 3.0;
+    if crate::window::utility_captions::corner_room(platform, windowed) > 0.0 {
+        let left_group = crate::window::utility_captions::row_right(first, platform, windowed);
+        let corner = crate::scale::points(gpui::px(crate::window::layout::WINDOW_CORNER_RADIUS));
+        return bar_trailing(corner).max(left_group + gap);
     }
     let after_lights =
         first[0] + 2.0 * TRAFFIC_LIGHT_PITCH + NAV_CENTER_PAST_ZOOM - SMALL_BAR_BUTTON / 2.0;
-    let gap = SMALL_BAR_GAP * 3.0;
     let after_buttons = if platform == ardia_state::shortcuts::Platform::Mac && !frame.full_screen {
         crate::primitives::theme_bridge::mac_traffic_lights_end(first[0], gap)
     } else {
@@ -1716,7 +1717,7 @@ fn nav_buttons(
         tab: Arc::clone(tab),
         history,
         place: NavPlace {
-            left: nav_left(c.layout.window_frame) + slot * nav_pitch(),
+            left: nav_left(bar_frame(c)) + slot * nav_pitch(),
             top,
             button: SMALL_BAR_BUTTON,
             radius: ardia_theme::tokens::radius::toolbar(),
@@ -1738,6 +1739,10 @@ fn nav_buttons(
 
 pub fn field_left(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
     nav_left(frame) + nav_pitch() + SMALL_BAR_BUTTON + SMALL_FIELD_GAP
+}
+
+fn bar_frame(c: &Chrome) -> crate::window::caption_buttons::WindowFrame {
+    c.layout.window_frame.with_full_screen(false)
 }
 
 fn buttons_room(c: &Chrome) -> f32 {
@@ -1822,7 +1827,7 @@ fn little_bar(
                     .debug_selector(|| "little-ardia-address".into())
                     .group("little-ardia-address")
                     .absolute()
-                    .left(px(field_left(c.layout.window_frame)))
+                    .left(px(field_left(bar_frame(c))))
                     .right(px(field_right))
                     .top(px((height - SMALL_FIELD_HEIGHT) / 2.0))
                     .h(px(SMALL_FIELD_HEIGHT))

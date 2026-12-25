@@ -2939,6 +2939,11 @@ test("a window places its own buttons only through the shared caption code, whic
   const own = rust(ui).filter((path) => !/\/window\/(?:caption_buttons|caption_fit|utility_captions)\.rs$/.test(path) && placesOneButton.test(maskLiterals(production(read(path)))));
   assert.deepEqual(own, [], "draw a window's buttons with utility_captions::caption_buttons, so they follow the desktop's side");
   const source = maskLiterals(production(read(`${ui}/window/utility_captions.rs`)));
+  const keepsNativeSides = /if platform == Platform::Linux\s*&&\s*!lights\(&sides\.trailing\)\s*\{\s*return sides;\s*\}/;
+  const split = functionBody(source, "sides");
+  assert.ok(split, "sides");
+  assert.match(split, keepsNativeSides, "utility_captions::sides returns Linux's native groups apart; only Windows and traffic lights join");
+  assert.doesNotMatch(split.replace("if platform == Platform::Linux", "if false"), keepsNativeSides);
   for (const name of ["placed", "row_right", "corner_room"]) {
     const body = functionBody(source, name);
     assert.ok(body, name);

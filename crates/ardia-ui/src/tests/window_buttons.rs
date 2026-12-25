@@ -968,28 +968,12 @@ fn linux_settings_and_little_ardia_put_each_button_on_the_desktops_side(cx: &mut
 fn linux_little_ardias_open_address_bar_stops_before_the_buttons_on_the_right(
     cx: &mut TestAppContext,
 ) {
-    use ardia_state::windows::WindowKind;
-
     let clock = super::support::SteppedClock::start();
     let _linux = DrawnAsLinux::on();
     let browser = Browser::open(cx);
     set(&browser, cx, "windowButtons", "native");
     for size in [[420, 300], [640, 700], [1200, 800]] {
-        browser.patch(
-            cx,
-            SettingsPatch::new().set("littleArdiaSize", serde_json::json!(size)),
-        );
-        let id = browser
-            .host
-            .open_window(WindowKind::LittleArdia, Some("https://news.example/story"))
-            .expect("a little window");
-        let target = crate::OpenWindowTarget {
-            window_id: id,
-            ..crate::OpenWindowTarget::default()
-        };
-        let little = cx
-            .update(|cx| crate::open_little_ardia_window(browser.host.clone(), target, cx))
-            .expect("little ardia opens");
+        let little = little_ardia_of_size(&browser, cx, size);
         let mut visual = VisualTestContext::from_window(little, cx);
         visual.run_until_parked();
         let field = visual
@@ -1009,6 +993,133 @@ fn linux_little_ardias_open_address_bar_stops_before_the_buttons_on_the_right(
             "{size:?}: {panel:?} still has room to type"
         );
     }
+}
+
+fn little_ardia_of_size(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    size: [u32; 2],
+) -> gpui::AnyWindowHandle {
+    browser.patch(
+        cx,
+        SettingsPatch::new().set("littleArdiaSize", serde_json::json!(size)),
+    );
+    let window_id = browser
+        .host
+        .open_window(
+            ardia_state::windows::WindowKind::LittleArdia,
+            Some("https://news.example/story"),
+        )
+        .expect("a little window");
+    let target = crate::OpenWindowTarget {
+        window_id,
+        ..crate::OpenWindowTarget::default()
+    };
+    let little = cx
+        .update(|cx| crate::open_little_ardia_window(browser.host.clone(), target, cx))
+        .expect("little ardia opens");
+    cx.run_until_parked();
+    little
+}
+
+fn redrawn(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> VisualTestContext {
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    visual
+}
+
+#[gpui::test]
+fn linux_smallest_little_ardia_keeps_its_address_field_at_the_largest_scale(
+    cx: &mut TestAppContext,
+) {
+    use gpui::WindowButton as B;
+
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    set(&browser, cx, "windowButtons", "native");
+    browser.patch(cx, SettingsPatch::new().set("interfaceScale", 1.5));
+    let little = little_ardia_of_size(&browser, cx, [420, 300]);
+    let mut all_on_the_left = None;
+    for (left, right) in [
+        (&[B::Close, B::Minimize, B::Maximize][..], &[][..]),
+        (&[B::Close, B::Minimize][..], &[B::Maximize][..]),
+        (&[B::Close][..], &[B::Minimize, B::Maximize][..]),
+        (&[][..], &[B::Minimize, B::Maximize, B::Close][..]),
+    ] {
+        let _desktop = DesktopLayout::of(left, right);
+        let mut visual = redrawn(little, cx);
+        let named = |button: &B| match button {
+            B::Minimize => "caption-minimize",
+            B::Maximize => "caption-maximize",
+            B::Close => "caption-close",
+        };
+        let bar = [
+            "little-back",
+            "little-forward",
+            "little-ardia-address",
+            "little-copy",
+            "little-open",
+        ];
+        let row: Vec<&'static str> = left
+            .iter()
+            .map(named)
+            .chain(bar)
+            .chain(right.iter().map(named))
+            .collect();
+        let drawn: Vec<Bounds<Pixels>> = row
+            .iter()
+            .copied()
+            .map(|selector| visual.debug_bounds(selector).expect(selector))
+            .collect();
+        assert!(
+            drawn
+                .windows(2)
+                .all(|pair| pair[0].right() <= pair[1].left()),
+            "{left:?}:{right:?}: nothing covers its neighbour in {row:?} {drawn:?}"
+        );
+        let field = visual
+            .debug_bounds("little-ardia-address")
+            .expect("the address field");
+        let least = *all_on_the_left.get_or_insert(field.size.width);
+        assert!(
+            field.size.width > gpui::px(0.0) && field.size.width >= least,
+            "{left:?}:{right:?}: {field:?} is no narrower than with every button on the left, {least:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn linux_full_screen_little_ardia_gives_the_hidden_buttons_room_back(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let browser = Browser::open(cx);
+    set(&browser, cx, "windowButtons", "native");
+    let little = little_ardia_of_size(&browser, cx, [640, 700]);
+    let mut visual = redrawn(little, cx);
+    let back = visual.debug_bounds("little-back").expect("back").left();
+    let room = |visual: &mut VisualTestContext| {
+        let width = visual.update(|window, _| window.viewport_size().width);
+        width - visual.debug_bounds("little-open").expect("open").right()
+    };
+    assert!(room(&mut visual) > crate::scale::px(100.0));
+
+    visual.update(|window, _| window.toggle_fullscreen());
+    let mut visual = redrawn(little, cx);
+    assert!(visual.update(|window, _| window.is_fullscreen()));
+    for selector in CAPTIONS {
+        assert!(visual.debug_bounds(selector).is_none(), "{selector}");
+    }
+    assert!(
+        room(&mut visual) < crate::scale::px(20.0),
+        "the bar's own buttons end the row when no window button does"
+    );
+    assert_eq!(
+        visual.debug_bounds("little-back").expect("back").left(),
+        back,
+        "Back keeps its place"
+    );
 }
 
 #[gpui::test]

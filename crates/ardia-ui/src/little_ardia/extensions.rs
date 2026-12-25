@@ -2,7 +2,7 @@ use super::small_chrome::{
     SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, buttons_width,
 };
 use super::{
-    BAR_BUTTONS, KeepOnTopButton, LittleArdiaWindowView, bar_right, field_left,
+    BAR_BUTTONS, KeepOnTopButton, LittleArdiaWindowView, bar_frame, bar_right, field_left,
     profile_button_shown,
 };
 use crate::content::toolbar::{FIELD_MIN_WIDTH, LittleExtensions};
@@ -27,7 +27,7 @@ pub(super) fn field_trailing(c: &Chrome) -> (f32, Option<LittleExtensions>) {
         + usize::from(c.ui.keep_on_top != KeepOnTopButton::Hidden)
         + usize::from(bar_profile(c).is_some());
     let right = bar_right(c) + buttons_width(count) + SMALL_FIELD_GAP;
-    let available = c.layout.width - field_left(c.layout.window_frame) - right - SMALL_BAR_GAP;
+    let available = c.layout.width - field_left(bar_frame(c)) - right - SMALL_BAR_GAP;
     let room = (available - FIELD_MIN_WIDTH).max(available.min(SMALL_BAR_BUTTON));
     let extensions = LittleExtensions::new(c, room);
     let extra = extensions
@@ -38,8 +38,8 @@ pub(super) fn field_trailing(c: &Chrome) -> (f32, Option<LittleExtensions>) {
 
 pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
     crate::omnibox::frame::UrlAnchor {
-        left: field_left(c.layout.window_frame),
+        left: field_left(bar_frame(c)),
         top: (LITTLE_ARDIA_BAR_HEIGHT - SMALL_FIELD_HEIGHT) / 2.0,
-        width: (c.layout.width - field_left(c.layout.window_frame) - field_trailing(c).0).max(0.0),
+        width: (c.layout.width - field_left(bar_frame(c)) - field_trailing(c).0).max(0.0),
     }
 }

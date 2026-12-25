@@ -27,23 +27,34 @@ pub(super) fn dock_panel_edges(c: &Chrome) -> Vec<DockEdge> {
 pub(super) fn sidebar_dock_budget(
     row: &toolbar::ToolbarRow,
     dock_count: usize,
-    other_count: usize,
+    casting: bool,
+    actions: usize,
+    menu: bool,
     room: impl Fn(f32) -> f32,
 ) -> (usize, bool, f32) {
-    let mut room_width = room(super::items_width(row, other_count + dock_count));
+    let mandatory =
+        super::minimum_slots(casting, actions).max(usize::from(casting) + usize::from(menu));
+    let mut room_width = room(super::items_width(
+        row,
+        actions + usize::from(casting) + dock_count,
+    ));
     let mut slots = super::items_fitting(row, room_width);
     if slots == 0 && dock_count > 0 {
-        let single_room = room(super::items_width(row, 1));
+        let single_room = room(super::items_width(row, mandatory.max(1)));
         if super::items_fitting(row, single_room) > 0 {
             room_width = single_room;
             slots = super::items_fitting(row, room_width);
         }
     }
-    let overflow = dock_count > slots;
-    let dock_slots = if overflow {
-        slots.saturating_sub(1).min(dock_count)
+    let available = slots.saturating_sub(mandatory);
+    let overflow = dock_count > available;
+    let has_overflow_slot = actions > 0 || menu;
+    let dock_slots = if !overflow {
+        dock_count
+    } else if has_overflow_slot {
+        available
     } else {
-        dock_count.min(slots)
+        available.saturating_sub(1)
     };
     let remaining = if dock_slots > 0 {
         (room_width - super::items_width(row, dock_slots) - row.item_gap).max(0.0)
@@ -210,13 +221,35 @@ pub(super) fn trailing(
     layout: Trailing,
 ) -> AnyElement {
     let row = bar.row;
-    let controls = trailing_row(bar, tab, actions, items, None, "toolbar-trailing");
     let window = bar.c.window.id.as_str();
     let top = px(row.center - row.extension_button / 2.0);
     let key = Some(tab.id.as_str());
-    if !slot_needed(SlotId::ToolbarTrailing, window, key)
-        && !chrome_slots::shown_for(SlotId::ToolbarExtensions, window, key)
-    {
+    let scrolling = slot_needed(SlotId::ToolbarTrailing, window, key)
+        || chrome_slots::shown_for(SlotId::ToolbarExtensions, window, key);
+    let edges = dock_panel_edges(bar.c).len();
+    let reserved = super::items_fitting(row, layout.items_width);
+    let (items, dock_limit) = if !scrolling && edges > 0 && items.count() + edges > reserved {
+        let with_overflow = if items.overflow {
+            items
+        } else if items.count() >= reserved && items.actions > 0 {
+            TrailingItems {
+                overflow: true,
+                actions: items.actions - 1,
+                ..items
+            }
+        } else {
+            TrailingItems {
+                overflow: true,
+                ..items
+            }
+        };
+        let dock_slots = reserved.saturating_sub(with_overflow.count()).min(edges);
+        (with_overflow, Some(dock_slots))
+    } else {
+        (items, None)
+    };
+    let controls = trailing_row(bar, tab, actions, items, dock_limit, "toolbar-trailing");
+    if !scrolling {
         return window_menu::guard(controls)
             .absolute()
             .right(px(layout.items_right))

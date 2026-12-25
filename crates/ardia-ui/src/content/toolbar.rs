@@ -1268,7 +1268,7 @@ pub fn sidebar_field_accessories(
     let dock_count = trailing::dock_panel_edges(c).len();
     let row = &sidebar_field_row();
     let (dock_slots, dock_overflow, remaining_room) =
-        trailing::sidebar_dock_budget(row, dock_count, actions.len() + usize::from(casting), room);
+        trailing::sidebar_dock_budget(row, dock_count, casting, actions.len(), menu, room);
     let items = sidebar_field_items(
         row,
         remaining_room,

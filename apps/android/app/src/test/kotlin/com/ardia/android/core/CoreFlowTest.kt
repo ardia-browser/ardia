@@ -93,6 +93,8 @@ class CoreFlowTest {
         omnibox.configure(SearchConfig(engineId = "duckduckgo", customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true))
         assertTrue(omnibox.resolve("sky blue").contains("duckduckgo"))
         val asked = checkNotNull(omnibox.remoteRequest("sky"))
+        assertNull(omnibox.remoteRequest("https://router.lan/admin"))
+        assertTrue(checkNotNull(omnibox.remoteRequest("?https://example.com")).contains("example.com"))
         omnibox.remoteAnswered(asked, 429u)
         assertNull(omnibox.remoteRequest("skye"))
     }

@@ -218,7 +218,7 @@ With smart quotes or dashes on, everything works as before, because those replac
 +      _availableText.compare(start, textWith.length(), textWith) == 0;
 +  const bool isNotReplaced =
 +      _availableText.compare(start, textWithout.length(), textWithout) == 0;
-+  if (isReplaced == isNotReplaced) {
++  if (!isReplaced && !isNotReplaced) {
 +    [self cancelLateReplacements];
 +  } else if (isReplaced) {
 +    _replacementShifts.emplace_back(

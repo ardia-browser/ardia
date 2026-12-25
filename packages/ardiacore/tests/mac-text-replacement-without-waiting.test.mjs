@@ -44,7 +44,7 @@ std::u16string SysNSStringToUTF16(NSString* s) { std::u16string all(s.length, 0)
 static std::vector<void (^)()> late;
 static std::vector<size_t> askedAt;
 static size_t now;
-static NSString* replacement = @"MO";
+static NSString *word = @"om", *replacement = @"MO";
 static bool direct, leaves, answersFirst, never, together;
 static const size_t window = 100;
 static int waited, asked, entries = 1;
@@ -62,18 +62,19 @@ static int waited, asked, entries = 1;
 @end
 @implementation Checker
 - (NSDictionary*)userReplacementsDictionary {
-  NSMutableDictionary* all = [@{@"om" : replacement} mutableCopy];
+  NSMutableDictionary* all = [@{word : replacement} mutableCopy];
   for (int i = 1; i < entries; i++) all[[NSString stringWithFormat:@"entry %d", i]] = @"other";
   return all;
 }
 - (NSArray*)find:(NSString*)text {
   NSMutableArray* all = [NSMutableArray new];
   NSCharacterSet* letters = NSCharacterSet.letterCharacterSet;
-  for (NSUInteger i = 0; i + 2 <= text.length; i++) {
-    if (![[text substringWithRange:NSMakeRange(i, 2)] isEqual:@"om"]) continue;
+  const NSUInteger size = word.length;
+  for (NSUInteger i = 0; i + size <= text.length; i++) {
+    if (![[text substringWithRange:NSMakeRange(i, size)] isEqual:word]) continue;
     if (i && [letters characterIsMember:[text characterAtIndex:i - 1]]) continue;
-    if (i + 2 < text.length && [letters characterIsMember:[text characterAtIndex:i + 2]]) continue;
-    Result* r = [Result new]; r.resultType = NSTextCheckingTypeReplacement; r.range = NSMakeRange(i, 2); r.replacementString = replacement; [all addObject:r];
+    if (i + size < text.length && [letters characterIsMember:[text characterAtIndex:i + size]]) continue;
+    Result* r = [Result new]; r.resultType = NSTextCheckingTypeReplacement; r.range = NSMakeRange(i, size); r.replacementString = replacement; [all addObject:r];
   }
   return all;
 }
@@ -197,7 +198,8 @@ ${change.settled}
   while (!page.empty() && page.front().at + slow <= now) {
     const Message one = page.front();
     page.erase(page.begin());
-    if (one.key == -1) { document.replace(one.range.location, one.range.length, one.text); if (caret >= NSMaxRange(one.range)) caret += one.text.size() - one.range.length; }
+    if (one.key == -1 && one.range.location > document.size()) {}
+    else if (one.key == -1) { const size_t cut = std::min<size_t>(one.range.length, document.size() - one.range.location); document.replace(one.range.location, cut, one.text); if (caret >= one.range.location + cut) caret += one.text.size() - cut; }
     else if (one.key == 6) std::reverse(document.begin(), document.end());
     else if (one.key == 4) { if (caret) document.erase(--caret, 1); }
     else if (one.key == 5) { if (caret) caret--; }
@@ -240,18 +242,27 @@ static std::u16string Typed(std::u16string text) {
 }
 int main() {
   const int length = 5, kinds = 7;
-  long total = 1, runs = 0, changedWhileTyping = 0, wrongText = 0, replaced = 0, twice = 0;
+  long total = 1, runs = 0, changedWhileTyping = 0, wrongText = 0, replaced = 0, twice = 0, damaged = 0, lost = 0;
   for (int i = 0; i < length; i++) total *= kinds;
-  for (NSString* one in @[ @"MO", @"HELLO", @"O" ]) for (long code = 0; code < total; code++) @autoreleasepool {
-    replacement = one;
+  for (NSArray<NSString*>* entry in @[ @[ @"om", @"MO" ], @[ @"om", @"HELLO" ], @[ @"om", @"O" ], @[ @"om", @"om om" ], @[ @"om", @"om x" ], @[ @"om", @"om" ], @[ @"o m", @"o" ], @[ @"o x", @"o x x" ] ]) for (long code = 0; code <= total; code++) @autoreleasepool {
+    word = entry[0];
+    NSString* const one = replacement = entry[1];
+    const bool swapped = [one isEqual:@"MO"];
     std::vector<int> keys;
     bool typing = true, pageChanges = false;
-    for (long i = 0, c = code; i < length; i++, c /= kinds) {
+    const bool threeWords = code == total;
+    if (threeWords) for (unichar key : base::SysNSStringToUTF16([NSString stringWithFormat:@"%@ %@ %@", word, word, word])) keys.push_back(int(std::u16string(u"om x").find(key)));
+    for (long i = 0, c = code; i < length && !threeWords; i++, c /= kinds) {
       keys.push_back(c % kinds);
       typing &= c % kinds < 4;
       pageChanges |= c % kinds == 6;
     }
-    if (!typing && one.length != 2) continue;
+    if (!typing && !swapped) continue;
+    std::u16string typed;
+    for (int key : keys) typed += u"om x   "[key];
+    const std::u16string from = base::SysNSStringToUTF16(word), to = base::SysNSStringToUTF16(one);
+    const size_t firstWord = typed.find(from);
+    if (typing && !to.starts_with(from) && firstWord != std::u16string::npos && typed.replace(firstWord, from.size(), to).compare(firstWord, from.size(), from) == 0) continue;
     leaves = code % 2;
     std::vector<std::u16string> waiting;
     answersFirst = together = false;
@@ -265,16 +276,24 @@ int main() {
     const size_t first = today.find(base::SysNSStringToUTF16(one));
     replaced += typing && first != std::u16string::npos;
     twice += typing && first != std::u16string::npos && today.find(base::SysNSStringToUTF16(one), first + 1) != std::u16string::npos;
-    for (int wait = 0; wait <= length; wait++) for (int slow = 0; slow <= (pageChanges ? 0 : 3); slow++) for (int order = 0; order < (pageChanges ? 1 : 3); order++) {
+    for (int wait = 0; wait <= (threeWords ? 12 : length); wait++) for (int slow = 0; slow <= (pageChanges ? 0 : 3); slow++) for (int order = 0; order < (pageChanges ? 1 : 3); order++) {
       answersFirst = order == 1;
       together = order == 2;
       const auto text = Play(keys, wait, slow);
       runs++;
+      if (threeWords) {
+        bool whole = false;
+        for (int which = 0; which < 8; which++) whole |= text == (which & 1 ? to : from) + u" " + (which & 2 ? to : from) + u" " + (which & 4 ? to : from) + u" ";
+        damaged += !whole;
+        lost += slow == 0 && text != waiting[0];
+        continue;
+      }
       if (text == waiting[slow]) continue;
       changedWhileTyping += typing;
-      wrongText += one.length == 2 && Typed(text) != plain && Typed(text) != Typed(waiting[slow]);
+      wrongText += swapped && Typed(text) != plain && Typed(text) != Typed(waiting[slow]);
     }
   }
+  word = @"om";
   replacement = @"MO";
   now = 0;
   int questions[2] = {};
@@ -292,7 +311,7 @@ int main() {
     }
     questions[longList] = asked;
   }
-  printf("%ld %ld %ld %ld %ld %d %d %d", runs, twice, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited);
+  printf("%ld %ld %ld %ld %ld %d %d %d %ld %ld", runs, twice, changedWhileTyping, wrongText, replaced, questions[0], questions[1], waited, damaged, lost);
 }
 `;
 
@@ -323,14 +342,16 @@ test("typing asks for a text replacement without waiting, and a late answer chan
     without("command", "[self cancelLateReplacements];"),
     without("leaving", "[self cancelLateReplacements];"),
     without("typed", "_isTextSelectionGuessed = YES;"),
+    without("methods", "!isReplaced && !isNotReplaced", "isReplaced == isNotReplaced"),
     without("settled", "[self applyLateReplacements];"),
   ]);
-  const [runs, twice, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited] = now;
+  const [runs, twice, changedWhileTyping, wrongText, replaced, asked, askedWithLongList, waited, damaged, lost] = now;
   assert.ok(replaced > 0 && twice > 0, "some of the sequences replace one word, some two");
   assert.ok(runs > 100_000, `${runs} runs`);
   assert.equal(changedWhileTyping, 0, "for somebody who only types, every delay of macOS and the page gives the text a waiting check gives");
+  assert.deepEqual({ damaged, lost }, { damaged: 0, lost: 0 }, "with three words in a row, each is replaced whole or left alone, and all are replaced if the page keeps up");
   assert.equal(wrongText, 0, "no other text changes, whatever the person or the page does meanwhile");
   assert.deepEqual({ asked, askedWithLongList, waited }, { asked: 1, askedWithLongList: 39, waited: 0 }, "39 characters, one of them ends an entry of the list; comparing more than 100 entries isn't worth it");
   assert.equal(everyKey[5], 39, "without the list check every character asks");
-  assert.deepEqual(broken.map((one) => one[2] + one[3] > 0), broken.map(() => true), "every part of the change is needed");
+  assert.deepEqual(broken.map((one) => one[2] + one[3] + one[8] + one[9] > 0), broken.map(() => true), "every part of the change is needed");
 });

@@ -798,6 +798,20 @@ fn the_downloads_question_names_what_cancels_them() {
 }
 
 #[gpui::test]
+fn escape_keeps_the_downloads(cx: &mut gpui::TestAppContext) {
+    cx.update(ardia_ui::alert::install_prompt_builder);
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+    for quitting in [false, true] {
+        let question = DownloadsQuestion::new(1, quitting);
+        let mut answer = cx.update(|window, cx| question.prompt(window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answer.try_recv(), Ok(Some(1)), "{:?}", question.title);
+    }
+}
+
+#[gpui::test]
 fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
     cx: &mut gpui::TestAppContext,
 ) {

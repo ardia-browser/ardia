@@ -36,6 +36,7 @@ export const ALLOWED_DESKTOP_ONLY_REASONS = new Set([
   "desktop-windowing",
   "desktop-windowing-and-splits",
   "desktop-workflow-command",
+  "iphone-bars-are-always-liquid-glass",
   "liquid-glass-apple-only",
   "macos-picture-in-picture-overlay",
   "macos-standard-responder",

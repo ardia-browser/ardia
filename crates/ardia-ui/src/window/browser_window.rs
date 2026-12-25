@@ -68,6 +68,7 @@ mod frame_lists;
 mod hot_reload;
 mod key_follow;
 mod menu_focus;
+mod new_tab_home;
 mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
@@ -1616,6 +1617,7 @@ impl BrowserWindowView {
                 }
             }
             Msg::ClearUnpinned => self.clear_unpinned(window, cx),
+            Msg::CleanUpTabs => self.clean_up_tabs(window, cx),
             Msg::UndoClear => self.dispatch(
                 Action::UndoClear {
                     window: self.window_id.clone(),
@@ -3364,44 +3366,6 @@ impl BrowserWindowView {
         self.focused_viewport_tab().map(|tab| tab.id.clone())
     }
 
-    pub(crate) fn open_new_tab_home(
-        &self,
-        home: &ardia_state::new_tab_extensions::NewTabChoice,
-    ) -> Option<TabId> {
-        let active = || {
-            self.host
-                .store()
-                .snapshot()
-                .active_tab(self.window_id.as_str())
-                .map(|t| t.id.clone())
-        };
-        let before = active();
-        self.host.dispatch(Action::NewTab {
-            window: self.window_id.clone(),
-            tab: NewTab {
-                url: home.url.clone(),
-                ..NewTab::default()
-            },
-        });
-        let tab = active().filter(|id| Some(id) != before.as_ref())?;
-        self.host.opened_new_tab_home(&tab, home);
-        Some(tab)
-    }
-
-    fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
-        let home = self.host.new_tab_home(&self.window_id);
-        if let Some(tab) = self.open_new_tab_home(&home) {
-            self.host.dispatch(Action::AddToGroup {
-                group,
-                tabs: vec![tab.clone()],
-            });
-            if home.waits {
-                self.host.settle_new_tab_home(&self.window_id, &tab);
-            }
-        }
-        self.on_store(Topics::ALL, window, cx);
-    }
-
     fn note_extension_page_focus(
         &mut self,
         previous: Option<(TabId, String)>,
@@ -4661,18 +4625,18 @@ impl BrowserWindowView {
             let Some(live) = self.state.tab(tab.as_str()).cloned() else {
                 continue;
             };
-            let drawn_page = crate::pages::InternalPage::of(&live.url).is_some();
+            let drawn_page = crate::window::frozen_page::drawn_by_ardia(&live);
             let natives = self.host.tab_native_views(tab.clone());
             let handle = natives
                 .as_ref()
                 .and_then(|views| views.page_view)
-                .filter(|_| !drawn_page);
+                .filter(|view| !drawn_page && self.may_attach(*view, &live, cx));
             let measured = crate::window::viewports::measured(me, &tab)
                 .map(crate::window::viewport_devtools::container_of);
             let layout = natives
                 .as_ref()
                 .and_then(|views| views.devtools_view)
-                .filter(|_| !drawn_page)
+                .filter(|view| !drawn_page && self.may_attach(*view, &live, cx))
                 .zip(measured)
                 .and_then(|(devtools, container)| {
                     self.host
@@ -4798,12 +4762,15 @@ impl BrowserWindowView {
         }
         for tab in tabs {
             let views = self.host.tab_native_views(tab.id.clone());
-            let drawn_page = crate::pages::InternalPage::of(&tab.url).is_some();
+            let drawn_page = crate::window::frozen_page::drawn_by_ardia(&tab);
             let handle = views
                 .as_ref()
                 .and_then(|v| v.page_view)
-                .filter(|_| !drawn_page);
-            let devtools = views.as_ref().and_then(|v| v.devtools_view);
+                .filter(|view| !drawn_page && self.may_attach(*view, &tab, cx));
+            let devtools = views
+                .as_ref()
+                .and_then(|v| v.devtools_view)
+                .filter(|view| self.may_attach(*view, &tab, cx));
             let page_bg = crate::window::ntp_reveal::page_attach_background(
                 tab.live.loading || self.ntp_reveal.is_holding(&tab.id),
                 &self.look,
@@ -4861,7 +4828,8 @@ impl BrowserWindowView {
                 .host
                 .retiring_page(tab.id.clone())
                 .filter(|_| shows_retiring(&tab, self.host.new_tab_shown(&tab.id)))
-                .map(|retiring| retiring.view);
+                .map(|retiring| retiring.view)
+                .filter(|view| self.may_attach(*view, &tab, cx));
             let retiring =
                 self.natives
                     .attach(&retiring_slot, false, retiring, background, window, cx);
@@ -4923,6 +4891,7 @@ impl BrowserWindowView {
             }
             out.insert(tab.id.clone(), (page, devtools));
         }
+        let page_had_focus = page_had_focus || self.picture_left_without_focus(window, cx);
         if page_had_focus && !self.natives.page_holds_focus(window, cx) {
             ardia_telemetry::counts::count("page_focus_returns_after_view_replaced");
             self.refocus_page(window, cx);
@@ -5539,6 +5508,7 @@ impl BrowserWindowView {
                         && active_tab
                             .is_some_and(|tab| tab.live.loading && !is_new_tab_page(Some(tab))),
                     progress: active_tab.map_or(0.0, |tab| tab.live.progress),
+                    navigation: active_tab.map_or(0, |tab| tab.page.nav_seq),
                     page_width: active_id.as_ref().map_or(layout.page().w, |tab| {
                         self.active_pane(layout.page(), tab).w
                     }),

@@ -2710,9 +2710,9 @@ impl UiHost for MockUiHost {
         items: Vec<NativeMenuItem>,
         _bounds: gpui::Bounds<gpui::Pixels>,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        #[cfg(all(feature = "preview", target_os = "macos"))]
+        #[cfg(feature = "preview")]
         if self.recorded.lock().menus.preview_popups {
-            return Some(menus::show_popup(items, _bounds));
+            return menus::show_popup(items, _bounds);
         }
         self.show_menu(items)
     }

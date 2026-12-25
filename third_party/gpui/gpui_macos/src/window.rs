@@ -3733,6 +3733,9 @@ impl PlatformWindow for MacWindow {
             lock.last_frame_at = std::time::Instant::now();
         }
         let schedules_commit = unparked && lock.commit_request.request();
+        if matches!(lock.frame_source, FrameSource::Metal(_)) {
+            lock.present_mode.detached();
+        }
         lock.stop_display_link();
         lock.start_display_link(&self.0);
         let armed = lock.frame_source_running() || lock.commit_request.is_pending();
@@ -3976,7 +3979,14 @@ impl PlatformWindow for MacWindow {
     }
 
     fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
-        None
+        Some(gpui::GpuSpecs {
+            device_name: self.0.lock().renderer.device_name(),
+            ..Default::default()
+        })
+    }
+
+    fn gpu_frame_failures(&self) -> Option<gpui::GpuFrameFailures> {
+        Some(renderer::gpu_frame_failures())
     }
 
     fn debug_state(&self) -> serde_json::Value {
@@ -4813,8 +4823,34 @@ pub(crate) fn frame_fallback_served(window: &dyn PlatformWindow) -> Result<u32> 
 }
 
 #[cfg(feature = "test-support")]
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[cfg(feature = "test-support")]
+pub(crate) fn wait_for_group_drawables(
+    window: &dyn PlatformWindow,
+    scene: &gpui::Scene,
+) -> Result<()> {
+    let groups = scene.composited_groups();
+    let state = test_window_state(window)?;
+    let state = state.lock();
+    if !groups.is_empty()
+        && !state.drawable_parking.is_parked()
+        && !state.renderer.records_frames()
+        && let Some(main) = state.renderer.layer()
+    {
+        let give_up = std::time::Instant::now() + HANG_GUARD;
+        anyhow::ensure!(
+            state
+                .composited_groups
+                .wait_for_fetches(&groups, main, give_up),
+            "a group's layer gave no drawable"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn wait_for_drawable(window: &dyn PlatformWindow) -> Result<()> {
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
     let state = test_window_state(window)?;
     let state = state.lock();
     let frame_drawable::Fetch::Layer(layer) = frame_drawable::layer_to_fetch(&state) else {

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -uo pipefail
+say() { printf 'fail-on-revert: %s\n' "$*"; }
+
+kept=$1
+shift
+if [ "$kept" = .agent-revert ]; then
+  moved=$(mktemp -d "${TMPDIR:-/tmp}/agent-revert.XXXXXX") && cp .agent-revert/check .agent-revert/patch "$moved/" || exit 70
+  exec bash "$moved/check" "$moved" "$@"
+fi
+trap 'rm -f "${kept:?}/check" "${kept:?}/patch" "${kept:?}/output"; rmdir "${kept:?}"' EXIT
+git rm -rqf --cached .agent-revert || exit 70
+rm -f .agent-revert/check .agent-revert/patch
+[ ! -d .agent-revert ] || rmdir .agent-revert
+
+lines=$(git apply --numstat "$kept/patch" | awk '{ n += $1 == "-" ? 1 : $1 + $2 } END { print n + 0 }')
+files=$(git apply --numstat "$kept/patch" | cut -f3-)
+if [ "${lines:-0}" = 0 ]; then
+  say "NOT PROVEN: the revert changes no line, so it would prove nothing"
+  exit 1
+fi
+
+say "1 of 2: the command with the fix"
+"$@"
+status=$?
+if [ "$status" != 0 ]; then
+  say "NOT PROVEN: the command already fails with the fix (exit $status), so nothing was reverted"
+  exit "$status"
+fi
+if ! git apply --whitespace=nowarn "$kept/patch"; then
+  say "NOT PROVEN: the fix couldn't be reverted; did the command change these files?"
+  exit 70
+fi
+printf '%s\n' "$files" | while IFS= read -r file; do say "reverted $file"; done
+
+say "2 of 2: the command without the fix ($lines lines reverted); it has to fail"
+"$@" 2>&1 | tee "$kept/output"
+status=${PIPESTATUS[0]}
+if [ "$status" = 0 ]; then
+  say "NOT PROVEN: the command still passes without the fix. A test inside a reverted file was taken out with it"
+  exit 1
+fi
+case $status in
+  126 | 127 | 137 | 143)
+    say "NOT PROVEN: without the fix the command didn't run to its end (exit $status)"
+    exit 1
+    ;;
+esac
+if grep -qE '^error(\[E[0-9]+\])?: could not compile|^error\[E[0-9]+\]' "$kept/output"; then
+  say "NOT PROVEN: without the fix the code doesn't compile, so the test never ran. Revert fewer files, or have the test use what was there before"
+  exit 1
+fi
+say "PROVEN: the command passes with the fix and fails without it (exit $status, $lines lines reverted)"

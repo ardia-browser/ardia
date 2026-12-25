@@ -32,7 +32,7 @@ mkdirSync(join(repo, "scripts", "agent"), { recursive: true });
 mkdirSync(join(repo, "crates", "ardia-ui", "src"), { recursive: true });
 mkdirSync(bin);
 mkdirSync(locks);
-for (const name of ["run", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
+for (const name of ["run", "revert-check", "deadline", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts", "agent", name));
 copyFileSync(join(here, "..", "gpui-checks.sh"), join(repo, "scripts", "gpui-checks.sh"));
 writeFileSync(join(repo, "scripts", "agent", "pick-host"), `#!/bin/bash\necho "$PICK_HOSTS" >> "${pickLog}"\necho "\${FAKE_PICK:-localhost}"\n`);
 chmodSync(join(repo, "scripts", "agent", "pick-host"), 0o755);
@@ -254,6 +254,35 @@ test("a CI run prints its output even when GitHub names no step, and a failed on
   assert.match(silent.stderr, /GitHub gave no output for this run; try later: gh run view 5150 --log/);
 });
 
+test("a digest that crashes is tried once more, and never costs the log or blames GitHub", { skip: !canLock && "needs lockf or flock" }, () => {
+  const [log, logs, tries] = ["crash-log", "crash-logs", "crash-tries"].map((name) => join(scratch, name));
+  const reader = join(repo, "scripts", "agent", "ci-log-digest.mjs");
+  const real = join(scratch, "real-digest.mjs");
+  mkdirSync(logs);
+  copyFileSync(reader, real);
+  const raw = ['exec bash -c "$AGENT_COMMAND"', "##[endgroup]", "test the_only_one ... ok"].map((line) => `Command\tRun\t2026-12-25T01:02:03.4567890Z ${line}\n`).join("");
+  writeFileSync(log, raw);
+  const digestCrashing = (times) => {
+    writeFileSync(tries, "");
+    writeFileSync(reader, `#!/bin/bash\necho try >> "${tries}"\n[ "$(grep -c "" "${tries}")" -gt ${times} ] || kill -BUS $$\nexec node "${real}" "$@"\n`);
+    const result = spawnSync(runScript, ["--ci", "--", "true"], { cwd: repo, env: env({ TMPDIR: logs, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", FAKE_GH_LOG: log }), encoding: "utf8", timeout: 60_000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /the_only_one \.\.\. ok/);
+    assert.doesNotMatch(result.stderr, /GitHub gave no output/);
+    assert.equal(readFileSync(tries, "utf8"), "try\ntry\n");
+    assert.deepEqual(readdirSync(join(logs, "ardia-agent-run-logs")), ["5150.log"]);
+    return { ...result, saved: readFileSync(join(logs, "ardia-agent-run-logs", "5150.log"), "utf8") };
+  };
+  try {
+    assert.equal(digestCrashing(1).saved, "test the_only_one ... ok\n");
+    const always = digestCrashing(2);
+    assert.match(always.stderr, /ci-log-digest\.mjs couldn't read the log \(exit 1(?:35|38)\).*the whole log is in \S+5150\.log/);
+    assert.equal(always.saved, raw);
+  } finally {
+    copyFileSync(real, reader);
+  }
+});
+
 test("a CI run sends its artifact back when it passes and when it fails, and a failed run still fails", { skip: !canLock && "needs lockf or flock" }, () => {
   const made = join(scratch, "ci-artifact");
   const packed = join(scratch, "ci-artifact.tgz");
@@ -351,6 +380,24 @@ test("--host runs the working tree's snapshot on that Mac over SSH, streams its 
   assert.match(execFileSync("git", ["-C", checkout, "worktree", "list"], { encoding: "utf8" }), /unmounted-volume-worktree/, "someone else's worktree on a missing volume is left alone");
   execFileSync("git", ["-C", checkout, "worktree", "prune"]);
   assert.equal(git("rev-parse", "HEAD"), head);
+});
+
+test("--fail-on-revert runs both halves on another Mac with --host, and leaves nothing there", { skip: !canLock && "needs lockf or flock" }, () => {
+  const home = remoteMac("mini9");
+  const fixed = join(repo, "crates", "ardia-ui", "src", "fix.txt");
+  writeFileSync(fixed, "fixed\n");
+  const proven = (command) => spawnSync(runScript, ["--host", "mini9", "--fail-on-revert", "crates/ardia-ui/src/fix.txt", "--", "bash", "-c", command], { cwd: repo, env: env(), encoding: "utf8", timeout: 60_000 });
+  try {
+    const good = proven("[ -e crates/ardia-ui/src/fix.txt ]");
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /reverted crates\/ardia-ui\/src\/fix\.txt\n[\s\S]*fail-on-revert: PROVEN/);
+    const useless = proven("true");
+    assert.equal(useless.status, 1, useless.stderr);
+    assert.match(useless.stdout, /NOT PROVEN: the command still passes without the fix/);
+  } finally {
+    rmSync(fixed);
+  }
+  assert.deepEqual(remoteLeftovers(home), { worktrees: 1, refs: "", runs: "" });
 });
 
 test("--host reports a Mac it can't reach and never falls back to CI", { skip: !canLock && "needs lockf or flock" }, () => {

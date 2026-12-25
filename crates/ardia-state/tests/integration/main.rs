@@ -76,6 +76,7 @@ mod shared_tabs;
 mod shared_ungroup;
 mod shown_counts;
 mod split_end_keeps_pages;
+mod split_half_returns_home;
 mod split_unsplit_origins;
 mod state_invariants;
 mod store;

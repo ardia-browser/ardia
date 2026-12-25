@@ -251,10 +251,12 @@ impl Companion {
             recovered: false,
         };
         c.ghosts.retain(|g| float(now) - g.since.0 < GHOST_MS);
+        let scopes_before = c.scopes.len();
         let work = take_work(c);
         let outcome = scopes_run(c, &work, input, &mut run);
         put_work(c, &work);
         outcome?;
+        let scopes_changed = c.scopes.len() != scopes_before;
         c.clock = Some(run.clock.last());
         forget_old_sends(c, float(now));
         let received = if input.retiring {
@@ -273,8 +275,10 @@ impl Companion {
             pending: run.pending,
             saved: false,
         };
-        out.saved = self.save(run.published > 0 || run.changed > 0 || run.recovered, host);
+        let dirty = run.published > 0 || run.changed > 0 || run.recovered;
+        out.saved = self.save(dirty, host);
         if !input.retiring
+            && (dirty || scopes_changed || !self.has_view())
             && let Some(c) = self.state()
         {
             let view = build_view(&c.scopes, &c.device);

@@ -525,6 +525,10 @@ impl Companion {
         true
     }
 
+    pub(crate) fn has_view(&self) -> bool {
+        !self.view_json.is_empty()
+    }
+
     pub(crate) fn view_is_new(&mut self, json: String) -> bool {
         if json == self.view_json {
             return false;

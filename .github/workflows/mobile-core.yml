@@ -450,6 +450,7 @@ jobs:
             echo "window=$window"
           } >> "$GITHUB_OUTPUT"
       - id: cas
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
@@ -458,6 +459,7 @@ jobs:
             ${{ steps.cas-key.outputs.prefix }}
             xcode-cas-mobile-core-${{ steps.cas-key.outputs.xcode }}-
       - id: spm
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/spm
@@ -489,6 +491,7 @@ jobs:
       - name: The build leaves tracked files unchanged
         run: |
           git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
+      - wait: [cas, spm]
       - name: Simulator tests and app build
         env:
           ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}

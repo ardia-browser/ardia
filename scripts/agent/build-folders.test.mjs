@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { withKernelLock } from "../lib/worktree-deps.mjs";
-import { BusyTargetError, lastUsedMs, listFolders, measureBlocks, openPaths, pruneIncremental, pruneStaleObjects, staleObjects, usablePython, withIdleTarget } from "./build-folders-lib.mjs";
+import { BusyTargetError, lastUsedMs, listFolders, measureBlocks, openPaths, pruneIncremental, pruneStaleObjects, replacedCaches, staleObjects, tidyTarget, usablePython, withIdleTarget } from "./build-folders-lib.mjs";
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "build-folders");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "build-folders-")));
@@ -83,6 +83,92 @@ test("--prune drops old incremental caches and says so, and leaves them while ca
   assert.equal(pruned.status, 0, pruned.stderr);
   assert.match(pruned.stderr, /removed 1 folder\(s\) of incremental cache unused for 6 h from /);
   assert.equal(fs.existsSync(unit), false);
+});
+
+const DAY = 24 * HOUR;
+function worktreeTarget(profile = "debug") {
+  const target = path.join(fresh(), "wt", "target");
+  write(path.join(target, "CACHEDIR.TAG"));
+  write(path.join(target, profile, ".cargo-lock"), "");
+  for (const crate of ["ardia-ui", "ardia-fs"]) fs.mkdirSync(path.join(target, profile, "build", crate), { recursive: true });
+  const cache = (name, daysOn) => {
+    const dir = path.join(target, profile, "incremental", name);
+    write(path.join(dir, "s-1", "dep-graph.bin"));
+    fs.utimesSync(path.join(dir, "s-1"), new Date(Date.now() + daysOn * DAY), new Date(Date.now() + daysOn * DAY));
+    return dir;
+  };
+  return { target, cache };
+}
+const quietTidy = { measure: () => null, open: () => [] };
+
+test("a crate's caches go once four newer ones exist and the newest was used 3 days later", () => {
+  const { target, cache } = worktreeTarget();
+  const replaced = [cache("ardia_ui-0old", 1), cache("ardia_ui-1old", 2)];
+  const recent = cache("ardia_ui-2recent", 7.5);
+  const newest = [8, 9, 9, 10].map((day, index) => cache(`ardia_ui-${index}new`, day));
+  const quiet = [1, 2, 3, 4].map((day, index) => cache(`ardia_fs-${index}only`, day));
+  const shared = [1, 2, 3, 4, 5, 20].map((day, index) => cache(`integration-${index}`, day));
+  assert.deepEqual(replacedCaches(target).sort(), replaced.sort());
+  const tidied = tidyTarget(target, quietTidy);
+  assert.deepEqual(tidied.caches, { folders: 2, unique: null });
+  for (const dir of replaced) assert.equal(fs.existsSync(dir), false, dir);
+  for (const dir of [recent, ...newest, ...quiet, ...shared]) assert.equal(fs.existsSync(path.join(dir, "s-1", "dep-graph.bin")), true, dir);
+});
+
+test("however long nobody builds, a tidy deletes no cache that was in use on the last day", () => {
+  const { target, cache } = worktreeTarget();
+  const caches = Array.from({ length: 9 }, (_, index) => cache(`ardia_ui-${index}`, index / 12));
+  assert.equal(tidyTarget(target, { ...quietTidy, now: Date.now() + 90 * DAY }).caches.folders, 0);
+  assert.ok(caches.every((dir) => fs.existsSync(dir)));
+});
+
+test("profiles are judged apart, so a week of debug builds keeps the release caches", () => {
+  const { target, cache } = worktreeTarget("release");
+  const release = [1, 1, 1, 1, 1].map((day, index) => cache(`ardia_ui-${index}`, day));
+  write(path.join(target, "debug", ".cargo-lock"), "");
+  fs.mkdirSync(path.join(target, "debug", "build", "ardia-ui"), { recursive: true });
+  write(path.join(target, "debug", "incremental", "ardia_ui-9", "s-1", "dep-graph.bin"));
+  fs.utimesSync(path.join(target, "debug", "incremental", "ardia_ui-9", "s-1"), new Date(Date.now() + 30 * DAY), new Date(Date.now() + 30 * DAY));
+  assert.deepEqual(replacedCaches(target), []);
+  assert.equal(release.length, 5);
+});
+
+test("a tidy also deletes replaced debug objects, and runs again only after --every hours", () => {
+  const { target } = worktreeTarget();
+  const out = path.join(target, "debug", "build", "ardia-ui", "0123456789abcdef", "out");
+  const build = () => {
+    for (const generation of ["g1", "g2"]) write(path.join(out, object(generation)));
+    write(path.join(out, unit), `/t/${object("g2")}\0`);
+  };
+  build();
+  const now = Date.now();
+  assert.equal(tidyTarget(target, { ...quietTidy, everyHours: 12, now }).objects.files, 1);
+  assert.deepEqual(fs.readdirSync(out).sort(), [unit, object("g2")].sort());
+  build();
+  assert.equal(tidyTarget(target, { ...quietTidy, everyHours: 12, now: now + 11 * HOUR }), null);
+  assert.equal(fs.existsSync(path.join(out, object("g1"))), true);
+  assert.equal(tidyTarget(target, { ...quietTidy, everyHours: 12, now: now + 13 * HOUR }).objects.files, 1);
+  build();
+  assert.equal(tidyTarget(target, { ...quietTidy, everyHours: 12, now: now - DAY }).objects.files, 1, "a stamp from the future doesn't turn it off");
+});
+
+test("--tidy says what it removed, and leaves a target in use, a slot's folder and a warm snapshot alone", { skip: !onMac && "needs lsof and lockf" }, () => {
+  const { target, cache } = worktreeTarget();
+  const old = cache("ardia_ui-0old", 1);
+  for (const index of [1, 2, 3, 4]) cache(`ardia_ui-${index}`, 9);
+  const home = path.dirname(path.dirname(target));
+  const tidy = (dir, env = {}, ...more) => spawnSync(process.execPath, [cli, "--tidy", dir, ...more], { encoding: "utf8", env: { ...process.env, HOME: home, ...env } });
+  const held = withKernelLock(path.join(target, "debug", ".cargo-lock"), () => tidy(target));
+  assert.deepEqual([held.status, held.stderr, fs.existsSync(old)], [0, "", true], "a build that runs there is not disturbed");
+  assert.deepEqual([tidy(target, { ARDIA_WARM_ROOT: path.dirname(target) }).stderr, fs.existsSync(old)], ["", true], "a warm snapshot");
+  const slot = path.join(home, "ardia", "target", "agent-run-cargo-build-1");
+  fs.cpSync(target, slot, { recursive: true, preserveTimestamps: true });
+  assert.deepEqual([tidy(slot).stderr, fs.existsSync(path.join(slot, "debug", "incremental", "ardia_ui-0old"))], ["", true], "a build slot");
+  const done = tidy(target, {}, "--every", "12");
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stderr, /removed 1 incremental cache\(s\) from .+ that newer builds of the same crates replaced/);
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(tidy(target, {}, "--every", "soon").status, 64);
 });
 
 test("unique blocks leave out what a clone or a hard link elsewhere still holds", { skip: (!onMac && "APFS clones need macOS") || (!usablePython() && "needs python3") }, () => {

@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { LockUnavailableError, withKernelLock } from "../lib/worktree-deps.mjs";
 
 export const DEFAULT_IDLE_HOURS = 6;
+const REPLACED_HOURS = 72;
+const TIDIED = ".ardia-tidied";
+const BUILD_KINDS = 4;
 const HOUR_MS = 3_600_000;
 const MEASURE_TIMEOUT_MS = 120_000;
 const GIB = 1024 ** 3;
@@ -198,13 +201,50 @@ function cargoLocks(target) {
   return locks.sort();
 }
 
-export function pruneIncremental(target, { now = Date.now(), measure = measureBlocks } = {}) {
+function incrementalCaches(target) {
   const profiles = new Set(cargoLocks(target).map((lock) => path.dirname(lock)));
-  const units = [...profiles].flatMap((profile) => {
+  return [...profiles].flatMap((profile) => {
     const incremental = path.join(profile, "incremental");
     if (!lstatOrNull(incremental)?.isDirectory()) return [];
     return entriesOf(incremental).filter((entry) => entry.isDirectory()).map((entry) => path.join(incremental, entry.name));
   });
+}
+
+export function replacedCaches(target) {
+  const crates = new Map();
+  for (const dir of incrementalCaches(target)) {
+    const name = path.basename(dir).replace(/-[0-9a-z]+$/, "");
+    const profile = path.dirname(path.dirname(dir));
+    if (!lstatOrNull(path.join(profile, "build", name.replaceAll("_", "-")))?.isDirectory()) continue;
+    const key = path.join(profile, name);
+    crates.set(key, [...(crates.get(key) ?? []), { dir, usedMs: lastUsedMs(dir) }]);
+  }
+  return [...crates.values()].flatMap((caches) => {
+    const [newest, ...older] = caches.sort((a, b) => b.usedMs - a.usedMs);
+    return older.slice(BUILD_KINDS - 1).filter(({ usedMs }) => newest.usedMs - usedMs > REPLACED_HOURS * HOUR_MS).map(({ dir }) => dir);
+  });
+}
+
+export function tidyTarget(target, { everyHours = 0, now = Date.now(), measure = measureBlocks, open = openPaths } = {}) {
+  const age = now - (lstatOrNull(path.join(target, TIDIED))?.mtimeMs ?? -Infinity);
+  if (age >= 0 && age < everyHours * HOUR_MS) return null;
+  return withIdleTarget(
+    target,
+    (dir) => {
+      const objects = pruneStaleObjects(dir, { measure });
+      const caches = replacedCaches(dir);
+      const unique = caches.length ? (measure(caches)?.together.unique ?? null) : 0;
+      for (const cache of caches) fs.rmSync(cache, { recursive: true, force: true });
+      fs.writeFileSync(path.join(dir, TIDIED), "");
+      fs.utimesSync(path.join(dir, TIDIED), new Date(now), new Date(now));
+      return { objects, caches: { folders: caches.length, unique } };
+    },
+    { open },
+  );
+}
+
+export function pruneIncremental(target, { now = Date.now(), measure = measureBlocks } = {}) {
+  const units = incrementalCaches(target);
   const idle = units.filter((unit) => lastUsedMs(unit) < now - DEFAULT_IDLE_HOURS * HOUR_MS);
   if (!idle.length) return { folders: 0, unique: 0 };
   const unique = measure(idle)?.together.unique ?? null;

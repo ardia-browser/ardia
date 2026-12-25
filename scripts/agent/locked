@@ -33,6 +33,8 @@
 #     command never starts and this script exits 75. scripts/test-lab asks it `build-gate vm PID NAME` before it starts a VM.
 #     scripts/agent/run asks another Mac's `build-gate ask WHO` before it copies anything there; exit 75 is a no, and what it
 #     prints is the reason.
+#     Outside CI, before it waits for a slot, it also deletes what newer builds replaced in the command's target
+#     (scripts/agent/build-folders --tidy), at most every ARDIA_TARGET_TIDY_HOURS hours (default 12, 0 turns it off).
 #     Outside CI the command runs under scripts/agent/disk-guard.mjs: when the volume of
 #     CARGO_TARGET_DIR falls below AC_CARGO_FLOOR_GB GiB (default 15, 0 turns it off) it stops the command and
 #     everything it started, says so and exits 113. INT, TERM or HUP to this script stops it all too.
@@ -419,6 +421,12 @@ if [[ $name == cargo ]]; then
   fi
   warm_seed_lib="$(dirname "$0")/../lib/warm-seed.sh"
   [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare
+  tidy_hours=${ARDIA_TARGET_TIDY_HOURS:-12}
+  [[ "$tidy_hours" =~ ^[0-9]+$ ]] || { echo "locked: ARDIA_TARGET_TIDY_HOURS takes whole hours, 0 turns the tidy off" >&2; exit 64; }
+  own_target=${CARGO_TARGET_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)/target}
+  if [[ "$tidy_hours" != 0 && -z "${CI:-}" && ( -f "$own_target/CACHEDIR.TAG" || -f "$own_target/.warm-main.json" ) && -f "$(dirname "$0")/build-folders" ]] && command -v node >/dev/null 2>&1; then
+    node "$(dirname "$0")/build-folders" --tidy "$own_target" --every "$tidy_hours" >&2 || true
+  fi
   cargo_path_lib="$(dirname "$0")/../lib/cargo-path.sh"
   [[ -f "$cargo_path_lib" ]] && . "$cargo_path_lib" && ardia_cargo_on_path
   if [[ -z "${RUSTC_WRAPPER+set}" ]]; then

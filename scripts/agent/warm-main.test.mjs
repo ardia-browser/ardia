@@ -544,6 +544,40 @@ test("locked cargo seeds a fresh CARGO_TARGET_DIR before the command runs", { sk
   assert.equal(readMeta(target).sha, SHA);
 });
 
+test("locked cargo tidies a worktree's own target before the command, at most every ARDIA_TARGET_TIDY_HOURS, and never in CI", { skip: (!onMac && "needs lsof") || (!canLock && "needs lockf or flock") }, () => {
+  const base = fresh("locked-tidy");
+  const env = { ...envFor(base), AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_CARGO_CAP_FILE: path.join(base, "no-cap"), AC_OWNER_MAC_MARKER: path.join(base, "no-owner"), ARDIA_WARM_SEED: "0" };
+  for (const name of ["CI", "CARGO_TARGET_DIR", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "ARDIA_TARGET_TIDY_HOURS"]) delete env[name];
+  fs.mkdirSync(env.AC_LOCK_ROOT, { recursive: true });
+  const repo = shellRepo(base);
+  const out = path.join("debug", "build", "ui", "0123456789abcdef", "out");
+  const unit = "ui-0123456789abcdef";
+  const replaced = `${unit}.a.g1.rcgu.o`;
+  const build = (target) => {
+    write(path.join(target, "CACHEDIR.TAG"), "");
+    write(path.join(target, "debug", ".cargo-lock"), "");
+    for (const name of [replaced, `${unit}.a.g2.rcgu.o`]) write(path.join(target, out, name), "x");
+    write(path.join(target, out, unit), `/t/${unit}.a.g2.rcgu.o\0`);
+  };
+  const seen = (target, extra = {}) => {
+    build(target);
+    const run = spawnSync(locked, ["cargo", "--wait", "5", "--", "ls", path.join(target, out)], { cwd: repo, env: { ...env, ...extra }, encoding: "utf8", timeout: 30_000 });
+    assert.equal(run.status, 0, run.stderr);
+    return { left: run.stdout.includes(replaced), said: run.stderr };
+  };
+  const own = path.join(repo, "target");
+  assert.equal(seen(own, { CI: "1" }).left, true, "CI prunes its caches itself");
+  assert.equal(seen(own, { ARDIA_TARGET_TIDY_HOURS: "0" }).left, true, "0 turns it off");
+  const first = seen(own);
+  assert.equal(first.left, false, "the default target of the checkout");
+  assert.match(first.said, /build-folders: removed 1 debug objects that earlier builds left in /);
+  assert.equal(seen(own).left, true, "once per 12 h");
+  const elsewhere = path.join(base, "elsewhere");
+  assert.equal(seen(elsewhere, { CARGO_TARGET_DIR: elsewhere }).left, false, "a CARGO_TARGET_DIR of its own");
+  const bad = spawnSync(locked, ["cargo", "--", "true"], { cwd: repo, env: { ...env, ARDIA_TARGET_TIDY_HOURS: "daily" }, encoding: "utf8" });
+  assert.deepEqual([bad.status, bad.stderr], [64, "locked: ARDIA_TARGET_TIDY_HOURS takes whole hours, 0 turns the tidy off\n"]);
+});
+
 const originMain = spawnSync("git", ["-C", here, "rev-parse", "--verify", "--quiet", "origin/main^{commit}"], { encoding: "utf8" });
 
 test("--sync run by absolute path from a folder outside Git finds the checkout from the script's own folder", { skip: (originMain.status !== 0 && "needs origin/main") || (!canLock && "needs lockf or flock") }, () => {

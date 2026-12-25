@@ -40,7 +40,7 @@ function sitsIn(file, folder) {
   }
 }
 
-function overlapsWarmRoot(dir, env, home) {
+export function overlapsWarmRoot(dir, env = process.env, home = os.homedir()) {
   const { root } = warmPaths(env, home);
   return fs.existsSync(root) && (sitsIn(dir, root) || sitsIn(root, dir));
 }

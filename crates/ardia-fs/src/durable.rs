@@ -165,7 +165,7 @@ pub fn new_private_file(path: &Path) -> io::Result<File> {
     platform::new_file(path, true)
 }
 
-pub fn rename(staged: File, from: &Path, to: &Path) -> io::Result<Option<File>> {
+pub fn rename(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<File>> {
     platform::replace(staged, from, to)
 }
 
@@ -284,12 +284,12 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 }
 
 fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<()>> {
-    let unsettled = rename(staged, from, to).inspect_err(|_| {
+    let renamed = rename(staged, from, to).inspect_err(|_| {
         let _ = std::fs::remove_file(from);
     })?;
-    let settled = match (NAME_FLUSH, unsettled) {
-        (NameFlush::File, Some(file)) => file.sync_all(),
-        _ => Ok(()),
+    let settled = match NAME_FLUSH {
+        NameFlush::File => renamed.and_then(|file| file.sync_all()),
+        NameFlush::Folder => Ok(()),
     };
     #[cfg(any(test, feature = "test-hooks"))]
     let settled = settled.and_then(|()| refused(to, Refused::SettleAfterPublishing));

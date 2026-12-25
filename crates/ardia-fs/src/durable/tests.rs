@@ -687,34 +687,41 @@ fn an_inline_flush_stops_at_its_deadline_between_saves() {
 }
 
 #[cfg(windows)]
-fn renamed_by(rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> Option<File> {
+fn renamed_by(rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<File> {
     let dir = tempfile::tempdir().unwrap();
     let (from, to) = (dir.path().join("staged"), dir.path().join("state.json"));
     std::fs::write(&to, b"old").unwrap();
     let mut staged = super::new_private_file(&from).unwrap();
     staged.write_all(b"new").unwrap();
-    let unsettled = platform::replace_with(staged, &from, &to, |_, _| rename(&from, &to)).unwrap();
-    if let Some(file) = &unsettled {
+    let renamed = platform::replace_with(staged, &from, &to, |_, _| rename(&from, &to)).unwrap();
+    if let Ok(file) = &renamed {
         file.sync_all().unwrap();
     }
     assert_eq!(std::fs::read(&to).unwrap(), b"new");
     assert!(!from.exists());
-    unsettled
+    renamed
 }
 
 #[cfg(windows)]
 #[test]
 fn a_renamed_file_comes_back_to_be_flushed() {
     assert_eq!(super::NAME_FLUSH, super::NameFlush::File);
-    assert!(renamed_by(|from, to| std::fs::rename(from, to)).is_some());
+    assert!(renamed_by(|from, to| std::fs::rename(from, to)).is_ok());
 }
 
 #[cfg(windows)]
 #[test]
-fn a_file_moved_with_write_through_needs_no_flush() {
+fn a_file_moved_on_a_drive_without_the_newer_rename_comes_back_to_be_flushed() {
     use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
-    let unsupported = std::io::Error::from_raw_os_error(ERROR_NOT_SUPPORTED as i32);
-    assert!(renamed_by(|_, _| Err(unsupported)).is_none());
+    let unsupported = || std::io::Error::from_raw_os_error(ERROR_NOT_SUPPORTED as i32);
+    assert!(renamed_by(|_, _| Err(unsupported())).is_ok());
+    let unopened = renamed_by(|from, _| {
+        let mut read_only = std::fs::metadata(from)?.permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(from, read_only)?;
+        Err(unsupported())
+    });
+    assert!(unopened.is_err());
 }
 
 #[cfg(windows)]

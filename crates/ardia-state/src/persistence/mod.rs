@@ -242,11 +242,10 @@ fn name_flush() -> NameFlush {
     NAME_FLUSH
 }
 
-fn replace(staged: fs::File, from: &Path, to: &Path) -> io::Result<Option<fs::File>> {
+fn replace(staged: fs::File, from: &Path, to: &Path) -> io::Result<io::Result<fs::File>> {
     #[cfg(test)]
-    if let Some(flush) = test_support::flush() {
-        fs::rename(from, to)?;
-        return Ok((flush != test_support::Flush::WriteThrough).then_some(staged));
+    if test_support::flush().is_some() {
+        return fs::rename(from, to).map(|()| Ok(staged));
     }
     durable::rename(staged, from, to)
 }
@@ -343,12 +342,8 @@ impl DataDir {
         let written = self.fence.commit(|| {
             #[cfg(any(test, feature = "test-hooks"))]
             pause_here(&PAUSE_AFTER_ADMISSION, &self.root);
-            let unsettled = publish(&temp, &target, |from, to| replace(staged, from, to))?;
-            #[cfg(test)]
-            if unsettled.is_none() {
-                test_support::written_through(&target);
-            }
-            settle(unsettled.as_ref(), &target, &self.root)
+            let renamed = publish(&temp, &target, |from, to| replace(staged, from, to))?;
+            settle(Some(&renamed?), &target, &self.root)
         });
         if written.is_err() {
             let _ = fs::remove_file(&temp);
@@ -663,7 +658,7 @@ mod tests {
         let refuse: Place = |_, _| Err(io::ErrorKind::Unsupported.into());
         let link: Place = |from, to| fs::copy(from, to).map(drop);
         let rename: Place = |from, to| fs::rename(from, to);
-        for flush in [Flush::Folder, Flush::File, Flush::WriteThrough] {
+        for flush in [Flush::Folder, Flush::File] {
             let dir = tempfile::tempdir().unwrap();
             let data = DataDir::new(dir.path());
             let check = |save: &dyn Fn() -> String, way: &Way<'_>| {
@@ -680,25 +675,19 @@ mod tests {
             };
             let flushed = |name: String| match flush {
                 Flush::Folder => Step::FolderSynced,
-                Flush::File | Flush::WriteThrough => Step::FileSynced(name),
+                Flush::File => Step::FileSynced(name),
+            };
+            let by_link = |staged, name: String| {
+                let published = Step::Published(staged, name.clone());
+                vec![Step::Reached, published, flushed(name)]
             };
             for bytes in [b"new", b"old"] {
                 let save = || {
                     data.write_atomic("a.json", bytes).unwrap();
                     "a.json".to_owned()
                 };
-                check(&save, &|staged, name| {
-                    let landed = match flush {
-                        Flush::WriteThrough => Step::WrittenThrough(name.clone()),
-                        _ => flushed(name.clone()),
-                    };
-                    vec![Step::Reached, Step::Published(staged, name), landed]
-                });
+                check(&save, &by_link);
             }
-            let by_link = |staged, name: String| {
-                let published = Step::Published(staged, name.clone());
-                vec![Step::Reached, published, flushed(name)]
-            };
             let by_rename = |staged, name: String| {
                 let published = Step::Published(staged, name.clone());
                 vec![Step::Reached, Step::Reached, published, flushed(name)]

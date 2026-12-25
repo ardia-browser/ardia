@@ -12,7 +12,6 @@ pub(crate) enum Step {
     Reached,
     FileSynced(String),
     Published(String, String),
-    WrittenThrough(String),
     FolderSynced,
 }
 
@@ -34,14 +33,13 @@ pub(crate) enum PowerCut {
 pub(crate) enum Flush {
     Folder,
     File,
-    WriteThrough,
 }
 
 impl Flush {
     pub(super) fn of_names(self) -> NameFlush {
         match self {
             Flush::Folder => NameFlush::Folder,
-            Flush::File | Flush::WriteThrough => NameFlush::File,
+            Flush::File => NameFlush::File,
         }
     }
 }
@@ -108,10 +106,6 @@ pub(super) fn published(from: &Path, to: &Path) {
 
 pub(super) fn folder_synced() -> bool {
     at(Step::FolderSynced)
-}
-
-pub(super) fn written_through(path: &Path) {
-    at(Step::WrittenThrough(name(path)));
 }
 
 pub(super) fn flush() -> Option<Flush> {
@@ -313,10 +307,7 @@ fn walk(
                 disk.landed = disk.shown.clone();
                 disk.pending.clear();
             }
-            Step::WrittenThrough(name) if cut == PowerCut::LosesAnyUnsyncedChange => {
-                disk.land_names_of(disk.shown[name]);
-            }
-            Step::FolderSynced | Step::WrittenThrough(_) | Step::Published(..) | Step::Reached => {}
+            Step::FolderSynced | Step::Published(..) | Step::Reached => {}
         }
         look(&disk, format!("after step {index} {step:?}"));
     }

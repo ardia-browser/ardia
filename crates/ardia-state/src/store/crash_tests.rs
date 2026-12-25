@@ -265,7 +265,7 @@ fn holds(folder: &Folder, original: &[u8]) -> bool {
 }
 
 fn every_crash_opens_a_whole_session(refused: Refused) {
-    for flush in [Flush::Folder, Flush::File, Flush::WriteThrough] {
+    for flush in [Flush::Folder, Flush::File] {
         every_crash_with(refused, flush);
     }
 }

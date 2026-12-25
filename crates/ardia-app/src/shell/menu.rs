@@ -144,6 +144,9 @@ pub(in crate::platform::app_shell) struct MenuState {
     pub(super) signature: Option<(u64, Option<ShortcutKey>)>,
     pub(super) shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
     pub(super) pending: Option<PendingMenu>,
+    places: Vec<(Vec<usize>, String)>,
+    greyed: std::collections::BTreeSet<String>,
+    pub(super) greying: Vec<ardia_engine::macos::menu::ItemEnabled>,
     #[cfg(test)]
     pub(super) shortcut_resolutions: usize,
     sync_key: Option<MenuSyncKey>,
@@ -215,6 +218,12 @@ impl Shell {
             app.isActive().then(|| app.keyWindow().is_some())
         });
         self.sync_menu_with(cx, active_has_key_window, install_hosted);
+        let greying = std::mem::take(&mut self.menus.greying);
+        if !greying.is_empty()
+            && let Err(problem) = ardia_engine::macos::menu::set_items_enabled(&greying)
+        {
+            log::warn!("the menu bar kept its old greyed items: {problem}");
+        }
     }
 
     pub(super) fn sync_menu_with(
@@ -278,13 +287,20 @@ impl Shell {
         self.menus.rebuilds = self.menus.rebuilds.wrapping_add(1);
         let mut context = native::menu_context(&state, &self.coordinator.recently_closed());
         context.extensions = self.coordinator.menu_extensions(&state);
-        let marks = self.coordinator.menu_marks(&state);
+        let live_marks = self.coordinator.menu_marks(&state);
         let coordinator = &self.coordinator;
         let available = |command: &str, arg: Option<&str>| {
-            coordinator.command_enabled_in(&state, window, &marks, command, arg)
+            coordinator.command_enabled_in(&state, window, &live_marks, command, arg)
         };
-        let mut titles = self.coordinator.menu_titles(&state);
         let tile_pin = available("togglePin", Some("tile"));
+        let draws_its_own_menus = self.mode == ShellMode::Standalone;
+        let mut marks = live_marks.clone();
+        if !draws_its_own_menus {
+            marks
+                .disabled
+                .retain(|command| native::stores_greying(command));
+        }
+        let mut titles = self.coordinator.menu_titles(&state);
         if tile_pin {
             titles.push(("togglePin:tile", native::TILE_PIN_TITLE));
         }
@@ -293,7 +309,6 @@ impl Shell {
             titles.push(("undo", "Undo"));
             titles.push(("redo", "Redo"));
         }
-        let draws_its_own_menus = self.mode == ShellMode::Standalone;
         let initial_bar = draws_its_own_menus.then(|| native::menu_bar(&context));
         let availability = initial_bar
             .as_ref()
@@ -310,6 +325,14 @@ impl Shell {
         });
         let signature = (signature, shortcuts);
         if self.menus.signature == Some(signature) {
+            if self.menus.greyed != live_marks.disabled {
+                let changed = |command: &str| {
+                    self.menus.greyed.contains(command) != live_marks.disabled.contains(command)
+                };
+                self.menus.greying =
+                    native::greying_to_set(&self.menus.places, changed, &available);
+                self.menus.greyed = live_marks.disabled;
+            }
             self.menus.sync_key = Some(key);
             return;
         }
@@ -346,6 +369,10 @@ impl Shell {
                 if !install(&bar, &dock, shortcuts_changed, coordinator) {
                     return;
                 }
+                self.menus.places = bar.command_places();
+                self.menus.greying =
+                    native::greying_to_set(&self.menus.places, |_| true, &available);
+                self.menus.greyed = live_marks.disabled;
             }
             ShellMode::Standalone => {
                 cx.set_menus(gpui_menus(&bar));

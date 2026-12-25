@@ -1,3 +1,4 @@
+use super::pin_keys::ByPinKey;
 use super::pin_mirror::{
     GroupSpec, Item, Section, chain_of, has_duplicates, innermost_pinned, is_regular, key_field,
     pinned_chain, signature, tree_order, union,
@@ -504,16 +505,14 @@ impl Tx<'_> {
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
+        let by_key = ByPinKey::of(&mine);
         let mut used: HashSet<TabId> = HashSet::new();
         let order = tree_order(spec);
         let mut placed: Vec<TabId> = Vec::new();
         for item in &order {
             let src = &item.tab;
             let key = src.pin_key().to_owned();
-            let same: Vec<&Arc<Tab>> = mine
-                .iter()
-                .filter(|m| m.pin_key() == key && !used.contains(&m.id))
-                .collect();
+            let same = by_key.unused(&key, &used);
             let found = same
                 .iter()
                 .find(|m| m.page.has_page())

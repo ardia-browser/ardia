@@ -22,6 +22,7 @@ import {
   windowBase,
 } from "./layout.ts";
 import type { Arrange, Layout, Plan, TileJob } from "./layout.ts";
+import { findMatchIndex, firstMatchAtOrAfter, mergeFindMatches } from "./find.ts";
 import { engineTheme, parseAnnots, parseAttachments, parseEdit, parseFields, parseFindMatches, parseFlow, parseInfo, parseLayers, parseLinks, parseOutline, parseSelection, parseThumb, sameTheme } from "./parse.ts";
 import type {
   Annot,
@@ -1025,17 +1026,13 @@ export class DocumentStore {
 
   takeFind(event: FindProgress): void {
     if (event.docId !== this.docId || this.find.searchId === null || String(event.searchId) !== String(this.find.searchId)) return;
-    const matches = [...this.find.matches, ...parseFindMatches(event.matches)].sort((a, b) => a.page - b.page || a.index - b.index);
+    const { matches, appended } = mergeFindMatches(this.find.matches, parseFindMatches(event.matches));
     let active = this.find.active;
-    if (active >= 0 && this.find.matches[active]) {
-      const current = this.find.matches[active];
-      active = matches.findIndex((match) => match.page === current.page && match.index === current.index);
+    if (!appended && active >= 0 && this.find.matches[active]) {
+      active = findMatchIndex(matches, this.find.matches[active]);
     }
     const first = active < 0 && matches.length > 0;
-    if (first) {
-      const at = matches.findIndex((match) => match.page >= this.page);
-      active = at < 0 ? 0 : at;
-    }
+    if (first) active = firstMatchAtOrAfter(matches, this.page);
     this.find = { ...this.find, matches, active, scanned: event.scanned ?? this.find.scanned, total: event.total ?? this.find.total, done: !!event.done };
     if (first) this.revealMatch();
     this.changed();

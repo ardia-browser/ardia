@@ -176,7 +176,7 @@ fn deleted_range(change: &Value) -> Option<(Option<Millis>, Millis)> {
         return None;
     }
     let since = (from > 0.0 || to.is_some()).then_some(from.max(0.0) as Millis);
-    Some((since, to.map_or(Millis::MAX, |to| to as Millis)))
+    Some((since, to.map_or(Millis::MAX, |to| to.ceil() as Millis - 1)))
 }
 
 fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
@@ -900,6 +900,9 @@ mod tests {
             app.store.snapshot().closed.tabs.len()
         };
         assert_eq!(ranged(json!({"from": 5_000.0, "to": 20_000.0})), 1);
+        assert_eq!(ranged(json!({"from": 5_000.0, "to": 10_000.0})), 2);
+        assert_eq!(ranged(json!({"from": 5_000.0, "to": 10_001.0})), 1);
+        assert_eq!(ranged(json!({"from": 5_000.0, "to": 10_000.5})), 1);
         assert_eq!(ranged(json!({"from": 0.0})), 0);
         assert_eq!(ranged(json!({"from": 5_000.0})), 0);
         assert_eq!(ranged(json!({})), 2);

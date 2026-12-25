@@ -25,6 +25,15 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
     }
 }
 
+pub(crate) fn start_lowered(
+    thread: std::thread::Builder,
+    work: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let thread = thread.spawn(work)?;
+    let _ = lower(&thread);
+    Ok(thread)
+}
+
 pub(crate) struct Raised;
 
 pub(crate) fn raise(thread: &std::thread::JoinHandle<()>) -> std::io::Result<Raised> {
@@ -85,6 +94,33 @@ mod tests {
         assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
         drop(ask);
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn a_wait_that_starts_before_the_thread_runs_keeps_it_raised() {
+        use crate::scheduling::BackgroundThread;
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+        };
+        for turn in 0..500 {
+            let (ask, asked) = std::sync::mpsc::channel::<()>();
+            let (tell, told) = std::sync::mpsc::channel();
+            let thread = BackgroundThread::spawn("waited-for", move || {
+                asked.recv().unwrap();
+                tell.send(unsafe { GetThreadPriority(GetCurrentThread()) })
+                    .unwrap();
+            })
+            .unwrap();
+            let hurried = thread.hurried();
+            ask.send(()).unwrap();
+            assert_eq!(
+                told.recv().unwrap(),
+                THREAD_PRIORITY_ABOVE_NORMAL,
+                "turn {turn}"
+            );
+            drop(hurried);
+            thread.join().unwrap();
+        }
     }
 
     #[test]

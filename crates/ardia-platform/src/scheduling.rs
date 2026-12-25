@@ -34,9 +34,8 @@ pub struct Hurried<'a> {
 
 impl BackgroundThread {
     pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
-        let thread = std::thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(background(work))?;
+        let named = std::thread::Builder::new().name(name.to_owned());
+        let thread = crate::native::start_lowered(named, work)?;
         Ok(Self {
             thread,
             waits: std::sync::Mutex::new(0),

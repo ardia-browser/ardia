@@ -20,6 +20,13 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
     }
 }
 
+pub(crate) fn start_lowered(
+    thread: std::thread::Builder,
+    work: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    thread.spawn(crate::scheduling::background(work))
+}
+
 pub(crate) struct Raised(std::ptr::NonNull<std::ffi::c_void>);
 
 unsafe extern "C" {

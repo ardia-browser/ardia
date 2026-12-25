@@ -127,7 +127,7 @@ static void Click(ACViewDelegate& view, int page, content::ContextMenuParams par
 }
 int main() {
   const int kinds = 6, length = 6;
-  long total = 1, runs = 0, missing = 0, twice = 0, wrong = 0, late = 0;
+  long total = 1, runs = 0, missing = 0, twice = 0, wrong = 0, late = 0, silent = 0;
   for (int i = 0; i < length; i++) total *= kinds;
   for (bool kept : {false, true}) for (long code = 0; code < total; code++) {
     frame_kept = kept;
@@ -154,6 +154,9 @@ int main() {
       if (c % kinds < 2) limited = false;
     }
     if (view.learned_word_timer_.act) { auto act = view.learned_word_timer_.act; act(); }
+    long opened = 0;
+    for (const Shown& one : shown) opened += one.page == int(added.size()) - 1;
+    silent += !added.empty() && opened != 1;
     while (!answers.empty()) { auto next = answers.front(); answers.pop_front(); next(); }
     times.resize(added.size());
     for (const Shown& one : shown) times[one.page]++;
@@ -172,7 +175,7 @@ int main() {
   Click(view, 3, {.selection_text = u"   "});
   Click(view, 4, {});
   const int needless = asked + int(answers.size()), at_once = int(shown.size());
-  printf("%ld %ld %ld %ld %ld %d %d %d %d", runs, missing, twice, wrong, late, needless, at_once, asked_on_main, kLearnedWordAnswerTimeout.ms);
+  printf("%ld %ld %ld %ld %ld %d %d %d %d %ld", runs, missing, twice, wrong, late, needless, at_once, asked_on_main, kLearnedWordAnswerTimeout.ms, silent);
 }
 `;
 
@@ -199,11 +202,13 @@ test("a page's menu opens once for the last click, with the right answer or with
     run(without("    learned_word_timer_.Start(", "    if (false) learned_word_timer_.Start(")),
     run(without(" || !frame->IsActive()", "")),
   ]);
-  const [runs, missing, twice, wrong, late, needless, atOnce, askedOnMain, ms] = now;
+  const [runs, missing, twice, wrong, late, needless, atOnce, askedOnMain, ms, silent] = now;
   assert.equal(runs, 2 * 6 ** 6, "every order of six clicks, answers, time limits and pages that close or stay in the back-forward cache");
   assert.deepEqual({ missing, twice, wrong, late, askedOnMain }, { missing: 0, twice: 0, wrong: 0, late: 0, askedOnMain: 0 });
   assert.deepEqual({ needless, atOnce }, { needless: 0, atOnce: 5 }, "a link, a misspelled word, a password field, spaces and no selection ask nothing and open at once");
   assert.ok(ms >= 600 && ms <= 1000, "the first question of a session takes up to about 500 ms, and the item must not go missing then");
+  assert.equal(silent, 0, "if the spelling service never answers, the time limit opens the menu");
+  assert.ok(noLimit[9] > 0, "without the limit a silent service means no menu");
   assert.ok(anyAnswer[3] > 0, "an answer for an earlier click must not count for the next one");
   assert.ok(anyPage[3] > 0, "a page the person has left gets no menu");
   assert.equal(noLimit[1], 0, "without the limit the menu still opens once the answer comes");

@@ -1578,13 +1578,10 @@
     },
     "capture": {
       "macos": "implemented",
-      "windows": "tracked:#12460",
-      "linux": "tracked:#12460",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-workflow-command",
-      "android": "desktop-only:desktop-workflow-command",
-      "needs": [
-        "stub:ardia-app.capture#AppCopies::takes_frames"
-      ]
+      "android": "desktop-only:desktop-workflow-command"
     },
     "captureFullPage": {
       "macos": "implemented",
@@ -1595,13 +1592,10 @@
     },
     "captureVisiblePage": {
       "macos": "implemented",
-      "windows": "tracked:#12460",
-      "linux": "tracked:#12460",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-workflow-command",
-      "android": "desktop-only:desktop-workflow-command",
-      "needs": [
-        "stub:ardia-app.capture#AppCopies::takes_frames"
-      ]
+      "android": "desktop-only:desktop-workflow-command"
     },
     "caretBrowsing": {
       "macos": "implemented",

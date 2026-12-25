@@ -18,9 +18,6 @@ impl Availability {
             Hide | HideOthers | ShowAll => Self::MacOnly("Hiding apps works only on macOS"),
             TogglePageEngine => Self::MacOnly("Opening pages in WebKit works only on macOS"),
             ToggleJavaScriptFromAppleEvents => Self::MacOnly("Apple Events exist only on macOS"),
-            Capture | CaptureVisiblePage => {
-                Self::MacOnly("Capturing what a page shows works only on macOS for now")
-            }
             Cast => Self::MacOnly("Casting works only on macOS for now"),
             Share => Self::NotOnLinux("Linux has no share dialog that every desktop supports"),
             VideoTour if VIDEO_TOUR_URL.is_none() => Self::Nowhere("There's no video tour yet"),
@@ -74,8 +71,6 @@ mod tests {
     fn each_platform_refuses_exactly_the_commands_it_cannot_run() {
         use Command::*;
         let mac_only = [
-            Capture,
-            CaptureVisiblePage,
             ToggleJavaScriptFromAppleEvents,
             Cast,
             TogglePageEngine,

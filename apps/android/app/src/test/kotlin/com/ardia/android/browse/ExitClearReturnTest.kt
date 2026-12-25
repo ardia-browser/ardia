@@ -26,8 +26,10 @@ import com.ardia.mobile.SettingKey
 import com.ardia.mobile.Transition
 import com.ardia.mobile.VisitInput
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -174,6 +176,18 @@ class ExitClearReturnTest {
 
     private fun leave(): Job = app.scope.launch(start = CoroutineStart.UNDISPATCHED) { browser.clearOnLeaving() }
 
+    private fun leaveAndComeBackBeforeAnythingIsDeleted(): Job {
+        browser.showDeck()
+        val back = app.scope.launch(Dispatchers.Unconfined) {
+            browser.surface.first { it == Surface.Start }
+            browser.becameActive()
+        }
+        assertTrue(back.isActive)
+        val leaving = leave()
+        assertTrue(back.isCompleted)
+        return leaving
+    }
+
     private fun finish(leaving: Job) = runMainWhile { leaving.isActive }
 
     private fun visits() = runBlocking { browser.store.history.page(null, "", 10u, null).size }
@@ -186,10 +200,7 @@ class ExitClearReturnTest {
 
     @Test
     fun comingBackWhileTheExitClearRunsKeepsHistoryAndSiteData() {
-        val leaving = leave()
-        assertTrue(leaving.isActive)
-        browser.becameActive()
-        finish(leaving)
+        finish(leaveAndComeBackBeforeAnythingIsDeleted())
         assertEquals("history", 1, visits())
         assertNotNull("cookies", cookie())
         assertEquals("site data deletions", 0, ShadowSiteData.deletions)
@@ -211,9 +222,7 @@ class ExitClearReturnTest {
 
     @Test
     fun theNextExitFinishesAClearThatAReturnStopped() {
-        val stopped = leave()
-        browser.becameActive()
-        finish(stopped)
+        finish(leaveAndComeBackBeforeAnythingIsDeleted())
         finish(leave())
         assertEquals(0, visits())
         assertNull(cookie())

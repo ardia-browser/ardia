@@ -7,7 +7,9 @@ use ardia_telemetry::counts;
 use super::super::codec::LOCK;
 use super::super::durable::Durable;
 use super::super::model::{Head, OpenError};
-use super::{SyncStore, UBIQUITOUS_DIR, now_ms, store_root};
+use super::{
+    SyncStore, UBIQUITOUS_DIR, now_ms, read_current, read_frames, read_snapshot, store_root,
+};
 
 impl SyncStore {
     pub(super) fn unread(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<SyncStore, OpenError> {
@@ -33,6 +35,7 @@ impl SyncStore {
             keys: None,
             head: Head::default(),
             initialized: false,
+            left_behind: 0,
             last_hash: String::new(),
             snapshot_bytes: 0,
             bytes: 0,
@@ -56,12 +59,20 @@ impl SyncStore {
         data_dir: &Path,
         fs: Arc<dyn Durable>,
     ) -> Result<SyncStore, OpenError> {
-        match Self::open(data_dir, fs.clone()) {
-            Err(OpenError::Oversized(_)) => {}
-            opened => return opened,
-        }
-        let mut store = Self::unread(data_dir, fs)?;
+        let mut store = Self::unread(data_dir, fs.clone())?;
         store.unsynced = vec![data_dir.to_path_buf()];
-        Ok(store)
+        let Some(generation) = read_current(fs.as_ref(), &store.root)? else {
+            return Ok(store);
+        };
+        let read = read_snapshot(fs.as_ref(), &store.root, generation)
+            .and_then(|snapshot| read_frames(fs.as_ref(), &store.root, &snapshot));
+        match read {
+            Err(OpenError::Oversized(_)) => {
+                store.left_behind = generation;
+                Ok(store)
+            }
+            Err(problem) => Err(problem),
+            Ok(_) => Err(OpenError::Busy),
+        }
     }
 }

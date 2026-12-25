@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::settings_commit_tests::{CappedReads, engine, pend_a_bulk_scope_change};
-use crate::store::{read_head_doc, store_root};
+use crate::store::store_root;
 use crate::{Durable, RealFs, SyncEngine, SyncState};
 
 const CAP: u64 = 64 * 1024;
@@ -59,7 +59,7 @@ fn stuck(grown: &Grown) -> Arc<SyncEngine> {
 fn works_and_survives_a_relaunch(grown: &Grown, on: Arc<SyncEngine>, folder: &str) {
     assert!(on.enabled());
     on.run_cycle_now(false, false);
-    assert_ne!(on.status().state, SyncState::Stalled);
+    assert_eq!(on.status().state, SyncState::Updated);
     let device = on.doc.lock().device_id.clone();
     drop(on);
     let again = engine(grown.data.path(), grown.fs.clone());
@@ -103,18 +103,26 @@ fn a_recovery_phrase_joins_again_over_a_state_too_big_to_load() {
 fn a_state_too_big_to_load_stays_until_a_new_setup_is_saved() {
     let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
     let grown = grown_past_the_limit();
+    let root = store_root(grown.data.path());
     let before = generations(grown.data.path());
+    let snapshot = root.join(&before[0]).join("snapshot.nns");
+    let bytes = std::fs::read(&snapshot).unwrap();
     for _ in 0..3 {
         drop(stuck(&grown));
     }
     let stuck = stuck(&grown);
-    grown.fs.lower_to(64);
-    assert!(stuck.turn_on(&path(&grown.folder)).is_err());
-    assert!(!stuck.enabled());
-    drop(stuck);
-    assert_eq!(generations(grown.data.path()), before);
-    let saved = read_head_doc(&RealFs, grown.data.path()).unwrap().unwrap();
-    assert_eq!(saved.folder.as_deref(), Some(path(&grown.folder).as_str()));
+    for _ in 0..2 {
+        grown.fs.lower_to(64);
+        assert!(stuck.turn_on(&path(&grown.folder)).is_err());
+        assert!(!stuck.enabled());
+        assert!(stuck.inner.lock().writer.handle().is_none());
+        assert_eq!(generations(grown.data.path()), before);
+        assert_eq!(std::fs::read(&snapshot).unwrap(), bytes);
+        drop(RealFs.lock(&root.join("LOCK")).unwrap());
+    }
+    grown.fs.lower_to(CAP);
+    stuck.turn_on(&path(&grown.folder)).unwrap();
+    works_and_survives_a_relaunch(&grown, stuck, &path(&grown.folder));
 }
 
 #[test]
@@ -145,4 +153,20 @@ fn the_reported_747_mb_state_no_longer_keeps_sync_off() {
     assert_eq!(stuck.recovery_words().unwrap().len(), 24);
     works_and_survives_a_relaunch(&grown, stuck, &path(&fresh));
     assert!(!snapshot.exists());
+}
+
+#[test]
+fn turning_recovered_sync_off_twice_says_so_while_the_disk_has_not_confirmed_it() {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let grown = grown_past_the_limit();
+    let on = stuck(&grown);
+    on.turn_on(&path(&grown.folder)).unwrap();
+    let root = store_root(grown.data.path());
+    grown.fs.confirm_only_the_state_now_in(Some(&root));
+    for _ in 0..3 {
+        assert!(on.stop_checked(false).is_err());
+        assert!(!on.enabled());
+    }
+    grown.fs.confirm_only_the_state_now_in(None);
+    on.stop_checked(false).unwrap();
 }

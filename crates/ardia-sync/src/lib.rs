@@ -2301,9 +2301,9 @@ impl SyncEngine {
 
     fn confirm_saved(&self) -> Result<(), String> {
         let confirmed = || {
-            self.store
-                .as_ref()
-                .is_none_or(|store| store.lock().synced())
+            let inner = self.inner.lock();
+            let store = inner.writer.handle().or(self.store.as_ref());
+            store.is_none_or(|store| store.lock().synced())
         };
         if confirmed() {
             return Ok(());

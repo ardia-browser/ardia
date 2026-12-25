@@ -626,6 +626,7 @@ impl Writer {
             Err(CommitError::Unsynced(_)) => self.head().map(|head| head.id),
             Err(_) => None,
         };
+        self.settle_past_oversized(moved.is_some());
         if let Some(id) = moved {
             self.at = id;
             self.doc_saved_at = now_ms();

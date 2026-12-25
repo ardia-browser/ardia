@@ -1503,6 +1503,50 @@ fn no_way_to_save_makes_a_state_too_big_to_load() {
     }
 }
 
+struct NoListing;
+
+impl Durable for NoListing {
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        RealFs.read(path)
+    }
+    fn read_up_to(&self, path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
+        RealFs.read_up_to(path, cap)
+    }
+    fn list(&self, _: &Path) -> io::Result<Vec<String>> {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+    fn exists(&self, path: &Path) -> bool {
+        RealFs.exists(path)
+    }
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        RealFs.create_dir(path)
+    }
+    fn write_tmp(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        RealFs.write_tmp(path, bytes)
+    }
+    fn fsync(&self, path: &Path) -> io::Result<()> {
+        RealFs.fsync(path)
+    }
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        RealFs.rename(from, to)
+    }
+    fn fsync_dir(&self, dir: &Path) -> io::Result<()> {
+        RealFs.fsync_dir(dir)
+    }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        RealFs.remove(path)
+    }
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        RealFs.remove_dir_all(path)
+    }
+    fn lock(&self, path: &Path) -> io::Result<Box<dyn Send + Sync>> {
+        RealFs.lock(path)
+    }
+    fn ubiquitous(&self, _: &Path) -> bool {
+        false
+    }
+}
+
 #[test]
 fn only_a_state_too_big_to_load_can_be_left_behind() {
     let _started = ardia_telemetry::test_client::start_isolated(true);
@@ -1510,26 +1554,40 @@ fn only_a_state_too_big_to_load_can_be_left_behind() {
     let mut s = init_store(at.path(), Arc::new(RealFs));
     commit_bulky(&mut s, "a", "a", 1).unwrap();
     let old = s.head().id.generation;
+    let past = || SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
+    assert!(
+        matches!(past(), Err(OpenError::Busy)),
+        "another copy has it"
+    );
     drop(s);
-    let mut same = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs)).unwrap();
-    same.unlock(keys()).unwrap();
-    assert_eq!(same.head().id.generation, old);
-    let busy = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
-    assert!(matches!(busy, Err(OpenError::Busy)));
-    drop(same);
+    assert!(matches!(past(), Err(OpenError::Busy)), "it loads by now");
 
+    let refuses_damaged = |file: &Path, bytes: &[u8]| {
+        let good = fs::read(file).unwrap();
+        fs::write(file, bytes).unwrap();
+        let refused = past().err();
+        fs::write(file, good).unwrap();
+        refused
+    };
     let snapshot = gen_path(at.path(), old).join(SNAPSHOT);
-    let good = fs::read(&snapshot).unwrap();
-    fs::write(&snapshot, b"torn").unwrap();
-    let damaged = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
-    assert!(matches!(damaged, Err(OpenError::Damaged(_))));
-    fs::write(&snapshot, good).unwrap();
+    let current = store_root(at.path()).join(CURRENT);
+    for (file, bytes) in [(&snapshot, &b"torn"[..]), (&current, b"torn")] {
+        let refused = refuses_damaged(file, bytes);
+        assert!(matches!(refused, Some(OpenError::Damaged(_))), "{file:?}");
+    }
 
     bloat(&snapshot);
-    let mut past = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs)).unwrap();
-    assert!(!past.initialized());
+    let blind = SyncStore::open_past_oversized(at.path(), Arc::new(NoListing));
+    assert!(matches!(
+        blind.unwrap().install(empty_gen()),
+        Err(CommitError::Io(_))
+    ));
     assert_eq!(fs::metadata(&snapshot).unwrap().len(), BLOATED);
+
+    let mut past = past().unwrap();
+    assert!(!past.initialized());
     assert_eq!(past.install(empty_gen()).unwrap().generation, old + 1);
+    assert_eq!(fs::metadata(&snapshot).unwrap().len(), BLOATED);
     drop(past);
     let again = SyncStore::open(at.path(), Arc::new(RealFs)).unwrap();
     assert_eq!(again.head().id.generation, old + 1);
@@ -1537,4 +1595,18 @@ fn only_a_state_too_big_to_load_can_be_left_behind() {
         !snapshot.exists(),
         "the old state is gone at the next start"
     );
+}
+
+#[test]
+fn a_bloated_pointer_to_the_state_is_damage_and_replaces_nothing() {
+    let _started = ardia_telemetry::test_client::start_isolated(true);
+    let at = tempfile::tempdir().unwrap();
+    let old = init_store(at.path(), Arc::new(RealFs)).head().id.generation;
+    let current = store_root(at.path()).join(CURRENT);
+    fs::write(&current, vec![b'x'; MAX_CURRENT_BYTES as usize + 1]).unwrap();
+    for _ in 0..2 {
+        let past = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
+        assert!(matches!(past, Err(OpenError::Oversized(_))));
+    }
+    assert!(gen_path(at.path(), old).join(SNAPSHOT).exists());
 }

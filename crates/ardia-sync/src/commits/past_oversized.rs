@@ -21,8 +21,18 @@ impl Writer {
             self.based_on = Based::of(store.head());
         }
         self.store = Some(handle);
-        self.problem = None;
         Ok(())
+    }
+
+    pub(super) fn settle_past_oversized(&mut self, saved: bool) {
+        if !matches!(self.problem, Some(OpenError::Oversized(_))) {
+            return;
+        }
+        if saved {
+            self.problem = None;
+        } else if let Some(store) = self.store.take() {
+            store.lock().close();
+        }
     }
 }
 

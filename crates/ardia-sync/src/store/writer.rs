@@ -72,6 +72,7 @@ pub struct SyncStore {
     keys: Option<Arc<SyncKeys>>,
     head: Head,
     initialized: bool,
+    left_behind: u64,
     last_hash: String,
     snapshot_bytes: u64,
     bytes: u64,
@@ -1028,11 +1029,10 @@ impl SyncStore {
         let generation = self
             .fs
             .list(&self.root)
-            .unwrap_or_default()
+            .map_err(io)?
             .iter()
             .filter_map(|name| codec::parse_gen_dir(name))
-            .max()
-            .unwrap_or(0)
+            .fold(self.left_behind, u64::max)
             + 1;
         self.write_generation(generation, first, Vec::new())
     }

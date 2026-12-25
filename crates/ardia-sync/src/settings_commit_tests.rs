@@ -17,6 +17,7 @@ use super::{Durable, RealFs, SETTING_EDITS_REFUSED, SyncEngine, choices};
 pub(super) struct CappedReads {
     cap: AtomicU64,
     refuse_steps: std::sync::atomic::AtomicBool,
+    confirmed: parking_lot::Mutex<Option<Vec<u8>>>,
 }
 
 impl CappedReads {
@@ -24,7 +25,12 @@ impl CappedReads {
         Arc::new(CappedReads {
             cap: AtomicU64::new(RealFs.read_cap()),
             refuse_steps: std::sync::atomic::AtomicBool::new(false),
+            confirmed: Default::default(),
         })
+    }
+
+    pub(super) fn confirm_only_the_state_now_in(&self, root: Option<&Path>) {
+        *self.confirmed.lock() = root.map(|root| std::fs::read(root.join("CURRENT")).unwrap());
     }
 
     pub(super) fn lower_to(&self, cap: u64) {
@@ -70,6 +76,11 @@ impl Durable for CappedReads {
         RealFs.rename(from, to)
     }
     fn fsync_dir(&self, dir: &Path) -> std::io::Result<()> {
+        let current = std::fs::read(dir.join("CURRENT")).ok();
+        let confirmed = self.confirmed.lock();
+        if confirmed.is_some() && current.is_some() && *confirmed != current {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
         RealFs.fsync_dir(dir)
     }
     fn remove(&self, path: &Path) -> std::io::Result<()> {
@@ -124,6 +135,7 @@ fn set_up(
     let fs = Arc::new(CappedReads {
         cap: AtomicU64::new(RealFs.read_cap()),
         refuse_steps: std::sync::atomic::AtomicBool::new(false),
+        confirmed: Default::default(),
     });
     let on = engine(data.path(), fs.clone());
     on.turn_on(&folder.path().to_string_lossy()).unwrap();
@@ -431,6 +443,7 @@ fn a_setting_saved_while_the_old_sync_files_wait_writes_only_that_setting() {
     let fs = Arc::new(CappedReads {
         cap: AtomicU64::new(RealFs.read_cap()),
         refuse_steps: std::sync::atomic::AtomicBool::new(false),
+        confirmed: Default::default(),
     });
     let waiting = engine(data.path(), fs);
     assert!(waiting.inner.lock().writer.deferred());

@@ -5093,7 +5093,7 @@ mod little_frame_tests {
                         "tab": { "url": url, "profileId": home.as_str() }
                     }));
                     let closed = std::sync::Arc::make_mut(&mut next.closed);
-                    closed.cleaned_tabs = vec![entry.unwrap()];
+                    closed.cleaned_tabs = vec![entry.unwrap()].into();
                     Some((next, ()))
                 });
                 let profile = home.clone();

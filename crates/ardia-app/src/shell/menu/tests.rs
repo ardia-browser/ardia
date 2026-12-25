@@ -522,7 +522,8 @@ fn localize_menus_translates_marked_and_tile_pin_items_and_keeps_user_names() {
                     }]),
                 }],
                 other: Vec::new(),
-            },
+            }
+            .into(),
             ..MenuContext::default()
         };
         let mut bar = crate::menu_bridge::native::menu_bar(&context);

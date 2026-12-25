@@ -118,11 +118,31 @@ impl Shell {
                         .spawn_under(crate::counted::token(), async move {
                             let picked = picked.await;
                             if let Err(problem) = &picked {
-                                log::error!("the {picker} picker {problem}");
+                                log::error!("the {picker} picker failed: {problem}");
                             }
                             coordinator.answer_path_picker(id, picked);
                         });
                 }
+            }
+            ShellEffect::ChooseFilesToOpen { window, private } => {
+                let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: None,
+                });
+                let coordinator = self.coordinator.clone();
+                self.coordinator
+                    .spawn_under(crate::counted::token(), async move {
+                        match ardia_ui::file_prompt::picked_paths(paths).await {
+                            Ok(paths) => {
+                                coordinator.open_chosen_files(window.as_ref(), private, paths);
+                            }
+                            Err(problem) => {
+                                coordinator.say_the_file_picker_failed(window.as_ref(), &problem);
+                            }
+                        }
+                    });
             }
             ShellEffect::OpenPluginSettings(name) => {
                 ardia_ui::settings::request_plugin_page(&name, cx);
@@ -167,6 +187,10 @@ impl Shell {
             }
             ShellEffect::InstallMenu => self.menus.invalidate(),
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            ShellEffect::CopyDiagnostics(text) => {
+                let graphics = crate::graphics_report::lines(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
+            }
             ShellEffect::CopyImage(png) => cx.write_to_clipboard(ClipboardItem::new_image(
                 &gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
             )),
@@ -336,6 +360,14 @@ impl Shell {
             }
             ShellEffect::DismissOverlay { window, generation } => {
                 crate::popup_host::dismiss_overlay(&self.coordinator, &window, generation, cx)
+            }
+            ShellEffect::InterruptHoverCards { window } => {
+                if let Some(handle) = self.coordinator.gpui_window(&window) {
+                    let _ = handle.update(cx, |_, native, cx| {
+                        ardia_ui::sidebar::hover_card::interrupt(window.as_str(), native, cx);
+                        ardia_ui::sidebar::strip_hover::interrupt(window.as_str(), native);
+                    });
+                }
             }
             ShellEffect::RunPageShortcut {
                 window,

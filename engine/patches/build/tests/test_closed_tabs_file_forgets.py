@@ -1,4 +1,6 @@
 from pathlib import Path
+import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -10,7 +12,7 @@ NAME = 'chromium-closed-tabs-file-forgets.patch'
 PATCH = REPO / 'engine/patches' / NAME
 SERIES = REPO / 'engine/patches/series'
 WINDOWS_ACCEPTED = REPO / 'scripts/windows/engine/accepted-patches.txt'
-ENV = REPO / 'engine/patches/build/env.sh'
+PINS = REPO / 'scripts/engine/series-extensions.tsv'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/closed-tabs-file'
 CORE = 'components/sessions/core'
 BACKEND = [f'{CORE}/command_storage_backend.h', f'{CORE}/command_storage_backend.cc']
@@ -50,11 +52,14 @@ class Registered(unittest.TestCase):
         self.assertIn(f'chromium {NAME}', SERIES.read_text().splitlines())
         self.assertIn(NAME, WINDOWS_ACCEPTED.read_text().splitlines())
 
-    def test_the_fixture_is_the_pinned_chromium(self):
-        pinned = re.search(r'CHROMIUM_VERSION=(\S+)', ENV.read_text()).group(1)
-        self.assertEqual((FIXTURE / 'CHROMIUM_VERSION').read_text().strip(), pinned,
-                         f'copy {" and ".join(BACKEND)} of {pinned} into {FIXTURE.name} and check that '
-                         'second_to_last_path_with_valid_marker_ still names the only older file')
+    def test_the_copied_files_are_the_pinned_chromium_ones(self):
+        pins = [line.split('\t') for line in PINS.read_text().splitlines()]
+        for path in BACKEND:
+            with self.subTest(path):
+                pinned = {digest for _, _, _, digest, name in pins if name == path}
+                self.assertEqual(pinned, {hashlib.sha256((FIXTURE / path).read_bytes()).hexdigest()},
+                                 f'{PINS.name} pins another {path}: copy that one into {FIXTURE.name} and check that '
+                                 'second_to_last_path_with_valid_marker_ still names the only older file')
 
     def test_a_removal_saves_only_after_the_entries_are_gone(self):
         restore = patch_for(f'{CORE}/tab_restore_service_impl.cc')
@@ -69,10 +74,12 @@ class Registered(unittest.TestCase):
         self.assertLess(body.index('DeleteOlderEncryptedFileOnceSaved();'), body.index('  Save();'))
 
 
-@unittest.skipUnless(COMPILER, 'needs a C++ compiler')
+@unittest.skipUnless(COMPILER or os.environ.get('CI'), 'needs a C++ compiler')
 class ClosedTabsFile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not COMPILER:
+            raise AssertionError('CI has no C++ compiler, so nothing here would be tested')
         cls.scratch = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.scratch.cleanup)
         cls.driver = build(Path(cls.scratch.name) / 'patched')

@@ -1,3 +1,4 @@
+use ardia_state::pin_share::same_top_app;
 use ardia_state::{Action, TabId};
 
 use super::BrowserWindowView;
@@ -12,9 +13,11 @@ impl BrowserWindowView {
         let Some((moved, here)) = moved.zip(here) else {
             return tab;
         };
-        let mut listed = here.tab_ids.iter().filter_map(|id| newest.tab(id.as_str()));
-        let own =
-            listed.find(|t| t.pin_key() == moved.pin_key() && t.profile_id == moved.profile_id);
+        let listed = here.tab_ids.iter().filter_map(|id| newest.tab(id.as_str()));
+        let own = listed
+            .filter(|t| t.pin_key() == moved.pin_key())
+            .filter(|t| t.profile_id == moved.profile_id || same_top_app(&newest, t, moved))
+            .min_by_key(|t| t.profile_id != here.profile_id);
         own.map_or(tab, |t| t.id.clone())
     }
 

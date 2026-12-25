@@ -299,11 +299,13 @@ impl NativeWidget for LiquidGlassWidget {
                 radius,
                 use_glass && window.composites_liquid_glass(),
             );
+            let glass = ardia_shell::wheel::keep_scroll(glass, cx.style);
             return styled(glass.debug_selector(|| "liquid-glass".to_owned()), cx.style)
                 .children(cx.children)
                 .into_any_element();
         }
         let glass = crate::primitives::glass::widget_glass(cx.id, fill, &p, radius, use_glass);
+        let glass = ardia_shell::wheel::keep_scroll(glass, cx.style);
         styled(glass.debug_selector(|| "liquid-glass".to_owned()), cx.style).into_any_element()
     }
 }

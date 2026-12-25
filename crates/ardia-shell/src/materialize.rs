@@ -244,6 +244,7 @@ impl Materializer<'_> {
                 element = element.hover(move |base| refined(base, &hover));
             }
         }
+        element = crate::wheel::keep_scroll(element, style);
         let handlers = node.handlers;
         let generation = self.snapshot.generation;
         if let Some(handler) = handlers.mouse_down {

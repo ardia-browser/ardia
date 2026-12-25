@@ -2676,6 +2676,7 @@ pub struct Window {
     pub(crate) default_prevented: bool,
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
+    pub(crate) scroll_taken: bool,
     pointer_exited: bool,
     press_mark: Option<PressMark>,
     pointer_exits: u64,
@@ -4089,6 +4090,7 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            scroll_taken: false,
             pointer_exited: false,
             press_mark: None,
             pointer_exits: 0,
@@ -7918,6 +7920,16 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn take_scroll(&mut self) {
+        self.scroll_taken = true;
+    }
+
+    #[allow(missing_docs)]
+    pub fn scroll_is_taken(&self) -> bool {
+        self.scroll_taken
+    }
+
+    #[allow(missing_docs)]
     pub fn with_rounded_clip<R>(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -11046,6 +11058,7 @@ impl Window {
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
         crate::fast::dependencies::read_pointer(self);
         self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame);
+        self.scroll_taken = false;
         let drag_frame_owed = cx.active_drag.is_some()
             && (event.is::<MouseMoveEvent>() || event.is::<MouseUpEvent>())
             && self.invalidator.is_dirty();

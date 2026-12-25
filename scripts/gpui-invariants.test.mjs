@@ -2243,11 +2243,20 @@ test("Windows text releases the text system lock before DirectWrite draws or sha
   const locked = dw.split(/^(?=impl\b)/m).filter((block) => block.startsWith("impl DirectWriteState {")).map((block) => block.split(/^\}/m)[0]).join("\n");
   assert.match(locked, /fn select_and_cache_font\(/);
   assert.doesNotMatch(locked, /CreateGlyphRunAnalysis|TranslateColorGlyphRun|CreateAlphaTexture|CreateTextLayout|CreateTextFormat|\.Draw\(/, "methods on the locked state must not draw, shape, or create formats");
+  const formatCreatedOutsideLocks = (fnBody) => {
+    const readBlock = /= \{\s*let state = system\.state\.read\(\);[^{}]*\};/.exec(fnBody);
+    if (!readBlock || /create_text_format\(/.test(readBlock[0])) return false;
+    const afterRead = readBlock.index + readBlock[0].length;
+    const createAt = fnBody.indexOf("create_text_format(");
+    const writeAt = fnBody.indexOf("system.state.write()");
+    return createAt >= afterRead && writeAt > createAt;
+  };
   const prepare = cacheBody("format_and_fonts");
-  assert.match(prepare, /= \{\s*let state = system\.state\.read\(\);[^{}]*\};/, "keep the runs' fonts and cached format lookup in a block that drops the read guard before DirectWrite");
-  const createAt = prepare.indexOf("create_text_format(");
-  const writeAt = prepare.indexOf("system.state.write()");
-  assert.ok(createAt > 0 && writeAt > createAt, "create_text_format must run after the read block and before acquiring the write guard");
+  assert.ok(formatCreatedOutsideLocks(prepare), "create_text_format must run after the read-guard block drops and before acquiring the write guard");
+  assert.ok(
+    !formatCreatedOutsideLocks("{ let (f, g) = { let state = system.state.read(); (create_text_format(&system.components, &fonts[0], font_size)?, 0) }; let mut s = system.state.write(); }"),
+    "moving create_text_format inside the read-guard block must fail the invariant",
+  );
   assert.doesNotMatch(cacheBody("layout_line"), /\.state\s*\.\s*write\(/, "text_format_cache::layout_line must not hold a write lock across shaping");
   assert.doesNotMatch(cacheBody("shape_with_scratch"), /\bstate\b/, "shape_with_scratch must run without holding the text system lock");
 });

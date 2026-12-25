@@ -496,6 +496,8 @@ impl DirectWriteTextSystem {
         let components = &self.components;
         let (format, fonts) =
             text_format_cache::format_and_fonts(self, font_runs, font_size, used_write)?;
+        #[cfg(test)]
+        before_shape_directwrite();
         unsafe {
             text_wide.clear();
             text_wide.extend(text.encode_utf16());
@@ -2275,4 +2277,60 @@ mod tests {
         });
         Ok(())
     }
+
+    #[test]
+    fn a_writer_acquires_the_text_system_lock_while_shaping_runs() -> Result<()> {
+        let system = DirectWriteTextSystem::new()?;
+        let font_id = system.font_id(&gpui::font("Segoe UI"))?;
+        let run = gpui::FontRun { len: 4, font_id };
+        let expected = system.layout_line("Main", px(16.0), &[run]).width;
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let (width_tx, width_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let system = &system;
+            scope.spawn(move || {
+                BEFORE_SHAPE_DIRECTWRITE.with(|hook| {
+                    *hook.borrow_mut() = Some(Box::new(move || {
+                        let _ = entered_tx.send(());
+                        let _ = resume_rx.recv_timeout(std::time::Duration::from_secs(5));
+                    }));
+                });
+                let width = system.layout_line("Main", px(16.0), &[run]).width;
+                BEFORE_SHAPE_DIRECTWRITE.with(|hook| {
+                    *hook.borrow_mut() = None;
+                });
+                let _ = width_tx.send(width);
+            });
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("shaping reached DirectWrite");
+            let acquired = system
+                .state
+                .try_write_for(std::time::Duration::from_secs(5))
+                .is_some();
+            let _ = resume_tx.send(());
+            assert!(acquired, "a writer waited while shaping ran DirectWrite");
+            let width = width_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("shaping finished");
+            assert_eq!(width, expected);
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static BEFORE_SHAPE_DIRECTWRITE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_shape_directwrite() {
+    BEFORE_SHAPE_DIRECTWRITE.with(|hook| {
+        if let Some(callback) = hook.borrow_mut().as_mut() {
+            callback();
+        }
+    });
 }

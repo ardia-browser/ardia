@@ -37,6 +37,10 @@ pub fn strip_right(controls: f32) -> f32 {
     84.0f32.max(controls + CONTROLS_INSET + ardia_theme::tokens::space::S)
 }
 
+pub(super) fn profile_controls_room(wanted: bool) -> f32 {
+    if wanted { 96.0 } else { 0.0 }
+}
+
 pub fn peek_controls_right(frame: WindowFrame, shown: &[Control]) -> f32 {
     use crate::window::caption_buttons::{
         caption_metrics_of, control_center, platform, spot_metrics,

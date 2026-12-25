@@ -81,19 +81,20 @@ pub(super) struct DiaLayoutToggle {
 }
 
 impl DiaLayoutToggle {
-    pub(super) fn fit(
-        c: &Chrome,
-        raw_buttons_room: f32,
-        profile_shown: bool,
-        corner_room: f32,
-    ) -> Self {
+    pub(super) fn fit(c: &Chrome, raw_buttons_room: f32, profile_shown: bool) -> Self {
+        if c.layout.header <= ardia_theme::layout::sidebar::INSET + 1.0 {
+            return Self {
+                shown: false,
+                room: 0.0,
+            };
+        }
         let wants_profile = profile_shown && indicator_wanted(c);
+        let name_min = 2.0 * crate::sidebar::header::INDICATOR_PAD
+            + ardia_theme::layout::sidebar::PROFILE_NAME_MIN_TRUNCATED;
         let profile_min = if !wants_profile {
             0.0
-        } else if corner_room > 0.0 {
-            2.0 * crate::sidebar::header::INDICATOR_PAD
-                + ardia_theme::layout::sidebar::PROFILE_NAME_MIN_TRUNCATED
-                + DOWNLOADS_GAP
+        } else if raw_buttons_room >= name_min {
+            name_min + DOWNLOADS_GAP
         } else {
             INDICATOR_ICON_MIN_WIDTH + DOWNLOADS_GAP
         };

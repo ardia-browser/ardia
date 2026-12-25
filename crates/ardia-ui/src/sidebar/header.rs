@@ -890,8 +890,7 @@ pub fn header(c: &Chrome) -> AnyElement {
     } - menu_room
         - overhang
         - corner_room;
-    let dia_toggle =
-        layout_toggle::DiaLayoutToggle::fit(c, raw_buttons_room, profile_shown, corner_room);
+    let dia_toggle = layout_toggle::DiaLayoutToggle::fit(c, raw_buttons_room, profile_shown);
     let buttons_room = (raw_buttons_room - dia_toggle.room).max(0.0);
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,

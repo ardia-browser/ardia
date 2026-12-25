@@ -93,16 +93,25 @@ pub(super) async fn end_silent_pages(
     };
     let app = me.upgrade().filter(|app| still_wanted(app))?;
     let pages = std::mem::take(pages);
-    let mut others = app.session_tab_map();
+    let session = |page: EngineTabId| {
+        engine
+            .tab_info(page)
+            .ok()
+            .map(|info| i64::from(info.tab_id))
+    };
     let closing: Vec<i64> = pages
         .iter()
-        .filter_map(|silent| engine.tab_info(silent.page).ok())
-        .map(|info| i64::from(info.tab_id))
+        .filter_map(|silent| session(silent.page))
         .collect();
-    others.retain(|session, _| !closing.contains(session));
+    let closed: Vec<EngineTabId> = app.bridge.lock().closing_tabs.iter().copied().collect();
+    let going: Vec<i64> = closed
+        .into_iter()
+        .filter_map(session)
+        .chain(closing.iter().copied())
+        .collect();
     let own = tasks.map_or_else(
         |_| Vec::new(),
-        |tasks| processes_of_only(&tasks, &closing, |tab| others.contains_key(&tab)),
+        |tasks| processes_of_only(&tasks, &closing, &going),
     );
     let tabs: Vec<&TabId> = pages.iter().map(|silent| &silent.tab).collect();
     log::warn!("{tabs:?} don't answer, so their processes end: {own:?}");
@@ -148,7 +157,7 @@ impl AppCoordinator {
     }
 }
 
-fn processes_of_only(tasks: &Value, closing: &[i64], is_other: impl Fn(i64) -> bool) -> Vec<u32> {
+fn processes_of_only(tasks: &Value, closing: &[i64], going: &[i64]) -> Vec<u32> {
     let mut processes: HashMap<u32, (bool, bool)> = HashMap::new();
     for task in tasks["tasks"].as_array().into_iter().flatten() {
         let Some(process) = task["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) else {
@@ -160,7 +169,7 @@ fn processes_of_only(tasks: &Value, closing: &[i64], is_other: impl Fn(i64) -> b
                 continue;
             };
             *own |= closing.contains(&tab) && task["type"] == "renderer";
-            *shared |= is_other(tab);
+            *shared |= !going.contains(&tab);
         }
     }
     let mut own: Vec<u32> = processes

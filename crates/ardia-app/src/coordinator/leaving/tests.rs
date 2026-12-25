@@ -439,6 +439,21 @@ fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
 }
 
 #[test]
+fn a_process_with_a_page_ardia_doesnt_know_is_kept() {
+    let closing = Closing::new(None);
+    let engine = &closing.world.engine;
+    let own = engine.tab_info(closing.page).unwrap().tab_id;
+    engine.set_service_handler("ac_tasks_list", move |_, _| {
+        let tasks = [own, own + 1_000]
+            .map(|tab| json!({ "type": "renderer", "pid": PAGE_PROCESS, "tabIds": [tab] }));
+        Ok(json!({ "tasks": tasks }))
+    });
+    closing.take(Step::TimePasses);
+    assert!(!closing.open());
+    assert_eq!(ended(), Vec::<u32>::new());
+}
+
+#[test]
 fn a_process_is_really_ended() {
     let (program, arguments) = if cfg!(windows) {
         ("ping", ["-n", "60", "127.0.0.1"].as_slice())

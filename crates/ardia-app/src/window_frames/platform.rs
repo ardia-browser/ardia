@@ -19,6 +19,7 @@ use crate::window_frames::{
 };
 
 const PLACES_FILE: &str = "window-places.json";
+const X11_COMPOSITOR: &str = "X11";
 
 #[derive(Default)]
 struct Places {
@@ -126,6 +127,21 @@ pub fn saved_utility_placement(
     })
 }
 
+fn note_utility(path: &Path, key: &'static str, frame: Frame) {
+    PLACES.with_borrow_mut(|folders| {
+        let places = folders.entry(path.to_owned()).or_default();
+        places.unsaved.insert(key, frame);
+    });
+}
+
+fn drop_utility(path: &Path, key: &'static str) {
+    PLACES.with_borrow_mut(|folders| {
+        if let Some(places) = folders.get_mut(path) {
+            places.unsaved.remove(key);
+        }
+    });
+}
+
 pub fn remember_utility_frame(
     window: &mut Window,
     kind: UtilityWindowKind,
@@ -140,27 +156,49 @@ pub fn remember_utility_frame(
     };
     let path = dir.join(PLACES_FILE);
     let mut last = saved_frame::placement(window.window_bounds());
+    let x11 = cx.compositor_name() == X11_COMPOSITOR;
     cx.new(|cx: &mut Context<Option<Task<()>>>| {
         let lives_with_the_window = cx.entity();
         cx.on_release(|_, _| flush_utilities()).detach();
         cx.observe_window_bounds(window, move |save_later, window, cx| {
             let _ = &lives_with_the_window;
-            if !window.is_visible() || window.is_fullscreen() {
+            if !window.is_visible() {
+                return;
+            }
+            if window.is_fullscreen() {
+                last = None;
+                *save_later = None;
+                drop_utility(&path, key);
                 return;
             }
             let placed = saved_frame::placement(window.window_bounds());
             let Some((frame, false)) = placed else {
+                last = None;
+                *save_later = None;
+                drop_utility(&path, key);
                 return;
             };
             if std::mem::replace(&mut last, placed) == placed {
                 return;
             }
-            PLACES.with_borrow_mut(|folders| {
-                let places = folders.entry(path.clone()).or_default();
-                places.unsaved.insert(key, frame);
-            });
+            note_utility(&path, key, frame);
+            let path = path.clone();
+            let handle = window.window_handle();
             *save_later = Some(cx.spawn(async move |_, cx| {
                 cx.background_executor().timer(AUX_FRAME_SAVE_DELAY).await;
+                if x11 {
+                    let _ = cx.update_window(handle, |_, window, _| {
+                        window.confirm_window_bounds();
+                        if !window.is_visible() || window.is_fullscreen() {
+                            drop_utility(&path, key);
+                            return;
+                        }
+                        match saved_frame::placement(window.window_bounds()) {
+                            Some((frame, false)) => note_utility(&path, key, frame),
+                            _ => drop_utility(&path, key),
+                        }
+                    });
+                }
                 flush_utilities();
             }));
         })

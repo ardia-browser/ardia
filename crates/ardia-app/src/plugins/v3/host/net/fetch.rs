@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::super::process::decode;
 use super::{
     DEFAULT_TIMEOUT, Handle, MAX_BODY_BYTES, MAX_TIMEOUT, MODULE, Open, PluginCtx, STOPPED,
-    client_builder, header_list,
+    header_list, shared_client,
 };
 
 pub(super) struct FetchInit {
@@ -115,12 +115,10 @@ pub(super) fn run_fetch(
                 .enable_all()
                 .build()
                 .map_err(|error| format!("the request couldn't be made ({error})"))?;
-            let client = client_builder(init.timeout)
-                .build()
-                .map_err(|error| format!("the request couldn't be made ({error})"))?;
+            let client = shared_client()?;
             let method = reqwest::Method::from_bytes(init.method.as_bytes())
                 .map_err(|_| "the method isn't valid".to_owned())?;
-            let mut request = client.request(method, url);
+            let mut request = client.request(method, url).timeout(init.timeout);
             for (name, value) in &init.headers {
                 request = request.header(name.as_str(), value.as_str());
             }

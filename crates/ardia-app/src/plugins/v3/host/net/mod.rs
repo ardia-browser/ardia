@@ -225,11 +225,28 @@ fn header_list(value: Option<&Value>) -> Result<Vec<(String, String)>, String> {
     }
 }
 
+#[cfg(test)]
 fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .use_rustls_tls()
         .timeout(timeout)
         .redirect_policy(crate::net::redirects::policy())
+}
+
+fn shared_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .use_rustls_tls()
+                .pool_max_idle_per_host(0)
+                .redirect_policy(crate::net::redirects::policy())
+                .build()
+                .map_err(|error| format!("the request couldn't be made ({error})"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn checked_url(raw: &str, schemes: &[&str]) -> Result<url::Url, String> {

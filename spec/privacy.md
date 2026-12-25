@@ -115,10 +115,10 @@ document. The Incognito rules below are the same.
 
 ### Closed tabs when history is deleted
 
-- When a person deletes history on the desktop (Clear Browsing Data, Remove from History, the history page or the
-  `ardia` command, or a deletion that arrives through sync), the same pages leave Recently Closed, Recently Cleaned,
-  recently deleted groups, Undo and Reopen Closed Tab. A closed window or group keeps its other pages. Open tabs stay
-  open. Pages that only got too old for the history stay in these lists.
+- When a person deletes history on the desktop (Clear Browsing Data, Remove from History, the history page, the
+  `ardia` command, an extension or Chromium's own settings, or a deletion that arrives through sync), the same pages
+  leave Recently Closed, Recently Cleaned, recently deleted groups, Undo and Reopen Closed Tab. A closed window or group
+  keeps its other pages. Open tabs stay open. Pages that only got too old for the history stay in these lists.
 - A time range goes by the page's last visit in the history, not by the visit in the closed tab itself. A page that was
   closed twice therefore leaves both times. If the history doesn't know the page, the time its tab was last shown counts,
   or else the time it was closed.
@@ -133,7 +133,8 @@ document. The Incognito rules below are the same.
   - Older copies of the session that Ardia keeps on this computer in case the newest can't be read, and `pins-backup.json`
     with its copies. A pin that is set to keep its last page, or that has no pinned address, is kept there with the page
     it was on (#15905, #15906).
-  - Pages an extension deletes, or that are deleted in Chromium's own settings (#15907).
+  - An extension's deletion that names certain addresses within a time range (#15907), and any deletion from an engine
+    that doesn't say whether it was an expiration.
   - The Back list of a closed WebKit tab when a single page is deleted (#15908).
   - The addresses in the list of downloads (#15934).
   - A page deleted on another device that this computer's own history doesn't know (#15996).

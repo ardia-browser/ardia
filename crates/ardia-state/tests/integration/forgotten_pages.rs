@@ -209,6 +209,40 @@ fn a_range_goes_by_the_last_visit_and_else_by_when_the_tab_was_last_shown() {
 }
 
 #[test]
+fn a_page_the_history_doesnt_know_and_that_was_shown_after_the_range_stays() {
+    let mut w = World::new();
+    w.open();
+    let now = w.now;
+    let shown = |name: &str, at: Millis| {
+        let mut entry = tab(name, "default");
+        entry.tab.last_active_at = Some(at);
+        entry.closed_at = now + 10 * HOUR;
+        entry
+    };
+    w.state.closed = Arc::new(ClosedLists {
+        tabs: vec![
+            shown("inside", now - HOUR / 2),
+            shown("after", now + HOUR),
+            shown("before", now - 3 * HOUR),
+        ],
+        ..ClosedLists::default()
+    });
+    let removed = Removed::Visited {
+        since: Some(now - HOUR),
+        until: now,
+        before: None,
+    };
+    let profile = ProfileId::new("default");
+    assert!(forget_removed_pages(
+        &mut w.state,
+        &profile,
+        removed,
+        &|_| true
+    ));
+    assert_eq!(listed(&w), ["AFTER", "BEFORE"]);
+}
+
+#[test]
 fn pages_that_got_too_old_other_profiles_and_blank_tabs_lose_nothing() {
     let mut w = world(false);
     w.act(Action::RecordVisit {

@@ -6,7 +6,9 @@ use std::time::Instant;
 
 use ardia_engine::{EngineError, EngineResult, ServiceEvent, Services};
 use ardia_state::actions::Action;
+use ardia_state::closed::Removed;
 use ardia_state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, same_entry};
+use ardia_state::model::Millis;
 use ardia_state::store::ReplaceLibraryOutcome;
 use ardia_state::{BrowserState, ProfileId};
 use serde::Deserialize;
@@ -162,6 +164,19 @@ pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
         .rsplit_once(['/', '\\'])
         .map_or(trimmed, |(_, folder)| folder);
     if folder.is_empty() { "Default" } else { folder }
+}
+
+fn deleted_range(change: &Value) -> Option<(Option<Millis>, Millis)> {
+    let from = change.get("from")?.as_f64()?;
+    let to = match change.get("to") {
+        None => None,
+        Some(to) => Some(to.as_f64()?),
+    };
+    if !from.is_finite() || to.is_some_and(|to| !to.is_finite() || to < from) {
+        return None;
+    }
+    let since = (from > 0.0 || to.is_some()).then_some(from.max(0.0) as Millis);
+    Some((since, to.map_or(Millis::MAX, |to| to as Millis)))
 }
 
 fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
@@ -513,14 +528,22 @@ impl AppCoordinator {
         };
         let mut reload = false;
         let mut urls = HashSet::<&str>::new();
+        let mut by_person = Vec::<&str>::new();
+        let mut ranges = Vec::<(Option<Millis>, Millis)>::new();
         for change in changes {
             if change.get("kind").and_then(Value::as_str) != Some("deleted") {
                 continue;
             }
+            let explicit = change.get("expired").and_then(Value::as_bool) == Some(false);
             if change.get("all").and_then(Value::as_bool) == Some(true) {
                 reload = true;
+                ranges.extend(explicit.then(|| deleted_range(change)).flatten());
             } else if let Some(rows) = change.get("urls").and_then(Value::as_array) {
-                urls.extend(rows.iter().filter_map(Value::as_str));
+                let rows = rows.iter().filter_map(Value::as_str);
+                urls.extend(rows.clone());
+                if explicit {
+                    by_person.extend(rows);
+                }
             }
         }
         if !reload && urls.is_empty() {
@@ -530,6 +553,24 @@ impl AppCoordinator {
         let owners = owners_of(&state, event_profile_folder(event));
         if owners.is_empty() {
             return;
+        }
+        let mut engines = HashSet::new();
+        for profile in owners
+            .iter()
+            .filter(|profile| engines.insert(state.engine_profile(profile)))
+        {
+            if !by_person.is_empty() {
+                let pages: Vec<String> = by_person.iter().map(|url| (*url).to_owned()).collect();
+                self.forget_closed_pages(profile, Removed::Pages(&pages));
+            }
+            for (since, until) in &ranges {
+                let removed = Removed::Visited {
+                    since: *since,
+                    until: *until,
+                    before: None,
+                };
+                self.forget_closed_pages(profile, removed);
+            }
         }
         for profile in &owners {
             self.forget_pages_before(profile, |page| {
@@ -782,6 +823,119 @@ mod tests {
         let state = app.store.snapshot();
         assert!(state.history_of(&profile).unwrap().get(gone).is_none());
         assert_eq!(state.closed.tabs.len(), 1);
+    }
+
+    fn closed_page_app(urls: &[&str]) -> (Arc<AppCoordinator>, ProfileId) {
+        let (app, profile, _) = history_app();
+        let mut history = History::default();
+        for url in urls {
+            history.record_visit(url, "", None, 10_000);
+        }
+        app.store.edit(|state| {
+            let mut next = state.clone();
+            let engine = state.engine_profile(&profile);
+            Arc::make_mut(&mut next.history).insert(engine, Arc::new(history.clone()));
+            for (n, url) in urls.iter().enumerate() {
+                Arc::make_mut(&mut next.closed).tabs.push(
+                    serde_json::from_value(json!({
+                        "id": format!("c{n}"), "tabId": format!("t{n}"), "closedAt": 20_000,
+                        "tab": { "url": url, "profileId": profile.as_str() }
+                    }))
+                    .unwrap(),
+                );
+            }
+            Some((next, ()))
+        });
+        (app, profile)
+    }
+
+    fn deleted(app: &AppCoordinator, change: Value) {
+        app.engine_history_changed(&ServiceEvent {
+            topic: "history.changed".into(),
+            profile: Some("Default".into()),
+            off_the_record: false,
+            payload: json!({ "changes": [change] }),
+        });
+    }
+
+    #[test]
+    fn a_page_deleted_on_purpose_leaves_the_closed_tabs_but_an_expired_or_unlabelled_one_doesnt() {
+        let gone = "https://gone.example/";
+        for (flag, left) in [
+            (json!(false), 0),
+            (json!(true), 1),
+            (json!("false"), 1),
+            (Value::Null, 1),
+        ] {
+            let (app, _) = closed_page_app(&[gone]);
+            let mut change = json!({"kind":"deleted","all":false,"urls":[gone]});
+            if !flag.is_null() {
+                change["expired"] = flag;
+            }
+            deleted(&app, change);
+            assert_eq!(app.store.snapshot().closed.tabs.len(), left);
+        }
+    }
+
+    #[test]
+    fn a_range_deleted_on_purpose_goes_by_the_last_visit_and_needs_both_ends_to_be_numbers() {
+        let a = "https://a.example/";
+        let b = "https://b.example/";
+        let ranged = |extra: Value| {
+            let (app, _) = closed_page_app(&[a, b]);
+            let mut history = History::default();
+            history.record_visit(a, "", None, 10_000);
+            history.record_visit(b, "", None, 50_000);
+            app.store.edit(|state| {
+                let mut next = state.clone();
+                let engine = state.engine_profile(&state.profile_order[0]);
+                Arc::make_mut(&mut next.history).insert(engine, Arc::new(history.clone()));
+                Some((next, ()))
+            });
+            let mut change = json!({"kind":"deleted","all":true,"urls":[],"expired":false});
+            for (key, value) in extra.as_object().unwrap() {
+                change[key] = value.clone();
+            }
+            deleted(&app, change);
+            app.store.snapshot().closed.tabs.len()
+        };
+        assert_eq!(ranged(json!({"from": 5_000.0, "to": 20_000.0})), 1);
+        assert_eq!(ranged(json!({"from": 0.0})), 0);
+        assert_eq!(ranged(json!({"from": 5_000.0})), 0);
+        assert_eq!(ranged(json!({})), 2);
+        assert_eq!(ranged(json!({"from": "5000"})), 2);
+        assert_eq!(ranged(json!({"from": 5_000.0, "to": "x"})), 2);
+        assert_eq!(ranged(json!({"from": 30_000.0, "to": 20_000.0})), 2);
+    }
+
+    #[test]
+    fn an_expired_range_and_an_unlabelled_everything_leave_the_closed_tabs() {
+        let gone = "https://gone.example/";
+        for change in [
+            json!({"kind":"deleted","all":true,"urls":[],"expired":true,"from":0.0}),
+            json!({"kind":"deleted","all":true,"urls":[]}),
+        ] {
+            let (app, _) = closed_page_app(&[gone]);
+            deleted(&app, change);
+            assert_eq!(app.store.snapshot().closed.tabs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn handling_the_same_deletion_twice_changes_nothing_more() {
+        let (a, b) = ("https://a.example/", "https://b.example/");
+        let (app, _) = closed_page_app(&[a, b]);
+        let change = json!({"kind":"deleted","all":false,"expired":false,"urls":[a]});
+        deleted(&app, change.clone());
+        let once = app.store.snapshot().closed.tabs.clone();
+        deleted(&app, change);
+        let twice = app.store.snapshot().closed.tabs.clone();
+        assert_eq!(once.len(), 1);
+        assert_eq!(
+            once.iter().map(|c| &c.id).collect::<Vec<_>>(),
+            twice.iter().map(|c| &c.id).collect::<Vec<_>>()
+        );
+        assert_eq!(once[0].tab.url, b);
     }
 
     #[test]

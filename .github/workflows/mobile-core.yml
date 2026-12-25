@@ -524,16 +524,29 @@ jobs:
           (
             set -euo pipefail
             trap 'xcrun simctl shutdown "$SIM_DEVICE" >/dev/null 2>&1 || true' EXIT
-            xcrun simctl bootstatus "$SIM_DEVICE" -b
+            cache=(COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=512)
+            core=(-scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$half" "${cache[@]}")
+            runtime=(-scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" "${cache[@]}")
             if [ "${RUN_MOBILE_CORE_TESTS:-true}" = true ]; then
               (
                 cd packages/mobile-core
-                xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=512
+                xcodebuild build-for-testing "${core[@]}"
               )
             fi
             (
               cd apps/iphone/ArdiaRuntime
-              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=512
+              xcodebuild build-for-testing "${runtime[@]}"
+            )
+            xcrun simctl bootstatus "$SIM_DEVICE" -b
+            if [ "${RUN_MOBILE_CORE_TESTS:-true}" = true ]; then
+              (
+                cd packages/mobile-core
+                xcodebuild test-without-building "${core[@]}"
+              )
+            fi
+            (
+              cd apps/iphone/ArdiaRuntime
+              xcodebuild test-without-building "${runtime[@]}"
             )
           ) >"$sim_log" 2>&1 &
           pid_sim=$!

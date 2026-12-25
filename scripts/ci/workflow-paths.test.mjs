@@ -4783,7 +4783,7 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(simStep.run.includes("ARDIA_SKIP_CONTENT_RULES=1 xcodebuild build"));
   assert.ok(simStep.run.includes('xcrun simctl bootstatus "$SIM_DEVICE" -b'));
   assert.ok(simStep.run.includes('xcrun simctl shutdown "$SIM_DEVICE"'));
-  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=512/g) ?? []).length, 3);
+  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=512/g) ?? []).length, 2);
   assert.ok(repoFile("apps/iphone/scripts/release-ios").includes("COMPILATION_CACHE_LIMIT_SIZE=2048"));
   const cargoToml = repoFile("Cargo.toml");
   assert.match(cargoToml, /\[profile\.mobile-ci\]\ninherits = "release"\nopt-level = 0\nlto = false\ncodegen-units = 64\ndebug = 0\npanic = "unwind"\n\n\[profile\.mobile-ci\.package\."\*"]\nopt-level = 1/);
@@ -5493,7 +5493,7 @@ test("mobile-core cas-key produces daily prefix and zero-padded 4-hour UTC windo
   assert.equal(nextDay.window, "00");
 });
 
-test("mobile-core runs the simulator tests beside the app build, boots and shuts down the simulator, and fails when either fails", (t) => {
+test("mobile-core compiles the simulator tests while the simulator boots and beside the app build, and fails when any part fails", (t) => {
   const simStep = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps.find(
     (step) => step.name === "Simulator tests and app build",
   );
@@ -5519,10 +5519,10 @@ test("mobile-core runs the simulator tests beside the app build, boots and shuts
       '    if [ "$prev" = -jobs ]; then jobs="$arg"; fi',
       '    prev="$arg"',
       '  done',
-      '  printf "start:%s:j=%s:skip=%s\\n" "$scheme" "$jobs" "${ARDIA_SKIP_CONTENT_RULES:-0}" >> "$EVENTS"',
+      '  printf "start:%s:%s:j=%s:skip=%s\\n" "$1" "$scheme" "$jobs" "${ARDIA_SKIP_CONTENT_RULES:-0}" >> "$EVENTS"',
       '  sleep 0.05',
-      '  printf "end:%s\\n" "$scheme" >> "$EVENTS"',
-      '  if [ "${FAIL_SCHEME:-}" = "$scheme" ]; then echo "failed $scheme"; return 1; fi',
+      '  printf "end:%s:%s\\n" "$1" "$scheme" >> "$EVENTS"',
+      '  if [ "${FAIL:-}" = "$1:$scheme" ]; then echo "failed $scheme"; return 1; fi',
       '}',
     ].join("\n");
     const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${simStep.run}`], {
@@ -5549,23 +5549,31 @@ test("mobile-core runs the simulator tests beside the app build, boots and shuts
   assert.equal(full.res.status, 0, full.res.stdout + full.res.stderr);
   assert.ok(full.events.includes("xcrun:simctl bootstatus SIM-1 -b"));
   assert.ok(full.events.includes("xcrun:simctl shutdown SIM-1"));
-  assert.ok(full.events.includes("start:ArdiaMobileCore:j=3:skip=0"));
-  assert.ok(full.events.includes("start:ArdiaRuntime:j=3:skip=0"));
-  assert.ok(full.events.includes("start:Ardia:j=3:skip=1"));
-  assert.ok(full.events.indexOf("xcrun:simctl bootstatus SIM-1 -b") < full.events.indexOf("start:ArdiaMobileCore:j=3:skip=0"));
-  assert.ok(full.events.indexOf("end:ArdiaRuntime") < full.events.indexOf("xcrun:simctl shutdown SIM-1"));
+  assert.ok(full.events.includes("start:build:Ardia:j=3:skip=1"));
+  const boot = full.events.indexOf("xcrun:simctl bootstatus SIM-1 -b");
+  const shutdown = full.events.indexOf("xcrun:simctl shutdown SIM-1");
+  for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
+    const built = full.events.indexOf(`end:build-for-testing:${scheme}`);
+    const tested = full.events.indexOf(`start:test-without-building:${scheme}:j=3:skip=0`);
+    assert.ok(full.events.includes(`start:build-for-testing:${scheme}:j=3:skip=0`));
+    assert.ok(built >= 0 && built < boot && boot < tested && tested < shutdown, `${scheme}: ${full.events}`);
+  }
 
   const swiftOnly = runCase({ RUN_MOBILE_CORE_TESTS: "false" });
   assert.equal(swiftOnly.res.status, 0, swiftOnly.res.stdout + swiftOnly.res.stderr);
   assert.ok(!swiftOnly.events.some((line) => line.includes("ArdiaMobileCore")));
-  assert.ok(swiftOnly.events.includes("end:ArdiaRuntime") && swiftOnly.events.includes("end:Ardia"));
+  assert.ok(swiftOnly.events.includes("end:test-without-building:ArdiaRuntime") && swiftOnly.events.includes("end:build:Ardia"));
 
-  const failSim = runCase({ FAIL_SCHEME: "ArdiaRuntime" });
-  assert.notEqual(failSim.res.status, 0);
-  assert.ok(failSim.events.includes("xcrun:simctl shutdown SIM-1"));
-  assert.ok(failSim.events.includes("end:Ardia"));
+  for (const scheme of ["ArdiaMobileCore", "ArdiaRuntime"]) {
+    for (const action of ["build-for-testing", "test-without-building"]) {
+      const failSim = runCase({ FAIL: `${action}:${scheme}` });
+      assert.notEqual(failSim.res.status, 0, `${action} ${scheme}`);
+      assert.ok(failSim.events.includes("xcrun:simctl shutdown SIM-1"));
+      assert.ok(failSim.events.includes("end:build:Ardia"));
+    }
+  }
 
-  const failApp = runCase({ FAIL_SCHEME: "Ardia" });
+  const failApp = runCase({ FAIL: "build:Ardia" });
   assert.notEqual(failApp.res.status, 0);
 });
 

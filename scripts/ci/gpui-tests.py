@@ -220,6 +220,7 @@ FIXED_WAITS = (
     ("control_events::tests::a_batch_waiting_on_a_hook_", 170),
     ("control_events::tests::a_link_held_for_its_batch_", 170),
     ("control_events::tests::a_link_waiting_on_", 170),
+    ("control_events::regressions::a_newer_typed_navigation_is_never_overwritten_by_an_older_answer", 170),
     ("platform::backend::system_state::tests::memory_pressure_still_arrives_", 340),
     ("hosted_desktop::tests::nothing_starts_after_a_quit_", 340),
     ("pin_handoff::open_in_split_view_splits_the_clicked_pin_", 340),

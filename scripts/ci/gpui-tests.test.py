@@ -1950,14 +1950,15 @@ class RunnerTest(unittest.TestCase):
     def test_every_linux_test_built_on_a_fixed_wait_runs_in_a_waiting_lane(self):
         source = gpui.REPO / "crates/ardia-app/src"
         idle = r"\b(?:blocked_and_idle|blocked_and_idle_on|left_without_pages)\("
-        hook = r"wait_for\(&buffer, &app, \|_\| false\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
+        hook = r"wait_for\((?:&buffer, &app|Duration::from_millis\(\d+\)), \|_\| false\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
         for path, module, waits, least in (
             ("content_blocker/mod.rs", "content_blocker::tests::", idle, 10),
             ("content_blocker/tests/adopted_pages.rs", "content_blocker::tests::adopted_pages::", idle, 3),
             ("control_events.rs", "control_events::tests::", hook, 3),
+            ("control_events/regressions.rs", "control_events::regressions::", hook, 1),
         ):
             bodies = re.findall(
-                r"^( *)#\[test\]\n(?: *#\[.*\n)*\1fn (\w+)\(\)[^{]*\{\n(.*?)^\1\}", (source / path).read_text(), re.MULTILINE | re.DOTALL,
+                r"^( *)#\[test\]\n(?: *#\[[^\n]*\n)*\1fn (\w+)\(\)[^{]*\{\n(.*?)^\1\}", (source / path).read_text(), re.MULTILINE | re.DOTALL,
             )
             names = [module + name for _, name, body in bodies if re.search(waits, body)]
             self.assertGreaterEqual(len(names), least, path)

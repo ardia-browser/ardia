@@ -120,7 +120,7 @@ pub(super) fn check(before: &BrowserState, step: &Step, after: &BrowserState) {
                 assert_entries_kept(before, after);
                 assert_pages_kept(before, after);
                 assert_new_entries(before, after);
-                if matches!(action.as_ref(), Action::ActivateTab { .. }) {
+                if !matches!(action.as_ref(), Action::SleepTabs { .. }) {
                     assert_replaced_pages_kept(before, after);
                 }
             }

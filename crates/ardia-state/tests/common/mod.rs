@@ -208,23 +208,7 @@ fn other_copies<'a>(s: &'a BrowserState, tab: &'a Tab) -> impl Iterator<Item = &
     })
 }
 
-fn closed_asleep_while_open_elsewhere(before: &BrowserState, action: &Action, tab: &Tab) -> bool {
-    let closes = match action {
-        Action::CloseTabs { tabs, .. } => tabs.contains(&tab.id),
-        Action::ReplaceSplitPane { pane, .. } => *pane == tab.id,
-        _ => false,
-    };
-    closes
-        && !tab.page.has_page()
-        && other_copies(before, tab).any(|t| t.page.has_page() && t.url != tab.url)
-}
-
-fn known_fault(
-    before: &BrowserState,
-    action: &Action,
-    after: &BrowserState,
-    tab: &Tab,
-) -> Option<&'static str> {
+fn known_fault(before: &BrowserState, after: &BrowserState, tab: &Tab) -> Option<&'static str> {
     let shares_tabs = before.settings.share_tabs_across_windows;
     let window_closed = !after.windows.contains_key(tab.window_id.as_str());
     let stays_open = |t: &Tab| {
@@ -240,9 +224,6 @@ fn known_fault(
         return left_out.then_some("#16043");
     }
     if window_closed {
-        if closed_asleep_while_open_elsewhere(before, action, tab) {
-            return Some("#16026");
-        }
         let pins_stay = before.tabs.values().any(|t| {
             stays_open(t)
                 && t.profile_id == tab.profile_id
@@ -307,11 +288,7 @@ fn known_replacement(
     if reopened_in_place(before, action, was, now) {
         return Some("#15912");
     }
-    let home = now.pinned_url.as_ref().or(was.pinned_url.as_ref());
-    if !home.is_some_and(|home| same_address(home, &now.url)) {
-        return None;
-    }
-    closed_asleep_while_open_elsewhere(before, action, was).then_some("#16026")
+    None
 }
 
 fn asked_for(before: &BrowserState, action: &Action, was: &Tab, now: &Tab) -> bool {
@@ -346,9 +323,9 @@ fn replaced_pages(
             || closed.any(|c| {
                 let listed_id = c.tab_id.as_ref().map(TabId::as_str);
                 let listed_pin = c.pin_key.as_deref().or(listed_id);
-                (c.closed_at == now
-                    || listed_pin == Some(tab.pin_key())
-                    || listed_id == Some(tab.id.as_str()))
+                let its_tab = c.tab_id.as_ref().and_then(|id| after.tabs.get(id));
+                let opens_in_the_pin = c.pinned_tile && its_tab.is_some_and(|t| t.is_pinned());
+                (c.closed_at == now || (listed_pin == Some(tab.pin_key()) && !opens_in_the_pin))
                     && same_page(&c.tab.profile_id, &c.tab.url)
             })
             || parked.is_some_and(|park| {
@@ -480,7 +457,7 @@ pub fn lost_pages(
         })
         .filter(|tab| !page_kept(tab))
         .filter(|tab| !forgets_on_purpose(action, tab) && !shown_in_new_window_profile(tab))
-        .map(|tab| (tab.id.clone(), known_fault(before, action, after, tab)))
+        .map(|tab| (tab.id.clone(), known_fault(before, after, tab)))
         .chain(replaced_pages(before, action, after, now))
         .collect()
 }

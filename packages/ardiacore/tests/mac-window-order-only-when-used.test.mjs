@@ -106,7 +106,7 @@ struct WindowHost {
 std::vector<WindowHost*> WindowHost::all;
 ${front}
 int main() {
-  int cases = 0, wrong = 0, needless = 0, silent = 0;
+  int cases = 0, wrong = 0, needless = 0, silent = 0, partial = 0, misplaced = 0;
   for (int count = 0; count <= 4; count++) {
     int kinds = 1;
     for (int i = 0; i < count; i++) kinds *= 4;
@@ -135,15 +135,31 @@ int main() {
         wrong += FrontWindowShowingPages() != expected;
         needless += showing < 2 && asked;
         silent += showing > 1 && !asked;
+        for (int left_out = 1; left_out < 1 << count; left_out++) {
+          NSMutableArray* some = [NSMutableArray new];
+          WindowHost* first = nullptr;
+          for (int place : places) {
+            if (showing == 1 && ShowsPages(&hosts[place])) first = &hosts[place];
+            if (left_out >> place & 1) continue;
+            [some addObject:hosts[place].window];
+            if (!first && ShowsPages(&hosts[place])) first = &hosts[place];
+          }
+          order = some;
+          partial++;
+          misplaced += FrontWindowShowingPages() != first;
+        }
       } while (std::next_permutation(places.begin(), places.end()));
     }
   }
-  printf("%d %d %d %d", cases, wrong, needless, silent);
+  printf("%d %d %d %d %d %d", cases, wrong, needless, silent, partial, misplaced);
 }
 `;
 
 test("a page without a window finds the front window, and asks for the order only when several show pages", macOnly, () => {
   assert.notEqual(always, front);
-  assert.equal(run(windows(front)), "6565 0 0 0", "cases, wrong windows, needless questions, questions left out");
-  assert.match(run(windows(always)), /^6565 0 [1-9]\d* 0$/, "asking every time finds the same windows");
+  const [cases, wrong, needless, silent, partial, misplaced] = run(windows(front)).split(" ").map(Number);
+  assert.deepEqual({ cases, wrong, needless, silent }, { cases: 6565, wrong: 0, needless: 0, silent: 0 });
+  assert.ok(partial > cases);
+  assert.equal(misplaced, 0, "windows missing from the order: a single window is still found, and with several the first one listed");
+  assert.match(run(windows(always)), /^6565 0 [1-9]\d* 0 /, "asking every time finds the same windows");
 });

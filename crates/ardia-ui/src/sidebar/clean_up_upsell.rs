@@ -1,3 +1,4 @@
+use crate::primitives::tokens::typography::TextRole;
 use std::cell::Cell;
 
 use crate::scale::px;
@@ -7,19 +8,18 @@ use ardia_state::clean_up::{
 };
 use ardia_state::settings::SettingsPatch;
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    div, hsla, prelude::*,
+    AnyElement, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{CloseButton, CloseLook, PillButton, PillSize};
+use crate::primitives::controls::{ButtonKind, CloseButton, PushButton};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::{HAIRLINE, space};
 use crate::window::chrome::Chrome;
 
-pub const CARD_TOP: f32 = 10.0;
-pub const CARD_RADIUS: f32 = 12.0;
-pub const CARD_PAD: f32 = 10.0;
-pub const CARD_GAP: f32 = 6.0;
+pub const CARD_TOP: f32 = space::ML;
+pub const CARD_PAD: f32 = space::ML;
+pub const CARD_GAP: f32 = space::S;
 
 thread_local! {
     static DECLINED: Cell<bool> = const { Cell::new(false) };
@@ -28,14 +28,6 @@ thread_local! {
 
 pub fn shown_count(candidates: usize, wanted: bool, declined: bool) -> Option<usize> {
     (wanted && !declined && candidates >= UPSELL_MIN).then_some(candidates)
-}
-
-fn group_fill(dark: bool) -> (Hsla, Hsla) {
-    if dark {
-        (hsla(0., 0., 1., 0.10), hsla(0., 0., 1., 0.10))
-    } else {
-        (hsla(0., 0., 0., 0.05), hsla(0., 0., 0., 0.10))
-    }
 }
 
 fn decline(window: &mut gpui::Window) {
@@ -59,40 +51,45 @@ pub fn cleaned_message(count: usize) -> String {
     }
 }
 
-pub fn clean_up_messages(
-    window: &ardia_state::WindowId,
-    tabs: Vec<ardia_state::TabId>,
-) -> Vec<Msg> {
-    if tabs.is_empty() {
-        return Vec::new();
+fn cleaned_toast(window: &ardia_state::WindowId, closed: &[ardia_state::TabId]) -> Option<Action> {
+    if closed.is_empty() {
+        return None;
     }
     let undo = format!(
         "{UNDO_PREFIX}{}",
-        tabs.iter()
+        closed
+            .iter()
             .map(|t| t.as_str())
             .collect::<Vec<_>>()
             .join(",")
     );
     let mut toast = crate::popovers::toast::toast(
-        cleaned_message(tabs.len()),
+        cleaned_message(closed.len()),
         ardia_state::windows::ToastKind::Undo,
         Some(&undo),
         crate::sidebar::motion_clock::now_ms(),
     );
     toast.icon = Some("wand.and.stars".to_owned());
-    vec![
-        Msg::Store(Action::CleanUpTabs { tabs }),
-        Msg::Store(Action::PushToast {
-            window: window.clone(),
-            toast,
-        }),
-    ]
+    Some(Action::PushToast {
+        window: window.clone(),
+        toast,
+    })
 }
 
-pub fn clean_up_now(state: &ardia_state::BrowserState, window: &ardia_state::WindowId) -> Vec<Msg> {
+pub fn clean_up_now(host: &dyn crate::host::UiHost, window: &ardia_state::WindowId) {
+    let state = host.store().snapshot();
     let now = ardia_state::store::now_ms();
-    let tabs = clean_up_candidates(state, window.as_str(), inactive_after_ms(state), now);
-    clean_up_messages(window, tabs)
+    let unused = clean_up_candidates(&state, window.as_str(), inactive_after_ms(&state), now);
+    let mut tabs = host.tabs_safe_to_clean_up(unused);
+    if tabs.is_empty() {
+        return;
+    }
+    host.dispatch(Action::CleanUpTabs { tabs: tabs.clone() });
+    let after = host.store().snapshot();
+    tabs.retain(|tab| after.tab(tab.as_str()).is_none());
+    if let Some(toast) = cleaned_toast(window, &tabs) {
+        host.dispatch(toast);
+    }
 }
 
 pub fn can_undo(state: &ardia_state::BrowserState, arg: &str) -> bool {
@@ -195,8 +192,7 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
         ardia_telemetry::counts::count("clean_up_suggestion_shows");
     }
     let p = *c.p;
-    let (fill, stroke) = group_fill(c.look.dark);
-    let close_tabs = clean_up_messages(&c.window.id, candidates);
+    let (fill, stroke) = (p.group_fill, p.group_border);
     let daily = Msg::Store(Action::UpdateSettings {
         patch: SettingsPatch::new().set("cleanUpInactiveTabsAfterMinutes", DAILY_CLEAN_UP_MINUTES),
         from_sync: false,
@@ -206,16 +202,15 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
         from_sync: false,
     });
     let (now_emit, daily_emit, never_emit) = (c.emit.clone(), c.emit.clone(), c.emit.clone());
-    let once = close_tabs.clone();
     Some(
         div()
             .id("clean-up-upsell")
             .debug_selector(|| "clean-up-upsell".into())
             .mt(px(CARD_TOP))
             .p(px(CARD_PAD))
-            .rounded(px(CARD_RADIUS))
+            .rounded(px(ardia_theme::tokens::radius::card()))
             .bg(fill)
-            .border(px(0.5))
+            .border(px(HAIRLINE))
             .border_color(stroke)
             .flex()
             .flex_col()
@@ -236,17 +231,16 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                             .child(icon(Icon::Wand, 12.0, p.icon)),
                     )
                     .child(
-                        div()
+                        TextRole::SupportingStrong
+                            .apply(div())
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(crate::primitives::tokens::type_size::small()))
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
                             .child(SharedString::from(format!("{count} unused tabs"))),
                     )
                     .child(
-                        div().my(px(-4.0)).mr(px(-4.0)).child(
-                            CloseButton::new("clean-up-not-now", CloseLook::Panel, c.p)
+                        div().my(px(-space::XS)).mr(px(-space::XS)).child(
+                            CloseButton::new("clean-up-not-now", c.p)
                                 .tooltip("Not Now")
                                 .on_click(|_, window, _| {
                                     ardia_telemetry::counts::count("clean_up_suggestion_not_now");
@@ -269,46 +263,36 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                     .flex_col()
                     .gap(px(CARD_GAP))
                     .child(
-                        PillButton::new("clean-up-now", "Clean Up Now", c.p)
-                            .chip()
-                            .primary(true)
-                            .size(PillSize::M)
+                        PushButton::new("clean-up-now", "Clean Up Now", c.p)
+                            .kind(ButtonKind::Primary)
                             .on_click(move |_, window, cx| {
                                 ardia_telemetry::counts::count("clean_up_suggestion_once");
-                                send_all(&now_emit, once.clone(), window, cx);
+                                now_emit.send(Msg::CleanUpTabs, window, cx);
                                 decline(window);
                             }),
                     )
                     .child(
-                        PillButton::new("clean-up-daily", "Auto Clean Up", c.p)
-                            .chip()
-                            .size(PillSize::M)
-                            .on_click(move |_, window, cx| {
+                        PushButton::new("clean-up-daily", "Auto Clean Up", c.p).on_click(
+                            move |_, window, cx| {
                                 ardia_telemetry::counts::count("clean_up_suggestion_daily");
                                 send_all(
                                     &daily_emit,
-                                    std::iter::once(daily.clone())
-                                        .chain(close_tabs.iter().cloned())
-                                        .collect(),
+                                    vec![Msg::CleanUpTabs, daily.clone()],
                                     window,
                                     cx,
                                 );
-                            }),
+                            },
+                        ),
                     ),
             )
             .child(
-                div().flex().justify_center().mt(px(-2.0)).child(
-                    div()
-                        .id("clean-up-never")
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.text_tertiary)
-                        .hover(move |s| s.text_color(p.text_secondary))
-                        .cursor_pointer()
+                div().flex().justify_center().mt(px(-space::XXS)).child(
+                    PushButton::new("clean-up-never", "Don’t show again", c.p)
+                        .kind(ButtonKind::Link)
                         .on_click(move |_, window, cx| {
                             ardia_telemetry::counts::count("clean_up_suggestion_never_again");
                             send_all(&never_emit, vec![never.clone()], window, cx)
-                        })
-                        .child(crate::i18n::t("Don’t show again")),
+                        }),
                 ),
             )
             .into_any_element(),
@@ -332,14 +316,10 @@ mod tests {
         assert_eq!(cleaned_message(1), "Cleaned Up 1 Tab");
         assert_eq!(cleaned_message(3), "Cleaned Up 3 Tabs");
         let window = ardia_state::WindowId::new("w");
-        assert!(clean_up_messages(&window, Vec::new()).is_empty());
-        let msgs = clean_up_messages(
-            &window,
-            vec![ardia_state::TabId::new("a"), ardia_state::TabId::new("b")],
-        );
-        assert_eq!(msgs.len(), 2);
-        match &msgs[1] {
-            Msg::Store(Action::PushToast { toast, .. }) => {
+        assert!(cleaned_toast(&window, &[]).is_none());
+        let closed = [ardia_state::TabId::new("a"), ardia_state::TabId::new("b")];
+        match cleaned_toast(&window, &closed) {
+            Some(Action::PushToast { toast, .. }) => {
                 assert_eq!(toast.action.as_deref(), Some("undoCleanUp:a,b"));
                 assert_eq!(toast.message, "Cleaned Up 2 Tabs");
             }

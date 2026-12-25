@@ -3,12 +3,16 @@
 #include "ardia/core/ac_video_upscaling.h"
 
 #import <AppKit/AppKit.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <notify.h>
 
 #include <set>
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/task/thread_pool.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -23,6 +27,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/core/ac_power_reads.h"
 
 namespace ardiacore {
 
@@ -32,16 +37,39 @@ NSString* const kLittleArdiaWindow = @"ardia.window.small";
 
 struct Conditions {
   bool enabled = true;
+  PowerReads power;
+  std::optional<bool> test_on_battery;
   std::optional<bool> test_low_power;
   std::optional<bool> test_thermal_pressure;
   std::optional<bool> test_capturing;
   bool update_posted = false;
+  bool stopped = false;
+  std::optional<int> power_source_token;
+  NSMutableArray<id<NSObject>>* observers = nil;
   std::set<content::WebContents*> allowed;
 };
 
 Conditions& State() {
   static base::NoDestructor<Conditions> state;
   return *state;
+}
+
+std::optional<bool> ReadBatteryPower() {
+  CFTypeRef info = IOPSCopyPowerSourcesInfo();
+  if (!info) {
+    return std::nullopt;
+  }
+  CFStringRef source = IOPSGetProvidingPowerSourceType(info);
+  const bool on_battery = source && CFEqual(source, CFSTR(kIOPSBatteryPowerValue));
+  CFRelease(info);
+  return on_battery;
+}
+
+bool OnBattery() {
+  if (State().test_on_battery) {
+    return *State().test_on_battery;
+  }
+  return State().power.on_battery();
 }
 
 bool LowPower() {
@@ -149,10 +177,38 @@ content::WebContents* FocusedTab(WindowHost* host) {
   return contents;
 }
 
+void PowerAnswered(std::optional<bool> on_battery);
+
+void ReadPower() {
+  if (!State().power.Ask()) {
+    return;
+  }
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ReadBatteryPower), base::BindOnce(&PowerAnswered));
+}
+
+void PowerAnswered(std::optional<bool> on_battery) {
+  const bool asked_again = State().power.Answer(on_battery);
+  if (State().stopped) {
+    return;
+  }
+  if (asked_again) {
+    ReadPower();
+  }
+  VideoUpscalingInputsChanged();
+}
+
 void Update() {
   Conditions& state = State();
   state.update_posted = false;
-  const bool global = state.enabled && !LowPower() && !ThermalPressure() && NSApp.isActive;
+  if (state.stopped) {
+    return;
+  }
+  const bool global = state.enabled && !OnBattery() && !LowPower() &&
+                      !ThermalPressure() && NSApp.isActive;
   std::set<content::WebContents*> allowed;
   std::set<content::WebContents*> seen;
   for (WindowHost* host : WindowHost::All()) {
@@ -189,7 +245,7 @@ void VideoUpscalingInputsChanged() {
                                                  base::BindOnce(&VideoUpscalingInputsChanged));
     return;
   }
-  if (State().update_posted) {
+  if (State().stopped || State().update_posted) {
     return;
   }
   State().update_posted = true;
@@ -197,6 +253,22 @@ void VideoUpscalingInputsChanged() {
 }
 
 void StartVideoUpscaling() {
+  if (State().stopped) {
+    return;
+  }
+  int token;
+  const auto status = notify_register_dispatch(
+      kIOPSNotifyAnyPowerSource, &token, dispatch_get_main_queue(), ^(int) {
+        if (State().stopped) {
+          return;
+        }
+        ReadPower();
+      });
+  if (status == NOTIFY_STATUS_OK) {
+    State().power_source_token = token;
+  }
+  ReadPower();
+  State().observers = [NSMutableArray array];
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
   for (NSNotificationName name : @[
          NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
@@ -207,14 +279,27 @@ void StartVideoUpscaling() {
          NSProcessInfoPowerStateDidChangeNotification,
          NSProcessInfoThermalStateDidChangeNotification
        ]) {
-    [center addObserverForName:name
-                        object:nil
-                         queue:nil
-                    usingBlock:^(NSNotification*) {
-                      VideoUpscalingInputsChanged();
-                    }];
+    [State().observers addObject:[center addObserverForName:name
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification*) {
+                                                   VideoUpscalingInputsChanged();
+                                                 }]];
   }
   VideoUpscalingInputsChanged();
+}
+
+void StopVideoUpscaling() {
+  Conditions& state = State();
+  state.stopped = true;
+  if (state.power_source_token) {
+    notify_cancel(*state.power_source_token);
+    state.power_source_token.reset();
+  }
+  for (id<NSObject> observer in state.observers) {
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+  }
+  state.observers = nil;
 }
 
 void SetVideoUpscalingEnabled(bool enabled) {
@@ -225,12 +310,14 @@ void SetVideoUpscalingEnabled(bool enabled) {
   VideoUpscalingInputsChanged();
 }
 
-void SetVideoUpscalingTestConditions(std::optional<bool> low_power,
+void SetVideoUpscalingTestConditions(std::optional<bool> on_battery,
+                                     std::optional<bool> low_power,
                                      std::optional<bool> thermal_pressure,
                                      std::optional<bool> capturing) {
   if (!BackgroundInstance() || !TestInstance()) {
     return;
   }
+  State().test_on_battery = on_battery;
   State().test_low_power = low_power;
   State().test_thermal_pressure = thermal_pressure;
   State().test_capturing = capturing;
@@ -271,6 +358,7 @@ NSDictionary* VideoUpscalingState() {
   return @{
     @"windows" : windows,
     @"enabled" : @(State().enabled),
+    @"onBattery" : @(OnBattery()),
     @"lowPower" : @(LowPower()),
     @"thermalPressure" : @(ThermalPressure()),
     @"appActive" : @(NSApp.isActive),

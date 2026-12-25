@@ -6,6 +6,9 @@ use serde_json::Value;
 use crate::color::RgbaColor;
 use crate::tokens::{self, ColorRoles};
 
+mod schema;
+pub use schema::theme_schema;
+
 pub const THEME_KEYS: [&str; 6] = ["dark", "light", "type", "metrics", "layout", "icons"];
 pub const COLOR_RULE: &str = "a colour (#RGB, #RRGGBB, #RRGGBBAA, or rgb or rgba with r, g, b from 0 to 255 and a from 0 to 1)";
 
@@ -122,6 +125,7 @@ fn slot<'a>(roles: &'a mut ColorRoles, name: &str) -> Option<Slot<'a>> {
         "destructive" => Slot::Color(&mut roles.destructive),
         "warning" => Slot::Color(&mut roles.warning),
         "success" => Slot::Color(&mut roles.success),
+        "done" => Slot::Color(&mut roles.done),
         "searchFlash" => Slot::Color(&mut roles.search_flash),
         "badgeFill" => Slot::Color(&mut roles.badge_fill),
         "chipFill" => Slot::Color(&mut roles.chip_fill),
@@ -360,6 +364,12 @@ pub fn set_base_theme(theme: Option<ThemeRoles>) -> bool {
 thread_local! {
     static BASE_HERE: std::cell::RefCell<Vec<Option<Arc<Base>>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static REVISION_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn bump_revision_here() {
+    let _ = REVISION_HERE.try_with(|here| here.set(here.get().wrapping_add(1)));
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -372,7 +382,7 @@ pub struct BaseThemeHere {
 impl Drop for BaseThemeHere {
     fn drop(&mut self) {
         let _ = BASE_HERE.try_with(|here| here.borrow_mut().truncate(self.depth));
-        REVISION.fetch_add(1, Ordering::SeqCst);
+        bump_revision_here();
     }
 }
 
@@ -384,7 +394,7 @@ pub fn base_theme_here(theme: Option<ThemeRoles>) -> BaseThemeHere {
         here.push(base);
         here.len() - 1
     });
-    REVISION.fetch_add(1, Ordering::SeqCst);
+    bump_revision_here();
     BaseThemeHere { depth }
 }
 
@@ -392,12 +402,24 @@ pub fn bump_revision() {
     REVISION.fetch_add(1, Ordering::SeqCst);
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+fn revision_here() -> u64 {
+    REVISION_HERE.try_with(std::cell::Cell::get).unwrap_or(0)
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+fn revision_here() -> u64 {
+    0
+}
+
 pub fn revision() -> u64 {
-    REVISION.load(Ordering::SeqCst)
+    REVISION
+        .load(Ordering::SeqCst)
+        .wrapping_add(revision_here())
 }
 
 pub fn base_roles(dark: bool) -> ColorRoles {
-    crate::plugin_overlay::over(dark, unlayered_roles(dark))
+    crate::dev_tokens::overlay_roles(crate::plugin_overlay::over(dark, unlayered_roles(dark)))
 }
 
 fn current_base() -> Option<Arc<Base>> {
@@ -504,6 +526,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "destructive",
     "warning",
     "success",
+    "done",
     "searchFlash",
     "badgeFill",
     "chipFill",
@@ -511,7 +534,7 @@ pub const ROLE_NAMES: &[&str] = &[
     "toastFill",
 ];
 
-fn css_color(color: RgbaColor) -> String {
+pub(crate) fn css_color(color: RgbaColor) -> String {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let alpha = byte(color.a);
     let rgb = format!(

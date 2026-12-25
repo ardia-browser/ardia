@@ -5,46 +5,13 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, GroupId, ProfileId, SplitId, TabId, WindowId};
 use gpui::{App, ClickEvent, Context, Pixels, Point, SharedString, WeakEntity, Window};
 
-use crate::host::{CastCommand, HostCommand, UiHost, UtilityWindowKind};
+use crate::host::{CastCommand, ExtensionCommand, HostCommand, UiHost, UtilityWindowKind};
 use crate::settings::rows::Pane;
+use crate::window::layout::Rect;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum MenuTarget {
-    App,
-    SidebarOverflow,
-    StripOverflow,
-    Tab(TabId),
-    Group(GroupId),
-    StripFolder(GroupId),
-    Profile,
-    NewTab,
-    CastSource(TabId),
-    Extensions,
-    Extension(String),
-    CastRoutes,
-    Download(String),
-    DownloadsButton,
-    ProfileItem(ProfileId),
-    LiveFolder(String),
-    LiveItem {
-        folder: String,
-        item: String,
-        tab: Option<TabId>,
-    },
-    Reload(TabId),
-    SplitPane(TabId),
-    UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
-    Site(crate::site::menus::SiteMenu),
-    LittleProfile,
-    TileFolder(String),
-    TileFolderActions(String),
-}
+mod targets;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum RenameTarget {
-    Tab(TabId),
-    Group(GroupId),
-}
+pub use targets::{MenuTarget, RenameTarget};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -79,6 +46,7 @@ pub enum Msg {
         tab: TabId,
         step: i32,
     },
+    DevToolsTool(TabId, crate::host::DevToolsTool),
     DevTools(TabId, Option<crate::host::DevToolsPanel>),
     Pip(TabId),
     ExitPip(TabId),
@@ -88,6 +56,10 @@ pub enum Msg {
     Cast(CastCommand),
     Share(TabId),
     CopyScreenshot(TabId),
+    CopyTabUrl {
+        tab: TabId,
+        markdown: bool,
+    },
     Download {
         id: String,
         command: DownloadCommand,
@@ -130,6 +102,11 @@ pub enum Msg {
         tab: TabId,
         extension: String,
     },
+    ExtensionAt {
+        tab: TabId,
+        extension: String,
+        anchor: Rect,
+    },
     PinExtension {
         extension: String,
         pinned: bool,
@@ -164,6 +141,7 @@ pub enum Msg {
         toggle: bool,
         range: bool,
     },
+    PopOutTopApp(TabId),
     PickTabIntoGroup(TabId),
     OfferHoverFieldFocus(gpui::FocusHandle),
     ReturnHoverFieldFocus(gpui::FocusHandle),
@@ -176,16 +154,26 @@ pub enum Msg {
     },
     MiddleCancelTab(TabId),
     ClearUnpinned,
+    CleanUpTabs,
     UndoClear,
     DismissToast(u64),
+    RestoreMenuFocus,
+    FocusPanePage,
+    EditPaneAddress,
     OpenCommandPanel {
         new_tab: bool,
         text: Option<String>,
     },
     TogglePopover(Popover),
+    ToggleToolbarPopover {
+        tab: TabId,
+        popover: Popover,
+        anchor: crate::window::hover_hold::ToolbarPopoverAnchor,
+    },
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
+    NewGroupWithTabs(Vec<TabId>),
     ConfirmClose(bool),
     ToastAction {
         id: u64,
@@ -200,6 +188,7 @@ pub enum Msg {
         alternate: bool,
     },
     UrlHover(bool),
+    ToolbarUrlHover(TabId, bool),
     UrlButtonsHover(bool),
     CloseOverlays,
     Menu(Option<(MenuTarget, Point<Pixels>)>),
@@ -208,12 +197,16 @@ pub enum Msg {
         into: (MenuTarget, Point<Pixels>),
     },
     NativeMenuClosed,
+    NativePopoverClosed(u64),
     Rename(Option<RenameTarget>),
     TileLetters(Option<TabId>),
     HoverTab(Option<TabId>),
     EdgeHover(bool),
+    EdgeLeftOuterEdge,
     PaneHover(Option<TabId>),
     PeekHover(bool),
+    PeekPressAway([f32; 2]),
+    PeekPressAwayEnded([f32; 2]),
     SidebarWidth(f32),
     SidebarResized,
     SplitDrag {
@@ -237,6 +230,7 @@ pub enum Msg {
     },
     Recording(Option<SharedString>),
     PaneOverlay(crate::window::page_overlays::PaneOverlayMsg),
+    DropInBar(TabId, Vec<String>),
     People(crate::profiles::layer::PeopleMsg),
     Site(crate::site::SiteMsg),
     Live(ardia_state::live::LiveCommand),
@@ -264,6 +258,19 @@ impl Msg {
 
     pub fn command(id: &'static str) -> Msg {
         Msg::Command(SharedString::new_static(id))
+    }
+
+    pub(crate) fn at_extension_anchor(self, anchor: Rect) -> Self {
+        match self {
+            Self::Extension { tab, extension } | Self::ExtensionAt { tab, extension, .. } => {
+                Self::ExtensionAt {
+                    tab,
+                    extension,
+                    anchor,
+                }
+            }
+            other => other,
+        }
     }
 
     pub fn deliver(
@@ -298,6 +305,7 @@ impl Msg {
             Msg::Stop(tab) => host.send(HostCommand::StopLoading(tab)),
             Msg::Mute { tab, muted } => host.send(HostCommand::SetMuted(tab, muted)),
             Msg::Zoom { tab, step } => host.send(HostCommand::ZoomStep(tab, step.signum())),
+            Msg::DevToolsTool(tab, tool) => host.send(HostCommand::DevToolsTool(tab, tool)),
             Msg::DevTools(tab, None) => host.send(HostCommand::ToggleDevTools(tab)),
             Msg::DevTools(tab, Some(panel)) => {
                 host.send(HostCommand::ShowDevToolsPanel(tab, panel))
@@ -349,9 +357,21 @@ impl Msg {
                 action,
             }),
             Msg::Extension { tab, extension } => {
-                host.extension_command(crate::host::ExtensionCommand::ExecuteAction {
+                host.extension_command(ExtensionCommand::ExecuteAction {
                     tab,
                     extension_id: extension,
+                    anchor: None,
+                });
+            }
+            Msg::ExtensionAt {
+                tab,
+                extension,
+                anchor,
+            } => {
+                host.extension_command(ExtensionCommand::ExecuteAction {
+                    tab,
+                    extension_id: extension,
+                    anchor: Some(anchor),
                 });
             }
             Msg::PinExtension { extension, pinned } => match window {
@@ -372,7 +392,7 @@ impl Msg {
             }
             Msg::DropFiles(paths) => match window {
                 Some(window) => {
-                    for path in crate::host_data::crx_paths(&paths) {
+                    for path in crate::host_data::looks_like_crx_paths(&paths) {
                         host.extension_command(crate::host::ExtensionCommand::InstallCrx {
                             window: window.clone(),
                             path,
@@ -471,6 +491,12 @@ type Sink = Rc<dyn Fn(Msg, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct Emit(Sink);
+
+impl PartialEq for Emit {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Emit {
     pub fn new<V: 'static>(

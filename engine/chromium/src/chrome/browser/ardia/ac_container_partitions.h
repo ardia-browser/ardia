@@ -46,9 +46,9 @@ std::unique_ptr<content::WebContents> NewContainerContents(
     std::string_view container,
     const GURL& url);
 
-bool IsInRequestedPartition(Profile* profile,
-                            std::string_view container,
-                            content::WebContents* contents);
+bool ClaimPageForContainer(Profile* profile,
+                           std::string_view container,
+                           content::WebContents* contents);
 
 struct ContainerClearRequest {
   uint32_t mask = 0;
@@ -68,6 +68,13 @@ void ClearContainer(Profile* profile,
                     std::string_view container,
                     const ContainerClearRequest& request,
                     base::OnceCallback<void(bool)> done);
+
+void ClearContainerPartitionsWithOutcome(
+    Profile* profile,
+    uint64_t remover_mask,
+    base::Time begin,
+    const std::string& domain,
+    base::OnceCallback<void(bool)> done);
 
 void ClearContainerPartitions(Profile* profile,
                               uint64_t remover_mask,

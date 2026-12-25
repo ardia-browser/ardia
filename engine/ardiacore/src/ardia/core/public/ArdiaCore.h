@@ -75,6 +75,7 @@ ARDIACORE_EXPORT
 + (void)terminateCastRoute:(NSString*)routeId;
 + (void)setAutoPictureInPicture:(BOOL)enabled;
 + (void)setPictureInPictureClosePausesVideo:(BOOL)pauses;
++ (void)setPictureInPictureGlass:(BOOL)glass;
 + (void)setVideoUpscaling:(BOOL)enabled;
 + (void)setVideoUpscalingTestConditions:(NSDictionary<NSString*, NSNumber*>*)conditions;
 @property(class, readonly) NSDictionary<NSString*, id>* videoUpscalingState;
@@ -83,8 +84,6 @@ ARDIACORE_EXPORT
 + (void)cancelDeviceChooser:(int)chooserId;
 + (void)refreshDeviceChooser:(int)chooserId;
 + (void)openDeviceChooserSettings:(int)chooserId;
-- (void)deleteProfile:(ArdiaCoreProfile*)profile
-           completion:(nullable void (^)(BOOL deleted))completion;
 - (void)releaseProfile:(ArdiaCoreProfile*)profile;
 + (void)resolveExternalApp:(NSString*)requestId open:(BOOL)open remember:(BOOL)remember;
 @property(class, readonly) NSArray<NSDictionary*>* testExternalLaunches;
@@ -121,12 +120,6 @@ ARDIACORE_EXPORT
                      marked:(NSMutableIndexSet*)marked;
 @end
 
-@interface ArdiaCoreEngine (Tracing)
-+ (void)beginTracing:(void (^)(BOOL started))completion;
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString* _Nullable path))completion;
-@property(class, readonly) BOOL isTracing;
-@end
-
 ARDIACORE_EXPORT
 @interface ArdiaCoreProfile : NSObject
 @property(readonly) NSString* name;
@@ -134,9 +127,9 @@ ARDIACORE_EXPORT
 @property(readonly) BOOL offTheRecord;
 @property(readonly) BOOL destroyed;
 - (nullable NSString*)loadComponentExtension:(NSString*)path;
-- (void)unloadComponentExtension:(NSString*)extensionId;
 - (void)warmSpareRenderer;
 - (void)holdNavigationsUntilRulesetsOf:(NSString*)extensionId;
+- (BOOL)holdNavigationsUntilRulesetsOf:(NSString*)extensionId renew:(BOOL)renew;
 - (void)releaseNavigationHold:(NSString*)reason;
 - (void)releaseNavigationHoldReady;
 - (void)watchCastRoutes;
@@ -202,8 +195,6 @@ typedef NS_ENUM(NSInteger, ArdiaCoreAdoption) {
 
 ARDIACORE_EXPORT
 @interface ArdiaCoreWindow : NSObject
-+ (nullable NSView*)embeddedRootOfWindow:(NSWindow*)window;
-+ (Class)contentViewClass;
 + (BOOL)isChromeFramelessWindow:(NSWindow*)window;
 - (instancetype)initWithContentRect:(NSRect)rect;
 @property(readonly) NSWindow* window;
@@ -249,11 +240,6 @@ ARDIACORE_EXPORT
 - (void)placeTab:(ArdiaCoreTab*)tab index:(int)index pinned:(BOOL)pinned;
 @property(nonatomic) BOOL internal;
 @property(nonatomic) BOOL automation;
-@end
-
-@interface ArdiaCoreWindow (Picture)
-+ (void)copyPictureOfChromeWindow:(NSWindow*)window
-                       completion:(void (^)(CGImageRef _Nullable picture))completion;
 @end
 
 @protocol ArdiaCoreTabDelegate <NSObject>
@@ -345,10 +331,8 @@ ARDIACORE_EXPORT
 @property(readonly) int browserId;
 @property(readonly, nullable) NSString* committedOrigin;
 @property(readonly, nullable) NSString* documentOrigin;
-+ (nullable NSString*)originForURL:(NSString*)url;
 @property(readonly) BOOL initialDocumentAccessed;
 @property(readonly) BOOL committedInitial;
-- (nullable id)suppressInput;
 - (void)closeNow;
 @property(readonly) BOOL asksBeforeLeaving;
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer;
@@ -367,6 +351,7 @@ ARDIACORE_EXPORT
 - (BOOL)showAutofillSuggestions:(BOOL)passwords;
 @property(readonly, nullable) NSDictionary<NSString*, NSNumber*>* popupFeatures;
 @property(readonly) NSSize preferredSize;
+- (void)setPopupMaxHeight:(NSInteger)height;
 @end
 
 @interface ArdiaCoreTab (Navigation)
@@ -394,7 +379,6 @@ ARDIACORE_EXPORT
 - (void)callPage:(NSString*)kind json:(NSString*)json;
 - (void)callFrame:(NSString*)frameId kind:(NSString*)kind json:(NSString*)json;
 - (void)grantUserActivationToFrame:(NSString*)frameId;
-@property(nonatomic, nullable) NSColor* pageBackgroundColor;
 @property(nonatomic, copy, nullable) NSString* pageColor;
 @property(nonatomic, nullable) NSColor* contentsBackgroundColor;
 @property(nonatomic) double zoomFactor;
@@ -427,13 +411,11 @@ ARDIACORE_EXPORT
 - (void)noteInShownSlot;
 - (void)exitFullscreen;
 - (void)exitExclusiveAccess;
-- (void)tracePictureInPicture:(NSString*)line withInputs:(BOOL)withInputs;
 - (void)exitPictureInPicture;
 - (void)enterPictureInPictureForClickAt:(NSTimeInterval)clickTime
                              completion:(void (^)(NSString* route, BOOL opened))completion;
 - (BOOL)shareThisTabInsteadFor:(ArdiaCoreTab*)capturer;
 - (BOOL)showCastDialog;
-- (BOOL)devShowBluetoothChooser:(BOOL)unauthorized;
 @end
 
 @interface ArdiaCoreTab (Extensions)

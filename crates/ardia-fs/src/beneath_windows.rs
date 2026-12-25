@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Error, ErrorKind, Read, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
@@ -15,6 +15,7 @@ use windows_sys::Win32::Storage::FileSystem as fs;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
 use crate::fs_modes::{EntryKind, EntryStamp};
+pub use crate::is_cloud_placeholder_attributes;
 
 const READ_DIRECTORY: u32 = fs::FILE_LIST_DIRECTORY | fs::FILE_TRAVERSE | fs::FILE_READ_ATTRIBUTES;
 const SHARING: u32 = fs::FILE_SHARE_READ | fs::FILE_SHARE_WRITE | fs::FILE_SHARE_DELETE;
@@ -87,11 +88,13 @@ fn contents(mut file: File, limit: usize) -> io::Result<Vec<u8>> {
 const IO_REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
 const CLOUD_TAG_VARIANT_BITS: u32 = 0x0000_F000;
 
-fn is_cloud_placeholder_tag(tag: u32) -> bool {
+pub use crate::windows_cloud::{hydrate_cloud_placeholder, is_cloud_placeholder};
+
+pub(crate) fn is_cloud_placeholder_tag(tag: u32) -> bool {
     tag & !CLOUD_TAG_VARIANT_BITS == IO_REPARSE_TAG_CLOUD
 }
 
-fn reparse_tag(file: &File) -> io::Result<Option<u32>> {
+pub(crate) fn reparse_tag(file: &File) -> io::Result<Option<u32>> {
     let mut info = fs::FILE_ATTRIBUTE_TAG_INFO::default();
     if unsafe {
         fs::GetFileInformationByHandleEx(
@@ -107,16 +110,13 @@ fn reparse_tag(file: &File) -> io::Result<Option<u32>> {
     Ok((info.FileAttributes & fs::FILE_ATTRIBUTE_REPARSE_POINT != 0).then_some(info.ReparseTag))
 }
 
-fn checked_file(file: File) -> io::Result<File> {
-    let refused = || io::Error::new(io::ErrorKind::InvalidData, "not a real disk entry");
-    if unsafe { fs::GetFileType(file.as_raw_handle()) } != fs::FILE_TYPE_DISK {
-        return Err(refused());
+pub(crate) fn checked_file(file: File) -> io::Result<File> {
+    if unsafe { fs::GetFileType(file.as_raw_handle()) } != fs::FILE_TYPE_DISK
+        || reparse_tag(&file)?.is_some_and(|tag| !is_cloud_placeholder_tag(tag))
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "not a real disk entry"));
     }
-    match reparse_tag(&file)? {
-        None => Ok(file),
-        Some(tag) if is_cloud_placeholder_tag(tag) => Ok(file),
-        Some(_) => Err(refused()),
-    }
+    Ok(file)
 }
 
 pub fn ours(file: &File) -> bool {
@@ -253,8 +253,10 @@ fn well_known(text: &str) -> Option<LocalSid> {
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let mut sid = null_mut();
-    (unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } != 0 && !sid.is_null())
-        .then_some(LocalSid(sid))
+    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut sid) } == 0 || sid.is_null() {
+        return None;
+    }
+    Some(LocalSid(sid))
 }
 
 pub fn owned_by_us_or_the_system(file: &File) -> bool {
@@ -447,6 +449,7 @@ pub fn file_stamp(file: &File) -> io::Result<EntryStamp> {
             u64::from(meta.file_attributes()),
             u64::from(crate::fs_modes::mode_of(&meta)),
         ],
+        changed_at: crate::settled_times::newest_of(&meta, basic.ChangeTime),
     })
 }
 
@@ -989,6 +992,25 @@ fn read_names(mut data: &[u8], strict: bool, names: &mut Vec<String>) -> io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[test]
+    fn a_stamp_dates_a_change_that_an_old_modified_time_hides() {
+        const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        std::fs::write(&path, "one").unwrap();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let written = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(written - DAY * 365).unwrap();
+        let changed_at = file_stamp(&file).unwrap().changed_at.unwrap();
+        assert!(changed_at > written - DAY, "{changed_at:?}");
+        assert!(changed_at < written + DAY, "{changed_at:?}");
+    }
 
     #[test]
     fn a_pointer_is_replaced_while_another_handle_still_reads_it() {
@@ -1210,8 +1232,16 @@ mod tests {
     }
 
     #[test]
+    fn cloud_operations_reject_missing_or_invalid_paths() {
+        let root = tempfile::tempdir().unwrap();
+        for path in [root.path().join("missing"), root.path().join("bad\0name")] {
+            assert!(!is_cloud_placeholder(&path));
+            assert!(!hydrate_cloud_placeholder(&path));
+        }
+    }
+
+    #[test]
     fn a_dehydrated_cloud_placeholder_reads_its_bytes_through_read_bounded() {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::CloudFilters as cf;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("sync-root");

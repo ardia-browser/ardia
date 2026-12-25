@@ -89,6 +89,7 @@ impl AppCoordinator {
         if PUSHING.with(|pushing| std::mem::replace(&mut pushing.marked, marked.clone())) != marked
         {
             self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+            self.wake_lifecycle();
         }
         let holds = engine_holds(
             &left,
@@ -134,6 +135,9 @@ impl AppCoordinator {
             .name("ardia-cli-holds".into())
             .spawn(move || {
                 let _scope = scope.enter();
+                let _claim = crate::if_it_crashes::IfItCrashes(|| {
+                    PUSHING.with(|pushing| pushing.refreshing = false);
+                });
                 loop {
                     std::thread::sleep(HOLD_REFRESH);
                     let Some(coordinator) = weak.upgrade() else {

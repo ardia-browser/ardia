@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::capabilities::Capabilities;
+use super::capabilities::{Capabilities, Capability};
 use super::contributions::Contributions;
 use super::grants::GrantBook;
 use super::manifest::ManifestV3;
@@ -38,48 +38,15 @@ fn within_legacy(legacy: &Value, manifest: &ManifestV3) -> bool {
         process: _,
         fs,
         net,
-        tabs,
-        browser,
-        state,
-        engine,
-        ardia_data,
-        full_access,
-        cdp,
-        secrets,
-        clipboard,
-        worker,
-        shortcuts,
-        chrome,
-        ui_overrides,
-        window_root,
-        tab_viewport,
         webview,
-        private_windows,
-        extensions,
         scripts,
-        programs: caps_programs,
+        flags,
     } = &manifest.capabilities;
     if fs.is_some()
         || net.is_some()
-        || *tabs
-        || *browser
-        || *state
-        || *engine
-        || *ardia_data
-        || *full_access
-        || *cdp
-        || *secrets
-        || *clipboard
-        || *worker
-        || *shortcuts
-        || *chrome
-        || *ui_overrides
-        || *window_root
-        || *tab_viewport
         || !webview.is_empty()
-        || *private_windows
-        || *extensions
         || scripts.is_some()
+        || !flags.without(Capability::Programs).is_empty()
     {
         return false;
     }
@@ -113,7 +80,7 @@ fn within_legacy(legacy: &Value, manifest: &ManifestV3) -> bool {
         .flatten()
         .filter_map(|item| item.get("name").and_then(Value::as_str))
         .collect();
-    if *caps_programs && v2_programs.is_empty() {
+    if flags.contains(Capability::Programs) && v2_programs.is_empty() {
         return false;
     }
     programs
@@ -187,9 +154,10 @@ pub fn carry_over(
     if !verified_official {
         return Ok(Migration::NeedsReview(NOT_OFFICIAL.to_owned()));
     }
+    let lost_earlier_choices = book.lost_earlier_choices();
     let hash = manifest.capability_hash();
     match book.get(&manifest.id) {
-        Some(grants) if grants.approved == hash && grants.enabled => {
+        Some(grants) if grants.approved == hash && grants.is_enabled() => {
             return Ok(Migration::Already);
         }
         Some(grants) if grants.approved == hash => return Ok(Migration::TurnedOff),
@@ -197,6 +165,9 @@ pub fn carry_over(
             return Ok(Migration::NeedsReview(CHANGED_SINCE.to_owned()));
         }
         _ => {}
+    }
+    if lost_earlier_choices {
+        return Ok(Migration::NotApproved);
     }
     match legacy {
         LegacyApproval::NotApproved => return Ok(Migration::NotApproved),

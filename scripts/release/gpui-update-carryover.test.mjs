@@ -1,25 +1,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { testFolder } from "../lib/test-folder.mjs";
 
 process.env.ARDIA_LSREGISTER = "/nonexistent/ardia-test-lsregister";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const scripts = join(root, ".agents/skills/release/scripts");
-const { PHASES, SEED_PAGES, MARKS, carried, cookieWrite, seedSession, sessionMissing, unwritten } = await import(join(scripts, "gpui-update-carryover.mjs"));
+const { LOGIN_PAGES, PHASES, SEED_PAGES, MARKS, carried, cookieWrite, seedSession, sessionMissing, unwritten } = await import(join(scripts, "gpui-update-carryover.mjs"));
 
-test("the previous build starts on a session of two tabs, each build but the last adds its own mark, and the last only reads them back", () => {
+test("the previous build starts on two tabs and a second profile's tab with a login form, each build but the last adds its own mark, and the last only reads them back", () => {
   assert.deepEqual(PHASES, ["create", "read", "back"]);
   assert.deepEqual(SEED_PAGES, ["page1", "page2"]);
   assert.deepEqual(MARKS, { create: "c", read: "n" });
   const seeded = seedSession("http://127.0.0.1:9");
-  assert.deepEqual(seeded.tabs.map((tab) => tab.url), ["http://127.0.0.1:9/page1.html", "http://127.0.0.1:9/page2.html"]);
+  assert.deepEqual(seeded.tabs.map((tab) => tab.url), ["http://127.0.0.1:9/page1.html", "http://127.0.0.1:9/page2.html", "http://127.0.0.1:9/work.html"]);
   assert.deepEqual(seeded.windows[0].tabIds, ["carry-1", "carry-2"]);
   assert.equal(seeded.windows[0].activeTabIds.default, "carry-1");
+  assert.deepEqual(LOGIN_PAGES, { Personal: "page1", Work: "work" });
+  assert.deepEqual([seeded.windows[1].profileId, seeded.windows[1].activeTabIds.work, seeded.tabs[2].profileId], ["work", "carry-work", "work"]);
   assert.match(cookieWrite("n"), /document\.cookie = "n_persist=yes; max-age=31536000; path=\/"; document\.cookie = "n_session=yes; path=\/"; localStorage\.setItem\("n_ls", "yes"\)/);
 });
 
@@ -65,18 +67,21 @@ test("carryover.sh --gpui-update runs create on the previous build, read on the 
 });
 
 function stubbedCarryover(fail = "") {
-  const dir = mkdtempSync(join(tmpdir(), "gpui-update-wiring-"));
+  const dir = testFolder("gpui-update-wiring-");
   const app = (name, version) => {
     const contents = join(dir, name, "Ardia.app", "Contents");
     mkdirSync(contents, { recursive: true });
-    writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ardia.browser</string><key>CFBundleShortVersionString</key><string>${version}</string><key>ArdiaMacApp</key><string>gpui</string></dict></plist>`);
+    writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ardia.browser</string><key>CFBundleShortVersionString</key><string>${version}</string><key>ArdiaMacApp</key><string>gpui</string><key>SUFeedURL</key><string>https://ardia.dev/appcast.xml</string><key>SUEnableAutomaticChecks</key><true/><key>SUAutomaticallyUpdate</key><true/></dict></plist>`);
     return join(dir, name, "Ardia.app");
   };
   const log = join(dir, "calls.log");
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "bin", "node"), `#!/bin/sh
 version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$3/Contents/Info.plist")"
-printf '%s %s %s %s\\n' "$2" "$version" "$(basename "$7")" "$(basename "$8")" >> ${JSON.stringify(log)}
+feed="$(/usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+auto="$(/usr/libexec/PlistBuddy -c "Print :SUEnableAutomaticChecks" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+install="$(/usr/libexec/PlistBuddy -c "Print :SUAutomaticallyUpdate" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+printf '%s %s %s %s %s %s %s\\n' "$2" "$version" "$(basename "$7")" "$(basename "$8")" "$feed" "$auto" "$install" >> ${JSON.stringify(log)}
 case " $STUB_FAIL " in *" $2-nofile "*) exit 1 ;; esac
 printf '{}' > "$8"
 case " $STUB_FAIL " in *" $2 "*) exit 1 ;; esac
@@ -94,12 +99,16 @@ exit 0
 test("carryover.sh --gpui-update hands each phase's file to the next, on the previous, the new, then the previous build", { skip: process.platform !== "darwin" && "needs a Mac" }, () => {
   const ok = stubbedCarryover();
   assert.equal(ok.run.status, 0, ok.run.stdout + ok.run.stderr);
-  assert.deepEqual(ok.calls, ["create 0.2.51 - created.json", "read 0.2.52 created.json used.json", "back 0.2.51 used.json back.json"]);
+  assert.deepEqual(ok.calls, [
+    "create 0.2.51 - created.json none false false",
+    "read 0.2.52 created.json used.json none false false",
+    "back 0.2.51 used.json back.json none false false",
+  ]);
   assert.match(ok.run.stdout, /PASS {2}no crash report from either build/);
 
   const lost = stubbedCarryover("create-nofile");
   assert.equal(lost.run.status, 1, lost.run.stdout + lost.run.stderr);
-  assert.deepEqual(lost.calls, ["create 0.2.51 - created.json"]);
+  assert.deepEqual(lost.calls, ["create 0.2.51 - created.json none false false"]);
   assert.match(lost.run.stdout, /FAIL {2}the previous GPUI build left no data to carry over/);
 
   const unread = stubbedCarryover("read");

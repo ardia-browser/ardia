@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Corners, Hsla, NativeViewId, NativeViewInputStep, PaintNativeView, Pixels, Point, Rgba,
-    ScaledPixels, Scene, Size,
+    Bounds, Corners, Hsla, NativeViewDevicePlacement, NativeViewId, NativeViewInputStep,
+    PaintNativeView, Pixels, Point, Rgba, ScaledPixels, Scene, Size,
 };
 use gpui_util::ResultExt as _;
 use x11rb::{
@@ -17,8 +17,11 @@ use x11rb::{
         shape::{self, ConnectionExt as _},
         xproto::{self, ConnectionExt as _},
     },
+    wrapper::ConnectionExt as _,
     xcb_ffi::XCBConnection,
 };
+
+use crate::fast::x11_borrowed_keys::{self as borrowed_keys, Cause, Holder, Step};
 
 type HitTestCallback = Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>;
 type FocusedCallback = Box<dyn FnMut(NativeViewId)>;
@@ -34,24 +37,11 @@ pub(crate) struct NativeViewPlacement {
 
 impl NativeViewPlacement {
     pub(crate) fn new(native_view: &PaintNativeView) -> Option<Self> {
-        let bounds = native_view.bounds;
-        let visible = bounds.intersect(&native_view.content_mask.bounds);
-        if visible.is_empty() {
-            return None;
-        }
-        let container = device_rect(visible);
-        if container[2] <= 0 || container[3] <= 0 {
-            return None;
-        }
-        let [x, y, width, height] = device_rect(bounds);
+        let placement =
+            NativeViewDevicePlacement::new(native_view, |view, container| view - container)?;
         Some(Self {
-            container,
-            view: [
-                x - container[0],
-                y - container[1],
-                width.max(1),
-                height.max(1),
-            ],
+            container: placement.container,
+            view: placement.view,
             round_visible: native_view.round_visible_clip,
             layout: native_view.layout_size,
             scales: native_view.scales(),
@@ -172,6 +162,32 @@ fn x11_rectangle([x, y, width, height]: [i32; 4]) -> xproto::Rectangle {
         y: clamp_offset(y),
         width: width.clamp(0, i32::from(u16::MAX)) as u16,
         height: height.clamp(0, i32::from(u16::MAX)) as u16,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct WindowShape {
+    size: Size<gpui::DevicePixels>,
+    radii: Corners<ScaledPixels>,
+}
+
+impl WindowShape {
+    fn new(size: Size<gpui::DevicePixels>, radii: Corners<ScaledPixels>) -> Option<Self> {
+        (radii != Corners::default()).then_some(Self { size, radii })
+    }
+
+    fn bands(self) -> Option<Vec<[i32; 4]>> {
+        let radii = self.radii;
+        let corners = [
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ];
+        rounded_rect_bands(
+            [0, 0, self.size.width.0, self.size.height.0],
+            corners.map(|r| (f64::from(r.0), f64::from(r.0))),
+        )
     }
 }
 
@@ -303,6 +319,39 @@ fn host_input(steps: &[NativeViewInputStep], container: [i32; 4], scale: f32) ->
         .collect()
 }
 
+const KEYS_FOLLOW_POINTER: xproto::Window = 1;
+
+const PAGE_CLICK_BUTTONS: [xproto::ButtonIndex; 2] =
+    [xproto::ButtonIndex::M1, xproto::ButtonIndex::M2];
+
+fn catches_page_clicks(steps: &[NativeViewInputStep]) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step, NativeViewInputStep::ScrollThrough(_)))
+}
+
+fn caught_page_click(
+    steps: &[NativeViewInputStep],
+    container: [i32; 4],
+    at: [i16; 2],
+    scale: f32,
+) -> Option<Point<Pixels>> {
+    let device = [
+        container[0] + i32::from(at[0]),
+        container[1] + i32::from(at[1]),
+    ];
+    let position = Point::new(
+        gpui::px(device[0] as f32 / scale),
+        gpui::px(device[1] as f32 / scale),
+    );
+    steps
+        .iter()
+        .any(|step| {
+            matches!(step, NativeViewInputStep::ScrollThrough(bounds) if bounds.contains(&position))
+        })
+        .then_some(position)
+}
+
 fn without([x, y, width, height]: [i32; 4], cut: [i32; 4]) -> Vec<[i32; 4]> {
     let [right, bottom] = [x + width, y + height];
     let [cut_left, cut_top] = [cut[0].max(x), cut[1].max(y)];
@@ -360,6 +409,7 @@ struct AttachedView {
     radii: Corners<Pixels>,
     applied_shape: ContainerShape,
     applied_input: Option<Vec<HostInput>>,
+    catches_clicks: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,11 +468,19 @@ struct HostVisual {
 pub(crate) struct X11NativeViews {
     xcb: Rc<XCBConnection>,
     window: xproto::Window,
+    focus_moved: xproto::Atom,
+    moved_to: Cell<Option<xproto::Window>>,
     shapes: bool,
+    window_shape: Cell<Option<WindowShape>>,
     scale: Cell<f32>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
     focused: Cell<Option<NativeViewId>>,
+    key_window: Cell<Option<xproto::Window>>,
+    view_with_keys: Cell<Option<NativeViewId>>,
+    view_may_return: Cell<bool>,
+    leaves_keys_to_pointer: Cell<bool>,
+    borrows_keys: Cell<bool>,
     hit_test: Cell<Option<HitTestCallback>>,
     focused_callback: Cell<Option<FocusedCallback>>,
     host_visual: Cell<Option<Option<HostVisual>>>,
@@ -454,7 +512,11 @@ impl Drop for X11NativeViewAttachment {
 }
 
 impl X11NativeViews {
-    pub(crate) fn new(xcb: Rc<XCBConnection>, window: xproto::Window) -> Rc<Self> {
+    pub(crate) fn new(
+        xcb: Rc<XCBConnection>,
+        window: xproto::Window,
+        focus_moved: xproto::Atom,
+    ) -> Rc<Self> {
         let shapes = xcb
             .extension_information(shape::X11_EXTENSION_NAME)
             .ok()
@@ -463,16 +525,67 @@ impl X11NativeViews {
         Rc::new(Self {
             xcb,
             window,
+            focus_moved,
+            moved_to: Cell::new(None),
             shapes,
+            window_shape: Cell::default(),
             scale: Cell::new(1.),
             views: RefCell::default(),
             stacked: RefCell::default(),
             focused: Cell::new(None),
+            key_window: Cell::new(None),
+            view_with_keys: Cell::new(None),
+            view_may_return: Cell::new(false),
+            leaves_keys_to_pointer: Cell::new(false),
+            borrows_keys: Cell::new(false),
             hit_test: Cell::new(None),
             focused_callback: Cell::new(None),
             host_visual: Cell::new(None),
             input: RefCell::new(None),
         })
+    }
+
+    pub(crate) fn shapes_native_window(&self) -> bool {
+        self.shapes
+    }
+
+    pub(crate) fn shape_window(
+        &self,
+        size: Size<gpui::DevicePixels>,
+        radii: Corners<ScaledPixels>,
+    ) {
+        if !self.shapes {
+            return;
+        }
+        let next = WindowShape::new(size, radii);
+        if self.window_shape.replace(next) == next {
+            return;
+        }
+        if let Some(bands) = next.and_then(WindowShape::bands) {
+            self.xcb
+                .shape_rectangles(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    xproto::ClipOrdering::UNSORTED,
+                    self.window,
+                    0,
+                    0,
+                    &bands.into_iter().map(x11_rectangle).collect::<Vec<_>>(),
+                )
+                .log_err();
+        } else {
+            self.xcb
+                .shape_mask(
+                    shape::SO::SET,
+                    shape::SK::BOUNDING,
+                    self.window,
+                    0,
+                    0,
+                    x11rb::NONE,
+                )
+                .log_err();
+        }
+        self.xcb.flush().log_err();
     }
 
     pub(crate) fn set_hit_test_callback(&self, callback: HitTestCallback) {
@@ -540,8 +653,20 @@ impl X11NativeViews {
                     xproto::EventMask::FOCUS_CHANGE | xproto::EventMask::STRUCTURE_NOTIFY,
                 ),
             )?;
+            let context_button = self.xcb.grab_button(
+                false,
+                container,
+                xproto::EventMask::BUTTON_PRESS,
+                xproto::GrabMode::SYNC,
+                xproto::GrabMode::ASYNC,
+                x11rb::NONE,
+                x11rb::NONE,
+                xproto::ButtonIndex::M3,
+                xproto::ModMask::ANY,
+            )?;
             self.xcb.unmap_window(view)?;
             self.xcb.reparent_window(view, container, 0, 0)?.check()?;
+            context_button.check().log_err();
             self.xcb.map_window(view)?;
             self.xcb.flush()?;
             Ok(())
@@ -590,6 +715,7 @@ impl X11NativeViews {
             radii: Corners::default(),
             applied_shape: ContainerShape::default(),
             applied_input: None,
+            catches_clicks: false,
         });
         Some(Box::new(X11NativeViewAttachment {
             views: Rc::downgrade(self),
@@ -1015,6 +1141,58 @@ impl X11NativeViews {
         true
     }
 
+    fn apply_click_catch(&self, attached: &mut AttachedView) -> bool {
+        let wanted = attached.view_alive
+            && attached.placement.is_some()
+            && (self.view_with_keys.get() != Some(attached.id)
+                || self
+                    .input
+                    .borrow()
+                    .as_deref()
+                    .is_some_and(catches_page_clicks));
+        if wanted == attached.catches_clicks {
+            return false;
+        }
+        for button in PAGE_CLICK_BUTTONS {
+            if wanted {
+                self.xcb
+                    .grab_button(
+                        false,
+                        attached.container,
+                        xproto::EventMask::BUTTON_PRESS,
+                        xproto::GrabMode::SYNC,
+                        xproto::GrabMode::ASYNC,
+                        x11rb::NONE,
+                        x11rb::NONE,
+                        button,
+                        xproto::ModMask::ANY,
+                    )
+                    .log_err();
+            } else {
+                self.xcb
+                    .ungrab_button(button, attached.container, xproto::ModMask::ANY)
+                    .log_err();
+            }
+        }
+        attached.catches_clicks = wanted;
+        true
+    }
+
+    pub(crate) fn page_click_at(&self, press: &xproto::ButtonPressEvent) -> Option<Point<Pixels>> {
+        let container = self.views.borrow().iter().find_map(|attached| {
+            (attached.container == press.event && attached.view_alive)
+                .then_some(attached.placement)
+                .flatten()
+                .map(|placement| placement.container)
+        })?;
+        caught_page_click(
+            self.input.borrow().as_deref()?,
+            container,
+            [press.event_x, press.event_y],
+            self.scale.get(),
+        )
+    }
+
     pub(crate) fn scene_drawn(&self, scene: &Scene, scale: f32) {
         if self.views.borrow().is_empty() {
             return;
@@ -1061,6 +1239,7 @@ impl X11NativeViews {
                     changed |= self.apply_container_shape(attached, false);
                 }
                 input_changed |= self.apply_host_input(attached);
+                input_changed |= self.apply_click_catch(attached);
             }
         }
         if *self.stacked.borrow() != shown_order {
@@ -1085,9 +1264,10 @@ impl X11NativeViews {
                     .container_of(focused)
                     .is_some_and(|container| ancestors.contains(&container));
                 if focus_in_window && !focus_in_view {
-                    self.focus_view(focused);
+                    self.focus_view(focused, x11rb::CURRENT_TIME);
                 }
             }
+            self.move_keys_off_window(x11rb::CURRENT_TIME);
         }
         if changed || repainted || input_changed {
             self.xcb.flush().log_err();
@@ -1136,7 +1316,49 @@ impl X11NativeViews {
             .map(|attached| attached.container)
     }
 
-    fn focus_view(&self, id: NativeViewId) {
+    pub(crate) fn focus_for_page_press(&self, press: &xproto::ButtonPressEvent) {
+        if !self.views.borrow().iter().any(|attached| {
+            attached.container == press.event
+                && attached.view == press.child
+                && attached.view_alive
+                && attached.placement.is_some()
+        }) {
+            return;
+        }
+        let Ok(Ok(focus)) = self.xcb.get_input_focus().map(|cookie| cookie.reply()) else {
+            return;
+        };
+        if focus.focus == self.window
+            || self.step(Cause::KeysWanted) == Step::Take
+            || self.is_key_window(focus.focus)
+            || (focus.focus != press.child && self.id_for_view(focus.focus).is_some())
+        {
+            self.move_focus(press.child, x11rb::CURRENT_TIME);
+        }
+    }
+
+    fn move_focus(&self, target: xproto::Window, time: xproto::Timestamp) {
+        self.xcb
+            .set_input_focus(xproto::InputFocus::PARENT, target, time)
+            .log_err();
+        self.moved_to.set(Some(target));
+        self.tell_window_manager_focus_moved();
+    }
+
+    pub(crate) fn tell_window_manager_focus_moved(&self) {
+        self.xcb
+            .change_property8(
+                xproto::PropMode::APPEND,
+                self.window,
+                self.focus_moved,
+                xproto::AtomEnum::STRING,
+                &[],
+            )
+            .log_err();
+        self.xcb.flush().log_err();
+    }
+
+    fn focus_view(&self, id: NativeViewId, time: xproto::Timestamp) -> bool {
         let target = self
             .views
             .borrow()
@@ -1146,10 +1368,185 @@ impl X11NativeViews {
             })
             .map(|attached| attached.view);
         if let Some(view) = target {
-            self.xcb
-                .set_input_focus(xproto::InputFocus::PARENT, view, x11rb::CURRENT_TIME)
-                .log_err();
+            self.move_focus(view, time);
         }
+        target.is_some()
+    }
+
+    fn is_view(&self, id: NativeViewId, window: xproto::Window) -> bool {
+        self.views
+            .borrow()
+            .iter()
+            .any(|attached| attached.id == id && attached.view == window)
+    }
+
+    pub(crate) fn window_lost_focus(&self) {
+        self.moved_to.set(None);
+        self.view_may_return.set(true);
+        self.step(Cause::FocusLost);
+    }
+
+    fn shows(&self, id: NativeViewId) -> bool {
+        self.views.borrow().iter().any(|attached| {
+            attached.id == id && attached.view_alive && attached.placement.is_some()
+        })
+    }
+
+    pub(crate) fn is_key_window(&self, window: xproto::Window) -> bool {
+        self.key_window.get() == Some(window)
+    }
+
+    fn create_key_window(&self) -> anyhow::Result<xproto::Window> {
+        let key_window = self.xcb.generate_id()?;
+        self.xcb
+            .create_window(
+                0,
+                key_window,
+                self.window,
+                -1,
+                -1,
+                1,
+                1,
+                0,
+                xproto::WindowClass::INPUT_ONLY,
+                x11rb::COPY_FROM_PARENT,
+                &xproto::CreateWindowAux::new()
+                    .event_mask(xproto::EventMask::KEY_PRESS | xproto::EventMask::KEY_RELEASE),
+            )?
+            .check()?;
+        self.xcb.map_window(key_window)?;
+        Ok(key_window)
+    }
+
+    fn note_view_with_keys(&self, id: Option<NativeViewId>) {
+        if self.view_with_keys.replace(id) == id {
+            return;
+        }
+        for attached in self.views.borrow_mut().iter_mut() {
+            self.apply_click_catch(attached);
+        }
+        self.xcb.flush().log_err();
+    }
+
+    fn focus_key_window(&self, time: xproto::Timestamp) {
+        if self.key_window.get().is_none() {
+            self.key_window.set(self.create_key_window().log_err());
+        }
+        self.move_focus(self.key_window.get().unwrap_or(self.window), time);
+        self.note_view_with_keys(None);
+    }
+
+    pub(crate) fn leave_keys_to_pointer(&self, leaves: bool) {
+        self.leaves_keys_to_pointer.set(leaves);
+    }
+
+    fn window_manager_runs(&self) -> bool {
+        self.xcb
+            .get_window_attributes(self.root())
+            .ok()
+            .and_then(|cookie| cookie.reply().log_err())
+            .is_none_or(|root| {
+                root.all_event_masks
+                    .contains(xproto::EventMask::SUBSTRUCTURE_REDIRECT)
+            })
+    }
+
+    fn pointer_is_over_window(&self) -> bool {
+        self.xcb
+            .query_pointer(self.root())
+            .ok()
+            .and_then(|cookie| cookie.reply().log_err())
+            .is_some_and(|pointer| {
+                crate::fast::composition::x11::pointer_window_id(pointer.child) == self.window
+            })
+    }
+
+    fn nobody_holds_keys(&self) -> bool {
+        self.xcb
+            .get_input_focus()
+            .ok()
+            .and_then(|cookie| cookie.reply().log_err())
+            .is_some_and(|focus| focus.focus == KEYS_FOLLOW_POINTER)
+    }
+
+    fn holder(&self) -> Holder {
+        let held = self.input_focus_ancestors();
+        match held.first() {
+            Some(&KEYS_FOLLOW_POINTER) => Holder::Nobody,
+            Some(_) if held.contains(&self.window) => Holder::Ardia,
+            _ => Holder::Other,
+        }
+    }
+
+    fn step(&self, cause: Cause) -> Step {
+        let holder = self.holder();
+        let (borrowed, step) = borrowed_keys::step(
+            self.borrows_keys.get(),
+            cause,
+            holder,
+            || self.pointer_is_over_window(),
+            || self.window_manager_runs(),
+        );
+        if step != Step::Leave && self.holder() != holder {
+            self.borrows_keys.set(false);
+            return Step::Leave;
+        }
+        self.borrows_keys.set(borrowed);
+        if step == Step::GiveBack {
+            self.move_focus(KEYS_FOLLOW_POINTER, x11rb::CURRENT_TIME);
+        }
+        step
+    }
+
+    pub(crate) fn pointer_crossed(&self) {
+        if !self.has_views() || !(self.borrows_keys.get() || self.nobody_holds_keys()) {
+            return;
+        }
+        let focused = self.focused.get();
+        let wants_keys = focused.map_or(!self.leaves_keys_to_pointer.get(), |id| self.shows(id));
+        if self.step(Cause::PointerCrossed { wants_keys }) == Step::Take {
+            self.take_keys(focused);
+        }
+    }
+
+    fn take_keys(&self, focused: Option<NativeViewId>) {
+        match focused {
+            Some(id) => {
+                self.focus_view(id, x11rb::CURRENT_TIME);
+            }
+            None => self.focus_key_window(x11rb::CURRENT_TIME),
+        }
+    }
+
+    fn leave_keys_on_window(&self) {
+        if self.step(Cause::FieldClosed) == Step::GiveBack {
+            return;
+        }
+        let focus = self.input_focus_ancestors();
+        if focus.first() != Some(&self.window) && focus.contains(&self.window) {
+            self.move_focus(self.window, x11rb::CURRENT_TIME);
+        }
+    }
+
+    pub(crate) fn move_keys_off_window(&self, time: xproto::Timestamp) {
+        let leaves_keys = self.leaves_keys_to_pointer.get() && self.focused.get().is_none();
+        if leaves_keys || !self.has_views() {
+            return;
+        }
+        let Ok(Ok(focus)) = self.xcb.get_input_focus().map(|cookie| cookie.reply()) else {
+            return;
+        };
+        if focus.focus != self.window {
+            return;
+        }
+        match self.focused.get().filter(|id| self.shows(*id)) {
+            Some(id) if self.view_may_return.take() => {
+                self.focus_view(id, time);
+            }
+            Some(_) => {}
+            None => self.focus_key_window(time),
+        }
+        self.xcb.flush().log_err();
     }
 
     fn input_focus_ancestors(&self) -> Vec<xproto::Window> {
@@ -1170,6 +1567,16 @@ impl X11NativeViews {
         ancestors
     }
 
+    pub(crate) fn keys_are_elsewhere(&self) -> bool {
+        match self.input_focus_ancestors()[..] {
+            [] | [x11rb::NONE, ..] => false,
+            [KEYS_FOLLOW_POINTER, ..] => {
+                !self.pointer_is_over_window() && !self.window_manager_runs()
+            }
+            ref held => !held.contains(&self.window),
+        }
+    }
+
     fn input_focus_is_in_a_view(&self) -> bool {
         let ancestors = self.input_focus_ancestors();
         self.views
@@ -1181,16 +1588,24 @@ impl X11NativeViews {
     pub(crate) fn set_focused(&self, id: Option<NativeViewId>) {
         self.focused.set(id);
         match id {
-            Some(id) => self.focus_view(id),
+            Some(id) => {
+                self.view_may_return.set(true);
+                let takes = self.shows(id) && self.step(Cause::KeysWanted) == Step::Take;
+                if takes || !self.keys_are_elsewhere() {
+                    self.focus_view(id, x11rb::CURRENT_TIME);
+                }
+            }
             None => {
-                if self.input_focus_is_in_a_view() {
-                    self.xcb
-                        .set_input_focus(
-                            xproto::InputFocus::PARENT,
-                            self.window,
-                            x11rb::CURRENT_TIME,
-                        )
-                        .log_err();
+                self.note_view_with_keys(None);
+                if self.leaves_keys_to_pointer.get() {
+                    self.leave_keys_on_window();
+                } else if self.input_focus_is_in_a_view() {
+                    self.focus_key_window(x11rb::CURRENT_TIME);
+                } else {
+                    self.move_keys_off_window(x11rb::CURRENT_TIME);
+                    if self.has_views() && self.step(Cause::KeysWanted) == Step::Take {
+                        self.take_keys(None);
+                    }
                 }
             }
         }
@@ -1219,6 +1634,19 @@ impl X11NativeViews {
                         .is_some_and(|placement| attached.applied_shape.keeps(placement, pixel))
             })
         })
+    }
+
+    pub(crate) fn view_focused(&self, id: NativeViewId) {
+        let still_focused = self
+            .container_of(id)
+            .is_some_and(|container| self.input_focus_ancestors().contains(&container));
+        if still_focused {
+            if self.moved_to.take().is_none_or(|to| !self.is_view(id, to)) {
+                self.tell_window_manager_focus_moved();
+            }
+            self.note_view_with_keys(Some(id));
+            self.notify_focused(id);
+        }
     }
 
     pub(crate) fn notify_focused(&self, id: NativeViewId) {
@@ -1421,6 +1849,28 @@ mod tests {
 
     fn circles(radii: [f64; 4]) -> CornerRadii {
         radii.map(|radius| (radius, radius))
+    }
+
+    #[test]
+    fn window_shape_follows_the_drawable_and_resets_when_maximized() {
+        let size = |w| gpui::size(gpui::DevicePixels(w), gpui::DevicePixels(75));
+        let radii = Corners {
+            top_left: ScaledPixels(16.),
+            bottom_right: ScaledPixels(16.),
+            ..Default::default()
+        };
+        let shape = WindowShape::new(size(80), radii);
+        let wider = WindowShape::new(size(120), radii);
+        assert!(shape != wider);
+        for (w, frame) in [(80, shape), (120, wider)] {
+            assert_exact(
+                frame.and_then(WindowShape::bands),
+                w,
+                75,
+                circles([16., 0., 16., 0.]),
+            );
+        }
+        assert!(WindowShape::new(size(120), Corners::default()).is_none());
     }
 
     #[test]
@@ -1655,6 +2105,39 @@ mod tests {
             "a catcher's step lands in the host's own pixels, and nothing outside the host is sent"
         );
         assert!(host_input(&[], [200, 160, 800, 600], 2.).is_empty());
+    }
+
+    #[test]
+    fn a_page_click_under_a_scroll_through_catcher_is_caught_where_gpui_draws_it() {
+        let logical = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let page = NativeViewInputStep::ToView(logical(100., 80., 400., 300.));
+        let catcher = NativeViewInputStep::ScrollThrough(logical(0., 0., 800., 600.));
+        let menu = NativeViewInputStep::ToWindow(logical(0., 0., 800., 600.));
+        assert!(catches_page_clicks(&[page, catcher]));
+        assert!(!catches_page_clicks(&[page]));
+        assert!(!catches_page_clicks(&[page, menu]));
+        assert_eq!(
+            caught_page_click(&[page, catcher], [200, 160, 800, 600], [100, 40], 2.),
+            Some(gpui::point(px(150.), px(100.))),
+            "a press in the host's device pixels lands on GPUI's logical point over the page"
+        );
+        assert_eq!(
+            caught_page_click(&[page, catcher], [125, 100, 500, 375], [3, 1], 1.25),
+            Some(gpui::point(px(102.4), px(80.8))),
+        );
+        assert_eq!(
+            caught_page_click(&[page], [200, 160, 800, 600], [100, 40], 2.),
+            None,
+            "with no scroll-through catcher a page click stays the page's own"
+        );
+        let bar_only = NativeViewInputStep::ScrollThrough(logical(0., 0., 120., 600.));
+        assert_eq!(
+            caught_page_click(&[page, bar_only], [200, 160, 800, 600], [100, 40], 2.),
+            None,
+            "a click outside the catcher's bounds isn't caught"
+        );
     }
 
     #[test]

@@ -1,10 +1,13 @@
 pub mod controls;
 pub mod menus;
 pub mod model;
+mod origin;
 pub mod parts;
 pub mod prompts;
 pub mod render;
+pub mod seat;
 pub mod selection;
+pub mod spec;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,18 +19,11 @@ use gpui::{Context, Task, Window};
 
 use crate::HostCommand;
 use crate::msg::Msg;
+use crate::popovers::closing::SitePanelAnimation;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 
 pub use model::{SiteAnswer, SitePage, SitePanel};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Expanded {
-    #[default]
-    None,
-    Connection,
-    More,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SiteMsg {
@@ -37,9 +33,9 @@ pub enum SiteMsg {
     ExternalAlways { id: String, on: bool },
     SelectDevice { chooser: i32, index: usize },
     OfferRemember(bool),
-    Expand(Expanded),
     ZoomHover(bool),
     ZoomChanged(TabId),
+    ZoomCommand(TabId),
     SelectionChanged,
     OpenIn(TabId, Option<ardia_state::model::PageEngine>),
     TogglePageEngine(TabId),
@@ -76,12 +72,12 @@ pub fn page_surface_left(anchor: PageAnchor, surface: PageSurface, pane: f32, wi
 
 #[derive(Default)]
 pub struct SiteUi {
-    expanded: RefCell<Option<(TabId, Expanded)>>,
+    controls_scroll: gpui::ScrollHandle,
     pub chosen_username: Option<(String, String)>,
     pub external_always: Option<(String, bool)>,
     pub device_selected: Option<(i32, usize)>,
     pub offer_remember: bool,
-    pub zoom_bubble: bool,
+    zoom_bubble: Option<SitePanelAnimation>,
     zoom_target: Option<TabId>,
     pub zoom_hovered: bool,
     pub selection_shown: Option<(TabId, model::PageSelection)>,
@@ -108,6 +104,26 @@ impl SiteUi {
         }
     }
 
+    pub(crate) fn zoom_target(&self) -> Option<&TabId> {
+        self.zoom_target.as_ref()
+    }
+
+    pub(crate) fn zoom_bubble(&self) -> bool {
+        self.zoom_bubble.is_some()
+    }
+
+    pub(crate) fn panel_animation(
+        &self,
+        shown: Option<&Popover>,
+        immediate: Option<&Popover>,
+    ) -> SitePanelAnimation {
+        match (shown, immediate) {
+            (_, Some(Popover::SiteControls)) => SitePanelAnimation::Still,
+            (Some(Popover::Zoom), _) => self.zoom_bubble.unwrap_or(SitePanelAnimation::Animated),
+            _ => SitePanelAnimation::Animated,
+        }
+    }
+
     pub fn note_visible(&self, key: &str) {
         let mut seen = self.seen.borrow_mut();
         if !seen.contains_key(key) {
@@ -130,7 +146,6 @@ impl SiteUi {
     pub fn note_panel_closed(&self) {
         self.refreshed.borrow_mut().take();
         self.featured.borrow_mut().take();
-        self.expanded.borrow_mut().take();
     }
 
     pub fn featured(
@@ -150,16 +165,6 @@ impl SiteUi {
                 list
             }
             None => Vec::new(),
-        }
-    }
-
-    pub fn expanded_for(&self, tab: &TabId) -> Expanded {
-        if let Some((known, section)) = self.expanded.borrow().as_ref()
-            && known == tab
-        {
-            *section
-        } else {
-            Expanded::None
         }
     }
 
@@ -198,7 +203,7 @@ impl SiteUi {
         let Some(visible) = visible else {
             return false;
         };
-        let appear = crate::primitives::tokens::duration::BASE.as_millis() as u64;
+        let appear = crate::primitives::tokens::duration::base().as_millis() as u64;
         model::prompt_input_allowed(
             self.millis(visible) + OFFSET + appear,
             0,
@@ -261,9 +266,9 @@ impl SiteUi {
                 host.page_engine_command(crate::host::PageEngineCommand::Toggle(tab));
             }
             SiteMsg::ToggleAdaptiveDarkMode(_)
-            | SiteMsg::Expand(_)
             | SiteMsg::ZoomHover(_)
             | SiteMsg::ZoomChanged(_)
+            | SiteMsg::ZoomCommand(_)
             | SiteMsg::SelectionChanged => return SiteStep::Window(msg),
         }
         SiteStep::Done
@@ -298,27 +303,20 @@ impl BrowserWindowView {
                     }
                 }
             }
-            SiteMsg::Expand(section) => {
-                let tab = self.active_tab().map(|t| t.id.clone());
-                let current = tab
-                    .as_ref()
-                    .map_or(Expanded::None, |tab| self.site.expanded_for(tab));
-                let next = if current == section {
-                    Expanded::None
-                } else {
-                    section
-                };
-                *self.site.expanded.borrow_mut() = tab.map(|tab| (tab, next));
-            }
             SiteMsg::ZoomHover(over) => {
                 self.site.zoom_hovered = over;
                 if over {
                     self.site.zoom_timer = None;
-                } else if self.site.zoom_bubble {
+                } else if self.site.zoom_bubble() {
                     self.start_zoom_timer(window, cx);
                 }
             }
-            SiteMsg::ZoomChanged(tab) => self.zoom_changed_by_user(tab, window, cx),
+            SiteMsg::ZoomChanged(tab) => {
+                self.zoom_changed_by_user(tab, SitePanelAnimation::Animated, window, cx);
+            }
+            SiteMsg::ZoomCommand(tab) => {
+                self.zoom_changed_by_user(tab, SitePanelAnimation::InstantEntry, window, cx);
+            }
             SiteMsg::SelectionChanged => self.selection_changed(cx),
             _ => {}
         }
@@ -383,7 +381,13 @@ impl BrowserWindowView {
         }
     }
 
-    fn zoom_changed_by_user(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    fn zoom_changed_by_user(
+        &mut self,
+        tab: TabId,
+        animation: SitePanelAnimation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let open = self
             .state
             .window(self.window_id.as_str())
@@ -394,7 +398,7 @@ impl BrowserWindowView {
         self.site.zoom_target = Some(tab);
         if open.is_none() {
             ardia_telemetry::counts::count("zoom_bubbles_shown");
-            self.site.zoom_bubble = true;
+            self.site.zoom_bubble = Some(animation);
             self.dispatch(
                 ardia_state::Action::SetPopover {
                     window: self.window_id.clone(),
@@ -404,7 +408,10 @@ impl BrowserWindowView {
                 cx,
             );
         }
-        if self.site.zoom_bubble {
+        if self.site.zoom_bubble() {
+            if animation == SitePanelAnimation::InstantEntry {
+                self.site.zoom_bubble = Some(animation);
+            }
             self.start_zoom_timer(window, cx);
         }
     }
@@ -414,16 +421,16 @@ impl BrowserWindowView {
             self.site.zoom_timer = None;
             return;
         }
+        let close_at = crate::sidebar::motion_clock::now()
+            + Duration::from_millis(model::ZOOM_BUBBLE_TIMEOUT_MS);
         self.site.zoom_timer = Some(cx.spawn_in(_window, async move |view, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(model::ZOOM_BUBBLE_CLOSE_MS))
+            crate::sidebar::motion_clock::sleep_until(cx.background_executor().clone(), close_at)
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.site.zoom_timer = None;
-                if !view.site.zoom_bubble {
+                if view.site.zoom_bubble.take().is_none() {
                     return;
                 }
-                view.site.zoom_bubble = false;
                 view.close_site_popover(&Popover::Zoom, window, cx);
                 cx.notify();
             });
@@ -435,7 +442,7 @@ impl BrowserWindowView {
             if !promotes_bubble {
                 self.site.zoom_target = None;
             }
-            self.site.zoom_bubble = false;
+            self.site.zoom_bubble = None;
             self.site.zoom_timer = None;
         }
         if *popover == Popover::SiteControls {
@@ -467,7 +474,7 @@ impl BrowserWindowView {
         }
         self.site.selection_timer = Some(cx.spawn(async move |view, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(model::SELECTION_SHOW_DELAY_MS))
+                .timer(Duration::from_millis(model::SELECTION_SETTLE_MS))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.site.selection_timer = None;

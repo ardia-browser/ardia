@@ -31,6 +31,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -86,7 +87,7 @@ internal class WebViewPage(
     private var filterHandler: ScriptHandler? = null
     private var desktopViewportHandler: ScriptHandler? = null
     private var nightShadeHandler: ScriptHandler? = null
-    private val scriptlets = PageScriptlets(register = { script -> webView?.let { registerScriptlets(it, script) } }, post = { engine.mainHandler.post(it) }, policyFor = ::scriptletsFor)
+    private val scriptlets = PageScriptlets<Navigation>(register = { script -> webView?.let { registerScriptlets(it, script) } }, post = { engine.mainHandler.post(it) }, policyFor = ::scriptletsFor)
     private var nightShadeSource: String? = null
     private var nightShadeUrl: String? = null
     private var desktopRewritesShown = 0
@@ -95,6 +96,8 @@ internal class WebViewPage(
     private var desktopLoad = 0
     private var scrollAtDiscard: Int? = null
     private var restoringScroll: Int? = null
+    private var savedFullscreenScroll: SavedFullscreenScroll? = null
+    private val fullscreenScrollRestores = ArrayList<Runnable>()
     private var installedStart: List<String>? = null
     private var installedEnd: List<String>? = null
     private var installedBundle: String? = null
@@ -102,7 +105,11 @@ internal class WebViewPage(
     private val scrollTracker = ScrollDirectionTracker()
     private var scrollSource: String? = ROOT_SCROLLER
     private var isNavigatingHistory = false
+    private var refusedCertificate: CertificateRefusal? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val launchGate = PageLaunchGate()
+    internal var filterReadyTimeoutMs: Long = PageFilter.DEFAULT_READY_TIMEOUT_MS
+    internal var webViewFactory: ((android.content.Context) -> WebView)? = null
     private val blobs = PageBlobs({ mainHandler.post(it) })
     private var mediaDocument: PageMediaDocument<JavaScriptReplyProxy>? = null
     private fun isCurrentMediaFrame(reply: JavaScriptReplyProxy): Boolean = mediaDocument?.admits(reply) == true
@@ -136,22 +143,34 @@ internal class WebViewPage(
         web === webView && coverNavigation.isPending
 
     @SuppressLint("RequiresFeature")
-    private fun observeCoverNavigation(web: WebView): Boolean {
+    private fun observeNavigation(web: WebView): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) return false
-        WebViewCompat.addNavigationListener(web, object : NavigationListener {
+        val mainInline = Executor { task ->
+            if (Looper.myLooper() == Looper.getMainLooper()) task.run() else engine.mainHandler.post(task)
+        }
+        WebViewCompat.addNavigationListener(web, mainInline, object : NavigationListener {
             override fun onNavigationStarted(navigation: Navigation) {
                 if (web !== webView) return
                 if (!navigation.isSameDocument) update(PageState::nextNavigation)
                 coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
+                }
             }
 
             override fun onNavigationRedirected(navigation: Navigation) {
-                if (web === webView) coverNavigation.navigationRedirected(navigation, navigation.url)
+                if (web !== webView) return
+                coverNavigation.navigationRedirected(navigation, navigation.url)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationRedirected(navigation, navigation.url)
+                }
             }
 
             override fun onNavigationCompleted(navigation: Navigation) {
-                if (web === webView) {
-                    coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
+                if (web !== webView) return
+                coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationCompleted(navigation, navigation.url, navigation.didCommit(), navigation.isSameDocument)
                 }
             }
 
@@ -173,12 +192,15 @@ internal class WebViewPage(
     private var lastCommittedUrl: String? = null
     internal val logins = com.ardia.logins.PageLogins(engine.appContext, isPrivate, committedUrl = { lastCommittedUrl }, tabId = id)
     private var failedUrl: String? = null
-    private var titledUrl: String? = setup.url.takeIf { setup.title.isNotBlank() }
+    private var pageTitle = PageTitle(setup.title, setup.url)
+    private var lastCommitFailed = false
     private var findQuery = ""
     private var lastTouchX = 0f
     private val pageTouched = MutableStateFlow(false)
     private var touchReleasedAt = Long.MIN_VALUE
     private var lastScrolledAt = 0L
+    private var bottomCheckPending = false
+    private var footerClearanceDp = 0f
     private val mutableScrollRevision = MutableStateFlow(0L)
     override val scrollRevision: StateFlow<Long> = mutableScrollRevision
     private var toneCopies = 0
@@ -225,10 +247,16 @@ internal class WebViewPage(
     override fun makeLive() {
         if (webView != null || released) return
         if (!processRecovery.loadsWhenMadeLive(isShownNow())) return
-        val web = engine.createWebView(isPrivate)
-        configure(web)
-        sizeLikeShownPage(web)
+        val web = webViewFactory?.invoke(engine.appContext) ?: engine.createWebView(isPrivate)
+        try {
+            configure(web)
+            sizeLikeShownPage(web)
+        } catch (error: Throwable) {
+            runCatching { web.destroy() }
+            throw error
+        }
         webView = web
+        engine.webViewReady(web)
         mutableView.value = web
         viewMoved()
         val zoom = engine.sitePreferences.pageZoom(mutableState.value.host, isPrivate) ?: 1.0
@@ -237,20 +265,43 @@ internal class WebViewPage(
         processRecovery.reloadStarted()
         val popup = popup
         this.popup = null
+        failedUrl = null
+        if (popup != null) {
+            savedBundle = null
+            pendingUrl = null
+            firstVisit = null
+            pendingVisit = VisitKind.Link
+            installScriptlets(web, popup.url ?: "")
+            val transport = popup.transport.obj as? WebView.WebViewTransport
+            transport?.webView = web
+            popup.transport.sendToTarget()
+            return
+        }
+        val url = mutableState.value.url
+        val hasInitialLoad = pendingUrl != null || savedBundle != null || (url != null && BrowserUrl.scheme(url) != BrowserUrl.BROWSE_SCHEME)
+        if (hasInitialLoad) {
+            beginInitialLoad(web)
+        } else {
+            firstVisit = null
+        }
+    }
+
+    private fun beginInitialLoad(web: WebView) {
+        launchGate.begin(engine.filterFor(isPrivate), filterReadyTimeoutMs) {
+            if (!released && webView === web) performInitialLoad(web)
+        }
+    }
+
+    private fun performInitialLoad(web: WebView) {
         val saved = savedBundle
         savedBundle = null
         val url = mutableState.value.url
         val pending = pendingUrl
         pendingUrl = null
         failedUrl = null
+        val initialVisit = firstVisit
+        firstVisit = null
         when {
-            popup != null -> {
-                pendingVisit = VisitKind.Link
-                installScriptlets(web, popup.url ?: "")
-                val transport = popup.transport.obj as? WebView.WebViewTransport
-                transport?.webView = web
-                popup.transport.sendToTarget()
-            }
             pending != null -> {
                 if (saved != null) restore(web, saved, url)
                 navigate(web, pending, VisitKind.Typed)
@@ -259,21 +310,23 @@ internal class WebViewPage(
                 restoringScroll = scrollAtDiscard
                 Log.i(LOG_TAG, "recreate $id from saved state, scroll at discard ${scrollAtDiscard ?: "unknown"}")
             }
-            url != null && BrowserUrl.scheme(url) != BrowserUrl.BROWSE_SCHEME -> navigate(web, url, firstVisit ?: VisitKind.Restored)
+            url != null && BrowserUrl.scheme(url) != BrowserUrl.BROWSE_SCHEME -> navigate(web, url, initialVisit ?: VisitKind.Restored)
         }
-        firstVisit = null
     }
 
     override fun discard() {
         val web = webView ?: return
-        savedBundle = Bundle().also { saveInto(web, it) }
-        scrollAtDiscard = web.scrollY
-        Log.i(LOG_TAG, "discard $id at scroll ${web.scrollY} of ${(web.contentHeight * web.resources.displayMetrics.density).toInt()}")
+        if (!launchGate.isWaiting) {
+            savedBundle = Bundle().also { saveInto(web, it) }
+            scrollAtDiscard = web.scrollY
+            Log.i(LOG_TAG, "discard $id at scroll ${web.scrollY} of ${(web.contentHeight * web.resources.displayMetrics.density).toInt()}")
+        }
         tearDown(web)
     }
 
     internal fun release() {
         released = true
+        launchGate.close()
         webView?.let(::tearDown)
         savedBundle = null
         popup = null
@@ -292,6 +345,24 @@ internal class WebViewPage(
             if (isShownNow()) makeLive()
             return
         }
+        val filter = engine.filterFor(isPrivate)
+        if (launchGate.isWaiting) {
+            pendingUrl = url
+            update { it.copy(url = url) }
+            if (filter == null || filter.isReady) {
+                launchGate.cancel()
+                performInitialLoad(web)
+            } else {
+                beginInitialLoad(web)
+            }
+            return
+        }
+        if (filter != null && !filter.isReady && web.url == null) {
+            pendingUrl = url
+            update { it.copy(url = url) }
+            beginInitialLoad(web)
+            return
+        }
         navigate(web, url, VisitKind.Typed)
     }
 
@@ -304,9 +375,17 @@ internal class WebViewPage(
             revivedForNavigation()
             return
         }
+        if (launchGate.isWaiting) return
         val current = web.url
         if (current == null) {
-            mutableState.value.url?.let { navigate(web, it, VisitKind.Typed) }
+            val url = mutableState.value.url ?: return
+            val filter = engine.filterFor(isPrivate)
+            if (filter != null && !filter.isReady) {
+                pendingUrl = url
+                beginInitialLoad(web)
+            } else {
+                navigate(web, url, VisitKind.Typed)
+            }
             return
         }
         clearHistoryNavigationGuard()
@@ -316,6 +395,7 @@ internal class WebViewPage(
     }
 
     override fun stop() {
+        launchGate.cancel()
         coverNavigation.stopped()
         webView?.stopLoading()
         finishStoppedNavigation()
@@ -338,11 +418,19 @@ internal class WebViewPage(
             update {
                 it.copy(
                     url = committedUrl, isLoading = false, progress = 0f, pageZoom = zoom,
-                    security = PageSecurity.of(committedUrl, sawInsecureContent),
+                    security = securityOf(committedUrl),
                 )
             }
         } else {
             update { it.copy(isLoading = false, progress = 0f) }
+        }
+        if (committedUrl != null && ErrorPages.takesFromPage(failedUrl)) {
+            webView?.let { web ->
+                val generation = mutableState.value.navigationGeneration
+                web.post {
+                    if (web === webView && generation == mutableState.value.navigationGeneration && web.url == committedUrl) readPageLook(web)
+                }
+            }
         }
     }
 
@@ -350,9 +438,15 @@ internal class WebViewPage(
 
     override fun goForward(): Boolean = goBy(1)
 
-    internal val awaitsProcessReload: Boolean get() = processRecovery.awaitsReload
+    override fun visitDespiteCertificate(token: String): Boolean {
+        val shown = mutableState.value.failure?.certificateVisitToken
+        val address = engine.certificateExceptions.approve(refusedCertificate, token, shown, isPrivate) ?: return false
+        refusedCertificate = null
+        load(address)
+        return true
+    }
 
-    internal val revivesWhenShown: Boolean get() = processRecovery.revivesWhenShown(pendingUrl != null)
+    internal val awaitsProcessReload: Boolean get() = processRecovery.awaitsReload
 
     private fun isShownNow(): Boolean = engine.isShown(id)
 
@@ -635,7 +729,11 @@ internal class WebViewPage(
     }
 
     override fun saveState(): ByteArray? {
-        val bundle = webView?.let { web -> Bundle().also { saveInto(web, it) } } ?: savedBundle ?: return null
+        val bundle = if (launchGate.isWaiting) {
+            savedBundle
+        } else {
+            webView?.let { web -> Bundle().also { saveInto(web, it) } } ?: savedBundle
+        } ?: return null
         return PageStateBundles.write(bundle)
     }
 
@@ -675,7 +773,9 @@ internal class WebViewPage(
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = WebViewPageClient(this)
         web.webChromeClient = WebViewPageChromeClient(this)
-        coverNavigation.listening(observeCoverNavigation(web))
+        val listens = observeNavigation(web)
+        coverNavigation.listening(listens)
+        scriptlets.listening(listens)
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (web === webView) coverNavigation.legacyDownload(url)
             emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
@@ -685,6 +785,7 @@ internal class WebViewPage(
         }
         web.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                cancelFullscreenScrollRestore()
                 lastTouchX = event.x
                 lastTouchY = event.y
                 pageTouched.value = true
@@ -717,6 +818,9 @@ internal class WebViewPage(
             if (bottom - top != oldBottom - oldTop) scrollTracker.resized(SystemClock.uptimeMillis())
         }
         installNightShade(web, mutableState.value.url)
+        if (engine.supportsDocumentStartScripts) {
+            WebViewCompat.addDocumentStartJavaScript(web, PageScripts.allowPinchZoom, setOf("*"))
+        }
         val documents = if (engine.supportsDocumentStartScripts && engine.supportsMessageListener) {
             val generation = media.generation
             PageMediaDocument<JavaScriptReplyProxy>(
@@ -751,6 +855,16 @@ internal class WebViewPage(
                 when {
                     blobs.heard(data, origin.toString(), isMainFrame, reply) { reply.postMessage(it) } -> Unit
                     documents?.heard(reply, isMainFrame, data) == true -> Unit
+                    data == "bottomControlsChanged" -> {
+                        if (isMainFrame && web === webView && !bottomCheckPending) {
+                            val generation = mutableState.value.navigationGeneration
+                            bottomCheckPending = true
+                            mainHandler.postDelayed({
+                                bottomCheckPending = false
+                                if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
+                            }, 100L)
+                        }
+                    }
                     data == PageScripts.NIGHT_SHADE_MESSAGE -> {
                         val host = BrowserUrl.host(origin.toString())
                         val sites = engine.sitePreferences
@@ -850,6 +964,7 @@ internal class WebViewPage(
     }
 
     private fun tearDown(web: WebView) {
+        launchGate.cancel()
         coverNavigation.reset()
         mediaDocument?.close()
         mediaDocument = null
@@ -858,6 +973,7 @@ internal class WebViewPage(
         mutableRequest.value = null
         mutableFullscreen.value?.exit()
         mutableFullscreen.value = null
+        cancelFullscreenScrollRestore()
         findQuery = ""
         mutableFind.value = null
         filterHandler = null
@@ -886,7 +1002,7 @@ internal class WebViewPage(
         progressThrottle.reset()
         scrollTracker.reset()
         scrollSource = ROOT_SCROLLER
-        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f) }
+        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
     }
 
     private fun prepareAppNavigation(web: WebView, url: String) {
@@ -992,6 +1108,7 @@ internal class WebViewPage(
         if (!engine.supportsDocumentStartScripts) {
             nightShadeSource?.let { web.evaluateJavascript(it, null) }
             if (desktopSite) web.evaluateJavascript(PageScripts.desktopViewport, null)
+            web.evaluateJavascript(PageScripts.allowPinchZoom, null)
             installedBundle?.let { web.evaluateJavascript(it, null) }
         } else if (changed) {
             installedBundle?.let { web.evaluateJavascript(it, null) }
@@ -1020,13 +1137,15 @@ internal class WebViewPage(
                 url = url,
                 isLoading = true,
                 failure = if (keepsFailure) it.failure else null,
-                security = PageSecurity.of(url, sawInsecureContent),
+                security = securityOf(url),
                 canGoBack = web.canGoBack(),
                 canGoForward = web.canGoForward(),
                 faviconUrl = null,
                 favicon = null,
                 themeColor = null,
                 backgroundColor = null,
+                hasBottomBar = false,
+                bottomBarColor = null,
                 scrollDirection = ScrollDirection.Up,
                 isScrolledToTop = true,
                 blockedRequests = blockedCount.get(),
@@ -1051,10 +1170,15 @@ internal class WebViewPage(
                 progress = 0f,
                 canGoBack = web.canGoBack(),
                 canGoForward = web.canGoForward(),
-                security = PageSecurity.of(web.url ?: url, sawInsecureContent),
+                security = securityOf(web.url ?: url),
             )
         }
-        if (ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
+        if (ErrorPages.takesFromPage(failedUrl)) {
+            readPageLook(web, pageFinished = true)
+            val generation = mutableState.value.navigationGeneration
+            web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 500L)
+            web.postDelayed({ if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 1500L)
+        }
         if (failedUrl == null) logins.finished(web)
         if (desktopSite) {
             val load = desktopLoad
@@ -1071,6 +1195,7 @@ internal class WebViewPage(
         if (web !== webView) return
         visibleDocument = startedDocuments
         logins.commitVisible(web)
+        update { it.copy(visibleCommits = it.visibleCommits + 1) }
     }
 
     internal fun scaleChanged(web: WebView) {
@@ -1091,7 +1216,15 @@ internal class WebViewPage(
         val now = SystemClock.elapsedRealtime()
         val sinceLastCommit = now - lastCommitAt
         lastCommitAt = now
+        val retriesFailedPage = isReload && lastCommitFailed
+        lastCommitFailed = !ErrorPages.takesFromPage(failedUrl)
+        if (!retriesFailedPage) titleReceived(web, web.title)
         update { it.copy(url = url, canGoBack = web.canGoBack(), canGoForward = web.canGoForward()) }
+        if (ErrorPages.takesFromPage(failedUrl)) {
+            val committed = url
+            web.postDelayed({ if (web === webView && web.url == committed && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 300L)
+            web.postDelayed({ if (web === webView && web.url == committed && ErrorPages.takesFromPage(failedUrl)) readPageLook(web) }, 1000L)
+        }
         if (!ErrorPages.takesFromPage(failedUrl)) {
             val reloaded = previous != null && BrowserUrl.withoutFragment(previous) == BrowserUrl.withoutFragment(url)
             val held = unvisited
@@ -1151,32 +1284,52 @@ internal class WebViewPage(
 
     internal fun titleReceived(web: WebView, title: String?) {
         if (web !== webView || !ErrorPages.takesFromPage(failedUrl)) return
-        val clean = cleanTitle(title, web.url)
+        val address = lastCommittedUrl ?: web.url
+        val clean = cleanTitle(title, address)
         if (clean.isEmpty()) return
-        titledUrl = web.url
-        if (clean == mutableState.value.title) return
-        update { it.copy(title = clean) }
+        pageTitle = PageTitle(clean, address)
+        update { it }
     }
 
     internal fun iconReceived(web: WebView, icon: Bitmap?) {
         if (web === webView && icon != null) update { it.copy(favicon = icon) }
     }
 
-    internal fun failed(web: WebView, url: String, reason: NetworkFailure) {
+    internal fun certificateRefused(web: WebView, url: String, fingerprint: String?) {
+        if (web !== webView) return
+        val refusal = CertificateRefusal.of(url, fingerprint)
+        refusedCertificate = refusal
+        failed(web, url, NetworkFailure.NotPrivate, refusal?.token)
+    }
+
+    internal fun failed(web: WebView, url: String, reason: NetworkFailure, visitToken: String? = null) {
         if (web !== webView) return
         coverNavigation.legacyFailed(url)
         logins.navigated()
         processRecovery.loadFailed()
+        val token = visitToken ?: keptVisitToken(url, reason)
+        if (token == null) refusedCertificate = null
         failedUrl = url
         update {
             it.copy(
-                failure = PageLoadFailure.Network(reason),
-                title = ErrorPages.titleOnFailure(it.title, titledUrl, url),
+                failure = PageLoadFailure.Network(reason, token),
+                title = ErrorPages.titleOnFailure(pageTitle.at(url), pageTitle.url, url),
                 themeColor = null,
                 backgroundColor = null,
+                hasBottomBar = false,
+                bottomBarColor = null,
             )
         }
     }
+
+    private fun keptVisitToken(url: String, reason: NetworkFailure): String? {
+        if (reason != NetworkFailure.NotPrivate) return null
+        val refused = refusedCertificate?.address ?: return null
+        if (BrowserUrl.withoutFragment(refused) != BrowserUrl.withoutFragment(url)) return null
+        return mutableState.value.failure?.certificateVisitToken
+    }
+
+    private fun securityOf(url: String?): PageSecurity = engine.certificateExceptions.securityOf(url, sawInsecureContent, isPrivate)
 
     internal fun rendererGone(web: WebView, didCrash: Boolean) {
         if (web !== webView) {
@@ -1184,14 +1337,17 @@ internal class WebViewPage(
             web.destroy()
             return
         }
+        val wasWaiting = launchGate.isWaiting
         val shown = isShownNow()
-        val history = runCatching {
+        val history = if (wasWaiting) null else runCatching {
             if (web.copyBackForwardList().size == 0) null else Triple(Bundle().also { saveInto(web, it) }, web.canGoBack(), web.canGoForward())
         }.getOrNull()
         tearDown(web)
         if (released) return
-        savedBundle = history?.first
-        scrollAtDiscard = null
+        if (!wasWaiting) {
+            savedBundle = history?.first
+            scrollAtDiscard = null
+        }
         update { it.copy(canGoBack = history?.second ?: false, canGoForward = history?.third ?: false) }
         Log.i(LOG_TAG, "renderer gone for $id, crashed $didCrash, shown $shown")
         mutableEvents.tryEmit(PageEvent.ProcessEnded(PageProcessOutcome.Gone))
@@ -1208,7 +1364,7 @@ internal class WebViewPage(
     internal fun noteInsecureContent() {
         engine.mainHandler.post {
             val current = mutableState.value
-            val security = PageSecurity.of(current.url, sawInsecureContent)
+            val security = securityOf(current.url)
             if (security != current.security) update { it.copy(security = security) }
         }
     }
@@ -1306,7 +1462,7 @@ internal class WebViewPage(
         val pageMade = isBlob || isData
         val fallbackName = engine.appContext.getString(R.string.download_fallback_name)
         val linkName = if (!pageMade && mimeType == null && contentDisposition == null) DownloadRules.linkName(url, null, null) { null } else null
-        val guessedName = (knownName?.takeIf { it.isNotBlank() } ?: if (isData) fallbackName else linkName ?: DownloadRules.servedName(contentDisposition) { URLUtil.guessFileName(url, contentDisposition, mimeType) })
+        val guessedName = (knownName?.takeIf { it.isNotBlank() } ?: if (isData) fallbackName else linkName ?: DownloadRules.servedName(contentDisposition) { URLUtil.guessFileName(url, contentDisposition, DownloadRules.namingType(mimeType)) })
             .replace('/', '-')
             .replace(':', '-')
             .trim()
@@ -1421,18 +1577,32 @@ internal class WebViewPage(
         mainHandler.removeCallbacks(clearHistoryNavigationRunnable)
     }
 
-    private fun readPageLook(web: WebView) {
+    override fun setFooterClearance(dp: Float) {
+        if (footerClearanceDp == dp) return
+        footerClearanceDp = dp
+        if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it) }
+    }
+
+    private fun readPageLook(web: WebView, pageFinished: Boolean = false) {
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
-        web.evaluateJavascript(engine.scripts.pageLook) { raw ->
-            if (web !== webView || web.url != url) return@evaluateJavascript
+        val generation = mutableState.value.navigationGeneration
+        web.evaluateJavascript("${engine.scripts.pageLook}($footerClearanceDp)") { raw ->
+            if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
+            if (!ErrorPages.takesFromPage(failedUrl)) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
+            val hasBottomBar = look.optBoolean("bottomBar", false)
+            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
+            if (!pageFinished) {
+                update { it.copy(hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
+                return@evaluateJavascript
+            }
             val favicon = text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
             val theme = PageColors.parseCss(text("theme"))
             val background = PageColors.parseCss(text("background"))
             reportsContent = look.optBoolean("content", false)
-            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background) }
+            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background, hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
         }
     }
 
@@ -1495,6 +1665,41 @@ internal class WebViewPage(
         engine.desktopTrace?.invoke(id, "PAGELAB desktop $line")
     }
 
+    internal fun saveFullscreenScroll() {
+        cancelFullscreenScrollRestore()
+        val web = webView ?: return
+        savedFullscreenScroll = SavedFullscreenScroll(web, web.scrollX, web.scrollY, mutableState.value.navigationGeneration)
+    }
+
+    internal fun restoreFullscreenScroll() {
+        val saved = savedFullscreenScroll ?: return
+        savedFullscreenScroll = null
+        if (saved.y <= 1 || saved.web !== webView || mutableState.value.navigationGeneration != saved.navigationGeneration) return
+        val check = Runnable {
+            if (saved.web !== webView || mutableFullscreen.value != null || mutableState.value.navigationGeneration != saved.navigationGeneration) {
+                cancelFullscreenScrollRestore()
+                return@Runnable
+            }
+            if (saved.web.scrollY <= 1 && saved.y > 1) saved.web.scrollTo(saved.x, saved.y)
+        }
+        check.run()
+        FULLSCREEN_SCROLL_RESTORE_DELAYS_MILLIS.forEach { delay ->
+            lateinit var scheduled: Runnable
+            scheduled = Runnable {
+                fullscreenScrollRestores.remove(scheduled)
+                check.run()
+            }
+            fullscreenScrollRestores += scheduled
+            engine.mainHandler.postDelayed(scheduled, delay)
+        }
+    }
+
+    internal fun cancelFullscreenScrollRestore() {
+        savedFullscreenScroll = null
+        for (pending in fullscreenScrollRestores) engine.mainHandler.removeCallbacks(pending)
+        fullscreenScrollRestores.clear()
+    }
+
     private fun checkRestoredScroll(web: WebView, atDiscard: Int) {
         if (web !== webView) return
         val restored = web.scrollY
@@ -1522,10 +1727,12 @@ internal class WebViewPage(
     }
 
     private inline fun update(transform: (PageState) -> PageState) = mutableState.update { previous ->
-        val changed = transform(previous)
+        val changed = pageTitle.shownIn(transform(previous))
         val next = if (previous.url != changed.url && previous.navigationGeneration == changed.navigationGeneration) changed.nextNavigation() else changed
         if (previous.isLoading && !next.isLoading) next.copy(loadCompletions = previous.loadCompletions + 1) else next
     }
+
+    private class SavedFullscreenScroll(val web: WebView, val x: Int, val y: Int, val navigationGeneration: Long)
 
     companion object {
         private const val ROOT_SCROLLER = "root"
@@ -1539,6 +1746,7 @@ internal class WebViewPage(
         private const val DESKTOP_FINISHED = "pageFinished"
         private const val DESKTOP_LATER = "2 s later"
         private const val RESTORED_SCROLL_CHECK_MILLIS = 700L
+        private val FULLSCREEN_SCROLL_RESTORE_DELAYS_MILLIS = longArrayOf(0L, 150L, 350L, 600L)
         private const val PARKED_FRAMES = 3
         private const val CLIENT_REDIRECT_WINDOW_MILLIS = 1500L
         private const val HISTORY_NAVIGATION_GUARD_MILLIS = 1000L

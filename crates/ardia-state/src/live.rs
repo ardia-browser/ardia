@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,6 +6,7 @@ use serde_json::Value;
 pub mod documents;
 pub mod github;
 pub mod github_session;
+pub mod query;
 
 pub const MAX_KNOWN: usize = 600;
 pub const MAX_COMPLETED: usize = 20;
@@ -144,6 +145,8 @@ pub struct LiveFolder {
     pub sources: Vec<LiveSourceId>,
     #[serde(default)]
     pub filters: LiveFilters,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub query: String,
     #[serde(default = "yes")]
     pub group_stacks: bool,
     #[serde(default = "yes")]
@@ -297,6 +300,8 @@ pub struct DocumentInfo {
     pub edited_by: Option<String>,
     #[serde(default)]
     pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recency_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,7 +521,7 @@ pub struct LiveState {
     #[serde(skip)]
     pub status: BTreeMap<String, FolderStatus>,
     #[serde(skip)]
-    pub show_all: BTreeMap<String, bool>,
+    pub show_all: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub fn show_all_key(folder: &str, section: &str) -> String {
@@ -600,7 +605,8 @@ fn listed_section(
 pub fn folder_rows(
     folder: &LiveFolder,
     items: &[LiveItem],
-    show_all: &BTreeMap<String, bool>,
+    window: &str,
+    show_all: &BTreeMap<String, BTreeSet<String>>,
     page: usize,
 ) -> Vec<FolderRow> {
     let stack_homes = if folder.group_stacks && folder.kind == LiveFolderKind::PullRequests {
@@ -678,10 +684,8 @@ pub fn folder_rows(
                 items: in_stack,
             });
         }
-        let all = show_all
-            .get(&show_all_key(&folder.id, section))
-            .copied()
-            .unwrap_or(false);
+        let windows = show_all.get(&show_all_key(&folder.id, section));
+        let all = windows.is_some_and(|windows| windows.contains(window));
         let total = entries.len();
         if all {
             rows.extend(entries);
@@ -699,14 +703,7 @@ pub fn folder_rows(
     rows
 }
 
-pub fn order_items(items: &mut [LiveItem]) {
-    items.sort_by(|a, b| {
-        a.section_or_authored()
-            .order()
-            .cmp(&b.section_or_authored().order())
-            .then(b.updated_at.cmp(&a.updated_at))
-    });
-}
+pub use documents::order_items;
 
 fn without<T>(map: &mut BTreeMap<String, T>, key: &str) {
     map.remove(key);
@@ -760,6 +757,7 @@ impl LiveState {
             collapsed: false,
             sources: sources.unwrap_or_else(|| vec![kind.default_source()]),
             filters: LiveFilters::default(),
+            query: String::new(),
             group_stacks: true,
             show_completed: true,
             hidden_repos: Vec::new(),
@@ -834,8 +832,9 @@ impl LiveState {
         self.expanded_stacks.retain(|s, _| !stacks.contains(s));
     }
 
-    pub fn show_all_in(&mut self, folder: &str, section: &str) {
-        self.show_all.insert(show_all_key(folder, section), true);
+    pub fn show_all_in(&mut self, key: String, window: &str) {
+        let windows = self.show_all.entry(key).or_default();
+        windows.insert(window.to_owned());
     }
 
     pub fn toggle_stack(&mut self, stack: &str) {
@@ -902,7 +901,6 @@ impl LiveState {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn apply_fetch(
         &mut self,
         folder: &str,
@@ -1092,18 +1090,7 @@ impl LiveState {
         let hidden = self.hidden.entry(folder.to_owned()).or_default();
         hidden.retain(|it| !ids.contains(&it.id));
         hidden.extend(hiding);
-        if let Some(items) = self.items.get_mut(folder) {
-            items.retain(|it| !ids.contains(&it.id));
-        }
-        if let Some(unread) = self.unread.get_mut(folder) {
-            unread.retain(|id| !ids.contains(id));
-        }
-        if let Some(completing) = self.completing.get_mut(folder) {
-            completing.retain(|id| !ids.contains(id));
-        }
-        if let Some(completed) = self.completed.get_mut(folder) {
-            completed.retain(|c| !ids.contains(&c.item.id));
-        }
+        self.unlist(folder, &ids);
     }
 
     pub fn hide_stack(&mut self, folder: &str, stack: &str) {
@@ -1197,8 +1184,11 @@ impl LiveState {
             .unwrap_or_default();
         let in_hidden_repo =
             |it: &LiveItem| hidden_repos.contains(&repo_key(it).unwrap_or_default());
-        let (repo, back): (Vec<LiveItem>, Vec<LiveItem>) =
+        let (repo, mut back): (Vec<LiveItem>, Vec<LiveItem>) =
             hidden.into_iter().partition(|it| in_hidden_repo(it));
+        if let Some(shown) = self.folders.get(folder).map(LiveFolder::shown) {
+            back.retain(shown);
+        }
         self.items
             .entry(folder.to_owned())
             .or_default()
@@ -1531,9 +1521,13 @@ pub enum LiveCommand {
         folder: String,
         show: bool,
     },
-    ShowAllIn {
+    SetQuery {
         folder: String,
-        section: String,
+        query: String,
+    },
+    ShowAllIn {
+        key: String,
+        window: crate::WindowId,
     },
     ToggleStack {
         stack: String,
@@ -1665,7 +1659,8 @@ impl LiveState {
             } => self.set_repo_hidden(&folder, &repo, hidden),
             LiveCommand::ShowAllRepos { folder } => self.show_all_repos(&folder),
             LiveCommand::SetShowNewRepos { folder, show } => self.set_show_new_repos(&folder, show),
-            LiveCommand::ShowAllIn { folder, section } => self.show_all_in(&folder, &section),
+            LiveCommand::SetQuery { folder, query } => self.set_query(&folder, &query),
+            LiveCommand::ShowAllIn { key, window } => self.show_all_in(key, window.as_str()),
             LiveCommand::ToggleStack { stack } => self.toggle_stack(&stack),
             LiveCommand::Arrange { placed } => {
                 self.arrange_folders(&placed);

@@ -12,7 +12,7 @@ pub const CHANGED: &str = "changed";
 pub const UI_OVERRIDES_OFF: &str =
     "turn on UI Overrides for this plugin in Settings › Plugins to change Ardia's theme";
 
-const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; tokens?: Record<string, string | number>; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
+const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; tokens?: Record<string, string | number>; type?: { family?: string; mono?: string; scale?: number; sizes?: Record<string, number>; weights?: Record<string, number | string> }; metrics?: { rowHeight?: number; rowGap?: number; pinnedHeight?: number; sidebarWidth?: number; radius?: Record<string, number> }; layout?: { hide?: string[]; addressField?: 'top' | 'bottom'; newTab?: 'top' | 'bottom' }; icons?: Record<string, string>; spacingScale?: number; motion?: { durationScale?: number; responseScale?: number; dampingScale?: number }; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
 
 pub fn resolve(
     pillars: &Pillars,
@@ -60,8 +60,9 @@ pub fn module(ctx: &Arc<PluginCtx>, pillars: Option<&Arc<Pillars>>) -> HostModul
         .doc("Ardia's active theme tokens, light or dark mode, and this plugin's live theme overrides.")
         .sync_fn(
             "current",
-            Signature::new()
-                .returns("{ dark: boolean; tokens: Record<string, string>; revision: number }"),
+            Signature::new().returns(
+                "{ dark: boolean; glass: boolean; tokens: Record<string, string>; revision: number }",
+            ),
             move |_| Ok(theme.read().to_json()),
         )
         .sync_fn("isDark", Signature::new().returns("boolean"), move |_| {
@@ -124,7 +125,7 @@ pub fn module(ctx: &Arc<PluginCtx>, pillars: Option<&Arc<Pillars>>) -> HostModul
         )
         .event(
             CHANGED,
-            "{ dark: boolean; tokens: Record<string, string>; revision: number }",
+            "{ dark: boolean; glass: boolean; tokens: Record<string, string>; revision: number }",
         )
         .event(OVERRIDES, "{ active: boolean; layered: boolean }")
 }

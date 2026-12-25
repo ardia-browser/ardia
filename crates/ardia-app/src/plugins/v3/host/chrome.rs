@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ardia_shell::{HostModule, MountSpec, Signature};
-use ardia_state::docks::{DockEdge, valid_panel_id};
+use ardia_state::docks::{DockEdge, DockOp, valid_panel_id};
 use ardia_ui::chrome_slots::{Composition, SlotId, SlotPolicy, valid_panel_title};
 use serde_json::{Map, Value, json};
 
@@ -63,7 +63,10 @@ pub fn slot_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .clamp(-1000, 1000) as i32;
+    let key = super::super::manifest::slot_key(Some(slot), options.get("key"))?;
+    super::super::manifest::check_page(&ctx.id, slot, mode, key.as_deref())?;
     Ok(SlotMount {
+        key,
         view: view_of(ctx, options)?,
         slot,
         mode,
@@ -96,20 +99,127 @@ pub fn dock_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
     })
 }
 
+fn run_dock_op(
+    ctx: &Arc<PluginCtx>,
+    args: &[Value],
+    op: fn(DockEdge) -> DockOp,
+) -> Result<Value, String> {
+    if !ctx.alive() {
+        return Err(STOPPED.into());
+    }
+    if !ctx
+        .manifest
+        .capabilities
+        .has(super::super::capabilities::Capability::Chrome)
+    {
+        return Err("Dock control requires capabilities.chrome".into());
+    }
+    let edge = match args.first() {
+        None | Some(Value::Null) => DockEdge::Right,
+        Some(Value::String(name)) => {
+            DockEdge::parse(name).ok_or("edge must be left, right, top or bottom")?
+        }
+        _ => return Err("edge must be left, right, top or bottom".into()),
+    };
+    let Some(state) = ctx.env.shown_state() else {
+        return Ok(Value::Bool(false));
+    };
+    let Some(window) = super::browser::focused_window(&state, ctx.effective.private_windows) else {
+        return Ok(Value::Bool(false));
+    };
+    ctx.env.dispatch(ardia_state::Action::Dock {
+        window,
+        op: op(edge),
+    })?;
+    Ok(Value::Bool(true))
+}
+
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
+    let action_ctx = Arc::clone(ctx);
     let slot_ctx = Arc::clone(ctx);
     let dock_ctx = Arc::clone(ctx);
+    let open_dock_ctx = Arc::clone(ctx);
+    let close_dock_ctx = Arc::clone(ctx);
+    let toggle_dock_ctx = Arc::clone(ctx);
     let drop_ctx = Arc::clone(ctx);
     let commands_ctx = Arc::clone(ctx);
     let notify_ctx = Arc::clone(ctx);
     HostModule::new(MODULE)
         .doc("Adds views to Ardia's chrome slots and dock rails, and shows notifications.")
+        .sync_fn("actions", Signature::new().returns("string[]"), |_| {
+            use ardia_ui::plugins::hooks;
+            let commands = ardia_state::commands::COMMANDS.iter()
+                .filter(|spec| spec.command.refusal().is_none())
+                .map(|spec| spec.command.id())
+                .filter(|id| hooks::supported(id));
+            Ok(json!(commands.chain(hooks::GESTURES.iter().copied()).collect::<Vec<_>>()))
+        })
+        .async_fn(
+            "bindAction",
+            Signature::new()
+                .param("event", "string")
+                .param("command", "string | null")
+                .opt_param("mode", "'observe' | 'replace'")
+                .returns("boolean"),
+            move |args, responder| {
+                if !action_ctx.alive() {
+                    return responder.reject(STOPPED);
+                }
+                if !action_ctx
+                    .manifest
+                    .capabilities
+                    .has(super::super::capabilities::Capability::Chrome)
+                {
+                    return responder.reject("Action hooks require capabilities.chrome");
+                }
+                let Ok(event) = text_arg(&args, 0, "event") else {
+                    return responder.reject("Expected an action id");
+                };
+                let binding = match args.get(1) {
+                    Some(Value::Null) => None,
+                    Some(Value::String(command)) if action_ctx.manifest.commands.iter().any(|entry| entry.id == *command) => {
+                        let replace = match args.get(2) {
+                            None => false,
+                            Some(Value::String(mode)) if mode == "observe" => false,
+                            Some(Value::String(mode))
+                                if mode == "replace"
+                                    && action_ctx
+                                        .manifest
+                                        .capabilities
+                                        .has(super::super::capabilities::Capability::UiOverrides)
+                                    && action_ctx.effective.ui_overrides =>
+                            {
+                                true
+                            }
+                            _ => return responder.reject("Expected observe or replace with UI Overrides"),
+                        };
+                        Some((command.clone(), replace))
+                    }
+                    _ => return responder.reject("Expected a declared plugin command or null"),
+                };
+                action_ctx.ui.send(UiOp::ActionHook {
+                    owner: action_ctx.owner(),
+                    event,
+                    binding,
+                    live: Some(Arc::downgrade(&action_ctx)),
+                    reply: responder,
+                });
+            },
+        )
+        .sync_fn(
+            "slots",
+            Signature::new().returns("{ slot: string; keyed: boolean; layout: 'layers' | 'row' | 'column' }[]"),
+            |_| Ok(Value::Array(SlotId::ALL.iter().map(|slot| json!({
+                "slot": slot.as_str(), "keyed": slot.accepts_key(),
+                "layout": if slot.layered() { "layers" } else if slot.horizontal() { "row" } else { "column" }
+            })).collect())),
+        )
         .async_fn(
             "registerSlot",
             Signature::new()
                 .param(
                     "options",
-                    "{ slot: string; mode?: \"prepend\" | \"append\" | \"wrap\" | \"replace\"; view: string; export?: string; props?: unknown; priority?: number }",
+                    "{ slot: string; key?: string; mode?: \"prepend\" | \"append\" | \"wrap\" | \"replace\"; view: string; export?: string; props?: unknown; priority?: number }",
                 )
                 .returns("number"),
             move |args, responder| {
@@ -142,6 +252,42 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                         .send(UiOp::Dock(Box::new(mount), Some(responder))),
                     Err(problem) => responder.reject(problem),
                 }
+            },
+        )
+        .async_fn(
+            "openDock",
+            Signature::new()
+                .opt_param("edge", "\"left\" | \"right\" | \"top\" | \"bottom\"")
+                .returns("boolean"),
+            move |args, responder| match run_dock_op(&open_dock_ctx, &args, |edge| DockOp::Open {
+                edge,
+            }) {
+                Ok(value) => responder.resolve(value),
+                Err(problem) => responder.reject(problem),
+            },
+        )
+        .async_fn(
+            "closeDock",
+            Signature::new()
+                .opt_param("edge", "\"left\" | \"right\" | \"top\" | \"bottom\"")
+                .returns("boolean"),
+            move |args, responder| match run_dock_op(&close_dock_ctx, &args, |edge| {
+                DockOp::Collapse { edge }
+            }) {
+                Ok(value) => responder.resolve(value),
+                Err(problem) => responder.reject(problem),
+            },
+        )
+        .async_fn(
+            "toggleDock",
+            Signature::new()
+                .opt_param("edge", "\"left\" | \"right\" | \"top\" | \"bottom\"")
+                .returns("boolean"),
+            move |args, responder| match run_dock_op(&toggle_dock_ctx, &args, |edge| {
+                DockOp::Toggle { edge }
+            }) {
+                Ok(value) => responder.resolve(value),
+                Err(problem) => responder.reject(problem),
             },
         )
         .async_fn(

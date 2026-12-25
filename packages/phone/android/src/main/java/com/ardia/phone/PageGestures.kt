@@ -13,6 +13,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,6 +24,7 @@ import com.ardia.browser.TouchScrollers
 import com.ardia.browsing.PageSwipe
 import com.ardia.browsing.PullToRefreshRules
 import com.ardia.browsing.SwipeDirection
+import com.ardia.browsing.SwipeSettle
 import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,9 +67,9 @@ internal object PageDragDecision {
         if (direction == SwipeDirection.Back) it.canScrollLeft else it.canScrollRight
     }
 
-    fun settlePull(contentClaimed: Boolean, report: TouchScrollers.Report?, pageReports: Boolean, millisSinceSlop: Long): Settle = when {
-        contentClaimed || report?.canScrollUp == true -> Settle.Yield
-        report != null || !pageReports || millisSinceSlop >= REPORT_WAIT_MILLIS -> Settle.Claim
+    fun settlePull(contentClaimed: Boolean, report: TouchScrollers.Report?, pageKept: Boolean?, pageReports: Boolean, millisSinceSlop: Long): Settle = when {
+        contentClaimed || report?.keepsPull == true || pageKept == true -> Settle.Yield
+        report != null && pageKept != null || !pageReports || millisSinceSlop >= REPORT_WAIT_MILLIS -> Settle.Claim
         else -> Settle.Wait
     }
 
@@ -131,6 +133,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private var pending: PageDragDecision.Decided? = null
     private var pendingAt = 0L
     private var pendingX = 0f
+    private var pendingY = 0f
     private var contentClaimed = false
     private var activationX = 0f
     private var activationY = 0f
@@ -140,6 +143,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
     private var pull = 0f
     private var crossed = false
     private var busy = false
+    private var settling: SwipeSettle? = null
     private var settle: Job? = null
     private var animation: ValueAnimator? = null
 
@@ -170,7 +174,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
         if (mode == SwipeMode.Off && !pullToRefresh) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                deciding = !busy
+                deciding = PageSwipe.takesTouch(busy, settling)
                 decided = null
                 pending = null
                 contentClaimed = false
@@ -229,6 +233,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 deciding = false
                 val state = current.state.value
                 val web = current.view.value
+                val (canGoBack, canGoForward) = history(current)
                 val strips = systemGestureStrips()
                 if (mode != SwipeMode.Off && kotlin.math.abs(dx) > kotlin.math.abs(dy) * PageSwipe.DOMINANCE &&
                     PageSwipe.startsInSystemStrip(downWindowX, owner.rootView.width.toFloat(), strips.first, strips.second)) {
@@ -236,14 +241,14 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 }
                 val choice = PageDragDecision.decide(
                     mode = mode,
-                    pullToRefresh = pullToRefresh,
+                    pullToRefresh = pullToRefresh && settling == null,
                     dx = dx,
                     dy = dy,
                     startX = downWindowX,
                     width = owner.rootView.width.toFloat(),
                     edge = PageSwipe.EDGE_DP * density,
-                    canGoBack = state.canGoBack,
-                    canGoForward = state.canGoForward,
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
                     canScrollLeft = web?.canScrollHorizontally(-1) == true,
                     canScrollRight = web?.canScrollHorizontally(1) == true,
                     canScrollUp = web?.canScrollVertically(-1) == true || !state.isScrolledToTop,
@@ -255,7 +260,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 )
                 lab {
                     val canScroll = "page scroll ${if (web?.canScrollHorizontally(-1) == true) "L" else "-"}${if (web?.canScrollHorizontally(1) == true) "R" else "-"}"
-                    val history = "history ${if (state.canGoBack) "B" else "-"}${if (state.canGoForward) "F" else "-"}"
+                    val history = "history ${if (canGoBack) "B" else "-"}${if (canGoForward) "F" else "-"}${if (settling != null) ", chained while settling" else ""}"
                     val chosen = choice?.let { if (it.drag == PageDragDecision.Drag.Swipe) "swipe ${it.direction!!.name.lowercase()}, waiting" else "pull, checking the scroller" } ?: "left to the page"
                     "swipe decide dx ${dp(dx)} dy ${dp(dy)} dp from window x ${dp(downWindowX)} dp, system strips ${dp(strips.first)}/${dp(strips.second)} dp, $canScroll, $history, scroller ${describe(scrollerReport(current))}, ${mode.raw} -> $chosen"
                 }
@@ -268,32 +273,53 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 }
                 pending = choice
                 pendingAt = event.eventTime
+                pendingX = dx
+                pendingY = dy
                 return settlePendingPull(current, event)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val lifted = pending?.drag == PageDragDecision.Drag.Pull && event.actionMasked == MotionEvent.ACTION_UP
                 deciding = false
                 pending = null
+                if (lifted) settleLiftedPull(current, (event.y - downY - pendingY) / density)
             }
         }
         return false
     }
 
+    private fun settleLiftedPull(current: Page, pulledDp: Float) {
+        if (!PullToRefreshRules.triggers(PullToRefreshRules.distance(pulledDp))) return
+        val touch = downAt
+        scope.launch {
+            val letGo = withTimeoutOrNull(PageDragDecision.REPORT_WAIT_MILLIS) {
+                while (TouchScrollers.pageKept(current.view.value, touch) == null) delay(ANSWER_POLL_MILLIS)
+                PageDragDecision.settlePull(contentClaimed, scrollerReport(current), TouchScrollers.pageKept(current.view.value, touch), true, 0L)
+            } == PageDragDecision.Settle.Claim
+            if (!letGo || downAt != touch || page !== current) return@launch
+            beginPull()
+            followPull(pulledDp)
+            finishPull(current)
+        }
+    }
+
     private fun settlePendingPull(current: Page, event: MotionEvent): Boolean {
         val report = scrollerReport(current)
+        val kept = TouchScrollers.pageKept(current.view.value, downAt)
         val waited = event.eventTime - pendingAt
-        when (PageDragDecision.settlePull(contentClaimed, report, TouchScrollers.everReported(current.view.value), waited)) {
+        when (PageDragDecision.settlePull(contentClaimed, report, kept, TouchScrollers.everReported(current.view.value), waited)) {
             PageDragDecision.Settle.Wait -> return false
             PageDragDecision.Settle.Yield -> {
                 pending = null
-                lab { "pull left to the page after $waited ms: ${if (contentClaimed) "the page asked to keep it" else "a scroller under the finger can scroll up"}" }
+                lab { "pull left to the page after $waited ms: ${if (contentClaimed || kept == true) "the page asked to keep it" else "a scroller under the finger can scroll up, or the page's styles keep the drag"}" }
                 return false
             }
             PageDragDecision.Settle.Claim -> {
                 pending = null
                 decided = PageDragDecision.Decided(PageDragDecision.Drag.Pull, null)
-                activationX = event.x - downX
-                activationY = event.y - downY
+                activationX = pendingX
+                activationY = pendingY
                 beginPull()
+                followPull((event.y - downY - activationY) / density)
                 return true
             }
         }
@@ -309,10 +335,15 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
         return insets.left.toFloat() to insets.right.toFloat()
     }
 
+    private fun history(current: Page): Pair<Boolean, Boolean> {
+        val web = current.view.value as? WebView ?: return current.state.value.let { it.canGoBack to it.canGoForward }
+        return web.canGoBack() to web.canGoForward()
+    }
+
     private fun scrollerReport(current: Page): TouchScrollers.Report? = TouchScrollers.since(current.view.value, downAt)
 
     private fun describe(report: TouchScrollers.Report?): String = report?.let {
-        "${if (it.canScrollLeft) "L" else "-"}${if (it.canScrollRight) "R" else "-"}${if (it.canScrollUp) "U" else "-"} ${it.atMillis - downAt} ms after down"
+        "${if (it.canScrollLeft) "L" else "-"}${if (it.canScrollRight) "R" else "-"}${if (it.keepsPull) "U" else "-"} ${it.atMillis - downAt} ms after down"
     } ?: "not reported"
 
     private fun dp(px: Float): Int = (px / density).toInt()
@@ -363,6 +394,8 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
     private fun beginSwipe(swiped: SwipeDirection, background: Int?) {
         settle?.cancel()
+        stopAnimation()
+        settling = null
         busy = true
         direction = swiped
         val color = background ?: surface()
@@ -408,8 +441,9 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
                 return@animate
             }
             HapticChoices.constantFor("land", Build.VERSION.SDK_INT)?.let(owner::performHapticFeedback)
-            val now = current.state.value
-            if (PageSwipe.isPastHistory(swiped, now.canGoBack, now.canGoForward)) {
+            val (canGoBack, canGoForward) = history(current)
+            if (PageSwipe.isPastHistory(swiped, canGoBack, canGoForward)) {
+                settling = SwipeSettle.PastHistory
                 onSwipedPastHistory?.invoke(swiped)
                 settle = scope.launch {
                     delay(PAST_HISTORY_HOLD_MILLIS)
@@ -423,6 +457,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
             val target = if (swiped == SwipeDirection.Back) backTarget else forwardTarget
             target.translationX = 0f
             target.shade(0f)
+            settling = SwipeSettle.InHistory
             settle = scope.launch {
                 delay(SETTLE_DELAY_MILLIS)
                 animate(1f, 0f, FADE_MILLIS, { target.alpha = it }) { reset() }
@@ -464,8 +499,8 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
         current.reload()
         animate(pull, PullToRefreshRules.HOLD_DP, PageSettle.pull.durationMillis, ::showPull, PageSettle.pull.interpolator) {}
         settle = scope.launch {
-            val completed = current.state.awaitPullReload(state.loadCompletions)
-            if (!completed && !current.isPrivate) {
+            val ended = current.state.awaitPullReload(state)
+            if (ended == PullEnd.TimedOut && !current.isPrivate) {
                 PendingCounts.counter(context.applicationContext, "pull_refresh_timeouts")()
             }
             indicator.refreshing = false
@@ -501,6 +536,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
     private fun reset() {
         busy = false
+        settling = null
         direction = null
         progress = 0f
         pull = 0f
@@ -595,8 +631,7 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
         }
 
         override fun onDraw(canvas: Canvas) {
-            val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            val color = if (dark) ACCENT_DARK else ACCENT_LIGHT
+            val color = SYSTEM_GREY
             if (refreshing) {
                 paint.color = color
                 val inset = 6 * density
@@ -619,18 +654,24 @@ internal class PageGestures(private val owner: ViewGroup, private val host: View
 
     private companion object {
         const val INDICATOR_DP = 28f
+        const val ANSWER_POLL_MILLIS = 8L
         const val SETTLE_DELAY_MILLIS = 250L
         const val FADE_MILLIS = 200L
         const val PAST_HISTORY_HOLD_MILLIS = 700L
-        val ACCENT_LIGHT = 0xFF6395FC.toInt()
-        val ACCENT_DARK = 0xFF4A77D4.toInt()
+        val SYSTEM_GREY = 0xFF8E8E93.toInt()
     }
 }
 
-internal suspend fun StateFlow<PageState>.awaitPullReload(previousCompletions: Long): Boolean =
-    withTimeoutOrNull(PullToRefreshRules.TIMEOUT_MILLIS) {
-        first { it.loadCompletions != previousCompletions }
-    } != null
+internal enum class PullEnd { Committed, Unstarted, TimedOut }
+
+internal suspend fun StateFlow<PageState>.awaitPullReload(pulled: PageState): PullEnd {
+    val ended = { now: PageState -> PullToRefreshRules.ends(pulled.visibleCommits, now.visibleCommits, pulled.loadCompletions, now.loadCompletions) }
+    return withTimeoutOrNull(PullToRefreshRules.TIMEOUT_MILLIS) {
+        withTimeoutOrNull(PullToRefreshRules.START_GRACE_MILLIS) { first { it.isLoading || ended(it) } } ?: return@withTimeoutOrNull PullEnd.Unstarted
+        first(ended)
+        PullEnd.Committed
+    } ?: PullEnd.TimedOut
+}
 
 internal object PageSettle {
     const val SWIPE_RESPONSE_SECONDS = 0.15

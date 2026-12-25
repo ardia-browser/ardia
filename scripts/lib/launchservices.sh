@@ -2,14 +2,16 @@
 
 ardia_ls_usage() {
   cat <<'EOF'
-usage: scripts/lib/launchservices.sh forget <app or dir>... | sweep [--dry-run] | reclaim
+usage: scripts/lib/launchservices.sh forget [--strict] <app or dir>... | sweep [--dry-run] | reclaim
 
 Keeps scratch Ardia.app copies out of macOS LaunchServices, so an https link or OAuth callback opens the installed
 /Applications/Ardia.app instead of a test copy a script unpacked, signed, mounted or launched.
 
-  forget <path>...   unregister every .app at or under each path (never one in /Applications or ~/Applications),
-                     then re-register the installed app; call it from a script's EXIT trap before it deletes
-                     its scratch folder
+  forget [--strict] <path>...
+                     unregister every .app at or under each path (never one in /Applications or ~/Applications)
+                     and the helper apps inside it, then re-register the installed app; call it from a script's
+                     EXIT trap before it deletes its scratch folder; a folder others use too (/, a home, /tmp,
+                     ~/ardia-scratch) is refused; --strict exits non-zero if unregister or reclaim fails
   sweep [--dry-run]  unregister every com.ardia.browser bundle LaunchServices knows under ~/ardia-scratch, /tmp,
                      /private/tmp, the per-user temp folders or a target/ folder, then re-register the installed app;
                      --dry-run only lists them
@@ -54,6 +56,17 @@ ardia_ls_protected() {
   return 1
 }
 
+ardia_ls_shared() {
+  local real home place
+  real="$(ardia_ls_real "$1")"
+  case "$real" in / | //) return 0 ;; esac
+  home="$(ardia_ls_real "${ARDIA_LS_HOME:-$HOME}")"
+  for place in "$home" "$(ardia_ls_real "$(ardia_ls_installed)")" "$(ardia_ls_real /tmp)" "$(ardia_ls_real "${TMPDIR:-/tmp}")" "$home/ardia-scratch"; do
+    case "$place/" in "${real%/}"/*) return 0 ;; esac
+  done
+  return 1
+}
+
 ardia_ls_bundles() {
   local path="$1"
   [ -d "$path" ] && [ ! -L "$path" ] || return 0
@@ -61,6 +74,21 @@ ardia_ls_bundles() {
     *.app | *.app/) printf '%s\0' "${path%/}" ;;
     *) find "$path" -type d -name '*.app' -prune -print0 2>/dev/null || true ;;
   esac
+}
+
+ardia_ls_helpers() {
+  local real
+  [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  ardia_ls_protected "$1" && return 0
+  real="$(ardia_ls_real "$1")"
+  find "$real" -mindepth 1 -type d -name '*.app' -print0 2>/dev/null || printf '\0'
+}
+
+ardia_ls_forget_helper() {
+  local said
+  said="$("$(ardia_ls_tool)" -u "$1" 2>&1)" && return 0
+  case "$said" in *"$1: -10814"*) return 0 ;; esac
+  return 1
 }
 
 ardia_ls_reclaim() {
@@ -72,18 +100,46 @@ ardia_ls_reclaim() {
 }
 
 ardia_ls_forget() {
-  local tool path app
+  local strict=0 status=0 tool path app helper
+  if [ "${1:-}" = "--strict" ]; then
+    strict=1
+    shift
+  fi
   tool="$(ardia_ls_tool)"
   [ -x "$tool" ] || return 0
   for path in "$@"; do
     [ -n "$path" ] || continue
+    while [ "$path" != / ] && [ "$path" != "${path%/}" ]; do path="${path%/}"; done
+    case "$path" in
+      *.app) ;;
+      *)
+        if ardia_ls_shared "$path"; then
+          printf 'not forgetting apps under %s: more than one scratch folder is in it\n' "$path" >&2
+          status=1
+          continue
+        fi
+        ;;
+    esac
     while IFS= read -r -d '' app; do
       [ -n "$app" ] || continue
       ardia_ls_protected "$app" && continue
-      "$tool" -u "$app" >/dev/null 2>&1 || true
+      while IFS= read -r -d '' helper; do
+        [ -n "$helper" ] && ardia_ls_forget_helper "$helper" && continue
+        [ "$strict" = 1 ] && printf 'failed to unregister %s\n' "${helper:-every helper in $app: a folder in it could not be read}" >&2
+        status=1
+      done < <(ardia_ls_helpers "$app")
+      if ! "$tool" -u "$app" >/dev/null 2>&1; then
+        [ "$strict" = 1 ] && printf 'failed to unregister %s\n' "$app" >&2
+        status=1
+      fi
     done < <(ardia_ls_bundles "$path")
   done
-  ardia_ls_reclaim || true
+  if ! ardia_ls_reclaim; then
+    [ "$strict" = 1 ] && printf 'failed to register %s\n' "$(ardia_ls_installed)" >&2
+    status=1
+  fi
+  [ "$strict" = 1 ] && return "$status"
+  return 0
 }
 
 ardia_ls_scratch_path() {

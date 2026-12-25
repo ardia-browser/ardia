@@ -410,19 +410,13 @@ bool IsProfileDeleting(const Profile* profile) {
   }
 }
 
-- (void)unloadComponentExtension:(NSString*)extensionId {
-  if (!_profile || !extensionId.length) {
-    return;
-  }
-  if (extensions::ComponentLoader* loader = extensions::ComponentLoader::Get(_profile.get())) {
-    loader->Remove(base::SysNSStringToUTF8(extensionId));
-  }
+- (void)holdNavigationsUntilRulesetsOf:(NSString*)extensionId {
+  [self holdNavigationsUntilRulesetsOf:extensionId renew:NO];
 }
 
-- (void)holdNavigationsUntilRulesetsOf:(NSString*)extensionId {
-  if (_profile) {
-    ardiacore::HoldNavigationsForRulesets(_profile.get(), base::SysNSStringToUTF8(extensionId));
-  }
+- (BOOL)holdNavigationsUntilRulesetsOf:(NSString*)extensionId renew:(BOOL)renew {
+  return _profile && ardiacore::HoldNavigationsForRulesets(
+                         _profile.get(), base::SysNSStringToUTF8(extensionId), renew);
 }
 
 - (void)releaseNavigationHold:(NSString*)reason {

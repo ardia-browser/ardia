@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 #include "chrome/browser/ardia/ac_tab_restore.h"
@@ -20,6 +21,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "components/favicon/content/content_favicon_driver.h"
@@ -69,27 +71,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   return YES;
 }
 
-@interface ArdiaCoreInputSuppression : NSObject
-- (instancetype)initWithContents:(content::WebContents*)contents;
-@end
-
-@implementation ArdiaCoreInputSuppression {
-  std::optional<content::WebContents::ScopedIgnoreInputEvents> _ignoring;
-}
-
-- (instancetype)initWithContents:(content::WebContents*)contents {
-  if ((self = [super init])) {
-    _ignoring.emplace(contents->IgnoreInputEvents(std::nullopt));
-  }
-  return self;
-}
-
-- (void)dealloc {
-  _ignoring.reset();
-}
-
-@end
-
 @implementation ArdiaCoreTab
 
 @synthesize delegate = _delegate;
@@ -119,16 +100,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   return !entry || entry->IsInitialEntry();
 }
 
-+ (NSString*)originForURL:(NSString*)url {
-  GURL gurl(base::SysNSStringToUTF8(url ?: @""));
-  if (!gurl.is_valid()) {
-    return nil;
-  }
-  const url::Origin origin = url::Origin::Create(gurl);
-  const url::SchemeHostPort& tuple = origin.GetTupleOrPrecursorTupleIfOpaque();
-  return tuple.IsValid() ? base::SysUTF8ToNSString(tuple.Serialize()) : @"";
-}
-
 - (NSString*)committedOrigin {
   if (!_contents) {
     return nil;
@@ -152,10 +123,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   }
   const url::Origin& origin = _contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
   return origin.opaque() ? @"" : base::SysUTF8ToNSString(origin.Serialize());
-}
-
-- (id)suppressInput {
-  return _contents ? [[ArdiaCoreInputSuppression alloc] initWithContents:_contents] : nil;
 }
 
 - (NSString*)faviconURL {
@@ -191,7 +158,8 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
 
 - (void)setMuted:(BOOL)muted {
   if (_contents) {
-    _contents->SetAudioMuted(muted);
+    SetTabAudioMuted(_contents, muted, TabMutedReason::kAudioIndicator,
+                     std::string());
   }
 }
 
@@ -347,6 +315,12 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   const gfx::Size size =
       _contents ? ardiacore::ExtensionPopupPreferredSize(_contents) : gfx::Size();
   return NSMakeSize(size.width(), size.height());
+}
+
+- (void)setPopupMaxHeight:(NSInteger)height {
+  if (_contents) {
+    ardiacore::SetExtensionPopupMaxHeight(_contents, base::saturated_cast<int>(height));
+  }
 }
 
 - (NSDictionary<NSString*, NSNumber*>*)popupFeatures {

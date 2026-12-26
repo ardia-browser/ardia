@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -58,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,7 +96,6 @@ import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.StackOrder
 import com.ardia.android.browse.TabGroupLayout
-import com.ardia.android.browse.TabGroupWords
 import com.ardia.android.browse.parseTone
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.LocalMaterialDesign
@@ -120,6 +121,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.input.pointer.positionChange
 import com.ardia.design.LocalReduceMotion
@@ -635,6 +637,8 @@ private fun GridTile(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var menu by remember(tab.id) { mutableStateOf(false) }
+    var menuOffset by remember(tab.id) { mutableStateOf(Offset.Zero) }
+    var pressOffset by remember(tab.id) { mutableStateOf<Offset?>(null) }
     val swipe = remember(tab.id) { Animatable(0f) }
     val reduceMotion = LocalReduceMotion.current
     LaunchedEffect(exiting, swipe) {
@@ -729,12 +733,21 @@ private fun GridTile(
                         contentDescription = "$title, ${shownHost(tab.url)}"
                         this.selected = selected
                     }
+                    .pointerInput(tab.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            pressOffset = down.position
+                            waitForUpOrCancellation()
+                            pressOffset = null
+                        }
+                    }
                     .combinedClickable(
                         onClickLabel = "Open",
-                        onLongClickLabel = TabGroupWords.groupMenu,
+                        onLongClickLabel = DeckMenuWords.tabOptions,
                         onLongClick = {
                             if (!exiting) {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuOffset = pressOffset ?: Offset.Zero
                                 menu = true
                             }
                         },
@@ -753,7 +766,9 @@ private fun GridTile(
                     TabFace(tab, title, tone)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
-                TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
+                Box(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset(menuOffset.x.roundToInt(), menuOffset.y.roundToInt()) }) {
+                    DeckCardMenu(menu, { menu = false; menuOffset = Offset.Zero }, browser, tab, groups, onNewGroup, onClose)
+                }
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -801,6 +816,7 @@ private fun DeckCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var menu by remember(tab.id) { mutableStateOf(false) }
+    var menuOffset by remember(tab.id) { mutableStateOf(Offset.Zero) }
     val edge = with(density) { 16.dp.toPx() }
     val visible = { relative().let { r -> min(g.visible(r, isLast), max(0f, g.width - g.leading(r) - edge)) } }
     val reduceMotion = LocalReduceMotion.current
@@ -843,17 +859,21 @@ private fun DeckCard(
                     .semantics {
                         contentDescription = "$title, ${shownHost(tab.url)}"
                         onClick(label = "Open") { openCard(); true }
-                        onLongClick(label = TabGroupWords.groupMenu) {
-                            if (!exiting) menu = true
+                        onLongClick(label = DeckMenuWords.tabOptions) {
+                            if (!exiting) {
+                                menuOffset = Offset.Zero
+                                menu = true
+                            }
                             true
                         }
                     }
                     .pointerInput(tab.id, exiting) {
                         detectTapGestures(
                             onTap = { latestOpen() },
-                            onLongPress = {
+                            onLongPress = { offset ->
                                 if (!exiting) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuOffset = offset
                                     menu = true
                                 }
                             },
@@ -889,7 +909,9 @@ private fun DeckCard(
                     TabFace(tab, title, tone)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
-                TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
+                Box(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset(menuOffset.x.roundToInt(), menuOffset.y.roundToInt()) }) {
+                    DeckCardMenu(menu, { menu = false; menuOffset = Offset.Zero }, browser, tab, groups, onNewGroup, onClose)
+                }
             }
         }
     }

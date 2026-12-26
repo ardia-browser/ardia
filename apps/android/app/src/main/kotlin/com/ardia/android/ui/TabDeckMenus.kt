@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.TabGroupWords
+import com.ardia.android.browse.addToTabGroup
+import com.ardia.android.browse.removeFromTabGroups
 import com.ardia.android.browse.tidyTabs
 import com.ardia.android.browse.undoTidy
 import com.ardia.android.browse.closeDuplicateTabs
@@ -62,18 +65,291 @@ import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.Radius
+import com.ardia.mobile.DeviceKind
 import com.ardia.mobile.Tab
+import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabGroup
+import com.ardia.mobile.ViewDevice
+import com.ardia.mobile.ViewProfile
 import kotlinx.coroutines.launch
 
 object DeckMenuWords {
     const val recentlyClosed = "Recently Closed Tabs"
     const val nothingClosed = "Tabs you close appear here."
     const val undo = "Undo"
+    const val copyLink = "Copy Link"
+    const val share = "Share"
+    const val sendToDevice = "Send to Device"
+    const val moveToSpace = "Move to Space"
+    const val addToGroup = "Add to Group"
+    const val closeTab = "Close Tab"
+    const val tabOptions = "Tab Options"
+
+    fun sendTo(name: String): String = "Send to ${name.ifBlank { "Mac" }}"
 
     fun closeDuplicates(count: Int): String = "Close Duplicate Tabs ($count)"
 
     fun closedDuplicates(count: Int): String = if (count == 1) "Closed 1 duplicate tab" else "Closed $count duplicate tabs"
+
+    fun movedToSpace(name: String): String = "Moved to $name"
+
+    fun movedToSpaceGroupFailed(name: String): String = "Moved to $name, but couldn’t remove from group"
+}
+
+data class DeckCardMenuModel(
+    val showLinkActions: Boolean,
+    val sendDevices: List<ViewDevice>,
+    val otherSpaces: List<ViewProfile>,
+    val currentGroup: TabGroup?,
+    val otherGroups: List<TabGroup>,
+)
+
+fun deckCardMenuModel(
+    tab: Tab,
+    syncEnabled: Boolean,
+    profiles: List<ViewProfile>,
+    currentSpaceId: String?,
+    groups: List<TabGroup>,
+    sendDevices: List<ViewDevice> = emptyList(),
+): DeckCardMenuModel {
+    val isWeb = isWebUrl(tab.url)
+    val allowedSend = if (isWeb && syncEnabled && !tab.isPrivate) sendDevices else emptyList()
+    val tabSpaceId = tab.spaceId?.takeIf { id -> profiles.any { it.syncId == id } }
+        ?: profiles.firstOrNull { it.isDefault }?.syncId
+        ?: currentSpaceId
+    val otherSpaces = if (isWeb && syncEnabled && !tab.isPrivate) {
+        profiles.filter { it.syncId != tabSpaceId }
+    } else {
+        emptyList()
+    }
+    val currentGroup = groups.firstOrNull { tab.id in it.tabIds }
+    val otherGroups = groups.filter { it.id != currentGroup?.id }
+    return DeckCardMenuModel(
+        showLinkActions = isWeb,
+        sendDevices = allowedSend,
+        otherSpaces = otherSpaces,
+        currentGroup = currentGroup,
+        otherGroups = otherGroups,
+    )
+}
+
+internal enum class MoveToSpaceResult { Failed, Moved, MovedButGroupRemovalFailed }
+
+internal fun moveTabToSpaceResult(moved: Boolean, groupRemoval: Boolean?): MoveToSpaceResult {
+    if (!moved) return MoveToSpaceResult.Failed
+    return if (groupRemoval == null) MoveToSpaceResult.MovedButGroupRemovalFailed else MoveToSpaceResult.Moved
+}
+
+internal fun moveTabToSpaceNotice(result: MoveToSpaceResult, targetName: String): String? = when (result) {
+    MoveToSpaceResult.Failed -> null
+    MoveToSpaceResult.Moved -> DeckMenuWords.movedToSpace(targetName)
+    MoveToSpaceResult.MovedButGroupRemovalFailed -> DeckMenuWords.movedToSpaceGroupFailed(targetName)
+}
+
+internal fun moveTabToSpace(browser: Browser, tab: Tab, target: ViewProfile): Boolean {
+    if (tab.isPrivate) return false
+    val change = browser.store.apply(TabAction.MoveToSpace(tab.id, target.syncId))
+    val moved = change?.upserted?.any { it.id == tab.id } == true
+    if (!moved) return false
+    val groupRemoval = browser.store.attemptGroups { it.removeTabs(listOf(tab.id)) }
+    val result = moveTabToSpaceResult(moved = true, groupRemoval = groupRemoval)
+    moveTabToSpaceNotice(result, target.name)?.let(browser::notice)
+    return result == MoveToSpaceResult.Moved
+}
+
+private enum class DeckCardMenuPage { Main, SendToDevice, MoveToSpace, AddToGroup }
+
+@Composable
+internal fun DeckCardMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    browser: Browser,
+    tab: Tab,
+    groups: List<TabGroup>,
+    onNewGroup: (Tab) -> Unit,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val snapshot by browser.snapshot.collectAsState()
+    val syncState = syncStateOf(rememberAndroidSync())
+    val syncEnabled = syncState?.isEnabled == true
+    val view = syncedView(syncState)
+    val profiles = view?.profiles.orEmpty()
+    val currentSpaceId = shownProfile(view, snapshot.spaces)?.syncId
+    val sendTargets = rememberSendToDeviceTargets(browser, tab, tab.url)
+    val model = remember(tab, syncEnabled, profiles, currentSpaceId, groups, sendTargets) {
+        deckCardMenuModel(tab, syncEnabled, profiles, currentSpaceId, groups, sendTargets?.devices.orEmpty())
+    }
+    var page by remember(tab.id) { mutableStateOf(DeckCardMenuPage.Main) }
+    LaunchedEffect(expanded) {
+        if (!expanded) page = DeckCardMenuPage.Main
+    }
+    val sendTo: (ViewDevice) -> Unit = { device ->
+        val targets = sendTargets
+        if (targets != null) {
+            SendToDevice.send(browser, targets.sync, targets.app.scope, tab, tab.url, tab.title.ifBlank { tab.url }, device, targets.profileId)
+        }
+    }
+    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        when (page) {
+            DeckCardMenuPage.Main -> {
+                if (model.showLinkActions) {
+                    menuItem(
+                        text = { Text(DeckMenuWords.copyLink) },
+                        leadingIcon = { Symbol(ArdiaSymbols.link) },
+                        onClick = {
+                            onDismiss()
+                            copyLink(context, tab.url, tab.isPrivate)
+                            browser.notice("Link Copied")
+                        },
+                    )
+                    menuItem(
+                        text = { Text(DeckMenuWords.share) },
+                        leadingIcon = { Symbol(ArdiaSymbols.squareAndArrowUp) },
+                        onClick = {
+                            onDismiss()
+                            runCatching { shareLink(context, tab.url, tab.title.ifBlank { null }) }
+                        },
+                    )
+                    if (model.sendDevices.size == 1) {
+                        val device = model.sendDevices[0]
+                        menuItem(
+                            text = { Text(DeckMenuWords.sendTo(device.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Symbol(ArdiaSymbols.paperplaneFill) },
+                            onClick = {
+                                onDismiss()
+                                sendTo(device)
+                            },
+                        )
+                    } else if (model.sendDevices.size > 1) {
+                        menuItem(
+                            text = { Text(DeckMenuWords.sendToDevice) },
+                            leadingIcon = { Symbol(ArdiaSymbols.paperplaneFill) },
+                            trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 16.dp) },
+                            onClick = { page = DeckCardMenuPage.SendToDevice },
+                        )
+                    }
+                    if (model.otherSpaces.isNotEmpty()) {
+                        menuItem(
+                            text = { Text(DeckMenuWords.moveToSpace) },
+                            leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
+                            trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 16.dp) },
+                            onClick = { page = DeckCardMenuPage.MoveToSpace },
+                        )
+                    }
+                    nextGroup()
+                }
+                if (model.otherGroups.isEmpty()) {
+                    menuItem(
+                        text = { Text(TabGroupWords.newGroupMenu) },
+                        leadingIcon = { Symbol(ArdiaSymbols.plus) },
+                        onClick = {
+                            onDismiss()
+                            onNewGroup(tab)
+                        },
+                    )
+                } else {
+                    menuItem(
+                        text = { Text(DeckMenuWords.addToGroup) },
+                        leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
+                        trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 16.dp) },
+                        onClick = { page = DeckCardMenuPage.AddToGroup },
+                    )
+                }
+                if (model.currentGroup != null) {
+                    menuItem(
+                        text = { Text(TabGroupWords.removeFromGroup) },
+                        leadingIcon = { Symbol(ArdiaSymbols.minus) },
+                        onClick = {
+                            onDismiss()
+                            browser.removeFromTabGroups(listOf(tab.id))
+                        },
+                    )
+                }
+                nextGroup()
+                menuItem(
+                    text = { Text(DeckMenuWords.closeTab) },
+                    leadingIcon = { Symbol(ArdiaSymbols.xmark) },
+                    destructive = true,
+                    onClick = {
+                        onDismiss()
+                        onClose()
+                    },
+                )
+            }
+            DeckCardMenuPage.SendToDevice -> {
+                menuItem(
+                    text = { Text(DeckMenuWords.sendToDevice) },
+                    leadingIcon = { Symbol(ArdiaSymbols.chevronLeft, size = 18.dp) },
+                    onClick = { page = DeckCardMenuPage.Main },
+                )
+                nextGroup()
+                model.sendDevices.forEach { device ->
+                    menuItem(
+                        text = { Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = {
+                            Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone, size = 18.dp)
+                        },
+                        onClick = {
+                            onDismiss()
+                            sendTo(device)
+                        },
+                    )
+                }
+            }
+            DeckCardMenuPage.MoveToSpace -> {
+                menuItem(
+                    text = { Text(DeckMenuWords.moveToSpace) },
+                    leadingIcon = { Symbol(ArdiaSymbols.chevronLeft, size = 18.dp) },
+                    onClick = { page = DeckCardMenuPage.Main },
+                )
+                nextGroup()
+                model.otherSpaces.forEach { space ->
+                    menuItem(
+                        text = { Text(space.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = {
+                            val icon = space.icon?.takeIf { it.isNotBlank() }?.let(ArdiaSymbols::named) ?: ArdiaSymbols.squareStack
+                            Symbol(icon, size = 18.dp, tint = scheme.onSurfaceVariant)
+                        },
+                        onClick = {
+                            onDismiss()
+                            moveTabToSpace(browser, tab, space)
+                        },
+                    )
+                }
+            }
+            DeckCardMenuPage.AddToGroup -> {
+                menuItem(
+                    text = { Text(DeckMenuWords.addToGroup) },
+                    leadingIcon = { Symbol(ArdiaSymbols.chevronLeft, size = 18.dp) },
+                    onClick = { page = DeckCardMenuPage.Main },
+                )
+                nextGroup()
+                menuItem(
+                    text = { Text(TabGroupWords.newGroupMenu) },
+                    leadingIcon = { Symbol(ArdiaSymbols.plus) },
+                    onClick = {
+                        onDismiss()
+                        onNewGroup(tab)
+                    },
+                )
+                if (model.otherGroups.isNotEmpty()) {
+                    nextGroup()
+                    model.otherGroups.forEach { group ->
+                        menuItem(
+                            text = { Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Symbol(ArdiaSymbols.squareStack, size = 18.dp) },
+                            onClick = {
+                                onDismiss()
+                                browser.addToTabGroup(group.id, listOf(tab.id))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

@@ -1,0 +1,24 @@
+launch
+open http://localhost:8899/
+wait 4
+tap Get the photos
+expect Download “holiday
+wait 1
+tap Download
+wait 5
+launch -ArdiaOpenSheet downloads
+wait 3
+expect Retry Download
+shot failed
+tap Retry Download
+expect Download “holiday
+wait 1
+tap Download
+wait 5
+shot after-download
+launch -ArdiaOpenSheet downloads
+wait 4
+shot list
+launch -ArdiaSurface deck
+wait 4
+shot tabs

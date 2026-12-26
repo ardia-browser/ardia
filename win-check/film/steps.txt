@@ -1,0 +1,29 @@
+open https://example.com
+wait 6
+tap Address
+wait 1
+type 127.0.0.1:8123/first.html
+enter
+wait 4
+expect First page
+tap Address
+wait 1
+type 127.0.0.1:8123/second.html
+enter
+wait 4
+expect Second page
+tap Address
+wait 1
+type 127.0.0.1:8123/third.html
+enter
+wait 4
+expect Third page
+edgeback
+wait 3
+shot slow
+edgeflick
+wait 3
+shot flick
+tap Back
+wait 3
+shot button

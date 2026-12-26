@@ -1,0 +1,24 @@
+open http://10.0.2.2:8899/again
+wait 4
+tap Get the photos
+expect Download
+wait 1
+tap Download
+wait 5
+tap Tabs,
+wait 1
+shot tabs-before
+tap More
+tap Downloads
+expect Retry
+wait 1
+shot failed
+tap Retry
+wait 4
+shot asked
+tap Download
+wait 5
+shot list
+back
+wait 3
+shot tabs-after

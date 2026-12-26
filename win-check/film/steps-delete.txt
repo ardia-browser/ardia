@@ -1,0 +1,44 @@
+open https://example.com
+wait 6
+tap Address
+wait 1
+type 127.0.0.1:8123/first.html
+enter
+wait 4
+expect First page
+tap Address
+wait 1
+type 127.0.0.1:8123/second.html
+enter
+wait 4
+expect Second page
+tap Address
+wait 1
+type 127.0.0.1:8123/third.html
+enter
+wait 4
+expect Third page
+tap Tabs
+wait 3
+shot tabs
+tap More
+wait 1
+tap History
+wait 3
+hold Page second
+wait 1
+tap Delete
+wait 2
+shot deleted
+tap Done
+wait 2
+tap Page third
+wait 3
+expect Third page
+edgeback
+wait 3
+shot after-swipe
+expect First page
+edgeback
+wait 3
+shot second-swipe

@@ -1,0 +1,995 @@
+diff --git a/crates/ardia-sync/src/commits.rs b/crates/ardia-sync/src/commits.rs
+index 1e1493e7bef..487beb62c30 100644
+--- a/crates/ardia-sync/src/commits.rs
++++ b/crates/ardia-sync/src/commits.rs
+@@ -12,8 +12,6 @@ use super::store::{
+     CommitError, Effect, Entry, Head, HeadId, OpenError, Owed, Scopes, StoreHandle, Txn, new_sgen,
+ };
+ 
+-mod past_oversized;
+-
+ pub const SCOPE_GEN: &str = "scopeGen";
+ const DOC_IDLE_MS: i64 = 5 * 60_000;
+ pub const STALE_COMMITS: &str = "sync_stale_commits";
+@@ -297,6 +295,10 @@ impl Writer {
+         &self.outside
+     }
+ 
++    pub fn problem(&self) -> Option<String> {
++        self.problem.as_ref().map(ToString::to_string)
++    }
++
+     pub fn at(&self) -> HeadId {
+         self.at
+     }
+@@ -626,7 +628,6 @@ impl Writer {
+             Err(CommitError::Unsynced(_)) => self.head().map(|head| head.id),
+             Err(_) => None,
+         };
+-        self.settle_past_oversized(moved.is_some());
+         if let Some(id) = moved {
+             self.at = id;
+             self.doc_saved_at = now_ms();
+diff --git a/crates/ardia-sync/src/commits/past_oversized.rs b/crates/ardia-sync/src/commits/past_oversized.rs
+deleted file mode 100644
+index 2cdb357ecdd..00000000000
+--- a/crates/ardia-sync/src/commits/past_oversized.rs
++++ /dev/null
+@@ -1,76 +0,0 @@
+-use std::path::Path;
+-use std::sync::Arc;
+-
+-use super::super::SyncEngine;
+-use super::super::store::{
+-    CommitError, Durable, HeadId, OpenError, StoreHandle, SyncStore, share_recovered,
+-};
+-use super::{Based, Writer};
+-
+-impl SyncEngine {
+-    pub(crate) fn store_in_use(&self) -> Option<StoreHandle> {
+-        self.store.lock().clone()
+-    }
+-
+-    pub(crate) fn ready_for_setup(&self, writer: &mut Writer) -> Result<bool, String> {
+-        let recovering = writer.ready_for_setup(&self.data_dir, self.fs.clone())?;
+-        if recovering {
+-            *self.store.lock() = writer.handle().cloned();
+-        }
+-        Ok(recovering)
+-    }
+-
+-    pub(crate) fn setup_made(
+-        &self,
+-        writer: &mut Writer,
+-        recovering: bool,
+-        made: Result<HeadId, CommitError>,
+-    ) -> Result<HeadId, CommitError> {
+-        let made = writer.regenerated(made);
+-        if recovering {
+-            *self.store.lock() = writer.handle().cloned();
+-            if let Some(store) = writer.handle() {
+-                share_recovered(&self.data_dir, store);
+-            }
+-        }
+-        made
+-    }
+-}
+-
+-impl Writer {
+-    pub fn problem(&self) -> Option<String> {
+-        self.problem.as_ref().map(ToString::to_string)
+-    }
+-
+-    pub fn ready_for_setup(
+-        &mut self,
+-        data_dir: &Path,
+-        fs: Arc<dyn Durable>,
+-    ) -> Result<bool, String> {
+-        self.consent_from(ardia_telemetry::counts::consent_in_scope());
+-        if !matches!(self.problem, Some(OpenError::Oversized(_))) {
+-            return Ok(false);
+-        }
+-        let store =
+-            SyncStore::open_past_oversized(data_dir, fs).map_err(|problem| problem.to_string())?;
+-        self.at = store.head().id;
+-        self.based_on = Based::of(store.head());
+-        self.store = Some(Arc::new(parking_lot::Mutex::new(store)));
+-        Ok(true)
+-    }
+-
+-    pub(super) fn settle_past_oversized(&mut self, saved: bool) {
+-        if !matches!(self.problem, Some(OpenError::Oversized(_))) {
+-            return;
+-        }
+-        if saved {
+-            self.problem = None;
+-        } else if let Some(store) = self.store.take() {
+-            store.lock().close();
+-        }
+-    }
+-}
+-
+-#[cfg(test)]
+-#[path = "past_oversized_tests.rs"]
+-mod tests;
+diff --git a/crates/ardia-sync/src/commits/past_oversized_tests.rs b/crates/ardia-sync/src/commits/past_oversized_tests.rs
+deleted file mode 100644
+index cec38230eea..00000000000
+--- a/crates/ardia-sync/src/commits/past_oversized_tests.rs
++++ /dev/null
+@@ -1,263 +0,0 @@
+-use std::path::Path;
+-use std::sync::Arc;
+-
+-use crate::settings_commit_tests::{CappedReads, engine, pend_a_bulk_scope_change};
+-use crate::store::{OpenError, SyncStore, store_root};
+-use crate::{Durable, RealFs, SyncEngine, SyncState};
+-
+-const CAP: u64 = 64 * 1024;
+-
+-struct Grown {
+-    data: tempfile::TempDir,
+-    folder: tempfile::TempDir,
+-    fs: Arc<CappedReads>,
+-}
+-
+-fn path(dir: &tempfile::TempDir) -> String {
+-    dir.path().to_string_lossy().into_owned()
+-}
+-
+-fn generations(data: &Path) -> Vec<String> {
+-    let mut names: Vec<String> = std::fs::read_dir(store_root(data))
+-        .unwrap()
+-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+-        .filter(|name| name.starts_with('g'))
+-        .collect();
+-    names.sort();
+-    names
+-}
+-
+-fn grown_past_the_limit() -> Grown {
+-    let data = tempfile::tempdir().unwrap();
+-    let folder = tempfile::tempdir().unwrap();
+-    let fs = CappedReads::uncapped();
+-    let on = engine(data.path(), fs.clone());
+-    on.turn_on(&path(&folder)).unwrap();
+-    pend_a_bulk_scope_change(&on);
+-    on.save();
+-    {
+-        let mut inner = on.inner.lock();
+-        let made = inner.writer.with_store(|store, at| store.compact(at));
+-        inner.writer.regenerated(made).unwrap();
+-    }
+-    drop(on);
+-    fs.lower_to(CAP);
+-    Grown { data, folder, fs }
+-}
+-
+-fn stuck(grown: &Grown) -> Arc<SyncEngine> {
+-    let stuck = engine(grown.data.path(), grown.fs.clone());
+-    let status = stuck.status();
+-    assert_eq!(status.state, SyncState::Stalled);
+-    let error = status.error.unwrap();
+-    assert!(error.contains("grown past what Ardia loads"), "{error}");
+-    assert!(error.contains("snapshot.nns is"), "{error}");
+-    assert!(!stuck.enabled());
+-    stuck
+-}
+-
+-fn works_and_survives_a_relaunch(grown: &Grown, on: Arc<SyncEngine>, folder: &str) {
+-    assert!(on.enabled());
+-    on.run_cycle_now(false, false);
+-    assert_eq!(on.status().state, SyncState::Updated);
+-    let device = on.doc.lock().device_id.clone();
+-    drop(on);
+-    let again = engine(grown.data.path(), grown.fs.clone());
+-    assert_eq!(generations(grown.data.path()).len(), 1);
+-    assert!(again.enabled());
+-    let doc = again.doc.lock().clone();
+-    assert_eq!(doc.folder.as_deref(), Some(folder));
+-    assert_eq!(doc.device_id, device);
+-    drop(doc);
+-    again.stop_checked(false).unwrap();
+-    assert!(!again.enabled());
+-}
+-
+-#[test]
+-fn sync_can_be_turned_on_again_over_a_state_too_big_to_load() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let stuck = stuck(&grown);
+-    let fresh = tempfile::tempdir().unwrap();
+-    stuck.turn_on(&path(&fresh)).unwrap();
+-    works_and_survives_a_relaunch(&grown, stuck, &path(&fresh));
+-}
+-
+-#[test]
+-fn a_recovery_phrase_joins_again_over_a_state_too_big_to_load() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let other_data = tempfile::tempdir().unwrap();
+-    let shared = tempfile::tempdir().unwrap();
+-    let other = engine(other_data.path(), CappedReads::uncapped());
+-    other.turn_on(&path(&shared)).unwrap();
+-    other.run_cycle_now(false, false);
+-    let phrase = other.recovery_words().unwrap().join(" ");
+-
+-    let grown = grown_past_the_limit();
+-    let stuck = stuck(&grown);
+-    stuck.enter_phrase(&path(&shared), &phrase).unwrap();
+-    works_and_survives_a_relaunch(&grown, stuck, &path(&shared));
+-}
+-
+-#[test]
+-fn a_state_too_big_to_load_stays_until_a_new_setup_is_saved() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let root = store_root(grown.data.path());
+-    let before = generations(grown.data.path());
+-    let snapshot = root.join(&before[0]).join("snapshot.nns");
+-    let bytes = std::fs::read(&snapshot).unwrap();
+-    for _ in 0..3 {
+-        drop(stuck(&grown));
+-    }
+-    let stuck = stuck(&grown);
+-    for _ in 0..2 {
+-        grown.fs.lower_to(64);
+-        assert!(stuck.turn_on(&path(&grown.folder)).is_err());
+-        assert!(!stuck.enabled());
+-        assert!(stuck.inner.lock().writer.handle().is_none());
+-        assert_eq!(generations(grown.data.path()), before);
+-        assert_eq!(std::fs::read(&snapshot).unwrap(), bytes);
+-        drop(RealFs.lock(&root.join("LOCK")).unwrap());
+-    }
+-    grown.fs.lower_to(CAP);
+-    stuck.turn_on(&path(&grown.folder)).unwrap();
+-    works_and_survives_a_relaunch(&grown, stuck, &path(&grown.folder));
+-}
+-
+-#[test]
+-fn the_reported_747_mb_state_no_longer_keeps_sync_off() {
+-    const REPORTED: u64 = 747_717_362;
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    grown.fs.lower_to(RealFs.read_cap());
+-    let generation = generations(grown.data.path()).remove(0);
+-    let snapshot = store_root(grown.data.path())
+-        .join(generation)
+-        .join("snapshot.nns");
+-    let file = std::fs::File::options()
+-        .write(true)
+-        .open(&snapshot)
+-        .unwrap();
+-    file.set_len(REPORTED).unwrap();
+-    drop(file);
+-
+-    let stuck = stuck(&grown);
+-    let error = stuck.status().error.unwrap();
+-    assert!(
+-        error.contains("747717362 bytes, over the 268435456 a sync file may be"),
+-        "{error}"
+-    );
+-    let fresh = tempfile::tempdir().unwrap();
+-    stuck.turn_on(&path(&fresh)).unwrap();
+-    assert_eq!(stuck.recovery_words().unwrap().len(), 24);
+-    works_and_survives_a_relaunch(&grown, stuck, &path(&fresh));
+-    assert!(!snapshot.exists());
+-}
+-
+-#[test]
+-fn turning_recovered_sync_off_twice_says_so_while_the_disk_has_not_confirmed_it() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let on = stuck(&grown);
+-    on.turn_on(&path(&grown.folder)).unwrap();
+-    let root = store_root(grown.data.path());
+-    grown.fs.confirm_only_the_state_now_in(Some(&root));
+-    for _ in 0..3 {
+-        assert!(on.stop_checked(false).is_err());
+-        assert!(!on.enabled());
+-    }
+-    grown.fs.confirm_only_the_state_now_in(None);
+-    on.stop_checked(false).unwrap();
+-}
+-
+-#[test]
+-fn quitting_after_a_recovery_lets_go_of_the_state() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let on = stuck(&grown);
+-    on.turn_on(&path(&grown.folder)).unwrap();
+-    let open = || SyncStore::open(grown.data.path(), grown.fs.clone());
+-    assert!(matches!(open(), Err(OpenError::Busy)));
+-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+-    assert!(on.shutdown_by(deadline).succeeded);
+-    assert!(open().is_ok_and(|store| store.initialized()));
+-}
+-
+-#[test]
+-fn quitting_after_a_recovery_lets_go_of_the_state_even_while_a_round_is_stuck() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let on = stuck(&grown);
+-    on.turn_on(&path(&grown.folder)).unwrap();
+-    let stuck_round = on.inner.lock();
+-    assert!(!on.shutdown_by(std::time::Instant::now()).finished);
+-    assert!(SyncStore::open(grown.data.path(), grown.fs.clone()).is_ok());
+-    drop(stuck_round);
+-}
+-
+-#[test]
+-fn nobody_joins_a_recovery_before_its_setup_is_saved() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let current = store_root(grown.data.path()).join("CURRENT");
+-    let before = std::fs::read(&current).unwrap();
+-    let on = stuck(&grown);
+-    let join = || crate::store::shared(grown.data.path(), grown.fs.clone());
+-    on.inner
+-        .lock()
+-        .writer
+-        .ready_for_setup(grown.data.path(), grown.fs.clone())
+-        .unwrap();
+-    assert!(matches!(join(), Err(OpenError::Busy)));
+-    let other = engine(grown.data.path(), grown.fs.clone());
+-    assert_eq!(other.status().state, SyncState::Stalled);
+-    assert_eq!(std::fs::read(&current).unwrap(), before);
+-    drop(other);
+-    on.inner.lock().writer.settle_past_oversized(false);
+-    assert!(matches!(join(), Err(OpenError::Oversized(_))));
+-    assert_eq!(std::fs::read(&current).unwrap(), before);
+-
+-    on.turn_on(&path(&grown.folder)).unwrap();
+-    let in_use = on.store_in_use().unwrap();
+-    assert!(Arc::ptr_eq(&join().unwrap(), &in_use));
+-}
+-
+-#[test]
+-fn recovered_sync_can_be_unlocked_again_without_a_relaunch() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let on = stuck(&grown);
+-    on.turn_on(&path(&grown.folder)).unwrap();
+-    let device = on.doc.lock().device_id.clone().unwrap();
+-    assert!(on.unlock(&device));
+-    on.run_cycle_now(false, false);
+-    assert_eq!(on.status().state, SyncState::Updated);
+-}
+-
+-#[test]
+-fn of_two_engines_past_the_same_state_only_the_first_replaces_it() {
+-    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+-    let grown = grown_past_the_limit();
+-    let (first, second) = (stuck(&grown), stuck(&grown));
+-    let ready = |engine: &SyncEngine| {
+-        let mut inner = engine.inner.lock();
+-        inner
+-            .writer
+-            .ready_for_setup(grown.data.path(), grown.fs.clone())
+-            .map(drop)
+-    };
+-    ready(&first).unwrap();
+-    let refused = ready(&second).unwrap_err();
+-    assert!(refused.contains("another copy of Ardia"), "{refused}");
+-    assert!(second.turn_on(&path(&grown.folder)).is_err());
+-    let handle = first.inner.lock().writer.handle().cloned().unwrap();
+-    assert!(!handle.lock().closed());
+-    drop(handle);
+-    first.inner.lock().writer.settle_past_oversized(false);
+-
+-    first.turn_on(&path(&grown.folder)).unwrap();
+-    assert!(second.turn_on(&path(&grown.folder)).is_err());
+-    drop(second);
+-    works_and_survives_a_relaunch(&grown, first, &path(&grown.folder));
+-}
+diff --git a/crates/ardia-sync/src/growth_invariants.rs b/crates/ardia-sync/src/growth_invariants.rs
+index 359a5c6af0b..a0096b41a7e 100644
+--- a/crates/ardia-sync/src/growth_invariants.rs
++++ b/crates/ardia-sync/src/growth_invariants.rs
+@@ -329,7 +329,7 @@ fn pair(a: &Node, b: &Node, folder: &Path) {
+ }
+ 
+ fn head_of(engine: &SyncEngine) -> super::store::Head {
+-    engine.store_in_use().unwrap().lock().head().clone()
++    engine.store.as_ref().unwrap().lock().head().clone()
+ }
+ 
+ fn sample_of(cycle: usize, engine: &SyncEngine, vault: Option<&Path>) -> GrowthSample {
+diff --git a/crates/ardia-sync/src/lib.rs b/crates/ardia-sync/src/lib.rs
+index 5f32897f095..c1f9fa88e54 100644
+--- a/crates/ardia-sync/src/lib.rs
++++ b/crates/ardia-sync/src/lib.rs
+@@ -134,7 +134,7 @@ pub struct SyncEngine {
+     keys: Arc<KeyState>,
+     key_store: Arc<dyn KeyStore>,
+     fs: Arc<dyn Durable>,
+-    store: Mutex<Option<StoreHandle>>,
++    store: Option<StoreHandle>,
+     data_dir: PathBuf,
+     local_folders: bool,
+     policy: Mutex<SyncPlatformPolicy>,
+@@ -449,7 +449,7 @@ impl SyncEngine {
+             keys,
+             key_store,
+             fs,
+-            store: Mutex::new(handle),
++            store: handle,
+             data_dir: data_dir.to_path_buf(),
+             local_folders,
+             policy: Mutex::new(SyncPlatformPolicy::current()),
+@@ -792,7 +792,7 @@ impl SyncEngine {
+         let Some(keys) = self.keys.keys() else {
+             return false;
+         };
+-        let Some(handle) = self.store_in_use() else {
++        let Some(handle) = self.store.clone() else {
+             return false;
+         };
+         let mut inner = self.inner.lock();
+@@ -1983,7 +1983,7 @@ impl SyncEngine {
+             if let Some(head) = writer.head() {
+                 commits::carry_legacy_markers(&head.doc, &mut fresh);
+             }
+-            let recovering = self.ready_for_setup(writer)?;
++            writer.consent_from(ardia_telemetry::counts::consent_in_scope());
+             let here = self.host.state();
+             session_marks::mark_new_sync(&mut fresh, writer, here.sync_mark());
+             writer.outside().using(Some(device), Some(folder));
+@@ -2005,7 +2005,7 @@ impl SyncEngine {
+                     })
+                 }
+             });
+-            match self.setup_made(writer, recovering, made) {
++            match writer.regenerated(made) {
+                 Ok(_) => {}
+                 Err(CommitError::Unsynced(problem)) => {
+                     log::warn!("[sync] the new setup isn't confirmed on disk yet: {problem}")
+@@ -2225,7 +2225,8 @@ impl SyncEngine {
+             let target = delete_data.then(|| folder.clone().or(shown)).flatten();
+             let unmigrated = writer.deferred();
+             let stalled = self
+-                .store_in_use()
++                .store
++                .clone()
+                 .filter(|_| unmigrated && writer.handle().is_none());
+             let made = match writer.handle().cloned().or_else(|| stalled.clone()) {
+                 Some(handle) if unmigrated => store::migrate::stop_unmigrated(
+@@ -2300,7 +2301,8 @@ impl SyncEngine {
+ 
+     fn confirm_saved(&self) -> Result<(), String> {
+         let confirmed = || {
+-            self.store_in_use()
++            self.store
++                .as_ref()
+                 .is_none_or(|store| store.lock().synced())
+         };
+         if confirmed() {
+diff --git a/crates/ardia-sync/src/quit.rs b/crates/ardia-sync/src/quit.rs
+index 0d8c307c028..fbe5feee7bc 100644
+--- a/crates/ardia-sync/src/quit.rs
++++ b/crates/ardia-sync/src/quit.rs
+@@ -75,7 +75,7 @@ impl SyncEngine {
+         }
+         settled &= inner_taken;
+         let tried_again = stop == Stop::AnotherFollows && !(settled && committed);
+-        if let Some(store) = self.store_in_use().filter(|_| !tried_again) {
++        if let Some(store) = self.store.as_ref().filter(|_| !tried_again) {
+             match store.try_lock_for(deadline.saturating_duration_since(Instant::now())) {
+                 Some(mut store) => store.close(),
+                 None => {
+@@ -179,7 +179,7 @@ mod tests {
+                         m.cycles(1);
+                     }
+                     change(&m, false);
+-                    let store = m.engine.store_in_use().expect("sync's store");
++                    let store = m.engine.store.clone().expect("sync's store");
+ 
+                     let stopped = stop_as(&m, &disk, Stop::AnotherFollows, first);
+                     let done = stopped.finished && stopped.succeeded;
+diff --git a/crates/ardia-sync/src/settings_commit_tests.rs b/crates/ardia-sync/src/settings_commit_tests.rs
+index e7f137d254f..7b32a0edb00 100644
+--- a/crates/ardia-sync/src/settings_commit_tests.rs
++++ b/crates/ardia-sync/src/settings_commit_tests.rs
+@@ -14,26 +14,13 @@ use super::store::durable::{read_capped, read_regular_capped};
+ use super::vault::PlainFolders;
+ use super::{Durable, RealFs, SETTING_EDITS_REFUSED, SyncEngine, choices};
+ 
+-pub(super) struct CappedReads {
++struct CappedReads {
+     cap: AtomicU64,
+     refuse_steps: std::sync::atomic::AtomicBool,
+-    confirmed: parking_lot::Mutex<Option<Vec<u8>>>,
+ }
+ 
+ impl CappedReads {
+-    pub(super) fn uncapped() -> Arc<CappedReads> {
+-        Arc::new(CappedReads {
+-            cap: AtomicU64::new(RealFs.read_cap()),
+-            refuse_steps: std::sync::atomic::AtomicBool::new(false),
+-            confirmed: Default::default(),
+-        })
+-    }
+-
+-    pub(super) fn confirm_only_the_state_now_in(&self, root: Option<&Path>) {
+-        *self.confirmed.lock() = root.map(|root| std::fs::read(root.join("CURRENT")).unwrap());
+-    }
+-
+-    pub(super) fn lower_to(&self, cap: u64) {
++    fn lower_to(&self, cap: u64) {
+         self.cap.store(cap, Ordering::SeqCst);
+     }
+ }
+@@ -48,9 +35,6 @@ impl Durable for CappedReads {
+     fn read_cap(&self) -> u64 {
+         self.cap.load(Ordering::SeqCst)
+     }
+-    fn read_up_to(&self, path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
+-        read_capped(path, cap.min(self.read_cap()))
+-    }
+     fn list(&self, dir: &Path) -> std::io::Result<Vec<String>> {
+         RealFs.list(dir)
+     }
+@@ -76,11 +60,6 @@ impl Durable for CappedReads {
+         RealFs.rename(from, to)
+     }
+     fn fsync_dir(&self, dir: &Path) -> std::io::Result<()> {
+-        let current = std::fs::read(dir.join("CURRENT")).ok();
+-        let confirmed = self.confirmed.lock();
+-        if confirmed.is_some() && current.is_some() && *confirmed != current {
+-            return Err(std::io::ErrorKind::Unsupported.into());
+-        }
+         RealFs.fsync_dir(dir)
+     }
+     fn remove(&self, path: &Path) -> std::io::Result<()> {
+@@ -99,7 +78,7 @@ impl Durable for CappedReads {
+ 
+ const SMALL_CAP: u64 = 64 * 1024;
+ 
+-pub(super) fn engine(data: &Path, fs: Arc<CappedReads>) -> Arc<SyncEngine> {
++fn engine(data: &Path, fs: Arc<CappedReads>) -> Arc<SyncEngine> {
+     let store = Arc::new(BrowserStore::in_memory(
+         BrowserState::from_session(
+             SessionData::fresh(LoadOptions::default()),
+@@ -135,7 +114,6 @@ fn set_up(
+     let fs = Arc::new(CappedReads {
+         cap: AtomicU64::new(RealFs.read_cap()),
+         refuse_steps: std::sync::atomic::AtomicBool::new(false),
+-        confirmed: Default::default(),
+     });
+     let on = engine(data.path(), fs.clone());
+     on.turn_on(&folder.path().to_string_lossy()).unwrap();
+@@ -162,7 +140,7 @@ fn bulky_scope(records: usize) -> ScopeState {
+     state
+ }
+ 
+-pub(super) fn pend_a_bulk_scope_change(engine: &SyncEngine) {
++fn pend_a_bulk_scope_change(engine: &SyncEngine) {
+     engine
+         .inner
+         .lock()
+@@ -443,7 +421,6 @@ fn a_setting_saved_while_the_old_sync_files_wait_writes_only_that_setting() {
+     let fs = Arc::new(CappedReads {
+         cap: AtomicU64::new(RealFs.read_cap()),
+         refuse_steps: std::sync::atomic::AtomicBool::new(false),
+-        confirmed: Default::default(),
+     });
+     let waiting = engine(data.path(), fs);
+     assert!(waiting.inner.lock().writer.deferred());
+diff --git a/crates/ardia-sync/src/store/invariants.rs b/crates/ardia-sync/src/store/invariants.rs
+index 007d371b60e..a785f4c45d3 100644
+--- a/crates/ardia-sync/src/store/invariants.rs
++++ b/crates/ardia-sync/src/store/invariants.rs
+@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
+ use std::path::Path;
+ 
+ use super::codec::{FORMAT, SnapshotBodyRef, SnapshotHeader, doc_value, encoded_len};
+-use super::durable::MAX_LOADED_STATE;
++use super::durable::MAX_WRITE;
+ use super::model::Head;
+ 
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -141,12 +141,10 @@ pub fn bounded_applying(head: &Head, max_batches_per_prefix: usize) -> Result<()
+     let Some(bytes) = next_snapshot_len_of(head) else {
+         return Err(Broken::new(10, "snapshot length could not be measured"));
+     };
+-    if bytes > MAX_LOADED_STATE {
++    if bytes > MAX_WRITE {
+         return Err(Broken::new(
+             10,
+-            format!(
+-                "next compacted snapshot length {bytes} exceeds the {MAX_LOADED_STATE} Ardia loads"
+-            ),
++            format!("next compacted snapshot length {bytes} exceeds write cap {MAX_WRITE}"),
+         ));
+     }
+     Ok(())
+@@ -363,11 +361,11 @@ pub fn check_growth_bound(samples: &[GrowthSample], limits: &GrowthLimits) -> Re
+                 ),
+             ));
+         }
+-        if sample.snapshot_bytes > MAX_LOADED_STATE {
++        if sample.snapshot_bytes > MAX_WRITE {
+             return Err(Broken::new(
+                 10,
+                 format!(
+-                    "cycle {} snapshot_bytes {} exceeded the {MAX_LOADED_STATE} Ardia loads",
++                    "cycle {} snapshot_bytes {} exceeded write cap {MAX_WRITE}",
+                     sample.cycle, sample.snapshot_bytes
+                 ),
+             ));
+diff --git a/crates/ardia-sync/src/store/mod.rs b/crates/ardia-sync/src/store/mod.rs
+index 343dbf1df03..e0ee13a2c2c 100644
+--- a/crates/ardia-sync/src/store/mod.rs
++++ b/crates/ardia-sync/src/store/mod.rs
+@@ -57,14 +57,6 @@ pub fn shared(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<StoreHandle, Open
+     Ok(store)
+ }
+ 
+-pub fn share_recovered(data_dir: &Path, store: &StoreHandle) {
+-    let key = registry_key(data_dir);
+-    let closed = store.lock().closed_flag();
+-    OPEN.lock()
+-        .get_or_insert_with(HashMap::new)
+-        .insert(key, (Arc::downgrade(store), closed));
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/ardia-sync/src/store/writer.rs b/crates/ardia-sync/src/store/writer.rs
+index 862aaa5566d..643a3d341bb 100644
+--- a/crates/ardia-sync/src/store/writer.rs
++++ b/crates/ardia-sync/src/store/writer.rs
+@@ -8,9 +8,9 @@ use ardia_telemetry::Consent;
+ use ardia_telemetry::counts;
+ 
+ use super::codec::{
+-    self, Body, CURRENT, Decoded, FORMAT, FrameBody, FrameHeader, MAX_CURRENT_BYTES, SNAPSHOT,
+-    SnapshotBody, SnapshotBodyRef, SnapshotHeader, decode, encode, encoded_len, frame_name,
+-    gen_dir, hash_hex, open_body,
++    self, Body, CURRENT, Decoded, FORMAT, FrameBody, FrameHeader, LOCK, MAX_CURRENT_BYTES,
++    SNAPSHOT, SnapshotBody, SnapshotBodyRef, SnapshotHeader, decode, encode, encoded_len,
++    frame_name, gen_dir, hash_hex, open_body,
+ };
+ use super::durable::{
+     Barrier, Durable, MAX_LOADED_STATE, MAX_WRITE, WriteFailure, flush_dir_barrier, too_large,
+@@ -26,8 +26,6 @@ use super::model::{
+     SetupId, Sgen, Txn,
+ };
+ 
+-mod past_oversized;
+-
+ pub const FRAMES_LIMIT: u64 = 400;
+ pub const BYTES_LIMIT: u64 = 1_000_000;
+ pub const MAX_COMPACT_BYTES_LIMIT: u64 = 8_000_000;
+@@ -72,7 +70,6 @@ pub struct SyncStore {
+     keys: Option<Arc<SyncKeys>>,
+     head: Head,
+     initialized: bool,
+-    left_behind: u64,
+     last_hash: String,
+     snapshot_bytes: u64,
+     bytes: u64,
+@@ -376,8 +373,44 @@ fn refused_open(consent: Option<&Consent>, problem: OpenError) -> OpenError {
+ impl SyncStore {
+     pub fn open(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<SyncStore, OpenError> {
+         let consent = counts::consent_in_scope();
+-        let mut store = Self::unread(data_dir, fs.clone())?;
+-        let root = store.root.clone();
++        if fs.ubiquitous(data_dir) {
++            counts::add_for(consent.as_ref(), UBIQUITOUS_DIR, 1);
++            return Err(OpenError::Ubiquitous);
++        }
++        let root = store_root(data_dir);
++        fs.create_dir(&root)
++            .map_err(|e| OpenError::Io(e.to_string()))?;
++        let lock = match fs.lock(&root.join(LOCK)) {
++            Ok(lock) => lock,
++            Err(problem) if problem.kind() == std::io::ErrorKind::WouldBlock => {
++                return Err(OpenError::Busy);
++            }
++            Err(problem) => return Err(OpenError::Io(problem.to_string())),
++        };
++        let mut store = SyncStore {
++            root: root.clone(),
++            fs: fs.clone(),
++            _lock: Some(lock),
++            keys: None,
++            head: Head::default(),
++            initialized: false,
++            last_hash: String::new(),
++            snapshot_bytes: 0,
++            bytes: 0,
++            compacted_at: now_ms(),
++            dirty: HashMap::new(),
++            owe_seq: 0,
++            acks_queued: Vec::new(),
++            closed: false,
++            pending_read: None,
++            recovered: false,
++            unsynced: Vec::new(),
++            stale_marks: HashSet::new(),
++            owed_on_confirm: Vec::new(),
++            clear_dirty_on_confirm: None,
++            remove_on_confirm: Vec::new(),
++            closed_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
++        };
+         let current = match read_current(fs.as_ref(), &root) {
+             Ok(current) => current,
+             Err(problem) => return Err(refused_open(consent.as_ref(), problem)),
+@@ -1029,10 +1062,11 @@ impl SyncStore {
+         let generation = self
+             .fs
+             .list(&self.root)
+-            .map_err(io)?
++            .unwrap_or_default()
+             .iter()
+             .filter_map(|name| codec::parse_gen_dir(name))
+-            .fold(self.left_behind, u64::max)
++            .max()
++            .unwrap_or(0)
+             + 1;
+         self.write_generation(generation, first, Vec::new())
+     }
+diff --git a/crates/ardia-sync/src/store/writer/past_oversized.rs b/crates/ardia-sync/src/store/writer/past_oversized.rs
+deleted file mode 100644
+index 6d13e689d5e..00000000000
+--- a/crates/ardia-sync/src/store/writer/past_oversized.rs
++++ /dev/null
+@@ -1,78 +0,0 @@
+-use std::collections::{HashMap, HashSet};
+-use std::path::Path;
+-use std::sync::Arc;
+-
+-use ardia_telemetry::counts;
+-
+-use super::super::codec::LOCK;
+-use super::super::durable::Durable;
+-use super::super::model::{Head, OpenError};
+-use super::{
+-    SyncStore, UBIQUITOUS_DIR, now_ms, read_current, read_frames, read_snapshot, store_root,
+-};
+-
+-impl SyncStore {
+-    pub(super) fn unread(data_dir: &Path, fs: Arc<dyn Durable>) -> Result<SyncStore, OpenError> {
+-        let consent = counts::consent_in_scope();
+-        if fs.ubiquitous(data_dir) {
+-            counts::add_for(consent.as_ref(), UBIQUITOUS_DIR, 1);
+-            return Err(OpenError::Ubiquitous);
+-        }
+-        let root = store_root(data_dir);
+-        fs.create_dir(&root)
+-            .map_err(|e| OpenError::Io(e.to_string()))?;
+-        let lock = match fs.lock(&root.join(LOCK)) {
+-            Ok(lock) => lock,
+-            Err(problem) if problem.kind() == std::io::ErrorKind::WouldBlock => {
+-                return Err(OpenError::Busy);
+-            }
+-            Err(problem) => return Err(OpenError::Io(problem.to_string())),
+-        };
+-        Ok(SyncStore {
+-            root,
+-            fs,
+-            _lock: Some(lock),
+-            keys: None,
+-            head: Head::default(),
+-            initialized: false,
+-            left_behind: 0,
+-            last_hash: String::new(),
+-            snapshot_bytes: 0,
+-            bytes: 0,
+-            compacted_at: now_ms(),
+-            dirty: HashMap::new(),
+-            owe_seq: 0,
+-            acks_queued: Vec::new(),
+-            closed: false,
+-            pending_read: None,
+-            recovered: false,
+-            unsynced: Vec::new(),
+-            stale_marks: HashSet::new(),
+-            owed_on_confirm: Vec::new(),
+-            clear_dirty_on_confirm: None,
+-            remove_on_confirm: Vec::new(),
+-            closed_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+-        })
+-    }
+-
+-    pub fn open_past_oversized(
+-        data_dir: &Path,
+-        fs: Arc<dyn Durable>,
+-    ) -> Result<SyncStore, OpenError> {
+-        let mut store = Self::unread(data_dir, fs.clone())?;
+-        store.unsynced = vec![data_dir.to_path_buf()];
+-        let Some(generation) = read_current(fs.as_ref(), &store.root)? else {
+-            return Ok(store);
+-        };
+-        let read = read_snapshot(fs.as_ref(), &store.root, generation)
+-            .and_then(|snapshot| read_frames(fs.as_ref(), &store.root, &snapshot));
+-        match read {
+-            Err(OpenError::Oversized(_)) => {
+-                store.left_behind = generation;
+-                Ok(store)
+-            }
+-            Err(problem) => Err(problem),
+-            Ok(_) => Err(OpenError::Busy),
+-        }
+-    }
+-}
+diff --git a/crates/ardia-sync/src/store/writer_tests.rs b/crates/ardia-sync/src/store/writer_tests.rs
+index 7b8def84e6f..3cdb0620f7b 100644
+--- a/crates/ardia-sync/src/store/writer_tests.rs
++++ b/crates/ardia-sync/src/store/writer_tests.rs
+@@ -1439,174 +1439,3 @@ fn compact_reuses_head_arcs_and_preserves_state_across_reopen() {
+ }
+ 
+ mod stateright_store;
+-
+-#[test]
+-fn no_way_to_save_makes_a_state_too_big_to_load() {
+-    let _started = ardia_telemetry::test_client::start_isolated(true);
+-    type Save = fn(&mut SyncStore) -> Result<(), CommitError>;
+-    let big = |keys: Option<Arc<SyncKeys>>| {
+-        let scopes: Scopes = [("a".to_owned(), bulky_scope("a", 64))]
+-            .into_iter()
+-            .collect();
+-        Generation {
+-            setup: Some("su-2".into()),
+-            device: Some("DEV2".into()),
+-            doc: SyncDoc {
+-                device_id: Some("DEV2".into()),
+-                ..on_doc()
+-            },
+-            sgens: BTreeMap::from([("a".to_owned(), "sg-a".to_owned())]),
+-            scopes,
+-            keys,
+-            ..empty_gen()
+-        }
+-    };
+-    let saves: [(&str, Save); 3] = [
+-        ("a step", |s| commit_bulky(s, "a", "a", 64)),
+-        ("a compaction", |s| compact_head(s).map(|_| ())),
+-        ("a setup", |s| {
+-            let base = s.head().id;
+-            let doc = on_doc();
+-            s.begin_setup(base, "su-3".into(), "DEV3".into(), doc, keys())
+-                .map(|_| ())
+-        }),
+-    ];
+-    for cap in (64..=ROOMY_CAP).step_by(509) {
+-        for (what, save) in saves {
+-            let (at, f, mut s) = capped_store(ROOMY_CAP);
+-            commit_bulky(&mut s, "b", "b", 1).unwrap();
+-            f.cap.store(cap, Ordering::SeqCst);
+-            let before = s.head().clone();
+-            let saved = save(&mut s);
+-            let bytes = head_gen_bytes(at.path(), s.head().id.generation);
+-            assert!(
+-                saved.is_err() || bytes <= cap,
+-                "{what} saved {bytes} of {cap}"
+-            );
+-            assert!(saved.is_ok() || s.head().same_contents(&before), "{what}");
+-        }
+-        let (at, f, mut s) = capped_store(ROOMY_CAP);
+-        f.cap.store(cap, Ordering::SeqCst);
+-        let base = s.head().id;
+-        let saved = s.regenerate(base, big(Some(keys())));
+-        let bytes = head_gen_bytes(at.path(), s.head().id.generation);
+-        assert!(
+-            saved.is_err() || bytes <= cap,
+-            "a new state saved {bytes} of {cap}"
+-        );
+-
+-        let at = tempfile::tempdir().unwrap();
+-        let mut s = SyncStore::open(at.path(), ProxyFs::capped(cap)).unwrap();
+-        let saved = s.install(big(Some(keys())));
+-        assert_eq!(saved.is_ok(), s.initialized());
+-        assert!(saved.is_err() || head_gen_bytes(at.path(), 1) <= cap);
+-    }
+-}
+-
+-struct NoListing;
+-
+-impl Durable for NoListing {
+-    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+-        RealFs.read(path)
+-    }
+-    fn read_up_to(&self, path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
+-        RealFs.read_up_to(path, cap)
+-    }
+-    fn list(&self, _: &Path) -> io::Result<Vec<String>> {
+-        Err(io::ErrorKind::PermissionDenied.into())
+-    }
+-    fn exists(&self, path: &Path) -> bool {
+-        RealFs.exists(path)
+-    }
+-    fn create_dir(&self, path: &Path) -> io::Result<()> {
+-        RealFs.create_dir(path)
+-    }
+-    fn write_tmp(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+-        RealFs.write_tmp(path, bytes)
+-    }
+-    fn fsync(&self, path: &Path) -> io::Result<()> {
+-        RealFs.fsync(path)
+-    }
+-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+-        RealFs.rename(from, to)
+-    }
+-    fn fsync_dir(&self, dir: &Path) -> io::Result<()> {
+-        RealFs.fsync_dir(dir)
+-    }
+-    fn remove(&self, path: &Path) -> io::Result<()> {
+-        RealFs.remove(path)
+-    }
+-    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+-        RealFs.remove_dir_all(path)
+-    }
+-    fn lock(&self, path: &Path) -> io::Result<Box<dyn Send + Sync>> {
+-        RealFs.lock(path)
+-    }
+-    fn ubiquitous(&self, _: &Path) -> bool {
+-        false
+-    }
+-}
+-
+-#[test]
+-fn only_a_state_too_big_to_load_can_be_left_behind() {
+-    let _started = ardia_telemetry::test_client::start_isolated(true);
+-    let at = tempfile::tempdir().unwrap();
+-    let mut s = init_store(at.path(), Arc::new(RealFs));
+-    commit_bulky(&mut s, "a", "a", 1).unwrap();
+-    let old = s.head().id.generation;
+-    let past = || SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
+-    assert!(
+-        matches!(past(), Err(OpenError::Busy)),
+-        "another copy has it"
+-    );
+-    drop(s);
+-    assert!(matches!(past(), Err(OpenError::Busy)), "it loads by now");
+-
+-    let refuses_damaged = |file: &Path, bytes: &[u8]| {
+-        let good = fs::read(file).unwrap();
+-        fs::write(file, bytes).unwrap();
+-        let refused = past().err();
+-        fs::write(file, good).unwrap();
+-        refused
+-    };
+-    let snapshot = gen_path(at.path(), old).join(SNAPSHOT);
+-    let current = store_root(at.path()).join(CURRENT);
+-    for (file, bytes) in [(&snapshot, &b"torn"[..]), (&current, b"torn")] {
+-        let refused = refuses_damaged(file, bytes);
+-        assert!(matches!(refused, Some(OpenError::Damaged(_))), "{file:?}");
+-    }
+-
+-    bloat(&snapshot);
+-    let blind = SyncStore::open_past_oversized(at.path(), Arc::new(NoListing));
+-    assert!(matches!(
+-        blind.unwrap().install(empty_gen()),
+-        Err(CommitError::Io(_))
+-    ));
+-    assert_eq!(fs::metadata(&snapshot).unwrap().len(), BLOATED);
+-
+-    let mut past = past().unwrap();
+-    assert!(!past.initialized());
+-    assert_eq!(past.install(empty_gen()).unwrap().generation, old + 1);
+-    assert_eq!(fs::metadata(&snapshot).unwrap().len(), BLOATED);
+-    drop(past);
+-    let again = SyncStore::open(at.path(), Arc::new(RealFs)).unwrap();
+-    assert_eq!(again.head().id.generation, old + 1);
+-    assert!(
+-        !snapshot.exists(),
+-        "the old state is gone at the next start"
+-    );
+-}
+-
+-#[test]
+-fn a_bloated_pointer_to_the_state_is_damage_and_replaces_nothing() {
+-    let _started = ardia_telemetry::test_client::start_isolated(true);
+-    let at = tempfile::tempdir().unwrap();
+-    let old = init_store(at.path(), Arc::new(RealFs)).head().id.generation;
+-    let current = store_root(at.path()).join(CURRENT);
+-    fs::write(&current, vec![b'x'; MAX_CURRENT_BYTES as usize + 1]).unwrap();
+-    for _ in 0..2 {
+-        let past = SyncStore::open_past_oversized(at.path(), Arc::new(RealFs));
+-        assert!(matches!(past, Err(OpenError::Oversized(_))));
+-    }
+-    assert!(gen_path(at.path(), old).join(SNAPSHOT).exists());
+-}

@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { production, read } from "../lib/gpui-source.mjs";
+
+test("a key an input method repeats on Wayland counts as held (#17488)", () => {
+  const client = production(read("third_party/gpui/gpui_linux/src/linux/wayland/client.rs"));
+  const key = /\n {12}wl_keyboard::Event::Key \{[\s\S]*?\n {12}\}\n/.exec(client)?.[0] ?? "";
+  const [down, up = ""] = key.split("wl_keyboard::KeyState::Released if");
+  assert.match(down, /\.fast_resent_keys\s*\.repeats\(key, time, pressed, /);
+  assert.match(down, /dispatch_native_key\(repeats, [\s\S]*handle_input\(input\)[\s\S]*fast_resent_keys\.handled\(/, "time spent on a press isn't time it was held");
+  assert.match(up, /handle_input\(input\);[\s\S]*fast_resent_keys\.handled\(/, "a slow redraw between a release and its press doesn't split a repeat");
+});

@@ -21,7 +21,7 @@ modifier and focus change after it, is held in order until the app has seen the 
 by a press takes the keyboard only after the app has been told and has let go of its text input. Hiding a page the
 app keeps attached dismisses its popups. A clip from the host crops the page's surface with its viewport and shifts input back
 into page coordinates. A placement the app shows at once, as in a window resize, crops the buffer the page already has to the
-new size in the same compositor commit, and later buffers until one fits, so a page never sticks out of a window that got
+new size in the same compositor commit, also when Chromium has already freed that buffer, and later buffers until one fits, so a page never sticks out of a window that got
 smaller faster than Chromium draws. The engine drives this through ui::ArdiaWaylandHosted* and hears back through
 g_ardia_wayland_hosted_page_focused and g_ardia_wayland_hosted_page_gone, and g_ardia_wayland_hosted_page_committed
 synchronously just before the page commits a buffer at the size Chromium normalized for the host's last placement
@@ -1800,8 +1800,8 @@ new file mode 100644
    void Commit(bool flush = true);
 +
 +  void ReapplyCrop() {
-+    if (state_.buffer && !apply_state_immediately_ &&
-+        ApplyPendingState().value_or(false)) {
++    if (has_buffer() && pending_state_.buffer_id == state_.buffer_id &&
++        !apply_state_immediately_ && ApplyPendingState().value_or(false)) {
 +      Commit(false);
 +    }
 +  }

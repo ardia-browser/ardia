@@ -112,15 +112,18 @@ class WaylandSurface {
     ++commits;
     shown = pending;
   }
+  bool has_buffer() const { return state_.buffer_id; }
   std::optional<bool> ApplyPendingState();
 PATCHED_REAPPLY_CROP
 
   bool has_viewport = true;
   bool apply_state_immediately_ = false;
-  struct {
+  struct Buffer {
+    uint32_t buffer_id = 0;
     bool buffer = false;
     gfx::Size size_px;
-  } state_;
+  };
+  Buffer pending_state_, state_;
   int commits = 0;
   Shown pending, shown;
 
@@ -156,9 +159,12 @@ class WaylandHostedWindow {
   }
   void Draw(int width, int height) {
     latched = At(width, height);
-    surface.state_ = {true, latched.size_px};
+    surface.pending_state_ = {++last_buffer_id, true, latched.size_px};
     surface.ApplyPendingState();
     surface.Commit(true);
+  }
+  void FreeDrawnBuffer() {
+    surface.pending_state_.buffer = surface.state_.buffer = false;
   }
   State At(int width, int height) const {
     return {gfx::Rect(0, 0, width, height),
@@ -166,6 +172,7 @@ class WaylandHostedWindow {
   }
 
   int scale = 1;
+  uint32_t last_buffer_id = 0;
   State latched, requested;
   WaylandSurface surface{this};
   bool visible_ = true;
@@ -193,7 +200,10 @@ PATCHED_FUNCTIONS
 std::optional<bool> WaylandSurface::ApplyPendingState() {
   gfx::RectF crop;
   gfx::SizeF viewport_px;
-  assert(state_.buffer && "there is something to cut");
+  assert(pending_state_.buffer_id && "there is something to cut");
+  assert((pending_state_.buffer || pending_state_.buffer_id == state_.buffer_id) &&
+         "a freed buffer is never attached again");
+  state_ = pending_state_;
   const Shown before = pending;
   window_->ClipRootSurface(state_.size_px, crop, viewport_px);
   assert(has_viewport || crop.IsEmpty());
@@ -315,6 +325,30 @@ void AClipAndASizeCutTogether() {
          window.surface.shown.source.x() < 0.101f);
 }
 
+void APageIsCutAfterChromiumFreedItsBuffer() {
+  WaylandHostedWindow window;
+  g_window = &window;
+  window.Draw(1000, 800);
+  window.FreeDrawnBuffer();
+  window.Place(900, 700, 1, true);
+  Expect(window, 900, 700);
+  window.Place(700, 600, 2, true);
+  Expect(window, 700, 600);
+}
+
+void APageWhoseNewBufferWasRefusedIsLeftAlone() {
+  WaylandHostedWindow window;
+  g_window = &window;
+  window.Draw(1000, 800);
+  window.surface.pending_state_.buffer_id = 0;
+  window.surface.pending_state_.buffer = false;
+  const int commits = window.surface.commits;
+  window.Place(900, 700, 1, true);
+  assert(window.surface.commits == commits && "the page would vanish");
+  window.Draw(1000, 800);
+  Expect(window, 900, 700);
+}
+
 void WithoutAViewportNothingIsCut() {
   WaylandHostedWindow window;
   g_window = &window;
@@ -333,6 +367,8 @@ int main() {
   TheCutGoesByTheBufferNotByAStateThatHasNoneYet();
   AHeldSizeTheBufferAlreadyHasIsShownOnlyOnceTheAppKnows();
   AClipAndASizeCutTogether();
+  APageIsCutAfterChromiumFreedItsBuffer();
+  APageWhoseNewBufferWasRefusedIsLeftAlone();
   WithoutAViewportNothingIsCut();
   std::cout << "ok\n";
 }

@@ -96,13 +96,14 @@ pub fn fitted_menu(
             p,
             viewport,
             trigger,
+            narrowest: px(width).max(trigger.size.width),
+            pane_left: crate::settings::NAV_WIDTH,
             focus: &view.menu_focus,
             scroll: &view.menu_scroll,
             active: view.menu_active,
             priority: crate::window::overlay_layers::POPOVER_PRIORITY,
         },
         id,
-        width,
         items,
         move |event, window, cx| match event {
             MenuEvent::Pick(index) => pick_menu_item(&emit, &picks[index], window, cx),
@@ -126,16 +127,29 @@ struct Surface<'a> {
     p: Palette,
     viewport: Size<Pixels>,
     trigger: Bounds<Pixels>,
+    narrowest: Pixels,
+    pane_left: f32,
     focus: &'a FocusHandle,
     scroll: &'a ScrollHandle,
     active: Option<usize>,
     priority: usize,
 }
 
+fn loses_its_row(scroll: &ScrollHandle, row: usize, room: Pixels) -> bool {
+    let Some(row) = scroll.bounds_for_item(row) else {
+        return true;
+    };
+    let list = scroll.bounds();
+    let height = room.min(list.size.height + scroll.max_offset().y);
+    let top = row.top() + scroll.offset().y;
+    (list.size.height - height).abs() > gpui::px(1.)
+        && top < list.bottom()
+        && top + row.size.height > list.top()
+}
+
 fn render_surface(
     surface: Surface<'_>,
     id: SharedString,
-    width: f32,
     items: Vec<FittedItem>,
     handle: impl Fn(MenuEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -143,12 +157,17 @@ fn render_surface(
     let Surface {
         p,
         viewport,
-        trigger,
+        mut trigger,
+        narrowest,
+        pane_left,
         focus,
         scroll,
         active,
         priority,
     } = surface;
+    let left = px(pane_left + ardia_theme::tokens::space::L);
+    trigger.origin.x = trigger.left().max(left + narrowest - trigger.size.width);
+    let widest = trigger.right().min(viewport.width - px(MENU_MARGIN)) - left;
     let separators = items
         .iter()
         .enumerate()
@@ -160,7 +179,7 @@ fn render_surface(
     let place = place_menu(
         trigger,
         viewport,
-        f32::from(px(width)),
+        f32::from(narrowest.min(widest)),
         f32::from(px(rows_height)),
         f32::from(px(MENU_GAP)),
         f32::from(px(MENU_MARGIN)),
@@ -173,6 +192,11 @@ fn render_surface(
         .or_else(|| enabled.iter().position(|on| *on))
         .unwrap_or(0);
     let active = active.unwrap_or(start).min(count.saturating_sub(1));
+    let rows_room =
+        (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
+    if loses_its_row(scroll, active, gpui::px(rows_room)) {
+        scroll.scroll_to_item(active);
+    }
     let enter_submenu = items
         .get(active)
         .is_some_and(|i| i.submenu == Submenu::Open && !i.state.disabled);
@@ -214,8 +238,6 @@ fn render_surface(
     let selector = id.clone();
     let dismiss_id = SharedString::from(format!("{id}-dismiss"));
     let rows_id = SharedString::from(format!("{id}-rows"));
-    let rows_room =
-        (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
     let dismiss_selector = dismiss_id.clone();
     let edge = if place.above {
         place.top + f32::from(px(rows_height)).min(place.max_height)
@@ -225,6 +247,7 @@ fn render_surface(
     gpui::deferred(
         div()
             .absolute()
+            .w(viewport.width)
             .child(
                 gpui::anchored()
                     .position(gpui::point(gpui::Pixels::ZERO, gpui::Pixels::ZERO))
@@ -243,13 +266,23 @@ fn render_surface(
             )
             .child(
                 gpui::anchored()
-                    .when(place.above, |this| this.anchor(gpui::Anchor::BottomLeft))
-                    .position(gpui::point(gpui::px(place.left), gpui::px(edge)))
+                    .anchor(if place.above {
+                        gpui::Anchor::BottomRight
+                    } else {
+                        gpui::Anchor::TopRight
+                    })
+                    .position(gpui::point(
+                        gpui::px(place.left + place.width),
+                        gpui::px(edge),
+                    ))
+                    .snap_to_window_with_margin(px(MENU_MARGIN))
                     .child(
-                        surface_popover(id, p.glass, width, &p)
+                        surface_popover(id, p.glass, 0., &p)
                             .debug_selector(move || selector.to_string())
                             .occlude()
-                            .w(gpui::px(place.width))
+                            .w_auto()
+                            .min_w(gpui::px(place.width))
+                            .max_w(widest)
                             .track_focus(focus)
                             .on_action(move |_: &crate::keybindings::Dismiss, window, cx| {
                                 cx.stop_propagation();
@@ -312,7 +345,7 @@ fn render_surface(
 }
 
 #[derive(Default)]
-pub(crate) struct Popup(Option<OpenMenu>);
+pub(crate) struct Popup(Option<OpenMenu>, f32);
 
 pub(crate) struct PopupItems {
     pub items: Vec<NativeMenuItem>,
@@ -343,6 +376,10 @@ struct OpenMenu {
 }
 
 impl Popup {
+    pub(crate) fn in_settings() -> Self {
+        Self(None, crate::settings::NAV_WIDTH)
+    }
+
     pub(crate) fn show(
         popup: &Entity<Self>,
         host: &dyn UiHost,
@@ -488,6 +525,8 @@ impl Render for Popup {
             p: menu.p,
             viewport: window.viewport_size(),
             trigger: menu.trigger,
+            narrowest: px(256.),
+            pane_left: self.1,
             focus: &menu.focus,
             scroll: &menu.scroll,
             active: menu.active,
@@ -496,7 +535,6 @@ impl Render for Popup {
         render_surface(
             surface,
             "fitted-popup".into(),
-            256.,
             items,
             move |event, window, cx| {
                 let _ = popup.update(cx, |popup, cx| popup.handle(event, window, cx));

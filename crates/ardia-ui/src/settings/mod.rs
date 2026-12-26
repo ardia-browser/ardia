@@ -429,7 +429,7 @@ impl SettingsWindowView {
             menu_return: None,
             system: rows::System::default(),
             login: None,
-            popup: cx.new(|_| fitted_menu::Popup::default()),
+            popup: cx.new(|_| fitted_menu::Popup::in_settings()),
             pane_scroller: slots::PaneScroller::new(cx),
             menu: None,
             profile: requested.as_ref().and_then(|d| d.profile.clone()),
@@ -1803,6 +1803,7 @@ impl SettingsWindowView {
     fn focus_fitted_menu(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_active = None;
         if open {
+            self.menu_scroll = gpui::ScrollHandle::new();
             if !self.menu_focus.is_focused(window) {
                 self.menu_return = window.focused(cx);
             }

@@ -1,0 +1,373 @@
+use std::sync::Arc;
+
+use ardia_state::Action;
+use ardia_state::settings::SettingsPatch;
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
+
+use super::support::open_settings;
+use crate::host::UiHost;
+use crate::mock::MockUiHost;
+use crate::settings::SettingsWindowView;
+
+type Opened = (Arc<MockUiHost>, WindowHandle<SettingsWindowView>);
+
+fn opened(cx: &mut TestAppContext, width: f32, height: f32) -> Opened {
+    let (host, handle) = open_settings(cx);
+    visual(cx, handle).simulate_resize(size(px(width), px(height)));
+    cx.run_until_parked();
+    (host, handle)
+}
+
+fn visual(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> VisualTestContext {
+    let visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    visual
+}
+
+fn bounds(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    selector: &'static str,
+) -> Bounds<Pixels> {
+    visual(cx, handle)
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} shows"))
+}
+
+fn set(host: &MockUiHost, cx: &mut TestAppContext, key: &str, value: serde_json::Value) {
+    host.store()
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, value),
+            from_sync: false,
+        })
+        .expect("the setting saves");
+    cx.run_until_parked();
+}
+
+fn open_menu(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    row: &'static str,
+    trigger: &'static str,
+) -> Bounds<Pixels> {
+    handle
+        .update(cx, |view, _, cx| view.reveal(row, cx))
+        .expect("open");
+    let trigger = bounds(cx, handle, trigger);
+    let mut visual = visual(cx, handle);
+    visual.simulate_click(trigger.center(), Modifiers::none());
+    visual.run_until_parked();
+    trigger
+}
+
+fn text_width(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    text: &str,
+) -> Pixels {
+    let text = text.to_owned();
+    handle
+        .update(cx, |_, window, _| {
+            let run = window.text_style().to_run(text.len());
+            let size = px(crate::primitives::tokens::type_size::body());
+            window
+                .text_system()
+                .shape_line(text.into(), size, &[run], None)
+                .width
+        })
+        .expect("open")
+}
+
+#[gpui::test]
+fn a_settings_menu_is_as_wide_as_its_widest_row(cx: &mut TestAppContext) {
+    let (_host, handle) = opened(cx, 900., 660.);
+    let trigger = open_menu(
+        cx,
+        handle,
+        "general.windowsAndTabs",
+        "popup:general.windowsAndTabs",
+    );
+    let menu = bounds(cx, handle, "popup-menu:general.windowsAndTabs");
+    assert!(menu.size.width >= trigger.size.width);
+    assert!((menu.right() - trigger.right()).abs() < px(1.));
+    let needed = text_width(cx, handle, "Keep windows and tabs");
+    let title = bounds(cx, handle, "popup-item:general.windowsAndTabs:0:title");
+    assert!(title.size.width >= needed, "{title:?} needs {needed:?}");
+}
+
+fn inside_the_pane(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    selector: &'static str,
+) -> Bounds<Pixels> {
+    let pane = bounds(cx, handle, "settings-card");
+    let menu = bounds(cx, handle, selector);
+    assert!(
+        menu.left() >= pane.left() && menu.right() <= pane.right(),
+        "{menu:?} in {pane:?}"
+    );
+    menu
+}
+
+fn long_engine(host: &MockUiHost, cx: &mut TestAppContext) {
+    set(
+        host,
+        cx,
+        "customSearchEngines",
+        serde_json::json!([{"id": "long", "keyword": "long", "name": "Long name ".repeat(40), "url": "https://long.test/?q=%s"}]),
+    );
+}
+
+#[gpui::test]
+fn a_settings_menu_stays_in_its_pane_when_a_row_is_very_long(cx: &mut TestAppContext) {
+    for width in [720., 1400.] {
+        let (host, handle) = opened(cx, width, 660.);
+        long_engine(&host, cx);
+        let trigger = open_menu(
+            cx,
+            handle,
+            "general.searchEngine",
+            "popup:general.searchEngine",
+        );
+        let menu = inside_the_pane(cx, handle, "popup-menu:general.searchEngine");
+        assert!(menu.size.width > trigger.size.width, "{menu:?}");
+        assert!((menu.right() - trigger.right()).abs() < px(1.), "{menu:?}");
+    }
+}
+
+#[gpui::test]
+fn an_open_settings_menu_stays_in_its_pane_when_the_window_narrows(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 1400., 660.);
+    long_engine(&host, cx);
+    open_menu(
+        cx,
+        handle,
+        "general.searchEngine",
+        "popup:general.searchEngine",
+    );
+    for width in [1000., 720.] {
+        visual(cx, handle).simulate_resize(size(px(width), px(660.)));
+        cx.run_until_parked();
+        inside_the_pane(cx, handle, "popup-menu:general.searchEngine");
+        handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+        cx.run_until_parked();
+        inside_the_pane(cx, handle, "popup-menu:general.searchEngine");
+    }
+}
+
+#[gpui::test]
+fn a_menu_opened_from_the_left_of_the_pane_moves_right_instead_of_covering_the_sidebar(
+    cx: &mut TestAppContext,
+) {
+    for (label, count) in [("Row", 1), ("Long name ", 40)] {
+        let (host, handle) = opened(cx, 720., 660.);
+        let pane = bounds(cx, handle, "settings-card");
+        let trigger = Bounds::new(
+            gpui::point(pane.left() + px(20.), px(100.)),
+            size(px(60.), px(24.)),
+        );
+        handle
+            .update(cx, |view, window, cx| {
+                let p = view.look.p;
+                let popup = view.popup.clone();
+                let item = crate::host::NativeMenuItem {
+                    id: "row".into(),
+                    title: label.repeat(count),
+                    enabled: true,
+                    ..Default::default()
+                };
+                let items = crate::settings::fitted_menu::PopupItems {
+                    items: vec![item],
+                    verbatim: true,
+                };
+                drop(crate::settings::fitted_menu::Popup::show(
+                    &popup, &*host, items, trigger, p, window, cx,
+                ));
+            })
+            .expect("open");
+        cx.run_until_parked();
+        let menu = inside_the_pane(cx, handle, "fitted-popup");
+        assert!(menu.size.width >= px(256.), "{menu:?}");
+    }
+}
+
+fn many_engines(host: &MockUiHost, cx: &mut TestAppContext) -> usize {
+    let engines: Vec<_> = (0..20)
+        .map(|n| {
+            serde_json::json!({
+                "id": format!("engine{n}"),
+                "keyword": format!("engine{n}"),
+                "name": format!("Engine {n}"),
+                "url": format!("https://engine{n}.test/?q=%s"),
+            })
+        })
+        .collect();
+    set(host, cx, "customSearchEngines", engines.into());
+    let listed = host.store().snapshot().search_engines();
+    assert!(listed.len() > 20, "{} engines", listed.len());
+    let last = listed.last().expect("an engine").id.clone();
+    set(host, cx, "searchEngine", last.into());
+    listed.len() - 1
+}
+
+#[gpui::test]
+fn a_settings_menu_opens_with_the_ticked_row_in_view(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 900., 200.);
+    let last = many_engines(&host, cx);
+    let ticked: &'static str =
+        Box::leak(format!("popup-item:general.searchEngine:{last}").into_boxed_str());
+    for _ in 0..2 {
+        open_menu(
+            cx,
+            handle,
+            "general.searchEngine",
+            "popup:general.searchEngine",
+        );
+        let menu = bounds(cx, handle, "popup-menu:general.searchEngine");
+        let row = bounds(cx, handle, ticked);
+        assert!(
+            row.top() >= menu.top() && row.bottom() <= menu.bottom(),
+            "{row:?} in {menu:?}"
+        );
+        cx.simulate_keystrokes(handle.into(), "home escape");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_menu_list_scrolled_by_hand_keeps_its_place_when_drawn_again(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 900., 200.);
+    many_engines(&host, cx);
+    open_menu(
+        cx,
+        handle,
+        "general.searchEngine",
+        "popup:general.searchEngine",
+    );
+    let menu = bounds(cx, handle, "popup-menu:general.searchEngine");
+    let before = bounds(cx, handle, "popup-item:general.searchEngine:0");
+    visual(cx, handle).simulate_event(gpui::ScrollEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(120.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = bounds(cx, handle, "popup-item:general.searchEngine:0");
+    assert!(
+        scrolled.top() > before.top(),
+        "{before:?} then {scrolled:?}"
+    );
+    for _ in 0..2 {
+        handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+        cx.run_until_parked();
+        assert_eq!(
+            bounds(cx, handle, "popup-item:general.searchEngine:0"),
+            scrolled
+        );
+    }
+}
+
+const ENGINES: &str = "popup-menu:general.searchEngine";
+
+fn engine_row(index: usize) -> &'static str {
+    Box::leak(format!("popup-item:general.searchEngine:{index}").into_boxed_str())
+}
+
+fn open_engines(cx: &mut TestAppContext, height: f32) -> (WindowHandle<SettingsWindowView>, usize) {
+    let (host, handle) = opened(cx, 900., height);
+    let last = many_engines(&host, cx);
+    open_menu(
+        cx,
+        handle,
+        "general.searchEngine",
+        "popup:general.searchEngine",
+    );
+    (handle, last)
+}
+
+fn resize(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, height: f32) {
+    visual(cx, handle).simulate_resize(size(px(900.), px(height)));
+    cx.run_until_parked();
+}
+
+fn scroll_list(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, by: Pixels) {
+    let position = bounds(cx, handle, ENGINES).center();
+    visual(cx, handle).simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), by)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
+fn shows_whole(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    index: usize,
+) -> bool {
+    let menu = bounds(cx, handle, ENGINES);
+    let row = bounds(cx, handle, engine_row(index));
+    row.top() >= menu.top() && row.bottom() <= menu.bottom()
+}
+
+fn list_offset(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Pixels {
+    handle
+        .update(cx, |view, _, _| view.menu_scroll.offset().y)
+        .expect("open")
+}
+
+#[gpui::test]
+fn the_ticked_row_stays_in_view_when_the_window_gets_less_tall_and_taller(cx: &mut TestAppContext) {
+    let (handle, last) = open_engines(cx, 1200.);
+    assert!(shows_whole(cx, handle, last));
+    for height in [480., 1200., 700., 480.] {
+        resize(cx, handle, height);
+        assert!(shows_whole(cx, handle, last), "at {height}");
+        assert!(height > 480. || !shows_whole(cx, handle, 0));
+    }
+}
+
+#[gpui::test]
+fn the_highlighted_row_stays_in_view_when_the_window_gets_less_tall(cx: &mut TestAppContext) {
+    let (handle, last) = open_engines(cx, 1200.);
+    cx.simulate_keystrokes(handle.into(), "home");
+    cx.run_until_parked();
+    resize(cx, handle, 480.);
+    assert!(shows_whole(cx, handle, 0));
+    assert!(!shows_whole(cx, handle, last));
+    resize(cx, handle, 1200.);
+    cx.simulate_keystrokes(handle.into(), "end up up");
+    cx.run_until_parked();
+    resize(cx, handle, 480.);
+    assert!(shows_whole(cx, handle, last - 2));
+}
+
+#[gpui::test]
+fn a_list_scrolled_away_from_its_ticked_row_keeps_its_place_when_the_window_changes(
+    cx: &mut TestAppContext,
+) {
+    let (handle, last) = open_engines(cx, 480.);
+    scroll_list(cx, handle, px(5000.));
+    scroll_list(cx, handle, px(-40.));
+    let place = list_offset(cx, handle);
+    assert_eq!(place, px(-40.));
+    for height in [440., 500., 440.] {
+        resize(cx, handle, height);
+        assert_eq!(list_offset(cx, handle), place, "at {height}");
+        assert!(!shows_whole(cx, handle, last));
+    }
+}
+
+#[gpui::test]
+fn a_ticked_row_scrolled_half_out_stays_there_until_the_window_changes(cx: &mut TestAppContext) {
+    let (handle, last) = open_engines(cx, 480.);
+    let row = bounds(cx, handle, engine_row(last));
+    scroll_list(cx, handle, row.size.height / 2.);
+    let place = list_offset(cx, handle);
+    assert!(!shows_whole(cx, handle, last));
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    cx.run_until_parked();
+    assert_eq!(list_offset(cx, handle), place);
+    resize(cx, handle, 440.);
+    assert!(shows_whole(cx, handle, last));
+}

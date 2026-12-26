@@ -4,6 +4,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/functional/concurrent_callbacks.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
@@ -24,7 +25,10 @@
 #include "extensions/common/manifest.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/manifest_handlers/options_page_info.h"
+#include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_rep.h"
 
 namespace ardia {
 
@@ -85,6 +89,15 @@ developer::Location Location(const Extension& extension,
   return developer::Location::kUnknown;
 }
 
+std::string ActionIconUrl(const gfx::Image& icon) {
+  if (icon.IsEmpty()) {
+    return "";
+  }
+  const gfx::ImageSkiaRep& rep = icon.ToImageSkia()->GetRepresentation(2.0f);
+  const auto png = gfx::PNGCodec::EncodeBGRASkBitmap(rep.GetBitmap(), false);
+  return png ? "data:image/png;base64," + base::Base64Encode(*png) : "";
+}
+
 void FinishIcon(base::OnceCallback<void(base::DictValue)> done,
                 base::DictValue entry,
                 const gfx::Image& icon) {
@@ -140,12 +153,11 @@ void ListExtensionSummary(Profile* profile, Reply reply) {
     const int tab = extensions::ExtensionAction::kDefaultTabId;
     entry.Set("hasAction", action != nullptr);
     entry.Set("actionTitle", action ? action->GetTitle(tab) : "");
-    gfx::Image icon = action ? action->GetExplicitlySetIcon(tab) : gfx::Image();
-    entry.Set("actionIcon", icon.IsEmpty()
-                                ? ""
-                                : extensions::GetIconUrlFromImage(icon).spec());
+    const std::string action_icon =
+        action ? ActionIconUrl(action->GetExplicitlySetIcon(tab)) : "";
+    entry.Set("actionIcon", action_icon);
     auto done = rows.CreateCallback();
-    if (!icon.IsEmpty()) {
+    if (!action_icon.empty()) {
       FinishIcon(std::move(done), std::move(entry), gfx::Image());
       continue;
     }

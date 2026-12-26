@@ -197,6 +197,28 @@ pub fn opens_its_own_window(command: Command) -> bool {
     )
 }
 
+pub fn acts_on_the_front_window(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        Undo | Redo
+            | Cut
+            | Copy
+            | Paste
+            | PasteAndMatchStyle
+            | SelectAll
+            | CloseWindow
+            | ToggleFullScreen
+            | Minimize
+            | Zoom
+            | Hide
+            | HideOthers
+            | ShowAll
+            | FocusNextPane
+            | FocusPreviousPane
+    )
+}
+
 pub fn id_opens_its_own_window(id: &str) -> bool {
     Command::parse_id(id).is_some_and(|(command, _)| opens_its_own_window(command))
 }

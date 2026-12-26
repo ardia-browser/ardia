@@ -1,28 +1,10 @@
 use std::io::{self, Read};
 use std::time::Duration;
 
+use crate::plugins::os_fs::busy::{RETRY_DELAYS_MS, may_clear};
+
 pub const LAUNCHER_LIMIT: usize = 8192;
 pub(super) static LAUNCHER_IO: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
-
-const RETRY_DELAYS_MS: [u64; 6] = [1, 2, 4, 8, 16, 32];
-
-fn may_clear(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(32 | 6800))
-        || error.kind() == io::ErrorKind::PermissionDenied
-}
-
-pub(super) fn once_free<T>(
-    mut attempt: impl FnMut() -> io::Result<T>,
-    mut pause: impl FnMut(Duration),
-) -> io::Result<T> {
-    for delay in RETRY_DELAYS_MS {
-        match attempt() {
-            Err(error) if may_clear(&error) => pause(Duration::from_millis(delay)),
-            settled => return settled,
-        }
-    }
-    attempt()
-}
 
 pub fn read_bytes<R: Read>(
     mut open: impl FnMut() -> io::Result<(R, u64)>,

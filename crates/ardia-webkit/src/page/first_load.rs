@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedHistory {
-    pub state: Vec<u8>,
+    pub state: std::sync::Arc<[u8]>,
     pub generation: u64,
 }
 
@@ -518,7 +518,7 @@ mod proofs {
         let plan = FirstLoad {
             url: String::new(),
             history: with_history.then(|| SavedHistory {
-                state: Vec::new(),
+                state: std::sync::Arc::default(),
                 generation: 0,
             }),
         };

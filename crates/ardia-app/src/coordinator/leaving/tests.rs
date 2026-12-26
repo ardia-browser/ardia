@@ -396,6 +396,11 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
                     .filter(|(page, _)| goes_ahead && *page == Silent)
                     .map(|(_, process)| process);
                 assert_eq!(ended(), silent.collect::<Vec<_>>(), "{case}");
+                let agreed: Vec<_> = engine.agreed_closes().into_iter().map(|(p, _)| p).collect();
+                for (page, how) in sharing.pages.iter().zip([first, second]) {
+                    let said_yes = goes_ahead && matches!(how, Leaves | AsksLateAndLeaves);
+                    assert_eq!(agreed.contains(page), said_yes, "{case}: {page:?}");
+                }
                 if !goes_ahead {
                     let live = engine.live_tabs();
                     assert!(
@@ -406,6 +411,25 @@ fn pages_that_close_together_lose_nothing_unless_all_of_them_leave() {
             }
         }
     }
+}
+
+#[test]
+fn a_page_that_agreed_is_closed_for_the_document_it_was_asked_about() {
+    let closing = Closing::new(None);
+    let engine = &closing.world.engine;
+    let asked_about = engine.tab_info(closing.page).unwrap();
+    closing.take(Step::Leave);
+    assert!(!closing.open());
+    let document = asked_about.committed_document_count;
+    assert_eq!(engine.agreed_closes(), [(closing.page, document)]);
+}
+
+#[test]
+fn a_page_nobody_asked_is_never_closed_as_agreed() {
+    let closing = Closing::new(None);
+    closing.take(Step::TimePasses);
+    assert!(!closing.open(), "it never answered");
+    assert!(closing.world.engine.agreed_closes().is_empty());
 }
 
 #[test]

@@ -35,6 +35,7 @@ mod folder_looks;
 mod group_moves;
 mod group_ops;
 mod layout_restore;
+mod left_histories;
 mod library;
 mod move_tabs;
 mod new_tab_command;

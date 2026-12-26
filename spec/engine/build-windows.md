@@ -367,7 +367,7 @@ a Windows build needs.
 | `chromium-action-popup-hook.patch` | applies | OS-neutral | `g_ardia_open_action_popup` stays null on Windows, so `chrome.action.openPopup()` opens Chrome's own popup |
 | `chromium-linux-settings-overrides.patch` | applies (`linux,win`) | OS-neutral | The manifest feature list gains `linux`; its `!IS_LINUX` blocks keep Windows exactly as stock |
 | `chromium-linux-native-messaging-hosts.patch` | left out (`linux`) | OS-neutral | Linux only |
-| `chromium-linux-extension-keybindings.patch` | applies (`linux,win`) | OS-neutral | Its keybinding changes sit behind `IS_LINUX`, so Windows compiles stock behavior; the WebUI host widens them when it owns extension shortcuts |
+| `chromium-linux-extension-keybindings.patch` | applies (`linux,win`) | OS-neutral | Its keybinding changes sit behind `IS_LINUX`, so Windows compiles stock behavior: Chromium's own registry runs named commands, and `//ardia/win`'s `ExtensionActionShortcuts` runs "Activate the extension", which Chromium leaves to the toolbar a hosted window doesn't have (#16665) |
 | `chromium-webstore-direct.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-extension-updates.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-component-updater-security-only.patch` | applies | OS-neutral | Shared; nothing more |
@@ -506,6 +506,7 @@ a Windows build needs.
 | `chromium-linux-wayland-scroll-without-focus.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-accessibility-check-never-blocks.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-lost-zygote-report-waits.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-wayland-hosted-pointer-lock.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-blink-page-snapshot.patch` | applies | OS-neutral | Shared; adds `CaptureArdiaPageSnapshot` and `RunArdiaHitProbe` to `blink.mojom.Widget` and `RenderWidgetHost` so Windows compiles the Blink Mojo patch and `ac_cli_mojo_hit_probe.{cc,h}`, while browser-side `ac_cli_mojo_snapshot.{cc,h}` follows `ac_cli_page_reader.cc` (`!is_win`) |
 | `chromium-agent-tab-interceptors.patch` | applies | OS-neutral | Shared; hooks `BrowserWebContentsDelegate` and `WebContentsImpl::RunFileChooser` for `ac_cli_tab_interceptors.cc`, which Windows builds and registers in `ardia/win/main.cc` |
 | `chromium-lean-mode-loader-hook.patch` | applies | OS-neutral | Shared; hooks `ChromeContentBrowserClient::WillCreateURLLoaderFactory` for `kDocumentSubResource` so `ardia/win/main.cc` installs `ardia::MaybeProxyLeanURLLoaderFactory` for `Ardia.setLeanMode` |

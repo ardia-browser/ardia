@@ -206,6 +206,13 @@ impl TestAppContext {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn application_handle(&self) -> crate::ApplicationHandle {
+        crate::ApplicationHandle {
+            app: self.app.clone(),
+        }
+    }
+
     /// Disables accessibility for subsequently created test windows.
     pub fn disable_accessibility(&mut self) {
         self.update(|cx| cx.accessibility_force_disabled = true);
@@ -716,6 +723,11 @@ impl TestAppContext {
     /// Returns the `TestWindow` backing the given handle.
     pub(crate) fn test_window(&self, window: AnyWindowHandle) -> TestWindow {
         test_window(&self.app, window)
+    }
+
+    #[allow(missing_docs)]
+    pub fn leaves_keys_to_pointer(&self, window: AnyWindowHandle) -> bool {
+        self.test_window(window).leaves_keys_to_pointer()
     }
 
     #[allow(missing_docs)]

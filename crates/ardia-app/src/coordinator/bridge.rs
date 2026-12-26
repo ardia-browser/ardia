@@ -55,6 +55,13 @@ pub enum LeaveState {
     Asking,
     Prompting,
     Confirmed,
+    Agreed { document: i32 },
+}
+
+impl LeaveState {
+    pub(crate) fn may_close(self) -> bool {
+        matches!(self, Self::Confirmed | Self::Agreed { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

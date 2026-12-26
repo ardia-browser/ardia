@@ -1,18 +1,17 @@
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, Read, Seek, Write};
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-
-use windows_sys::Win32::Storage::FileSystem as fs;
 
 use super::super::{CURRENT, launcher_owner, resolved};
 use super::cmd;
 use crate::fs_modes::{NO_FOLLOW, OpenFlags};
+pub use crate::platform::plugin_fs::link_count;
+use crate::platform::plugin_fs::rewrite;
 use crate::plugins::beneath::{
     ANCESTOR_CHANGES, FOLDER_CHANGES, open_for_security, others_may_change, ours,
     owned_by_us_or_the_system,
 };
+use crate::plugins::os_fs::busy::once_free;
 use crate::plugins::os_fs::{is_reparse, pointer};
 
 const RUNNABLE: [&str; 4] = ["exe", "com", "cmd", "bat"];
@@ -152,7 +151,7 @@ pub fn replace_launcher(
             Ok(())
         })
     };
-    match cmd::once_free(swap, std::thread::sleep) {
+    match once_free(swap, std::thread::sleep) {
         Ok(true) => Swapped::Done,
         Ok(false) => Swapped::Changed,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Swapped::Changed,
@@ -170,96 +169,16 @@ fn replace_checked(
     replacement: &[u8],
     before_commit: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<bool> {
-    use crate::plugins::beneath::file_identity;
-    use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library};
-    use std::ptr::{null, null_mut};
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::core::{BOOL, GUID, PCWSTR};
-
-    type CreateTransactionFn = unsafe extern "system" fn(
-        *mut SECURITY_ATTRIBUTES,
-        *mut GUID,
-        u32,
-        u32,
-        u32,
-        u32,
-        PCWSTR,
-    ) -> HANDLE;
-    type CommitTransactionFn = unsafe extern "system" fn(HANDLE) -> BOOL;
-
-    struct Transactions {
-        _library: libloading::Library,
-        create: CreateTransactionFn,
-        commit: CommitTransactionFn,
-    }
-    static KTM: std::sync::LazyLock<io::Result<Transactions>> = std::sync::LazyLock::new(|| {
-        let ktm: libloading::Library =
-            unsafe { Library::load_with_flags("ktmw32.dll", LOAD_LIBRARY_SEARCH_SYSTEM32) }
-                .map_err(io::Error::other)?
-                .into();
-        Ok(Transactions {
-            create: *unsafe { ktm.get(b"CreateTransaction\0") }.map_err(io::Error::other)?,
-            commit: *unsafe { ktm.get(b"CommitTransaction\0") }.map_err(io::Error::other)?,
-            _library: ktm,
-        })
-    });
-    let functions = KTM
-        .as_ref()
-        .map_err(|error| io::Error::other(error.to_string()))?;
-    let create_transaction = functions.create;
-    let commit_transaction = functions.commit;
     let _exclusive = cmd::LAUNCHER_IO.write();
-    let pinned = folder.open_regular(name)?;
-    let path = folder.path()?.join(name);
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let raw = unsafe { create_transaction(null_mut(), null_mut(), 0, 0, 0, 0, null()) };
-    if raw == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let transaction = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let handle = unsafe {
-        fs::CreateFileTransactedW(
-            wide.as_ptr(),
-            fs::FILE_GENERIC_READ | fs::FILE_GENERIC_WRITE,
-            fs::FILE_SHARE_READ,
-            null(),
-            fs::OPEN_EXISTING,
-            fs::FILE_FLAG_OPEN_REPARSE_POINT,
-            null_mut(),
-            transaction.as_raw_handle(),
-            null(),
-            null(),
-        )
+    let is_expected = |file: &mut File| {
+        if file.metadata()?.len() != expected.len() as u64 {
+            return Ok(false);
+        }
+        let mut actual = vec![0; expected.len()];
+        file.read_exact(&mut actual)?;
+        Ok(actual == expected)
     };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    let mut file = unsafe { File::from_raw_handle(handle) };
-    let meta = file.metadata()?;
-    if !meta.is_file()
-        || is_reparse(&meta)
-        || link_count(&file) != Some(1)
-        || file_identity(&file)? != file_identity(&pinned)?
-        || meta.len() != expected.len() as u64
-    {
-        return Ok(false);
-    }
-    drop(pinned);
-    let mut actual = vec![0; expected.len()];
-    file.read_exact(&mut actual)?;
-    if actual != expected {
-        return Ok(false);
-    }
-    file.rewind()?;
-    file.write_all(replacement)?;
-    file.set_len(replacement.len() as u64)?;
-    drop(file);
-    before_commit()?;
-    if unsafe { commit_transaction(transaction.as_raw_handle()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(true)
+    rewrite(folder, name, replacement, is_expected, before_commit)
 }
 
 pub fn launcher_runs(_entry: &Path, target: &[u8], store: &Path) -> bool {
@@ -329,19 +248,6 @@ pub fn plain_mode(_meta: &Metadata) -> bool {
     true
 }
 
-pub fn link_count(file: &File) -> Option<u64> {
-    let mut info: fs::FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
-    let read = unsafe {
-        fs::GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            fs::FileStandardInfo,
-            (&raw mut info).cast(),
-            std::mem::size_of::<fs::FILE_STANDARD_INFO>() as u32,
-        )
-    };
-    (read != 0).then_some(u64::from(info.NumberOfLinks))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,17 +284,17 @@ mod tests {
         let hold = || {
             OpenOptions::new()
                 .read(true)
-                .share_mode(fs::FILE_SHARE_READ)
+                .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
                 .open(&entry)
                 .unwrap()
         };
         let held = hold();
         let mut waited = 0;
-        let refused = cmd::once_free(swap, |_| waited += 1);
+        let refused = once_free(swap, |_| waited += 1);
         assert_eq!(refused.unwrap_err().raw_os_error(), Some(32));
         assert_eq!(waited, 6);
         let mut held = Some(held);
-        assert!(cmd::once_free(swap, |_| drop(held.take())).unwrap());
+        assert!(once_free(swap, |_| drop(held.take())).unwrap());
         assert_eq!(std::fs::read(&entry).unwrap(), b"next");
     }
 

@@ -153,14 +153,14 @@ function assertRepoJobStartsOnNamedPaths(repo, files, root = REPO) {
 test("Checks starts on the paths its jobs read, the same on pull requests and on main", () => {
   const text = workflow("checks.yml");
   const filters = changeFilters(text);
-  assert.deepEqual(Object.keys(filters).sort(), ["code", "docs", "pin", "repo", "translate", "vault"]);
+  assert.deepEqual(Object.keys(filters).sort(), ["code", "dashboard", "docs", "pin", "repo", "site", "translate", "vault"]);
   assertTriggersMatchFilters(triggerPaths(text, "pull_request"), filters, ".github/workflows/checks.yml");
   assert.match(text, /^  push:\n    branches: \[main\]\n    paths: \*inputs$/m);
 });
 
 test("every Checks job runs when its filter matches, when the filter can't tell and when the changes job fails", () => {
   const text = workflow("checks.yml");
-  for (const name of ["code", "docs", "repo", "pin", "vault", "translate"]) {
+  for (const name of ["code", "docs", "repo", "pin", "vault", "translate", "site", "dashboard"]) {
     const fallback = `      ${name}: \${{ steps.filter.outcome != 'success' || steps.filter.outputs.${name} == 'true' }}`;
     assert.ok(text.includes(fallback), `${name} falls back to running`);
   }
@@ -169,17 +169,17 @@ test("every Checks job runs when its filter matches, when the filter can't tell 
   const changes = jobs.find((job) => job.startsWith("changes:\n"));
   assert.match(changes, new RegExp(`\\n    needs: gate\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} \\}\\}\\n`), "the changes job waits for the fork vouch gate");
   const downstream = jobs.filter((job) => /\n    needs: \[gate, changes\]\n/.test(job));
-  assert.equal(downstream.length, 4, "four jobs wait on the vouch gate and the changes job");
+  assert.equal(downstream.length, 6, "six jobs wait on the vouch gate and the changes job");
   for (const job of downstream) {
     const name = job.match(/^[a-z0-9-]+/)[0];
     assert.match(
       job,
-      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|vault|translate) == 'true'\\) \\}\\}\\n`),
+      new RegExp(`\\n    if: \\$\\{\\{ !cancelled\\(\\) && ${letThrough} && \\(needs\\.changes\\.result != 'success' \\|\\| needs\\.changes\\.outputs\\.(code|repo|vault|translate|site|dashboard) == 'true'\\) \\}\\}\\n`),
       `${name} runs when the changes job failed or timed out, but never past a vouch gate that held it back`,
     );
     assert.match(
       job,
-      /\n    concurrency:\n      group: checks-(?:code|vault|translate|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
+      /\n    concurrency:\n      group: checks-(?:code|vault|translate|site|dashboard|repo-\$\{\{ matrix\.shard \}\})-\$\{\{ github\.ref \}\}\n      cancel-in-progress: true\n/,
       `${name} cancels only superseded runs of the same job on main`,
     );
   }
@@ -862,6 +862,16 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
     policy(`${fallback_base}-${plainScope}`, { BASE: fallback_base, FALLBACK_BASE: "", EVENT: "push", HIT: "false" }),
     { save: "true", main_lock_hit: "true" },
   );
+  mkdirSync(join(dir, "target"));
+  const stage = windows.steps.find((step) => step.run?.includes("stage-windows-incremental"));
+  assert.equal(stage.env.LOCK, "${{ steps.env.outputs.lock }}");
+  for (const [lock, hit] of [["abc", { fallback_lock_hit: "true" }], ["other", {}]]) {
+    const stamped = spawnSync("bash", ["--norc", "-euo", "pipefail", "-c", `python() { :; }\n${stage.run}`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, LOCK: lock } });
+    assert.equal(stamped.status, 0, stamped.stderr);
+    assert.deepEqual(policy(""), { save: "true", main_lock_hit: "false", ...hit }, `main's copy was built from lockfile ${lock}`);
+    assert.deepEqual(policy(`${base}-main-other-tree`), { save: "true", main_lock_hit: "false" }, "only a copy is judged by its stamp");
+  }
+  rmSync(join(dir, "target"), { recursive: true });
   assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
   assert.equal(policy(fallback, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
   for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abcd-tree`, `${fallback_base}-pr-11811-abc`]) {
@@ -2231,7 +2241,7 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     for (const job of [packages, flatpak, verifyJob, ...(cpu === "x64" ? [jobs["gpui-install"]] : [])]) {
       const i = job.steps.findIndex((step) => step.uses?.startsWith("actions/download-artifact@"));
       assert.deepEqual(job.steps[i].with, { name: upload.with.name, path: "${{ runner.temp }}/linux-bins-archive" });
-      const extract = job.steps[i + 1].run;
+      const extract = job.steps.slice(i + 1).find((step) => step.run).run;
       assert.match(extract, /tar -I 'zstd -d -T0' -xf "\$RUNNER_TEMP\/linux-bins-archive\/linux-bins\.tar\.zst" -C "\$RUNNER_TEMP\/linux-bins"/);
       assert.ok(extract.includes('chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"'));
     }
@@ -3272,8 +3282,8 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
 test("Windows x64 package and smoke extract both compressed binaries before assembly", (t) => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const build = jobs["gpui-x64-build"].steps;
-  const artifact = (steps) => steps.findIndex((step) => step.with?.name === "windows-x64-bins");
-  const upload = artifact(build);
+  const download = (steps) => steps.findIndex((step) => step.id === "first-bins");
+  const upload = build.findIndex((step) => step.with?.name === "windows-x64-bins");
   const dir = mkdtempSync(join(tmpdir(), "windows binaries "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "win-bins"));
@@ -3296,11 +3306,12 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
   for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-x64-update"]) {
     const { steps } = jobs[id];
-    const download = artifact(steps);
-    assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
-    assert.equal(steps[download + 1].if, steps[download].if);
-    checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
-    assert.ok(download + 1 < steps.findIndex((step) => step.id === "assemble"));
+    const first = download(steps);
+    const extract = steps.findIndex((step) => step.id === "bins");
+    assert.ok(first > 0 && extract === first + 3);
+    assert.equal(steps[first].with.path, "${{ runner.temp }}/win-bins");
+    checkZstd(steps[extract], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
+    assert.ok(extract < steps.findIndex((step) => step.id === "assemble"));
   }
   const armBuild = jobs["gpui-arm64-build"].steps;
   const armUpload = armBuild.findIndex((step) => step.with?.name === "windows-arm64-bins");
@@ -3310,11 +3321,13 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   assert.equal(armBuild[armUpload].with["compression-level"], 0);
   checkZstd(armBuild[armUpload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
   const armPackage = jobs["gpui-arm64"].steps;
-  const armDownload = armPackage.findIndex((step) => step.with?.name === "windows-arm64-bins");
+  const armDownload = download(armPackage);
+  const armExtract = armPackage.findIndex((step) => step.id === "bins");
+  assert.ok(armDownload > 0 && armExtract === armDownload + 3);
   assert.equal(armPackage[armDownload].with.path, "${{ runner.temp }}/win-bins");
-  assert.equal(armPackage[armDownload + 1].if, armPackage[armDownload].if);
-  checkZstd(armPackage[armDownload + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
-  assert.ok(armDownload + 1 < armPackage.findIndex((step) => step.id === "assemble"));
+  assert.equal(armPackage[armExtract].if, armPackage[armDownload].if);
+  checkZstd(armPackage[armExtract], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
+  assert.ok(armExtract < armPackage.findIndex((step) => step.id === "assemble"));
 });
 
 test("Linux and Windows package triggers drop unused actions and scripts and Windows cache uses zstd -1", () => {
@@ -3830,7 +3843,7 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
   const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
-  assert.deepEqual(steps.slice(save + 1).map((step) => step.id ?? step.with?.name), ["cache-saved", "gpui-windows-cache-saved"], "packing moves target away, so only the save marker follows it");
+  assert.deepEqual(steps.slice(save + 1).map((step) => step.id ?? step.with?.name), ["cache-saved", "gpui-windows-cache-saved", "cache-copy", "gpui-windows-cargo-cache-x64-${{ steps.windows-rust.outputs.channel }}.tar.zst"], "packing moves target away, so only the save marker and the packed copy follow it");
   const cache = windowsCacheScripts(steps);
   const enable = steps[save - 1];
   assert.equal(enable.if, "steps.env.outputs.save == 'true'");
@@ -4282,7 +4295,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     const copies = steps.filter((step) => step.id === "cache-copy");
-    assert.deepEqual(copies.map((step) => step.run), cpu === "arm64" ? ['mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"'] : []);
+    assert.deepEqual(copies.map((step) => step.run), ['mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"']);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1).filter((step) => !copies.includes(step))), /(?<!core-rs\/)\btarget\b/);
     assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
     const cratesRestore = steps.find((step) => step.id === "crates-cache");

@@ -27,6 +27,7 @@ use crate::linux::{HostLoop, NativeViewFrame, NativeViewNotice, WaylandClientSta
 type FocusedCallback = Box<dyn FnMut(NativeViewId)>;
 type KeyboardReleased = Box<dyn Fn()>;
 type PageCommitted = Box<dyn Fn()>;
+type PointerLockChanged = Box<dyn Fn(bool)>;
 
 thread_local! {
     static OWNERS: RefCell<HashMap<usize, (Weak<WaylandNativeViews>, NativeViewId)>> =
@@ -71,6 +72,11 @@ pub(crate) fn handle_notice(notice: NativeViewNotice) {
         NativeViewNotice::Committed(surface, seq) => {
             if let Some((views, id)) = owner_of(surface as usize) {
                 views.note_committed(id, seq);
+            }
+        }
+        NativeViewNotice::PointerLock(surface, locked) => {
+            if let Some((views, id)) = owner_of(surface as usize) {
+                views.set_pointer_locked(id, locked);
             }
         }
         NativeViewNotice::Gone(surface) => {
@@ -204,6 +210,46 @@ fn square_where_no_page_is_beneath(pages: &[NativeViewFrame], index: usize) -> g
         placement.radii
     } else {
         gpui::Corners::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WindowShape {
+    pub(crate) area: Bounds<i32>,
+    pub(crate) square_area: Bounds<i32>,
+    pub(crate) radii: gpui::Corners<f32>,
+}
+
+impl WindowShape {
+    fn corners_for(&self, page: Bounds<i32>) -> gpui::Corners<f32> {
+        let corner = |across: i32, down: i32, radius: f32| {
+            let (across, down) = (across.max(0) as f32, down.max(0) as f32);
+            let (x, y) = (radius - across, radius - down);
+            if x > 0. && y > 0. && x * x + y * y > radius * radius {
+                radius - across.min(down)
+            } else {
+                0.
+            }
+        };
+        let left = page.left() - self.area.left();
+        let top = page.top() - self.area.top();
+        let right = self.area.right() - page.right();
+        let bottom = self.area.bottom() - page.bottom();
+        gpui::Corners {
+            top_left: corner(left, top, self.radii.top_left),
+            top_right: corner(right, top, self.radii.top_right),
+            bottom_right: corner(right, bottom, self.radii.bottom_right),
+            bottom_left: corner(left, bottom, self.radii.bottom_left),
+        }
+    }
+}
+
+fn larger_corners(a: gpui::Corners<f32>, b: gpui::Corners<f32>) -> gpui::Corners<f32> {
+    gpui::Corners {
+        top_left: a.top_left.max(b.top_left),
+        top_right: a.top_right.max(b.top_right),
+        bottom_right: a.bottom_right.max(b.bottom_right),
+        bottom_left: a.bottom_left.max(b.bottom_left),
     }
 }
 
@@ -527,10 +573,13 @@ pub(crate) struct WaylandNativeViews {
     input_stop: RefCell<Option<InputStop>>,
     views: RefCell<Vec<AttachedView>>,
     stacked: RefCell<Vec<NativeViewId>>,
+    pointer_locked: Cell<Option<NativeViewId>>,
+    pointer_lock_changed: RefCell<Option<PointerLockChanged>>,
     focused: Cell<Option<NativeViewId>>,
     focused_callback: Cell<Option<FocusedCallback>>,
     scale: Cell<f32>,
     window_area: Cell<Option<Bounds<i32>>>,
+    window_shape: Cell<Option<WindowShape>>,
     synchronized: Cell<bool>,
     parent_geometry_pending: Cell<bool>,
     generations: Cell<u64>,
@@ -573,10 +622,13 @@ impl WaylandNativeViews {
             input_stop: RefCell::default(),
             views: RefCell::default(),
             stacked: RefCell::default(),
+            pointer_locked: Cell::new(None),
+            pointer_lock_changed: RefCell::new(None),
             focused: Cell::new(None),
             focused_callback: Cell::new(None),
             scale: Cell::new(1.0),
             window_area: Cell::new(None),
+            window_shape: Cell::new(None),
             synchronized: Cell::new(false),
             parent_geometry_pending: Cell::new(false),
             generations: Cell::new(0),
@@ -599,6 +651,16 @@ impl WaylandNativeViews {
     pub(crate) fn set_window_area(&self, area: Bounds<i32>) {
         self.window_area
             .set((area.size.width > 0 && area.size.height > 0).then_some(area));
+    }
+
+    pub(crate) fn rounds_page_corners(&self) -> bool {
+        self.host
+            .as_ref()
+            .is_some_and(|host| host.rounds_page_corners())
+    }
+
+    pub(crate) fn set_window_shape(&self, shape: Option<WindowShape>) {
+        self.window_shape.set(shape);
     }
 
     fn settle_notices(&self) {
@@ -630,16 +692,77 @@ impl WaylandNativeViews {
             placed.iter().map(|(_, placement, _)| *placement).collect();
         let window = self.window_area.get();
         for (index, (_, placement, _)) in placed.iter_mut().enumerate() {
-            *placement = NativeViewFrame {
-                radii: square_where_no_page_is_beneath(&pages, index),
-                ..crop_where_uncovered(&pages, index, window)
-            };
+            let cropped = crop_where_uncovered(&pages, index, window);
+            let own = square_where_no_page_is_beneath(&pages, index);
+            let radii = self.window_shape.get().map_or(own, |shape| {
+                larger_corners(own, shape.corners_for(cropped.visible))
+            });
+            *placement = NativeViewFrame { radii, ..cropped };
         }
         placed
     }
 
     pub(crate) fn set_page_committed(&self, committed: PageCommitted) {
         *self.page_committed.borrow_mut() = Some(committed);
+    }
+
+    pub(crate) fn set_pointer_lock_changed(&self, changed: PointerLockChanged) {
+        *self.pointer_lock_changed.borrow_mut() = Some(changed);
+    }
+
+    pub(crate) fn is_pointer_locked(&self) -> bool {
+        self.pointer_locked.get().is_some()
+    }
+
+    fn apply_stacking(&self, shown_order: &[NativeViewId]) {
+        let locked = self.pointer_locked.get();
+        if let Some(backdrop) = self.backdrop.borrow().as_ref() {
+            backdrop.subsurface.place_below(&self.parent);
+        }
+        for id in shown_order.iter() {
+            if let Some(subsurface) = self
+                .views
+                .borrow()
+                .iter()
+                .find(|attached| attached.id == *id)
+                .and_then(|attached| attached.subsurface.clone())
+            {
+                if locked == Some(*id) {
+                    subsurface.place_above(&self.parent);
+                } else {
+                    subsurface.place_below(&self.parent);
+                }
+            }
+        }
+        if let Some(input_stop) = self.input_stop.borrow().as_ref() {
+            input_stop.subsurface.place_below(&self.parent);
+        }
+        *self.stacked.borrow_mut() = shown_order.to_vec();
+    }
+
+    pub(crate) fn set_pointer_locked(&self, id: NativeViewId, locked: bool) {
+        if (self.pointer_locked.get() == Some(id)) == locked {
+            return;
+        }
+        self.pointer_locked.set(locked.then_some(id));
+        let order = self.stacked.borrow().clone();
+        self.apply_stacking(&order);
+        if let Ok(changed) = self.pointer_lock_changed.try_borrow()
+            && let Some(changed) = changed.as_ref()
+        {
+            changed(locked);
+        }
+        if !self.a_resized_page_waits_for_the_window() {
+            self.parent.commit();
+        }
+        self.connection.flush().log_err();
+    }
+
+    fn a_resized_page_waits_for_the_window(&self) -> bool {
+        self.views
+            .borrow()
+            .iter()
+            .any(|attached| attached.resize.synced)
     }
 
     fn next_seq(&self) -> u64 {
@@ -751,6 +874,7 @@ impl WaylandNativeViews {
         if let Ok(mut stacked) = self.stacked.try_borrow_mut() {
             stacked.retain(|stacked| *stacked != id);
         }
+        self.set_pointer_locked(id, false);
         if self.focused.get() == Some(id) {
             self.set_focused(None);
             if let Ok(released) = self.keyboard_released.try_borrow()
@@ -1020,6 +1144,12 @@ impl WaylandNativeViews {
             }
         }
         let area = backdrop_area(placements.iter().map(|(_, placement)| placement.visible));
+        let area = match self.window_shape.get() {
+            Some(shape) => area
+                .map(|area| area.intersect(&shape.square_area))
+                .filter(|area| area.size.width > 0 && area.size.height > 0),
+            None => area,
+        };
         let backdrop_created = self.place_backdrop(area, background.unwrap_or_default());
         let input_stop_created = self.place_input_stop(area.is_some());
         if backdrop_created
@@ -1027,24 +1157,7 @@ impl WaylandNativeViews {
             || !mapped.is_empty()
             || *self.stacked.borrow() != shown_order
         {
-            if let Some(backdrop) = self.backdrop.borrow().as_ref() {
-                backdrop.subsurface.place_below(&self.parent);
-            }
-            for id in shown_order.iter() {
-                if let Some(subsurface) = self
-                    .views
-                    .borrow()
-                    .iter()
-                    .find(|attached| attached.id == *id)
-                    .and_then(|attached| attached.subsurface.clone())
-                {
-                    subsurface.place_below(&self.parent);
-                }
-            }
-            if let Some(input_stop) = self.input_stop.borrow().as_ref() {
-                input_stop.subsurface.place_below(&self.parent);
-            }
-            *self.stacked.borrow_mut() = shown_order.clone();
+            self.apply_stacking(&shown_order);
         }
         shown_order
     }
@@ -1054,12 +1167,8 @@ impl WaylandNativeViews {
         placements: &[(NativeViewId, NativeViewFrame)],
     ) -> Vec<NativeViewId> {
         let mut mapped = Vec::new();
-        let resize_waits_for_window_buffer = self.synchronized.get()
-            || self
-                .views
-                .borrow()
-                .iter()
-                .any(|attached| attached.resize.synced);
+        let resize_waits_for_window_buffer =
+            self.synchronized.get() || self.a_resized_page_waits_for_the_window();
         let input_stop = self.input_stop.borrow();
         let above = input_stop
             .as_ref()
@@ -2083,6 +2192,68 @@ mod tests {
     }
 
     #[test]
+    fn a_page_never_sticks_out_of_a_round_window_and_is_square_where_it_need_not_be_round() {
+        let shape = WindowShape {
+            area: rect(0, 0, 400, 300),
+            square_area: rect(5, 5, 390, 290),
+            radii: gpui::Corners::all(16.),
+        };
+        let inside = |x: f32, y: f32, radius: f32, slack: f32| {
+            let (dx, dy) = ((radius - x).max(0.), (radius - y).max(0.));
+            dx * dx + dy * dy <= (radius + slack) * (radius + slack)
+        };
+        for left in 0..=20 {
+            for top in 0..=20 {
+                let page = rect(left, top, 200, 200);
+                let radii = shape.corners_for(page);
+                assert_eq!(
+                    [radii.top_right, radii.bottom_right, radii.bottom_left],
+                    [0.; 3],
+                    "only the corner at the window's corner is round"
+                );
+                let square_fits = inside(left as f32, top as f32, 16., 0.);
+                assert_eq!(radii.top_left == 0., square_fits, "{left},{top}: {radii:?}");
+                for x in 0..=80 {
+                    for y in 0..=80 {
+                        let (x, y) = (x as f32 / 4., y as f32 / 4.);
+                        assert!(
+                            !inside(x, y, radii.top_left, 0.)
+                                || inside(x + left as f32, y + top as f32, 16., 0.01),
+                            "{left},{top}: {x},{y} is on the page and off the window"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(shape.corners_for(shape.area), gpui::Corners::all(16.));
+        assert_eq!(
+            shape.corners_for(rect(150, 0, 250, 300)),
+            gpui::Corners {
+                top_right: 16.,
+                bottom_right: 16.,
+                ..Default::default()
+            },
+            "a page beside the sidebar is round on the window's side only"
+        );
+        assert_eq!(
+            shape.corners_for(rect(8, 8, 384, 284)),
+            gpui::Corners::default()
+        );
+        let tiled = WindowShape {
+            radii: gpui::Corners {
+                top_left: 16.,
+                ..Default::default()
+            },
+            ..shape
+        };
+        assert_eq!(
+            tiled.corners_for(shape.area),
+            tiled.radii,
+            "a tiled edge keeps square corners"
+        );
+    }
+
+    #[test]
     fn the_engine_gets_the_radii_of_the_hole_in_logical_pixels() {
         let (id, hitbox) = (NativeViewId::for_test(1), gpui::HitboxId::placeholder());
         let at = bounds(30., 30., 600., 450.);
@@ -2663,6 +2834,15 @@ mod tests {
                 } else if let Some(&surface) = tree.subsurfaces.get(&object) {
                     match opcode {
                         0 => tree.stack.retain(|stacked| *stacked != surface),
+                        2 => {
+                            tree.stack.retain(|stacked| *stacked != surface);
+                            let sibling = tree
+                                .stack
+                                .iter()
+                                .position(|stacked| *stacked == args[0])
+                                .expect("placed above a surface in the same tree");
+                            tree.stack.insert(sibling + 1, surface);
+                        }
                         3 => {
                             tree.stack.retain(|stacked| *stacked != surface);
                             let sibling = tree
@@ -2913,6 +3093,55 @@ mod tests {
                     .get(&below_window)
                     .is_some_and(|region| !self.regions_with_area.contains(region))
         }
+    }
+
+    #[test]
+    fn pointer_lock_raises_only_the_locking_page_above_the_window_and_restores_on_unlock() {
+        let mut window = RecordedWindow::with_host(2, None);
+        let (page_a, surface_a) = window.pages[0];
+        let (page_b, surface_b) = window.pages[1];
+        let states = Rc::new(RefCell::new(Vec::new()));
+        window.views.set_pointer_lock_changed(Box::new({
+            let states = states.clone();
+            move |locked| states.borrow_mut().push(locked)
+        }));
+        window.views.place_pages(vec![
+            (page_a, placed_at(page_a, 800)[0].1, Hsla::default()),
+            (page_b, placed_at(page_b, 800)[0].1, Hsla::default()),
+        ]);
+        let before = window.tree();
+        assert_eq!(
+            before.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(window.parent)
+        );
+
+        window.views.set_pointer_locked(page_a, true);
+        let locked = window.tree();
+        assert!(window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true]);
+        assert_eq!(
+            locked.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(surface_a)
+        );
+
+        window.views.set_pointer_locked(page_b, false);
+        assert!(window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true]);
+
+        window.views.set_pointer_locked(page_a, false);
+        let unlocked = window.tree();
+        assert!(!window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true, false]);
+        assert_eq!(
+            unlocked.smithay_surface_under(window.parent, &[surface_a, surface_b], true),
+            Some(window.parent)
+        );
+
+        window.views.set_pointer_locked(page_a, true);
+        assert!(window.views.is_pointer_locked());
+        window.views.detach(page_a);
+        assert!(!window.views.is_pointer_locked());
+        assert_eq!(*states.borrow(), vec![true, false, true, false]);
     }
 
     #[test]
@@ -3303,6 +3532,47 @@ mod tests {
             settled + 1,
             "once the resize is presented, an arriving page is placed ahead of the buffer again"
         );
+    }
+
+    #[test]
+    fn a_pointer_lock_leaves_a_resized_page_to_the_window_commit() {
+        let mut window = RecordedWindow::with_pages(1);
+        let (page, _) = window.pages[0];
+        let parent_commits = |window: &mut RecordedWindow| {
+            window.tree();
+            window
+                .requests
+                .iter()
+                .filter(|(object, opcode, _)| *object == window.parent && *opcode == 6)
+                .count()
+        };
+        window.views.place_pages(placed_at(page, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window
+            .views
+            .hold_pages(&placed_at(page, 400), std::time::Instant::now());
+        let held = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "the page hasn't drawn its new size, so the lock is ready at once"
+        );
+        let resize = window.views.views.borrow()[0].placements_sent;
+        window.views.note_committed(page, resize);
+        window.views.set_pointer_locked(page, false);
+        assert_eq!(
+            parent_commits(&mut window),
+            held + 1,
+            "a commit now would show the page's new size without the window's frame"
+        );
+        window.views.place_pages(placed_at(page, 400));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let presented = parent_commits(&mut window);
+        window.views.set_pointer_locked(page, true);
+        assert_eq!(parent_commits(&mut window), presented + 1);
     }
 
     const PEEK_WINDOW: [f32; 2] = [800., 600.];

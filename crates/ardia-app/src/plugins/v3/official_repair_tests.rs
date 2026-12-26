@@ -366,6 +366,7 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
         .install_official_archive("cli", &super::official::tests::saved(&bench, &good))
         .unwrap();
     let catalog = bench.manager.official_catalog();
+    bench.manager.settle_shown();
     bench.manager.shutdown();
 
     let fresh = Manager::new(
@@ -432,6 +433,7 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
 fn relaunched_with_cli(turned_on: bool) -> (Bench, Arc<Manager>) {
     let (bench, ..) = installed_cli();
     let catalog = bench.manager.official_catalog();
+    bench.manager.settle_shown();
     bench.manager.shutdown();
     if turned_on {
         let manifest = parse(&cli_manifest("1.0.0", "")).unwrap();

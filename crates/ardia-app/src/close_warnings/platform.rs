@@ -504,8 +504,15 @@ mod tests {
             assert_eq!(asked.title, "A download is still in progress");
             assert!(rig.is_open());
             rig.app.answer_confirm(asked.id, yes);
+            let document = rig
+                .engine
+                .tab_info(page)
+                .expect("the page")
+                .committed_document_count;
             let answer = rig.answer(reply);
             assert!(rig.engine.leave_prompts().is_empty(), "it asks once");
+            let agreed = rig.engine.agreed_closes();
+            assert_eq!(agreed, vec![(page, document); usize::from(yes)]);
             assert_eq!(rig.is_open(), !yes);
             if yes {
                 assert_eq!(answer, Ok(json!({ "ok": true })));
@@ -647,9 +654,34 @@ mod tests {
             }
             assert_eq!(rig.answer(reply).is_ok(), yes);
             assert_eq!(rig.is_open(), !yes);
+            assert!(rig.engine.agreed_closes().is_empty(), "it never said yes");
             assert_eq!(rig.engine.tab_info(page).is_ok(), !yes);
             assert_eq!(ended(), vec![PROCESS; usize::from(yes)]);
         }
+    }
+
+    #[test]
+    fn a_page_that_says_yes_late_is_closed_as_agreed() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let already = crate::coordinator::leaving::ended().len();
+        let rig = Rig::new();
+        let (pages, reply) = rig.silent_pages(2, 0);
+        let document = |page| {
+            rig.engine
+                .tab_info(page)
+                .expect("a page")
+                .committed_document_count
+        };
+        let asked: Vec<_> = pages.iter().map(|page| (*page, document(*page))).collect();
+        rig.answer_time_passes();
+        assert!(rig.engine.answer_leave_prompt(pages[0], true));
+        assert!(rig.engine.answer_leave_prompt(pages[1], true));
+        assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+        let agreed = rig.engine.agreed_closes();
+        let as_asked = asked.iter().all(|asked| agreed.contains(asked));
+        assert!(as_asked, "{asked:?} against {agreed:?}");
+        assert_eq!(agreed.len(), 2);
+        assert_eq!(crate::coordinator::leaving::ended().len(), already);
     }
 
     #[test]

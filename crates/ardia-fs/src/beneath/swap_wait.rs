@@ -41,12 +41,28 @@ impl Folder {
         self.read_once_swapped(name, limit, std::thread::sleep)
     }
 
+    pub fn read_in_one_step(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        self.open_once_swapped(name, std::thread::sleep)?
+            .map(|file| contents_in_one_step(&file, limit))
+            .transpose()
+    }
+
     fn read_once_swapped(
         &self,
         name: &str,
         limit: usize,
         pause: impl FnMut(Duration),
     ) -> io::Result<Option<Vec<u8>>> {
+        self.open_once_swapped(name, pause)?
+            .map(|file| contents(file, limit))
+            .transpose()
+    }
+
+    fn open_once_swapped(
+        &self,
+        name: &str,
+        pause: impl FnMut(Duration),
+    ) -> io::Result<Option<std::fs::File>> {
         let folder = self;
         once_swapped(
             name,
@@ -55,9 +71,7 @@ impl Folder {
                 name,
                 pause,
             },
-        )?
-        .map(|file| contents(file, limit))
-        .transpose()
+        )
     }
 
     fn is_held(&self, staged: &str) -> bool {
@@ -73,6 +87,18 @@ impl Folder {
                 || error.raw_os_error() == Some(win::ERROR_SHARING_VIOLATION as i32)
         })
     }
+}
+
+fn contents_in_one_step(file: &std::fs::File, limit: usize) -> io::Result<Vec<u8>> {
+    use std::os::windows::fs::FileExt;
+
+    let mut data = vec![0; limit.saturating_add(1)];
+    let length = file.seek_read(&mut data, 0)?;
+    if length > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    data.truncate(length);
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -144,6 +170,22 @@ mod tests {
             .unwrap();
         assert!(!folder.is_held(&name));
         folder.delete_regular(&name).unwrap();
+    }
+
+    #[test]
+    fn a_file_read_in_one_step_is_whole_up_to_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folder(&dir);
+        let text = b"22.100.2000-".repeat(8);
+        for length in [0, 1, 33, 64] {
+            folder.replace("current", &text[..length]).unwrap();
+            let read = folder.read_in_one_step("current", 64).unwrap();
+            assert_eq!(read.as_deref(), Some(&text[..length]));
+        }
+        folder.replace("current", &text[..65]).unwrap();
+        let refused = folder.read_in_one_step("current", 64).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::FileTooLarge);
+        assert!(folder.read_in_one_step("previous", 64).unwrap().is_none());
     }
 
     #[test]

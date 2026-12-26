@@ -333,6 +333,7 @@ jobs:
     runs-on: ${{ needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
     env:
       SLUG: x64
@@ -563,6 +564,7 @@ jobs:
           target: ${{ env.TARGET }}
           use_lld: "true"
           restore_times: "false"
+          fallback_artifact: ${{ inputs.version == '' && format('windows-{0}-cargo-{1}.tar.zst', env.SLUG, steps.windows-rust.outputs.channel) || '' }}
       - &restore-windows-crates
         id: crates-cache
         if: env.PACKAGE_BUILD == 'true'
@@ -771,6 +773,26 @@ jobs:
           path: ${{ runner.temp }}/windows-app-cache-saved.txt
           overwrite: true
           retention-days: 1
+      - &name-cache-copy
+        name: Name main's copy of the Cargo cache
+        id: cache-copy
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true' && inputs.version == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        shell: bash
+        env:
+          COPY: windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+        run: mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"
+      - &share-cache-copy
+        if: steps.cache-copy.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          path: ${{ runner.temp }}/windows-${{ env.SLUG }}-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
       - &save-windows-crates
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.crates-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1168,8 +1190,9 @@ jobs:
           BUILD_FAILED: windows-${{ env.SLUG }}-build-failed-${{ github.run_attempt }}
           BUILT_SINCE: ${{ needs.identity.outputs.started }}
           WAIT_MINUTES: "50"
+          LOOKS: "1"
         with:
-          script: |
+          script: &await-windows-bins-script |
             const token = process.env.ACTIONS_RUNTIME_TOKEN;
             const { scp } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
             const [, run, job] = scp.split(" ").find((scope) => scope.startsWith("Actions.Results:")).split(":");
@@ -1180,6 +1203,7 @@ jobs:
               body: JSON.stringify({ workflow_run_backend_id: run, workflow_job_run_backend_id: job }),
             };
             const deadline = Date.now() + Number(process.env.WAIT_MINUTES) * 60000;
+            let seen = 0;
             for (;;) {
               try {
                 const response = await fetch(url, { ...request, signal: AbortSignal.timeout(10000) });
@@ -1190,18 +1214,41 @@ jobs:
                 const anyAttempt = process.env.BUILD_FAILED.replace(/\d+$/, "");
                 const lastFailure = Math.max(0, ...artifacts.filter(({ name }) => name.startsWith(anyAttempt)).map(created));
                 const usable = (artifact) => created(artifact) >= Date.parse(process.env.BUILT_SINCE) && created(artifact) > lastFailure;
-                if (artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact))) return;
+                seen = artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact)) ? seen + 1 : 0;
+                if (seen >= Number(process.env.LOOKS)) return;
               } catch (error) {
+                seen = 0;
                 core.info(`Could not list this run's artifacts: ${error.message}`);
               }
               if (Date.now() >= deadline) return core.setFailed(`${process.env.BINS} didn't arrive in ${process.env.WAIT_MINUTES} minutes. If its build passed over a day ago, re-run all jobs.`);
               await new Promise((resolve) => setTimeout(resolve, 2000));
             }
-      - if: env.PACKAGE_BUILD == 'true'
+      - &first-windows-bins
+        name: Download the build's binaries
+        id: first-bins
+        if: env.PACKAGE_BUILD == 'true'
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: windows-x64-bins
+        with: &windows-bins-artifact
+          name: windows-${{ env.SLUG }}-bins
           path: ${{ runner.temp }}/win-bins
+      - &await-windows-bins-again
+        name: Wait until the binaries stay listed
+        if: steps.first-bins.outcome == 'failure'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          BINS: windows-${{ env.SLUG }}-bins
+          BUILD_FAILED: windows-${{ env.SLUG }}-build-failed-${{ github.run_attempt }}
+          BUILT_SINCE: ${{ needs.identity.outputs.started }}
+          WAIT_MINUTES: "2"
+          LOOKS: "5"
+        with:
+          script: *await-windows-bins-script
+      - &second-windows-bins
+        name: Download the build's binaries again
+        if: steps.first-bins.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: *windows-bins-artifact
       - name: Extract Windows x64 binaries
         id: bins
         if: env.PACKAGE_BUILD == 'true'
@@ -1371,11 +1418,9 @@ jobs:
           }
           "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - *await-windows-bins
-      - &x64-bins
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: windows-x64-bins
-          path: ${{ runner.temp }}/win-bins
+      - *first-windows-bins
+      - *await-windows-bins-again
+      - *second-windows-bins
       - &extract-x64-bins
         name: Extract Windows x64 binaries
         id: bins
@@ -1522,7 +1567,7 @@ jobs:
           target: aarch64-pc-windows-msvc
           use_lld: "true"
           restore_times: "false"
-          fallback_artifact: ${{ inputs.version == '' && format('windows-arm64-cargo-{0}.tar.zst', steps.windows-rust.outputs.channel) || '' }}
+          fallback_artifact: ${{ inputs.version == '' && format('windows-{0}-cargo-{1}.tar.zst', env.SLUG, steps.windows-rust.outputs.channel) || '' }}
       - *restore-windows-crates
       - *probe-windows-python
       - *windows-python
@@ -1582,24 +1627,8 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           cache_path: *windows-cargo-paths
-      - name: Name main's copy of the Cargo cache
-        id: cache-copy
-        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true' && inputs.version == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-        continue-on-error: true
-        shell: bash
-        env:
-          COPY: windows-arm64-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
-        run: mv target/cargo-cache.tar.zst "$RUNNER_TEMP/$COPY"
-      - if: steps.cache-copy.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: windows-arm64-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
-          path: ${{ runner.temp }}/windows-arm64-cargo-${{ steps.windows-rust.outputs.channel }}.tar.zst
-          archive: false
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 3
+      - *name-cache-copy
+      - *share-cache-copy
       - *save-windows-crates
       - *save-verifier
       - *save-verifier-target
@@ -1731,12 +1760,9 @@ jobs:
         run: '& "$env:RUNNER_TEMP\defender-exclusions.ps1"'
       - *check-blocked
       - *await-windows-bins
-      - &arm64-bins
-        if: env.PACKAGE_BUILD == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: windows-arm64-bins
-          path: ${{ runner.temp }}/win-bins
+      - *first-windows-bins
+      - *await-windows-bins-again
+      - *second-windows-bins
       - &extract-arm64-bins
         name: Extract Windows arm64 binaries
         id: bins
@@ -1867,7 +1893,9 @@ jobs:
       - *join-defender
       - *prepare-installer
       - *await-windows-bins
-      - *x64-bins
+      - *first-windows-bins
+      - *await-windows-bins-again
+      - *second-windows-bins
       - *extract-x64-bins
       - *assemble-x64
       - &make-update-installer
@@ -1916,7 +1944,9 @@ jobs:
       - *prepare-installer
       - *retry-defender
       - *await-windows-bins
-      - *arm64-bins
+      - *first-windows-bins
+      - *await-windows-bins-again
+      - *second-windows-bins
       - *extract-arm64-bins
       - *assemble-arm64
       - *make-update-installer

@@ -1,90 +1,59 @@
-use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 
-fn c_name(name: &str) -> io::Result<CString> {
-    CString::new(name)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a name holds a NUL byte"))
-}
+use ardia_fs::atomic::unlink_at;
+use ardia_fs::beneath::Folder;
 
-fn adopt(fd: libc::c_int) -> io::Result<OwnedFd> {
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-}
+use super::{FOLDED, MAX_FOLDED, is_legacy_copy, parse_folded, unread_in_copy};
+use crate::store::durable::Durable;
+use crate::store::writer::store_root;
 
-const DIR_FLAGS: libc::c_int =
-    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-
-pub fn open_dir(path: &Path) -> io::Result<OwnedFd> {
-    let path = c_name(&path.to_string_lossy())?;
-    adopt(unsafe { libc::open(path.as_ptr(), DIR_FLAGS) })
-}
-
-pub fn open_child(dir: RawFd, name: &str) -> io::Result<OwnedFd> {
-    let name = c_name(name)?;
-    adopt(unsafe { libc::openat(dir, name.as_ptr(), DIR_FLAGS) })
-}
-
-pub fn names(dir: impl AsFd) -> io::Result<Vec<String>> {
-    let names = ardia_fs::atomic::read_dir_names(dir)?;
-    Ok(names
-        .into_iter()
-        .filter_map(|name| name.into_string().ok())
-        .collect())
-}
-
-pub fn stat(dir: RawFd, name: &str) -> Option<libc::stat> {
-    let name = c_name(name).ok()?;
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    let found = unsafe {
-        libc::fstatat(
-            dir,
-            name.as_ptr(),
-            stat.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    (found == 0).then(|| unsafe { stat.assume_init() })
-}
-
-pub fn is_file(stat: &libc::stat) -> bool {
-    stat.st_mode & libc::S_IFMT == libc::S_IFREG
-}
-
-pub fn unlink(dir: RawFd, name: &str) -> io::Result<()> {
-    let name = c_name(name)?;
-    if unsafe { libc::unlinkat(dir, name.as_ptr(), 0) } != 0 {
+fn sync(folder: &Folder) -> io::Result<()> {
+    if unsafe { libc::fsync(folder.as_fd().as_raw_fd()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
-pub fn read_small(dir: RawFd, name: &str, cap: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let name = c_name(name).ok()?;
-    let fd = unsafe {
-        libc::openat(
-            dir,
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
+pub(super) fn unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
+    let root = match Folder::open_read_only(&store_root(data_dir)) {
+        Ok(root) => root,
+        Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(problem) => return Err(problem),
     };
-    let file = std::fs::File::from(adopt(fd).ok()?);
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > cap {
-        return None;
+    let mut unreadable = Ok(());
+    for name in root.names()? {
+        if !is_legacy_copy(&name) {
+            continue;
+        }
+        let copy = match root.folder_at(&name) {
+            Ok(copy) => copy,
+            Err(problem)
+                if matches!(
+                    problem.raw_os_error(),
+                    Some(libc::ELOOP) | Some(libc::ENOTDIR)
+                ) =>
+            {
+                continue;
+            }
+            Err(problem) => return Err(problem),
+        };
+        let names = copy.names()?;
+        let folded = match copy.read_bounded(FOLDED, MAX_FOLDED as usize) {
+            Ok(bytes) => bytes.and_then(|bytes| parse_folded(&bytes)),
+            Err(problem) => {
+                unreadable = Err(problem);
+                continue;
+            }
+        };
+        let unread = unread_in_copy(&names, folded.as_ref(), &|part| {
+            !matches!(copy.regular_size(part), Ok(Some(0)))
+        });
+        for part in &unread {
+            unlink_at(&copy, part)?;
+        }
+        sync(&copy)?;
     }
-    let mut bytes = Vec::new();
-    (&file).take(cap + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= cap).then_some(bytes)
-}
-
-pub fn sync(dir: &OwnedFd) -> io::Result<()> {
-    if unsafe { libc::fsync(dir.as_raw_fd()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    unreadable
 }

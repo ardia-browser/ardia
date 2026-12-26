@@ -53,7 +53,7 @@ mod updates;
 #[path = "manager_upgrade.rs"]
 pub mod upgrade;
 #[path = "manager_work.rs"]
-mod work;
+pub(super) mod work;
 
 use entry::{Entry, still_approved};
 use work::{Work, WorkGuard};
@@ -221,6 +221,7 @@ impl Manager {
 
     pub fn start(self: &Arc<Self>) {
         {
+            let _turn = self.folders().replace();
             let _serial = self.lifecycle.lock();
             super::official::interrupted::repair(&self.config.data_dir, &self.official_root());
         }

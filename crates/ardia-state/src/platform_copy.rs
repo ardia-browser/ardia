@@ -198,6 +198,35 @@ pub const fn synced_folder_examples(platform: Platform) -> &'static str {
     }
 }
 
+pub const fn recovery_kit_intro(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "If you don’t have access to the Mac on which you first turned on sync, you can still get your synced data on another Mac:"
+        }
+        Platform::Windows | Platform::Linux => {
+            "If you don’t have access to the computer on which you first turned on sync, you can still get your synced data on another computer:"
+        }
+    }
+}
+
+pub const fn recovery_kit_moving_title(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => "Moving to a new Mac?",
+        Platform::Windows | Platform::Linux => "Moving to a new computer?",
+    }
+}
+
+pub const fn recovery_kit_moving_text(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Scan this code with your iPhone’s camera to copy the words, then paste them on the new Mac with Universal Clipboard."
+        }
+        Platform::Windows | Platform::Linux => {
+            "Scan this code with your phone’s camera to copy the words, then paste them into Ardia on the new computer."
+        }
+    }
+}
+
 pub const COMPUTER: &str = computer(PLATFORM);
 pub const COMPUTER_TITLE: &str = computer_title(PLATFORM);
 pub const SECRET_STORE: &str = secret_store(PLATFORM);
@@ -211,6 +240,9 @@ pub const AUTO_UPDATE_EXPLAINS: &str = auto_update_explains(PLATFORM);
 pub const ALT_KEY_LABEL: &str = alt_key_label(PLATFORM);
 pub const OPEN_AT_LOGIN_APPROVAL: &str = open_at_login_approval(PLATFORM);
 pub const OS_NAME: &str = os_name(PLATFORM);
+pub const RECOVERY_KIT_INTRO: &str = recovery_kit_intro(PLATFORM);
+pub const RECOVERY_KIT_MOVING_TITLE: &str = recovery_kit_moving_title(PLATFORM);
+pub const RECOVERY_KIT_MOVING_TEXT: &str = recovery_kit_moving_text(PLATFORM);
 
 pub const MAC_ONLY_WORDS: [&str; 7] = [
     "iCloud",
@@ -259,6 +291,9 @@ mod tests {
                 os_name(platform),
                 kept_on_this_computer(platform),
                 synced_folder_examples(platform),
+                recovery_kit_intro(platform),
+                recovery_kit_moving_title(platform),
+                recovery_kit_moving_text(platform),
                 &unlock_lead,
                 &unlock_detail,
                 &format!("this {}", computer(platform)),
@@ -308,11 +343,50 @@ mod tests {
     }
 
     #[test]
+    fn the_recovery_kit_reads_exactly_as_written_on_each_platform() {
+        let kit = |platform| {
+            (
+                recovery_kit_intro(platform),
+                recovery_kit_moving_title(platform),
+                recovery_kit_moving_text(platform),
+            )
+        };
+        assert_eq!(
+            kit(Platform::Mac),
+            (
+                "If you don’t have access to the Mac on which you first turned on sync, you can still get your synced data on another Mac:",
+                "Moving to a new Mac?",
+                "Scan this code with your iPhone’s camera to copy the words, then paste them on the new Mac with Universal Clipboard.",
+            )
+        );
+        for platform in OTHERS {
+            assert_eq!(
+                kit(platform),
+                (
+                    "If you don’t have access to the computer on which you first turned on sync, you can still get your synced data on another computer:",
+                    "Moving to a new computer?",
+                    "Scan this code with your phone’s camera to copy the words, then paste them into Ardia on the new computer.",
+                ),
+                "{platform:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_current_platform_picks_its_own_copy() {
         assert_eq!(COMPUTER, computer(Platform::current()));
         assert_eq!(FILE_MANAGER, file_manager(Platform::current()));
         assert_eq!(MOVE_TO_TRASH, move_to_trash_label(Platform::current()));
         assert_eq!(TRASH_NOUN, trash_noun(Platform::current()));
+        assert_eq!(RECOVERY_KIT_INTRO, recovery_kit_intro(Platform::current()));
+        assert_eq!(
+            RECOVERY_KIT_MOVING_TITLE,
+            recovery_kit_moving_title(Platform::current())
+        );
+        assert_eq!(
+            RECOVERY_KIT_MOVING_TEXT,
+            recovery_kit_moving_text(Platform::current())
+        );
         if !Platform::current().is_mac() {
             for text in [
                 COMPUTER,

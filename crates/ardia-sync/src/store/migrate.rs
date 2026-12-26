@@ -1222,12 +1222,15 @@ fn parse_folded(bytes: &[u8]) -> Option<HashSet<String>> {
         .map(|names| names.into_iter().collect())
 }
 
+fn read_folded(fs: &dyn Durable, copy: &Path) -> io::Result<Option<HashSet<String>>> {
+    match fs.read_regular(&copy.join(FOLDED))? {
+        Some(bytes) if bytes.len() as u64 > MAX_FOLDED => Err(io::ErrorKind::FileTooLarge.into()),
+        bytes => Ok(bytes.and_then(|bytes| parse_folded(&bytes))),
+    }
+}
+
 fn folded_in(fs: &dyn Durable, copy: &Path) -> Option<HashSet<String>> {
-    fs.read_regular(&copy.join(FOLDED))
-        .ok()
-        .flatten()
-        .filter(|bytes| bytes.len() as u64 <= MAX_FOLDED)
-        .and_then(|bytes| parse_folded(&bytes))
+    read_folded(fs, copy).ok().flatten()
 }
 
 fn unread_in_copy(
@@ -1346,70 +1349,12 @@ fn unread_parts(fs: &dyn Durable, dir: &Path) -> io::Result<Vec<String>> {
     ))
 }
 
+#[cfg(not(unix))]
+#[path = "migrate/non_unix.rs"]
+mod discard;
 #[cfg(unix)]
 #[path = "migrate/unix.rs"]
-mod kept_at;
-
-#[cfg(unix)]
-fn discard_unread_kept(_: &dyn Durable, data_dir: &Path) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let root = match kept_at::open_dir(&store_root(data_dir)) {
-        Ok(root) => root,
-        Err(problem) if problem.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(problem) => return Err(problem),
-    };
-    for name in kept_at::names(&root)? {
-        if !is_legacy_copy(&name) {
-            continue;
-        }
-        let copy = match kept_at::open_child(root.as_raw_fd(), &name) {
-            Ok(copy) => copy,
-            Err(problem)
-                if matches!(
-                    problem.raw_os_error(),
-                    Some(libc::ELOOP) | Some(libc::ENOTDIR)
-                ) =>
-            {
-                continue;
-            }
-            Err(problem) => return Err(problem),
-        };
-        let at = copy.as_raw_fd();
-        let names = kept_at::names(&copy)?;
-        let folded =
-            kept_at::read_small(at, FOLDED, MAX_FOLDED).and_then(|bytes| parse_folded(&bytes));
-        let unread = unread_in_copy(&names, folded.as_ref(), &|part| {
-            kept_at::stat(at, part).is_none_or(|stat| !kept_at::is_file(&stat) || stat.st_size > 0)
-        });
-        for part in &unread {
-            kept_at::unlink(at, part)?;
-        }
-        if !unread.is_empty() {
-            kept_at::sync(&copy)?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn discard_unread_kept(fs: &dyn Durable, data_dir: &Path) -> io::Result<()> {
-    let mut copies = std::collections::BTreeSet::new();
-    for path in unread_kept_parts(fs, data_dir)? {
-        let linked = path
-            .parent()
-            .and_then(|copy| std::fs::symlink_metadata(copy).ok())
-            .is_none_or(|meta| !meta.file_type().is_dir());
-        if linked {
-            continue;
-        }
-        fs.remove(&path)?;
-        copies.extend(path.parent().map(Path::to_path_buf));
-    }
-    for copy in &copies {
-        fs.fsync_dir(copy)?;
-    }
-    Ok(())
-}
+mod discard;
 
 fn is_legacy_copy(name: &str) -> bool {
     legacy_copy_generation(name).is_some()
@@ -1959,7 +1904,7 @@ pub fn discard_held_legacy(
         fs.remove(&data_dir.join(name)).map_err(io_error)?;
     }
     fs.fsync_dir(data_dir).map_err(io_error)?;
-    discard_unread_kept(fs, data_dir).map_err(io_error)?;
+    discard::unread_kept(fs, data_dir).map_err(io_error)?;
     let released = match release_held_keys(&mut store, fs, data_dir) {
         Ok(released) => released,
         Err(CommitError::Unsynced(problem)) => {
@@ -2301,6 +2246,7 @@ mod tests {
         weak_after_rename: Option<(PathBuf, AtomicBool)>,
         budget: Option<AtomicI64>,
         log: Option<parking_lot::Mutex<Vec<String>>>,
+        lists_break_off: bool,
     }
 
     impl TestFs {
@@ -2356,6 +2302,10 @@ mod tests {
             self.note(path, self.base().read_regular(path))
         }
         fn list(&self, dir: &Path) -> io::Result<Vec<String>> {
+            if self.lists_break_off {
+                let failed = [Err(io::Error::other("read failed"))];
+                return ardia_fs::listing::sorted_names(fs::read_dir(dir)?.take(1).chain(failed));
+            }
             self.base().list(dir)
         }
         fn exists(&self, path: &Path) -> bool {
@@ -3654,6 +3604,72 @@ mod tests {
         hold_key(&RealFs, &d, "DEV").unwrap();
         let _ = discard_held_legacy(&shared(&d, Arc::new(RealFs)).unwrap(), &d, &RealFs);
         assert!(theirs.exists() && read_bytes(&theirs) == b"not ours");
+    }
+
+    #[test]
+    fn discarding_keeps_a_copy_whose_manifest_cannot_be_read_and_its_key() {
+        let _quiet = quiet();
+        let d = migrated_device();
+        let aside = legacy_aside(&d, 1);
+        let (state, manifest) = (aside.join(LEGACY_STATE), aside.join(FOLDED));
+        let (folded, listed) = (read_bytes(&state), read_bytes(&manifest));
+        assert!(!folded.is_empty() && folded_in(&RealFs, &aside).is_some());
+        let other = legacy_aside(&d, 7);
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join(legacy_part(3)), b"unread").unwrap();
+        hold_key(&RealFs, &d, "DEV").unwrap();
+        let h = shared(&d, Arc::new(RealFs)).unwrap();
+
+        fs::write(&manifest, vec![b' '; MAX_FOLDED as usize + 1]).unwrap();
+        assert!(discard_held_legacy(&h, &d, &RealFs).is_err());
+        assert!(read_bytes(&state) == folded && held(&d) == ["DEV"]);
+        assert!(!other.join(legacy_part(3)).exists());
+
+        fs::write(&manifest, listed).unwrap();
+        discard_held_legacy(&h, &d, &RealFs).unwrap();
+        assert!(read_bytes(&state) == folded && held(&d).is_empty());
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn discarding_again_after_a_failed_flush_flushes_before_letting_go_of_the_key() {
+        let _quiet = quiet();
+        let d = migrated_device();
+        let copy = legacy_aside(&d, 7);
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join(legacy_part(3)), b"unread").unwrap();
+        hold_key(&RealFs, &d, "DEV").unwrap();
+        let h = shared(&d, Arc::new(RealFs)).unwrap();
+        let unflushed = TestFs {
+            weak_dir: Some(copy.clone()),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(discard_held_legacy(&h, &d, &unflushed).is_err());
+            assert!(!copy.join(legacy_part(3)).exists() && held(&d) == ["DEV"]);
+        }
+        discard_held_legacy(&h, &d, &RealFs).unwrap();
+        assert!(held(&d).is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_lists_only_some_of_the_old_files_stops_the_move() {
+        let _quiet = quiet();
+        let (d, plain) = (with_device(), with_device());
+        let before = (legacy_names(&d), doc_bytes(&d));
+        assert!(before.0.len() > 1);
+        let broken = TestFs {
+            lists_break_off: true,
+            ..Default::default()
+        };
+        let mut s = open_real(&d);
+        assert_damaged(settle(&mut s, &d, &broken, &key_for_dev));
+        assert!(!s.initialized());
+        assert_eq!((legacy_names(&d), doc_bytes(&d)), before);
+        let moved = settle(&mut s, &d, &RealFs, &key_for_dev).unwrap();
+        assert_eq!(moved, migrate(&plain));
+        assert_eq!(legacy_names(&d), legacy_names(&plain));
+        assert_stub(&d);
     }
 
     #[test]

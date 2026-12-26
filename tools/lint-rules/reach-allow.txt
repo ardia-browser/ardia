@@ -78,7 +78,7 @@ crates/ardia-app/src/global_hotkey/windows.rs::start from sync recv waits, with 
 crates/ardia-app/src/history_sync.rs::history_worker from apply block_on waits only in tests that have no spawner; the app awaits the worker
 crates/ardia-app/src/history_sync.rs::history_worker from carry block_on waits only in tests that have no spawner; the app awaits the worker
 crates/ardia-app/src/history_sync.rs::history_worker from publish block_on waits only in tests that have no spawner; the app awaits the worker
-crates/ardia-app/src/idle_profiles/folders.rs::dir_identity_match from same_folder_in canonicalize*2+metadata*2 compares two profile folders when a profile is deleted or shares data (#13501)
+crates/ardia-app/src/idle_profiles/folders.rs::dir_identity_match from same_folder_in same_target compares two profile folders when a profile is deleted or shares data (#13501)
 crates/ardia-app/src/idle_profiles/folders.rs::is_linked_folder from crates/ardia-app/src/idle_profiles/deletion.rs::remove_folder is_symlink only runs when a profile is deleted, once per engine profile open on the folder (#13501)
 crates/ardia-app/src/import.rs::read_imported_folders from imported_folders read_versioned which bookmark folders earlier imports made, read once when an import merges its bookmarks (#13501)
 crates/ardia-app/src/installed_apps/shims.rs::modified_at from of metadata lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
@@ -155,7 +155,7 @@ crates/ardia-app/src/plugins/v3/event_journal/disk.rs::removed from save_whole r
 crates/ardia-app/src/plugins/v3/event_journal/disk.rs::save_whole from save_owed_here create_dir_all+replace at quit, and only when no thread can start: the last chance to save the plugin journal
 crates/ardia-app/src/plugins/v3/extension_access.rs::permissions from load metadata+open+read_to_end the plugin's own files, read when the person changes its access (#13501)
 crates/ardia-app/src/plugins/v3/grants.rs::read from load read_saved_object plugin files read at launch, or behind the loader thread launch waits for (#13501)
-crates/ardia-app/src/plugins/v3/host/storage.rs::set_private_dir from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::save_whole set_permissions at quit, and only when no thread can start: the last chance to save the plugin journal
+crates/ardia-app/src/plugins/v3/host/storage.rs::set_private_dir from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::save_whole set_mode at quit, and only when no thread can start: the last chance to save the plugin journal
 crates/ardia-app/src/plugins/v3/host/storage.rs::wipe_profile_storage from crates/ardia-app/src/plugins/v3/event_journal/disk.rs::retry_pending_wipes read_dir+remove_dir_all at quit, and only when no thread can start: the last chance to save the plugin journal
 crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes from crates/ardia-app/src/plugins/v3/image_loader.rs::load metadata+open+read_to_end runs inside the future Asset::load returns, which GPUI polls on its background executor
 crates/ardia-app/src/plugins/v3/inspector/proc_stats/linux.rs::sample from crates/ardia-app/src/plugins/v3/inspector/proc_stats/mod.rs::sample read_lossy*2 /proc answers from memory, not from a disk
@@ -215,8 +215,6 @@ crates/ardia-sync/src/store/migrate.rs::archived_input_matches from verified_tor
 crates/ardia-sync/src/store/migrate.rs::check_absent_legacy_profile from crates/ardia-sync/src/choices.rs::write_unmigrated read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::committed_marker from consumed read at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)
 crates/ardia-sync/src/store/migrate.rs::committed_marker from verified_torn_stub read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
-crates/ardia-sync/src/store/migrate.rs::folded_in from retire_legacy read_regular opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
-crates/ardia-sync/src/store/migrate.rs::folded_in from unread_copy read_regular opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::hold_key from stop_unmigrated write_atomic opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::journal_bytes from each_part list opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::journal_bytes from oversized_legacy list opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
@@ -235,6 +233,7 @@ crates/ardia-sync/src/store/migrate.rs::patch_legacy_doc from crates/ardia-sync/
 crates/ardia-sync/src/store/migrate.rs::patch_legacy_doc from crates/ardia-sync/src/commits.rs::write_deferred read+write_atomic at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)
 crates/ardia-sync/src/store/migrate.rs::plan from settle read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::read_as_a_part from unread_parts read_regular+symlink_metadata opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
+crates/ardia-sync/src/store/migrate.rs::read_folded from folded_in read_regular opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::read_held_keys from held_keys read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::read_held_keys from hold_key read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/store/migrate.rs::read_held_keys from release_held_keys read opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
@@ -296,12 +295,12 @@ crates/ardia-webkit/src/downloads/macos/destination.rs::drop_staging from crates
 crates/ardia-webkit/src/page_safety.rs::history_parent from mark_history_cleared create_folder+folder_at*2+open_chosen part of clearing browsing data: marks the history folder with a disk flush and reads the saved HTTPS list (#13501)
 crates/ardia-webkit/src/page_safety.rs::history_still_current from crates/ardia-webkit/src/page/macos/lifecycle.rs::history_current exists the saved Back history when a WebKit tab opens or is duplicated, up to 32 MB (#13501)
 crates/ardia-webkit/src/page_safety.rs::mark_history_cleared from clear_history replace part of clearing browsing data: marks the history folder with a disk flush and reads the saved HTTPS list (#13501)
-crates/ardia-webkit/src/page_safety.rs::restorable_snapshot from saved_history read_to_string the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
 crates/ardia-webkit/src/page_safety.rs::saved_by from history_saved_by recv_timeout+sleep at quit, waits for the tab history worker for at most 2 s
-crates/ardia-webkit/src/page_safety.rs::saved_history from copy_history exists+is_file+open+read_limited the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
-crates/ardia-webkit/src/page_safety.rs::saved_history from history_to_restore exists+is_file+open+read_limited the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
 crates/ardia-webkit/src/page_safety.rs::take_copied_history from history_to_restore exists the saved Back history when a WebKit tab opens or is duplicated, up to 32 MB (#13501)
 crates/ardia-webkit/src/page_safety.rs::trash_live_history from mark_history_cleared entry+rename part of clearing browsing data: marks the history folder with a disk flush and reads the saved HTTPS list (#13501)
+crates/ardia-webkit/src/page_safety/saved_lists.rs::restorable_snapshot from saved_history read_to_string the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
+crates/ardia-webkit/src/page_safety/saved_lists.rs::saved_history from crates/ardia-webkit/src/page_safety.rs::copy_history exists+is_file+open+read_limited the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
+crates/ardia-webkit/src/page_safety/saved_lists.rs::saved_history from crates/ardia-webkit/src/page_safety.rs::history_to_restore exists+is_file+open+read_limited the saved Back history when a tab's page is made; the fix for #13392 removes it for new tabs
 crates/ardia-webkit/src/site_data.rs::with_ledger from crates/ardia-app/src/webkit/site_data.rs::carry_now read_to_string the WebKit site list, read by whichever page needs it first and kept in memory after that (#13501)
 crates/ardia-webkit/src/site_data.rs::with_ledger from crates/ardia-app/src/webkit/site_data.rs::carry_recent_sites read_to_string the WebKit site list, read by whichever page needs it first and kept in memory after that (#13501)
 crates/ardia-webkit/src/site_data.rs::with_ledger from crates/ardia-app/src/webkit/site_data.rs::write_carry read_to_string the WebKit site list, read by whichever page needs it first and kept in memory after that (#13501)

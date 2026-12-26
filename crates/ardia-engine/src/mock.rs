@@ -135,6 +135,7 @@ struct MockState {
     held_closes: HashSet<EngineTabId>,
     going_tabs: HashSet<EngineTabId>,
     held_window_closes: HashSet<EngineWindowId>,
+    agreed_closes: Vec<(EngineTabId, i32)>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
     pages_pick_display_media: bool,
@@ -2458,6 +2459,10 @@ impl BrowserEngine for MockBrowserEngine {
             .collect())
     }
 
+    fn run_extension_shortcut(&self, _: EngineTabId, _: PressedKey) -> EngineResult<bool> {
+        Ok(false)
+    }
+
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         let mut state = self.state.lock();
         state.tab(tab)?;
@@ -2485,6 +2490,11 @@ impl BrowserEngine for MockBrowserEngine {
             code: code.to_owned(),
         };
         self.gate.pass(kind, reply)
+    }
+
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        self.state.lock().agreed_closes.push((tab, document));
+        self.close_now(tab)
     }
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {

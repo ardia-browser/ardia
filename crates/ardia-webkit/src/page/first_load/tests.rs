@@ -114,7 +114,7 @@ fn restored_plan() -> FirstLoad {
     FirstLoad {
         url: "https://example.com/a".into(),
         history: Some(SavedHistory {
-            state: vec![1, 2, 3],
+            state: [1, 2, 3].into(),
             generation: 7,
         }),
     }

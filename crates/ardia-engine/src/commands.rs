@@ -6,6 +6,17 @@ use crate::error::{EngineError, EngineResult};
 use crate::events::PromptKey;
 use crate::types::*;
 
+pub const KEPT_ALREADY_ASLEEP: i32 = -1;
+pub const KEPT_SLEPT_PAST_SOFT_KEEPS: i32 = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressedKey {
+    pub code: u32,
+    pub modifiers: Modifiers,
+    pub layout: u8,
+    pub is_repeat: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TabCommand {
@@ -230,6 +241,8 @@ pub enum WindowCommand {
         active: Option<EngineTabId>,
         #[serde(default)]
         pinned: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<(i32, i32)>,
     },
     ExtensionWindowClosing,
     ExtensionRequestFailed {
@@ -528,6 +541,7 @@ mod tests {
             done: Vec::new(),
             active: None,
             pinned: 0,
+            size: None,
         };
         assert_eq!(
             serde_json::to_value(&extension_window).unwrap(),
@@ -540,10 +554,11 @@ mod tests {
             done: Vec::new(),
             active: Some(tab(2)),
             pinned: 1,
+            size: Some((1504, 816)),
         };
         assert_eq!(
             serde_json::to_value(&with_active).unwrap(),
-            json!({"op": "extensionWindow", "tabs": [4, 2], "focused": false, "state": "normal", "active": 2, "pinned": 1})
+            json!({"op": "extensionWindow", "tabs": [4, 2], "focused": false, "state": "normal", "active": 2, "pinned": 1, "size": [1504, 816]})
         );
         let failed = WindowCommand::ExtensionRequestFailed {
             request: "r7".into(),

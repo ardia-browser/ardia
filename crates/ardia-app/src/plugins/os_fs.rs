@@ -1,6 +1,8 @@
 use std::fs::{File, TryLockError};
 use std::path::Path;
 
+#[cfg(any(windows, test))]
+pub(crate) mod busy;
 #[cfg(unix)]
 pub(crate) mod unix;
 

@@ -475,7 +475,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,690 @@
+@@ -0,0 +1,695 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1076,6 +1076,11 @@ new file mode 100644
 +  }
 +}
 +
++float ArdiaWaylandHostedUiScale(gfx::AcceleratedWidget widget) {
++  WaylandHostedWindow* hosted = WaylandHostedWindow::FromWidget(widget);
++  return hosted ? hosted->applied_state().ui_scale : 1.f;
++}
++
 +bool ArdiaWaylandHostedHasKeyboardFocus(gfx::AcceleratedWidget widget) {
 +  WaylandHostedWindow* hosted = WaylandHostedWindow::FromWidget(widget);
 +  return hosted && g_connection &&
@@ -1168,7 +1173,7 @@ new file mode 100644
 +}
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,154 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1300,6 +1305,7 @@ new file mode 100644
 +void ArdiaWaylandHostedSetGeometry(gfx::AcceleratedWidget widget,
 +                                   const gfx::Size& logical_size,
 +                                   const gfx::Rect& logical_clip);
++float ArdiaWaylandHostedUiScale(gfx::AcceleratedWidget widget);
 +bool ArdiaWaylandHostedHasKeyboardFocus(gfx::AcceleratedWidget widget);
 +bool ArdiaWaylandHostedAttach(gfx::AcceleratedWidget widget,
 +                              void* host_surface,

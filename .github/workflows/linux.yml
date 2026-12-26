@@ -684,7 +684,7 @@ jobs:
           EOF
       - &download_bins
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
+        with: &bins_artifact
           name: linux-ci-bins-${{ env.CPU }}
           path: ${{ runner.temp }}/linux-bins-archive
       - &extract_bins
@@ -1465,8 +1465,9 @@ jobs:
           BUILD_FAILED: linux-${{ env.CPU }}-build-failed-${{ github.run_attempt }}
           BUILT_SINCE: ${{ needs.identity.outputs.started }}
           WAIT_MINUTES: "45"
+          LOOKS: "1"
         with:
-          script: |
+          script: &await_bins_script |
             const token = process.env.ACTIONS_RUNTIME_TOKEN;
             const { scp } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
             const [, run, job] = scp.split(" ").find((scope) => scope.startsWith("Actions.Results:")).split(":");
@@ -1477,6 +1478,7 @@ jobs:
               body: JSON.stringify({ workflow_run_backend_id: run, workflow_job_run_backend_id: job }),
             };
             const deadline = Date.now() + Number(process.env.WAIT_MINUTES) * 60000;
+            let seen = 0;
             for (;;) {
               try {
                 const response = await fetch(url, { ...request, signal: AbortSignal.timeout(10000) });
@@ -1487,14 +1489,38 @@ jobs:
                 const anyAttempt = process.env.BUILD_FAILED.replace(/\d+$/, "");
                 const lastFailure = Math.max(0, ...artifacts.filter(({ name }) => name.startsWith(anyAttempt)).map(created));
                 const usable = (artifact) => created(artifact) >= Date.parse(process.env.BUILT_SINCE) && created(artifact) > lastFailure;
-                if (artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact))) return;
+                seen = artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact)) ? seen + 1 : 0;
+                if (seen >= Number(process.env.LOOKS)) return;
               } catch (error) {
+                seen = 0;
                 core.info(`Could not list this run's artifacts: ${error.message}`);
               }
               if (Date.now() >= deadline) return core.setFailed(`${process.env.BINS} didn't arrive in ${process.env.WAIT_MINUTES} minutes. If its build passed over a day ago, re-run all jobs.`);
               await new Promise((resolve) => setTimeout(resolve, 2000));
             }
-      - *download_bins
+      - &first_bins
+        name: Download the build's binaries
+        id: first-bins
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: *bins_artifact
+      - &await_bins_again
+        name: Wait until the binaries stay listed
+        if: steps.first-bins.outcome == 'failure'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          BINS: linux-ci-bins-${{ env.CPU }}
+          BUILD_FAILED: linux-${{ env.CPU }}-build-failed-${{ github.run_attempt }}
+          BUILT_SINCE: ${{ needs.identity.outputs.started }}
+          WAIT_MINUTES: "2"
+          LOOKS: "5"
+        with:
+          script: *await_bins_script
+      - &second_bins
+        name: Download the build's binaries again
+        if: steps.first-bins.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: *bins_artifact
       - *extract_bins
       - name: Package Linux GPUI (CI)
         id: ci-package
@@ -1883,7 +1909,9 @@ jobs:
       - *release_engine_key
       - *release_engine_cache
       - *await_bins
-      - *download_bins
+      - *first_bins
+      - *await_bins_again
+      - *second_bins
       - *extract_bins
       - name: Package and run install test suite
         id: install

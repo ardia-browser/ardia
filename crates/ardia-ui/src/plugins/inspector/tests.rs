@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Entity, IntoElement, Modifiers, Pixels, TestAppContext,
+    AnyElement, App, Bounds, Entity, IntoElement, Modifiers, Pixels, TestAppContext,
     VisualTestContext, div,
 };
 
@@ -110,7 +110,9 @@ fn open(
             cx,
         )
     });
-    let (view, visual) = cx.add_window_view(|_, cx| PluginInspectorView::new(cx));
+    let (view, visual) = cx.add_window_view(|window, cx| {
+        PluginInspectorView::new(crate::mock::MockUiHost::fresh(), window, cx)
+    });
     let visual = visual.clone();
     visual.run_until_parked();
     (fake, view, visual, handle)
@@ -238,11 +240,16 @@ fn the_inspector_window_closes_without_leaving_a_highlight_behind(cx: &mut TestA
         )
     });
     let id = handle.id();
-    let view = cx.update(|cx| cx.new(PluginInspectorView::new));
-    view.update(cx, |view, cx| view.hover(Some(id), cx));
+    let window = cx.add_window(|window, cx| {
+        PluginInspectorView::new(crate::mock::MockUiHost::fresh(), window, cx)
+    });
+    window
+        .update(cx, |view, _, cx| view.hover(Some(id), cx))
+        .expect("the inspector is open");
     assert_eq!(cx.read(|_| chrome_slots::highlighted()), Some(id));
-    drop(view);
-    cx.update(|_| {});
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the inspector is open");
     cx.run_until_parked();
     assert_eq!(cx.read(|_| chrome_slots::highlighted()), None);
     cx.update(|cx| assert!(handle.dispose(cx)));

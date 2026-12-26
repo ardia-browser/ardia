@@ -238,7 +238,7 @@ fn watch_path(
             emit(path, kind);
         }
     });
-    let scan = scan::for_watcher(scan)?;
+    let scan = scan::coalesced(scan)?;
     let watcher = FolderWatcher::with_latency(Duration::from_millis(100), scan);
     watcher.watch(vec![root]);
     *initial = snapshot(&path);

@@ -23,6 +23,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import interruptible
 import runtime_files
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -944,8 +945,7 @@ def run_flatpak_builder(command):
         wait_for_exit(builder)
     except BaseException:
         stop_flatpak_builder(builder)
-        sys.stderr.write(''.join(lines))
-        sys.stderr.flush()
+        interruptible.write(sys.stderr, ''.join(lines))
         raise
     output = ''.join(lines)
     if builder.returncode != 0:
@@ -1203,4 +1203,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    interruptible.run(main)

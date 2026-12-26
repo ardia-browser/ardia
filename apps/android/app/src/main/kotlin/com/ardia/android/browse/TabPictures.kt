@@ -56,6 +56,21 @@ class TabPictures(context: Context) {
     private val generations = ConcurrentHashMap<String, Long>()
     private val nextGeneration = AtomicLong(0L)
 
+    internal class Showing(val started: Long, val saves: Long?, val turn: Long)
+
+    private val turns = ConcurrentHashMap<String, Long>()
+
+    internal fun willShow(id: String): Showing {
+        val turn = nextGeneration.incrementAndGet()
+        turns[id] = turn
+        return Showing(images.generation, generations[id], turn)
+    }
+
+    internal fun show(id: String, bitmap: Bitmap, showing: Showing) =
+        publication.show(showing.started, isNewest = { turns[id] == showing.turn && generations[id] == showing.saves }) {
+            memory.put(id, bitmap.asImageBitmap())
+        }
+
     suspend fun save(id: String, bitmap: Bitmap, started: Long): String? {
         val gen = nextGeneration.incrementAndGet()
         generations[id] = gen
@@ -85,6 +100,7 @@ class TabPictures(context: Context) {
 
     suspend fun clear(): Boolean {
         generations.clear()
+        turns.clear()
         publication.publish { trimImages(ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
         return withContext(Dispatchers.IO) { folder.listFiles().orEmpty().map(File::delete).all { it } }
     }
@@ -92,6 +108,7 @@ class TabPictures(context: Context) {
     fun forget(id: String) {
         val gen = nextGeneration.incrementAndGet()
         generations[id] = gen
+        turns.remove(id)
         publication.publish { memory.remove(id) }
         ioScope.launch {
             if (generations[id] == gen) File(folder, "$id.webp").delete()

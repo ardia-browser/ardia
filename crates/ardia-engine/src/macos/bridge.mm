@@ -2927,6 +2927,14 @@ NSDictionary<NSString *, TabOp> *TabOps() {
       @"focus" : TAB_VOID([tab focus]),
       @"close" : TAB_VOID([tab close]),
       @"closeNow" : TAB_VOID([tab closeNow]),
+      @"closeAgreed" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        if ([tab respondsToSelector:@selector(closeNowLeavingDocument:)]) {
+          [tab closeNowLeavingDocument:Int(a, @"document")];
+        } else {
+          [tab closeNow];
+        }
+        return nil;
+      },
       @"find" : TAB_VOID([tab find:Str(a, @"text") forward:Flag(a, @"forward")]),
       @"stopFinding" : TAB_VOID([tab stopFinding]),
       @"setMuted" : TAB_VOID(tab.muted = Flag(a, @"muted")),

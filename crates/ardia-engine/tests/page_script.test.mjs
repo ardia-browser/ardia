@@ -11,7 +11,7 @@ const defaultScriptPath = new NativeURL("../src/page_script.js", import.meta.url
 
 const LATE_SECURE_OBJECTS = ["MediaKeySystemAccess", "MediaKeys", "MediaKeySession", "MediaKeyStatusMap", "Notification", "ServiceWorkerRegistration"];
 
-function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {} } = {}) {
+function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultScriptPath, top = true, idle = false, hidden = false, viewport = { width: 1280, height: 800 }, overrides = {}, prepare = () => {} } = {}) {
   const source = readFileSync(scriptPath, "utf8");
   const messages = [];
   const frames = [];
@@ -385,6 +385,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       this.readyState = "complete";
       this.documentElement = new HTMLElement({ localName: "html" });
       this.body = new HTMLElement({ localName: "body" });
+      this.documentElement.children = [];
+      this.body.children = [];
       this.head = new HTMLElement({ localName: "head" });
       this._activeElement = null;
     }
@@ -543,6 +545,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   const document = new Document();
+  prepare(document, HTMLElement);
   document.hidden = hidden;
   const navigator = new Navigator();
   const sandbox = {
@@ -1902,6 +1905,12 @@ test("a page whose background changes after load gets its new tint from the idle
   }
 });
 
+const scriptOf = (platform) => (platform === "Linux" ? linuxScriptPath : undefined);
+
+const scrollTest = (name, run) => {
+  for (const platform of ["Mac", "Linux"]) test(`${platform}: ${name}`, () => run(scriptOf(platform)));
+};
+
 function scrollingPage(scriptPath) {
   let now = 1000;
   let y = 0;
@@ -1971,8 +1980,8 @@ function scrollingPage(scriptPath) {
   return page;
 }
 
-test("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", () => {
-  const page = scrollingPage();
+scrollTest("a scroll gesture costs one theme sample when it leaves the top and one when it settles, and no direction work by default", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.gesture(60, 40);
   assert.equal(page.reads.hits, 4, "four probes for one band sample when leaving the top");
   assert.deepEqual(page.reads.xs, [0, 320, 640, 960], "probes left edge, a quarter, half and three quarters across");
@@ -1984,8 +1993,8 @@ test("a scroll gesture costs one theme sample when it leaves the top and one whe
   assert.deepEqual(page.scrollStates(), []);
 });
 
-test("scroll direction is measured only while the host asks for it", () => {
-  const page = scrollingPage();
+scrollTest("scroll direction is measured only while the host asks for it", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   page.gesture(10, 40);
   page.settle(400);
@@ -2000,8 +2009,8 @@ test("scroll direction is measured only while the host asks for it", () => {
   assert.ok(page.reads.style - style <= 2, `${page.reads.style - style} computed-style reads once switched off`);
 });
 
-test("scrolling an inner scroller asks for no frame per scroll and samples the theme once it settles", () => {
-  const page = scrollingPage();
+scrollTest("scrolling an inner scroller asks for no frame per scroll and samples the theme once it settles", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const inner = new page.env.sandbox.HTMLElement({ localName: "div" });
   page.gesture(60, 40, inner);
   assert.equal(page.framesAsked, 0);
@@ -2011,8 +2020,8 @@ test("scrolling an inner scroller asks for no frame per scroll and samples the t
   assert.equal(page.reads.hits, 4);
 });
 
-test("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", () => {
-  const page = scrollingPage();
+scrollTest("a page back from the cache or out of a prerender asks for the scroll direction setting and follows the answer", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const asks = () => page.env.messages.filter((m) => m.kind === "scrollDirectionAsk").length;
   assert.equal(asks(), 0);
   page.env.sandbox.dispatchEvent(new page.env.sandbox.PageTransitionEvent("pageshow", { persisted: false }));
@@ -2121,8 +2130,8 @@ test("a jump inside the page or an address change without a load says nothing ab
   assert.deepEqual(page.scrollStates(), ["top", "down"]);
 });
 
-test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
-  const page = scrollingPage();
+scrollTest("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.gesture(60, 40);
   page.settle(400);
   page.reads.hits = 0;
@@ -2138,8 +2147,8 @@ test("the toolbar tint is sampled at once when the page returns to the top and n
   assert.deepEqual(page.reads.xs.slice(-4), [0, 320, 640, 960], "back at the top the four top probes decide again");
 });
 
-test("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", () => {
-  const page = scrollingPage();
+scrollTest("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
   glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
   const section = new page.env.sandbox.HTMLElement({ localName: "section" });
@@ -2170,10 +2179,8 @@ test("a translucent fixed header keeps sampling at most every 100 ms while scrol
   assert.equal(page.reads.hits, 8);
 });
 
-function styledPage({ children = () => [] } = {}) {
-  const env = loadPageScript({ idle: true });
-  env.document.documentElement.children = children(env);
-  env.document.body.children = [];
+function styledPage(scriptPath, prepare) {
+  const env = loadPageScript({ idle: true, ...(scriptPath ? { scriptPath } : {}), ...(prepare ? { prepare } : {}) });
   env.paintFirstFrame();
   env.flushTimers();
   env.runIdle();
@@ -2196,97 +2203,136 @@ function styledPage({ children = () => [] } = {}) {
   return { env, element, changed, settle, root: env.document.documentElement, head: env.document.head };
 }
 
-test("a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does", () => {
-  const { env, element, changed, settle, root, head } = styledPage();
-  const text = (style) => ({ nodeType: 3, parentNode: style });
-  const inHead = element("style");
-  const stylus = element("style", root);
-  const inBody = element("style", env.document.body);
-  const steps = {
-    "a style in the head": () => changed(head, { addedNodes: [inHead] }),
-    "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
-    "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
-    "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
-    "it removed": () => changed(head, { removedNodes: [inHead] }),
-    "a style after the body": () => changed(root, { addedNodes: [stylus] }),
-    "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
-    "that one removed": () => changed(root, { removedNodes: [stylus] }),
-    "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
-    "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
-    "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
-  };
-  Object.entries(steps).forEach(([what, step], index) => {
-    env.setPageColor(`rgb(${index + 1}, 0, 0)`);
-    step();
-    assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a stylesheet added, edited or removed after the page settled gives the toolbar its new color, as Stylus does`, () => {
+    const { env, element, changed, settle, root, head } = styledPage(scriptOf(platform));
+    const text = (style) => ({ nodeType: 3, parentNode: style });
+    const inHead = element("style");
+    const stylus = element("style", root);
+    const inBody = element("style", env.document.body);
+    const steps = {
+      "a style in the head": () => changed(head, { addedNodes: [inHead] }),
+      "its text replaced": () => changed(head, { target: inHead, addedNodes: [text(inHead)] }),
+      "its text edited": () => changed(head, { type: "characterData", target: text(inHead) }),
+      "its media changed": () => changed(head, { type: "attributes", target: inHead, attributeName: "media" }),
+      "it removed": () => changed(head, { removedNodes: [inHead] }),
+      "a style after the body": () => changed(root, { addedNodes: [stylus] }),
+      "that one edited": () => changed(stylus, { addedNodes: [text(stylus)] }),
+      "that one removed": () => changed(root, { removedNodes: [stylus] }),
+      "a style in the body": () => changed(env.document.body, { addedNodes: [inBody] }),
+      "the one in the body edited": () => changed(inBody, { addedNodes: [text(inBody)] }),
+      "the one in the body removed": () => changed(env.document.body, { removedNodes: [inBody] }),
+    };
+    Object.entries(steps).forEach(([what, step], index) => {
+      env.setPageColor(`rgb(${index + 1}, 0, 0)`);
+      step();
+      assert.equal(settle(), `#${(index + 1).toString(16).padStart(2, "0").toUpperCase()}0000`, what);
+    });
   });
-});
 
-test("a style that sat behind the body before the page was read is watched, too", () => {
-  let early = null;
-  const { env, changed, settle } = styledPage({ children: (env) => [(early = new env.sandbox.HTMLElement({ localName: "style" }))] });
-  env.setPageColor("rgb(16, 56, 32)");
-  changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
-  assert.equal(settle(), "#103820");
-});
+  test(`${platform}: a style that sat behind the body before the page was read is watched, too`, () => {
+    let early = null;
+    const { env, changed, settle } = styledPage(scriptOf(platform), (document, HTMLElement) => {
+      document.documentElement.children = [(early = new HTMLElement({ localName: "style" }))];
+    });
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+    assert.equal(settle(), "#103820");
+  });
 
-test("a linked stylesheet counts once it has loaded, also after its address changes", () => {
-  const { env, element, changed, settle, head } = styledPage();
-  const link = element("link");
-  changed(head, { addedNodes: [link] });
-  assert.equal(settle(), "#FFFFFF");
-  env.setPageColor("rgb(16, 56, 32)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#103820");
-  changed(head, { type: "attributes", target: link, attributeName: "href" });
-  settle();
-  env.setPageColor("rgb(1, 2, 3)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#010203");
-});
+  test(`${platform}: a linked stylesheet or a style with imports counts each time it has loaded`, () => {
+    const { env, element, changed, settle, root, head } = styledPage(scriptOf(platform));
+    let shade = 0;
+    for (const parent of [head, root, env.document.body]) {
+      for (const tag of ["link", "style"]) {
+        const node = element(tag, parent);
+        changed(parent, { addedNodes: [node] });
+        settle();
+        for (const what of ["first", "after its address or text changed"]) {
+          env.setPageColor(`rgb(${++shade}, 2, 3)`);
+          node.dispatchEvent(new env.sandbox.Event("load", { isTrusted: false }));
+          assert.notEqual(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, "a load event the page made up counts for nothing");
+          node.dispatchEvent(new env.sandbox.Event("load"));
+          assert.equal(settle(), `#${shade.toString(16).padStart(2, "0").toUpperCase()}0203`, `${tag} in ${parent.localName}, ${what}`);
+        }
+      }
+    }
+  });
 
-test("a head that replaces the first one is watched, too, with the stylesheets still loading in it", () => {
-  const { env, element, changed, settle, root } = styledPage();
-  const head = element("head", root);
-  const link = element("link", head);
-  head.querySelectorAll = () => [link];
-  changed(root, { addedNodes: [head] });
-  settle();
-  env.setPageColor("rgb(1, 2, 3)");
-  link.dispatchEvent(new env.sandbox.Event("load"));
-  assert.equal(settle(), "#010203");
-  env.setPageColor("rgb(16, 56, 32)");
-  changed(head, { addedNodes: [element("style", head)] });
-  assert.equal(settle(), "#103820");
-});
+  test(`${platform}: a head that replaces the first one is watched, too, with the stylesheets still loading in it`, () => {
+    const { env, element, changed, settle, root } = styledPage(scriptOf(platform));
+    const head = element("head", root);
+    const link = element("link", head);
+    head.querySelectorAll = () => [link];
+    changed(root, { addedNodes: [head] });
+    settle();
+    env.setPageColor("rgb(1, 2, 3)");
+    link.dispatchEvent(new env.sandbox.Event("load"));
+    assert.equal(settle(), "#010203");
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(head, { addedNodes: [element("style", head)] });
+    assert.equal(settle(), "#103820");
+  });
 
-test("a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it", () => {
-  const { env, settle } = styledPage();
-  env.setPageColor("rgb(16, 56, 32)");
-  env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
-  assert.equal(settle(), "#103820");
-  env.setPageColor("rgb(1, 2, 3)");
-  env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
-  assert.equal(settle(), "#010203");
-});
+  test(`${platform}: a page is read again when its window or tab is shown, since an extension's own stylesheet leaves no trace in it`, () => {
+    const { env, settle } = styledPage(scriptOf(platform));
+    env.setPageColor("rgb(16, 56, 32)");
+    env.sandbox.dispatchEvent(new env.sandbox.Event("focus"));
+    assert.equal(settle(), "#103820");
+    env.setPageColor("rgb(1, 2, 3)");
+    env.document.dispatchEvent(new env.sandbox.Event("visibilitychange"));
+    assert.equal(settle(), "#010203");
+  });
 
-test("a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing", () => {
-  const { env, element, changed, head } = styledPage();
-  const reads = env.layoutReads();
-  for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
-  assert.deepEqual(env.pendingDelays(), [250]);
-  env.flushTimers();
-  assert.equal(env.idles.length, 1);
-  assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
-  env.runIdle();
-  env.runFrames();
-  changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
-  assert.deepEqual(env.pendingDelays(), []);
-});
+  test(`${platform}: a page that keeps writing stylesheets is read once per pause, and other changes in the head read nothing`, () => {
+    const { env, element, changed, head } = styledPage(scriptOf(platform));
+    const reads = env.layoutReads();
+    for (let i = 0; i < 50; i++) changed(head, { addedNodes: [element("style")] });
+    assert.deepEqual(env.pendingDelays(), [250]);
+    env.flushTimers();
+    assert.equal(env.idles.length, 1);
+    assert.equal(env.layoutReads(), reads, "nothing is read before the page is idle");
+    env.runIdle();
+    env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "fifty stylesheets cost one reading at the four points");
+    changed(head, { addedNodes: [element("meta"), element("script"), element("title")] });
+    assert.deepEqual(env.pendingDelays(), []);
+    env.runIdle();
+    env.runFrames();
+    assert.equal(env.layoutReads(), reads + 4, "and other changes cost nothing");
+  });
 
-function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
-  const env = loadPageScript();
+  test(`${platform}: a head that is removed takes its stylesheets with it`, () => {
+    const { env, changed, settle, root, head } = styledPage(scriptOf(platform));
+    env.setPageColor("rgb(16, 56, 32)");
+    changed(root, { removedNodes: [head] });
+    assert.equal(settle(), "#103820");
+  });
+
+  test(`${platform}: a body that replaces the first one is watched like it, with the styles already in it`, () => {
+    const { env, element, changed, settle, root } = styledPage(scriptOf(platform));
+    const body = element("body", root);
+    const early = element("style", body);
+    body.children = [early];
+    env.document.body = body;
+    env.setPageColor("rgb(1, 0, 0)");
+    changed(root, { removedNodes: [element("body", root)], addedNodes: [body] });
+    assert.equal(settle(), "#010000", "the new body itself");
+    env.setPageColor("rgb(2, 0, 0)");
+    changed(early, { addedNodes: [{ nodeType: 3, parentNode: early }] });
+    assert.equal(settle(), "#020000", "a style that came with it");
+    env.setPageColor("rgb(3, 0, 0)");
+    changed(body, { addedNodes: [element("style", body)] });
+    assert.equal(settle(), "#030000", "a style added to it");
+    const attributes = env.observed.filter((o) => o.target === body && o.options.attributeFilter?.includes("class"));
+    assert.equal(attributes.length, 1, "its class and style are watched");
+  });
+}
+
+function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {}) {
+  const env = loadPageScript(scriptPath ? { scriptPath } : {});
   env.setPageColor(page);
+  for (const root of [env.document.body, env.document.documentElement]) root.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
   let y = scrollY;
   const bands = [];
   const band = ({ left = 0, width = 1280, top = 0, height = 64, background = "rgba(0, 0, 0, 0)", position = "static", opacity = "1", image = "none", tag = "div", parent = null, front = false }) => {
@@ -2315,11 +2361,22 @@ function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)" } = {}) {
     y = next;
     return resample();
   };
+  const settle = () => {
+    env.flushTimers();
+    env.runFrames();
+    env.flushTimers();
+    return themes().at(-1);
+  };
+  const scroll = (next) => {
+    y = next;
+    env.sandbox.dispatchEvent(new env.sandbox.Event("scroll", { target: env.document }));
+    return settle();
+  };
   const fresh = () => {
     env.sandbox.dispatchEvent(new env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
     return themes().at(-1);
   };
-  return { env, band, themes, resample, scrollTo, fresh };
+  return { env, band, themes, resample, scrollTo, fresh, settle, scroll };
 }
 
 test("the toolbar takes the header painted under it and ignores the page's theme-color, as Dia 1.60 does", () => {
@@ -2437,20 +2494,164 @@ test("a sticky header that changes colour as the page scrolls is followed once i
   assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background" }, "a previously sampled header that slides above the viewport resamples");
 });
 
-test("a picture or gradient at the top shows the page background, and a coloured band under an image keeps its colour", () => {
+test("a picture or gradient at the top shows the page background and asks for its pixels, and a coloured band under an image keeps its colour", () => {
   const page = bandPage({ page: "rgb(26, 32, 129)" });
   const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
-  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "Dia reads the hero's pixels; without them the page shows through");
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true }, "the app reads the hero's pixels, as Dia does; until then the page shows through");
+  let sent = page.themes().length;
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent, "the same picture isn't reported twice");
   hero._style = { ...hero._style, backgroundImage: "linear-gradient(90deg, rgb(255, 107, 107), rgb(78, 205, 196))" };
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1, "a new picture is reported again, so the app reads its pixels again");
+  sent = page.themes().length;
   page.band({ height: 64, background: "rgb(46, 125, 50)", image: "url(logo.svg)", front: true });
   assert.deepEqual(page.resample(), { color: "#2E7D32", source: "header" });
   page.band({ height: 500, tag: "video", front: true });
-  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background" });
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.deepEqual(page.scrollTo(300), { color: "#1A2081", source: "background" }, "once scrolled the page shows, as in Dia");
 });
 
-test("switching scroll direction off and on starts from where the page is", () => {
-  const page = scrollingPage();
+test("a picture under two of the four probes, or under a painted band, asks for no pixels, and under three it does", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.band({ width: 500, height: 500, image: "url(https://cdn.example/side.webp)" });
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background" }, "x = 0 and 320 are under it, x = 640 and 960 are not: a tie");
+  const three = bandPage({ page: "rgb(26, 32, 129)" });
+  three.band({ width: 750, height: 500, image: "url(https://cdn.example/wide.webp)" });
+  assert.deepEqual(three.fresh(), { color: "#1A2081", source: "background", picture: true });
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  painted.band({ height: 64, background: "rgba(0, 0, 0, 0.5)", front: true });
+  assert.deepEqual(painted.fresh(), { color: "#0D1041", source: "header" });
+});
+
+test("the same picture cropped differently is reported again, so the app reads its pixels again", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+  hero._style = { ...hero._style, backgroundPosition: "0% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, backgroundPosition: "0% 100%" };
+  assert.deepEqual(page.resample(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+  page.resample();
+  assert.equal(page.themes().length, sent + 1, "an unchanged crop isn't reported twice");
+  page.settle();
+  hero._style = { ...hero._style, backgroundPosition: "0% 50%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "background-position-y" }));
+  page.settle();
+  assert.equal(page.themes().length, sent + 2, "a background-position transition ends on its longhand name, and that resamples");
+  hero._style = { ...hero._style, backgroundPosition: "100% 50%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "background-position-x" }));
+  page.settle();
+  assert.equal(page.themes().length, sent + 3, "a horizontal crop move ends on background-position-x, and that resamples too");
+});
+
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a picture that moves or is resized under the same probes is reported again, and one that stays isn't`, () => {
+    const page = bandPage({ page: "rgb(26, 32, 129)", scriptPath: platform === "Linux" ? linuxScriptPath : undefined });
+    const box = { left: 0, top: 0, width: 1280, height: 500 };
+    const hero = page.band({ height: 500, tag: "img" });
+    hero.currentSrc = "https://cdn.example/hero.webp";
+    hero.getBoundingClientRect = () => ({ ...box, right: box.left + box.width, bottom: box.top + box.height });
+    page.fresh();
+    page.settle();
+    let sent = page.themes().length;
+    for (const [change, propertyName] of [[{ top: -120 }, "transform"], [{ height: 700 }, "height"], [{ left: -40, width: 1400 }, "width"]]) {
+      Object.assign(box, change);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName }));
+      assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
+      assert.equal(page.themes().length, ++sent, propertyName);
+      box.top += 0.2;
+      page.resample();
+      assert.equal(page.themes().length, sent, "the same place isn't reported twice");
+      box.top -= 0.2;
+    }
+  });
+}
+
+for (const platform of ["Mac", "Linux"]) {
+  test(`${platform}: a picture fixed to the window is reported again when only the window's height changes, and one that scrolls along isn't`, () => {
+    for (const [backgroundAttachment, again] of [["fixed", 1], ["scroll, fixed", 1], ["scroll", 0]]) {
+      const page = bandPage({ page: "rgb(26, 32, 129)", scriptPath: platform === "Linux" ? linuxScriptPath : undefined });
+      const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)" });
+      hero._style = { ...hero._style, backgroundSize: "cover", backgroundAttachment };
+      page.fresh();
+      page.settle();
+      const sent = page.themes().length;
+      const height = page.env.sandbox.innerHeight;
+      Object.defineProperty(page.env.sandbox, "innerHeight", { get: () => height + 200, configurable: true });
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("resize"));
+      page.settle();
+      assert.equal(page.themes().length, sent + again, backgroundAttachment);
+      page.resample();
+      assert.equal(page.themes().length, sent + again, "the same window isn't reported twice");
+    }
+  });
+}
+
+test("a picture whose crop moves in a transition is reported again once the transition ends", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  const hero = page.band({ height: 500, tag: "img" });
+  hero.currentSrc = "https://cdn.example/hero.webp";
+  hero._style = { ...hero._style, objectPosition: "50% 0%" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  hero._style = { ...hero._style, objectPosition: "50% 100%" };
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "object-position" }));
+  assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
+  assert.equal(page.themes().length, sent + 1);
+});
+
+test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
+  const page = bandPage();
+  let width = 256;
+  const bar = page.band({ height: 64, background: "rgb(220, 38, 38)", position: "fixed" });
+  bar.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 64, width, height: 64 });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.deepEqual(page.settle(), { color: "#FFFFFF", source: "background" });
+  width = 1280;
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: bar, propertyName: "width" }));
+  assert.deepEqual(page.settle(), { color: "#DC2626", source: "header" });
+});
+
+test("a gradient on a transparent body asks for its pixels like one on a child, and a painted body doesn't", () => {
+  const page = bandPage({ page: "rgb(26, 32, 129)" });
+  page.env.document.body._style = { backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "linear-gradient(rgb(3, 4, 31), rgb(26, 32, 129))" };
+  assert.deepEqual(page.fresh(), { color: "#1A2081", source: "background", picture: true });
+  page.settle();
+  const sent = page.themes().length;
+  page.resample();
+  assert.equal(page.themes().length, sent, "an unchanged body isn't reported twice");
+  page.env.document.body.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 2400, width: 1280, height: 2400 });
+  page.resample();
+  assert.equal(page.themes().length, sent + 1, "a gradient stretched over a taller body is");
+  const painted = bandPage({ page: "rgb(26, 32, 129)" });
+  painted.env.document.body._style = { backgroundColor: "rgb(26, 32, 129)", backgroundImage: "url(noise.png)" };
+  assert.deepEqual(painted.fresh(), { color: "#1A2081", source: "background" });
+});
+
+test("a picture that covered a header and slides above the viewport shows the header again", () => {
+  const page = bandPage({ page: "rgb(255, 255, 255)" });
+  page.band({ height: 64, background: "rgb(220, 38, 38)" });
+  const hero = page.band({ height: 500, image: "url(https://cdn.example/hero.webp)", front: true });
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background", picture: true });
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#FFFFFF", source: "background", picture: true }, "settled under the hero");
+  hero.getBoundingClientRect = () => ({ left: 0, right: 1280, top: -600, bottom: -100, width: 1280, height: 500 });
+  page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "transform" }));
+  page.env.flushTimers();
+  page.env.runFrames();
+  page.env.flushTimers();
+  assert.deepEqual(page.themes().at(-1), { color: "#DC2626", source: "header" });
+});
+
+scrollTest("switching scroll direction off and on starts from where the page is", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   page.gesture(10, 40);
   page.settle(400);
@@ -3111,8 +3312,8 @@ test("off-band transition bursts throttle checks while a sampled header promotes
   );
 });
 
-test("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", () => {
-  const page = scrollingPage();
+scrollTest("narrow inner chat scrollers stop scheduling theme settles and scroll-direction frames", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   const chat = new page.env.sandbox.HTMLElement({ localName: "div" });
   chat.clientWidth = 340;
@@ -3341,8 +3542,8 @@ test("a header restyled by an off-band inner scroll without a transition still r
   );
 });
 
-test("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", () => {
-  const page = scrollingPage();
+scrollTest("a pane cached as small is measured again on the next wheel gesture after it grows, never within one", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
   page.env.receive("scrollDirection", "true");
   const pane = new page.env.sandbox.HTMLElement({ localName: "div" });
   pane.clientWidth = 340;
@@ -3429,12 +3630,45 @@ for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
   });
 }
 
-test("Linux ignores synthetic wheel input before a programmatic scroll", () => {
-  const page = scrollingPage(linuxScriptPath);
+test("the Linux page script follows scrolling with the Mac's code, word for word", () => {
+  const tracker = (path) => {
+    const source = readFileSync(path, "utf8");
+    const start = source.indexOf("\n  const scrollDirection = () => {");
+    const last = "askScrollDirection());\n";
+    const end = source.lastIndexOf(last) + last.length;
+    assert.ok(start > 0 && end > start);
+    return source.slice(start, end);
+  };
+  assert.equal(tracker(linuxScriptPath), tracker(defaultScriptPath));
+});
+
+scrollTest("synthetic wheel input before a programmatic scroll counts for nothing", (scriptPath) => {
+  const page = scrollingPage(scriptPath);
+  page.env.receive("scrollDirection", "true");
   page.gesture(3, 40, page.env.document, false);
   assert.deepEqual(page.scrollStates(), []);
   page.gesture(3, 40);
   assert.deepEqual(page.scrollStates(), ["down"]);
+});
+
+test("the Linux page script colours the toolbar from the band at the top and ignores theme-color, like the Mac one", () => {
+  const page = bandPage({ page: "rgb(13, 17, 23)", scriptPath: linuxScriptPath });
+  const meta = new page.env.sandbox.HTMLElement({ localName: "meta", attrs: { name: "theme-color", content: "#1e2327" } });
+  page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
+  page.band({ height: 64, background: "rgb(1, 4, 9)" });
+  assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
+  page.settle();
+  assert.deepEqual(page.scroll(300), { color: "#0D1117", source: "background" }, "a scroll alone, without a resize, resamples");
+  const sticky = bandPage({ scrollY: 1450, scriptPath: linuxScriptPath });
+  sticky.band({ height: 700, background: "rgb(26, 35, 126)" });
+  assert.deepEqual(sticky.resample(), { color: "#FFFFFF", source: "background" });
+  const header = sticky.band({ height: 56, position: "sticky", front: true });
+  sticky.band({ height: 56, background: "rgb(98, 0, 238)", parent: header, front: true });
+  assert.deepEqual(sticky.resample(), { color: "#6200EE", source: "header" });
+  const thin = bandPage({ scriptPath: linuxScriptPath });
+  thin.band({ height: 4, background: "rgb(255, 0, 0)" });
+  thin.band({ left: 400, width: 480, height: 64, background: "rgb(0, 0, 255)" });
+  assert.deepEqual(thin.resample(), { color: "#FFFFFF", source: "background" });
 });
 
 test("the Linux page script keeps password-eye listeners lazy, defers theme checkpoints to idle, and skips layout for non-login inputs", () => {

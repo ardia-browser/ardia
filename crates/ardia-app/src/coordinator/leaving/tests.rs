@@ -123,10 +123,6 @@ impl Closing {
     }
 }
 
-fn ended() -> Vec<u32> {
-    ENDED.with_borrow(Clone::clone)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Expected {
     Asking,

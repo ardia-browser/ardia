@@ -2392,10 +2392,13 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard.
-    pub fn write_to_clipboard(&self, item: ClipboardItem) {
+    /// Writes data to the platform clipboard. Returns whether it is there now.
+    pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         match &self.private_clipboard {
-            Some(private) => private.clipboard.write(item),
+            Some(private) => {
+                private.clipboard.write(item);
+                true
+            }
             None => self.platform.write_to_clipboard(item),
         }
     }

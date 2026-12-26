@@ -116,8 +116,11 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
 - The heavy workflows (`mobile-core.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
-  superseded pull request runs: each push runs on its own); manual and release runs each have their own
-  group and are never cancelled.
+  superseded pull request runs: each push runs on its own). A new manual run of a topic branch cancels the previous
+  one in `linux.yml`, `kani.yml`, `linux-engine-fixtures.yml` and `perf-gate.yml`; other manual runs, and all on `main`,
+  tags or with a version, each have their own group and are never cancelled.
+- `linux-engine-fixtures.yml` lists the `scripts/lib` files its fixtures reach and leaves out `scripts/linux` tests and a few
+  scripts none reaches. `workflow-paths.test.mjs` follows the names from the fixtures and fails when a reached file is missing.
 - A push to main scopes `linux.yml`, `windows.yml` and `mobile-core.yml` from everything that changed since main's last
   green run of the same workflow, so a red or cancelled run's changes are covered by the next one. Without a green run to compare with,
   they build everything.
@@ -395,6 +398,10 @@ since, or when the earlier run started over 24 hours ago. The skipped job isn't 
 gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
 everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).
 
+`kani.yml` and `linux-engine-fixtures.yml` follow the same rules through `scripts/ci/matrix-reuse.mjs`, which takes passed jobs
+out of the matrix. Kani drops each job on its own. Fixture shards are dropped together or not at all, since which test runs in
+which shard depends on the number of shards. Fixtures that waited for `land` haven't run yet, so `land` runs them all.
+
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
 with, it runs the full scope. Even `full-ci` and release
@@ -451,13 +458,16 @@ just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even
 Long Windows command lines can put `--test` inside an `@file`. Filter those invocations too. Keep rustdoc for
 possible code blocks, included or generated docs, and sources outside the crate.
 `GPUI Linux (x64) build` builds once, packs `gpui-linux-tests` and runs doctests. Full runs and scopes
-containing `ardia-ui` use 12 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes with `ardia-app` but not `ardia-ui` use 6.
-Other scopes use one shard for one or two crates, then one per crate up to 12. Tests that mostly sleep on a real
+containing `ardia-ui` use 8 `blacksmith-4vcpu-ubuntu-2404` shards, and scopes with `ardia-app` but not `ardia-ui` use 6.
+Other scopes use one shard for one or two crates, then one per crate up to 8. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
 no tight real-time budget (`class3_sync_cold_init` stays out, #10507). The planner tests fail when a new content blocker or
-control event test uses one of their fixed waits without being listed. The first shard reports doctests and the last runs the
-attached harnesses. `GPUI Linux shards` verifies every listed test passed exactly once across all reports.
+control event test uses one of their fixed waits without being listed. The first shard reports doctests. The last runs the
+attached harnesses after its libtests, because `attached_linux` checks focus as little as 20 ms after a change and busy
+workers could make it flaky. That shard gets fewer libtests to make up for its longest harness. When a harness gets
+slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS`. `GPUI Linux shards` verifies every
+listed test passed exactly once across all reports.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with

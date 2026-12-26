@@ -50,6 +50,15 @@ pub fn window_size(scale: f32) -> [f32; 2] {
     ]
 }
 
+pub fn panel_width(window: f32) -> f32 {
+    let room = window - SHADOW_ROOM * 2.0;
+    if room + 1.0 > BAR_WIDTH {
+        BAR_WIDTH
+    } else {
+        room.max(0.0)
+    }
+}
+
 pub fn placed_origin(display: [f32; 4], size: [f32; 2]) -> [f32; 2] {
     let [left, top, width, height] = display;
     [
@@ -107,7 +116,7 @@ fn options(background: bool, cx: &mut App) -> WindowOptions {
             ]
         })
         .unwrap_or([0.0, 0.0, 1512.0, 949.0]);
-    let size = [width, height.min(frame[3])];
+    let size = [width.min(frame[2]), height.min(frame[3])];
     let [x, y] = placed_origin(frame, size);
     let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
@@ -408,7 +417,9 @@ impl LittleSearchView {
         }
         match outcome {
             Outcome::Close => self.dismiss(window, cx),
-            Outcome::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Outcome::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
             Outcome::Remove(url) => {
                 let profile = window_profile(&self.state, &self.window_id);
                 self.host.dispatch(Action::RemoveHistory { profile, url });
@@ -492,6 +503,7 @@ impl LittleSearchView {
         s: &Suggestion,
         selected: bool,
         profile: &ardia_state::ProfileId,
+        panel: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let p = self.look.p;
@@ -515,7 +527,7 @@ impl LittleSearchView {
             p.text_secondary,
         ))
         .child(
-            suggestion::title(&p, title, subtitle, Some(BAR_WIDTH * 0.6))
+            suggestion::title(&p, title, subtitle, Some(panel * 0.6))
                 .debug_selector(move || format!("little-search-title-{index}")),
         )
         .child(div().flex_1())
@@ -525,8 +537,9 @@ impl LittleSearchView {
 }
 
 impl Render for LittleSearchView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.look.p;
+        let panel = panel_width(crate::scale::points(window.viewport_size().width));
         let selected = self.panel.selected_index();
         let profile = window_profile(&self.state, &self.window_id);
         let rows: Vec<AnyElement> = self
@@ -536,7 +549,7 @@ impl Render for LittleSearchView {
             .iter()
             .take(SUGGESTION_LIMIT)
             .enumerate()
-            .map(|(index, s)| self.row(index, s, index == selected, &profile, cx))
+            .map(|(index, s)| self.row(index, s, index == selected, &profile, panel, cx))
             .collect();
         let list = (!rows.is_empty()).then(|| {
             div()
@@ -583,7 +596,7 @@ impl Render for LittleSearchView {
             )
             .child(
                 p.command_panel("little-search-card", ardia_theme::tokens::radius::panel())
-                    .w(px(BAR_WIDTH))
+                    .w(px(panel))
                     .max_h_full()
                     .flex()
                     .flex_col()

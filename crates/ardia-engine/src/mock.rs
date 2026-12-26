@@ -131,6 +131,7 @@ struct MockState {
     pip_close_pauses_video: bool,
     forced_adoptions: HashMap<EngineTabId, Adoption>,
     held_closes: HashSet<EngineTabId>,
+    going_tabs: HashSet<EngineTabId>,
     held_window_closes: HashSet<EngineWindowId>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
@@ -1648,6 +1649,13 @@ impl BrowserEngine for MockBrowserEngine {
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();
+                    if tabs.iter().any(|tab| state.held_closes.contains(tab)) {
+                        state.calls.push(MockCall::Window(window, command));
+                        drop(state);
+                        self.bus
+                            .publish(EngineEvent::WindowCloseCancelled { window });
+                        return Ok(());
+                    }
                     let asking = tabs.iter().copied().find(|tab| {
                         state
                             .tabs
@@ -1942,7 +1950,11 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
-        Ok(self.state.lock().tab(tab)?.info.clone())
+        let mut state = self.state.lock();
+        if state.going_tabs.contains(&tab) {
+            return Err(EngineError::UnknownTab(tab));
+        }
+        Ok(state.tab(tab)?.info.clone())
     }
 
     fn native_view_handle(&self, tab: EngineTabId) -> EngineResult<NativeView> {
@@ -2054,6 +2066,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
+                TabCommand::CloseNow if state.held_closes.contains(&tab) => {
+                    state.going_tabs.insert(tab);
+                }
                 TabCommand::Close | TabCommand::CloseNow if state.closes_after_answer(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {

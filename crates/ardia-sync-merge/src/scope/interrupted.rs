@@ -6,8 +6,7 @@ pub(super) type Replaced = HashMap<String, Option<SyncRecord>>;
 const MOST_INTERRUPTIONS: u32 = 3;
 
 pub(super) struct Lost {
-    checked: Millis,
-    waited: Millis,
+    since: Millis,
     place: Place,
 }
 
@@ -94,7 +93,7 @@ pub(super) fn merge_or_undo(
     transport: &dyn Transport,
     scope: &str,
     overview: Overview,
-    now: Millis,
+    options: &ScopeOptions,
 ) -> Result<Merged, TransportError> {
     if overview.too_much_at_once.is_empty() {
         let merged = merge_all(state, clock, transport, scope, overview)?;
@@ -111,11 +110,8 @@ pub(super) fn merge_or_undo(
         before.put_back(state);
         state.runtime.interruptions += 1;
         for (id, place) in backlog {
-            let lost = Lost {
-                checked: now,
-                waited: 0,
-                place,
-            };
+            let since = (options.through_sleep)();
+            let lost = Lost { since, place };
             state.runtime.lost.entry(id).or_insert(lost);
         }
     } else {
@@ -142,22 +138,16 @@ impl ScopeState {
         !self.runtime.lost.is_empty()
     }
 
-    pub(super) fn count_waiting(&mut self, now: Millis) {
-        for file in self.runtime.lost.values_mut() {
-            file.waited += now.saturating_sub(file.checked).max(0);
-            file.checked = now;
-        }
-    }
-
-    pub(super) fn forget_found_files(&mut self, read: &[String], give_up: Millis) {
+    pub(super) fn forget_found_files(&mut self, read: &[String], options: &ScopeOptions) {
         let mut lost = std::mem::take(&mut self.runtime.lost);
         if lost.is_empty() {
             return;
         }
+        let now = (options.through_sleep)();
         let read: HashSet<&String> = read.iter().collect();
         lost.retain(|id, file| {
             let found = read.contains(id) || file.place.is_merged(self);
-            !found && file.waited <= give_up
+            !found && now.saturating_sub(file.since) <= options.damaged_give_up
         });
         self.runtime.lost = lost;
     }

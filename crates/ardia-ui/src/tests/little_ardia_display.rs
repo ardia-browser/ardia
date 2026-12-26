@@ -11,7 +11,9 @@ use gpui::{
 
 use super::support::{AnyWindow, Browser};
 use crate::keybindings::page_keyboard::set_page_keyboard_owner;
-use crate::little_search::{FROM_TOP, SHADOW_ROOM, placed_origin};
+use crate::little_search::{
+    BAR_WIDTH, FROM_TOP, LIST_PADDING, SHADOW_ROOM, panel_width, placed_origin, window_size,
+};
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
@@ -110,6 +112,71 @@ fn every_suggestion_can_be_reached_on_a_display_lower_than_the_search_bar(cx: &m
     let field = row(&mut search, "little-search-input");
     assert!(field.top() >= crate::scale::px(SHADOW_ROOM));
     assert!(row(&mut search, "little-search-row-0").top() < field.bottom());
+}
+
+#[gpui::test]
+fn the_search_bar_shrinks_only_on_a_display_narrower_than_its_window(cx: &mut TestAppContext) {
+    let mut id = 1;
+    for scale in [1.0, 1.25, 1.5] {
+        let browser = Browser::open_with(cx, |host| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
+                from_sync: false,
+            });
+        });
+        let long = "a-long-address-".repeat(12);
+        browser.new_tab(cx, &format!("https://sample.example/{long}"));
+        let [whole, _] = window_size(scale as f32);
+        for width in [420., 640., 800., whole - 1., whole, whole + 1., 1920.] {
+            id += 1;
+            let left = 4000. * id as f32;
+            let display = Bounds::new(point(px(left), px(0.)), size(px(width), px(1000.)));
+            cx.simulate_display_beside(DisplayId::new(id), display);
+            cx.simulate_pointer_position(DisplayId::new(id), display.center());
+            browser.visual(cx).deactivate_window();
+            let search = cx
+                .update(|cx| crate::little_search::open(browser.host.clone(), true, cx))
+                .expect("the search bar opens");
+            let (shown_on, bounds) = place(search, cx);
+            let case = format!("{width} wide at scale {scale}");
+            assert_eq!(shown_on, Some(DisplayId::new(id)), "{case}");
+            assert_eq!(f32::from(bounds.size.width), whole.min(width), "{case}");
+            assert_eq!(bounds.center().x, display.center().x, "{case}");
+
+            let mut visual = VisualTestContext::from_window(search, cx);
+            visual.simulate_input("sample");
+            visual.run_until_parked();
+            let drawn = |visual: &mut VisualTestContext, selector: &'static str| {
+                visual.debug_bounds(selector).expect("it is drawn")
+            };
+            let row = drawn(&mut visual, "little-search-row-0");
+            let inset = f32::from(crate::scale::px(SHADOW_ROOM + LIST_PADDING));
+            let right = f32::from(bounds.size.width) - inset;
+            let sides = [
+                f32::from(row.left()) - inset,
+                f32::from(row.right()) - right,
+            ];
+            assert!(sides.iter().all(|off| off.abs() < 1.6), "{case}: {sides:?}");
+            for inner in ["little-search-title-0", "little-search-input"] {
+                assert!(drawn(&mut visual, inner).right() <= row.right(), "{case}");
+            }
+            if width >= whole {
+                let bar = f32::from(crate::scale::px(BAR_WIDTH - 2. * LIST_PADDING));
+                assert!((f32::from(row.size.width) - bar).abs() < 2.6, "{case}");
+            }
+            visual.update(|window, _| window.remove_window());
+        }
+    }
+}
+
+#[test]
+fn the_search_panel_ignores_a_rounded_window_and_never_turns_inside_out() {
+    let whole = BAR_WIDTH + 2. * SHADOW_ROOM;
+    for window in [whole + 900., whole, whole - 0.7] {
+        assert_eq!(panel_width(window), BAR_WIDTH, "{window}");
+    }
+    assert_eq!(panel_width(whole - 163.), BAR_WIDTH - 163.);
+    assert_eq!(panel_width(10.), 0.);
 }
 
 #[gpui::test]

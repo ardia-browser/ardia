@@ -433,7 +433,7 @@ impl AppCoordinator {
         bridge.webkit.reported_urls.remove(tab);
         bridge.webkit.webkit_sites.remove(tab);
         bridge.clear_tab_icon(tab);
-        bridge.take_theme_stale(tab);
+        bridge.leave_page_theme(tab);
         drop(bridge);
         self.clear_recorded_visit(tab);
         self.mark_dirty();
@@ -491,7 +491,8 @@ impl AppCoordinator {
                 .collect()
         };
         for tab in gone {
-            self.close_webkit_page(&tab);
+            self.forget_webkit_page(&tab);
+            self.leave_webkit_page(&tab);
             let mut bridge = self.bridge.lock();
             bridge.webkit.offers.remove(&tab);
             bridge.webkit.pending_moves.remove(&tab);

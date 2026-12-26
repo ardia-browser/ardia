@@ -220,6 +220,7 @@ pub struct X11ClientState {
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     last_active_window: Option<xproto::Window>,
     fast_front_window: crate::fast::x11_unfocused_open::FrontWindow,
+    fast_last_press: crate::fast::x11_opening_press::LastPress,
     floating_windows: HashSet<xproto::Window>,
     lifted_family: HashSet<xproto::Window>,
     family_windows: HashMap<xproto::Window, bool>,
@@ -630,6 +631,7 @@ impl X11Connection {
                 keyboard_focused_window: None,
                 last_active_window: None,
                 fast_front_window: Default::default(),
+                fast_last_press: Default::default(),
                 floating_windows: HashSet::default(),
                 lifted_family: HashSet::default(),
                 family_windows: HashMap::default(),
@@ -888,6 +890,7 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                state.fast_last_press.heard(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -944,13 +947,7 @@ impl X11Client {
                     .get(&x_window)
                     .map(|window| window.window.clone());
                 if let Some(window) = window {
-                    window.refresh(RequestFrameOptions {
-                        require_presentation: true,
-                        force_render: false,
-                        signal_at: PlatformFrameSignal::capture(Instant::now),
-                        signal_source: FrameRequestSource::NativeCallback,
-                        target_presented_at: None,
-                    });
+                    window.present_exposed();
                 }
             }
         }
@@ -1032,6 +1029,30 @@ impl X11Client {
             let id = window.native_views.id_for_view(view)?;
             Some((window, id))
         })
+    }
+
+    fn page_crossed(&self, crossing: &xproto::EnterNotifyEvent, entered: bool) {
+        if crossing.detail == xproto::NotifyDetail::INFERIOR {
+            return;
+        }
+        let windows = self
+            .0
+            .borrow()
+            .windows
+            .values()
+            .map(|window_ref| window_ref.window.clone())
+            .collect::<Vec<_>>();
+        let page = windows.into_iter().find_map(|window| {
+            let id = window.native_views.id_for_container(crossing.event)?;
+            Some((window, id))
+        });
+        if let Some((window, id)) = page {
+            window.handle_input(PlatformInput::NativeViewPointer(
+                gpui::NativeViewPointerEvent {
+                    page: entered.then_some(gpui::HoveredPage::View(id)),
+                },
+            ));
+        }
     }
 
     fn page_click_owner(
@@ -1200,6 +1221,8 @@ impl X11Client {
             window.native_views.pointer_crossed();
         }
         match event {
+            Event::EnterNotify(crossing) => self.page_crossed(&crossing, true),
+            Event::LeaveNotify(crossing) => self.page_crossed(&crossing, false),
             Event::DestroyNotify(event) => {
                 if let Some((window, _)) = self.native_view_owner(event.window) {
                     window.native_views.view_destroyed(event.window);
@@ -1218,6 +1241,7 @@ impl X11Client {
             Event::UnmapNotify(event) => {
                 if let Some(window) = self.get_window(event.window) {
                     crate::fast::x11_window_move::unmapped(&window);
+                    window.native_views.window_mapped(false);
                 }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
@@ -1226,6 +1250,9 @@ impl X11Client {
                 handle_visibility_changed(state, event.window);
             }
             Event::MapNotify(event) => {
+                if let Some(window) = self.get_window(event.window) {
+                    window.native_views.window_mapped(true);
+                }
                 let mut state = self.0.borrow_mut();
                 if let Some(window_ref) = state.windows.get_mut(&event.window) {
                     window_ref.is_mapped = true;
@@ -2271,8 +2298,17 @@ impl X11Client {
         };
 
         let mut front = state.fast_front_window;
-        window.0.state.borrow_mut().fast_unfocused_open =
-            front.opening(x_window, opening, |window| state.is_shown(window));
+        let hears_every_press = state
+            .keyboard_focused_window
+            .and_then(|focused| state.windows.get(&focused))
+            .filter(|focused| !focused.window.native_views.has_views())
+            .map(|focused| focused.window.x_window);
+        {
+            let mut opened = window.0.state.borrow_mut();
+            opened.fast_unfocused_open =
+                front.opening(x_window, opening, |window| state.is_shown(window));
+            opened.fast_opening_press = state.fast_last_press.opening(opening, hears_every_press);
+        }
         state.fast_front_window = front;
         state.windows.insert(x_window, window_ref);
         Ok(Box::new(window))
@@ -2352,9 +2388,9 @@ impl X11Client {
             .log_with_level(log::Level::Debug);
     }
 
-    pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+    pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) -> bool {
         let mut state = self.0.borrow_mut();
-        state
+        let written = state
             .clipboard
             .set(
                 &item,
@@ -2362,8 +2398,12 @@ impl X11Client {
                 clipboard::WaitConfig::None,
             )
             .context("X11: Failed to write to clipboard (clipboard)")
-            .log_with_level(log::Level::Debug);
-        state.clipboard_item.replace(item);
+            .log_with_level(log::Level::Debug)
+            .is_some();
+        if written {
+            state.clipboard_item.replace(item);
+        }
+        written
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
@@ -2442,16 +2482,20 @@ impl X11Client {
         Some(handles)
     }
 
+    fn focused_window(&self) -> Option<X11WindowStatePtr> {
+        let focused = self.0.borrow().keyboard_focused_window?;
+        self.get_window(focused)
+    }
+
     pub(crate) fn window_identifier(
         &self,
     ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        let state = self.0.borrow();
-        state
-            .keyboard_focused_window
-            .and_then(|focused_window| state.windows.get(&focused_window))
-            .map(|window| window.window.x_window as u64)
-            .map(|x_window| std::future::ready(Some(WindowIdentifier::from_xid(x_window))))
-            .unwrap_or(std::future::ready(None))
+        let owner = self.focused_window().map(|window| window.x_window as u64);
+        std::future::ready(owner.map(WindowIdentifier::from_xid))
+    }
+
+    pub(crate) fn picker_opened(&self) -> Option<crate::linux::open_pickers::OpenPicker> {
+        Some(self.focused_window()?.pickers.opened())
     }
 }
 
@@ -2513,14 +2557,14 @@ impl X11ClientState {
                 });
             }
             (true, None) => {
-                let Some(screen_resources) = get_reply(
+                let (crtcs, modes) = get_reply(
                     || "Failed to get screen resources",
                     self.xcb_connection
                         .randr_get_screen_resources_current(x_window),
                 )
-                .log_err() else {
-                    return;
-                };
+                .log_err()
+                .map(|resources| (resources.crtcs, resources.modes))
+                .unwrap_or_default();
 
                 let window_center = self
                     .xcb_connection
@@ -2544,7 +2588,7 @@ impl X11ClientState {
                     });
                 let mut containing_rate = None;
                 let mut fastest_rate = None;
-                for crtc in &screen_resources.crtcs {
+                for crtc in &crtcs {
                     let Some(crtc_info) = self
                         .xcb_connection
                         .randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME)
@@ -2556,11 +2600,7 @@ impl X11ClientState {
                     if crtc_info.mode == 0 || crtc_info.width == 0 || crtc_info.height == 0 {
                         continue;
                     }
-                    let Some(mode_info) = screen_resources
-                        .modes
-                        .iter()
-                        .find(|m| m.id == crtc_info.mode)
-                    else {
+                    let Some(mode_info) = modes.iter().find(|m| m.id == crtc_info.mode) else {
                         continue;
                     };
                     let rate = mode_refresh_rate(mode_info);

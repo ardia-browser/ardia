@@ -33,6 +33,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
+use crate::linux::open_pickers::OpenPickers;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{
     Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
@@ -604,6 +605,7 @@ pub struct WaylandWindowStatePtr {
     frame_callbacks: Rc<RefCell<FrameCallbacks<wl_callback::WlCallback>>>,
     frame_ping: Ping,
     native_views: Rc<super::WaylandNativeViews>,
+    pub(crate) pickers: OpenPickers,
 }
 
 impl WaylandWindowState {
@@ -1293,6 +1295,7 @@ impl WaylandWindow {
             frame_callbacks: Rc::default(),
             frame_ping,
             native_views,
+            pickers: OpenPickers::default(),
         });
         this.0.native_views.set_page_committed(Box::new({
             let frame_loop = Rc::downgrade(&this.0.frame_loop);
@@ -2378,6 +2381,10 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn has_native_dialog(&self) -> bool {
+        self.0.pickers.any()
+    }
+
     fn map_window(&mut self) -> anyhow::Result<()> {
         self.borrow().surface.commit();
         Ok(())

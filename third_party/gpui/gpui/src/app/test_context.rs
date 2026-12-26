@@ -398,7 +398,12 @@ impl TestAppContext {
 
     /// Simulates writing to the platform clipboard
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.test_platform.write_to_clipboard(item)
+        self.test_platform.write_to_clipboard(item);
+    }
+
+    #[allow(missing_docs)]
+    pub fn simulate_clipboard_refusing_writes(&self, refuses: bool) {
+        self.test_platform.clipboard_refuses.set(refuses);
     }
 
     /// Simulates reading from the platform clipboard.

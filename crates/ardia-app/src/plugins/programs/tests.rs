@@ -1100,6 +1100,17 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
 }
 
 #[cfg(windows)]
+struct StoppedOnDrop(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for StoppedOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
 #[test]
 fn every_command_started_while_its_plugin_updates_runs() {
     use parking_lot::Mutex;
@@ -1129,19 +1140,20 @@ fn every_command_started_while_its_plugin_updates_runs() {
     let said: [Mutex<Vec<String>>; READERS] = Default::default();
     let mut updates = 0;
     std::thread::scope(|scope| {
+        let mut readers = Vec::new();
         for lines in &said {
-            let mut reader = std::process::Command::new("cmd")
+            let reader = std::process::Command::new("cmd")
                 .args(["/D", "/C"])
                 .arg(runnable_path(&started))
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .unwrap();
+            readers.push(StoppedOnDrop(reader));
+            let output = readers.last_mut().unwrap().0.stdout.take().unwrap();
             scope.spawn(move || {
-                let output = std::io::BufReader::new(reader.stdout.take().unwrap());
-                for line in output.lines() {
+                for line in std::io::BufReader::new(output).lines() {
                     lines.lock().push(line.unwrap().trim().to_owned());
                 }
-                reader.wait().unwrap();
             });
         }
         let ran_during_updates = |lines: &Mutex<Vec<String>>| {
@@ -1155,6 +1167,9 @@ fn every_command_started_while_its_plugin_updates_runs() {
             swapped = pointer::swap(&store, CURRENT, &versions[updates % 2]);
         }
         std::fs::write(&stop, "").unwrap();
+        for reader in &mut readers {
+            reader.0.wait().unwrap();
+        }
         assert!(swapped);
     });
     let said: Vec<String> = said.into_iter().flat_map(Mutex::into_inner).collect();

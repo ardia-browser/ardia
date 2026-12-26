@@ -174,20 +174,30 @@ fn a_pointer_changes_in_one_step_and_never_leaves_its_name() {
 #[cfg(windows)]
 #[test]
 fn a_reader_never_puts_two_versions_together() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const UPDATES: usize = 4000;
+    const READS: usize = 100;
+    const MOST_UPDATES: usize = 100_000;
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let versions = [("1", 40), ("2", 90), ("3", 64)].map(|(digit, length)| digit.repeat(length));
     assert!(pointer::swap(&root, "current", &versions[0]));
     let updating = AtomicBool::new(true);
+    let reads = [(); 4].map(|()| AtomicUsize::new(0));
+    let all_read = || {
+        reads
+            .iter()
+            .all(|reads| reads.load(Ordering::Acquire) >= READS)
+    };
     let torn = std::thread::scope(|scope| {
-        let readers = [(); 4].map(|()| {
-            scope.spawn(|| {
+        let readers = reads.each_ref().map(|reads| {
+            let (root, versions, updating) = (&root, &versions, &updating);
+            scope.spawn(move || {
                 let mut torn = Vec::new();
                 while updating.load(Ordering::Acquire) {
-                    let read = pointer::read(&root, "current");
+                    let read = pointer::read(root, "current");
+                    reads.fetch_add(1, Ordering::Release);
                     if !read.as_ref().is_some_and(|read| versions.contains(read)) {
                         torn.push(read);
                     }
@@ -195,10 +205,13 @@ fn a_reader_never_puts_two_versions_together() {
                 torn
             })
         });
-        let swapped =
-            (1..=UPDATES).all(|update| pointer::swap(&root, "current", &versions[update % 3]));
+        let swapped = (1..=MOST_UPDATES)
+            .take_while(|update| *update <= UPDATES || !all_read())
+            .all(|update| pointer::swap(&root, "current", &versions[update % 3]));
+        let read_during_updates = all_read();
         updating.store(false, Ordering::Release);
         assert!(swapped);
+        assert!(read_during_updates, "a reader hardly read: {reads:?}");
         readers.map(|reader| reader.join().unwrap()).concat()
     });
     assert!(

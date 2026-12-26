@@ -23,6 +23,7 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import interruptible
 import runtime_files
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -1203,4 +1204,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    interruptible.run(main)

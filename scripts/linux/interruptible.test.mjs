@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { endGroup } from "../lib/end-group.mjs";
@@ -11,6 +12,16 @@ import { isAlive } from "../lib/pid.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const skip = process.platform === "win32";
+
+function isRunning(pid) {
+  if (process.platform !== "linux") return isAlive(pid);
+  try {
+    return !/\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+    throw error;
+  }
+}
 
 const RUNNER = `
 import importlib.machinery, importlib.util, os, pathlib, signal, subprocess, sys, tempfile, threading, time
@@ -85,7 +96,7 @@ async function interrupted(t, body, { jobs = 1, wakes = false, prepare = () => {
   const closed = once(run, "close");
   const [, signal] = await once(run, "exit");
   clearTimeout(late);
-  const alive = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name) && isAlive(Number(name)));
+  const alive = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name) && isRunning(name));
   await endGroup(run);
   await closed;
   assert.equal(signal, "SIGINT", output);
@@ -194,6 +205,68 @@ for (const [name, body] of Object.entries(WORK_IN_PYTHON))
   test(`Ctrl-C ends the script while ${name}`, { skip }, async (t) => {
     await interrupted(t, body);
   });
+
+const STAYS = 'trap "" TERM; echo $$ > "$1/$$"; while :; do sleep 0.1; done';
+const ORPHANS = {
+  "whose builder Python killed first": `
+subprocess.run(["sh", "-c", 'sh "$1" "$2" & wait', "sh", str(tmp / "stays"), str(busy)])`,
+  "that a builder started after it was told to stop": `
+builder = """trap 'sh "$1" "$2" & exit' TERM; echo $$ > "$2/$$"; while :; do sleep 0.05; done"""
+interruptible.at_once(lambda _: subprocess.run(["sh", "-c", builder, "sh", str(tmp / "stays"), str(busy)]), [1], 1)`,
+  "whose builder ended just before it could be stopped": `
+listing, ended = interruptible.processes, threading.Event()
+def processes():
+    listed = listing()
+    (tmp / "end").touch()
+    ended.wait()
+    return listed
+interruptible.processes = processes
+def job(_):
+    subprocess.run(["sh", "-c", 'echo $$ > "$2/$$"; while [ ! -e "$3" ]; do sleep 0.05; done; sh "$1" "$2" & exit', "sh", str(tmp / "stays"), str(busy), str(tmp / "end")])
+    while len(list(busy.iterdir())) < 2:
+        time.sleep(0.01)
+    ended.set()
+interruptible.at_once(job, [1], 1)`,
+};
+
+for (const [name, body] of Object.entries(ORPHANS))
+  test(`a SIGINT sent only to Python stops a child ${name}`, { skip: process.platform !== "linux" }, async (t) => {
+    await interrupted(t, `interruptible.STOP_SECONDS = 2\n(tmp / "stays").write_text('${STAYS}')\n${body.trim()}`, { wakes: true });
+  });
+
+test("a SIGINT sent only to linux_formats.py stops what its builder started", { skip: process.platform !== "linux" }, async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "interruptible-"));
+  program(tmp, "flatpak", "sleep 40 2>/dev/null & echo $! >&2; wait");
+  const run = spawn("python3", ["-I", join(root, "scripts/linux/linux_formats.py"), "bundle-flatpak", "--repo", join(tmp, "repo"), "--destination", join(tmp, "a.flatpak")], { env: { ...process.env, ARDIA_FLATPAK_PARALLEL_XZ: "", PATH: `${join(tmp, "bin")}:${process.env.PATH}` }, detached: true, stdio: ["ignore", "ignore", "pipe"] });
+  t.after(async () => {
+    await endGroup(run);
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  const exited = once(run, "exit");
+  const late = setTimeout(() => endGroup(run), 20_000);
+  const { value: child } = await createInterface({ input: run.stderr })[Symbol.asyncIterator]().next();
+  run.kill("SIGINT");
+  const [, signal] = await exited;
+  clearTimeout(late);
+  assert.match(child ?? "", /^\d+$/);
+  assert.equal(signal, "SIGINT");
+  assert.equal(isRunning(child), false, `${child} was left running`);
+});
+
+test("a build that can't find what to stop says so once and still ends", { skip: process.platform !== "linux" }, async (t) => {
+  const { output } = await interrupted(t, `
+import types
+interruptible.STOP_SECONDS = 1
+interruptible.ctypes.CDLL = lambda *_, **__: types.SimpleNamespace(prctl=lambda *_: -1)
+interruptible.adopt_orphans()
+os.environ["PATH"] = str(tmp / "nothing")
+try:
+    interruptible.at_once(lambda _: ((busy / "job").touch(), time.sleep(2)), [1], 1)
+except KeyboardInterrupt:
+    interruptible.stop_all(jobs=True)
+    raise`);
+  assert.match(output, /^the kernel won't hand over orphans \(.+\), so .+\nps can't start \(.+\), so .+\n$/);
+});
 
 test("Ctrl-C starts no job that was still queued", { skip }, async (t) => {
   const { tmp } = await interrupted(t, "interruptible.at_once(child, range(40), 4)", { jobs: 4 });

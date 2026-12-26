@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.time.Duration
@@ -162,6 +163,44 @@ class SearchPullTest {
     private fun assertFollowed(finger: Float, rest: Float) {
         val lost = finger - (tops.getValue("panel") - rest)
         assertTrue("the panel fell $lost behind the finger", lost in 0f..TOUCH_SLOP)
+    }
+
+    @Test
+    fun thePanelRisesToWhereTheKeyboardWillBeAndHandsOverToIt() {
+        host.keyboardRoom = 0
+        pull.open(ROOM)
+        assertEquals("it rises before the keyboard moves", ROOM, pull.heldRoom)
+        host.keyboardRoom = ROOM
+        host.settling!!.complete(Unit)
+        assertEquals("the keyboard holds it now", 0, pull.heldRoom)
+    }
+
+    @Test
+    fun thePanelComesBackDownWhenNoKeyboardCame() {
+        host.keyboardRoom = 0
+        pull.open(ROOM)
+        host.settling!!.complete(Unit)
+        assertEquals(0, pull.heldRoom)
+    }
+
+    @Test
+    fun aClosedOrFirstSearchDoesNotRiseOnItsOwn() {
+        pull.open(0)
+        assertEquals(0, pull.heldRoom)
+        pull.close()
+        pull.open(ROOM)
+        assertEquals(0, pull.heldRoom)
+    }
+
+    @Test
+    fun theRoomIsKeptPerWindowAndForgottenWhenNoKeyboardCame() {
+        val rooms = KeyboardRoom()
+        val tall = IntSize(1080, 2340)
+        rooms.settled(tall, 900)
+        assertEquals(900, rooms.expected(tall))
+        assertEquals(0, rooms.expected(IntSize(2340, 1080)))
+        rooms.forget(tall)
+        assertEquals(0, rooms.expected(tall))
     }
 
     @Test

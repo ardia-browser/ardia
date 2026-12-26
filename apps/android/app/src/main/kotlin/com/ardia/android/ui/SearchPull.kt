@@ -87,12 +87,25 @@ internal class SearchPull(private val scope: CoroutineScope, private val host: S
                 host.showKeyboard()
             }
             host.glide(offset, 0f) { offset = it }
-            if (heldRoom == 0) return@launch
-            host.keyboardBack(heldRoom)
-            val room = min(host.keyboardRoom, heldRoom)
-            if (room < heldRoom) host.glide(heldRoom.toFloat(), room.toFloat()) { heldRoom = it.roundToInt() }
-            heldRoom = 0
+            handOverToKeyboard()
         }
+    }
+
+    fun open(room: Int) {
+        if (closed || room == 0) return
+        returning?.cancel()
+        returning = scope.launch {
+            host.glide(host.keyboardRoom.toFloat(), room.toFloat()) { heldRoom = it.roundToInt() }
+            handOverToKeyboard()
+        }
+    }
+
+    private suspend fun handOverToKeyboard() {
+        if (heldRoom == 0) return
+        host.keyboardBack(heldRoom)
+        val room = min(host.keyboardRoom, heldRoom)
+        if (room < heldRoom) host.glide(heldRoom.toFloat(), room.toFloat()) { heldRoom = it.roundToInt() }
+        heldRoom = 0
     }
 
     fun close() {

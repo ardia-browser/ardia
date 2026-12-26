@@ -594,6 +594,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         Default::default()
     }
 
+    fn space_switches(&self) -> u64 {
+        0
+    }
+
     fn window_transitions(&self, _window_id: &WindowId) -> u64 {
         0
     }

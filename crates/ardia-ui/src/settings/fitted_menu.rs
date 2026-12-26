@@ -383,6 +383,7 @@ struct OpenMenu {
     focus: FocusHandle,
     previous: Option<FocusHandle>,
     scroll: MenuScroll,
+    parent_scroll: MenuScroll,
     active: Option<usize>,
 }
 
@@ -430,6 +431,7 @@ impl Popup {
                 focus: focus.clone(),
                 previous,
                 scroll: MenuScroll::default(),
+                parent_scroll: MenuScroll::default(),
                 active: None,
             });
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -449,8 +451,11 @@ impl Popup {
             }
             MenuEvent::Pick(index) => {
                 if menu.submenu.is_some() && index == 0 {
-                    menu.submenu = None;
-                    menu.active = None;
+                    let above = &menu.items[..menu.submenu.take().unwrap_or(0)];
+                    let row = above.iter().filter(|i| !i.separator).count();
+                    menu.active = Some(row);
+                    menu.scroll = std::mem::take(&mut menu.parent_scroll);
+                    menu.scroll.rows.scroll_to_item(row);
                     return;
                 }
                 let items = menu
@@ -470,7 +475,7 @@ impl Popup {
                 if !item.children.is_empty() {
                     menu.submenu = Some(slot);
                     menu.active = None;
-                    menu.scroll = MenuScroll::default();
+                    menu.parent_scroll = std::mem::take(&mut menu.scroll);
                     return;
                 }
                 Some(item.id.clone())

@@ -449,6 +449,63 @@ fn the_separator_alone_never_pulls_the_list_back(cx: &mut TestAppContext, scale:
     crate::scale::set(1.);
 }
 
+#[gpui::test]
+fn leaving_a_submenu_shows_the_row_it_came_from(cx: &mut TestAppContext) {
+    let (host, handle) = opened(cx, 720., 480.);
+    set(&host, cx, "interfaceScale", 1.5.into());
+    let trigger = Bounds::new(gpui::point(px(500.), px(100.)), size(px(60.), px(24.)));
+    handle
+        .update(cx, |view, window, cx| {
+            let p = view.look.p;
+            let popup = view.popup.clone();
+            let row = |id: String| NativeMenuItem::new(&id, id.clone(), "");
+            let mut items: Vec<_> = (0..20).map(|n| row(format!("row{n}"))).collect();
+            let mut colors: Vec<_> = (0..30).map(|n| row(format!("color{n}"))).collect();
+            colors[29].checked = true;
+            items.extend([
+                NativeMenuItem::separator(),
+                row("color".into()).children(colors),
+                row("last".into()),
+            ]);
+            drop(crate::settings::fitted_menu::Popup::show(
+                &popup, &*host, items, trigger, p, window, cx,
+            ));
+        })
+        .expect("open");
+    cx.run_until_parked();
+    let rows = |cx: &mut TestAppContext| {
+        let popup = handle.update(cx, |view, _, _| view.popup.clone());
+        popup
+            .expect("open")
+            .read_with(cx, |popup, _| popup.rows().expect("a menu"))
+    };
+    let in_view = |cx: &mut TestAppContext, selector| {
+        let list = rows(cx).bounds();
+        let row = bounds(cx, handle, selector);
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom() + px(1.),
+            "{row:?} in {list:?}"
+        );
+    };
+    let press = |cx: &mut TestAppContext, keys: &str| {
+        cx.simulate_keystrokes(handle.into(), keys);
+        cx.run_until_parked();
+    };
+    press(cx, "end up");
+    let place = rows(cx).offset().y;
+    assert!(place < px(0.), "the menu scrolls");
+    for open in ["right", "enter"] {
+        press(cx, open);
+        in_view(cx, "menu-item:color29");
+        press(cx, "left");
+        in_view(cx, "menu-item:color");
+        assert_eq!(rows(cx).offset().y, place);
+    }
+    press(cx, "enter");
+    in_view(cx, "menu-item:color29");
+    crate::scale::set(1.);
+}
+
 fn shortcut_fields(
     cx: &mut TestAppContext,
     width: f32,

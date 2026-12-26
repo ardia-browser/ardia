@@ -1,0 +1,48 @@
+name: Engine Android
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/engine-android.yml"
+      - "scripts/engine/android/**"
+      - "apps/android/engine/chromium/**"
+      - "packages/phone/android/src/main/java/com/ardia/browser/PageNavigation.java"
+      - "engine/patches/build/helium-pins.ini"
+      - "engine/patches/chromium-html-fastpath-character-references.patch"
+      - "engine/patches/chromium-regexp-interpreter-fallback.patch"
+      - "engine/patches/chromium-console-flood-limit.patch"
+      - "engine/patches/chromium-selection-direction-fast-return.patch"
+      - "engine/patches/chromium-html-fastpath-sectioning-tags.patch"
+  workflow_dispatch:
+    inputs:
+      cpu:
+        description: x64 runs the emulator test and arm64 builds the device APK
+        type: choice
+        options: [x64, arm64]
+        default: x64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-android-${{ github.ref }}-${{ inputs.cpu || 'x64' }}
+  cancel-in-progress: true
+
+jobs:
+  chromium:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.ENGINE_CI_ENABLED == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: blacksmith-32vcpu-ubuntu-2404
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Allow emulator acceleration
+        if: inputs.cpu != 'arm64'
+        run: sudo chown "$(id -u)" /dev/kvm
+      - name: Build Chromium with Android navigation
+        env:
+          CPU: ${{ inputs.cpu || 'x64' }}
+        run: scripts/agent/locked chromium -- scripts/engine/android/build.sh "$CPU"

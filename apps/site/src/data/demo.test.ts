@@ -69,6 +69,39 @@ test("a click waiting on the demo outlasts the demo's own time limit", () => {
   assert.match(script, /addEventListener\("load", \(\) => \{\s*onLoad\(\);\s*setTimeout\([^;]*STILL_LIMIT_MS\);/);
 });
 
+test("an embedded demo cannot take focus before it starts and becomes interactive when it settles", () => {
+  const { html } = readDemoSpec();
+  const setup = html.match(/const params = new URLSearchParams.*?(?=      const frame =)/s)?.[0];
+  const settlement = html.match(/const markReady = .*?(?=      const markEngaged =)/s)?.[0];
+  assert.ok(setup && settlement);
+
+  const start = (search: string) => {
+    const body = { inert: false };
+    const settle = runInNewContext(`(() => {
+      ${setup}
+      let reportedReady = false, reportedError = false;
+      const readyTimer = 0;
+      ${settlement}
+      return { markReady, markError };
+    })()`, {
+      URLSearchParams, location: { search }, document: { body, documentElement: { classList: { add() {} } } },
+      window: {}, performance: { now: () => 0 }, started: 0, status: {},
+      loading: { classList: { add() {} } },
+      clearTimeout() {}, setTimeout() {}, reportLayout() {}, notifyParent() {},
+    });
+    return { body, ...settle };
+  };
+
+  const loaded = start("?embed");
+  assert.equal(loaded.body.inert, true);
+  loaded.markReady();
+  assert.equal(loaded.body.inert, false);
+  const failed = start("?embed");
+  failed.markError("Demo could not start");
+  assert.equal(failed.body.inert, false);
+  for (const search of ["", "?embed=0"]) assert.equal(start(search).body.inert, false);
+});
+
 function clickLight(light: string, { embedded = false, canGoBack = false, navigationApi = true } = {}) {
   const handler = readDemoSpec().html.match(/lights\.addEventListener\("click", (event => \{.*?\n {6}\})\);/s)?.[1];
   assert.ok(handler, "index.html must handle clicks on the traffic lights");

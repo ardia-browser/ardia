@@ -183,6 +183,7 @@
       const embedded = params.has("embed") && params.get("embed") !== "0";
       const sidebarAddress = embedded && params.get("address") === "sidebar";
       if (embedded) document.documentElement.classList.add("embed");
+      document.body.inert = embedded;
 
       const frame = document.getElementById("window");
       const lights = document.getElementById("lights");
@@ -335,6 +336,7 @@
         if (reportedReady) return;
         reportedReady = true;
         clearTimeout(readyTimer);
+        document.body.inert = false;
         window.__ardiaDemoReadyMs = Math.round(performance.now() - started);
         loading.classList.add("hidden");
         setTimeout(() => loading.remove(), 250);
@@ -346,6 +348,7 @@
         if (reportedReady || reportedError) return;
         reportedError = true;
         clearTimeout(readyTimer);
+        document.body.inert = false;
         status.textContent = "Failed to start: " + message;
         notifyParent({ type: "ardia-demo:error", message });
       };

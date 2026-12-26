@@ -4,7 +4,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::json::Fields;
-use crate::tabs::Tab;
+use crate::tabs::{Tab, TabSnapshot};
 
 const OPENED_HERE: &str = "openedHere";
 
@@ -37,6 +37,19 @@ fn same_file(one: &str, other: &str) -> bool {
     path(one).is_some_and(|one| path(other) == Some(one))
 }
 
+fn take_address(url: &mut String, extra: &mut Fields, address: &str) {
+    if extra.contains_key(OPENED_HERE) && !same_file(url, address) {
+        extra.shift_remove(OPENED_HERE);
+    }
+    address.clone_into(url);
+}
+
+impl TabSnapshot {
+    pub(crate) fn take_address(&mut self, address: &str) {
+        take_address(&mut self.url, &mut self.extra, address);
+    }
+}
+
 impl Tab {
     pub fn opened_here(&self) -> bool {
         let opened = self.extra.get(OPENED_HERE).and_then(Value::as_str);
@@ -48,12 +61,21 @@ impl Tab {
         if OPENING.with_borrow(here) {
             self.extra
                 .insert(OPENED_HERE.to_owned(), Value::from(address));
+        } else if !same_file(&self.url, address) {
+            self.extra.shift_remove(OPENED_HERE);
         }
     }
 
-    pub(crate) fn opened_here_field(&self) -> Fields {
+    pub(crate) fn take_address(&mut self, address: &str) {
+        take_address(&mut self.url, &mut self.extra, address);
+    }
+
+    pub(crate) fn opened_here_field(&self, address: &str) -> Fields {
         let mut kept = Fields::new();
-        if let Some(opened) = self.extra.get(OPENED_HERE) {
+        if self.opened_here()
+            && same_file(&self.url, address)
+            && let Some(opened) = self.extra.get(OPENED_HERE)
+        {
             kept.insert(OPENED_HERE.to_owned(), opened.clone());
         }
         kept
@@ -145,6 +167,59 @@ mod tests {
             loads(&store, &tab, address);
             assert_eq!(opened_here(&store, &tab), expected, "{address}");
         }
+    }
+
+    #[test]
+    fn an_address_from_sync_or_a_pin_never_brings_back_what_was_opened() {
+        let file_opened_then = |address: &str| {
+            let (store, window) = browser();
+            let tab = opening_here(&[FILE.to_owned()], || open(&store, &window, FILE));
+            loads(&store, &tab, address);
+            (store, tab)
+        };
+        let web = "https://example.com/";
+        let (store, tab) = file_opened_then(web);
+        let mut synced = (*store.snapshot().tabs[&tab]).clone();
+        synced.replace_synced_url(FILE);
+        assert_eq!(synced.url, FILE);
+        assert!(!synced.opened_here());
+
+        let (store, tab) = file_opened_then(FILE);
+        let mut synced = (*store.snapshot().tabs[&tab]).clone();
+        synced.replace_synced_url(FILE);
+        assert!(synced.opened_here(), "the same address changes nothing");
+        for address in [web, FILE] {
+            synced.replace_synced_url(address);
+            assert!(!synced.opened_here(), "{address}");
+        }
+
+        let (store, tab) = file_opened_then(web);
+        let mut next = (*store.snapshot()).clone();
+        let mut pinned = (*next.tabs[&tab]).clone();
+        pinned.pin = Some(crate::model::TabPin::TILE);
+        pinned.pinned_url = Some(FILE.to_owned());
+        std::sync::Arc::make_mut(&mut next.tabs).insert(tab.clone(), std::sync::Arc::new(pinned));
+        store.replace(next);
+        let pinned = std::sync::Arc::clone(&store.snapshot().tabs[&tab]);
+        let saved = serde_json::to_value(pinned.saved()).unwrap();
+        let restored: Tab = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.url, FILE);
+        assert!(!restored.opened_here(), "saving keeps the pin's address");
+        let parked = pinned.snapshot();
+        assert_eq!((parked.url.as_str(), parked.extra.len()), (FILE, 0));
+        let go_home = Action::ReturnToPinnedUrl { tab: tab.clone() };
+        store.dispatch(go_home).unwrap();
+        assert_eq!(store.snapshot().tabs[&tab].url, FILE);
+        assert!(!opened_here(&store, &tab));
+
+        let (store, tab) = file_opened_then(web);
+        let wake = Action::Navigate {
+            tab: tab.clone(),
+            input: FILE.to_owned(),
+        };
+        store.dispatch(wake).unwrap();
+        loads(&store, &tab, FILE);
+        assert!(!opened_here(&store, &tab), "nobody named this file");
     }
 
     #[test]

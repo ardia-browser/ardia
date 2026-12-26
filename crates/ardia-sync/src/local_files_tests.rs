@@ -15,6 +15,7 @@ use url::Url;
 use super::local_files::{CACHE_FOLDER, cached_blob};
 use super::profile_scope;
 use super::rebase_tests::create_profile;
+use super::sync_folder::SyncFolder;
 use super::tests::{
     Mac, add_tab, cycle, folder_files, fresh_store, open_engine, open_win, paired, tmp,
 };
@@ -84,6 +85,11 @@ impl Pair {
     fn vault(&self) -> Vault {
         let keys = self.a.engine.keys().keys().unwrap();
         Vault::new(self.folder.path(), keys, std::sync::Arc::new(PlainFolders))
+    }
+
+    fn sync_folder(&self, mac: &Mac) -> SyncFolder {
+        let path = self.folder.path().to_str().unwrap();
+        mac.engine.vault(path).unwrap()
     }
 
     fn blobs(&self) -> Vec<PathBuf> {
@@ -889,7 +895,7 @@ fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
     }
     let device = p.a.dev_id();
     let cx = p.a.engine.context(&p.a.engine.inner.lock(), &device, None);
-    let vault = p.vault();
+    let vault = p.sync_folder(&p.a);
     let files = p.a.engine.local_files(&vault);
     let mut round = super::adapters::local_files::Round::new(files);
     super::vault::FAIL_WRITES.with(|fails| fails.set(true));
@@ -906,7 +912,7 @@ fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
 }
 
 fn receive_around(p: &Pair, between: impl FnOnce()) {
-    let (device, scope, vault) = (p.b.dev_id(), scope(&p.b), p.vault());
+    let (device, scope, vault) = (p.b.dev_id(), scope(&p.b), p.sync_folder(&p.b));
     let inner = p.b.engine.inner.lock();
     let cx = p.b.engine.context(&inner, &device, None);
     let mut round = super::adapters::local_files::Round::new(p.b.engine.local_files(&vault));
@@ -1069,6 +1075,34 @@ fn a_file_pinned_in_another_profile_is_never_sent() {
 }
 
 #[test]
+fn a_quit_never_waits_for_a_local_file_in_the_sync_folder() {
+    use std::sync::atomic::Ordering;
+    let p = pair();
+    p.open(&p.file("a.pdf", PDF));
+    let engine = &p.a.engine;
+    engine.folder_patience.wait_at_quit(Duration::ZERO);
+    let vault = p.sync_folder(&p.a);
+    let files = engine.local_files(&vault);
+    let file = Url::from_file_path(p.home.path().join("a.pdf")).unwrap();
+    let scope = scope(&p.a);
+    engine.quitting.store(true, Ordering::Release);
+    assert!(files.send(&scope, file.as_str()).is_err());
+    assert!(p.blobs().is_empty());
+    engine.quitting.store(false, Ordering::Release);
+    let record = files.send(&scope, file.as_str()).unwrap();
+    assert_eq!(p.blobs().len(), 1);
+    engine.quitting.store(true, Ordering::Release);
+    assert!(matches!(
+        files.receive(&scope, &record),
+        super::local_files::Received::Waiting
+    ));
+    assert!(vault.blob_ids(&scope).is_none());
+    assert!(vault.remove_blobs(&scope, &[record.blob]).is_err());
+    assert_eq!(p.blobs().len(), 1);
+    engine.quitting.store(false, Ordering::Release);
+}
+
+#[test]
 fn files_that_couldnt_be_written_wait_behind_one_without_a_turn() {
     let p = pair();
     let mut addresses: Vec<String> = Vec::new();
@@ -1077,7 +1111,7 @@ fn files_that_couldnt_be_written_wait_behind_one_without_a_turn() {
         p.open(&file);
         addresses.push(Url::from_file_path(file).unwrap().into());
     }
-    let (device, vault) = (p.a.dev_id(), p.vault());
+    let (device, vault) = (p.a.dev_id(), p.sync_folder(&p.a));
     let send = |writes_fail: bool| {
         let inner = p.a.engine.inner.lock();
         let cx = p.a.engine.context(&inner, &device, None);

@@ -604,19 +604,21 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
 - **Sealed like everything else.** The bytes are one more `NNS1` file under the sync key, in a scope of their own
   (`files/p:<profile sync id>`), so older versions never list it. The storage service sees one more folder and the
   file's size to 1 KiB.
-- **No path leaves the device.** The record has the base name without hidden characters, never a folder or an address.
+- **The file's record has no path.** It has the base name without hidden characters, never a folder or an address.
+  A pinned tab is the exception: its `pin:t:` record still carries its whole `file:` address (#16577).
   The list of what was sent, with its addresses, stays in this device's own sync state (`localFiles`).
 - **What is sent.** PDF, PNG, JPEG, GIF, WebP, plain text and Markdown (kept as `.txt`), MP3, M4A, WAV, OGG, FLAC, MP4
-  and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle over all profiles. The file goes once, as it was
+  and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile from each computer, 4 a cycle over all profiles. The file goes once, as it was
   then; a later change to it isn't sent while its tab stays on it, unless the sealed file goes missing from the sync folder:
   then the file is sent again as it is now.
 - **Only files the person opened on this computer.** A tab can get a `file:` address from another device: a pin's address is
   taken as it comes, and undoing the pin there leaves a regular tab here. So a file is sent only from a tab that says it was
   opened here. `opening_here` in `crates/ardia-state/src/local_opens.rs` names the files being opened, and a tab that opens
   one of them keeps its address (`openedHere` in the saved tab, never synced). It counts only while the tab shows that
-  file. These name files: the file picker, files dropped on a window, files another app or the command line opens in
-  Ardia, and an address typed or pasted in full in a window's address bar, not one the bar filled in. Everything else sends nothing: synced pins and tabs, tabs from before
-  this version, Handoff, bookmarks, history and other suggestions, links in pages, plugins and scripts. Opening the file again in one of those ways
+  file, and it is gone once sync, a pin's address or another tab's page puts the tab somewhere else. These name files: the file picker, files dropped on a window, files another app or the command line opens in
+  Ardia (also with `--new-window`), and an address typed or pasted in full in a window's address bar, not one the bar filled in. Everything else sends nothing: synced pins and tabs, tabs from before
+  this version, Handoff, bookmarks, history and other suggestions, links in pages, plugins, scripts and programs that use the control socket. The socket counts only links from a connection it
+  recognises as Ardia's own, which is how a second launch hands over its files. Opening the file again in one of those ways
   sends it. Reopened and duplicated tabs keep what they had.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
   `Library` (except iCloud Drive and CloudStorage), `AppData`, everything outside the home folder that isn't another

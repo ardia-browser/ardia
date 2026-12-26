@@ -585,7 +585,7 @@ pub fn receive(
                 .map(|blob| (*blob).to_owned())
                 .chain(ledger.sent.values().map(|sent| sent.blob.clone()))
                 .collect();
-            files.vault.remove_orphans(scope, &wanted);
+            files.vault.remove_orphans(scope, wanted);
         }
     }
     keep_ledger(cx, scope, &ledger);

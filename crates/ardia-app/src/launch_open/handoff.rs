@@ -61,7 +61,8 @@ pub(crate) fn receive(app: &AppCoordinator, connection: u64, params: Value, done
             &params,
             more || params.get("continuation").is_some(),
         )?;
-        let dest = destination(connection, &params)?;
+        let mut dest = destination(connection, &params)?;
+        dest.progress.opened_here = app.control_connection_instance(connection);
         Ok((more, urls, dest))
     })();
     let (more, urls, destination) = match checked {

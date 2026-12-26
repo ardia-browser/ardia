@@ -816,6 +816,7 @@ fn a_background_launch_with_no_windows_shows_the_first_main_window_inactive() {
     app.open_launch_urls(
         &serde_json::json!({"urls": ["https://first.example/", "https://second.example/"]}),
         ardia_engine::LinkActivation::Background,
+        false,
     )
     .unwrap();
     let state = app.store.snapshot();

@@ -85,7 +85,7 @@ impl Tab {
             self.pinned_url = pin_address(&self.url);
         }
         if let Some(home) = blank_pin_home(true, &self.url, self.pinned_url.as_deref()) {
-            self.url = home;
+            self.take_address(&home);
         }
     }
 }
@@ -129,6 +129,7 @@ impl Tab {
     pub fn live_snapshot(&self) -> super::TabSnapshot {
         super::TabSnapshot {
             url: self.url.clone(),
+            extra: self.opened_here_field(&self.url),
             ..self.snapshot()
         }
     }
@@ -149,11 +150,9 @@ impl Serialize for SavedTab<'_> {
         if url == tab.url {
             return tab.serialize(serializer);
         }
-        Tab {
-            url: url.to_owned(),
-            ..tab.clone()
-        }
-        .serialize(serializer)
+        let mut saved = tab.clone();
+        saved.take_address(url);
+        saved.serialize(serializer)
     }
 }
 

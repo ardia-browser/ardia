@@ -729,6 +729,7 @@ impl CommandPanel {
         self.placement = placement;
         self.initial_text = text.to_owned();
         self.typed = text.to_owned();
+        self.own_text = None;
         self.hero_tab = None;
         self.action_window = state.focus_order.first().cloned();
         self.actions.clear();

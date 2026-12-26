@@ -382,7 +382,7 @@ impl Tx<'_> {
                 None
             };
             if let Some(home) = home {
-                t.url = home;
+                t.take_address(&home);
             }
             if let Some((title, favicon)) = seen {
                 t.title = title;
@@ -415,7 +415,7 @@ impl Tx<'_> {
         let copies: Vec<Arc<Tab>> = copies.cloned().collect();
         for copy in copies {
             let _ = self.edit_tab(&copy.id, Topics::TABS, false, |e| {
-                e.url = kept.url.clone();
+                e.take_address(&kept.url);
                 e.title = kept.title.clone();
                 e.favicon = kept.favicon.clone();
                 e.pinned_favicon = kept.pinned_favicon.clone();

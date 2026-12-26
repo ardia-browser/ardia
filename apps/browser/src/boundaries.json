@@ -2429,10 +2429,12 @@
     {
       "id": "sync-local-files:source",
       "source": "page",
-      "guard": "A tab's file: address is only a request to read that file. It is read only from a tab whose own mark names that file, and only opening a file on this computer sets the mark: the file picker, a drop, another app or the command line, or an address the person typed in full, not one the address bar filled in. Synced pins and tabs, tabs from before the mark existed, Handoff, bookmarks, suggestions, pages, plugins and scripts never set it. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
+      "guard": "A tab's file: address is only a request to read that file. It is read only from a tab whose own mark names that file and that sync, a pin or another tab hasn't moved since, and only opening a file on this computer sets the mark: the file picker, a drop, another app or the command line, or an address the person typed in full, not one the address bar filled in. Synced pins and tabs, tabs from before the mark existed, Handoff, bookmarks, suggestions, pages, plugins, scripts and programs on the control socket never set it; the socket counts only links from a connection it recognises as Ardia's own (control_connection_instance), which is how a second launch hands over its files. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
       "checks": [
         "crates/ardia-state/src/local_opens.rs#pub fn opening_here",
         "crates/ardia-state/src/local_opens.rs#pub fn opened_here",
+        "crates/ardia-state/src/local_opens.rs#an_address_from_sync_or_a_pin_never_brings_back_what_was_opened",
+        "crates/ardia-app/src/launch_open.rs#only_a_launch_counts_a_file_as_opened_here_and_a_program_does_not",
         "crates/ardia-sync/src/adapters/local_files.rs#tab.opened_here()",
         "crates/ardia-sync/src/local_files_tests.rs#a_tab_another_device_made_is_never_sent_until_the_person_opens_its_file",
         "crates/ardia-sync/src/local_files_tests.rs#a_file_tab_from_before_this_version_is_never_sent",

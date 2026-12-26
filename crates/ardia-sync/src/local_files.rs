@@ -16,14 +16,15 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::adapters::local_files::order_profiles;
-use crate::vault::{BlobRead, Vault};
+use crate::sync_folder::SyncFolder;
+use crate::vault::BlobRead;
 
 pub const CACHE_FOLDER: &str = "SyncedFiles";
 const UNUSED: &str = "unused";
 const KEPT_UNUSED: Duration = Duration::from_secs(86_400);
 
 pub struct LocalFiles<'a> {
-    pub vault: &'a Vault,
+    pub(crate) vault: &'a SyncFolder,
     pub data_dir: &'a Path,
     pub home: Option<PathBuf>,
 }
@@ -86,7 +87,7 @@ impl crate::SyncEngine {
         links
     }
 
-    pub(crate) fn local_files<'a>(&'a self, vault: &'a Vault) -> LocalFiles<'a> {
+    pub(crate) fn local_files<'a>(&'a self, vault: &'a SyncFolder) -> LocalFiles<'a> {
         #[cfg(test)]
         let home = self.hooks.lock().home.clone();
         #[cfg(not(test))]
@@ -100,7 +101,7 @@ impl crate::SyncEngine {
 }
 
 impl LocalFiles<'_> {
-    fn may_share(&self, real: &Path) -> bool {
+    fn may_share(&self, real: &Path, sync_folder: &Path) -> bool {
         let Some(home) = self
             .home
             .as_ref()
@@ -112,7 +113,8 @@ impl LocalFiles<'_> {
             real.starts_with(folder)
                 || std::fs::canonicalize(folder).is_ok_and(|folder| real.starts_with(folder))
         };
-        if inside(self.data_dir) || inside(self.vault.folder()) {
+        let synced = real.starts_with(sync_folder) || real.starts_with(self.vault.folder());
+        if synced || inside(self.data_dir) {
             return false;
         }
         let (Some(file), Some(home)) = (parts_of(real), parts_of(&home)) else {
@@ -123,7 +125,11 @@ impl LocalFiles<'_> {
         shareable_place(&file, &home)
     }
 
-    fn read_shareable(&self, url: &str) -> Result<(String, FileType, Vec<u8>), Refusal> {
+    fn read_shareable(
+        &self,
+        url: &str,
+        sync_folder: &Path,
+    ) -> Result<(String, FileType, Vec<u8>), Refusal> {
         let path = Url::parse(url)
             .ok()
             .and_then(|url| url.to_file_path().ok())
@@ -149,7 +155,8 @@ impl LocalFiles<'_> {
             return Err(Refusal::NotShareable);
         };
         let allowed = meta.is_file()
-            && opened_file::opened_path(&file).is_some_and(|real| self.may_share(&real));
+            && opened_file::opened_path(&file)
+                .is_some_and(|real| self.may_share(&real, sync_folder));
         if !allowed {
             return Err(Refusal::NotShareable);
         }
@@ -166,7 +173,8 @@ impl LocalFiles<'_> {
         if !self.vault.carries_files() {
             return Err(Refusal::TryLater);
         }
-        let (name, kind, bytes) = self.read_shareable(url)?;
+        let sync_folder = self.vault.real_folder().ok_or(Refusal::TryLater)?;
+        let (name, kind, bytes) = self.read_shareable(url, &sync_folder)?;
         let record = FileRecord {
             name,
             kind,
@@ -175,7 +183,7 @@ impl LocalFiles<'_> {
             blob: new_file_id().map_err(|_| Refusal::TryLater)?,
         };
         self.vault
-            .write_blob(scope, &record.blob, &bytes)
+            .write_blob(scope, &record.blob, bytes)
             .map_err(|_| Refusal::NotWritten)?;
         Ok(record)
     }

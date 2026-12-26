@@ -206,6 +206,8 @@ mod tests {
         let asked = Arc::new(Asked::default());
         let keys = Arc::new(SyncKeys::new(&[7; 32]));
         let vault = Vault::new(folder.path(), keys, asked.clone());
+        let patience = crate::sync_folder::FolderPatience::new(Arc::default());
+        let vault = crate::sync_folder::SyncFolder::new(vault, &patience);
         let files = crate::local_files::LocalFiles {
             vault: &vault,
             data_dir: folder.path(),

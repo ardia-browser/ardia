@@ -151,7 +151,7 @@ impl AppCoordinator {
     }
 
     pub fn open_url_at(&self, url: &str, batch: Batch) -> bool {
-        self.open_url_activated(url, batch, LinkActivation::Normal)
+        self.open_url_activated(url, batch, LinkActivation::Normal, false)
     }
 
     pub(crate) fn open_url_activated(
@@ -159,12 +159,13 @@ impl AppCoordinator {
         url: &str,
         batch: Batch,
         activation: LinkActivation,
+        opened_here: bool,
     ) -> bool {
         let arrival = crate::links::LinkArrival {
             front_incognito: crate::links::front_incognito(&self.store.snapshot()),
             activation,
             pointer: None,
-            opened_here: true,
+            opened_here,
         };
         self.open_url_seen(url, batch, arrival)
     }

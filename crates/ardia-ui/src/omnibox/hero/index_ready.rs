@@ -11,9 +11,7 @@ impl CommandPanel {
     }
 
     fn own_address(&self) -> Option<&str> {
-        self.own_text
-            .as_deref()
-            .filter(|own| *own == self.typed && *own != self.initial_text)
+        self.own_text.as_deref().filter(|own| *own == self.typed)
     }
 }
 

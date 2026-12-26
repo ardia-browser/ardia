@@ -150,7 +150,7 @@ pub fn forget_removed_pages(
         if same_entry(&home, &pin.snapshot.url) || !gone(&pin.snapshot, Millis::MAX) {
             continue;
         }
-        pin.snapshot.url = home;
+        pin.snapshot.take_address(&home);
         let home_gone = gone(&pin.snapshot, Millis::MAX);
         let tab = &mut pin.snapshot;
         let seen = history.and_then(|h| h.get(&tab.url)).filter(|_| !home_gone);

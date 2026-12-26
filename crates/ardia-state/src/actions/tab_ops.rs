@@ -816,7 +816,7 @@ impl Tx<'_> {
         };
         if let Some(t) = self.tab_mut(id) {
             t.page = TabPage::loaded_at(&home);
-            t.url = home;
+            t.take_address(&home);
         }
         Ok(())
     }

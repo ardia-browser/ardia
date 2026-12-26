@@ -1453,7 +1453,8 @@ mod tests {
                 let app = app(tabs_in_main_windows().set("switchToExistingTab", "sameWindow"));
                 let open = |links: &[&str]| {
                     let links = serde_json::json!({ "urls": links });
-                    app.open_launch_urls(&links, activation.clone()).unwrap();
+                    app.open_launch_urls(&links, activation.clone(), false)
+                        .unwrap();
                     settle(&app);
                     let state = app.store().snapshot();
                     let window = state.focus_order.first().expect("a window");

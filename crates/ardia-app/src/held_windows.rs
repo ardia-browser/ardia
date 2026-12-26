@@ -525,7 +525,11 @@ mod tests {
         let link = |launch: &Launch, activation| {
             let single = crate::links::Batch::SINGLE;
             let url = "https://link.test/";
-            assert!(launch.app.open_url_activated(url, single, activation));
+            assert!(
+                launch
+                    .app
+                    .open_url_activated(url, single, activation, false)
+            );
             settle(&launch.app);
             let state = launch.app.store().snapshot();
             let tab = state.tabs.values().find(|t| t.url == url).unwrap();

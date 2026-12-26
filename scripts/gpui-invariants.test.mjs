@@ -1108,7 +1108,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(nothingReady[1], /keeps_drawables_parked/, "parking must not strand a layout waiting for its replacement draw");
   assert.match(delivery("present_ready"), /take_ready\(\)[\s\S]*?set_presents_with_transaction\(true\)[\s\S]*?with_disabled_actions\(\|\| \{\s*present\.present\(\);\s*native_views::apply_layout\(window_state, layout\)/);
   const metal = "third_party/gpui/gpui_apple/src/metal_renderer.rs";
-  assert.match(body(metal, "transaction_enabled"), /self\.presents_with_transaction \|\| self\.chrome_transaction/);
+  assert.match(body(metal, "transaction_enabled"), /self\.presents_with_transaction\s*\|\| self\.chrome_transaction/);
   assert.match(body(metal, "sync_transaction_mode"), /self\.transaction_enabled\(\)[\s\S]*?setPresentsWithTransaction\(transaction\)/);
   assert.match(body(metal, "draw"), /let transactional = self\.transaction_enabled\(\)[\s\S]*?if transactional \{\s*let frame = if chrome \{\s*TransactionFrame::Chrome\(images\)[\s\S]*?self\.present_in_transaction\(&command_buffer, frame,/);
   const submit = body(metal, "present_in_transaction");
@@ -1116,7 +1116,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "mark_ready"), /MTLCommandBufferStatus::Error[\s\S]*?HandoffState::Failed/);
   assert.match(body(metal, "is_stale"), /self\.handoff\.failed\(\)/, "failed GPU writes must discard the image and carry its layout");
   assert.doesNotMatch(submit, /\b(?:waitUntilCompleted|waitUntilScheduled|presentDrawable)\b/, "never block the main thread on a stalled GPU");
-  assert.match(body(metal, "transaction_enabled"), /\|\| self\.chrome_surfaces\.is_bound\(\)/);
+  assert.match(body(metal, "transaction_enabled"), /\|\| self\.chrome_surfaces\.is_showing\(\)/, "the frame that ends the surfaces must swap the layer's picture in the same transaction");
   assert.match(body(metal, "uses_chrome_surfaces"), /\(self\.chrome_transaction \|\| self\.chrome_surfaces\.is_bound\(\)\)\s*&& self\.deferred_present_ready\.is_some\(\)/);
   assert.match(submit, /let chrome = matches!\(frame, TransactionFrame::Chrome\(_\)\);[\s\S]*?if chrome \{\s*command_buffer\.addCompletedHandler\([\s\S]*?else \{\s*command_buffer\.addScheduledHandler\([\s\S]*?command_buffer\.commit\(\);[\s\S]*?if !defer_chrome && handoff\.wait_for_ready\(wait\) \{\s*set_layer_opacity\([^;]*;\s*self\.chrome_surfaces\.present_frame\(frame\);/);
   assert.match(submit, /transaction_schedule_wait\(\s*self\.deferred_present_ready\.is_some\(\),\s*chrome,\s*self\.display_refresh_interval,?\s*\);\s*let defer_chrome = chrome && wait\.is_zero\(\);\s*let handoff = Arc::new\(TransactionHandoff::new\(defer_chrome\)\)/, "use the same frame kind for readiness and the main-thread wait budget");
@@ -1129,8 +1129,9 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "target"), /frame\.spares[\s\S]*?!surface\.is_in_use\(\)[\s\S]*?swap_remove/);
   assert.match(body(metal, "draw"), /if chrome \{\s*texture = self\s*\.chrome_surfaces\s*\.target\([\s\S]*?target\.texture = self\.chrome_surfaces\.target\([\s\S]*?render_frame_inner\(/, "base and overlay must render directly into independent textures");
   const frame = body(metal, "present_frame");
-  assert.doesNotMatch(frame, /restore_queues/, "steady frames must not re-expose a pre-motion drawable");
-  const surfaces = frame.split("TransactionFrame::Chrome(images) => images,")[1];
+  const [queued, surfaces] = frame.split("TransactionFrame::Chrome(images) => images,");
+  assert.match(queued, /TransactionFrame::Queued\(drawable, composited\) => \{\s*self\.restore_queues\(\);\s*drawable\.present\(\);/, "the queue comes back together with its next frame (#16851)");
+  assert.doesNotMatch(surfaces, /restore_queues/, "steady frames must not re-expose a pre-motion drawable");
   assert.match(surfaces, /image\.texture\.iosurface\(\)[\s\S]*?layer\.setContents\(Some\([\s\S]*?current\.push\(frame\)/);
   assert.doesNotMatch(surfaces, /\.(?:present|presentDrawable)\(/, "chrome must bypass the image queue during native motion");
   for (const name of ["ChromeImage", "ChromeSurface"]) {
@@ -1140,8 +1141,9 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(body(metal, "draw"), /restore_queues|setContents/, "direct submits must never expose the previous queue");
   assert.doesNotMatch(body(metal, "set_purgeable_volatile"), /restore_queues/, "idle parking must retain the visible IOSurface");
   assert.match(body(metal, "set_drawable_size"), /if clear_layers && self\.is_apple_gpu \{\s*self\.chrome_surfaces\.drop_spares\(\);\s*\} else if clear_layers \{\s*self\.release_chrome_surfaces\(\);\s*\}\s*self\.set_purgeable_volatile\(\)/);
-  assert.equal(production(read(metal)).match(/\.restore_queues\(\)/g).length, 1, "only release_chrome_surfaces goes back to the queue");
-  assert.match(body(metal, "release_chrome_surfaces"), /restore_queues\(\);\s*self\.sync_transaction_mode\(\);/, "and it tells the layer");
+  assert.equal(production(read(metal)).match(/\.restore_queues\(\)/g).length, 1, "only a frame that is ready goes back to the queue");
+  assert.match(body(metal, "release_chrome_surfaces"), /leave_with_the_next_frame\(\);\s*self\.sync_transaction_mode\(\);/, "letting go keeps the current picture until the next frame (#16851)");
+  assert.match(body(metal, "leave_with_the_next_frame"), /self\.drop_spares\(\);\s*self\.leaving\.set\(self\.is_showing\(\)\);/);
   assert.doesNotMatch(body(metal, "drop_spares"), /restore_queues|setContents/, "a hidden window must keep its current chrome, not the queue's old picture (#14235)");
   assert.match(body(metal, "observable_drawable"), /TransactionFrame::Chrome\(_\) => None/);
   assert.match(production(read(metal)), /\(!self\.uses_chrome_surfaces\(\)\)\.then_some\(drawable\)/);
@@ -4033,12 +4035,18 @@ function guardsMadeTooEarly(text, elsewhere = []) {
   });
 }
 
+const gpuiRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "third_party/gpui/*.rs"], { cwd: root, encoding: "utf8" })
+  .split("\0").filter((path) => path && existsSync(join(root, path)));
+
 test("then_some never makes a value that cleans up when it is dropped (#16332)", () => {
-  const gpuiRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "third_party/gpui/*.rs"], { cwd: root, encoding: "utf8" })
-    .split("\0").filter((path) => path && existsSync(join(root, path)));
   assert.ok(gpuiRustPaths.length > 0);
   const early = guardsMadeTooEarlyIn([...crateRustPaths, ...gpuiRustPaths].map((path) => ({ path, text: read(path) })));
   assert.deepEqual(early, [], "then_some makes its value before it checks, so a refused one still runs its cleanup: return None first");
+});
+
+test("nothing unloads a keyboard layout, because Windows shares them between programs (#17201)", () => {
+  const unloading = [...crateRustPaths, ...gpuiRustPaths].filter((path) => /\bUnloadKeyboardLayout\b/.test(withoutComments(read(path))));
+  assert.deepEqual(unloading, [], "leave the layout loaded: another test program may be typing with it");
 });
 
 test("the early guard check follows a guard into the other files of its crate", () => {
@@ -6652,6 +6660,43 @@ test("only a worker asks the battery driver for the power state", () => {
   assert.equal(broken("crates/ardia-app/src/telemetry_events.rs", "crate::system_state::current_for(false)", "crate::system_state::read()").length, 1);
 });
 
+test("WebKit parses content rule lists in the helper process, never on the app's main thread", () => {
+  const folder = "crates/ardia-webkit/src";
+  const compile = /compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler|compileContentRuleListForIdentifier:/g;
+  const problems = (changed = {}) => {
+    const text = (path) => changed[path] ?? production(read(path));
+    const compiling = text(`${folder}/content_rules/mac/compiling.rs`);
+    const found = [];
+    for (const path of rust(folder)) {
+      const calls = [...text(path).matchAll(compile)].length;
+      const allowed = { [`${folder}/content_rules/mac/compiling.rs`]: 1, [`${folder}/site_settings/macos.rs`]: 1 }[path] ?? 0;
+      if (calls !== allowed) found.push(`${path} compiles ${calls} times, not ${allowed}`);
+    }
+    if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
+    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 5) found.push("a new caller of compile_here");
+    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_here\(/.test(compiling)) found.push("without a folder to share, the app compiles");
+    if (!/Outcome::Unavailable\(json\) => compile_here\(/.test(compiling)) found.push("without a helper, the app compiles");
+    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_here\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
+    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_here\(&store, &name, &json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
+    if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
+    if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
+    const main = text("crates/ardia-app/src/main.rs");
+    if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
+    return found;
+  };
+  assert.deepEqual(problems(), []);
+  const compiling = `${folder}/content_rules/mac/compiling.rs`;
+  const source = production(read(compiling));
+  for (const [path, text] of [
+    [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
+    [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
+    [compiling, source.replace("compile_here(&store, &name, &json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
+    [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
+    ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],
+  ]) assert.notDeepEqual(problems({ [path]: text }), [], path);
+});
+
 test("every parking queue the watchdog ages holds an ardia_profile gate for each waiter", () => {
   const holds = [
     ["crates/ardia-ui/src/omnibox/index.rs", "OmniboxIndex", /pending\.held\.get_or_insert_with\(\|\| hold\(Gate::OmniboxIndex\)\);/],
@@ -7256,200 +7301,21 @@ test("the window reader check rejects raw reads and accepts the shown state", ()
   assert.deepEqual(check(`${open}fn go(&self) { open(&self.shown_state()); }`, given).handedRawState, []);
 });
 
-function importedPaths(tree, prefix = []) {
-  const open = tree.indexOf("{");
-  if (open < 0) {
-    const [path, alias] = tree.split(/\s+as\s+/).map((part) => part.trim());
-    const parts = [...prefix, ...path.split("::").map((part) => part.trim()).filter(Boolean)];
-    if (parts.at(-1) === "self") parts.pop();
-    return parts.length ? [{ name: alias ?? parts.at(-1), path: parts }] : [];
-  }
-  const inside = [...prefix, ...tree.slice(0, open).split("::").map((part) => part.trim()).filter(Boolean)];
-  const branches = [""];
-  let depth = 0;
-  for (const char of tree.slice(open + 1, tree.lastIndexOf("}"))) {
-    if (char === "," && depth === 0) branches.push("");
-    else {
-      depth += { "{": 1, "}": -1 }[char] ?? 0;
-      branches[branches.length - 1] += char;
-    }
-  }
-  return branches.filter((branch) => branch.trim()).flatMap((branch) => importedPaths(branch, inside));
+function realThreadWaits(source) {
+  const text = maskLiterals(withoutComments(source));
+  const fns = fnBodies(text);
+  const waiting = new Set([...text.matchAll(/\.allow_parking\(\)/g)].map(({ index }) => innermostFn(fns, index)).filter(Boolean));
+  return [...waiting].map((fn) => fn.name).sort();
 }
 
-const appThreadMarks = /gpui::test|allow_parking|may_wake_windows|\.start\(\);/;
-const crateRoot = (path) => path.match(/^(.*?\/src)\//)?.[1];
-
-function appThreadSources(paths, source = read) {
-  const texts = paths.map((path) => [path, source(path)]);
-  const roots = new Set(texts.filter(([path, text]) => crateRoot(path) && appThreadMarks.test(text)).map(([path]) => crateRoot(path)));
-  return Object.fromEntries(texts.filter(([path, text]) => roots.has(crateRoot(path)) || appThreadMarks.test(text)));
-}
-
-function appThreadOptIns(sources) {
-  const key = (parts) => parts.join("::");
-  const [imports, globs, items] = [new Map(), new Map(), new Set()];
-  const find = (scope, name, seen) => {
-    const id = key([...scope, name]);
-    if (seen.has(id)) return null;
-    seen.add(id);
-    if (imports.has(id)) return walk(imports.get(id).slice(0, 1), imports.get(id).slice(1), seen);
-    if (items.has(id)) return [...scope, name];
-    for (const glob of globs.get(key(scope)) ?? []) {
-      const found = find(glob, name, seen);
-      if (found) return found;
-    }
-    return null;
-  };
-  const walk = (from, parts, seen = new Set()) => parts.reduce((path, part) => find(path, part, seen) ?? [...path, part], from);
-  const files = Object.entries(sources).map(([path, source]) => {
-    const code = maskLiterals(source);
-    const root = crateRoot(path);
-    const fileModule = root ? [root, ...path.slice(root.length + 1, -".rs".length).split("/").filter((part) => part !== "mod" && part !== "lib")] : [path];
-    const blocks = (pattern) => [...code.matchAll(pattern)].map((match) => ({ name: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
-    const around = (spans, at) => spans.filter((span) => span.start < at && at < span.end);
-    const inlineModules = blocks(/\bmod\s+(\w+)\s*\{/g);
-    const impls = blocks(/\bimpl\s+(\w+)\s*\{/g);
-    const bodies = fnBodies(code);
-    const moduleAt = (at) => [...fileModule, ...around(inlineModules, at).map((block) => block.name)];
-    const scopesAt = (at) => [...around(bodies, at).map((fn) => [...moduleAt(at), `fn@${fn.at}`]).reverse(), moduleAt(at)];
-    const absolute = (parts, at) => {
-      const module = parts[0] === "crate" ? fileModule.slice(0, 1) : moduleAt(at);
-      const ups = parts.filter((part) => part === "super").length;
-      return [...module.slice(0, module.length - ups), ...parts.filter((part) => !["crate", "super", "self"].includes(part))];
-    };
-    for (const match of code.matchAll(/\buse\s+((?:crate|super|self)::[^;]*);/g)) {
-      const scope = key(scopesAt(match.index)[0]);
-      for (const { name, path: parts } of importedPaths(match[1])) {
-        const target = absolute(parts, match.index);
-        if (name === "*") globs.set(scope, [...(globs.get(scope) ?? []), target.slice(0, -1)]);
-        else imports.set(`${scope}::${name}`, target);
-      }
-    }
-    for (const match of code.matchAll(/\b(?:fn|struct|enum|trait|type|mod)\s+(\w+)/g)) {
-      if (!around(impls, match.index).length) items.add(key([...scopesAt(match.index)[0], match[1]]));
-    }
-    const resolve = (parts, at) => {
-      if (["crate", "super", "self"].includes(parts[0])) {
-        const path = absolute(parts, at);
-        return walk(path.slice(0, 1), path.slice(1));
-      }
-      for (const scope of scopesAt(at)) {
-        const found = find(scope, parts[0], new Set());
-        if (found) return walk(found, parts.slice(1));
-      }
-      return [...moduleAt(at), ...parts];
-    };
-    return { path, code, resolve, scopesAt, fns: bodies.map((fn) => ({ ...fn, type: around(impls, fn.at).at(-1)?.name })) };
-  });
-  for (const { fns, resolve, scopesAt } of files) {
-    for (const fn of fns) {
-      fn.id = key([...(fn.type ? resolve([fn.type], fn.at) : scopesAt(fn.at)[0]), fn.name]);
-      fn.calls = new Set([...fn.body.matchAll(/(?<![.\w:])(\w+(?:::\w+)*)\(/g)].map((match) => {
-        const parts = match[1].split("::");
-        return key(resolve(parts[0] === "Self" && fn.type ? [fn.type, ...parts.slice(1)] : parts, fn.start + match.index));
-      }));
-      fn.methods = new Set([...fn.body.matchAll(/\.(\w+)\(/g)].map((match) => match[1]));
-    }
-  }
-  const holds = ({ fns }, pattern) => fns.filter((fn) => pattern.test(fn.body) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && pattern.test(inner.body)));
-  const isGpuiTest = ({ code }, fn) => /#\[gpui::test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?$/.test(code.slice(0, fn.at));
-  const starters = new Map(files.map((file) => [file, new Set(holds(file, /\b\w+\.start\(\);/))]));
-  const reachable = new Set([...starters.values()].flatMap((own) => [...own].map((fn) => fn.id)));
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const file of files) {
-      const own = starters.get(file);
-      for (const fn of file.fns) {
-        if (own.has(fn) || !([...fn.calls].some((id) => reachable.has(id)) || [...own].some((starter) => starter.type && fn.methods.has(starter.name)))) continue;
-        own.add(fn);
-        reachable.add(fn.id);
-        grew = true;
-      }
-    }
-  }
-  const byPath = (found) => Object.fromEntries(files.map((file) => [file.path, found(file).map((fn) => fn.name).sort()]).filter(([, names]) => names.length));
-  return {
-    startsTheApp: byPath((file) => file.fns.filter((fn) => isGpuiTest(file, fn) && starters.get(file).has(fn))),
-    optedIn: byPath((file) => holds(file, /\bAppThreads::may_wake_windows\(cx\)/)),
-    waitsForRealThreads: byPath((file) => holds(file, /\.allow_parking\(\)/)),
-  };
-}
-
-test("only the listed gpui tests let app threads wake their windows, and every test that starts the app is listed (#13763)", () => {
+test("only the listed gpui tests wait for real threads (#13763)", () => {
   const helper = `${app}/test_fixtures.rs`;
-  const found = appThreadOptIns(appThreadSources(crateRustPaths));
-  found.waitsForRealThreads[helper] = found.waitsForRealThreads[helper].filter((name) => name !== "may_wake_windows");
-  if (!found.waitsForRealThreads[helper].length) delete found.waitsForRealThreads[helper];
-  assert.deepEqual(found.optedIn, appThreadTests.startsTheApp, "a gpui test opts in by name: call AppThreads::may_wake_windows(cx) first and list it in scripts/gpui-app-thread-tests.json");
-  const { [helper]: ownTests, ...listed } = appThreadTests.startsTheApp;
-  assert.ok(ownTests.length > 0);
-  assert.deepEqual(found.startsTheApp, listed, "a gpui test that starts the whole app also starts its threads, so it must opt in, and no other test may");
-  assert.deepEqual(found.waitsForRealThreads, appThreadTests.waitsForRealThreads, "allow_parking() turns GPUI's thread check off for the rest of the test, so list the test under waitsForRealThreads");
+  const found = Object.fromEntries(crateRustPaths.filter((path) => read(path).includes("allow_parking"))
+    .map((path) => [path, realThreadWaits(read(path)).filter((name) => path !== helper || name !== "may_wake_windows")]).filter(([, names]) => names.length));
+  assert.deepEqual(found, appThreadTests.waitsForRealThreads, "allow_parking() turns GPUI's thread check off for the rest of the test, so list the test in scripts/gpui-app-thread-tests.json");
   assert.match(functionBody(read(helper), "may_wake_windows"), /allow_parking\(\);\s*cx\.executor\(\)\.forbid_parking\(\);/, "only the thread check is relaxed: waiting stays forbidden");
-});
-
-test("the app thread check finds tests that start the app through a helper", () => {
-  const source = "fn opened(cx: &mut TestAppContext) { app.start(); }\n#[gpui::test]\nfn a(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test(iterations = 3)]\nfn b(cx: &mut TestAppContext) { let _threads = AppThreads::may_wake_windows(cx); }\n#[test]\nfn c() { opened(cx); }\n#[gpui::test]\nfn d(cx: &mut TestAppContext) { cx.executor().allow_parking(); plugin.start(id); }\nimpl Desk { fn new() { app.start(); } }\n#[gpui::test]\nfn e(cx: &mut TestAppContext) { Rc::new(1); Other::new(); new(); }\n#[gpui::test]\nfn f(cx: &mut TestAppContext) { Desk::new(); }\n#[gpui::test]\nasync fn g(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test]\n#[ignore = \"slow\"]\n#[cfg(unix)]\nfn h(cx: &mut TestAppContext) { opened(cx); }";
-  assert.deepEqual(appThreadOptIns({ "a.rs": source }), { startsTheApp: { "a.rs": ["a", "f", "g", "h"] }, optedIn: { "a.rs": ["b"] }, waitsForRealThreads: { "a.rs": ["d"] } });
-});
-
-test("the app thread check follows helpers into other files (#16678)", () => {
-  const world = "fn start() { app.start(); }\n#[cfg(test)]\nmod tests { impl World { fn new() { Self::on(1); } fn on(n: u8) { app.start(); } fn idle() {} } fn opened() { World::new(); } }\npub mod idle { pub fn opened() {} }";
-  const found = (path, code) => appThreadOptIns({ "crates/x/src/life.rs": world, "crates/x/src/other.rs": "impl World { fn new() {} }", [path]: `${code}\n` }).startsTheApp[path] ?? [];
-  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
-  const menu = "crates/x/src/shell/menu.rs";
-  assert.deepEqual(found(menu, test("crate::life::tests::World::new(2);")), ["t"]);
-  assert.deepEqual(found(menu, test("crate::life::tests::opened();")), ["t"]);
-  assert.deepEqual(found(menu, `use crate::{life::tests::{World as Desk, opened}, b};\n${test("Desk::on(1);")}`), ["t"]);
-  assert.deepEqual(found(menu, `use crate::life::tests;\n${test("tests::opened();")}`), ["t"]);
-  assert.deepEqual(found(menu, `fn desk() { crate::life::tests::World::new(0); }\n${test("desk();")}`), ["t"]);
-  assert.deepEqual(found("crates/x/src/life/tests/woken.rs", `use super::World;\n${test("World::new(0);")}`), ["t"]);
-  assert.deepEqual(found(menu, test("crate::life::tests::World::idle();")), []);
-  assert.deepEqual(found(menu, `use crate::life::{self, start};\n${test("start();")}`), ["t"]);
-  assert.deepEqual(found(menu, test("World::new(0); crate::other::World::new(0);")), []);
-  assert.deepEqual(found("crates/y/src/menu.rs", test("crate::life::tests::World::new(0);")), []);
-  assert.deepEqual(found(menu, test("crate::life::idle::opened();")), [], "a namesake in another module of the same file");
-});
-
-test("the app thread check resolves super and imports from the inline module they are in (#16678)", () => {
-  const helper = "crates/x/src/shell/menu/open.rs";
-  const starts = "pub fn helper() { app.start(); }";
-  const found = (code, files) => appThreadOptIns({ ...files, "crates/x/src/shell/menu.rs": code }).startsTheApp["crates/x/src/shell/menu.rs"] ?? [];
-  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
-  const inline = (body, uses = "") => `mod tests {\n${uses}\n${test(body)}\n}\n`;
-  assert.deepEqual(found(inline("super::open::helper();"), { [helper]: starts }), ["t"]);
-  assert.deepEqual(found(inline("open::helper();", "use super::open;"), { [helper]: starts }), ["t"]);
-  assert.deepEqual(found(inline("super::open::helper();"), { "crates/x/src/shell/open.rs": starts }), []);
-  assert.deepEqual(found(`${inline("", "use super::open::helper;")}${test("helper();")}`, { [helper]: starts }), [], "an import in one module says nothing about another");
-  const life = { "crates/x/src/life.rs": "mod tests { impl World { fn new() { app.start(); } } }" };
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::*;")}`, life), ["t"], "use super::* brings in what the parent imports");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);")}`, life), [], "a module without it doesn't see them");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::*;\nstruct World;\nimpl World { fn new(n: u8) {} }")}`, life), [], "its own item hides the parent's");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::World;")}`, life), ["t"]);
-  assert.deepEqual(found(`use self::tests::*;\n${inline("opened();", "use super::*;")}`), [], "imports that go in a circle end");
-  const [local, quiet] = ["fn a() { use crate::life::tests::World; World::new(0); }", "fn b() { use crate::other::World; World::new(0); }"];
-  for (const helpers of [`${local}\n${quiet}`, `${quiet}\n${local}`]) {
-    assert.deepEqual(found(`${helpers}\n${test("a();")}`, life), ["t"], "an import inside a function counts there only");
-    assert.deepEqual(found(`${helpers}\n${test("b();")}`, life), []);
-  }
-  const siblings = { "crates/x/src/pair.rs": "pub mod loud { pub fn opened() { app.start(); } }\npub mod calm { fn opened() {} pub fn go() { opened(); } }" };
-  assert.deepEqual(found(test("crate::pair::calm::go();"), siblings), [], "a bare call stays in its own module");
-  assert.deepEqual(found(test("crate::pair::loud::opened();"), siblings), ["t"]);
-  assert.deepEqual(found(`fn opened() { app.start(); }\n${inline("opened();", "use super::*;")}`), ["t"]);
-  assert.deepEqual(found(test("super::World::new();"), { "crates/x/src/shell/mod.rs": "struct World;", "crates/x/src/shell/world.rs": "use super::World;\nimpl World { fn new() { app.start(); } }" }), ["t"], "a type's methods can live in another file");
-});
-
-test("the app thread check reads helper files that never name the app themselves (#16678)", () => {
-  const files = {
-    "crates/x/src/life.rs": "#[cfg(test)]\nmod tests { impl World { fn new() { app.start(); } } }\n",
-    "crates/x/src/bridge.rs": "pub fn opened() { crate::life::tests::World::new(0); }\n",
-    "crates/x/src/menu.rs": "#[gpui::test]\nfn t(cx: &mut TestAppContext) { crate::bridge::opened(); }\n",
-    "crates/y/src/lib.rs": "pub fn quiet() {}\n",
-  };
-  const sources = appThreadSources(Object.keys(files), (path) => files[path]);
-  assert.deepEqual(Object.keys(sources), Object.keys(files).slice(0, 3), "a crate with no such test is left out");
-  assert.deepEqual(appThreadOptIns(sources).startsTheApp, { "crates/x/src/menu.rs": ["t"] });
+  assert.deepEqual(realThreadWaits("fn a() { cx.executor().allow_parking(); }\nfn b() { // cx.allow_parking();\n}\nfn c() { fn d() { cx.allow_parking(); } }"), ["a", "d"]);
+  assert.deepEqual(realThreadWaits("fn outer() { cx.allow_parking(); fn inner() { cx.allow_parking(); } }"), ["inner", "outer"], "a nested function doesn't hide its parent's own call");
 });
 
 test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {

@@ -31,6 +31,7 @@ Agent check workflow count, and a download that is missing, incomplete or altere
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 REPO = "ardia-browser/ardia"
+WORKFLOW = ".github/workflows/agent-check.yml"
 LIBRARY = "libardia_app_host.so"
 SYSTEM = ("Linux", "x86_64", "ubuntu", "24.04")
 BUILD = ("scripts/linux/build-gpui.sh", "app-lib", "--cpu", "x64", "--native", "--profile", "ci-package")
@@ -67,11 +68,16 @@ def from_main(artifact, name, now):
     return artifact["name"] == name and ours and not artifact["expired"] and lasts
 
 
+def by_agent_check(run):
+    return json.loads(output("gh", "api", f"repos/{REPO}/actions/runs/{run}"))["path"].split("@")[0] == WORKFLOW
+
+
 def find(sha):
     name, now = name_of(sha), datetime.datetime.now(datetime.timezone.utc)
     try:
         listed = json.loads(output("gh", "api", f"repos/{REPO}/actions/artifacts?name={name}&per_page=100"))["artifacts"]
-        run = next((one["workflow_run"]["id"] for one in listed if from_main(one, name, now)), None)
+        runs = (one["workflow_run"]["id"] for one in listed if from_main(one, name, now))
+        run = next(filter(by_agent_check, runs), None)
     except (Problem, OSError, ValueError, KeyError, TypeError, AttributeError) as problem:
         print(f"film-linux-app: couldn't look for a kept build, so the run makes one ({problem})", file=sys.stderr)
         return None
@@ -120,6 +126,7 @@ def build(tree):
 def build_commit(sha, name):
     tree, keep = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"tree-{name}", keep_folder(name)
     output("git", "fetch", "-q", "--depth", "1", "origin", sha)
+    shutil.rmtree(tree, ignore_errors=True)
     output("git", "worktree", "add", "-q", "--force", "--detach", tree, sha)
     library = build(tree)
     keep.mkdir(parents=True, exist_ok=True)

@@ -52,11 +52,11 @@ test("a kept build is named after its full commit and everything the build recip
 });
 
 test("only an unexpired build of main's workflow with the exact name is found, and a failed lookup finds nothing", () => {
-  const found = (change = {}, run = {}) => {
+  const found = (change = {}, run = {}, path = ".github/workflows/agent-check.yml") => {
     const artifact = { name: "NAME", expired: false, expires_at: "2099-01-01T00:00:00Z", ...change, workflow_run: { id: 7, head_branch: "main", head_repository_id: 1, repository_id: 1, ...run } };
     return answer(`artifact = json.loads(${JSON.stringify(JSON.stringify(artifact))})
 artifact["name"] = artifact["name"].replace("NAME", film.name_of("${SHA}"))
-film.output = lambda *command: json.dumps({"artifacts": [artifact]})
+film.output = lambda *command: json.dumps({"path": ${JSON.stringify(path)}} if command[-1].endswith("/runs/7") else {"artifacts": [artifact]})
 print(json.dumps(film.find("${SHA}")))`);
   };
   assert.equal(found(), `7/${nameOf(SHA)}`);
@@ -66,6 +66,8 @@ print(json.dumps(film.find("${SHA}")))`);
   assert.equal(found({ expires_at: "2020-01-01T00:00:00Z" }), null);
   assert.equal(found({}, { head_branch: "agent-check/x" }), null);
   assert.equal(found({}, { head_repository_id: 2 }), null);
+  assert.equal(found({}, {}, ".github/workflows/agent-check.yml@refs/heads/main"), `7/${nameOf(SHA)}`);
+  assert.equal(found({}, {}, ".github/workflows/linux.yml"), null);
   for (const said of ['"no json"', '"{}"', '(_ for _ in ()).throw(film.Problem("offline"))']) {
     assert.equal(answer(`film.output = lambda *command: ${said}\nprint(json.dumps(film.find("${SHA}")))`), null, said);
   }
@@ -128,6 +130,20 @@ test("a miss builds the base commit and keeps it, and a hit reuses it without a 
   assert.equal(films.library(films.out), "base");
   assert.equal(films.built().length, 1);
   assert.equal(existsSync(join(films.dir, "second/film-linux-app")), false, "a reused build isn't kept again");
+});
+
+test("a build that failed keeps nothing and can be tried again on the same machine", (t) => {
+  const films = lab(t);
+  const before = ["before", "--before", films.base, "--out", films.out];
+  writeFileSync(join(films.dir, "target"), "in the way");
+  const failed = films.run(before);
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /build-gpui\.sh .* failed with exit code/);
+  assert.equal(existsSync(join(films.dir, "first/film-linux-app")), false);
+  rmSync(join(films.dir, "target"));
+  const again = films.run(before);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(films.library(films.out), "base");
 });
 
 test("another base commit never gets a kept build", (t) => {

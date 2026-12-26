@@ -249,3 +249,48 @@ pub(super) fn shoot_grouping_across_a_nested_group() {
     shot.settle();
     shot.save("nested-group", 0, 420);
 }
+
+pub(super) fn film_a_drop_without_the_new_tab_row() {
+    let mut problems = Vec::new();
+    let doc = serde_json::json!({"layout": {"hide": ["newTab"]}});
+    let look = ardia_theme::theme_look::parse_look(
+        "hidden-new-tab.json",
+        doc.as_object().expect("a theme object"),
+        &mut problems,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::from_override(
+        look,
+    ));
+    for appearance in ["light", "dark"] {
+        let mut tabs = Vec::new();
+        let mut shot = Shot::open(|host, window| {
+            tabs = titled_tabs(host, window, 6);
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", appearance),
+                from_sync: false,
+            });
+        });
+        shot.cx.advance_clock(std::time::Duration::from_secs(1));
+        shot.settle();
+        let from = row_centre(&mut shot, tabs[5].as_str());
+        let steps = vec![
+            Step::Down(from),
+            Step::Move(nudge(from, 0.0, -12.0)),
+            Step::Move(nudge(from, 30.0, -6.0)),
+            Step::Move(nudge(from, 30.0, 0.0)),
+            Step::Move(from),
+            Step::Move(from),
+            Step::Up(from),
+            Step::Wait(18),
+        ];
+        drive(
+            &mut shot,
+            &format!("hidden-new-tab-drop-{appearance}"),
+            steps,
+            260,
+            460,
+        );
+    }
+    ardia_theme::theme_look::set_thread_look(ardia_theme::theme_look::ThreadLook::Inherit);
+}

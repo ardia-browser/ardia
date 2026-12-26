@@ -5959,6 +5959,53 @@ mod tests {
     }
 
     #[test]
+    fn a_page_press_of_the_search_shortcut_repeats_only_while_its_key_stays_down() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::shortcuts::Shortcut;
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        for (id, glyphs) in [("searchWithLittleArdia", "⌥⌘K"), ("duplicateTab", "⌥⌘J")] {
+            h.app
+                .dispatch_action(Action::SetShortcut {
+                    id: id.to_owned(),
+                    shortcut: Shortcut::parse_glyphs(glyphs),
+                })
+                .unwrap();
+        }
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let repeats = |key_code: u16, key: &str, engine_says_repeat: bool| {
+            h.app.take_effects();
+            let event = KeyEvent {
+                kind: KeyEventKind::Down,
+                key_code,
+                characters_ignoring_modifiers: key.to_owned(),
+                modifiers: Modifiers::CONTROL | Modifiers::OPTION,
+                is_repeat: engine_says_repeat,
+                ..Default::default()
+            };
+            assert!(ardia_engine::HostPolicy::handle_key(
+                &policy,
+                engine_window,
+                &event
+            ));
+            let effects = h.app.take_effects();
+            let [ShellEffect::RunPageShortcut { is_repeat, .. }] = effects.as_slice() else {
+                panic!("{key}: {effects:?}");
+            };
+            *is_repeat
+        };
+        let key_ups = &crate::global_hotkey::page_presses::PAGE_PRESSES;
+        key_ups.key_is_up();
+        let held = [false, true, true, false];
+        assert_eq!(held.map(|said| repeats(0x4B, "k", said)), held);
+        key_ups.key_is_up();
+        assert!(!repeats(0x4B, "k", true), "the key was let go in the bar");
+        assert_eq!(held.map(|said| repeats(0x4A, "j", said)), held);
+        key_ups.key_is_up();
+        assert!(repeats(0x4A, "j", true), "another key, still held");
+    }
+
+    #[test]
     fn a_queued_page_shortcut_remembers_that_its_key_was_still_held_when_pressed() {
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
         let h = SlotApp::build(EngineBackend::Linux, false);

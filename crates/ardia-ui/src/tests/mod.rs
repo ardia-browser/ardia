@@ -77,6 +77,7 @@ mod little_ardia_display;
 mod little_ardia_page_focus;
 mod little_ardia_prompts;
 mod little_ardia_viewless_focus;
+mod little_search_keys;
 mod load_and_drag_counts;
 mod media;
 mod media_sessions;

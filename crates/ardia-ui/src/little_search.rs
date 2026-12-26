@@ -181,6 +181,19 @@ pub fn dismiss(handle: AnyWindowHandle, cx: &mut App) -> bool {
         .unwrap_or(false)
 }
 
+fn ignore_key_held_since_before(bar: AnyWindowHandle, cx: &mut App) -> Subscription {
+    let mut held_since_before = true;
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() != bar || event.keystroke.is_modifier_key() {
+            return;
+        }
+        held_since_before &= gpui::key_repeats();
+        if held_since_before {
+            cx.stop_propagation();
+        }
+    })
+}
+
 pub struct LittleSearchView {
     host: Arc<dyn UiHost>,
     state: Arc<BrowserState>,
@@ -204,6 +217,7 @@ impl LittleSearchView {
             cx.subscribe_in(&panel.input, window, Self::on_index_ready),
             cx.observe_window_activation(window, Self::on_activation),
             cx.observe_window_appearance(window, |this, window, cx| this.restyle(window, cx)),
+            ignore_key_held_since_before(window.window_handle(), cx),
         ];
         let mut view = LittleSearchView {
             host,

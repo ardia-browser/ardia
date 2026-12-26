@@ -2,11 +2,13 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ConnectionExt as _, GrabMode, Keycode, Mapping, ModMask, Window};
 use x11rb::rust_connection::RustConnection;
 
-use super::{hop, keyboard_remapped, pressed};
+use super::{hop, keyboard_remapped, pressed, revoked};
 use crate::coordinator::AppCoordinator;
+use crate::global_hotkey::page_presses::PAGE_PRESSES;
 use crate::global_hotkey::registry::{GlobalShortcut, TimedPresses};
 use crate::global_hotkey::search::HotKeyRole;
 use crate::global_hotkey::{self, Chord};
@@ -20,6 +22,7 @@ const SUPER: u16 = 64;
 const LOCK_STATES: [u16; 4] = [0, LOCK, NUM_LOCK, LOCK | NUM_LOCK];
 const CHORD_MASK: u16 = SHIFT | CONTROL | ALT | SUPER;
 const CORE_GROUP_COLUMNS: usize = 4;
+const ALL_MASTER_DEVICES: xinput::DeviceId = 1;
 const KEYPAD_KEYSYMS: std::ops::RangeInclusive<u32> = 0xFF80..=0xFFBD;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +31,31 @@ struct Grab {
     role: HotKeyRole,
     keycode: Keycode,
     mods: u16,
+    waits_for_release: bool,
+}
+
+#[derive(Default)]
+struct HeldKeys {
+    presses: TimedPresses,
+    tickets: [u64; 2],
+}
+
+impl HeldKeys {
+    fn follow(&mut self, grab: Grab) {
+        if std::mem::replace(&mut self.tickets[grab.role.index()], grab.ticket) != grab.ticket {
+            self.presses.forget(grab.role);
+        }
+    }
+
+    fn pressed(&mut self, grab: Grab, at: u32) -> bool {
+        self.follow(grab);
+        self.presses.pressed(grab.role, u64::from(at))
+    }
+
+    fn released(&mut self, grab: Grab, at: u32) {
+        self.follow(grab);
+        self.presses.released(grab.role, u64::from(at));
+    }
 }
 
 pub struct X11 {
@@ -109,8 +137,134 @@ fn grabbed(grabs: &Mutex<Vec<Grab>>, keycode: Keycode, state: u16) -> Option<Gra
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .find(|grab| grab.keycode == keycode && grab.mods == mods)
+        .find(|grab| !grab.waits_for_release && grab.keycode == keycode && grab.mods == mods)
         .copied()
+}
+
+fn grabs_on(grabs: &Mutex<Vec<Grab>>, keycode: Keycode) -> Vec<Grab> {
+    let grabs = grabs.lock().unwrap_or_else(PoisonError::into_inner);
+    let on_key = grabs.iter().filter(|grab| grab.keycode == keycode);
+    on_key.copied().collect()
+}
+
+fn ungrab(
+    connection: &RustConnection,
+    root: Window,
+    (keycode, mods): (Keycode, u16),
+    locks: &[u16],
+) {
+    for lock in locks {
+        if let Err(problem) = connection.ungrab_key(keycode, root, ModMask::from(mods | lock)) {
+            log::debug!("the X server didn't release a global shortcut: {problem}");
+        }
+    }
+    if let Err(problem) = connection.flush() {
+        log::debug!("the X connection didn't flush: {problem}");
+    }
+}
+
+fn take(connection: &RustConnection, root: Window, (keycode, mods): (Keycode, u16)) -> bool {
+    for (done, lock) in LOCK_STATES.iter().enumerate() {
+        let grabbed = connection
+            .grab_key(
+                false,
+                root,
+                ModMask::from(mods | lock),
+                keycode,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )
+            .ok()
+            .and_then(|cookie| cookie.check().ok())
+            .is_some();
+        if !grabbed {
+            ungrab(connection, root, (keycode, mods), &LOCK_STATES[..done]);
+            return false;
+        }
+    }
+    true
+}
+
+fn note_key_up(role: HotKeyRole) {
+    if role == HotKeyRole::Search {
+        PAGE_PRESSES.key_is_up();
+    }
+}
+
+fn is_down(connection: &RustConnection, keycode: Keycode) -> bool {
+    let keymap = connection.query_keymap().ok();
+    let keymap = keymap.and_then(|cookie| cookie.reply().ok());
+    keymap.is_some_and(|map| map.keys[usize::from(keycode / 8)] & (1 << (keycode % 8)) != 0)
+}
+
+fn hear_releases(connection: &RustConnection, root: Window, hear: bool) -> bool {
+    let mask = if hear {
+        xinput::XIEventMask::RAW_KEY_RELEASE
+    } else {
+        xinput::XIEventMask::default()
+    };
+    let masks = [xinput::EventMask {
+        deviceid: ALL_MASTER_DEVICES,
+        mask: vec![mask],
+    }];
+    let version = connection.xinput_xi_query_version(2, 1).ok();
+    version.is_some_and(|cookie| cookie.reply().is_ok())
+        && connection
+            .xinput_xi_select_events(root, &masks)
+            .ok()
+            .is_some_and(|cookie| cookie.check().is_ok())
+}
+
+enum Handover {
+    Taken,
+    Refused,
+    HeldAgain,
+}
+
+fn take_waiting(
+    grabs: &mut Vec<Grab>,
+    released: u32,
+    mut take: impl FnMut(Grab) -> Handover,
+) -> Vec<Grab> {
+    let mut refused = Vec::new();
+    grabs.retain_mut(|grab| {
+        if !grab.waits_for_release || u32::from(grab.keycode) != released {
+            return true;
+        }
+        match take(*grab) {
+            Handover::Taken => grab.waits_for_release = false,
+            Handover::HeldAgain => {}
+            Handover::Refused => {
+                refused.push(*grab);
+                return false;
+            }
+        }
+        true
+    });
+    refused
+}
+
+fn grab_released_keys(
+    connection: &RustConnection,
+    root: Window,
+    grabs: &Mutex<Vec<Grab>>,
+    keycode: u32,
+) -> Vec<Grab> {
+    let mut grabs = grabs.lock().unwrap_or_else(PoisonError::into_inner);
+    let refused = take_waiting(&mut grabs, keycode, |grab| {
+        note_key_up(grab.role);
+        if is_down(connection, grab.keycode) {
+            Handover::HeldAgain
+        } else if take(connection, root, (grab.keycode, grab.mods)) {
+            Handover::Taken
+        } else {
+            Handover::Refused
+        }
+    });
+    if !grabs.iter().any(|grab| grab.waits_for_release) {
+        hear_releases(connection, root, false);
+    }
+    refused
 }
 
 impl X11 {
@@ -129,7 +283,7 @@ impl X11 {
         let started = crate::counted::thread_under(
             "ardia-global-shortcuts",
             crate::counted::token(),
-            move || listen(&listening.0, &listening.1, &coordinator),
+            move || listen(&listening.0, root, &listening.1, &coordinator),
         );
         if let Err(problem) = started {
             log::warn!("the global shortcut thread didn't start: {problem}");
@@ -160,20 +314,6 @@ impl X11 {
             keysym,
         )
     }
-
-    fn ungrab(&self, keycode: Keycode, mods: u16, locks: &[u16]) {
-        for lock in locks {
-            if let Err(problem) =
-                self.connection
-                    .ungrab_key(keycode, self.root, ModMask::from(mods | lock))
-            {
-                log::debug!("the X server didn't release a global shortcut: {problem}");
-            }
-        }
-        if let Err(problem) = self.connection.flush() {
-            log::debug!("the X connection didn't flush: {problem}");
-        }
-    }
 }
 
 impl GlobalShortcut for X11 {
@@ -182,45 +322,29 @@ impl GlobalShortcut for X11 {
     fn register(&mut self, role: HotKeyRole, chord: Chord) -> Option<u64> {
         let (keycode, shifted) = self.keycode(chord.key_code)?;
         let mods = x_modifiers(chord.modifiers) | if shifted { SHIFT } else { 0 };
-        let taken = physically_taken(
-            &self.grabs.lock().unwrap_or_else(PoisonError::into_inner),
-            keycode,
-            mods,
-        );
-        if taken {
+        let mut grabs = self.grabs.lock().unwrap_or_else(PoisonError::into_inner);
+        if physically_taken(&grabs, keycode, mods) {
             log::info!("another global shortcut already holds this key");
             return None;
         }
-        for (done, lock) in LOCK_STATES.iter().enumerate() {
-            let grabbed = self
-                .connection
-                .grab_key(
-                    false,
-                    self.root,
-                    ModMask::from(mods | lock),
-                    keycode,
-                    GrabMode::ASYNC,
-                    GrabMode::ASYNC,
-                )
-                .ok()
-                .and_then(|cookie| cookie.check().ok())
-                .is_some();
-            if !grabbed {
-                self.ungrab(keycode, mods, &LOCK_STATES[..done]);
+        let waits_for_release = is_down(&self.connection, keycode)
+            && hear_releases(&self.connection, self.root, true)
+            && is_down(&self.connection, keycode);
+        if !waits_for_release {
+            note_key_up(role);
+            if !take(&self.connection, self.root, (keycode, mods)) {
                 return None;
             }
         }
         self.next += 1;
         let ticket = self.next;
-        self.grabs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Grab {
-                ticket,
-                role,
-                keycode,
-                mods,
-            });
+        grabs.push(Grab {
+            ticket,
+            role,
+            keycode,
+            mods,
+            waits_for_release,
+        });
         Some(ticket)
     }
 
@@ -231,18 +355,19 @@ impl GlobalShortcut for X11 {
             at.map(|at| grabs.remove(at))
         };
         if let Some(grab) = released {
-            self.ungrab(grab.keycode, grab.mods, &LOCK_STATES);
+            let key = (grab.keycode, grab.mods);
+            ungrab(&self.connection, self.root, key, &LOCK_STATES);
         }
     }
 }
 
 fn listen(
     connection: &RustConnection,
+    root: Window,
     grabs: &Mutex<Vec<Grab>>,
     coordinator: &Weak<AppCoordinator>,
 ) {
-    let mut presses = TimedPresses::default();
-    let mut tickets = [0u64; 2];
+    let mut held = HeldKeys::default();
     while coordinator.strong_count() > 0 {
         let event = match connection.wait_for_event() {
             Ok(event) => event,
@@ -256,10 +381,7 @@ fn listen(
                 let Some(grab) = grabbed(grabs, key.detail, u16::from(key.state)) else {
                     continue;
                 };
-                if std::mem::replace(&mut tickets[grab.role.index()], grab.ticket) != grab.ticket {
-                    presses.forget(grab.role);
-                }
-                if presses.pressed(grab.role, u64::from(key.time)) {
+                if held.pressed(grab, key.time) {
                     let (role, ticket) = (grab.role, grab.ticket);
                     hop(coordinator, move |app| {
                         let closed_the_bar = role == HotKeyRole::Search
@@ -271,8 +393,13 @@ fn listen(
                 }
             }
             Event::KeyRelease(key) => {
-                if let Some(grab) = grabbed(grabs, key.detail, u16::from(key.state)) {
-                    presses.released(grab.role, u64::from(key.time));
+                for grab in grabs_on(grabs, key.detail) {
+                    held.released(grab, key.time);
+                }
+            }
+            Event::XinputRawKeyRelease(key) => {
+                for grab in grab_released_keys(connection, root, grabs, key.detail) {
+                    hop(coordinator, move |app| revoked(app, grab.role, grab.ticket));
                 }
             }
             event if keyboard_mapping_changed(&event) => {
@@ -286,8 +413,8 @@ fn listen(
 #[cfg(test)]
 mod tests {
     use super::{
-        ALT, CONTROL, Grab, LOCK, NUM_LOCK, SHIFT, SUPER, find_keycode, grabbed,
-        keyboard_mapping_changed, physically_taken, x_modifiers,
+        ALT, CONTROL, Grab, Handover, HeldKeys, LOCK, NUM_LOCK, SHIFT, SUPER, find_keycode,
+        grabbed, grabs_on, keyboard_mapping_changed, physically_taken, take_waiting, x_modifiers,
     };
     use crate::global_hotkey::search::HotKeyRole;
     use crate::global_hotkey::{MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT};
@@ -394,6 +521,7 @@ mod tests {
             role: HotKeyRole::Little,
             keycode: 61,
             mods: CONTROL | SHIFT,
+            waits_for_release: false,
         };
         assert!(
             physically_taken(&[little], 61, CONTROL | SHIFT),
@@ -428,6 +556,7 @@ mod tests {
             role: HotKeyRole::Little,
             keycode: 57,
             mods: CONTROL | ALT,
+            waits_for_release: false,
         };
         let grabs = Mutex::new(vec![grab]);
         assert_eq!(grabbed(&grabs, 57, CONTROL | ALT), Some(grab));
@@ -437,5 +566,178 @@ mod tests {
         );
         assert_eq!(grabbed(&grabs, 57, CONTROL), None);
         assert_eq!(grabbed(&grabs, 58, CONTROL | ALT), None);
+    }
+
+    const K: u8 = 45;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Step {
+        Modifiers { down: bool },
+        KeyDown,
+        KeyUp,
+        Repeat,
+        ArdiaInFront,
+        OtherAppInFront { waits: bool },
+    }
+
+    const STEPS: [Step; 8] = [
+        Step::Modifiers { down: true },
+        Step::Modifiers { down: false },
+        Step::KeyDown,
+        Step::KeyUp,
+        Step::Repeat,
+        Step::ArdiaInFront,
+        Step::OtherAppInFront { waits: true },
+        Step::OtherAppInFront { waits: false },
+    ];
+
+    #[derive(Default)]
+    struct Desk {
+        now: u32,
+        modifiers: bool,
+        key: bool,
+        next: u64,
+        grabs: Mutex<Vec<Grab>>,
+        grab_runs: bool,
+        held: HeldKeys,
+        fired: usize,
+    }
+
+    impl Desk {
+        fn grab_starts(&self) -> bool {
+            self.modifiers
+                && grabs_on(&self.grabs, K)
+                    .iter()
+                    .any(|g| !g.waits_for_release)
+        }
+
+        fn hears_press(&mut self) {
+            let state = if self.modifiers { CONTROL | ALT } else { 0 };
+            if let Some(grab) = grabbed(&self.grabs, K, state) {
+                self.fired += usize::from(self.held.pressed(grab, self.now));
+            }
+        }
+
+        fn hears_release(&mut self) {
+            for grab in grabs_on(&self.grabs, K) {
+                self.held.released(grab, self.now);
+            }
+        }
+
+        fn step(&mut self, step: Step) -> bool {
+            self.now += 1;
+            let fired = self.fired;
+            let mut runs = 0;
+            match step {
+                Step::Modifiers { down } if down != self.modifiers => self.modifiers = down,
+                Step::KeyDown if !self.key => {
+                    self.key = true;
+                    self.grab_runs = self.grab_starts();
+                    if self.grab_runs {
+                        self.hears_press();
+                    }
+                    let other_app_in_front = !self.grabs.lock().unwrap().is_empty();
+                    runs = usize::from(self.modifiers && other_app_in_front);
+                }
+                Step::KeyUp if self.key => {
+                    self.key = false;
+                    if std::mem::take(&mut self.grab_runs) {
+                        self.hears_release();
+                    }
+                    let refused =
+                        take_waiting(&mut self.grabs.lock().unwrap(), u32::from(K), |_| {
+                            Handover::Taken
+                        });
+                    assert!(refused.is_empty());
+                }
+                Step::Repeat if self.key => {
+                    self.grab_runs |= self.grab_starts();
+                    if self.grab_runs {
+                        self.hears_release();
+                        self.hears_press();
+                    }
+                }
+                Step::ArdiaInFront => self.grabs.lock().unwrap().clear(),
+                Step::OtherAppInFront { waits } if self.grabs.lock().unwrap().is_empty() => {
+                    self.next += 1;
+                    self.grabs.lock().unwrap().push(Grab {
+                        ticket: self.next,
+                        role: HotKeyRole::Search,
+                        keycode: K,
+                        mods: CONTROL | ALT,
+                        waits_for_release: waits && self.key,
+                    });
+                }
+                _ => return false,
+            }
+            assert_eq!(self.fired - fired, runs, "{step:?}");
+            true
+        }
+    }
+
+    #[test]
+    fn a_shortcut_runs_on_every_press_and_on_no_repeat_in_any_order_of_events() {
+        const DEPTH: u32 = 7;
+        let mut presses = 0;
+        for order in 0..STEPS.len().pow(DEPTH) {
+            let mut desk = Desk::default();
+            let steps = (0..DEPTH).map(|at| STEPS[order / STEPS.len().pow(at) % STEPS.len()]);
+            for step in steps {
+                if !desk.step(step) {
+                    break;
+                }
+            }
+            presses += desk.fired;
+        }
+        assert!(presses > 0);
+    }
+
+    #[test]
+    fn only_the_released_key_is_grabbed_and_only_while_it_stays_up() {
+        let grab = |ticket, keycode, waits_for_release| Grab {
+            ticket,
+            role: HotKeyRole::Search,
+            keycode,
+            mods: CONTROL,
+            waits_for_release,
+        };
+        let others = [grab(2, 44, true), grab(3, K, false)];
+        for (handover, left, refused) in [
+            (Handover::Taken, Some(grab(1, K, false)), 0),
+            (Handover::HeldAgain, Some(grab(1, K, true)), 0),
+            (Handover::Refused, None, 1),
+        ] {
+            let mut grabs = vec![grab(1, K, true), others[0], others[1]];
+            let mut handover = Some(handover);
+            let dropped = take_waiting(&mut grabs, u32::from(K), |asked| {
+                assert_eq!(asked.ticket, 1);
+                handover.take().expect("asked once")
+            });
+            assert_eq!(dropped.len(), refused);
+            let expected: Vec<Grab> = left.into_iter().chain(others).collect();
+            assert_eq!(grabs, expected);
+        }
+    }
+
+    #[test]
+    fn a_keyboard_remap_between_a_repeats_release_and_press_runs_nothing() {
+        let mut desk = Desk::default();
+        for step in [
+            Step::OtherAppInFront { waits: true },
+            Step::Modifiers { down: true },
+            Step::KeyDown,
+        ] {
+            assert!(desk.step(step));
+        }
+        assert_eq!(desk.fired, 1);
+        desk.hears_release();
+        assert!(desk.step(Step::ArdiaInFront));
+        assert!(desk.step(Step::OtherAppInFront { waits: true }));
+        desk.hears_press();
+        assert_eq!(desk.fired, 1);
+        for step in [Step::Repeat, Step::KeyUp, Step::KeyDown] {
+            assert!(desk.step(step));
+        }
+        assert_eq!(desk.fired, 2);
     }
 }

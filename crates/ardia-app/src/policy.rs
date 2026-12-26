@@ -456,12 +456,12 @@ impl AppCoordinator {
             PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
         });
         self.effect(crate::coordinator::ShellEffect::RunPageShortcut {
+            is_repeat: crate::global_hotkey::page_presses::repeats(&command, event.is_repeat),
             window,
             command,
             hold,
             key_hold: gpui::key_hold(&pressed),
             pressed,
-            is_repeat: event.is_repeat,
         });
         true
     }

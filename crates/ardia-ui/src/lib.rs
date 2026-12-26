@@ -127,7 +127,7 @@ pub fn open_browser_window(
     if window::saved_frame::APP_SAVES_FRAMES {
         let first = target.first_opening;
         if let Some(aside) = window::saved_frame::restore(&mut options, &browser, first, cx) {
-            window::saved_frame::note(&host, &browser.id, (aside, false));
+            window::saved_frame::note(&host, &browser.id, aside);
         }
     }
     let regular = browser.kind == WindowKind::Main && !browser.profile_id.is_incognito();
@@ -147,7 +147,7 @@ pub fn open_browser_window(
         launch_frames::watch_journey_frames(window);
         cx.new(|cx| {
             if window::saved_frame::APP_SAVES_FRAMES {
-                window::saved_frame::watch(Arc::clone(&view_host), id.clone(), window, cx);
+                window::saved_frame::watch(Arc::clone(&view_host), &browser, window, cx);
             }
             BrowserWindowView::new(view_host, id, window, cx)
         })

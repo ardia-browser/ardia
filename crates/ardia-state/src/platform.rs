@@ -68,6 +68,10 @@ impl PlatformCapabilities {
         !self.0.is_mac()
     }
 
+    pub const fn window_frames_use_workspace_coordinates(self) -> bool {
+        matches!(self.0, Platform::Windows)
+    }
+
     pub const fn app_handles_undo_redo(self) -> bool {
         !self.0.is_mac()
     }
@@ -164,6 +168,7 @@ mod tests {
     #[test]
     fn platform_profiles_capture_each_os_contract() {
         let mac = PlatformProfile::for_os(Platform::Mac);
+        assert!(!mac.capabilities.window_frames_use_workspace_coordinates());
         assert!(!mac.capabilities.app_saves_frames());
         assert!(mac.capabilities.webkit_engine_option());
         assert!(mac.capabilities.copy_screenshot());
@@ -192,6 +197,11 @@ mod tests {
         assert!(windows.capabilities.async_import_refresh());
         assert!(!windows.capabilities.updater_explains_not_set_up());
         assert!(windows.capabilities.app_saves_frames());
+        assert!(
+            windows
+                .capabilities
+                .window_frames_use_workspace_coordinates()
+        );
         assert_eq!(windows.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(windows.chrome.floating_kind, FloatingWindowKind::Normal);
         assert!(!windows.chrome.inline_delete_profile_dialog);
@@ -212,6 +222,7 @@ mod tests {
         assert!(linux.capabilities.async_import_refresh());
         assert!(!linux.capabilities.updater_explains_not_set_up());
         assert!(linux.capabilities.app_saves_frames());
+        assert!(!linux.capabilities.window_frames_use_workspace_coordinates());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(linux.chrome.floating_kind, FloatingWindowKind::Floating);
         assert!(linux.chrome.inline_delete_profile_dialog);

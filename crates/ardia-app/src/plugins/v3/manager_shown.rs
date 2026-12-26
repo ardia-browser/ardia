@@ -92,6 +92,16 @@ impl Shown {
         true
     }
 
+    fn place(&self, name: &str, receipt: Receipt) {
+        let mut latest = self.latest.lock();
+        latest.started += 1;
+        latest.landed = latest.started;
+        let seen = Arc::make_mut(&mut latest.seen);
+        seen.receipts.insert(name.to_owned(), receipt);
+        seen.damaged.remove(name);
+        seen.legacy.remove(name);
+    }
+
     pub(super) fn forget(&self, name: &str) {
         {
             let mut latest = self.latest.lock();
@@ -145,6 +155,14 @@ impl Manager {
         if started.is_err() {
             log::warn!(target: "ardia_app::plugins::v3", "couldn't start checking official plugins for Settings");
         }
+    }
+
+    pub(super) fn show_placed(&self, name: &str, placed: bool) {
+        let receipt = placed.then(|| official::read_receipts(&self.config.data_dir).remove(name));
+        if let Some(receipt) = receipt.flatten() {
+            self.shown.place(name, receipt);
+        }
+        self.recheck_officials();
     }
 
     pub fn recheck_officials(&self) {

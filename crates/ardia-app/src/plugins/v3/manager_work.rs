@@ -59,11 +59,15 @@ pub struct Folders {
     turn: Mutex<()>,
     #[cfg(test)]
     waited: AtomicUsize,
+    #[cfg(test)]
+    readers: Mutex<Vec<std::thread::ThreadId>>,
 }
 
 impl Folders {
     pub fn read<T>(&self, read: impl FnOnce() -> T) -> T {
         let _turn = self.turn.lock();
+        #[cfg(test)]
+        self.readers.lock().push(std::thread::current().id());
         read()
     }
 
@@ -78,6 +82,11 @@ impl Folders {
     #[cfg(test)]
     pub fn waited(&self) -> usize {
         self.waited.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn read_by(&self, thread: std::thread::ThreadId) -> bool {
+        self.readers.lock().contains(&thread)
     }
 }
 

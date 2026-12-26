@@ -138,8 +138,8 @@ impl Manager {
         {
             self.restore_approved_control(&ctx.manifest, true);
         }
+        self.show_placed(name, installed.is_ok());
         drop(serial);
-        self.look_at_officials();
         self.env.changed();
         installed
     }

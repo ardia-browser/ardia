@@ -2,6 +2,8 @@
 #define ARDIA_LINUX_AC_LINUX_WAYLAND_KEYS_H_
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -241,6 +243,25 @@ inline std::optional<PagePlacement> ValidPagePlacement(PagePlacement placement) 
   placement.clip_width = right - left;
   placement.clip_height = bottom - top;
   return placement;
+}
+
+struct PageCorners {
+  float upper_left = 0;
+  float upper_right = 0;
+  float lower_right = 0;
+  float lower_left = 0;
+};
+
+inline PageCorners ValidPageCorners(const std::array<double, 4>& radii,
+                                    const PagePlacement& placement) {
+  const double most = std::min(placement.width, placement.height) / 2.0;
+  const auto corner = [most](double radius) {
+    return std::isfinite(radius)
+               ? static_cast<float>(std::clamp(radius, 0.0, most))
+               : 0.0f;
+  };
+  return {corner(radii[0]), corner(radii[1]), corner(radii[2]),
+          corner(radii[3])};
 }
 
 inline std::pair<int, int> PopupAnchorOffset(const PagePlacement& placement) {

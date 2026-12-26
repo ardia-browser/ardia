@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use super::{CaptureOptions, Client, Consent, Msg};
+use super::{CaptureOptions, Client, Consent, Msg, QueuedEvent, utc_day};
 
 #[derive(Default)]
 pub(super) struct History {
@@ -89,13 +89,25 @@ impl Client {
         let saved = self.saved.lock();
         let mut delivery = deferred.unwrap_or_else(|| Delivery {
             local: true,
-            send: true,
             watch: saved.watch_report_now(crate::ids::now_ms()),
+            settle: None,
         });
         if !sharing {
             delivery.watch = None;
         }
         (saved.install_id(), delivery)
+    }
+
+    pub(super) fn queue_past(&self, record: QueuedEvent, epoch: String, settle: Settle) -> bool {
+        let now = crate::ids::now_ms();
+        self.deliver(Msg::Past(Box::new(Past {
+            day: utc_day(now),
+            line: crate::local::event_line(&record, now, true),
+            after_clears: self.local_clears(),
+            record,
+            epoch,
+            settle,
+        })))
     }
 }
 
@@ -117,12 +129,44 @@ impl super::Worker {
             self.local.record(day, line);
         }
     }
+
+    pub(super) fn queue_and_settle(&mut self, past: Past) {
+        self.handle(Msg::Event {
+            record: past.record,
+            epoch: past.epoch.clone(),
+            persist: false,
+            urgent: false,
+            dedupe: true,
+        });
+        let settled = self.queue_epoch.as_deref() == Some(past.epoch.as_str())
+            && self.persist()
+            && (past.settle.done)(&self.client);
+        if settled && let Some(line) = past.line {
+            self.record_local(past.day, line, past.after_clears);
+            let _ = self.local.flush();
+        }
+        let _ = past.settle.ack.send(settled);
+    }
 }
 
 pub(super) struct Delivery {
     pub(super) local: bool,
-    pub(super) send: bool,
     pub(super) watch: Option<String>,
+    pub(super) settle: Option<Settle>,
+}
+
+pub(super) struct Settle {
+    done: Box<dyn FnOnce(&Client) -> bool + Send>,
+    ack: SyncSender<bool>,
+}
+
+pub(super) struct Past {
+    record: QueuedEvent,
+    epoch: String,
+    day: String,
+    line: Option<String>,
+    after_clears: u64,
+    settle: Settle,
 }
 
 pub struct DeferredCapture {
@@ -184,8 +228,8 @@ impl DeferredCapture {
                 },
                 Some(Delivery {
                     local: self.generation == history.generation,
-                    send: true,
                     watch,
+                    settle: None,
                 }),
             );
         });
@@ -199,8 +243,6 @@ pub struct PastEvent<'a> {
     props: Map<String, Value>,
     uuid: String,
     at: i64,
-    watch: Option<String>,
-    generation: u64,
 }
 
 impl<'a> PastEvent<'a> {
@@ -219,41 +261,29 @@ impl<'a> PastEvent<'a> {
             props,
             uuid,
             at,
-            watch: client.saved.lock().watch_report_at(at),
-            generation: client.history.read().generation,
         }
     }
 
-    pub fn send(&self) -> bool {
-        self.capture(Some(self.at), true)
-    }
-
-    pub fn list_as_sent(&self) {
-        let history = self.client.history.read();
-        if history.clearing == 0
-            && history.generation == self.generation
-            && crate::consent::still_valid(self.consent)
-        {
-            self.capture(None, false);
-        }
-    }
-
-    fn capture(&self, at: Option<i64>, send: bool) -> bool {
+    pub fn send(self, wait: Duration, done: impl FnOnce(&Client) -> bool + Send + 'static) -> bool {
+        let (ack, settled) = mpsc::sync_channel(1);
+        let watch = self.client.saved.lock().watch_report_at(self.at);
         self.client.capture_event(
             self.event,
             &self.props,
             self.consent,
             CaptureOptions {
-                persist: true,
-                at,
-                uuid: Some(self.uuid.clone()),
+                at: Some(self.at),
+                uuid: Some(self.uuid),
                 ..CaptureOptions::default()
             },
             Some(Delivery {
-                local: !send,
-                send,
-                watch: self.watch.clone(),
+                local: false,
+                watch,
+                settle: Some(Settle {
+                    done: Box::new(done),
+                    ack,
+                }),
             }),
-        )
+        ) && settled.recv_timeout(wait).unwrap_or(false)
     }
 }

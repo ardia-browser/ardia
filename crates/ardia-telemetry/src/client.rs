@@ -202,6 +202,7 @@ enum Msg {
         line: String,
         after_clears: u64,
     },
+    Past(Box<deferred::Past>),
     SaveChoice,
     PeriodChanged,
     Flush(Option<SyncSender<()>>),
@@ -873,10 +874,10 @@ impl Client {
             self.dropped_while_off.fetch_add(1, Ordering::Relaxed);
             return false;
         }
-        if !delivery.send {
-            return true;
-        }
         let epoch = consent.map(|c| c.epoch().to_owned()).unwrap_or_default();
+        if let Some(settle) = delivery.settle {
+            return self.queue_past(record, epoch, settle);
+        }
         self.deliver(Msg::Event {
             record,
             epoch,
@@ -1572,6 +1573,7 @@ impl Worker {
                 line,
                 after_clears,
             } => self.record_local(day, line, after_clears),
+            Msg::Past(past) => self.queue_and_settle(*past),
             Msg::SaveChoice => {
                 self.client.write_saved();
             }
@@ -2553,6 +2555,68 @@ pub(crate) mod tests {
         assert!(cleared.try_recv().is_ok());
         h.worker.handle(still_queued);
         assert_eq!(local_lines(&mut h), ["after"]);
+    }
+
+    #[test]
+    fn a_past_event_is_saved_settled_and_listed_in_one_step_whatever_happens_while_it_waits() {
+        type Change = fn(&Client);
+        let cases: [(&str, Change, bool, [bool; 3]); 6] = [
+            ("nothing", |_| (), true, [true, true, true]),
+            (
+                "a full channel",
+                |client| while client.tx.try_send(Msg::Flush(None)).is_ok() {},
+                true,
+                [true, true, true],
+            ),
+            ("a refused settle", |_| (), false, [true, true, false]),
+            (
+                "a cleared history",
+                |client| drop(client.enqueue_local_clear()),
+                true,
+                [true, true, false],
+            ),
+            (
+                "a new id",
+                |client| drop(client.replace_install_id()),
+                true,
+                [false, false, false],
+            ),
+            (
+                "sharing off",
+                |client| client.set_sharing(false, SharingSource::Settings, None),
+                true,
+                [false, false, false],
+            ),
+        ];
+        let _serial = consent::TEST_PERIOD.lock();
+        for (case, change, settles, [queued, asked, listed]) in cases {
+            let _scope = crate::scope::isolated();
+            let mut h = harness(true);
+            let was_asked = Arc::new(AtomicBool::new(false));
+            let ask = was_asked.clone();
+            {
+                let _reset_or_clear_in_progress = h.client.history.write();
+                let answered = crate::native_crash::start_failure(
+                    &h.client,
+                    now_ms(),
+                    Map::new(),
+                    consent::consent_now().as_ref(),
+                )
+                .send(Duration::ZERO, move |_| {
+                    ask.store(true, Ordering::SeqCst);
+                    settles
+                });
+                assert!(!answered, "{case}");
+            }
+            change(&h.client);
+            let past = h._messages.try_iter().find(|it| matches!(it, Msg::Past(_)));
+            h.worker.handle(past.expect("a waiting event"));
+            assert_eq!(h.worker.events.len(), usize::from(queued), "{case}");
+            assert_eq!(was_asked.load(Ordering::SeqCst), asked, "{case}");
+            let lines = local_lines(&mut h);
+            let line = lines.iter().any(|line| line.contains("app_start_failed"));
+            assert_eq!(line, listed, "{case}");
+        }
     }
 
     #[test]

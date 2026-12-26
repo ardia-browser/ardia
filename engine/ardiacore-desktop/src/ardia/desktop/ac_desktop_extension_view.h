@@ -81,6 +81,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   gfx::NativeWindow native_window() const;
   views::Widget* widget() const;
   void ShowInactive();
+  void TakenByApp();
   void SetMaximumWidth(int width);
   bool SetMaximumHeight(int height);
   float ContentScale() const;
@@ -140,6 +141,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   base::OnceClosure closed_;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
   int popup_request_ = 0;
+  bool taken_by_app_ = false;
   PopupSizeReport report_;
   gfx::Size maximum_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;

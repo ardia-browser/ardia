@@ -121,6 +121,19 @@ void TestAnUnusableScaleNeverCountsAsAChange() {
   }
 }
 
+void TestACallIsOverOnceItsPopupLoadedAndTheAppTookIt() {
+  using ardia::desktop::PopupRequestIsOver;
+  for (bool drawn : {false, true}) {
+    for (bool taken : {false, true}) {
+      assert(!PopupRequestIsOver(false, drawn, taken));
+    }
+  }
+  assert(!PopupRequestIsOver(true, true, false));
+  assert(PopupRequestIsOver(true, true, true));
+  assert(PopupRequestIsOver(true, false, false));
+  assert(PopupRequestIsOver(true, false, true));
+}
+
 struct PopupCalls {
   using Answer = std::function<void(bool)>;
 
@@ -300,6 +313,7 @@ int main() {
   TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall();
   TestATabClosedWhileItsPopupLoadsEndsTheCall();
   TestAnOpenViewIsAnsweredOnce();
+  TestACallIsOverOnceItsPopupLoadedAndTheAppTookIt();
   TestTheFirstSizeIsAlwaysReported();
   TestAnUnchangedSizeAndScaleStaysQuiet();
   TestTheSameSizeAtANewScaleIsReportedAgain();

@@ -246,13 +246,18 @@ class DesktopHostParityTests(unittest.TestCase):
                                  r'base::BindOnce\(&DesktopExtensionView::CloseSoon,\s*view->weak_factory_')
         self.assertNotIn('RegisterWillDetach', view)
         self.assertIn('AnswerPopupRequest();', body(view, r'void DesktopExtensionView::OnLoaded\(\)'))
-        self.assertRegex(body(view, r'void DesktopExtensionView::ShowInactive\(\)'),
-                         r'widget_->ShowInactive\(\);\s*AnswerPopupRequest\(\);')
+        self.assertRegex(body(view, r'void DesktopExtensionView::TakenByApp\(\)'),
+                         r'taken_by_app_ = true;\s*AnswerPopupRequest\(\);')
         self.assertRegex(body(view, r'void DesktopExtensionView::AnswerPopupRequest\(\)'),
-                         r'if \(!host_->has_loaded_once\(\)\) \{\s*return;\s*\}\s*const bool drawn =\s*'
+                         r'const bool drawn =\s*'
                          r'host_->IsRendererLive\(\) && host_->document_element_available\(\);\s*'
-                         r'if \(!drawn \|\| widget_->IsVisible\(\)\) \{\s*'
+                         r'if \(PopupRequestIsOver\(host_->has_loaded_once\(\), drawn, taken_by_app_\)\) \{\s*'
                          r'AnswerExtensionPopup\(popup_request_, drawn \? host_\.get\(\) : nullptr\);')
+        for host, signature in ((self.win_host, r'void Host::DispatchExtensionViewOp\('),
+                                (self.linux, r'void DispatchExtensionViewOp\(')):
+            self.assertRegex(body(host, signature),
+                             r'DesktopNativeViewReply\(handle\)\);\s*if \(handle != 0\) \{\s*'
+                             r'hosted\.view->TakenByApp\(\);\s*\}\s*return;')
 
     def test_windows_install_prompts_name_profiles_the_way_the_host_does(self):
         profiles = strip_comments((WIN / 'profiles.cc').read_text())

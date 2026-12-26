@@ -196,8 +196,12 @@ views::Widget* DesktopExtensionView::widget() const {
 void DesktopExtensionView::ShowInactive() {
   if (widget_ && !widget_->IsVisible()) {
     widget_->ShowInactive();
-    AnswerPopupRequest();
   }
+}
+
+void DesktopExtensionView::TakenByApp() {
+  taken_by_app_ = true;
+  AnswerPopupRequest();
 }
 
 void DesktopExtensionView::SetMaximumWidth(int width) {
@@ -352,12 +356,9 @@ void DesktopExtensionView::EnableAutoResize(content::RenderFrameHost* frame) {
 }
 
 void DesktopExtensionView::AnswerPopupRequest() {
-  if (!host_->has_loaded_once()) {
-    return;
-  }
   const bool drawn =
       host_->IsRendererLive() && host_->document_element_available();
-  if (!drawn || widget_->IsVisible()) {
+  if (PopupRequestIsOver(host_->has_loaded_once(), drawn, taken_by_app_)) {
     AnswerExtensionPopup(popup_request_, drawn ? host_.get() : nullptr);
   }
 }

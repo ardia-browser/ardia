@@ -98,6 +98,10 @@ Browser* ExtensionViewBrowser(const std::map<Browser*, Hosted>& hosted,
   return owner;
 }
 
+inline bool PopupRequestIsOver(bool loaded, bool drawn, bool taken_by_app) {
+  return loaded && (taken_by_app || !drawn);
+}
+
 template <typename Answer>
 class ExtensionPopupRequests {
  public:

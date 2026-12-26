@@ -8,7 +8,33 @@ use objc2_app_kit::{
     NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
 };
 use objc2_foundation::{NSArray, NSString};
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
+
+thread_local! {
+    static CHOSEN: Cell<Option<WindowAppearance>> = const { Cell::new(None) };
+}
+
+pub(crate) fn choose(appearance: Option<WindowAppearance>) -> bool {
+    CHOSEN.replace(appearance) != appearance
+}
+
+pub(crate) fn chosen_native() -> Option<Retained<NSAppearance>> {
+    native_appearance(CHOSEN.get())
+}
+
+pub(crate) fn native_appearance(
+    appearance: Option<WindowAppearance>,
+) -> Option<Retained<NSAppearance>> {
+    let name = unsafe {
+        match appearance? {
+            WindowAppearance::Light => NSAppearanceNameAqua,
+            WindowAppearance::Dark => NSAppearanceNameDarkAqua,
+            WindowAppearance::VibrantLight => NSAppearanceNameVibrantLight,
+            WindowAppearance::VibrantDark => NSAppearanceNameVibrantDark,
+        }
+    };
+    NSAppearance::appearanceNamed(name)
+}
 
 fn aqua_match_names() -> Retained<NSArray<NSString>> {
     thread_local! {

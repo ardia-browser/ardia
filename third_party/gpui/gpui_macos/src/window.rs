@@ -1964,6 +1964,7 @@ impl MacWindow {
                     native_window
                 }
             };
+            wear_chosen_appearance(native_window);
 
             let content_view: *mut AnyObject =
                 match host_window.and_then(|host| host.host_view_ptr()) {
@@ -4774,6 +4775,29 @@ fn current_capslock() -> Capslock {
             on: modifiers.contains(NSEventModifierFlags::CapsLock),
         }
     }
+}
+
+pub(crate) fn set_windows_appearance(appearance: Option<WindowAppearance>) {
+    if !crate::window_appearance::choose(appearance) {
+        return;
+    }
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let count: NSUInteger = msg_send![windows, count];
+        for i in 0..count {
+            let window: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+            if window_state_of(window).is_some() {
+                wear_chosen_appearance(window);
+            }
+        }
+    }
+    bump_appearance_generation();
+}
+
+unsafe fn wear_chosen_appearance(window: *mut AnyObject) {
+    let appearance = crate::window_appearance::chosen_native();
+    let () = unsafe { msg_send![window, setAppearance: appearance.as_deref()] };
 }
 
 pub(crate) unsafe fn is_gpui_window(window: *mut AnyObject) -> bool {

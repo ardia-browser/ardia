@@ -704,6 +704,12 @@ impl AppCoordinator {
             _ => return None,
         };
         let tab = self.state_tab(event.tab()?)?;
+        if self.stays_unloaded(&tab) {
+            if !matches!(event, EngineEvent::LoadingChanged { loading: true, .. }) {
+                return None;
+            }
+            self.mark_woken_page(&tab);
+        }
         if matches!(event, EngineEvent::ThemeColorChanged { .. }) {
             if self.page_script_tints(&tab, batch) {
                 return None;
@@ -3281,6 +3287,12 @@ impl AppCoordinator {
                 has_dev_tools,
                 fullscreen,
             } = &info;
+            if self.stays_unloaded(&tab) {
+                if !*loading {
+                    continue;
+                }
+                self.mark_woken_page(&tab);
+            }
             self.bridge.lock().note_first_page(
                 &tab,
                 if *committed_initial {

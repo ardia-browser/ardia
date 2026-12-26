@@ -442,6 +442,7 @@ mod linux_host {
             );
         } else {
             initial_window_hints_match_the_requested_placement(&platform, &engine);
+            a_covered_window_is_drawn_slowly_until_it_is_uncovered(&host, &platform, &engine);
             a_window_opens_at_the_origin_it_asked_for(&host, &platform, &engine);
             a_window_moved_and_resized_at_once_reports_where_it_is(&host, &platform, &engine);
             maximized_and_fullscreen_windows_keep_their_normal_bounds(&host, &platform, &engine);
@@ -611,6 +612,34 @@ mod linux_host {
             _ => panic!("an X11 window has an X window ID"),
         };
         (window, xid)
+    }
+
+    fn open_window_while_compositing(
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+        id: u64,
+    ) -> (Box<dyn PlatformWindow>, xproto::Window) {
+        let compositing = atom(engine, b"_NET_WM_CM_S0");
+        let running = engine
+            .get_selection_owner(compositing)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner
+            != x11rb::NONE;
+        let manager = (!running).then(|| create_page(engine));
+        if let Some(manager) = manager {
+            engine
+                .set_selection_owner(manager, compositing, x11rb::CURRENT_TIME)
+                .unwrap();
+            engine.sync().unwrap();
+        }
+        let opened = open_window(platform, id);
+        if let Some(manager) = manager {
+            engine.destroy_window(manager).unwrap();
+            engine.sync().unwrap();
+        }
+        opened
     }
 
     fn create_page(engine: &RustConnection) -> xproto::Window {
@@ -1984,7 +2013,7 @@ mod linux_host {
         engine: &RustConnection,
         required: bool,
     ) {
-        let (window, xid) = open_window(platform, 31);
+        let (window, xid) = open_window_while_compositing(platform, engine, 31);
         host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
         let depth = engine.get_geometry(xid).unwrap().reply().unwrap().depth;
         if depth != 32 {
@@ -3098,6 +3127,65 @@ mod linux_host {
             )
             .unwrap();
         engine.sync().unwrap();
+    }
+
+    fn a_covered_window_is_drawn_slowly_until_it_is_uncovered(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        let (window, xid) = open_window(platform, 43);
+        let window = Rc::new(window);
+        let frames = Rc::new(Cell::new(0u32));
+        window.on_request_frame(Box::new({
+            let (window, frames) = (Rc::downgrade(&window), frames.clone());
+            move |_| {
+                frames.set(frames.get() + 1);
+                if let Some(window) = window.upgrade() {
+                    window.schedule_frame();
+                }
+            }
+        }));
+        host.pump_until(|| is_viewable(engine, xid), "the GPUI window to map");
+        let cover = create_page(engine);
+        place(engine, cover, [0, 0, 1280, 1024]);
+        for _ in 0..10 {
+            engine.map_window(cover).unwrap();
+            engine.sync().unwrap();
+            host.pump_until(|| !window.visibility().is_visible(), "the cover to count");
+            engine.unmap_window(cover).unwrap();
+            engine.sync().unwrap();
+            host.pump_until(
+                || window.visibility().is_visible(),
+                "the uncovering to count",
+            );
+        }
+        let started = Instant::now();
+        engine.map_window(cover).unwrap();
+        engine.sync().unwrap();
+        host.pump_until(
+            || !window.visibility().is_visible(),
+            "the last cover to count",
+        );
+        let before = frames.get();
+        host.pump_until(|| frames.get() >= before + 3, "a covered window's frames");
+        assert!(
+            started.elapsed() >= Duration::from_millis(1000),
+            "a covered window is drawn at most twice a second however often it was covered"
+        );
+        engine.unmap_window(cover).unwrap();
+        engine.sync().unwrap();
+        host.pump_until(|| window.visibility().is_visible(), "the last uncovering");
+        let (started, before) = (Instant::now(), frames.get());
+        host.pump_until(|| frames.get() >= before + 20, "full speed to come back");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "an uncovered window is drawn at full speed again"
+        );
+
+        engine.destroy_window(cover).unwrap();
+        drop(window);
+        host.pump_for(Duration::from_millis(50));
     }
 
     fn a_window_opens_at_the_origin_it_asked_for(

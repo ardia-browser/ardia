@@ -1,9 +1,10 @@
 import AppIntents
 import CoreSpotlight
+import CoreTransferable
 import Foundation
 
 @AppEntity(schema: .browser.tab)
-public struct TabEntity: IndexedEntity {
+public struct TabEntity: IndexedEntity, Transferable {
   public static let defaultQuery = TabEntityQuery()
 
   public let id: String

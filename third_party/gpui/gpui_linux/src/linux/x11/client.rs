@@ -2165,6 +2165,18 @@ impl X11Client {
         .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 
+    pub(crate) fn pointer_position(&self) -> Option<(gpui::DisplayId, Point<Pixels>)> {
+        let state = self.0.borrow();
+        let xcb = &state.xcb_connection;
+        let root = xcb.setup().roots.get(state.x_root_index)?.root;
+        let pointer = xcb.query_pointer(root).ok()?.reply().log_err()?;
+        let logical = |device: i16| px(f32::from(device) / state.scale_factor);
+        pointer.same_screen.then(|| {
+            let position = point(logical(pointer.root_x), logical(pointer.root_y));
+            (gpui::DisplayId::new(state.x_root_index as u64), position)
+        })
+    }
+
     #[cfg(feature = "screen-capture")]
     pub(crate) fn is_screen_capture_supported(&self) -> bool {
         true

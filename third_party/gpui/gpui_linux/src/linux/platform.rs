@@ -1182,6 +1182,10 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().primary_display()
     }
 
+    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.connection.borrow().pointer_position()
+    }
+
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         self.connection.borrow().displays()
     }

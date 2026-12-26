@@ -1,0 +1,87 @@
+use std::sync::Arc;
+
+use ardia_state::windows::WindowKind;
+use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, point, px, size};
+
+use super::support::Browser;
+use crate::mock::MockUiHost;
+use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
+
+fn second_display() -> Bounds<Pixels> {
+    Bounds::new(point(px(1920.), px(0.)), size(px(1280.), px(800.)))
+}
+
+fn with_the_pointer_on_a_second_display(cx: &TestAppContext) -> DisplayId {
+    let id = DisplayId::new(2);
+    cx.simulate_display_beside(id, second_display());
+    cx.simulate_pointer_position(id, point(px(2000.), px(300.)));
+    id
+}
+
+fn little(host: &Arc<MockUiHost>, from_link: bool, cx: &mut TestAppContext) -> AnyWindowHandle {
+    let window_id = host
+        .open_window(WindowKind::LittleArdia, Some("https://news.example/"))
+        .expect("a little window");
+    let host: Arc<dyn UiHost> = host.clone();
+    let target = OpenWindowTarget {
+        window_id,
+        from_link,
+        ..OpenWindowTarget::default()
+    };
+    cx.update(|cx| open_little_ardia_window(host, target, cx))
+        .expect("little ardia opens")
+}
+
+fn place(window: AnyWindowHandle, cx: &mut TestAppContext) -> (Option<DisplayId>, Bounds<Pixels>) {
+    cx.update(|cx| {
+        window.with_view(cx, |_, window, cx| {
+            (window.display(cx).map(|d| d.id()), window.bounds())
+        })
+    })
+}
+
+#[gpui::test]
+fn a_link_opens_little_ardia_on_the_display_with_the_pointer(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let second = with_the_pointer_on_a_second_display(cx);
+    assert!(cx.update(|cx| cx.active_window()).is_some());
+
+    let clicked = little(&browser.host, true, cx);
+    let (display, bounds) = place(clicked, cx);
+    assert_eq!(display, Some(second));
+    assert_eq!(bounds.center(), second_display().center());
+    assert!(bounds.size.width < second_display().size.width);
+}
+
+#[gpui::test]
+fn a_shortcut_in_ardia_keeps_little_ardia_on_the_display_of_its_window(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = place(browser.handle.into(), cx).0;
+    let second = with_the_pointer_on_a_second_display(cx);
+    assert_ne!(first, Some(second));
+
+    let asked = little(&browser.host, false, cx);
+    assert_eq!(place(asked, cx).0, first);
+}
+
+#[gpui::test]
+fn from_another_app_little_ardia_and_its_search_open_where_the_pointer_is(cx: &mut TestAppContext) {
+    let second = with_the_pointer_on_a_second_display(cx);
+    let host = MockUiHost::fresh();
+    assert!(cx.update(|cx| cx.active_window()).is_none());
+
+    let summoned = little(&host, false, cx);
+    assert_eq!(place(summoned, cx).0, Some(second));
+
+    let other = MockUiHost::fresh();
+    cx.update(|cx| summoned.update(cx, |_, window, _| window.remove_window()))
+        .expect("closes");
+    cx.run_until_parked();
+    let search = cx
+        .update(|cx| crate::little_search::open(other, true, cx))
+        .expect("the search bar opens");
+    let (display, bounds) = place(search, cx);
+    assert_eq!(display, Some(second));
+    assert_eq!(bounds.center().x, second_display().center().x);
+    assert!(bounds.top() >= second_display().top() && bounds.bottom() <= second_display().bottom());
+}

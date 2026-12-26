@@ -26,6 +26,7 @@ use crate::primitives::icons::Icon;
 use crate::primitives::suggestion;
 use crate::primitives::text_input::{AcceptCompletion, Backspace, InputEvent, TextInput};
 use crate::scale::px;
+use crate::window::opening_display::OpeningDisplay;
 
 pub const WINDOW_ID: &str = "little-ardia-search";
 pub const WINDOW_TITLE: &str = "Search with Little Ardia";
@@ -88,13 +89,14 @@ pub fn opened_url(outcome: &Outcome) -> Option<&str> {
     }
 }
 
-fn options(background: bool, cx: &App) -> WindowOptions {
+fn options(background: bool, cx: &mut App) -> WindowOptions {
     let size = window_size(crate::scale::current());
-    let display = cx.primary_display();
+    let display = OpeningDisplay::choose(false, cx);
+    let primary = cx.primary_display();
     let frame = display
-        .as_ref()
-        .map(|display| {
-            let bounds = display.bounds();
+        .map(|display| display.bounds)
+        .or_else(|| Some(primary.as_ref()?.bounds()))
+        .map(|bounds| {
             [
                 f32::from(bounds.origin.x),
                 f32::from(bounds.origin.y),
@@ -104,7 +106,7 @@ fn options(background: bool, cx: &App) -> WindowOptions {
         })
         .unwrap_or([0.0, 0.0, 1512.0, 949.0]);
     let [x, y] = placed_origin(frame, size);
-    WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
             origin: gpui::point(gpui::px(x), gpui::px(y)),
             size: gpui::size(gpui::px(size[0]), gpui::px(size[1])),
@@ -122,10 +124,14 @@ fn options(background: bool, cx: &App) -> WindowOptions {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        display_id: display.map(|display| display.id()),
+        display_id: primary.map(|display| display.id()),
         app_id: Some(crate::window::WindowClass::Little.app_id()),
         ..WindowOptions::default()
+    };
+    if let Some(display) = display {
+        display.place(&mut options);
     }
+    options
 }
 
 pub fn open(

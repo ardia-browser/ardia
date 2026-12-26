@@ -136,10 +136,10 @@ void ClearsSkipAContainerWhoseFolderIsBeingDeleted() {
     ardia::DeleteContainerPartition(&profile, "work",
                                     [&deleted](bool ok) { deleted = ok; });
     bool cleared = false;
-    ardia::ClearContainerPartitions(
+    ardia::ClearContainerPartitionsWithOutcome(
         &profile, content::BrowsingDataRemover::DATA_TYPE_COOKIES,
         base::Time(), site_clear ? "example.com" : "",
-        [&cleared] { cleared = true; });
+        [&cleared](bool) { cleared = true; });
     Expect(cleared, scenario, "the clear finishes");
     Expect(!IsLoaded(profile, "work"), scenario,
            "the clear never loads the container being deleted");
@@ -162,9 +162,9 @@ void ClearsReachAContainerAgainOnceItsDeletionFinished() {
   ardia::DeleteContainerPartition(&profile, "work", [](bool) {});
   profile.RunQueuedFolderDeletes();
   fake::ContainerFoldersOnDisk().insert(ardia::ContainerPartitionDomain("work"));
-  ardia::ClearContainerPartitions(
+  ardia::ClearContainerPartitionsWithOutcome(
       &profile, content::BrowsingDataRemover::DATA_TYPE_COOKIES, base::Time(),
-      "", [] {});
+      "", [](bool) {});
   Expect(IsLoaded(profile, "work"), scenario,
          "a folder that is not being deleted is cleared as before");
 }
@@ -187,9 +187,9 @@ void ADroppedCacheReplyFailsTheDeletionButStillFinishesIt() {
          "the deletion finishes and reports that the cache was not cleared");
   Profile same_profile_path;
   fake::ContainerFoldersOnDisk() = {ardia::ContainerPartitionDomain("work")};
-  ardia::ClearContainerPartitions(
+  ardia::ClearContainerPartitionsWithOutcome(
       &same_profile_path, content::BrowsingDataRemover::DATA_TYPE_COOKIES,
-      base::Time(), "", [] {});
+      base::Time(), "", [](bool) {});
   Expect(IsLoaded(same_profile_path, "work"), scenario,
          "a later clear reaches the container again");
 }
@@ -234,9 +234,9 @@ void ADroppedCacheReplyFailsAProfileWideClear() {
          "the clear finishes and reports that the cache was not cleared");
   bool site_clear_finished = false;
   fake::NetworkServiceDropsReplies() = true;
-  ardia::ClearContainerPartitions(&profile, cookies_and_cache, base::Time(),
+  ardia::ClearContainerPartitionsWithOutcome(&profile, cookies_and_cache, base::Time(),
                                   "example.com",
-                                  [&site_clear_finished] {
+                                  [&site_clear_finished](bool) {
                                     site_clear_finished = true;
                                   });
   fake::NetworkServiceDropsReplies() = false;

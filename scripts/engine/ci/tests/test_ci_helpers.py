@@ -1957,10 +1957,11 @@ class TimeoutTest(unittest.TestCase):
             "sys.argv = sys.argv[1:]\n"
             "runpy.run_path(sys.argv[0], run_name='__main__')\n"
         )
+        unblocked = "import os, signal, sys; signal.pthread_sigmask(signal.SIG_SETMASK, []); os.execvp(sys.argv[1], sys.argv[1:])"
         for seconds, stop, status in (("1", "", 124), ("60", "kill -TERM $PPID; ", 143)):
             with self.subTest(status=status):
                 result = subprocess.run(
-                    [sys.executable, "-c", missed, str(CI / "bin/timeout"), seconds, "sh", "-c", f"sleep 0.5; {stop}sleep 12; echo finished"],
+                    [sys.executable, "-c", missed, str(CI / "bin/timeout"), seconds, sys.executable, "-c", unblocked, "sh", "-c", f"sleep 0.5; {stop}sleep 12; echo finished"],
                     capture_output=True, text=True, timeout=60,
                 )
                 self.assertEqual((result.returncode, result.stdout), (status, ""), result.stderr)

@@ -473,7 +473,7 @@ draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS
 ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `4`; without `-Shard` it runs everything.
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `6`; without `-Shard` it runs everything.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

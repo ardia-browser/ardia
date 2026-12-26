@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)][string]$Setup,
-  [ValidateSet("all", "1", "2", "3", "4")][string[]]$Shard = "all"
+  [ValidateSet("all", "1", "2", "3", "4", "5", "6")][string[]]$Shard = "all"
 )
 
 $ErrorActionPreference = "Stop"
@@ -126,7 +126,7 @@ if ($load::LoadLibraryExW($env:ARDIA_CHECK_LAUNCHER, [IntPtr]::Zero, 1) -eq [Int
 '@
   $cases = @(
     @{ Shard = "2"; Who = "a program keeps Ardia.exe from being replaced"; Installs = $false; Code = 7; Opened = "again"; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read")' }
-    @{ Shard = "2"; Who = "a scanner reads Ardia.exe"; Installs = $true; Code = 0; Opened = "as installed"; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read, Delete")' }
+    @{ Shard = "1"; Who = "a scanner reads Ardia.exe"; Installs = $true; Code = 0; Opened = "as installed"; Hold = '$held = [System.IO.File]::Open($env:ARDIA_CHECK_LAUNCHER, "Open", "Read", "Read, Delete")' }
     @{ Shard = "3"; Who = "another program has Ardia.exe loaded"; Installs = $false; Code = 7; Opened = "again"; Hold = $load }
     @{ Shard = "4"; Who = "Ardia itself still runs"; Installs = $false; Code = 7; Opened = "it still runs"; ArdiaRuns = $true; Hold = "" }
   )
@@ -155,7 +155,7 @@ if ($load::LoadLibraryExW($env:ARDIA_CHECK_LAUNCHER, [IntPtr]::Zero, 1) -eq [Int
       Remove-Item Env:ARDIA_CHECK_LAUNCHER, Env:ARDIA_CHECK_READY, $ready -ErrorAction SilentlyContinue
     }
   }
-  Invoke-Quietly $installer "the install after the update checks"
+  if (-not $cases[-1].Installs) { Invoke-Quietly $installer "the install after the update checks" }
 }
 
 if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { throw "'$Setup' does not exist" }
@@ -164,7 +164,7 @@ if (Test-Path -LiteralPath $shortcut) { throw "a Start Menu shortcut is already 
 $before = Browser-Leftovers
 if ($before.Count) { throw "Ardia's browser registration is already here before the install: $($before -join ', ')" }
 
-if (Test-InShard "1") { & (Join-Path $PSScriptRoot "installer\blocked.test.ps1") }
+if (Test-InShard "6") { & (Join-Path $PSScriptRoot "installer\blocked.test.ps1") }
 
 $seededExe = Join-Path $folder "Ardia.exe"
 $loginSeed = @{ Retired = "Ardia WebUI"; RetiredCommand = "`"$seededExe`" --ardia-shell=webui"; Item = "Ardia" }
@@ -267,7 +267,9 @@ try {
     } while ($true)
     if ($running.Count) { throw "Ardia processes from $folder still run after the feature check: $(($running | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" }
     Write-Host "installer-check: the installed copy's Settings › Updates is set up"
+  }
 
+  if (Test-InShard "5") {
     $manifest = Join-Path $folder $GpuiLayout.Manifest
     $previous = [System.IO.File]::ReadAllLines($manifest)
     if ($previous.Length -gt 1) {

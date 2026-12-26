@@ -64,16 +64,17 @@ test("Windows packaging overlaps dependency-check with make-installer and releas
 test("every Windows installer check runs once per CPU, and a release runs them on the installer it ships", () => {
   const { jobs } = workflow();
   const script = readFileSync(join(REPO, "scripts/windows/installer-check.ps1"), "utf8");
-  const parts = ["1", "2", "3", "4"];
-  assert.match(script, /\[ValidateSet\("all", "1", "2", "3", "4"\)\]\[string\[\]\]\$Shard = "all"/);
+  const parts = ["1", "2", "3", "4", "5", "6"];
+  assert.match(script, /\[ValidateSet\("all", "1", "2", "3", "4", "5", "6"\)\]\[string\[\]\]\$Shard = "all"/);
   assert.match(script, /function Test-InShard\(\[string\]\$part\) \{ return \$Shard -contains "all" -or \$Shard -contains \$part \}/);
   const cases = script.split("\n").filter((line) => /@\{.*Who = "/.test(line));
-  assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([1-4])"; Who = "/)?.[1]), ["2", "2", "3", "4"]);
+  assert.deepEqual(cases.map((line) => line.match(/@\{ Shard = "([1-4])"; Who = "/)?.[1]), ["2", "1", "3", "4"]);
+  assert.match(script, /if \(-not \$cases\[-1\]\.Installs\) \{ Invoke-Quietly \$installer "the install after the update checks" \}/);
+  assert.match(script, /if \(Test-InShard "6"\) \{ & \(Join-Path \$PSScriptRoot "installer\\blocked\.test\.ps1"\) \}/);
   assert.match(script, /\$cases = @\(\$cases \| Where-Object \{ Test-InShard \$_\.Shard \}\)/);
   const gates = [...script.matchAll(/Test-InShard ("?[^)\s]+)/g)].map((match) => match[1]);
-  assert.deepEqual(gates, ["$_.Shard", '"1"', '"1"']);
+  assert.deepEqual(gates, ["$_.Shard", '"6"', '"1"', '"5"']);
   assert.equal(script.match(/\$Shard\b/g).length, 3);
-  const shards = (run) => run.match(/installer-check\.ps1 .* -Shard ([\d, ]+?)(?: \})?$/m)[1].split(", ");
   for (const [cpu, runner] of [["x64", "windows-latest"], ["arm64", "windows-11-arm"]]) {
     const first = jobs[`gpui-${cpu}`].steps.find((step) => step.id === "installer-check");
     assert.equal(first.env.RELEASE_VERSION, "${{ inputs.version }}");
@@ -83,7 +84,15 @@ test("every Windows installer check runs once per CPU, and a release runs them o
     assert.match(update.if, /inputs\.version == ''/);
     const second = update.steps.at(-1);
     assert.equal(second.if, "${{ !cancelled() && steps.installer.outcome == 'success' }}");
-    assert.deepEqual([...shards(first.run), ...shards(second.run)].sort(), parts);
+    assert.match(first.run, /installer-check\.ps1 .* -Shard 1 \}$/m);
+    assert.equal(second.env.CHECK_SHARD, "${{ matrix.shard }}");
+    assert.match(second.run, /installer-check\.ps1 .* -Shard \$env:CHECK_SHARD$/);
+    assert.equal(update.strategy["fail-fast"], false);
+    const packaging = jobs[`gpui-${cpu}`].steps;
+    const blocked = packaging.findIndex((step) => step.run === "scripts/windows/installer/blocked.test.ps1");
+    assert.equal(packaging[blocked].if, "env.FULL == 'true' && inputs.version == ''");
+    assert.ok(packaging.findIndex((step) => step.id === "prep") < blocked && blocked < packaging.findIndex((step) => step.env?.BINS));
+    assert.deepEqual(["1", ...update.strategy.matrix.shard, "6"], parts);
     const app = (id) => jobs[id].steps.find((step) => step.id === "assemble").run;
     assert.equal(app(`gpui-${cpu}-update`), app(`gpui-${cpu}`));
     assert.match(update.steps.find((step) => step.id === "installer").run, /make-installer\.ps1 .* -FastCompression$/);
@@ -105,4 +114,65 @@ test("every Windows installer check runs once per CPU, and a release runs them o
   const release = YAML.parse(readFileSync(join(REPO, ".github/workflows/release.yml"), "utf8")).jobs;
   assert.equal(release["windows-sign"].if, "${{ !cancelled() && needs.windows.result == 'success' }}");
   assert.equal(release.windows.uses, "./.github/workflows/windows.yml");
+});
+
+test("test runners finish their setup before they wait, and the build hands over its binaries before it saves caches", () => {
+  const { jobs } = workflow();
+  for (const cpu of ["x64", "arm64"]) {
+    const build = jobs[`gpui-${cpu}-build`].steps;
+    const at = (steps, match) => steps.findIndex(match);
+    const upload = at(build, (step) => step.with?.name === `windows-${cpu}-bins`);
+    assert.ok(upload > 0 && upload < at(build, (step) => step.uses === "./.github/actions/rust-cache-save"));
+    const [note, share] = build.slice(-2);
+    assert.equal(note.if, "${{ !success() }}");
+    assert.equal(share.with.name, "windows-${{ env.SLUG }}-build-failed-${{ github.run_attempt }}");
+    for (const id of [`gpui-${cpu}`, `gpui-${cpu}-update`, ...(cpu === "x64" ? ["gpui-x64-smoke"] : [])]) {
+      const { env, steps } = jobs[id];
+      const wait = at(steps, (step) => step.env?.BINS);
+      assert.equal(env.SLUG, cpu);
+      assert.ok(env.PACKAGE_BUILD);
+      assert.equal(steps[wait].env.BINS, "windows-${{ env.SLUG }}-bins");
+      assert.equal(steps[wait].env.BUILD_FAILED, share.with.name);
+      assert.equal(steps[wait].env.BUILT_SINCE, "${{ needs.identity.outputs.started }}");
+      assert.ok(jobs[id].needs.includes("identity") && jobs.identity.outputs.started);
+      assert.ok(Number(steps[wait].env.WAIT_MINUTES) > jobs[`gpui-${cpu}-build`]["timeout-minutes"], "the wait outlasts the build");
+      assert.ok(jobs[id]["timeout-minutes"] > Number(steps[wait].env.WAIT_MINUTES) + 30);
+      assert.equal(steps[wait + 1].with.name, `windows-${cpu}-bins`);
+      assert.equal(steps[wait + 2].id, "bins");
+      for (const step of steps.slice(wait)) assert.doesNotMatch(step.uses ?? "", /checkout|cache\/restore|setup-node/);
+      assert.match(steps.find((step) => step.id === "assemble").if, /steps\.bins\.outcome == 'success'/);
+    }
+  }
+});
+
+test("the wait for a build's binaries ends when they arrive, when the build fails or at its limit", async () => {
+  const { script } = workflow().jobs["gpui-x64"].steps.find((step) => step.env?.BINS).with;
+  const claims = Buffer.from(JSON.stringify({ scp: "Actions.Other Actions.Results:run-id:job-id" })).toString("base64url");
+  const wait = async (replies, minutes = "50") => {
+    const env = { ACTIONS_RUNTIME_TOKEN: `h.${claims}.s`, ACTIONS_RESULTS_URL: "https://results.test/", BINS: "windows-x64-bins", BUILD_FAILED: "windows-x64-build-failed-2", BUILT_SINCE: "2026-12-26T10:00:00Z", WAIT_MINUTES: minutes };
+    const calls = [];
+    const failures = [];
+    const fetch = async (url, options) => {
+      calls.push([url.href, JSON.parse(options.body), options.headers.authorization]);
+      const reply = replies[Math.min(calls.length, replies.length) - 1];
+      if (reply instanceof Error) throw reply;
+      return typeof reply === "number" ? { ok: false, status: reply } : { ok: true, json: async () => (reply ? { artifacts: reply.map((entry) => ({ created_at: "2026-12-26T10:02:00.5Z", ...(typeof entry === "string" ? { name: entry } : entry) })) } : {}) };
+    };
+    const run = new Function("process", "core", "fetch", "setTimeout", `return (async () => {${script}})();`);
+    await run({ env }, { info() {}, setFailed: (message) => failures.push(message) }, fetch, (resolve) => resolve());
+    return { calls, failures };
+  };
+  const arrived = await wait([null, new Error("reset"), 503, ["windows-arm64-bins"], ["windows-x64-bins"]]);
+  assert.deepEqual([arrived.calls.length, arrived.failures], [5, []]);
+  assert.deepEqual(arrived.calls[0], [
+    "https://results.test/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts",
+    { workflow_run_backend_id: "run-id", workflow_job_run_backend_id: "job-id" }, `Bearer h.${claims}.s`,
+  ]);
+  const old = { name: "windows-x64-bins", created_at: "2026-12-26T09:50:00Z" };
+  assert.equal((await wait([[old], [old], ["windows-x64-bins"]])).calls.length, 3, "re-running every job never tests the last attempt's binaries");
+  assert.match((await wait([[old], [old, "windows-x64-build-failed-2"]])).failures.join(), /build failed/);
+  const failed = await wait([["windows-x64-build-failed-1"], ["windows-x64-build-failed-2"]]);
+  assert.equal(failed.calls.length, 2, "an earlier attempt's failure is ignored");
+  assert.match(failed.failures.join(), /build failed/);
+  assert.match((await wait([null], "0")).failures.join(), /didn't arrive in 0 minutes/);
 });

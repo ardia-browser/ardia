@@ -118,15 +118,24 @@ installers smoke tests the x64 app inside `Windows GPUI (x64 build)`, so `Window
 build and test what it changed. A job is skipped only when `identity` clearly answers `false`, and never in a release: without a
 clear answer it runs and fails.
 
-`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have four shards: `1` is
-the blocked installers, the installed copy's update settings and the locked legacy file, `2`, `3` and `4` are the
-updates while a file is open. Every run checks the install, its registration and the uninstall. An unversioned full run
-uses two free runners per CPU: `Windows GPUI (x64)` and `(arm64)` run `-Shard 1, 3`, and `Windows GPUI update (x64)` and
-`(arm64)` package the same binaries again and run `-Shard 2, 4`.
+`installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have six shards: `1` is
+the installed copy's update settings and an update while a scanner reads `Ardia.exe`, `2`, `3` and `4` are the updates
+something blocks, `5` is the locked legacy file and `6` is the blocked installers. Every shard but `6` alone checks the
+install, its registration and the uninstall. A shard whose last update was blocked installs once more after it.
+
+An unversioned full run gives each shard its own free runner: `Windows GPUI (x64)` and `(arm64)` run `6` and `1`, and
+the four `Windows GPUI update` jobs per CPU package the same binaries again and run `2` to `5`. `6` needs no app, so it
+runs while the build compiles. These jobs and `Windows GPUI smoke (x64)` start with the build, not after it: they check
+out, restore the engine and set up their tools, then wait for `windows-<cpu>-bins`. The wait asks the artifact service
+the upload and download actions use, not the REST API, so it costs nothing from the
+[API budget](ci-api-budget.md). A build that fails uploads `windows-<cpu>-build-failed-<attempt>`, which ends the wait.
+Binaries older than the run's `identity` job don't count, so re-running every job waits for the new build, while
+re-running only the failed ones reuses it.
+The build uploads its binaries before it saves its Cargo cache (#17175).
 
 A release packs each installer once, with full compression, in `Windows GPUI (x64)` and `(arm64)`. Three `Windows GPUI
-installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shard
-`1`, shard `2` and shards `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
+installer` jobs per CPU then download that `windows-release-<cpu>` artifact, compare it with its `.sha256` and run shards
+`1,6`, `2,5` and `3,4` on it (#16308). `windows-sign` waits for all six, so nothing unchecked is signed or
 published. `scripts/ci/windows-workflow-overlap.test.mjs` fails when a shard has no job.
 
 `GPUI macOS (native)` runs on 12 vCPU at $0.160/min so every ready pull request stays under 4 minutes (on 6 vCPU it took 246 s median / 295 s max, whereas warm 12-vCPU runs take ~114–140 s plus queue, keeping billed cost roughly neutral per run). The bundle stays on 6 vCPU: in #8593, packaging on 6 vCPU cut median billed units from 108 to 60 and added 0.3 minutes across eight runs per tier.

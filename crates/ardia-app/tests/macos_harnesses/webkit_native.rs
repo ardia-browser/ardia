@@ -356,7 +356,12 @@ mod macos {
                 && loaded
                 && after["error"].is_null()
                 && after["lists"].as_u64() >= Some(1)
-                && after["helperLists"].as_u64() > before["helperLists"].as_u64(),
+                && after["helperLists"].as_u64() > before["helperLists"].as_u64()
+                && wait(5, || {
+                    !claim
+                        .with_file_name(content_rules::compile_guard::MARKER_FILE)
+                        .exists()
+                }),
         );
         let _ = std::fs::remove_file(claim);
         content_rules::user_filters_text(String::new());

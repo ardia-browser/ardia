@@ -6688,8 +6688,8 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     }
     if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
     if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 4) found.push("a new caller of compile_here");
-    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => return answer\(Err\(Failure::GaveUp\)\),[\s\S]*?compile_guard::write\(&base, &marker\);\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
-    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/compile_guard::write\(/g)].length) found.push("the marker is written although the helper may compile");
+    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(Some\(marker\), move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
+    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/save_marker\(Some/g)].length) found.push("the marker is written although the helper may compile");
     if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_in_the_app\(/.test(compiling)) found.push("without a folder to share, the app compiles");
     if (!/Outcome::Unavailable\(json\) => \{\s*compile_in_the_app\(/.test(compiling)) found.push("without a helper, the app compiles");
     if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_(here|in_the_app)\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
@@ -6713,7 +6713,7 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
     [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
-    [compiling, source.replace("compile_guard::write(&base, &marker);", "")],
+    [compiling, source.replace("save_marker(Some(marker), move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],

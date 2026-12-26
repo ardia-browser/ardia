@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -79,7 +80,7 @@ pub fn read(base: &Path) -> Option<CompileMarker> {
         .and_then(|data| serde_json::from_slice(&data).ok())
 }
 
-pub fn write(base: &Path, marker: &CompileMarker) {
+fn write(base: &Path, marker: &CompileMarker) {
     let Ok(data) = serde_json::to_vec(marker) else {
         return;
     };
@@ -92,9 +93,43 @@ pub fn write(base: &Path, marker: &CompileMarker) {
     }
 }
 
-pub fn clear(base: &Path, key: &str) {
-    if read(base).is_some_and(|marker| marker.key == key) {
-        let _ = std::fs::remove_file(base.join(MARKER_FILE));
+#[derive(Debug, Default)]
+pub struct Saves {
+    taken: u64,
+    newest: Arc<Mutex<u64>>,
+}
+
+#[derive(Debug)]
+pub struct Save {
+    turn: u64,
+    newest: Arc<Mutex<u64>>,
+    marker: Option<CompileMarker>,
+}
+
+impl Saves {
+    pub fn next(&mut self, marker: Option<CompileMarker>) -> Save {
+        self.taken += 1;
+        Save {
+            turn: self.taken,
+            newest: self.newest.clone(),
+            marker,
+        }
+    }
+}
+
+impl Save {
+    pub fn run(self, base: &Path) {
+        let mut newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.turn < *newest {
+            return;
+        }
+        *newest = self.turn;
+        match &self.marker {
+            Some(marker) => write(base, marker),
+            None => {
+                let _ = std::fs::remove_file(base.join(MARKER_FILE));
+            }
+        }
     }
 }
 
@@ -248,15 +283,41 @@ mod tests {
     }
 
     #[test]
-    fn markers_survive_a_relaunch_and_clear_only_for_their_key() {
+    fn markers_survive_a_relaunch_until_they_are_removed() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(read(dir.path()), None);
         let marker = next_attempt(None, "k").expect("first attempt");
-        write(dir.path(), &marker);
-        assert_eq!(read(dir.path()), Some(marker.clone()));
-        clear(dir.path(), "other");
+        let mut saves = Saves::default();
+        saves.next(Some(marker.clone())).run(dir.path());
         assert_eq!(read(dir.path()), Some(marker));
-        clear(dir.path(), "k");
+        let mut relaunched = Saves::default();
+        relaunched.next(None).run(dir.path());
         assert_eq!(read(dir.path()), None);
+        relaunched.next(None).run(dir.path());
+    }
+
+    #[test]
+    fn the_newest_save_wins_in_whatever_order_they_run() {
+        let marker = |key: &str| next_attempt(None, key);
+        let states = [marker("a"), None, marker("b")];
+        for wanted in 0..27 {
+            let wanted = [wanted / 9, wanted / 3 % 3, wanted % 3].map(|at| &states[at]);
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let dir = tempfile::tempdir().expect("temp dir");
+                let mut saves = Saves::default();
+                let mut waiting = wanted.map(|state| Some(saves.next(state.clone())));
+                for at in order {
+                    waiting[at].take().expect("runs once").run(dir.path());
+                }
+                assert_eq!(&read(dir.path()), wanted[2], "{wanted:?} in {order:?}");
+            }
+        }
     }
 }

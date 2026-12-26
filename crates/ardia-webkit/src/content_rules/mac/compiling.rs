@@ -12,7 +12,7 @@ use super::submission::{self, Gather};
 use super::{
     Instant, MainThreadMarker, NSError, NSString, NSURL, Rc, RcBlock, RefCell, Retained, SendBox,
     WKContentRuleList, WKContentRuleListStore, app_compile_ended, compile_again, finish_loading,
-    identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters, with,
+    identifiers, isolate_uncompiled, on_main, remove_stale, save_marker, store, user_filters, with,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,25 +66,20 @@ fn compile_in_the_app(
     json: String,
     answer: Answer,
 ) {
-    let marker = match with(|b| b.compile_guard.start(&key)) {
-        Start::GiveUp => return answer(Err(Failure::GaveUp)),
-        Start::Mark(marker) => Some(marker),
-        Start::Marked => None,
-    };
-    let Some((marker, base)) = marker.zip(with(|b| b.base.clone())) else {
-        return compile_here(&store, &name, &json, answer);
-    };
-    let held = SendBox((store, answer));
-    let carried = crate::counted::carried();
-    std::thread::spawn(move || {
-        let _counting = carried.enter();
-        compile_guard::write(&base, &marker);
-        on_main(move || {
-            let held = held;
-            let (store, answer) = held.0;
-            compile_here(&store, &name, &json, answer);
-        });
-    });
+    match with(|b| b.compile_guard.start(&key)) {
+        Start::GiveUp => answer(Err(Failure::GaveUp)),
+        Start::Marked => compile_here(&store, &name, &json, answer),
+        Start::Mark(marker) => {
+            let held = SendBox((store, answer));
+            save_marker(Some(marker), move || {
+                on_main(move || {
+                    let held = held;
+                    let (store, answer) = held.0;
+                    compile_here(&store, &name, &json, answer);
+                });
+            });
+        }
+    }
 }
 
 fn look_up_stored(

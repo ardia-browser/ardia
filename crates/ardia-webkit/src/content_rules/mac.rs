@@ -138,6 +138,7 @@ struct Blocker {
     begin_waiting: bool,
     user_edited: bool,
     compile_guard: compile_guard::Guard,
+    marker_saves: compile_guard::Saves,
     helper_ends: Option<CompileMarker>,
 }
 
@@ -830,20 +831,26 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
 
 fn rules_loaded(wanted: &str) {
     if with(|b| b.compile_guard.finished(wanted)) {
-        clear_marker(wanted);
+        save_marker(None, || {});
     }
 }
 
 fn app_compile_ended(wanted: &str) {
     if with(|b| b.compile_guard.ended(wanted)) {
-        clear_marker(wanted);
+        save_marker(None, || {});
     }
 }
 
-fn clear_marker(wanted: &str) {
-    if let Some(base) = with(|b| b.base.clone()) {
-        compile_guard::clear(&base, wanted);
-    }
+fn save_marker(marker: Option<CompileMarker>, then: impl FnOnce() + Send + 'static) {
+    let (save, base) = with(|b| (b.marker_saves.next(marker), b.base.clone()));
+    let carried = crate::counted::carried();
+    std::thread::spawn(move || {
+        let _counting = carried.enter();
+        if let Some(base) = base {
+            save.run(&base);
+        }
+        then();
+    });
 }
 
 fn remove_stale(current: BTreeSet<String>, previous: String) {

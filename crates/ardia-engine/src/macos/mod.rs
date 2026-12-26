@@ -2697,11 +2697,17 @@ mod tests {
         fn ardia_bridge_test_popup_external_ask_commit_cleanup(out_error: *mut *mut c_char)
         -> bool;
         fn ardia_bridge_test_lost_panel_sessions(out_error: *mut *mut c_char) -> bool;
+        fn ardia_bridge_test_sign_in_window(out_error: *mut *mut c_char) -> bool;
     }
 
     #[test]
     fn document_commit_dismisses_popup_sheets_and_clears_early_asks() {
         assert_bridge_test(ardia_bridge_test_popup_external_ask_commit_cleanup);
+    }
+
+    #[test]
+    fn a_sign_in_page_for_another_app_stays_in_its_own_window() {
+        assert_bridge_test(ardia_bridge_test_sign_in_window);
     }
 
     #[test]

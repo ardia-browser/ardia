@@ -40,6 +40,7 @@
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browser_thread.h"
 #include "crypto/apple/keychain_v2.h"
+#include "ardia/core/ac_auth_session.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_browser_window.h"
 #include "ardia/core/ac_cast_dialog.h"
@@ -158,6 +159,8 @@ class ProfilePrefsApplier : public ProfileManagerObserver {
   void OnProfileAdded(Profile* profile) override {
     PrepareProfilePrefs(profile);
     RestoreAppWindows(profile);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ardiacore::StartWaitingAuthSessions));
   }
   void OnProfileManagerDestroying() override { observation_.Reset(); }
 

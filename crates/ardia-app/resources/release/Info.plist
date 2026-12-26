@@ -8,6 +8,15 @@
 	<string>https://github.com/ardia-browser/ardia/issues/new?body=%s</string>
 	<key>ACReleaseNotesURL</key>
 	<string>https://ardia.dev/release-notes</string>
+	<key>ASWebAuthenticationSessionWebBrowserSupportCapabilities</key>
+	<dict>
+		<key>CallbackURLMatchingIsSupported</key>
+		<true/>
+		<key>EphemeralBrowserSessionIsSupported</key>
+		<true/>
+		<key>IsSupported</key>
+		<true/>
+	</dict>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>af</string>

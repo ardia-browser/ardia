@@ -670,7 +670,7 @@ fn import_replacing_on_ask(
         if app.held_confirmations() > 0 {
             asked += app.held_confirmations();
             while_asked(app);
-            app.answer_held_confirmations(ardia_platform::OsKind::current().is_linux());
+            app.answer_held_confirmations(!ardia_platform::OsKind::current().is_mac());
             app.hold_confirmations();
         }
         app.pump();

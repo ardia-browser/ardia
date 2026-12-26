@@ -41,6 +41,15 @@ fn mb(bytes: f64) -> i64 {
     (bytes / 1_048_576.0).round() as i64
 }
 
+fn process_kind_rank(kind: &str) -> u8 {
+    match kind {
+        "browser" => 3,
+        "gpu" => 2,
+        "renderer" => 1,
+        _ => 0,
+    }
+}
+
 pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     let (mut total, mut browser, mut gpu, mut renderers) = (0.0, 0.0, 0.0, 0);
     let mut count = |kind: &str, memory: f64| {
@@ -54,9 +63,16 @@ pub fn memory_fields(tasks: &[Task]) -> Option<Map<String, Value>> {
     };
     let mut processes = HashMap::with_capacity(tasks.len());
     for task in tasks {
-        let memory = task.memory.max(0.0);
+        let memory = if task.memory.is_finite() {
+            task.memory.max(0.0)
+        } else {
+            0.0
+        };
         if let Some(pid) = task.pid.filter(|pid| *pid > 0) {
-            let (_, peak) = processes.entry(pid).or_insert((task.kind.as_str(), memory));
+            let (kind, peak) = processes.entry(pid).or_insert((task.kind.as_str(), memory));
+            if process_kind_rank(&task.kind) > process_kind_rank(kind) {
+                *kind = task.kind.as_str();
+            }
             *peak = peak.max(memory);
         } else {
             count(&task.kind, memory);

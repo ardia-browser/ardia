@@ -239,7 +239,7 @@ fn a_full_launch_event_carries_every_old_field_gpui_measures() {
 }
 
 #[test]
-fn cpu_sampling_distinguishes_task_ids_from_pids_and_keeps_the_first_kind() {
+fn cpu_sampling_distinguishes_task_ids_from_pids_and_prefers_primary_kind() {
     let tasks = tasks_of(&json!({"tasks": [
         {"id": 1, "pid": 7, "cpu": 2, "type": "renderer"},
         {"id": 2, "pid": 7, "cpu": 5, "type": "utility"},
@@ -293,6 +293,36 @@ fn memory_uses_the_largest_footprint_per_pid_and_keeps_unidentified_tasks_separa
     assert_eq!(tasks[0].memory, 3.0 * mib);
     tasks.reverse();
     assert_eq!(memory_fields(&tasks).unwrap(), props);
+}
+
+#[test]
+fn memory_and_cpu_classify_a_renderer_pid_even_when_worker_task_lists_first() {
+    let mib = 1_048_576.0;
+    let mut tasks = tasks_of(&json!([
+        {"type": "dedicatedWorker", "pid": 36642, "id": 1, "memory": 0.0, "cpu": 12.0},
+        {"type": "renderer", "pid": 36642, "id": 2, "memory": 484.0 * mib, "cpu": 0.0},
+        {"type": "gpu", "pid": 1, "id": 3, "memory": 100.0 * mib, "cpu": 2.0},
+        {"type": "browser", "pid": 1, "id": 4, "memory": 200.0 * mib, "cpu": 5.0}
+    ]));
+    let props = memory_fields(&tasks).expect("memory");
+    assert_eq!(props["total_mb"], 684);
+    assert_eq!(props["browser_mb"], 200);
+    assert_eq!(props["gpu_mb"], 0);
+    assert_eq!(props["renderer_processes"], 1);
+    assert_eq!(props["renderer_cpu_now_pct"], 12.0);
+    assert_eq!(props["renderer_cpu_now_max_pct"], 12.0);
+    assert_eq!(props["browser_cpu_now_pct"], 5.0);
+    assert_eq!(props["helper_cpu_now_pct"], 0.0);
+    tasks.reverse();
+    assert_eq!(memory_fields(&tasks).unwrap(), props);
+
+    let neg_cpu = tasks_of(&json!([
+        {"type": "browser", "pid": 36642, "id": 1, "memory": 0.0, "cpu": -3.0},
+        {"type": "renderer", "pid": 36642, "id": 2, "memory": 0.0, "cpu": 4.0}
+    ]));
+    let cpu_props = process_cpu_fields(&neg_cpu);
+    assert_eq!(cpu_props["renderer_cpu_now_pct"], 4.0);
+    assert_eq!(cpu_props["browser_cpu_now_pct"], 0.0);
 }
 
 #[test]

@@ -401,30 +401,97 @@ pub fn workspace_with_usage(mut tree: Value, usage: &TabUsage) -> Value {
     tree
 }
 
+#[derive(Clone, Copy)]
+struct TabUsageCandidate {
+    rank: u8,
+    metrics: (Option<i64>, Option<f64>, Option<i64>),
+}
+
+impl TabUsageCandidate {
+    fn new(pid: Option<i64>, primary_kind: bool, cpu: Option<f64>, memory: Option<i64>) -> Self {
+        let rank = (u8::from(pid.is_some()) << 2)
+            | (u8::from(primary_kind) << 1)
+            | u8::from(!primary_kind && memory.is_some());
+        Self {
+            rank,
+            metrics: (pid, cpu, memory),
+        }
+    }
+
+    fn rank(self) -> u8 {
+        self.rank
+    }
+}
+
+fn is_worker_task(task: &Value) -> bool {
+    matches!(
+        task["type"].as_str(),
+        Some("dedicatedWorker" | "sharedWorker" | "serviceWorker")
+    )
+}
+
+fn parse_task_cpu(task: &Value) -> Option<f64> {
+    task["cpu"]
+        .as_f64()
+        .filter(|c| c.is_finite() && *c >= 0.0)
+        .map(|c| (c * 10.0).round() / 10.0)
+}
+
+fn parse_task_memory(task: &Value) -> Option<i64> {
+    task["memory"]
+        .as_f64()
+        .filter(|m| m.is_finite() && *m > 0.0)
+        .map(|m| m.round() as i64)
+        .filter(|m| *m > 0)
+}
+
 pub fn usage_by_tab(tasks: &Value, sessions: &HashMap<i64, TabId>) -> TabUsage {
     let rows = tasks
         .get("tasks")
         .and_then(Value::as_array)
         .or_else(|| tasks.as_array());
-    let mut usage = TabUsage::new();
+    let mut process_memory: HashMap<i64, i64> = HashMap::new();
+    let mut process_cpu: HashMap<i64, f64> = HashMap::new();
+    for task in rows.into_iter().flatten() {
+        let Some(pid) = task["pid"].as_i64().filter(|p| *p > 0) else {
+            continue;
+        };
+        if let Some(memory) = parse_task_memory(task) {
+            let peak = process_memory.entry(pid).or_default();
+            *peak = (*peak).max(memory);
+        }
+        if let Some(cpu) = parse_task_cpu(task) {
+            process_cpu
+                .entry(pid)
+                .and_modify(|peak| *peak = peak.max(cpu))
+                .or_insert(cpu);
+        }
+    }
+    let mut chosen: HashMap<String, TabUsageCandidate> = HashMap::new();
     for task in rows.into_iter().flatten() {
         let pid = task["pid"].as_i64().filter(|p| *p > 0);
-        let cpu = task["cpu"]
-            .as_f64()
-            .filter(|c| c.is_finite())
-            .map(|c| (c * 10.0).round() / 10.0);
-        let memory = task["memory"]
-            .as_f64()
-            .filter(|m| *m > 0.0)
-            .map(|m| m.round() as i64);
+        let cpu = pid
+            .and_then(|p| process_cpu.get(&p).copied())
+            .or_else(|| parse_task_cpu(task));
+        let memory = pid
+            .and_then(|p| process_memory.get(&p).copied())
+            .or_else(|| parse_task_memory(task));
+        let primary_kind = !is_worker_task(task);
+        let candidate = TabUsageCandidate::new(pid, primary_kind, cpu, memory);
         for id in task["tabIds"].as_array().into_iter().flatten() {
             let Some(tab) = id.as_i64().and_then(|n| sessions.get(&n)) else {
                 continue;
             };
-            usage.entry(tab.to_string()).or_insert((pid, cpu, memory));
+            let entry = chosen.entry(tab.to_string()).or_insert(candidate);
+            if candidate.rank() > entry.rank() {
+                *entry = candidate;
+            }
         }
     }
-    usage
+    chosen
+        .into_iter()
+        .map(|(tab, candidate)| (tab, candidate.metrics))
+        .collect()
 }
 
 const FIRST_SAMPLE: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -549,5 +616,77 @@ mod tests {
         );
         let empty = workspace(&state, None, None);
         assert_eq!(empty, json!({"profiles": [], "windows": []}));
+    }
+
+    #[test]
+    fn usage_by_tab_keeps_process_memory_and_primary_renderer_identity() {
+        let sessions = HashMap::from([
+            (7, TabId::new("tab-wa")),
+            (8, TabId::new("tab-oopif")),
+            (9, TabId::new("tab-ext")),
+            (10, TabId::new("tab-neg")),
+            (11, TabId::new("tab-oopif-zero")),
+            (12, TabId::new("tab-shared-a")),
+            (13, TabId::new("tab-shared-b")),
+        ]);
+        let tasks = json!({
+            "tasks": [
+                {"pid": 36642, "type": "dedicatedWorker", "cpu": 0.6, "memory": 0.0, "tabIds": [7]},
+                {"pid": 36642, "type": "renderer", "cpu": 0.0, "memory": 507_510_784.0, "tabIds": [7]},
+                {"pid": 48868, "type": "renderer", "cpu": 0.0, "memory": 12_000_000.0, "tabIds": [8]},
+                {"pid": 59121, "type": "renderer", "cpu": 15.0, "memory": 380_000_000.0, "tabIds": [8]},
+                {"pid": 60001, "type": "extension", "cpu": 0.2, "memory": 90_000_000.0, "tabIds": [9]},
+                {"pid": 60002, "type": "renderer", "cpu": 0.0, "memory": 12_000_000.0, "tabIds": [9]},
+                {"pid": 0, "type": "renderer", "cpu": -2.0, "memory": 99_000_000.0, "tabIds": [10]},
+                {"pid": 61000, "type": "renderer", "cpu": -1.5, "memory": 0.0, "tabIds": [10]},
+                {"pid": 48869, "type": "renderer", "cpu": 0.0, "memory": 0.0, "tabIds": [11]},
+                {"pid": 59122, "type": "renderer", "cpu": 15.0, "memory": 380_000_000.0, "tabIds": [11]},
+                {"pid": 70010, "type": "dedicatedWorker", "cpu": 1.0, "memory": 0.0, "tabIds": [12]},
+                {"pid": 70010, "type": "renderer", "cpu": 0.0, "memory": 120_000_000.0, "tabIds": [13]},
+                {"pid": 70020, "type": "renderer", "cpu": 0.5, "memory": 240_000_000.0, "tabIds": [12]}
+            ]
+        });
+        let usage = usage_by_tab(&tasks, &sessions);
+        assert_eq!(
+            usage.get("tab-wa"),
+            Some(&(Some(36642), Some(0.6), Some(507_510_784)))
+        );
+        assert_eq!(
+            usage.get("tab-oopif"),
+            Some(&(Some(48868), Some(0.0), Some(12_000_000)))
+        );
+        assert_eq!(
+            usage.get("tab-ext"),
+            Some(&(Some(60001), Some(0.2), Some(90_000_000)))
+        );
+        assert_eq!(usage.get("tab-neg"), Some(&(Some(61000), None, None)));
+        assert_eq!(
+            usage.get("tab-oopif-zero"),
+            Some(&(Some(48869), Some(0.0), None))
+        );
+        assert_eq!(
+            usage.get("tab-shared-a"),
+            Some(&(Some(70020), Some(0.5), Some(240_000_000)))
+        );
+        assert_eq!(
+            usage.get("tab-shared-b"),
+            Some(&(Some(70010), Some(1.0), Some(120_000_000)))
+        );
+        let shared_reversed = json!({
+            "tasks": [
+                {"pid": 70020, "type": "renderer", "cpu": 0.5, "memory": 240_000_000.0, "tabIds": [12]},
+                {"pid": 70010, "type": "renderer", "cpu": 0.0, "memory": 120_000_000.0, "tabIds": [13]},
+                {"pid": 70010, "type": "dedicatedWorker", "cpu": 1.0, "memory": 0.0, "tabIds": [12]}
+            ]
+        });
+        let reversed = usage_by_tab(&shared_reversed, &sessions);
+        assert_eq!(
+            reversed.get("tab-shared-a"),
+            Some(&(Some(70020), Some(0.5), Some(240_000_000)))
+        );
+        assert_eq!(
+            reversed.get("tab-shared-b"),
+            Some(&(Some(70010), Some(1.0), Some(120_000_000)))
+        );
     }
 }

@@ -19,6 +19,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
+#include "chrome/browser/devtools/devtools_ui_bindings.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "components/favicon/content/content_favicon_driver.h"
@@ -180,10 +181,20 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     static base::NoDestructor<PageQuestionObserver> page_questions;
     DevToolsWindow::ardia_devtools_changed = [](content::WebContents* tab) {
       if (auto* bound = DesktopTabObserver::FromWebContents(tab)) {
-        bound->SetDevToolsOpen(
-            DevToolsWindow::GetInstanceForInspectedWebContents(tab) != nullptr);
+        const bool open =
+            DevToolsWindow::GetInstanceForInspectedWebContents(tab) != nullptr;
+        if (!open) {
+          bound->devtools_panel_.clear();
+        }
+        bound->SetDevToolsOpen(open);
       }
     };
+    DevToolsUIBindings::ardia_user_metrics_action =
+        [](content::WebContents* inspected, const std::string& action) {
+          if (auto* bound = DesktopTabObserver::FromWebContents(inspected)) {
+            bound->NoteDevToolsAction(action);
+          }
+        };
     DevToolsWindow::ardia_devtools_changed(contents);
     observer->ObserveHelpers();
     if (observer->media_session_sample_.active) {
@@ -281,10 +292,33 @@ void DesktopTabObserver::SetDevToolsOpen(bool open) {
     return;
   }
   devtools_open_ = open;
+  SendDevToolsChanged();
+}
+
+void DesktopTabObserver::NoteDevToolsAction(std::string_view action) {
+  constexpr std::string_view kPanelShown = "DevTools_PanelShown_";
+  if (!action.starts_with(kPanelShown)) {
+    return;
+  }
+  const std::string_view panel = action.substr(kPanelShown.size());
+  if (panel.empty() || panel.starts_with("settings-") ||
+      panel == devtools_panel_) {
+    return;
+  }
+  devtools_panel_ = std::string(panel);
+  if (devtools_open_ && !key_.empty() && delegate_.send) {
+    SendDevToolsChanged();
+  }
+}
+
+void DesktopTabObserver::SendDevToolsChanged() {
   base::DictValue event;
   event.Set("event", "devToolsChanged");
   event.Set("key", key_);
-  event.Set("open", open);
+  event.Set("open", devtools_open_);
+  if (devtools_open_ && !devtools_panel_.empty()) {
+    event.Set("panel", devtools_panel_);
+  }
   delegate_.send.Run("bridge", std::move(event));
 }
 

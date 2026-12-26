@@ -221,6 +221,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
                      std::string key,
                      DesktopTabObserverDelegate delegate);
   void SetDevToolsOpen(bool open);
+  void NoteDevToolsAction(std::string_view action);
+  void SendDevToolsChanged();
   void ObserveHelpers();
   void ObserveMediaSession(content::MediaSession* session);
   void UpdateNowPlaying();
@@ -250,6 +252,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   bool left_by_download_ = false;
   bool discarded_ = false;
   bool devtools_open_ = false;
+  std::string devtools_panel_;
   bool fullscreen_ = false;
   bool frozen_ = false;
   int document_count_ = 0;

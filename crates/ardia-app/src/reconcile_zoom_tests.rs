@@ -152,6 +152,23 @@ fn a_resync_after_dropped_engine_events_refreshes_the_icon_devtools_and_full_scr
     let _scope = crate::control_scope::ControlScope::isolated();
     let (world, tab, page) = hidden_page();
     let listed = |world: &World| world.app.store().snapshot().tabs[&tab].clone();
+    let tool = |world: &World| world.app.bridge.lock().runtime(&tab).engine.devtools_tool;
+    let pick = |world: &World, tool| {
+        world
+            .app
+            .bridge
+            .lock()
+            .runtime_mut(&tab)
+            .engine
+            .devtools_tool = tool
+    };
+    pick(&world, Some(ardia_ui::DevToolsTool::Network));
+    resync_after_dropped_events(&world);
+    assert_eq!(
+        tool(&world),
+        Some(ardia_ui::DevToolsTool::Network),
+        "a pending pick survives"
+    );
     world
         .engine
         .set_page_look(page, Some(ICON), None)
@@ -164,6 +181,18 @@ fn a_resync_after_dropped_engine_events_refreshes_the_icon_devtools_and_full_scr
     assert_eq!(listed(&world).favicon.as_deref(), Some(ICON));
     assert!(listed(&world).live.fullscreen);
     assert!(world.app.devtools_open(&tab));
+    assert_eq!(
+        tool(&world),
+        None,
+        "an open found by resync has no known panel"
+    );
+    pick(&world, Some(ardia_ui::DevToolsTool::Console));
+    resync_after_dropped_events(&world);
+    assert_eq!(
+        tool(&world),
+        None,
+        "a lost panel report leaves no tool to close"
+    );
 
     world
         .engine

@@ -1874,6 +1874,69 @@ mod tests {
         }
 
         #[gpui::test]
+        fn devtools_tool_follows_the_panel_the_engine_reports(cx: &mut gpui::TestAppContext) {
+            let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+            use ardia_engine::{BrowserEngine, EngineEvent, TabCommand, mock::MockCall};
+            use ardia_ui::DevToolsTool::{Console, Network};
+
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (app, window, engine) = opened_with_engine(cx);
+            let url = Some("https://devtools.example/".into());
+            let tab = ardia_state::NewTab {
+                url,
+                ..Default::default()
+            };
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab,
+            })
+            .unwrap();
+            settle(&app, cx);
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let id = app.engine_tab(&tab).unwrap();
+            let engine_window = app.engine_window(&window).unwrap();
+            let report = |open: bool, panel: Option<&str>| {
+                let panel = panel.map(str::to_owned);
+                engine.emit(EngineEvent::DevToolsChanged {
+                    window: engine_window,
+                    tab: id,
+                    open,
+                    panel,
+                });
+            };
+            let closes = |tool| {
+                engine.take_calls();
+                app.send(ardia_ui::HostCommand::DevToolsTool(tab.clone(), tool));
+                engine
+                    .take_calls()
+                    .contains(&MockCall::Tab(id, TabCommand::CloseDevTools))
+            };
+            for (panel, tool, expected) in [
+                (None, Network, true),
+                (Some("elements"), Network, false),
+                (Some("console"), Network, false),
+                (Some("console"), Console, true),
+            ] {
+                assert!(!closes(Network));
+                settle(&app, cx);
+                report(true, panel);
+                settle(&app, cx);
+                assert_eq!(closes(tool), expected, "{panel:?} then {tool:?}");
+                settle(&app, cx);
+                if app.devtools_open(&tab) {
+                    engine.close_devtools(id).unwrap();
+                    settle(&app, cx);
+                }
+            }
+        }
+
+        #[gpui::test]
         fn menu_copy_url_copies_the_clean_link_like_the_shortcut(cx: &mut gpui::TestAppContext) {
             let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
             let (app, window) = opened(cx);

@@ -1061,11 +1061,9 @@ impl AppCoordinator {
                     }
                 }
             }
-            EngineEvent::DevToolsChanged { tab, open, .. } => {
-                if let Some(state_tab) = self.state_tab(tab) {
-                    self.devtools_moved(&state_tab, tab, open);
-                }
-            }
+            EngineEvent::DevToolsChanged {
+                tab, open, panel, ..
+            } => self.devtools_reported(tab, open, panel.as_deref()),
             EngineEvent::FullscreenChanged {
                 window,
                 tab,

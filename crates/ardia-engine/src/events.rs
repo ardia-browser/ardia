@@ -95,6 +95,7 @@ pub enum EngineEvent {
         window: EngineWindowId,
         tab: EngineTabId,
         open: bool,
+        panel: Option<String>,
     },
     FullscreenChanged {
         window: EngineWindowId,
@@ -415,20 +416,6 @@ impl EngineEvent {
             | WindowClosed { window } => Some(*window),
             _ => None,
         }
-    }
-
-    pub fn is_droppable(&self) -> bool {
-        use EngineEvent::*;
-        let lossy = self.coalesce_key().is_some()
-            || matches!(self, Service(_) | Download(DownloadEvent::Changed { .. }));
-        (lossy && !self.settles_state())
-            || matches!(
-                self,
-                PageMessage { .. }
-                    | PageScroll { .. }
-                    | ContextMenuShown { .. }
-                    | AutofillSuggestionsShown { .. }
-            )
     }
 
     pub fn prompt(&self) -> Option<PromptKey> {

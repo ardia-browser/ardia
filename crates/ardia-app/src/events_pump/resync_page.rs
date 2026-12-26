@@ -17,15 +17,35 @@ impl AppCoordinator {
     }
 
     fn resync_devtools(&self, tab: &TabId, engine_tab: EngineTabId, open: bool) {
+        if open {
+            self.bridge.lock().runtime_mut(tab).engine.devtools_tool = None;
+        }
         if self.devtools_open(tab) == open {
             return;
         }
-        self.devtools_moved(tab, engine_tab, open);
+        self.devtools_moved(tab, engine_tab, open, None);
     }
 
-    pub(super) fn devtools_moved(&self, tab: &TabId, engine_tab: EngineTabId, open: bool) {
+    pub(super) fn devtools_reported(
+        &self,
+        engine_tab: EngineTabId,
+        open: bool,
+        panel: Option<&str>,
+    ) {
+        if let Some(tab) = self.state_tab(engine_tab) {
+            self.devtools_moved(&tab, engine_tab, open, panel);
+        }
+    }
+
+    pub(super) fn devtools_moved(
+        &self,
+        tab: &TabId,
+        engine_tab: EngineTabId,
+        open: bool,
+        panel: Option<&str>,
+    ) {
         let window = self.window_of(tab);
-        self.devtools_changed(tab, open);
+        self.devtools_changed(tab, open, panel);
         self.forget_devtools_view(engine_tab);
         if let Some(window) = window {
             self.touch(window);

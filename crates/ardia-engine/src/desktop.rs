@@ -6311,14 +6311,7 @@ mod tests {
             json!({ "event": "extensionInstallPrompt", "key": key, "profile": "", "prompt": {} }),
         );
         let drained = events.drain();
-        assert_eq!(
-            drained[0],
-            EngineEvent::DevToolsChanged {
-                window,
-                tab,
-                open: true
-            }
-        );
+        assert_eq!(drained[0], EngineEvent::devtools_changed(window, tab, true));
         assert!(matches!(
             &drained[1],
             EngineEvent::ExtensionInstallPrompt { profile: Some(p), tab: Some(t), .. } if *p == profile && *t == tab
@@ -7176,11 +7169,7 @@ mod tests {
         engine.adopt_tab(other, tab).unwrap();
         assert_eq!(
             events.drain()[0],
-            EngineEvent::DevToolsChanged {
-                window: other,
-                tab,
-                open: true
-            }
+            EngineEvent::devtools_changed(other, tab, true)
         );
         assert_eq!(engine.rejected_host_input(), 0);
         send(

@@ -148,11 +148,7 @@ proptest! {
                 progress: (i as f64) / (flood_len as f64),
             });
         }
-        bus.publish(EngineEvent::DevToolsChanged {
-            window: win,
-            tab,
-            open: false,
-        });
+        bus.publish(EngineEvent::devtools_changed(win, tab, false));
         bus.publish(EngineEvent::Download(DownloadEvent::Changed {
             profile: Some("Default".into()),
             item: Box::new(DownloadItem {

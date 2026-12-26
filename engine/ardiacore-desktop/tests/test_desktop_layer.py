@@ -61,6 +61,11 @@ class DesktopLayerTests(unittest.TestCase):
         observer = (DESKTOP / 'ac_desktop_tab_observer.cc').read_text()
         self.assertIn('DevToolsWindow::ardia_devtools_changed =', observer)
         self.assertIn('event.Set("event", "devToolsChanged")', observer)
+        bindings = lifecycle.split('+++ b/chrome/browser/devtools/devtools_ui_bindings.cc', 1)[1]
+        self.assertIn('ardia_user_metrics_action(inspected, name);', bindings)
+        self.assertIn('base::RecordComputedAction(name);', bindings.split('ardia_user_metrics_action(inspected, name);')[0])
+        self.assertIn('DevToolsUIBindings::ardia_user_metrics_action =', observer)
+        self.assertIn('bound->NoteDevToolsAction(action);', observer)
         calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         self.assertNotIn('ToggleDevToolsWindow(', calls)
         self.assertIn('tools->CloseWindow();', calls)
@@ -1291,6 +1296,141 @@ int main() {
   assert(delivered && !core_.expired);
 }
 """)
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_each_devtools_window_opens_on_the_panel_picked_for_its_tab(self):
+        source = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_page_commands.cc').read_text()
+        start = source.index('static void ShowDevToolsPanelIn(')
+        show = source[start:source.index('void CloseDevTools(', start)]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace base {
+template <class T> struct WeakPtr {
+  std::shared_ptr<bool> alive; T* value;
+  explicit operator bool() const { return alive && *alive; }
+  T* get() const { return *this ? value : nullptr; }
+};
+using OnceClosure = std::function<void()>;
+template <class F, class... A> OnceClosure BindOnce(F f, A... a) { return [=] { f(a...); }; }
+struct Value { std::string text; explicit Value(std::string t) : text(std::move(t)) {} };
+}
+namespace content {
+struct WebContents {
+  std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+  base::WeakPtr<WebContents> GetWeakPtr() { return {alive, this}; }
+};
+struct DevToolsManagerDelegate {
+  struct DevToolsOptions { std::optional<std::string> panel_id; explicit DevToolsOptions(std::optional<std::string> p) : panel_id(std::move(p)) {} };
+};
+}
+enum class DevToolsOpenedByAction { kUnknown };
+struct DevToolsToggleAction { static DevToolsToggleAction Show() { return {}; } };
+class Profile;
+struct DevToolsUIBindings {
+  std::string shown;
+  static DevToolsUIBindings* ForWebContents(content::WebContents* frontend);
+  void CallClientMethod(const std::string& api, const std::string& method, base::Value panel) { assert(api == "DevToolsAPI" && method == "showPanel"); shown = panel.text; }
+};
+struct DevToolsWindow {
+  content::WebContents frontend;
+  DevToolsUIBindings bindings;
+  bool loaded = false;
+  int callbacks = 0;
+  int shows = 0;
+  base::OnceClosure on_load;
+  static inline std::map<content::WebContents*, std::unique_ptr<DevToolsWindow>> windows;
+  static inline int reveals = 0;
+  static DevToolsWindow* GetInstanceForInspectedWebContents(content::WebContents* tab) { return windows.contains(tab) ? windows[tab].get() : nullptr; }
+  static void OpenDevToolsWindow(content::WebContents* tab, const DevToolsToggleAction&, DevToolsOpenedByAction) {
+    assert(windows.contains(tab));
+    ++reveals;
+    assert(++windows[tab]->shows == windows[tab]->callbacks);
+  }
+  static void OpenDevToolsWindow(content::WebContents* tab, Profile*, DevToolsOpenedByAction, const content::DevToolsManagerDelegate::DevToolsOptions& options) {
+    assert(!windows.contains(tab));
+    windows[tab] = std::make_unique<DevToolsWindow>();
+    windows[tab]->bindings.shown = options.panel_id.value_or("last");
+  }
+  content::WebContents* GetDevToolsWebContents() { return &frontend; }
+  void SetLoadCompletedCallback(base::OnceClosure closure) { ++callbacks; if (loaded) closure(); else on_load = std::move(closure); }
+  void Load() { loaded = true; if (on_load) std::exchange(on_load, nullptr)(); }
+};
+DevToolsUIBindings* DevToolsUIBindings::ForWebContents(content::WebContents* frontend) {
+  for (auto& [tab, window] : DevToolsWindow::windows) if (&window->frontend == frontend) return &window->bindings;
+  return nullptr;
+}
+constexpr int IDC_DEV_TOOLS_INSPECT = 1;
+constexpr int IDC_DEV_TOOLS_TOGGLE = 2;
+std::vector<int> commands;
+bool ExecuteChromeCommand(content::WebContents*, int id) { commands.push_back(id); return true; }
+""" + show + r"""
+std::string Shown(content::WebContents* tab) { return DevToolsWindow::windows.at(tab)->bindings.shown; }
+
+int main() {
+  content::WebContents a, b;
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&b, "console");
+  DevToolsWindow::windows[&b]->Load();
+  DevToolsWindow::windows[&a]->Load();
+  assert(Shown(&a) == "network" && Shown(&b) == "console");
+  ShowDevToolsPanel(&a, "console");
+  assert(Shown(&a) == "console" && Shown(&b) == "console" && DevToolsWindow::reveals == 1);
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&a, "console");
+  ShowDevToolsPanel(&a, "network");
+  assert(Shown(&a) == "network" && Shown(&b) == "console");
+  DevToolsWindow::windows.clear();
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&a, "console");
+  ShowDevToolsPanel(&a, "network");
+  DevToolsWindow::windows[&a]->Load();
+  assert(Shown(&a) == "network");
+  DevToolsWindow::windows.clear();
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&a, "console");
+  DevToolsWindow::windows.erase(&a);
+  ShowDevToolsPanel(&a, "network");
+  DevToolsWindow::windows[&a]->Load();
+  assert(Shown(&a) == "network");
+  DevToolsWindow::windows.clear();
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&a, "console");
+  assert(Shown(&a) == "network");
+  DevToolsWindow::windows[&a]->Load();
+  assert(Shown(&a) == "console");
+  DevToolsWindow::windows.clear();
+  ShowDevToolsPanel(&a, "network");
+  ShowDevToolsPanel(&a, "console");
+  DevToolsWindow::windows.erase(&a);
+  ShowDevToolsPanel(&b, "network");
+  ShowDevToolsPanel(&b, "console");
+  *b.alive = false;
+  DevToolsWindow::windows[&b]->Load();
+  assert(Shown(&b) == "network");
+  DevToolsWindow::windows.clear();
+  content::WebContents c;
+  ShowDevTools(&c, "network");
+  assert(Shown(&c) == "network" && commands.empty());
+  DevToolsWindow::windows[&c]->Load();
+  ShowDevTools(&c, "console");
+  assert(Shown(&c) == "console");
+  ShowDevTools(&c, "inspect");
+  ShowDevTools(&c, "toggle");
+  assert((commands == std::vector<int>{IDC_DEV_TOOLS_INSPECT, IDC_DEV_TOOLS_TOGGLE}) && Shown(&c) == "console");
+  ShowDevTools(nullptr, "network");
+  DevToolsWindow::windows.clear();
+  return 0;
+}
+""", '-fsanitize=address,undefined', '-Wno-unused-parameter')
 
     def test_web_modals_follow_the_live_host_before_navigation_commits(self):
         source = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_page_commands.cc').read_text()

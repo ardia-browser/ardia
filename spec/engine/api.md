@@ -478,7 +478,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 | `evaluate` | `code` | `{result}`: the JSON text `code` hands to `post('result', json)` (`"null"` for a post that isn't text), run in the main frame's main world and awaited through DevTools `Runtime.evaluate` (a JSON-encoded string: `"42"`, `"\"hi\""`); `null` when the main frame isn't live, DevTools can't attach, the tab goes away, the code throws synchronously before it posts, or the text is over 4 MiB; code that never posts gets no reply until its page's context goes away | `evaluate_js` | Win, Linux |
 | `navigationEntries` | | `{entries}` | `navigation_entries` | Win |
 | `getSecurityInfo` | | `SecurityInfo` | `security_info` | Win |
-| `showDevTools` | `panel?` | `{ok}` | `ShowDevTools`, `ShowDevToolsPanel` | Win |
+| `showDevTools` | `panel?`: `toggle` and `inspect` run Chrome's command; `console` and `network` show DevTools on that panel without closing it: a new DevTools window opens on it, and an open one switches to it once its frontend has loaded; anything else just shows DevTools | `{ok}` | `ShowDevTools`, `ShowDevToolsPanel` | Win |
 | `openBlockedPopup` | `id, always` | `{ok}` | `OpenBlockedPopup` | Win |
 | `discard` | `unload` | `{outcome}` | `TabAction::Discard`, `UnloadKeepingHistory` | Win |
 | `sleepIfHidden` | `seconds` | `{keptBy}` | `sleep_if_hidden` | Win |
@@ -654,7 +654,9 @@ changes:
   window, or in the window it is being moved to while that `tab.create {key}` is in flight; when it names a tab key and a profile, the tab must be in that profile; a `tab.opened` offer's `opener`
   must be in the offer's profile. Otherwise the event is dropped. Both `passwordPrompt` and `autofillPrompt` carry
   a tab and a window. An `extensionInstallPrompt` carries a tab and a profile.
-- For `devToolsChanged`, the desktop tab observer sends the inspected tab's `key` and `open` flag. The bridge resolves
+- For `devToolsChanged`, the desktop tab observer sends the inspected tab's `key` and `open` flag, plus `panel` while
+  DevTools is open and its frontend has reported the main panel it shows (`console`, `network`, `elements`, ...). It
+  sends the event again whenever that panel changes, and leaves `panel` out once DevTools closes. The bridge resolves
   its current window from that key when `windowHandle` is absent. An explicit handle still has to match.
 - A numeric `tab` or `window` the engine sends itself is ignored, so an engine-side id never names an app tab.
 - A 64-bit field that isn't a number or a decimal string, or a typed payload that doesn't decode, drops the event

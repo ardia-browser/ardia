@@ -1837,10 +1837,21 @@ inline content::WebContents* AddRestoredTab(
 }
 #endif
 ''',
+    'chrome/browser/devtools/devtools_ui_bindings.h': r'''
+#ifndef DEVTOOLS_UI_BINDINGS_H_
+#define DEVTOOLS_UI_BINDINGS_H_
+#include <string>
+namespace content { class WebContents; }
+struct DevToolsUIBindings {
+  static inline void (*ardia_user_metrics_action)(content::WebContents*, const std::string&) = nullptr;
+};
+#endif
+''',
     'chrome/browser/devtools/devtools_window.h': r'''
 #ifndef DEVTOOLS_WINDOW_H_
 #define DEVTOOLS_WINDOW_H_
 #include <map>
+#include "chrome/browser/devtools/devtools_ui_bindings.h"
 namespace content { class WebContents; }
 struct DevToolsWindow {
   static inline void (*ardia_devtools_changed)(content::WebContents*) = nullptr;
@@ -4135,6 +4146,64 @@ void TestDesktopDevToolsLifetime() {
   DevToolsWindow::windows.clear();
 }
 
+void TestDesktopDevToolsPanel() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto expect = [&](std::string key, bool open, const char* panel) {
+    assert(sent.size() == 1 && sent.front().topic == "bridge" && *sent.front().payload.FindString("event") == "devToolsChanged");
+    const auto& event = sent.front().payload;
+    const std::string* reported = event.FindString("panel");
+    assert(*event.FindString("key") == key && event.FindBool("open") == open);
+    assert(panel ? reported && *reported == panel : !reported);
+    sent.clear();
+  };
+  auto shown = [](content::WebContents* tab, std::string action) {
+    DevToolsUIBindings::ardia_user_metrics_action(tab, action);
+  };
+  DevToolsWindow first, second;
+  auto a = std::make_unique<content::WebContents>(nullptr, 1);
+  auto b = std::make_unique<content::WebContents>(nullptr, 2);
+  auto* observer = DesktopTabObserver::Attach(a.get(), "a", delegate);
+  DesktopTabObserver::Attach(b.get(), "b", delegate);
+  shown(a.get(), "DevTools_PanelShown_network");
+  assert(sent.empty());
+  DevToolsWindow::windows[a.get()] = &first;
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a", true, "network");
+  shown(a.get(), "DevTools_PanelShown_network");
+  assert(sent.empty());
+  shown(a.get(), "DevTools_PanelShown_elements");
+  expect("a", true, "elements");
+  for (const char* ignored : {"DevTools_PanelShown_settings-preferences", "DevTools_PanelShown_",
+                              "DevTools_ActionTaken_network"}) {
+    shown(a.get(), ignored);
+  }
+  assert(sent.empty());
+  shown(a.get(), "DevTools_PanelShown_elements");
+  assert(sent.empty());
+  shown(a.get(), "DevTools_PanelShown_console");
+  expect("a", true, "console");
+  DevToolsWindow::windows[b.get()] = &second;
+  DevToolsWindow::ardia_devtools_changed(b.get());
+  expect("b", true, nullptr);
+  observer->ReleaseKey(false);
+  expect("a", false, nullptr);
+  DesktopTabObserver::Attach(a.get(), "a2", delegate);
+  expect("a2", true, "console");
+  DevToolsWindow::windows.erase(a.get());
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a2", false, nullptr);
+  DevToolsWindow::windows[a.get()] = &first;
+  DevToolsWindow::ardia_devtools_changed(a.get());
+  expect("a2", true, nullptr);
+  b.reset();
+  expect("b", false, nullptr);
+  DevToolsWindow::windows.clear();
+}
+
 void TestPageQuestionsNameTheirTab() {
   std::vector<std::string> asked;
   DesktopTabObserverDelegate delegate;
@@ -4528,6 +4597,7 @@ void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
 
 int main() {
   TestDesktopDevToolsLifetime();
+  TestDesktopDevToolsPanel();
   TestPageQuestionsNameTheirTab();
   TestDesktopTabObserverMediaSession();
   TestFaviconUpdatesIncludeClears();

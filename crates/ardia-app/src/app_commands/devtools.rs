@@ -21,14 +21,26 @@ fn devtools_tool_step(tool: DevToolsTool, open: bool, shown: Option<DevToolsTool
     }
 }
 
+fn shown_tool(
+    open: bool,
+    panel: Option<&str>,
+    known: Option<DevToolsTool>,
+) -> Option<DevToolsTool> {
+    match (open, panel) {
+        (false, _) => None,
+        (true, None) => known,
+        (true, Some("console")) => Some(DevToolsTool::Console),
+        (true, Some("network")) => Some(DevToolsTool::Network),
+        (true, Some(_)) => None,
+    }
+}
+
 impl AppCoordinator {
-    pub(crate) fn devtools_changed(&self, tab: &TabId, open: bool) {
+    pub(crate) fn devtools_changed(&self, tab: &TabId, open: bool, panel: Option<&str>) {
         let mut bridge = self.bridge.lock();
         let engine = &mut bridge.runtime_mut(tab).engine;
         engine.devtools_open = open;
-        if !open {
-            engine.devtools_tool = None;
-        }
+        engine.devtools_tool = shown_tool(open, panel, engine.devtools_tool);
     }
 
     pub fn devtools_open(&self, tab: &TabId) -> bool {

@@ -67,7 +67,7 @@ impl NowPlaying {
             Some("paused") => Playback::Paused,
             _ => Playback::None,
         };
-        let actions = fields
+        let actions: Vec<String> = fields
             .get("actions")
             .and_then(Value::as_array)
             .map(|list| {

@@ -67,9 +67,9 @@ impl Guard {
         compiled
     }
 
-    pub fn finished(&mut self, key: &str) {
+    pub fn finished(&mut self, key: &str) -> bool {
         self.compiling.take_if(|compiling| compiling == key);
-        self.earlier.take_if(|earlier| earlier.key == key);
+        self.earlier.take_if(|earlier| earlier.key == key).is_some()
     }
 }
 
@@ -196,7 +196,9 @@ mod tests {
                     }
                 }
                 Step::RulesLoad(key) => {
-                    self.guard.finished(["a", "b"][key]);
+                    let name = ["a", "b"][key];
+                    let marked = self.disk.as_ref().is_some_and(|marker| marker.key == name);
+                    assert_eq!(self.guard.finished(name), marked);
                     self.forget(key);
                 }
                 Step::RefusedOrHelperEnds(key) => {

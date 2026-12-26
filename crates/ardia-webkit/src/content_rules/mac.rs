@@ -794,6 +794,11 @@ fn look_up(identifiers: Vec<String>, wanted: String, rulesets: Vec<String>) {
 }
 
 fn compile(rulesets: Vec<String>, wanted: String) {
+    if with(|b| b.desired_key != wanted) {
+        with(|b| b.loading_key = None);
+        reselect();
+        return;
+    }
     let (Some(_), Some(directory)) = (store(), with(|b| b.rules_directory.clone())) else {
         finish_loading(wanted, None);
         return;
@@ -814,12 +819,8 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
         b.helper_ends = compile_guard::next_attempt(b.helper_ends.as_ref(), &wanted);
         b.helper_ends.as_ref().map(|ends| ends.attempts)
     });
-    if with(|b| b.desired_key != wanted) {
-        with(|b| b.loading_key = None);
-        reselect();
-        return;
-    }
-    if ended.is_none_or(|ended| ended >= compile_guard::MOST_UNFINISHED_ATTEMPTS) {
+    let given_up = ended.is_none_or(|ended| ended >= compile_guard::MOST_UNFINISHED_ATTEMPTS);
+    if given_up && with(|b| b.desired_key == wanted) {
         with(|b| b.last_error = Some(compiling::Failure::Ended.to_string()));
         finish_loading(wanted, None);
         return;
@@ -827,9 +828,10 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
     compile(rulesets, wanted);
 }
 
-fn compile_finished(wanted: &str) {
-    with(|b| b.compile_guard.finished(wanted));
-    clear_marker(wanted);
+fn rules_loaded(wanted: &str) {
+    if with(|b| b.compile_guard.finished(wanted)) {
+        clear_marker(wanted);
+    }
 }
 
 fn app_compile_ended(wanted: &str) {
@@ -864,6 +866,9 @@ fn remove_stale(current: BTreeSet<String>, previous: String) {
 }
 
 fn finish_loading(wanted: String, made: Option<Vec<Retained<WKContentRuleList>>>) {
+    if made.is_some() {
+        rules_loaded(&wanted);
+    }
     let install_now = with(|b| {
         b.loading_key = None;
         if made.is_none() {

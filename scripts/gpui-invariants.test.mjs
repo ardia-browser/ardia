@@ -6696,7 +6696,9 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
-    if ([...compiling.matchAll(/\bcompile_finished\(/g)].length !== 1 || !/return;\s*\}\s*compile_finished\(&wanted\);\s*log::info!/.test(compiling)) found.push("only rules that loaded clear a marker from an earlier start");
+    const loading = text(`${folder}/content_rules/mac.rs`);
+    if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6707,7 +6709,9 @@ test("WebKit parses content rule lists in the helper process, never on the app's
   for (const [path, text] of [
     [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
     [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
-    [compiling, source.replace("app_compile_ended(&wanted);", "compile_finished(&wanted);")],
+    [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
     [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
     [compiling, source.replace("compile_guard::write(&base, &marker);", "")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],

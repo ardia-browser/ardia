@@ -11,9 +11,8 @@ use super::helper::{Helper, Outcome};
 use super::submission::{self, Gather};
 use super::{
     Instant, MainThreadMarker, NSError, NSString, NSURL, Rc, RcBlock, RefCell, Retained, SendBox,
-    WKContentRuleList, WKContentRuleListStore, app_compile_ended, compile_again, compile_finished,
-    finish_loading, identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters,
-    with,
+    WKContentRuleList, WKContentRuleListStore, app_compile_ended, compile_again, finish_loading,
+    identifiers, isolate_uncompiled, on_main, remove_stale, store, user_filters, with,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,7 +266,6 @@ pub(super) fn compile_lists(
                 finish_loading(wanted, None);
                 return;
             }
-            compile_finished(&wanted);
             log::info!(
                 "[blocker] WebKit rules for {} compiled in {ms:.0} ms",
                 rulesets.join(",")

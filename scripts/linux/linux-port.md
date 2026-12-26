@@ -785,6 +785,25 @@ installing it to you.
 
 ## Packaging and installing
 
+On a native install with the packaged launcher, selecting a custom icon creates an Ardia-managed
+desktop entry in the user data directory. It keeps the packaged launch command and points to the
+selected PNG in the profile. KDE refreshes its desktop-entry cache when `kbuildsycoca6` is available.
+A launcher or icon already supplied by the user keeps precedence.
+
+To undo the override or downgrade, remove the desktop entry only if it is the link to Ardia’s
+profile launcher. This restores the packaged desktop entry.
+
+```bash
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+data="${data%/}"
+entry="$data/applications/ardia.desktop"
+if [ "$(readlink -- "$entry")" = "$data/ardia-gpui/launcher.desktop" ]; then
+  unlink -- "$entry"
+fi
+```
+
+For a Flatpak installation, see [Optional launcher icon](flathub.md#optional-launcher-icon).
+
 ```bash
 app_lib=$(scripts/linux/build-gpui.sh app-lib)
 source engine/patches/build/env.sh

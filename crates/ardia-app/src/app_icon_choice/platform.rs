@@ -58,6 +58,8 @@ impl Loads {
 
 #[derive(Default)]
 struct Writes {
+    #[cfg(target_os = "linux")]
+    publisher: Mutex<backend::Publisher>,
     state: Mutex<WriteState>,
     settled: Condvar,
     #[cfg(test)]
@@ -92,14 +94,19 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn read(dir: &DataDir) -> Option<String> {
-    let bytes = dir.read(CHOICE_FILE, MAX_CHOICE_BYTES).ok()??;
-    let saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    saved.get("icon")?.as_str().map(str::to_owned)
+fn read(dir: &DataDir) -> std::io::Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    struct Choice {
+        icon: String,
+    }
+    dir.read(CHOICE_FILE, MAX_CHOICE_BYTES)
+        .map_err(std::io::Error::other)?
+        .map(|bytes| serde_json::from_slice::<Choice>(&bytes).map(|choice| choice.icon))
+        .transpose()
+        .map_err(Into::into)
 }
 
-pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
-    let dir = dir.map(DataDir::new);
+pub fn load(dir: Option<DataDir>, loaded: impl FnOnce(bool) + Send + 'static) {
     let loads = STORE.with(|store| {
         store.dir.clone_from(&dir);
         store.loads = Arc::default();
@@ -110,13 +117,22 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
     let started =
         crate::counted::utility_under("ardia-app-icon-load", crate::counted::token(), move || {
             scope.run(|| {
-                let id = dir.as_ref().and_then(read);
+                let id = dir.as_ref().and_then(|dir| {
+                    read(dir)
+                        .inspect_err(|error| log::warn!("[app-icon] couldn't load choice: {error}"))
+                        .ok()
+                        .flatten()
+                });
                 let changed = STORE.with(|store| {
                     if store.loaded {
                         return false;
                     }
                     store.loaded = true;
                     let before = super::checked(store.id.as_deref());
+                    #[cfg(target_os = "linux")]
+                    if let Some(dir) = &dir {
+                        backend::queue_launcher(&store.writes, dir, super::checked(id.as_deref()));
+                    }
                     store.id = id;
                     super::checked(store.id.as_deref()) != before
                 });
@@ -187,19 +203,26 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
     }
 }
 
-fn write(dir: &DataDir) -> bool {
+fn write(preferences: &DataDir, _dir: &DataDir, _writes: &Arc<Writes>) -> bool {
     saved().is_none_or(|id| {
         let bytes = serde_json::json!({ "icon": id }).to_string();
-        dir.write_atomic(CHOICE_FILE, bytes.as_bytes())
+        let persisted = preferences
+            .write_atomic(CHOICE_FILE, bytes.as_bytes())
             .inspect_err(|problem| {
                 log::warn!("[app-icon] couldn't save the app icon: {problem}");
                 ardia_telemetry::counts::count("app_icon_save_failures");
             })
-            .is_ok()
+            .is_ok();
+        #[cfg(target_os = "linux")]
+        if persisted {
+            backend::queue_launcher(_writes, _dir, &id);
+        }
+        persisted
     })
 }
 
-fn write_until_settled(dir: &DataDir, writes: &Writes) {
+fn write_until_settled(dir: &DataDir, writes: &Arc<Writes>) {
+    let preferences = DataDir::new(dir.root());
     loop {
         let target = {
             let mut state = held(&writes.state);
@@ -211,7 +234,7 @@ fn write_until_settled(dir: &DataDir, writes: &Writes) {
             state.wanted
         };
         let written = catch_unwind(AssertUnwindSafe(|| {
-            let written = write(dir);
+            let written = write(&preferences, dir, writes);
             #[cfg(test)]
             {
                 let told = held(&writes.after_write).take();

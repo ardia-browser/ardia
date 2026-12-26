@@ -820,7 +820,6 @@ impl SlotCorners {
 
 pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
     let p: &Palette = c.p;
-    let url = SharedString::from(display_url(&tab.url));
     let loading = tab.live.loading;
     div()
         .id(SharedString::from(format!("web-placeholder:{}", tab.id)))
@@ -829,6 +828,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
         .relative()
         .rounded_t(px(corners.top))
         .rounded_b(px(corners.bottom))
+        .continuous_corners()
         .bg(p.card)
         .overflow_hidden()
         .flex()
@@ -864,7 +864,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
                 .text_size(px(crate::primitives::tokens::type_size::small()))
                 .text_color(p.text_tertiary)
                 .truncate()
-                .child(url),
+                .child(SharedString::from(display_url(&tab.url))),
         )
         .when(loading, |this| this.child(spinner(14., p.text_secondary)))
         .into_any_element()

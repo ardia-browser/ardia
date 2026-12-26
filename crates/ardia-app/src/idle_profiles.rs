@@ -441,11 +441,12 @@ impl AppCoordinator {
             Err(problem) => return UnloadOutcome::Busy(problem.to_string()),
         }
         let mut unloaded_tabs: Vec<TabId> = Vec::new();
-        let slice_started = Instant::now();
-        let slice_budget =
-            Duration::from_millis(crate::tab_lifecycle::pressure_budget::PRESSURE_SLICE_BUDGET_MS);
+        let mut slice = self.bridge.lock().lifecycle.slice_clock.start();
         for (index, (tab, engine_tab)) in hosted.iter().enumerate() {
-            if index > 0 && slice_started.elapsed() >= slice_budget {
+            if index > 0
+                && slice.elapsed_ms()
+                    >= crate::tab_lifecycle::pressure_budget::PRESSURE_SLICE_BUDGET_MS
+            {
                 self.apply_profile_unload(&unloaded_tabs);
                 let remaining = folder;
                 self.later_under(
@@ -1920,9 +1921,7 @@ mod tests {
             pump_parked(&app);
             assert!(app.resolve_profile(&side).is_some());
             let state = app.store().snapshot();
-            let deletes_containers =
-                has_containers && ardia_ui::popovers::tab_menu_extras::TAB_CONTAINERS;
-            let expected = if deletes_containers {
+            let expected = if has_containers {
                 DeletedData::OnlyContainers
             } else {
                 DeletedData::Nothing
@@ -1944,7 +1943,7 @@ mod tests {
                 }
             }
             let own = own.iter().map(|id| id.as_str().to_owned());
-            let expected: Vec<String> = own.filter(|_| deletes_containers).collect();
+            let expected: Vec<String> = own.filter(|_| has_containers).collect();
             assert_eq!((containers, whole), (expected, 0));
         }
     }

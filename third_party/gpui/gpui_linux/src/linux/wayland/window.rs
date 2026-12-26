@@ -33,6 +33,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
+use crate::linux::open_pickers::OpenPickers;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{
     Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
@@ -177,6 +178,7 @@ pub struct WaylandWindowState {
     hosts_native_views: bool,
     native_view_input: Option<Vec<NativeViewInputStep>>,
     staged_native_view_input: Option<Option<Vec<NativeViewInputStep>>>,
+    keeps_pointer: bool,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
 }
 
@@ -603,6 +605,7 @@ pub struct WaylandWindowStatePtr {
     frame_callbacks: Rc<RefCell<FrameCallbacks<wl_callback::WlCallback>>>,
     frame_ping: Ping,
     native_views: Rc<super::WaylandNativeViews>,
+    pub(crate) pickers: OpenPickers,
 }
 
 impl WaylandWindowState {
@@ -698,6 +701,7 @@ impl WaylandWindowState {
             hosts_native_views: false,
             native_view_input: None,
             staged_native_view_input: None,
+            keeps_pointer: false,
             accesskit_adapter: None,
         })
     }
@@ -1291,6 +1295,7 @@ impl WaylandWindow {
             frame_callbacks: Rc::default(),
             frame_ping,
             native_views,
+            pickers: OpenPickers::default(),
         });
         this.0.native_views.set_page_committed(Box::new({
             let frame_loop = Rc::downgrade(&this.0.frame_loop);
@@ -2203,6 +2208,21 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    pub(crate) fn keep_pointer(&self, keep: bool) {
+        let mut state = self.state.borrow_mut();
+        if state.keeps_pointer == keep || (keep && !self.native_views.has_views()) {
+            return;
+        }
+        state.keeps_pointer = keep;
+        apply_input_region(
+            &state.surface,
+            &state.globals.compositor,
+            &state.globals.qh,
+            state.native_view_input.as_deref().filter(|_| !keep),
+        );
+        state.surface.commit();
+    }
+
     pub(crate) fn catches_page_click(&self, position: Point<Pixels>) -> bool {
         catches_page_click(self.state.borrow().native_view_input.as_deref(), position)
     }
@@ -2361,6 +2381,10 @@ impl rwh::HasDisplayHandle for WaylandWindow {
 }
 
 impl PlatformWindow for WaylandWindow {
+    fn has_native_dialog(&self) -> bool {
+        self.0.pickers.any()
+    }
+
     fn map_window(&mut self) -> anyhow::Result<()> {
         self.borrow().surface.commit();
         Ok(())
@@ -2784,6 +2808,7 @@ impl PlatformWindow for WaylandWindow {
         let globals = &state.globals;
         let staged_input = &mut state.staged_native_view_input;
         let applied_input = &mut state.native_view_input;
+        let keeps_pointer = state.keeps_pointer;
         let drew = present_frame(
             &mut *renderer,
             |renderer| renderer.acquire_frame(),
@@ -2797,7 +2822,14 @@ impl PlatformWindow for WaylandWindow {
             |_| {
                 native_views.place(scene);
                 if let Some(steps) = staged_input.take() {
-                    apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
+                    if !keeps_pointer {
+                        apply_input_region(
+                            surface,
+                            &globals.compositor,
+                            &globals.qh,
+                            steps.as_deref(),
+                        );
+                    }
                     *applied_input = steps;
                 }
             },

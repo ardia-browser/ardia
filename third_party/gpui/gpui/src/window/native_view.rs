@@ -903,12 +903,7 @@ impl Window {
             self.flush_pending_input(cx);
         }
         if !continues_pending && !is_reserved {
-            let mut taken = false;
-            cx.native_view_key_takers.clone().retain(|taker| {
-                taken = taken || taker(&event, self, cx);
-                true
-            });
-            if taken {
+            if self.offer_key_before_native_view(&event, cx) {
                 return true;
             }
             // The key is left for the view like any other. Dispatching it here
@@ -921,6 +916,16 @@ impl Window {
         true
     }
 
+    #[allow(missing_docs)]
+    pub fn offer_key_before_native_view(&mut self, event: &KeyDownEvent, cx: &mut App) -> bool {
+        let mut taken = false;
+        cx.native_view_key_takers.clone().retain(|taker| {
+            taken = taken || taker(event, self, cx);
+            true
+        });
+        taken
+    }
+
     /// Focuses the handle of a native view that the platform gave keyboard input to.
     pub(super) fn focus_native_view(&mut self, id: NativeViewId, cx: &mut App) {
         let view = self
@@ -931,6 +936,21 @@ impl Window {
         if let Some(view) = view {
             self.focus(&view.focus_handle, cx);
         }
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_over_page(&self) -> Option<Point<Pixels>> {
+        let hovered = match self.hovered_page? {
+            crate::HoveredPage::AtCursor => return Some(self.platform_window.mouse_position()),
+            crate::HoveredPage::View(id) => id,
+        };
+        let view = self
+            .rendered_frame
+            .scene
+            .attached_native_views()
+            .find(|native_view| native_view.id == hovered)?;
+        let shown = view.bounds.intersect(&view.content_mask.bounds);
+        Some(to_logical(shown, self.scale_factor()).center())
     }
 
     #[allow(missing_docs)]

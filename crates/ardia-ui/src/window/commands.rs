@@ -205,8 +205,10 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !markdown && let Some(toast) = self.panel.copy_highlighted_url(cx) {
-            self.push_toast(toast, window, cx);
+        if !markdown && let Some(copied) = self.panel.copy_highlighted_url(cx) {
+            if let Ok(toast) = copied {
+                self.push_toast(toast, window, cx);
+            }
             return;
         }
         let selected: Vec<&Tab> = self
@@ -217,10 +219,11 @@ impl BrowserWindowView {
             .collect();
         let peek_shown = self.state.shown_peek(self.window_id.as_str()).is_some();
         if selected.len() > 1 && !peek_shown {
-            if let Some(text) = link_text(&selected, markdown) {
+            if let Some(text) = link_text(&selected, markdown)
+                && cx.write_to_clipboard(gpui::ClipboardItem::new_string(text))
+            {
                 ardia_telemetry::counts::count("url_copies");
                 ardia_telemetry::counts::count("url_copies_of_selected_tabs");
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                 let count = selected.len().to_string();
                 let message = crate::i18n::tf("Copied {count} Links", &[("count", &count)]);
                 let toast = crate::popovers::toast::copied(message, motion_clock::now_ms());
@@ -630,10 +633,11 @@ impl BrowserWindowView {
         }
         if let Some(arg) = id.strip_prefix(crate::sidebar::clean_up_upsell::UNDO_PREFIX) {
             ardia_telemetry::counts::count("clean_up_undos");
-            for action in
-                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg)
-            {
-                self.dispatch(action, window, cx);
+            let actions =
+                crate::sidebar::clean_up_upsell::undo_actions(&self.state, &self.window_id, arg);
+            if !actions.is_empty() {
+                self.host.dispatch_batch(actions);
+                self.on_store(ardia_state::Topics::ALL, window, cx);
             }
             return;
         }

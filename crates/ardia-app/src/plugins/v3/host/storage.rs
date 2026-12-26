@@ -348,12 +348,6 @@ impl ScopedStores {
         }
     }
 
-    pub fn drop_profile(&self, profile: &str) {
-        self.gate.revoke_with(profile, || {
-            self.invalidate_profile_locked(profile);
-        });
-    }
-
     pub fn invalidate_profile_locked(&self, profile: &str) {
         let removed = self.stores.lock().remove(&Some(profile_key(profile)));
         if let Some(store) = removed {
@@ -955,14 +949,14 @@ mod tests {
     }
 
     #[test]
-    fn drop_profile_invalidates_loaded_store_and_temp_paths_never_collide() {
+    fn revoking_a_profile_invalidates_its_loaded_store_and_temp_paths_never_collide() {
         let dir = tempfile::tempdir().unwrap();
         let gate = Arc::new(ProfileStoreGate::default());
         let stores = ScopedStores::with_gate(dir.path().to_path_buf(), Arc::clone(&gate));
         let store = stores.store(Some("work")).unwrap();
         store.set("secret", json!("value")).unwrap();
         assert_eq!(store.get("secret"), Ok(json!("value")));
-        stores.drop_profile("work");
+        gate.revoke_with("work", || stores.invalidate_profile_locked("work"));
         assert_eq!(store.get("secret"), Ok(Value::Null));
         assert!(store.set("resurrect", json!("nope")).is_err());
         assert!(stores.store(Some("work")).is_err());

@@ -819,7 +819,7 @@ impl AppCoordinator {
                 && state.engine_profile(&tab.profile_id) == profile
                 && web_origin(&tab.url).is_some_and(|o| site_of_host(&host_of_origin(&o)) == site)
                 && tab_engine(&state, tab.id.as_str()) == engine
-                && (super::page::has(&tab.id) || self.engine_tab(&tab.id).is_some())
+                && self.has_loaded_page(&tab.id)
         })
     }
 

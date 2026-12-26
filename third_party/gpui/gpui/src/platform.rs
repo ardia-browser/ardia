@@ -509,6 +509,10 @@ pub trait Platform: 'static {
             .find(|display| display.id() == id)
     }
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>>;
+    #[allow(missing_docs)]
+    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        None
+    }
     /// Registers the callback invoked when displays may have been added or
     /// removed, or a display's properties may have changed. GPUI rereads
     /// [`Self::displays`] to find out what changed, so calls may be spurious.
@@ -721,7 +725,7 @@ pub trait Platform: 'static {
     fn should_auto_hide_scrollbars(&self) -> bool;
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
-    fn write_to_clipboard(&self, item: ClipboardItem);
+    fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -1500,6 +1504,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
+    fn has_native_dialog(&self) -> bool {
+        false
+    }
     fn activate(&self);
     fn activate_with_token(&self, _token: &str) {
         self.activate();

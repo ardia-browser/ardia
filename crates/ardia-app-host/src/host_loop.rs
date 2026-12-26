@@ -96,10 +96,16 @@ pub(crate) fn clipboard_write_args(text: &str) -> String {
     json!({ "op": "writeClipboardText", "text": text }).to_string()
 }
 
-pub(crate) fn place_args(view: u64, placement: &NativeViewFrame, seq: u64) -> String {
+pub(crate) fn place_args(
+    view: u64,
+    placement: &NativeViewFrame,
+    seq: u64,
+    shown_now: bool,
+) -> String {
     json!({
         "view": view.to_string(),
         "seq": seq.to_string(),
+        "now": shown_now,
         "x": placement.frame.origin.x,
         "y": placement.frame.origin.y,
         "width": placement.frame.size.width,
@@ -539,13 +545,20 @@ impl HostLoop for TableLoop {
         self.call_host("keyboard.claim", &args.to_string(), 0, ignore_reply);
     }
 
-    fn place_native_view(&self, window: u64, view: u64, placement: NativeViewFrame, seq: u64) {
+    fn place_native_view(
+        &self,
+        window: u64,
+        view: u64,
+        placement: NativeViewFrame,
+        seq: u64,
+        shown_now: bool,
+    ) {
         if window == 0 || view == 0 || self.wayland_display.is_none() {
             return;
         }
         self.call_host(
             "page.place",
-            &place_args(view, &placement, seq),
+            &place_args(view, &placement, seq, shown_now),
             window,
             ignore_reply,
         );
@@ -691,7 +704,8 @@ mod tests {
             },
             scale: 1.5,
         };
-        let args: Value = serde_json::from_str(&place_args(77, &placement, 12)).unwrap();
+        let args: Value = serde_json::from_str(&place_args(77, &placement, 12, true)).unwrap();
+        assert_eq!(args["now"], true);
         assert_eq!(args["view"], "77");
         assert_eq!(args["seq"], "12");
         assert_eq!(

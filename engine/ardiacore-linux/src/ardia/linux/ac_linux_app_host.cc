@@ -1626,6 +1626,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     uint64_t placement_window = 0;
     std::optional<PagePlacement> placement;
     uint64_t placement_seq = 0;
+    bool placement_shown_now = false;
     uint64_t focus_generation = 0;
   };
 
@@ -2735,10 +2736,11 @@ class LinuxAppHost : public BrowserCollectionObserver,
          whole("clipHeight")});
     const uint64_t seq =
         ParseDecimalUint64(StringArg(args, "seq")).value_or(0);
+    const bool shown_now = args.FindBool("now").value_or(false);
     if (HostedExtensionView* extension_view =
             view ? ExtensionViewWithSurface(*view) : nullptr) {
       return placement ? PlaceExtensionView(*extension_view, *placement, seq,
-                                            window_handle)
+                                            shown_now, window_handle)
                        : ErrorDict("bad arguments");
     }
     Browser* browser = view ? HostedBrowserWithSurface(*view) : nullptr;
@@ -2753,6 +2755,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hosted.placement_window = window_handle;
     hosted.placement = placement;
     hosted.placement_seq = seq;
+    hosted.placement_shown_now = shown_now;
     if (!WaylandPageAttachedTo(browser, window_handle)) {
       return ErrorDict("the page is not attached to this window yet");
     }
@@ -2774,7 +2777,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
         gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
                   placement.clip_height),
-        hosted.placement_seq);
+        hosted.placement_seq, hosted.placement_shown_now);
   }
 
   std::string KeyboardPage(uint64_t window_handle = 0) const {
@@ -3436,6 +3439,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   base::DictValue PlaceExtensionView(HostedExtensionView& hosted,
                                      const PagePlacement& placement,
                                      uint64_t seq,
+                                     bool shown_now,
                                      uint64_t window_handle) {
     if (window_handle == 0 || hosted.parent != window_handle) {
       return ErrorDict("the extension view belongs to another window");
@@ -3447,7 +3451,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
             gfx::Rect(anchor_x, anchor_y, placement.width, placement.height),
             gfx::Rect(placement.clip_x, placement.clip_y, placement.clip_width,
                       placement.clip_height),
-            seq)) {
+            seq, shown_now)) {
       return ErrorDict("the extension view could not be placed");
     }
     hosted.attached = true;

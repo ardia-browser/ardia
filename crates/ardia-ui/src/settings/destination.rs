@@ -5,6 +5,7 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
+pub const THEME_ROW: &str = "profiles.themeColor";
 pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
 pub const UPDATES_ROW: &str = "general.autoUpdate";
 pub const VERSION_ROW: &str = "general.version";
@@ -114,6 +115,13 @@ impl SettingsDestination {
     pub fn extensions(profile: ProfileId) -> Self {
         SettingsDestination {
             reveal: Some(EXTENSIONS_ROW),
+            ..Self::profile(profile)
+        }
+    }
+
+    pub fn theme(profile: ProfileId) -> Self {
+        SettingsDestination {
+            reveal: Some(THEME_ROW),
             ..Self::profile(profile)
         }
     }
@@ -308,6 +316,7 @@ impl SettingsDestination {
             (Some(Detail::SiteSearch), _) => "settings_opens_to_site_search",
             (Some(Detail::Plugin(_)), _) => "settings_opens_to_plugin",
             (_, Some(EXTENSIONS_ROW)) => "settings_opens_to_extensions",
+            (_, Some(THEME_ROW)) => "settings_opens_to_theme",
             (_, Some(ADDRESS_BAR_ACTION_ROW)) => "settings_opens_to_address_bar_action",
             (_, Some(UPDATES_ROW)) => "settings_opens_to_updates",
             (_, Some(WHATS_SENT_ROW)) => "settings_opens_to_whats_sent",
@@ -435,6 +444,7 @@ mod tests {
             SettingsDestination::content_blocking(),
             SettingsDestination::engine_mode(),
             SettingsDestination::extensions(profile.clone()),
+            SettingsDestination::theme(profile.clone()),
             SettingsDestination::from_section("privacy", None).expect("privacy"),
             SettingsDestination::from_section("extensions", Some(profile)).expect("extensions"),
         ];
@@ -462,6 +472,7 @@ mod tests {
                 SettingsDestination::site(profile.clone(), "https://a.test").count_name(),
                 SettingsDestination::sites(profile.clone()).count_name(),
                 SettingsDestination::extensions(profile.clone()).count_name(),
+                SettingsDestination::theme(profile.clone()).count_name(),
                 SettingsDestination::extension(profile.clone(), "x").count_name(),
                 SettingsDestination::passwords(profile.clone()).count_name(),
                 SettingsDestination::addresses(profile.clone()).count_name(),

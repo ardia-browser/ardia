@@ -481,6 +481,14 @@ fn my_filters_changed_elsewhere_are_not_saved_over(cx: &mut TestAppContext) {
             .read_with(cx, |view, _| view.sub.filters_conflict)
             .expect("open")
     );
+    host.refuse_settings("SaveUserFilters", "the disk is full");
+    send(cx, handle, "settings:sub:blocker:saveFilters");
+    assert_eq!(saves(&host).len(), 2);
+    assert!(
+        handle
+            .read_with(cx, |view, _| view.sub.filters_conflict)
+            .expect("open")
+    );
     type_my_filters(cx, handle, "news.com##div.ad");
     assert!(crate::settings::general_subpages::filters_revertable(
         Some("news.com##div.ad"),

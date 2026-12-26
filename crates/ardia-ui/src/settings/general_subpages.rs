@@ -904,7 +904,7 @@ fn save_user_filters(view: &mut SettingsWindowView, cx: &mut Context<SettingsWin
                     (MY_FILTERS_SAVED.to_owned(), false)
                 }
                 Err(problem) => {
-                    view.sub.filters_conflict = problem.contains(data::USER_FILTERS_CHANGED);
+                    view.sub.filters_conflict |= problem.contains(data::USER_FILTERS_CHANGED);
                     (filters_save_problem(&problem), true)
                 }
             });

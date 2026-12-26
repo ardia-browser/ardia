@@ -52,7 +52,7 @@ pathfinder_geometry = { version = "0.5", optional = true }
 smallvec = { version = "1.6", features = ["union", "const_new"] }
 thiserror = "2.0.12"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.build-dependencies]
+[build-dependencies]
 cbindgen = { version = "0.28.0", default-features = false }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]

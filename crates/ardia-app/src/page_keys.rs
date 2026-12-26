@@ -944,14 +944,23 @@ mod tests {
             ardia.page,
             "the picker keeps its key when Copy URL has no shortcut"
         );
-        let mut state = ardia_state::BrowserState::default();
-        std::sync::Arc::make_mut(&mut state.settings)
-            .shortcuts
-            .insert(
-                "newWindow".into(),
-                ["c", "command", "shift"].map(String::from).to_vec(),
-            );
-        cx.update(|cx| ardia_ui::keybindings::sync(&state, cx));
+        let give_the_key_to = |command: &str, cx: &mut gpui::TestAppContext| {
+            let mut state = ardia_state::BrowserState::default();
+            std::sync::Arc::make_mut(&mut state.settings)
+                .shortcuts
+                .insert(
+                    command.into(),
+                    ["c", "command", "shift"].map(String::from).to_vec(),
+                );
+            cx.update(|cx| ardia_ui::keybindings::sync(&state, cx));
+        };
+        give_the_key_to("reload", cx);
+        assert_eq!(
+            sent(ardia.page, WM_KEYDOWN, C, true),
+            ardia.page,
+            "Reload waits for the page, so the picker comes before it and before plugins"
+        );
+        give_the_key_to("newWindow", cx);
         for held in [
             sent(ardia.page, WM_KEYDOWN, C, true),
             repeated(ardia.page, C),

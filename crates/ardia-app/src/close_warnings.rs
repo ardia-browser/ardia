@@ -328,15 +328,15 @@ fn group_way_back(state: &BrowserState) -> Option<String> {
     }
 }
 
-fn group_warning(state: &BrowserState, group: &str) -> Option<Warning> {
+fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Option<Warning> {
     let g = state.groups.get(group)?;
-    let private = state
-        .window(g.window_id.as_str())
-        .is_some_and(|w| w.kind == WindowKind::Incognito);
+    let newest = |s: &BrowserState| s.closed.groups.last().map(|closed| closed.id.clone());
     let count = g.tab_ids.len();
     let closes = if count == 1 { "closes" } else { "close" };
     let mut message = format!("This group's {} {closes} with it.", plural(count, "tab"));
-    if !private && let Some(way) = group_way_back(state) {
+    if newest(next) != newest(state)
+        && let Some(way) = group_way_back(state)
+    {
         message.push_str(&format!(" {way} brings it back."));
     }
     Some(Warning {
@@ -406,7 +406,7 @@ fn question_for(state: &BrowserState, next: &BrowserState, action: &Action) -> O
     match action {
         Action::CloseWindow { window } => window_warning(state, next, window),
         Action::CloseTabs { tabs, .. } => last_tab_warning(state, next, tabs),
-        Action::CloseGroup { group } => group_warning(state, group.as_str()),
+        Action::CloseGroup { group } => group_warning(state, next, group.as_str()),
         Action::MoveTabsToProfile { tabs, profile, .. }
         | Action::DropTabsInProfile { tabs, profile, .. } => move_warning(state, tabs, profile),
         Action::MoveGroupToProfile { group, profile, .. } => {
@@ -658,6 +658,8 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use ardia_state::NewTab;
     use ardia_state::ids::IdGen;
@@ -966,6 +968,50 @@ mod tests {
         assert_eq!(asked.confirm, "Close Group");
         w.set("warnBeforeClosingTabGroup", false);
         assert_eq!(w.warning(&Action::CloseGroup { group }), None);
+    }
+
+    #[test]
+    fn a_closing_group_names_a_way_back_only_when_it_is_kept() {
+        let page = "https://a.example";
+        for (urls, private, kept) in [
+            (&["", ""][..], false, false),
+            (&["", page][..], false, true),
+            (&[page, page][..], false, true),
+            (&[page, page][..], true, false),
+        ] {
+            let mut w = World::new();
+            let earlier = w.window(&[page, page]);
+            let tabs = w.tabs(&earlier);
+            let group = w.act(Action::CreateGroup {
+                tabs: vec![tabs[0].clone()],
+                name: "Earlier".into(),
+            });
+            w.act(Action::CloseGroup {
+                group: group.group.expect("group"),
+            });
+            assert_eq!(w.state.closed.groups.len(), 1);
+            let window = w.window(urls);
+            if private {
+                let mut one = (*w.state.windows[&window]).clone();
+                one.kind = WindowKind::Incognito;
+                Arc::make_mut(&mut w.state.windows).insert(window.clone(), Arc::new(one));
+            }
+            let group = w.act(Action::CreateGroup {
+                tabs: w.tabs(&window),
+                name: "Work".into(),
+            });
+            let close = Action::CloseGroup {
+                group: group.group.expect("group"),
+            };
+            let message = w.warning(&close).expect("groups ask").message;
+            assert_eq!(
+                message.contains("brings it back"),
+                kept,
+                "{urls:?}: {message}"
+            );
+            w.act(close);
+            assert_eq!(w.state.closed.groups.len(), 1 + usize::from(kept));
+        }
     }
 
     #[test]

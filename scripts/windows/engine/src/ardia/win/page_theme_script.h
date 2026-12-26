@@ -94,6 +94,7 @@ inline constexpr char kThemeScript[] = R"JS((() => {
   };
   const hex = (c) => "#" + [c.r, c.g, c.b].map((n) => Math.round(n).toString(16).padStart(2, "0")).join("").toUpperCase();
   const apply = Reflect.apply;
+  const nativeAddListener = EventTarget.prototype.addEventListener;
   const raf = window.requestAnimationFrame;
   const clock = window.performance;
   const onReady = (fn) =>
@@ -293,11 +294,65 @@ inline constexpr char kThemeScript[] = R"JS((() => {
   const themeChanged = (records) => {
     if (themeTouched(records)) queuePageTheme();
   };
+  const STYLE_THEME_GAP_MS = 250;
+  let styleThemeQueued = false;
+  const queueStyleTheme = () => {
+    if (styleThemeQueued) return;
+    styleThemeQueued = true;
+    after(
+      () =>
+        whenIdle(() => {
+          styleThemeQueued = false;
+          queueTheme();
+        }),
+      STYLE_THEME_GAP_MS,
+    );
+  };
+  const holdsStyles = (node) => !!node && (node.localName === "style" || node.localName === "link");
+  let styleObserver = null;
+  const styleLoaded = (e) => e.isTrusted && queueStyleTheme();
+  const watchLoad = (node) => apply(nativeAddListener, node, ["load", styleLoaded]);
+  const watchStyles = (node) => {
+    for (const part of node.localName === "head" ? node.querySelectorAll("style, link") : [node]) watchLoad(part);
+    styleObserver.observe(node, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["media", "href", "rel", "disabled"] });
+  };
+  const watchParent = (parent) => {
+    styleObserver.observe(parent, { childList: true });
+    for (const node of parent.children) if (holdsStyles(node)) watchStyles(node);
+  };
+  let pageObserver = null;
+  const watchPage = (el) => pageObserver.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
+  const pagePart = (r, node) => r.target === document.documentElement && (node.localName === "head" || node.localName === "body");
+  const stylesChanged = guard((records) => {
+    let touched = false;
+    for (const r of records) {
+      const inPage = r.target === document.documentElement || r.target === document.body;
+      if (holdsStyles(r.target) || (r.type === "characterData" && holdsStyles(r.target.parentNode))) touched = true;
+      for (const node of r.addedNodes || []) {
+        if (!holdsStyles(node) && !pagePart(r, node)) continue;
+        touched = true;
+        if (node.localName === "body") {
+          watchPage(node);
+          watchParent(node);
+        } else if (inPage) watchStyles(node);
+        else watchLoad(node);
+      }
+      for (const node of r.removedNodes || []) if (holdsStyles(node) || pagePart(r, node)) touched = true;
+    }
+    if (touched) queueStyleTheme();
+  });
+  const startStyleTheme = () => {
+    addEventListener("focus", (e) => e.isTrusted && queueStyleTheme());
+    document.addEventListener("visibilitychange", (e) => e.isTrusted && !document.hidden && queueStyleTheme());
+    styleObserver = new NativeMutationObserver(stylesChanged);
+    if (document.head) watchStyles(document.head);
+    for (const parent of [document.documentElement, document.body]) if (parent) watchParent(parent);
+  };
   const startTheme = () => {
     reportTheme();
-    const observer = new NativeMutationObserver(themeChanged);
-    for (const el of [document.documentElement, document.body])
-      if (el) observer.observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "style", "data-theme"] });
+    pageObserver = new NativeMutationObserver(themeChanged);
+    guard(startStyleTheme)();
+    for (const el of [document.documentElement, document.body]) if (el) watchPage(el);
     for (const ms of [300, 1000, 3000]) after(() => whenIdle(scheduleTheme), ms);
   };
   onReady(startTheme);

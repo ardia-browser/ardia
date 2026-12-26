@@ -8,6 +8,7 @@ import filecmp
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import signal
@@ -1335,6 +1336,32 @@ def cargo_test_command(flags, *options, focused_macos=False, focused=False):
     return ["cargo", "test", "--locked", *options, *cargo_profile_flags(focused=focused or focused_macos), *flags]
 
 
+def read_lines(stream, lines):
+    end = None
+    try:
+        with stream:
+            for line in stream:
+                lines.put(line)
+    except BaseException as error:
+        end = error
+    lines.put(end)
+
+
+def timed_lines(stream):
+    lines = queue.SimpleQueue()
+    threading.Thread(target=read_lines, args=(stream, lines), daemon=True).start()
+    while True:
+        try:
+            line = lines.get(timeout=SIGNAL_CHECK_SECONDS)
+        except queue.Empty:
+            continue
+        if line is None:
+            return
+        if isinstance(line, BaseException):
+            raise line
+        yield line
+
+
 def stream_cargo(command, consume, cancelled):
     limit = bounded(COMMAND_TIMEOUT, "cargo")
     output = []
@@ -1352,7 +1379,7 @@ def stream_cargo(command, consume, cancelled):
         timer.start()
         if cancelled is not None and cancelled.is_set():
             raise CancelledError()
-        for line in process.stdout:
+        for line in timed_lines(process.stdout):
             output.append(line)
             consume(line)
         code = process.wait(timeout=limit)
@@ -1369,7 +1396,6 @@ def stream_cargo(command, consume, cancelled):
             ACTIVE_PROCESSES.discard(process)
         if process.poll() is None:
             kill_test_tree(process)
-        process.stdout.close()
 
 
 BIN_EXE_KINDS = frozenset(("test", "bench"))

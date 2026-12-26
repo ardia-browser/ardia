@@ -120,6 +120,13 @@ def captured():
         codes.extend(process.returncode for process in running)
 
 
+def cargo():
+    try:
+        gpui.stream_cargo([sys.executable, "-c", "import time; time.sleep(15)"], print, None)
+    finally:
+        codes.extend(process.returncode for process in running)
+
+
 def failed_doctests(*_, **__):
     while not gpui.ACTIVE_PROCESSES:
         time.sleep(0.01)
@@ -159,7 +166,7 @@ try:
     {
         "lanes": lanes, "beside": beside, "libtests": libtests, "pack": pack, "stage": stage, "listing": listing, "strips": strips,
         "failed doctests": lambda: pack(failed_doctests), "failed build": failed_build,
-        "captured": captured, "captured beside": lambda: gpui.run_lanes([], beside=captured),
+        "cargo": cargo, "captured": captured, "captured beside": lambda: gpui.run_lanes([], beside=captured),
         "macos listed": lambda: macos("listed"), "macos attached": lambda: macos("attached"),
     }[sys.argv[2]]()
     print("not interrupted")
@@ -2541,7 +2548,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(gpui.RUNNING, {})
 
     def test_runner_output_is_line_buffered_so_a_cancelled_job_keeps_every_line(self):
-        stdout = unittest.mock.Mock()
+        stdout = unittest.mock.Mock(spec=["reconfigure"])
         with patch.object(gpui.sys, "stdout", stdout), patch.object(gpui.sys, "argv", ["gpui-tests.py", "verify-windows", "r.json"]), \
                 patch.object(gpui.os, "chdir"), patch.object(gpui, "dispatch") as dispatch:
             gpui.main()
@@ -8042,7 +8049,7 @@ unused = { path = "unused", optional = true }
 
     def test_an_interrupt_that_does_not_wake_the_main_thread_still_stops_every_wait(self):
         cases = ("lanes", "beside", "libtests", "pack", "failed doctests", "stage", "listing", "macos listed", "macos attached", "strips",
-                 "failed build", "captured", "captured beside")
+                 "failed build", "cargo", "captured", "captured beside")
         running = {
             case: subprocess.Popen(
                 [sys.executable, "-IBc", MISSED_INTERRUPT, gpui.__file__, case],

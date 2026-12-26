@@ -220,6 +220,7 @@ impl Machine {
     fn quit(&mut self) {
         let run = self.run.take().expect("Ardia is running");
         let deadline = Instant::now() + Duration::from_secs(10);
+        let watches = self.bench.manager.open_watches();
         run.app.begin_shutdown();
         assert!(run.app.store().save_and_close_by(deadline).succeeded);
         let _ = run.app.store().close_files_by(deadline);
@@ -232,8 +233,8 @@ impl Machine {
             std::thread::yield_now();
         }
         let deadline = Instant::now() + Duration::from_secs(60);
-        let data = &bench.data;
-        while bench.manager.reads_plugin_files() || crate::folder_watch::any_open_under(data) {
+        let watching = || watches.iter().any(|open| open.load(Ordering::Acquire) != 0);
+        while bench.manager.reads_plugin_files() || watching() {
             assert!(
                 Instant::now() < deadline,
                 "the data folder is still in use after Ardia quit"

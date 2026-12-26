@@ -7,8 +7,10 @@ use std::time::Duration;
 
 pub(super) const SHORTEST_WAITING_STOP: Duration = HELD;
 
-pub(crate) fn any_open_under(_folder: &Path) -> bool {
-    false
+impl FolderWatcher {
+    pub(crate) fn open_watches(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        Arc::default()
+    }
 }
 
 pub(super) fn watch_and_write(

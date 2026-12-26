@@ -449,6 +449,11 @@ impl HotReloader {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn watcher(&self) -> Option<Arc<FolderWatcher>> {
+        self.watcher.lock().clone()
+    }
+
     pub fn working(&self) -> bool {
         self.state.lock().working
     }

@@ -61,9 +61,7 @@ impl Shown {
     }
 
     pub(super) fn ask(&self) {
-        let _ = self
-            .ask
-            .try_send(counted::Counted::new(self.reads.begin()));
+        let _ = self.ask.try_send(counted::Counted::new(self.reads.begin()));
     }
 
     pub(super) fn asker(&self) -> impl FnOnce() + Send + 'static {

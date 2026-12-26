@@ -62,6 +62,12 @@ impl Manager {
         self.work.reads.0.load(Ordering::Acquire) != 0
     }
 
+    pub(in super::super) fn open_watches(&self) -> Vec<Arc<AtomicUsize>> {
+        let hot = self.hot.lock().as_ref().and_then(|hot| hot.watcher());
+        let watchers = [self.folder_watcher(), hot].into_iter().flatten();
+        watchers.map(|watcher| watcher.open_watches()).collect()
+    }
+
     pub(in super::super) fn gave_up_waiting(&self) -> bool {
         self.work.gave_up_waiting.load(Ordering::Acquire)
     }

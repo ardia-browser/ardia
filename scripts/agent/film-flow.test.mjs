@@ -79,6 +79,8 @@ const EXPECTED_SCENARIOS = [
   "settings-filter-lists",
   "page-loading",
   "page-loading-bursts",
+  "permission-prompt",
+  "notification-block",
   "tab-clone",
   "tab-hover-card-glass",
   "close-last-tab-home",

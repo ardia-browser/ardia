@@ -70,6 +70,39 @@ void EveryFirstPageStartsInItsContainer() {
   }
 }
 
+void BackgroundContainerTabsStartInitiallyHidden() {
+  const std::string scenario = "a background container tab";
+  Profile profile;
+  std::unique_ptr<content::WebContents> background =
+      ardia::NewContainerContents(&profile, "work", GURL("https://example.com/"),
+                                  true);
+  Expect(background != nullptr, scenario, "the background container tab opens");
+  if (background) {
+    Expect(background->initially_hidden(), scenario,
+           "its WebContents is created with initially_hidden = true");
+    Expect(background->GetController().loaded.size() == 1 &&
+               background->GetController().hidden_at_first_load,
+           scenario,
+           "it is already hidden before LoadURLWithParams starts loading");
+  }
+  std::unique_ptr<content::WebContents> blank_background =
+      ardia::NewContainerContents(&profile, "work", GURL("about:blank"), true);
+  Expect(blank_background != nullptr && blank_background->initially_hidden() &&
+             blank_background->GetController().loaded.empty(),
+         scenario,
+         "a bare about:blank background container tab is also initially hidden");
+  std::unique_ptr<content::WebContents> foreground =
+      ardia::NewContainerContents(&profile, "work", GURL("https://example.com/"),
+                                  false);
+  Expect(foreground != nullptr && !foreground->initially_hidden() &&
+             !foreground->GetController().hidden_at_first_load,
+         scenario, "a foreground container tab starts visible");
+  std::unique_ptr<content::WebContents> default_visible =
+      ardia::NewContainerContents(&profile, "work", GURL("https://example.com/"));
+  Expect(default_visible != nullptr && !default_visible->initially_hidden(),
+         scenario, "the default visibility remains visible");
+}
+
 void RestoredPagesKeepTheirContainer() {
   const std::string scenario = "a restored container page";
   Profile profile;
@@ -898,6 +931,7 @@ void AClearAnswersWhenItsProfileClosesFirst() {
 
 int main() {
   EveryFirstPageStartsInItsContainer();
+  BackgroundContainerTabsStartInitiallyHidden();
   RestoredPagesKeepTheirContainer();
   ContainersNeverShareAPartition();
   PrivateAndBadContainersOpenNothing();

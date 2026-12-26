@@ -16,6 +16,24 @@ class ContainerPartitionTests(unittest.TestCase):
         sources = [ROOT / name for name in ["ac_container_clears.cc", "ac_container_partitions.cc"]]
         build_and_run(self, [*sources, STUBS / "scenarios.cc"], [STUBS, ROOT.parents[2]], "container partition scenarios passed")
 
+    def test_background_container_call_sites_pass_initially_hidden(self):
+        engine = ROOT.parents[4]
+        mac = (engine / "ardiacore/src/ardia/core/ardiacore_window.mm").read_text()
+        self.assertIn(
+            "ardia::NewContainerContents(\n        profile.chromeProfile, base::SysNSStringToUTF8(container), target,\n        !foreground);",
+            mac,
+        )
+        desktop = (engine / "ardiacore-desktop/src/ardia/desktop/ac_desktop_host_core.cc").read_text()
+        self.assertIn(
+            "ardia::NewContainerContents(browser->GetProfile(), container,\n                                             target, true);",
+            desktop,
+        )
+        linux = (engine / "ardiacore-linux/src/ardia/linux/ac_linux_host.cc").read_text()
+        self.assertIn(
+            "ardia::NewContainerContents(profile, container, url, true);",
+            linux,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2539,6 +2539,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
                         !hosted.app_owned_placement);
           if (!restored) {
             HidePage(browser, hosted, false);
+          } else if (IsRunningOnWayland()) {
+            ApplyPlacement(browser, hosted, hosted.parent);
           }
         }
         return ErrorDict("could not place the page window");

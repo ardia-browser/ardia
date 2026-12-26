@@ -819,18 +819,28 @@ waiting_helps() {
 }
 push_until=$(($(date +%s) + 180))
 push_pause=2
-pushes=1
-until push_error=$(push_snapshot); do
-  if waiting_helps "$push_error" && (($(date +%s) + push_pause <= push_until)); then
-    say "couldn't reach origin (${push_error%%$'\n'*}); trying again in ${push_pause}s"
-    sleep "$push_pause"
-    push_pause=$((push_pause * 2 < 30 ? push_pause * 2 : 30))
-  elif waiting_helps "$push_error" || ((pushes > 1)); then
-    say "couldn't push $branch to origin after $pushes tries; CI can't take it. git said: ${push_error:-nothing}"
-    exit 75
-  fi
+pushes=0
+try_push() {
   pushes=$((pushes + 1))
+  push_error=$(push_snapshot)
+}
+try_push
+pushed=$?
+if ((pushed != 0)) && ! waiting_helps "$push_error"; then
+  try_push
+  pushed=$?
+fi
+while ((pushed != 0 && $(date +%s) + push_pause <= push_until)) && waiting_helps "$push_error"; do
+  say "couldn't reach origin (${push_error%%$'\n'*}); trying again in ${push_pause}s"
+  sleep "$push_pause"
+  push_pause=$((push_pause * 2 < 30 ? push_pause * 2 : 30))
+  try_push
+  pushed=$?
 done
+if ((pushed != 0)); then
+  say "couldn't push $branch to origin after $pushes tries; CI can't take it. git said: ${push_error:-nothing}"
+  exit 75
+fi
 delete_branch() { git push -q --no-verify origin --delete "$branch" >/dev/null 2>&1 || true; }
 
 dispatch_downloads=()

@@ -766,7 +766,7 @@ impl BrowserStore {
         let mut queue = self.shared.queue.lock();
         queue.held = true;
         while queue.saving {
-            self.shared.saved.wait(&mut queue);
+            self.wait_for_the_writer(&mut queue, Instant::now() + Duration::from_secs(1));
         }
     }
 

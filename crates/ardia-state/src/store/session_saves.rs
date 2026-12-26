@@ -164,16 +164,20 @@ mod tests {
         store.flush_soon();
         reached.recv_timeout(WAIT).unwrap();
         std::thread::scope(|scope| {
-            let (held, returned) = mpsc::channel();
-            let store = &store;
-            scope.spawn(move || {
+            let holding = scope.spawn(|| {
                 store.hold_saves();
-                held.send(store.shared.queue.lock().saving).unwrap();
+                store.shared.queue.lock().saving
             });
-            let early = returned.recv_timeout(Duration::from_millis(200));
+            let limit = Instant::now() + WAIT;
+            while store.persister.as_ref().unwrap().waits_now() == 0 {
+                assert!(
+                    Instant::now() < limit && !holding.is_finished(),
+                    "the running save was not waited for"
+                );
+                std::thread::yield_now();
+            }
             resume.send(()).unwrap();
-            assert!(early.is_err(), "the running save was not waited for");
-            assert_eq!(returned.recv_timeout(WAIT), Ok(false));
+            assert!(!holding.join().unwrap(), "a save was still running");
         });
         let saves = store.saves();
         change(&store);

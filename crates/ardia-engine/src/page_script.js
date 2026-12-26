@@ -1373,6 +1373,15 @@
   handlers.fieldProviderHint = (state) => fieldProviders?.hint(state);
   const { addEventListener: listen, removeEventListener: unlisten } = EventTarget.prototype;
   const typedByUser = new WeakSet();
+  const filledByBrowser = new WeakSet();
+  const matchesSelector = typeof Element === "function" ? Element.prototype.matches : null;
+  const autofilled = (el) => {
+    try {
+      return !!matchesSelector && apply(matchesSelector, el, [":autofill"]);
+    } catch {
+      return false;
+    }
+  };
   let revealedField = null;
   let eyeField = null;
   let eyeHost = null;
@@ -1407,6 +1416,13 @@
     if (eyeButton) eyeButton.innerHTML = EYE;
     syncEyeInput();
   };
+  const fromAutofill = (el) => {
+    if (!el.value) filledByBrowser.delete(el);
+    else if (autofilled(el)) filledByBrowser.add(el);
+    if (!filledByBrowser.has(el)) return false;
+    if (revealedField === el) conceal();
+    return true;
+  };
   const ensureEye = () => {
     if (eyeHost && eyeHost.isConnected) return;
     eyeHost = document.createElement("ardia-reveal");
@@ -1424,6 +1440,7 @@
       e.stopPropagation();
       const el = eyeField;
       if (!el) return;
+      if (fromAutofill(el)) return hideEye();
       const [start, end] = [el.selectionStart, el.selectionEnd];
       if (revealedField === el) conceal();
       else {
@@ -1442,7 +1459,7 @@
   };
   const updateEye = guard(() => {
     const el = document.activeElement;
-    const show = el instanceof HTMLInputElement && isPassword(el) && el.value && typedByUser.has(el) && el.getBoundingClientRect().width >= 80;
+    const show = el instanceof HTMLInputElement && isPassword(el) && !fromAutofill(el) && el.value && typedByUser.has(el) && el.getBoundingClientRect().width >= 80;
     if (!show) {
       hideEye();
       if (!(el instanceof HTMLInputElement && isPassword(el)) && !revealedField) setEyeListeners(false);
@@ -1479,7 +1496,9 @@
     setEyeListeners(true);
     if (!el.value) typedByUser.delete(el);
     else if (e.isTrusted) typedByUser.add(el);
+    fromAutofill(el);
     updateEye();
+    scheduleLater(guard(() => fromAutofill(el) && updateEye()), 0);
   });
   const onEyeFocusOut = guard((e) => {
     if (!eyeField && !revealedField && !(e.target instanceof HTMLInputElement && isPassword(e.target))) {

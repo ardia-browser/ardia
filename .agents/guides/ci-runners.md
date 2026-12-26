@@ -139,7 +139,7 @@ A manual `windows.yml` run without a version on a branch other than main cancels
 with `build=everything` if you need both the x64 and arm64 apps.
 
 `installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have seven shards: `1` is
-the installed copy's update settings, `2`, `3` and `4` are the updates something blocks, `5` is the locked legacy file,
+the installed copy's update and uBlock Origin settings, `2`, `3` and `4` are the updates something blocks, `5` is the locked legacy file,
 `6` is the blocked installers and `7` is an update while a scanner reads `Ardia.exe`. Every shard but `6` alone checks the
 install, its registration and the uninstall. A shard whose last update was blocked installs once more after it.
 Unversioned Arm64 runs pass the installer `/waitlimit=3000`, so its three waits take 3 seconds. x64 runs and

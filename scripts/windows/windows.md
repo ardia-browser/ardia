@@ -577,7 +577,14 @@ assembled build before `tour-webui.ps1` runs it, `smoke-gpui.ps1` runs its packa
 hard-link copy (`New-GpuiTestCopy`) so the engine opens `ARDIA_REMOTE_DEBUGGING_PORT` while the shippable folder
 stays unmarked, `assemble-webui.ps1` writes it only with `-TestBuild` and refuses it
 with `-Shippable`, `make-installer.ps1` refuses a folder that holds it and `installer-check.ps1` fails when an install
-carries it. So a build installed from the alpha, or updated to by the
+carries it. The smoke's own uBlock Origin check needs no test key, so it also runs on an unmarked build
+(`smoke-gpui.ps1 -NoFeatures -App <installed folder> -Out <report folder>`): it waits for `features.status` to report uBlock Origin loaded,
+ready and on, then opens a local page and requires that its `/ads/cbr.js` script never reaches the server while its
+`/own.js` does, and writes the status row and both request counts to `content-blocker.json` in `-Out`.
+CI runs both in one step: the marked copy first, then the assembled folder itself with `-NoFeatures`, which refuses a
+folder that holds the marker. Its report is in `smoke-gpui-unmarked` in the `smoke-gpui-windows-x64` artifact (`testBuild` must read `false`).
+`installer-check.ps1` requires the same status row (`adblock.settings`) of the installed copy. So a build installed
+from the alpha, or updated to by the
 app, ignores test keys. A VM script that tests an installed build with test keys writes the marker into the install
 folder first. That folder is the user's to write, like the Mac's app bundle: anyone who can drop the marker can also
 replace `chrome.dll`, and on the Mac a changed bundle is likewise no longer signed for distribution.

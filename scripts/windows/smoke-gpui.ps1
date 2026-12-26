@@ -10,12 +10,36 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path (Resolve-Path -LiteralPath $App).Path "Ardia.exe"
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
-if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
-
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $outRoot = (Resolve-Path -LiteralPath $Out).Path
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$allowedPath = "/own.js"
+$blockedPath = "/ads/cbr.js"
+$pathHits = @{}
+
+function Write-BlockerReport([string]$failure) {
+  $blockerReport = [ordered]@{
+    app = $appRoot
+    dataDir = $dataDir
+    testBuild = $testBuild
+    failure = $failure
+    status = $blocker
+    fixtureTitle = $blockerTitle
+    allowedRequests = [int]$pathHits[$allowedPath]
+    blockedRequests = [int]$pathHits[$blockedPath]
+  } | ConvertTo-Json -Depth 10
+  [System.IO.File]::WriteAllText((Join-Path $outRoot "content-blocker.json"), $blockerReport + "`n", $utf8)
+}
+
+trap {
+  Write-BlockerReport $_.Exception.Message
+  break
+}
+
+$appRoot = (Resolve-Path -LiteralPath $App).Path
+$exe = Join-Path $appRoot "Ardia.exe"
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Ardia.exe" }
+if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArdiaApp.dll") -PathType Leaf)) { throw "'$App' has no ArdiaApp.dll" }
 $testCopy = $null
 if (-not $NoFeatures) {
   . (Join-Path $PSScriptRoot "gpui-layout.ps1")
@@ -23,10 +47,11 @@ if (-not $NoFeatures) {
   $testCopy = New-GpuiTestCopy (Split-Path -Parent $exe) (Join-Path $outRoot "test-build") -Replace
   $exe = Join-Path $testCopy "Ardia.exe"
 }
+$testBuild = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "Ardia.test-build") -PathType Leaf
+if ($NoFeatures -and $testBuild) { throw "'$App' carries an Ardia.test-build marker, so -NoFeatures wouldn't check the package people run" }
 $dataDir = Join-Path $outRoot "scratch-data"
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 
-$utf8 = New-Object System.Text.UTF8Encoding $false
 $seedSession = [ordered]@{
   version = 2
   profiles = @{
@@ -89,17 +114,38 @@ $http.Start()
 $httpTask = $http.GetContextAsync()
 $smokeUrl = "http://127.0.0.1:$httpPort/smoke"
 $smokeHits = 0
+$blockerUrl = "http://127.0.0.1:$httpPort/blocker"
+$blockedTitle = "Ardia Blocker own=loaded ad=failed"
+$blockerPage = @"
+<!doctype html><html><head><title>Ardia Blocker Fixture</title></head><body><script>
+var seen = {};
+function note(name, state) { seen[name] = state; if (seen.own && seen.ad) document.title = "Ardia Blocker own=" + seen.own + " ad=" + seen.ad; }
+function request(name, src) { var tag = document.createElement("script"); tag.onload = function () { note(name, "loaded"); }; tag.onerror = function () { note(name, "failed"); }; tag.src = src; document.head.appendChild(tag); }
+request("own", "$allowedPath"); request("ad", "$blockedPath");
+</script></body></html>
+"@
 
 function Pump-Http {
   while ($script:httpTask -and $script:httpTask.IsCompleted) {
     try {
       $ctx = $script:httpTask.GetAwaiter().GetResult()
-      if ($ctx.Request.Url.AbsolutePath -eq "/smoke") {
+      $path = $ctx.Request.Url.AbsolutePath
+      $script:pathHits[$path] = 1 + [int]$script:pathHits[$path]
+      if ($path -eq "/smoke") {
         $script:smokeHits += 1
       }
-      $body = [System.Text.Encoding]::UTF8.GetBytes("<!doctype html><html><head><title>Ardia GPUI Smoke</title></head><body>ok</body></html>")
+      $type = "text/html; charset=utf-8"
+      $text = "<!doctype html><html><head><title>Ardia GPUI Smoke</title></head><body>ok</body></html>"
+      if ($path -eq "/blocker") {
+        $text = $script:blockerPage
+      } elseif ($path.EndsWith(".js")) {
+        $type = "text/javascript; charset=utf-8"
+        $text = "void 0;"
+      }
+      $body = [System.Text.Encoding]::UTF8.GetBytes($text)
       $ctx.Response.StatusCode = 200
-      $ctx.Response.ContentType = "text/html; charset=utf-8"
+      $ctx.Response.Headers["Cache-Control"] = "no-store"
+      $ctx.Response.ContentType = $type
       $ctx.Response.ContentLength64 = $body.Length
       $ctx.Response.OutputStream.Write($body, 0, $body.Length)
       $ctx.Response.OutputStream.Close()
@@ -172,6 +218,8 @@ $results = [System.Collections.Generic.List[string]]::new()
 $pipe = $null
 $writer = $null
 $reader = $null
+$blocker = $null
+$blockerTitle = $null
 
 try {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -239,6 +287,40 @@ try {
   $results.Add("PASS  new_tab + list_tabs -> loaded $($loadedTab.id) ($($loadedTab.url), title='$($loadedTab.title)', hits=$($script:smokeHits), total tabs=$($tabs.Count))")
 
   if ($ReadyFile) { [System.IO.File]::WriteAllText($ReadyFile, "") }
+  $blockerReady = $false
+  $blockerDeadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    Pump-Http
+    if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for uBlock Origin" }
+    try { $blocker = (Invoke-PipeRequest $writer $reader $reqId "features.status" @{}).adBlocker } catch { if ("$_" -notmatch "Ardia didn't answer in time") { throw } }
+    $reqId += 1
+    $blockerReady = [bool]($blocker -and $blocker.loaded -and $blocker.ready -and $blocker.enabled -and $blocker.settingsAvailable -and $blocker.enabledLists -gt 0 -and -not $blocker.error)
+    if ($blockerReady) { break }
+    Start-Sleep -Milliseconds 250
+  } while ((Get-Date) -lt $blockerDeadline)
+  $blockerState = "loaded=$($blocker.loaded), ready=$($blocker.ready), enabled=$($blocker.enabled), settingsAvailable=$($blocker.settingsAvailable), lists $($blocker.enabledLists)/$($blocker.lists), $($blocker.networkFilters) network filters, error='$($blocker.error)'"
+  if (-not $blockerReady) { throw "the built-in uBlock Origin or its settings weren't ready within $TimeoutSeconds s ($blockerState)" }
+  $results.Add("PASS  features.status -> uBlock Origin $blockerState")
+
+  $blockerTab = Invoke-PipeRequest $writer $reader $reqId "new_tab" @{ url = $blockerUrl }
+  $reqId += 1
+  if (-not $blockerTab.tab) { throw "new_tab returned no tab id for $blockerUrl" }
+  $fixtureDeadline = (Get-Date).AddSeconds(30)
+  do {
+    Pump-Http
+    if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for $blockerUrl to load" }
+    $blockerTitle = (@(Invoke-PipeRequest $writer $reader $reqId "list_tabs" @{}) | Where-Object { $_.id -eq $blockerTab.tab } | Select-Object -First 1).title
+    $reqId += 1
+    if ("$blockerTitle".StartsWith("Ardia Blocker own=")) { break }
+    Start-Sleep -Milliseconds 150
+  } while ((Get-Date) -lt $fixtureDeadline)
+  Pump-Http
+  $fixtureState = "title='$blockerTitle', $allowedPath requests=$([int]$pathHits[$allowedPath]), $blockedPath requests=$([int]$pathHits[$blockedPath])"
+  if ($blockerTitle -ne $blockedTitle -or [int]$pathHits[$allowedPath] -lt 1 -or [int]$pathHits[$blockedPath] -ne 0) {
+    throw "uBlock Origin reports ready but didn't block the page's ad script while its own script loaded ($fixtureState)"
+  }
+  $results.Add("PASS  uBlock Origin blocked the ad script and let the page's own script load ($fixtureState)")
+
   if (-not $NoFeatures) {
     $verifier = Join-Path (Split-Path -Parent $PSScriptRoot) "verify-packaged-features.mjs"
     $featuresOut = Join-Path $outRoot "features"
@@ -327,3 +409,4 @@ try {
     }
   }
 }
+Write-BlockerReport

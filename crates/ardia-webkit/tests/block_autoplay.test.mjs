@@ -118,6 +118,18 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.play(), false);
   });
 
+  test(`a video its link starts and pauses before the address changes doesn't resume by itself (${kind})`, () => {
+    const p = page(navigationApi);
+    const m = p.video("a");
+    p.press(at(1));
+    assert.equal(m.play(), true);
+    m.pause();
+    p.push(at(1));
+    assert.equal(m.play(), false);
+    p.press();
+    assert.equal(m.play(), true);
+  });
+
   test(`the next video waits, whether the page moves on or goes back (${kind})`, () => {
     for (const move of ["push", "back"]) {
       const p = page(navigationApi);
@@ -237,7 +249,7 @@ test("every five clicks, moves, plays, pauses and waits that begin with a click 
     const moved = () => {
       if (pressedAt > time - 5000 && !link && !movedOnce) return (movedOnce = true);
       asked = false;
-      if (playing && !allowed.chosen && allowed.at >= Math.max(pressedAt, time - 5000)) [allowed, playing] = [null, false];
+      if (allowed && !allowed.chosen && allowed.at >= Math.max(pressedAt, time - 5000)) [allowed, playing] = [null, false];
     };
     for (const step of chosen) {
       if (step === "press" || step === "link") {

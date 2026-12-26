@@ -170,6 +170,7 @@
     let opensLink = false;
     let chosen = null;
     let movedOnce = false;
+    let fresh = [];
     const moved = (replaced) => {
       const from = address;
       address = addressOf(location.href);
@@ -180,7 +181,10 @@
         return;
       }
       asked = false;
-      left(Math.max(pressedAt, recent));
+      const since = Math.max(pressedAt, recent);
+      for (const start of fresh) if (!start.chosen && start.at >= since) start.revoked = true;
+      fresh = [];
+      left();
     };
     const look = () => {
       if (!told) moved(true);
@@ -215,11 +219,14 @@
         look();
         return asked;
       },
-      start: (m, source) => {
+      start: (m) => {
         const at = Date.now();
         const mine = asked && !opensLink && at - pressedAt < PLAY_REQUEST_LIFESPAN_MS && (!chosen || chosen === m);
         if (mine) chosen = m;
-        return { at, source, chosen: mine };
+        const start = { at, chosen: mine, revoked: false };
+        fresh = fresh.filter((old) => at - old.at < PLAY_REQUEST_LIFESPAN_MS);
+        fresh.push(start);
+        return start;
       },
     };
   };
@@ -235,11 +242,11 @@
     if (e.type !== "play") return;
     const source = m.srcObject || m.currentSrc;
     const before = allowedToPlay.get(m);
-    const resumed = !!source && before?.source === source;
+    const resumed = !!source && before?.source === source && !before.start.revoked;
     if (!playRequest.asked() && !resumed) return m.pause();
-    const start = resumed ? before : playRequest.start(m, source);
+    const start = resumed ? before.start : playRequest.start(m);
     starts.set(m, start);
-    allowedToPlay.set(m, start);
+    allowedToPlay.set(m, { source, start });
   };
   const listen = (m) => {
     if (listened.has(m)) return;
@@ -870,12 +877,8 @@
     },
     blockAutoplay() {
       if (!isTop || playRequest) return;
-      playRequest = playRequests((since) => {
-        for (const [m, start] of starts) {
-          if (start.chosen || start.at < since) continue;
-          allowedToPlay.delete(m);
-          if (playing(m)) m.pause();
-        }
+      playRequest = playRequests(() => {
+        for (const [m, start] of starts) if (start.revoked && playing(m)) m.pause();
       });
     },
     mute(on) {

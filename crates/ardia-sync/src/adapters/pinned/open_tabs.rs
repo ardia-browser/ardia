@@ -1109,7 +1109,7 @@ impl Adapter for OpenTabsAdapter {
                     visible,
                     changed,
                     &closed,
-                    records.now,
+                    records,
                     open_then.as_ref(),
                 )
             }
@@ -1240,9 +1240,10 @@ pub(super) fn apply_open_tabs(
     visible: &IndexMap<String, Value>,
     changed: &IndexSet<String>,
     closed: &HashSet<String>,
-    now: i64,
+    records: &ApplyRecords,
     open_at_extract: Option<&HashSet<String>>,
 ) -> bool {
+    let now = records.now;
     let seen = with_pages(cx, profile, |pages| pages.seen.clone());
     let settled = cx.host.update_state(|s| {
         let mut seen = seen.clone();
@@ -1276,11 +1277,20 @@ pub(super) fn apply_open_tabs(
         }
         None => gone,
     };
-    gone.is_empty()
+    if gone.is_empty()
         || cx
             .host
             .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone })
             .is_ok()
+    {
+        return true;
+    }
+    for key in changed {
+        if visible.contains_key(key) || !key.starts_with(OPEN_TAB) {
+            records.landed(key);
+        }
+    }
+    false
 }
 
 fn arrange(

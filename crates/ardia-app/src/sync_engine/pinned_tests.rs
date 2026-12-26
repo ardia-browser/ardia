@@ -1025,6 +1025,35 @@ fn deletion_of(key: &str) -> (IndexMap<String, Value>, IndexSet<String>) {
 }
 
 #[test]
+fn a_failed_close_does_not_roll_back_another_tabs_navigation_and_group() {
+    use std::sync::atomic::Ordering;
+
+    let (folder, mut a, mut b, _) = open_tabs_with_idle("mix", 2);
+    let key = format!("{OPEN_TAB}mix1");
+    a.edit_tab("mix1", |tab| {
+        tab.url = "https://next.example/".into();
+        tab.title = "Next".into();
+    });
+    create_group(&a, "mix1", "Moved");
+    assert_eq!(a.close_and_record(vec![TabId::new("mix2")]), 1);
+    a.sync(&folder);
+    let updated = a.live(&key);
+    assert_eq!(updated["u"], "https://next.example/");
+    assert!(updated["g"].is_string());
+    b.cx.host.unanswered.store(1, Ordering::Release);
+    b.sync(&folder);
+    assert!(b.has_tab("mix2"));
+    assert_eq!(b.state().tabs["mix1"].url, "https://next.example/");
+    assert_eq!(b.state().group_of("mix1").unwrap().name, "Moved");
+    sync_both(&folder, &mut b, &mut a);
+    assert!(!b.has_tab("mix2"));
+    for device in [&a, &b] {
+        assert_eq!(device.live(&key), updated);
+        assert_eq!(device.state().group_of("mix1").unwrap().name, "Moved");
+    }
+}
+
+#[test]
 fn a_failed_remote_close_leaves_the_tab_open_and_the_tombstone_unapplied() {
     use std::sync::atomic::Ordering;
 

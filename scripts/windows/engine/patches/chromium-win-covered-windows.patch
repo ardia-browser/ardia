@@ -322,3 +322,61 @@
    base::WeakPtrFactory<NativeWindowOcclusionTrackerWin> weak_factory_{this};
  };
  
+--- a/content/browser/renderer_host/delegated_frame_host.cc
++++ b/content/browser/renderer_host/delegated_frame_host.cc
+@@ -53,6 +53,10 @@
+   return cc::DeadlinePolicy::UseSpecifiedDeadline(0u);
+ }
+ 
++bool DelegatedFrameHostClient::ArdiaIsOnlyCovered() const {
++  return false;
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ // DelegatedFrameHost
+ 
+@@ -325,7 +329,8 @@
+     // the primary id as fallback since it's guaranteed to have no content. See
+     // crbug.com/1218238.
+     if (!current_frame_size_in_dip_.IsEmpty() &&
+-        surface_dip_size_ != current_frame_size_in_dip_) {
++        surface_dip_size_ != current_frame_size_in_dip_ &&
++        !client_->ArdiaIsOnlyCovered()) {
+       client_->GetDelegatedFrameHostLayer()->SetOldestAcceptableFallback(
+           new_primary_surface_id);
+ 
+--- a/content/browser/renderer_host/delegated_frame_host.h
++++ b/content/browser/renderer_host/delegated_frame_host.h
+@@ -58,6 +58,7 @@
+   virtual viz::FrameEvictorClient::EvictIds CollectSurfaceIdsForEviction() = 0;
+   virtual bool ShouldShowStaleContentOnEviction() = 0;
+   virtual cc::DeadlinePolicy GetResizeDeadlinePolicy() const;
++  virtual bool ArdiaIsOnlyCovered() const;
+ };
+ 
+ // The DelegatedFrameHost is used to host all of the RenderWidgetHostView state
+--- a/content/browser/renderer_host/delegated_frame_host_client_aura.cc
++++ b/content/browser/renderer_host/delegated_frame_host_client_aura.cc
+@@ -80,4 +80,12 @@
+   return DelegatedFrameHostClient::GetResizeDeadlinePolicy();
+ }
+ 
++bool DelegatedFrameHostClientAura::ArdiaIsOnlyCovered() const {
++  aura::WindowTreeHost* host = render_widget_host_view_->window()->GetHost();
++  return render_widget_host_view_->visibility_ == Visibility::OCCLUDED &&
++         host &&
++         host->GetNativeWindowOcclusionState() ==
++             aura::Window::OcclusionState::OCCLUDED;
++}
++
+ }  // namespace content
+--- a/content/browser/renderer_host/delegated_frame_host_client_aura.h
++++ b/content/browser/renderer_host/delegated_frame_host_client_aura.h
+@@ -44,6 +44,7 @@
+   viz::FrameEvictorClient::EvictIds CollectSurfaceIdsForEviction() override;
+   bool ShouldShowStaleContentOnEviction() override;
+   cc::DeadlinePolicy GetResizeDeadlinePolicy() const override;
++  bool ArdiaIsOnlyCovered() const override;
+ 
+  private:
+   raw_ptr<RenderWidgetHostViewAura> render_widget_host_view_;

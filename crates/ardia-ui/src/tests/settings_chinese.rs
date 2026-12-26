@@ -75,19 +75,29 @@ impl PlatformTextSystem for ShapedLines {
 }
 
 fn shaped_in_simplified_chinese(shown: Pane, prepare: impl FnOnce(&MockUiHost)) -> Vec<String> {
+    shaped_after(|cx| {
+        pane(cx, shown, |host| {
+            choose_simplified_chinese(host);
+            prepare(host);
+        });
+    })
+}
+
+fn choose_simplified_chinese(host: &MockUiHost) {
+    host.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("language", "zh-Hans"),
+        from_sync: false,
+    });
+}
+
+fn shaped_after(show: impl FnOnce(&mut TestAppContext)) -> Vec<String> {
     let shaped = Arc::new(ShapedLines {
         noop: NoopTextSystem::new(),
         lines: Mutex::default(),
     });
     let mut cx =
         TestAppContext::build_with_text_system(TestDispatcher::new(0), None, shaped.clone());
-    pane(&mut cx, shown, |host| {
-        host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("language", "zh-Hans"),
-            from_sync: false,
-        });
-        prepare(host);
-    });
+    show(&mut cx);
     cx.quit();
     crate::i18n::set(crate::i18n::Locale::English);
     std::mem::take(&mut *shaped.lines.lock().expect("the shaped lines"))
@@ -107,6 +117,25 @@ fn assert_reads(lines: &[String], chinese: &[&str], english: &[&str]) {
             "{unwanted:?} is still in English in:\n{all}"
         );
     }
+}
+
+#[test]
+fn the_import_headings_read_in_simplified_chinese() {
+    use super::import_steps::{click, open, two_profiles};
+    use crate::import::{PROFILES_NOTE, PROFILES_TITLE};
+    let lines = shaped_after(|cx| {
+        let (host, handle) = open(cx, two_profiles());
+        choose_simplified_chinese(&host);
+        click(cx, handle, "import-start");
+    });
+    assert_reads(
+        &lines,
+        &[
+            "选择要导入的个人资料",
+            "第一个会并入你选中的 Ardia 个人资料，其余会分别创建为新的个人资料。",
+        ],
+        &[PROFILES_TITLE, PROFILES_NOTE],
+    );
 }
 
 #[test]

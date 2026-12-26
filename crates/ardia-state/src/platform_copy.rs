@@ -180,7 +180,7 @@ pub fn import_unlock_copy(
 pub const fn import_choose_subtitle(platform: Platform) -> &'static str {
     match platform {
         Platform::Windows => {
-            "Import once and stay in your flow. Your bookmarks, history and extensions come with you, and your passwords where your old browser allows it."
+            "Import once and stay in your flow. Your bookmarks and history come with you, and your passwords where your old browser allows it."
         }
         Platform::Mac | Platform::Linux => {
             "Import once and stay in your flow. Your tabs, passwords, bookmarks and history come with you, and you stay signed in."
@@ -614,8 +614,9 @@ mod tests {
                 "{text}"
             );
         }
-        assert!(
-            import_choose_subtitle(Platform::Windows).contains("where your old browser allows it")
+        assert_eq!(
+            import_choose_subtitle(Platform::Windows),
+            "Import once and stay in your flow. Your bookmarks and history come with you, and your passwords where your old browser allows it."
         );
         assert!(import_unlock_subtitle(Platform::Windows).contains("lets other apps read"));
         for platform in OTHERS {

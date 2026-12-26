@@ -48,7 +48,7 @@ pub const LOADING_TOP: f32 = 80.0;
 pub const CHOOSE_TITLE: &str = "Import from Another Browser";
 pub const PROFILES_TITLE: &str = "Choose profiles to import";
 pub const PROFILES_NOTE: &str =
-    "The first goes into your current Ardia profile; each other one becomes a new profile.";
+    "The first goes into your selected Ardia profile; each other one becomes a new profile.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -1451,7 +1451,7 @@ pub(crate) fn title_block(
             TextRole::Display
                 .apply(div())
                 .debug_selector(|| "import-title".into())
-                .child(SharedString::from(title)),
+                .child(crate::i18n::text(&title)),
         )
         .when_some(subtitle, |this, subtitle| {
             this.child(
@@ -1467,7 +1467,7 @@ pub(crate) fn title_block(
                             .min_w_0()
                             .text_size(px(TypeSize::Body.points()))
                             .text_color(p.text_secondary)
-                            .child(SharedString::from(subtitle.to_owned())),
+                            .child(crate::i18n::text(subtitle)),
                     ),
             )
         })

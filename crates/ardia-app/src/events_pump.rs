@@ -1980,6 +1980,9 @@ impl AppCoordinator {
             }
             return;
         }
+        if disposition == "adopted" && self.bridge.lock().closing_tabs.contains(&tab) {
+            return;
+        }
         let engine = match self.engine() {
             Some(engine) => engine,
             None => return,

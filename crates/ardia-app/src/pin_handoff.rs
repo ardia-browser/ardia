@@ -173,6 +173,34 @@ impl AppCoordinator {
         self.commit_handoff(request, begun);
     }
 
+    pub(crate) fn complete_switch_before(
+        &self,
+        command: &str,
+        window: Option<&WindowId>,
+        named: Option<&TabId>,
+    ) -> bool {
+        let opens_switcher = command.starts_with(ardia_state::commands::Command::TabSwitcher.id());
+        let window = window.cloned().or_else(|| self.focused_window());
+        named.is_none()
+            && !opens_switcher
+            && window.is_some_and(|window| self.complete_waiting_switch(&window))
+    }
+
+    pub(crate) fn complete_waiting_switch(&self, window: &WindowId) -> bool {
+        let now = self.store.snapshot();
+        let request = {
+            let bridge = self.bridge.lock();
+            let waiting = bridge.pin_handoffs.waiting_in(window, &now);
+            let typed = waiting.filter(|request| !bridge.pin_links.contains_key(&request.token));
+            typed.cloned()
+        };
+        let Some(request) = request else {
+            return false;
+        };
+        self.commit_handoff(request, now);
+        true
+    }
+
     fn commit_handoff(&self, request: HandoffRequest, begun: Arc<BrowserState>) {
         let now = self.store.snapshot();
         let (target, background, pending, split) = {
@@ -453,6 +481,9 @@ impl AppCoordinator {
 fn paint_wait() -> Duration {
     PAINT_DEADLINE.min(Duration::from_millis(34))
 }
+
+#[cfg(test)]
+mod waiting_switch_tests;
 
 #[cfg(test)]
 mod tests {

@@ -996,6 +996,9 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         0
     }
 
+    fn complete_waiting_switch(&self, _window_id: &WindowId, _command: &str) -> bool {
+        false
+    }
     fn finish_tab_switch(&self, _window_id: &WindowId, _tab_id: &TabId, _ticket: u64) {}
 
     fn capture_shown(&self, _window_id: &WindowId) -> Option<crate::window::capture::CaptureShown> {

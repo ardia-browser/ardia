@@ -61,6 +61,7 @@ impl AppCoordinator {
         target_window: Option<WindowId>,
         target_tab: Option<TabId>,
     ) -> Result<CommandOutcome, String> {
+        self.complete_switch_before(command, target_window.as_ref(), target_tab.as_ref());
         let mut on_peek = false;
         let outcome = self.run_command_here(command, arg, target_window, target_tab, &mut on_peek);
         if on_peek && matches!(outcome, Ok(CommandOutcome::Ran)) {

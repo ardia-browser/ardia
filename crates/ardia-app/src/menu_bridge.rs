@@ -251,6 +251,7 @@ impl AppCoordinator {
         arg: Option<&str>,
     ) -> Result<CommandOutcome, String> {
         let window = window.ok_or("there's no window to show it in")?;
+        self.complete_switch_before(command, Some(&window), None);
         let name = match arg {
             Some(arg) => format!("command:{command}:{arg}"),
             None => format!("command:{command}"),

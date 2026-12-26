@@ -1364,10 +1364,15 @@ impl Theme {
     }
 
     pub fn treatment(&self) -> WindowTreatment {
-        match &self.backdrop.custom {
+        let mut treatment = match &self.backdrop.custom {
             Some(custom) => WindowTreatment::custom(custom.clone(), self.roles.dark),
             None => WindowTreatment::preset(&self.backdrop.tint, self.roles.dark),
+        };
+        let dark = self.roles.dark;
+        if self.roles.card != tokens::roles(dark).card {
+            treatment.content_fill = self.roles.card;
         }
+        treatment
     }
 
     pub fn tinted(&self) -> Theme {
@@ -1665,6 +1670,58 @@ mod tests {
         assert_eq!(dark.material.raw(), 29);
         assert_eq!(light.material.raw(), 13);
         assert_eq!(dark.content_fill.to_hex(), "#12121280");
+    }
+
+    #[test]
+    fn theme_treatment_follows_custom_card_role_and_keeps_stock_default() {
+        let profile_theme = Arc::new(ProfileTheme::sanitize(&plum_session_theme()).unwrap());
+        let _stock = crate::theme_file::base_theme_here(None);
+        for dark in [true, false] {
+            let expected = tokens::dia(dark).window_content_rebrand_tint;
+            let preset = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+            assert_eq!(preset.treatment().content_fill, expected);
+            assert_eq!(preset.high_contrast().treatment().content_fill, expected);
+            let custom = Theme::custom(
+                &profile_theme,
+                ProfileColor::Plum,
+                dark,
+                LookSource::Own,
+                true,
+            );
+            assert_eq!(custom.treatment().content_fill, expected);
+        }
+        assert_eq!(
+            Theme::incognito().treatment().content_fill,
+            tokens::dia(true).window_content_rebrand_tint
+        );
+
+        let text = serde_json::json!({
+            "dark": {"card": "#000000"},
+            "light": {"card": "#F2EFE9E6"},
+        })
+        .to_string();
+        let parsed = crate::theme_file::parse_theme_file("card.json", &text);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        let _themed = crate::theme_file::base_theme_here(parsed.roles);
+
+        let dark_card = RgbaColor::parse("#000000").expect("dark card");
+        let light_card = RgbaColor::parse("#F2EFE9E6").expect("light card");
+        for (dark, want) in [(true, dark_card), (false, light_card)] {
+            let preset = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+            let treatment = preset.treatment();
+            assert_eq!(treatment.content_fill, want, "preset dark={dark}");
+            let custom = Theme::custom(
+                &profile_theme,
+                ProfileColor::Plum,
+                dark,
+                LookSource::Own,
+                true,
+            );
+            assert_eq!(custom.treatment().content_fill, want, "custom dark={dark}");
+        }
+        let opaque_dark = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), true).treatment();
+        assert_eq!(opaque_dark.page_background(), dark_card);
+        assert_eq!(Theme::incognito().treatment().content_fill, dark_card);
     }
 
     #[test]

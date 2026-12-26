@@ -150,3 +150,63 @@ fn plugin_devtools_never_open_on_a_tab_showing_a_local_file() {
     );
     assert_eq!(open_refusal(None), Some(PRIVATE_OR_MISSING));
 }
+
+#[test]
+fn theme_overlay_change_marks_coordinator_dirty_for_reconcile() {
+    struct OverlayReset {
+        _lock: parking_lot::ReentrantMutexGuard<'static, ()>,
+    }
+
+    impl Drop for OverlayReset {
+        fn drop(&mut self) {
+            ardia_theme::plugin_overlay::set_overlay(None);
+        }
+    }
+
+    let _reset = OverlayReset {
+        _lock: crate::config_theme::lock_base_theme(),
+    };
+    ardia_theme::plugin_overlay::set_overlay(None);
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(
+        ardia_state::ids::IdGen::with_launch("plugintheme"),
+    ));
+    let engine: Arc<dyn ardia_engine::BrowserEngine> =
+        Arc::new(ardia_engine::MockBrowserEngine::started());
+    let app = AppCoordinator::new(
+        store,
+        engine,
+        crate::CoordinatorConfig {
+            scratch: true,
+            ..crate::CoordinatorConfig::default()
+        },
+    );
+    app.set_waker(|| {});
+    app.start();
+    let _ = app.pump();
+    assert!(!app.has_pending_work());
+
+    let env = CoordinatorV3Env::new(Arc::downgrade(&app));
+    let mut overlay = ardia_theme::plugin_overlay::Overlay::default();
+    overlay.roles.dark.push((
+        "accent".into(),
+        ardia_theme::plugin_overlay::role_value(true, "accent", &json!("#4A4FD8")).unwrap(),
+    ));
+
+    let runs_before = app.reconcile_runs();
+    env.theme_overlay(Some(overlay.clone()));
+    assert!(app.has_pending_work());
+    let _ = app.pump();
+    assert!(app.reconcile_runs() > runs_before);
+
+    let runs_after_apply = app.reconcile_runs();
+    env.theme_overlay(Some(overlay));
+    assert!(!app.has_pending_work());
+    let _ = app.pump();
+    assert_eq!(app.reconcile_runs(), runs_after_apply);
+
+    env.theme_overlay(None);
+    assert!(app.has_pending_work());
+    let _ = app.pump();
+    assert!(app.reconcile_runs() > runs_after_apply);
+}

@@ -941,10 +941,57 @@ mod tests {
 
     #[test]
     fn the_card_is_the_window_content_fill() {
+        let _theme = ardia_theme::theme_file::base_theme_here(None);
         let state = state();
         let look = Look::new(&state, "missing", WindowAppearance::Dark);
         assert_eq!(look.p.card, hsla(look.treatment.content_fill));
         assert!((look.p.card.a - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_theme_file_moves_the_content_card_and_page_background_with_its_card_role() {
+        let state = state();
+        let (stock_dark_bg, stock_light_bg) = {
+            let _stock = ardia_theme::theme_file::base_theme_here(None);
+            (
+                Look::new(&state, "missing", WindowAppearance::Dark).page_background(),
+                Look::new(&state, "missing", WindowAppearance::Light).page_background(),
+            )
+        };
+        let text = serde_json::json!({
+            "dark": {"card": "#000000"},
+            "light": {"card": "#F2D8B8E6"},
+        })
+        .to_string();
+        let parsed = ardia_theme::theme_file::parse_theme_file("card.json", &text);
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        let _theme = ardia_theme::theme_file::base_theme_here(parsed.roles);
+        let dark_card = RgbaColor::parse("#000000").expect("dark card");
+        let light_card = RgbaColor::parse("#F2D8B8E6").expect("light card");
+        for (appearance, dark, want) in [
+            (WindowAppearance::Dark, true, dark_card),
+            (WindowAppearance::Light, false, light_card),
+        ] {
+            let look = Look::new(&state, "missing", appearance);
+            assert_eq!(look.treatment.content_fill, want, "dark {dark}");
+            assert_eq!(look.p.card, hsla(want), "dark {dark}");
+            assert_ne!(
+                look.p.card,
+                hsla(tokens::dia(dark).window_content_rebrand_tint),
+                "dark {dark}"
+            );
+        }
+        let dark_look = Look::new(&state, "missing", WindowAppearance::Dark);
+        assert_eq!(dark_look.page_background(), hsla(dark_card));
+        assert_ne!(dark_look.page_background(), stock_dark_bg);
+
+        let light_look = Look::new(&state, "missing", WindowAppearance::Light);
+        let light_bg = light_look.page_background();
+        assert_ne!(light_bg, stock_light_bg);
+        let light_rgba: gpui::Rgba = light_bg.into();
+        assert!((light_rgba.a - 1.0).abs() < 0.001);
+        assert!(light_rgba.r > light_rgba.g + 0.06);
+        assert!(light_rgba.g > light_rgba.b + 0.06);
     }
 
     #[test]

@@ -506,6 +506,7 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         if let Some(c) = signal.upgrade() {
             c.theme_stale();
             c.signal.emit(HostTopics::PLUGINS);
+            c.mark_dirty();
         }
     })
     .with_command_line_dir(command_line_dir)
@@ -674,6 +675,67 @@ mod tests {
             font_weights(Some(&look)),
             [None, Some(gpui::FontWeight(600.0)), None, None]
         );
+    }
+
+    #[test]
+    fn wired_theme_file_change_marks_coordinator_dirty_after_installing_theme() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _isolated = isolated_base_theme();
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("cfgtheme"),
+        ));
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            store,
+            engine,
+            crate::CoordinatorConfig {
+                scratch: true,
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        let drain_next_wake = std::sync::Arc::new(AtomicBool::new(false));
+        let drain_flag = std::sync::Arc::clone(&drain_next_wake);
+        let wake_app = std::sync::Arc::downgrade(&app);
+        app.set_waker(move || {
+            if drain_flag.swap(false, Ordering::AcqRel)
+                && let Some(c) = wake_app.upgrade()
+            {
+                let _ = c.pump();
+            }
+        });
+        app.start();
+        let _ = app.pump();
+        assert!(!app.has_pending_work());
+
+        let root = tempfile::tempdir().unwrap();
+        let themes = root.path().join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(root.path().join(CONFIG_FILE), r#"{"theme":"accent"}"#).unwrap();
+        std::fs::write(
+            themes.join("accent.json"),
+            r##"{"dark":{"accent":"#4A4FD8"}}"##,
+        )
+        .unwrap();
+
+        let wired_theme = wired(&app, root.path().to_owned());
+        assert!(wired_theme.reconcile());
+        let _ = app.pump();
+        assert!(!app.has_pending_work());
+
+        std::fs::write(
+            themes.join("accent.json"),
+            r##"{"dark":{"accent":"#D84A8F"}}"##,
+        )
+        .unwrap();
+        drain_next_wake.store(true, Ordering::Release);
+        assert!(wired_theme.reconcile());
+        assert!(!drain_next_wake.load(Ordering::Acquire));
+        assert!(app.has_pending_work());
+        let runs_before = app.reconcile_runs();
+        let _ = app.pump();
+        assert!(app.reconcile_runs() > runs_before);
     }
 
     #[test]

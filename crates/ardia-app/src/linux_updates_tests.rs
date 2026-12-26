@@ -705,3 +705,39 @@ fn a_failed_newer_download_keeps_the_update_already_downloaded() {
         "the older one goes once the newer is ready"
     );
 }
+
+#[test]
+fn a_failed_download_of_a_republished_version_keeps_the_update_already_downloaded() {
+    let root = tempfile::tempdir().unwrap();
+    let first: &[u8] = b"the 0.2.50 deb";
+    let served = serving(release("0.2.50", &[(PackageKind::Deb, first)]));
+    let ready = download(
+        &*served,
+        &feed(),
+        &found_offer("0.2.50", first),
+        root.path(),
+    )
+    .expect("downloaded");
+    let files = || {
+        let mut files: Vec<_> = std::fs::read_dir(&ready.folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+            .collect();
+        files.sort();
+        files
+    };
+    let kept = files();
+    assert_eq!(kept.len(), 3, "a package, its manifest and its signature");
+    let republished: &[u8] = b"the 0.2.50 deb, republished";
+    let offer = found_offer("0.2.50", republished);
+    let broken = serving(release("0.2.50", &[(PackageKind::Deb, b"a different deb")]));
+    assert_eq!(
+        download(&*broken, &feed(), &offer, root.path()),
+        Err(Failure::Checksum)
+    );
+    assert_eq!(files(), kept);
+    let whole = serving(release("0.2.50", &[(PackageKind::Deb, republished)]));
+    download(&*whole, &feed(), &offer, root.path()).expect("downloaded");
+    assert!(files().iter().all(|file| !kept.contains(file)));
+}

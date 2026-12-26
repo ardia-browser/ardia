@@ -338,8 +338,6 @@ pub fn download_with_progress(
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let package = offer.package.ok_or(Failure::Refused(UpdateError::Kind))?;
     let folder = version_folder(root, &offer.version).map_err(io)?;
-    write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
-    write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
     let name = package.kind.package_name_for(&offer.version, CPU);
     let path = folder.join(&name);
     if !holds(&path, &package) {
@@ -351,6 +349,8 @@ pub fn download_with_progress(
         let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
         download_signed(transport, &asset, &partial, &path, progress)?;
     }
+    write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
+    write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
     prune_entries(root, Some(&folder), true, |name| {
         Version::parse(name).is_ok()
     });

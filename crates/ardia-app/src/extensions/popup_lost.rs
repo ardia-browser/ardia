@@ -12,6 +12,15 @@ impl AppCoordinator {
             self.post(move |app| app.popup_tab_gone(popup));
         }
     }
+
+    pub(crate) fn forget_lost_popups(&self, engine: &dyn BrowserEngine) {
+        let known: Vec<_> = self.bridge.lock().popup_tabs.keys().copied().collect();
+        for popup in known {
+            if matches!(engine.tab_info(popup), Err(problem) if problem.is_gone()) {
+                self.popup_tab_gone(popup);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -22,7 +31,49 @@ mod tests {
     };
     use serde_json::json;
 
+    use ardia_state::actions::Action;
+    use ardia_state::windows::WindowKind;
+
     use crate::tab_lifecycle::tests::World;
+
+    #[test]
+    fn a_popup_whose_end_was_dropped_with_other_events_is_forgotten() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::on(EngineBackend::Windows, 0);
+        let app = &world.app;
+        world
+            .engine
+            .set_extension_popup("alpha", Some("chrome-extension://alpha/popup.html"));
+        let first = app.store().snapshot().window_order[0].clone();
+        let profile = app.store().snapshot().profile_order[0].clone();
+        let opened = app
+            .store()
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile),
+                url: None,
+                frame: None,
+            })
+            .unwrap();
+        let second = opened.window.unwrap();
+        world.pump();
+        app.open_extension_popup(&first, &world.front, "alpha", None, None);
+        app.open_extension_popup(&second, &opened.tab.unwrap(), "alpha", None, None);
+        world.pump();
+        let popup_of = |window| app.bridge.lock().popups[window].engine_tab;
+        let (lost, kept) = (popup_of(&first), popup_of(&second));
+        world.engine.remove_tab_losing_its_events(lost);
+        world.engine.emit(EngineEvent::EventsDropped {
+            count: 8,
+            resync: true,
+        });
+        world.pump();
+        let bridge = app.bridge.lock();
+        assert!(!bridge.popups.contains_key(&first));
+        assert!(!bridge.popup_tabs.contains_key(&lost) && !bridge.strip_tabs.contains_key(&lost));
+        assert_eq!(bridge.popups[&second].engine_tab, kept);
+        assert_eq!(bridge.popup_tabs.get(&kept), Some(&second));
+    }
 
     #[test]
     fn a_popup_whose_close_is_never_reported_is_forgotten() {

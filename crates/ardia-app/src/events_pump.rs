@@ -3193,6 +3193,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine() else {
             return;
         };
+        self.forget_lost_popups(engine.as_ref());
         let open = engine.open_prompts_stamped();
         let still_asked: HashSet<String> = open
             .iter()

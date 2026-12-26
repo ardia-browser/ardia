@@ -1247,6 +1247,37 @@ void ForgetUnclaimedExternalAsk(NSString *requestId) {
   }
 }
 
+NSMutableDictionary<NSNumber *, NSAlert *> *HttpAuthSheets() {
+  static NSMutableDictionary<NSNumber *, NSAlert *> *sheets = [NSMutableDictionary dictionary];
+  return sheets;
+}
+
+NSAlert *BuildHttpAuthAlert(NSDictionary<NSString *, id> *auth, NSTextField *__autoreleasing *username, NSSecureTextField *__autoreleasing *password) {
+  NSAlert *alert = [NSAlert new];
+  alert.messageText = OptStr(auth, @"title") ?: @"";
+  NSString *authority = OptStr(auth, @"authority") ?: @"";
+  NSString *explanation = OptStr(auth, @"explanation") ?: @"";
+  alert.informativeText = explanation.length ? [NSString stringWithFormat:@"%@\n%@", authority, explanation] : authority;
+  [alert addButtonWithTitle:OptStr(auth, @"signInLabel") ?: @"Sign in"];
+  [alert addButtonWithTitle:OptStr(auth, @"cancelLabel") ?: @"Cancel"].keyEquivalent = @"\e";
+  NSTextField *user = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 32, 260, 24)];
+  user.placeholderString = OptStr(auth, @"usernameLabel");
+  user.contentType = NSTextContentTypeUsername;
+  NSSecureTextField *secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+  secret.placeholderString = OptStr(auth, @"passwordLabel");
+  secret.contentType = NSTextContentTypePassword;
+  user.nextKeyView = secret;
+  secret.nextKeyView = user;
+  NSView *fields = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 56)];
+  [fields addSubview:user];
+  [fields addSubview:secret];
+  alert.accessoryView = fields;
+  alert.window.initialFirstResponder = user;
+  *username = user;
+  *password = secret;
+  return alert;
+}
+
 void ResolveExternalAppInEngine(NSString *requestId, BOOL open, BOOL remember) {
   if (!requestId.length) return;
   ForgetUnclaimedExternalAsk(requestId);
@@ -1528,6 +1559,39 @@ bool Listening() {
     return;
   }
   Emit(@{@"event" : @"deviceChooser", @"tab" : @(TabIdent(tab)), @"chooser" : chooser ?: @{}});
+}
+
+- (void)engine:(ArdiaCoreEngine *)engine httpAuth:(NSDictionary<NSString *, id> *)auth tab:(ArdiaCoreTab *)tab {
+  NSNumber *authId = [auth[@"id"] isKindOfClass:NSNumber.class] ? auth[@"id"] : nil;
+  if (!authId) return;
+  NSAlert *shown = HttpAuthSheets()[authId];
+  if (![auth[@"open"] boolValue]) {
+    if (!shown) return;
+    [HttpAuthSheets() removeObjectForKey:authId];
+    NSWindow *sheet = shown.window;
+    [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseAbort];
+    return;
+  }
+  if (shown) return;
+  NSWindow *window = tab.view.window;
+  if (!Listening() || !window) {
+    [EngineClass() cancelHttpAuth:authId.intValue];
+    return;
+  }
+  NSTextField *username = nil;
+  NSSecureTextField *password = nil;
+  NSAlert *alert = BuildHttpAuthAlert(auth, &username, &password);
+  HttpAuthSheets()[authId] = alert;
+  [alert beginSheetModalForWindow:window
+                completionHandler:^(NSModalResponse response) {
+                  if (HttpAuthSheets()[authId] != alert) return;
+                  [HttpAuthSheets() removeObjectForKey:authId];
+                  if (response == NSAlertFirstButtonReturn) {
+                    [EngineClass() answerHttpAuth:authId.intValue username:username.stringValue password:password.stringValue];
+                  } else {
+                    [EngineClass() cancelHttpAuth:authId.intValue];
+                  }
+                }];
 }
 
 - (void)engine:(ArdiaCoreEngine *)engine castDialog:(NSDictionary<NSString *, id> *)dialog tab:(ArdiaCoreTab *)tab {

@@ -50,6 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
        profile:(ArdiaCoreProfile*)profile;
 @optional
 - (int)engineDidAcquireProfileAtPath:(NSString*)userDataDir;
+- (void)engine:(ArdiaCoreEngine*)engine
+    httpAuth:(NSDictionary<NSString*, id>*)auth
+         tab:(ArdiaCoreTab*)tab;
 @end
 
 ARDIACORE_EXPORT
@@ -82,6 +85,10 @@ ARDIACORE_EXPORT
 + (void)reservedShortcutsChanged;
 + (void)selectDevice:(int)chooserId index:(int)index;
 + (void)cancelDeviceChooser:(int)chooserId;
++ (void)answerHttpAuth:(int)authId
+              username:(NSString*)username
+              password:(NSString*)password;
++ (void)cancelHttpAuth:(int)authId;
 + (void)refreshDeviceChooser:(int)chooserId;
 + (void)openDeviceChooserSettings:(int)chooserId;
 - (void)releaseProfile:(ArdiaCoreProfile*)profile;

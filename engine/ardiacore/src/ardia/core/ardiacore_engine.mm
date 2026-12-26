@@ -46,6 +46,7 @@
 #include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_desktop_capture.h"
 #include "ardia/core/ac_device_chooser.h"
+#include "ardia/core/ac_http_auth.h"
 #include "ardia/core/ac_extension_shortcuts.h"
 #include "ardia/core/ac_extension_view.h"
 #include "ardia/core/ac_external_apps.h"
@@ -416,6 +417,16 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
 
 + (void)cancelDeviceChooser:(int)chooserId {
   ardiacore::CancelDeviceChooser(chooserId);
+}
+
++ (void)answerHttpAuth:(int)authId
+              username:(NSString*)username
+              password:(NSString*)password {
+  ardiacore::AnswerHttpAuth(authId, username, password);
+}
+
++ (void)cancelHttpAuth:(int)authId {
+  ardiacore::CancelHttpAuth(authId);
 }
 
 + (void)refreshDeviceChooser:(int)chooserId {

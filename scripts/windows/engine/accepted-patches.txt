@@ -64,6 +64,7 @@ chromium-neterror-game.patch
 chromium-branding.patch
 chromium-pref-hash-safe-storage-key-change.patch
 chromium-password-bubble-hook.patch
+chromium-http-auth-hook.patch
 chromium-password-generation-local.patch
 chromium-password-string-erase.patch
 chromium-os-crypt-decrypt-erase.patch

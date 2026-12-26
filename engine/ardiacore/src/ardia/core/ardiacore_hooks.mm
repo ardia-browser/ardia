@@ -21,6 +21,7 @@
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_cast_dialog.h"
 #include "ardia/core/ac_device_chooser.h"
+#include "ardia/core/ac_http_auth.h"
 #include "ardia/core/ac_lifetime.h"
 #include "ardia/core/ac_permissions.h"
 #import "ardia/core/ardiacore_api_internal.h"
@@ -177,6 +178,16 @@ void HostDeviceChooser(content::WebContents* contents, NSDictionary* state) {
   [g_delegate engine:g_engine
        deviceChooser:state
                  tab:TabBridge::GetOrCreate(contents)->tab()];
+}
+
+bool HostTakesHttpAuth() {
+  return [g_delegate respondsToSelector:@selector(engine:httpAuth:tab:)];
+}
+
+void HostHttpAuth(content::WebContents* contents, NSDictionary* state) {
+  if (HostTakesHttpAuth()) {
+    [g_delegate engine:g_engine httpAuth:state tab:TabBridge::GetOrCreate(contents)->tab()];
+  }
 }
 
 bool HostExtensionSidePanel(content::WebContents* contents,

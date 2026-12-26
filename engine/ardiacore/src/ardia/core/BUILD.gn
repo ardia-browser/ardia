@@ -87,6 +87,8 @@ source_set("core") {
     "ac_fake_media.mm",
     "ac_host_visibility.h",
     "ac_host_visibility.mm",
+    "ac_http_auth.h",
+    "ac_http_auth.mm",
     "ac_invisible_window.h",
     "ac_invisible_window.mm",
     "ac_fatal_note.cc",

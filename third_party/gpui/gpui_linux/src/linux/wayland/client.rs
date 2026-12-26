@@ -3467,7 +3467,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state: WEnum::Value(key_state),
             } => {
                 let pressed = key_state == wl_keyboard::KeyState::Pressed;
-                let is_held = state.fast_resent_keys.repeats(key, time, pressed);
+                let resent = state
+                    .fast_resent_keys
+                    .repeats(key, time, pressed, Instant::now());
                 if pressed {
                     let focused_surface = state
                         .keyboard_focused_window
@@ -3518,7 +3520,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     if let Some(keystroke) = keystroke {
                         let event = KeyDownEvent {
                             keystroke: keystroke.clone(),
-                            is_held,
+                            is_held: false,
                             prefer_character_input: false,
                         };
                         let used = focused_window.offer_key_before_native_view(event);
@@ -3595,7 +3597,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         }
                         let input = PlatformInput::KeyDown(KeyDownEvent {
                             keystroke: keystroke.clone(),
-                            is_held,
+                            is_held: false,
                             prefer_character_input: false,
                         });
 
@@ -3610,7 +3612,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         ) {
                             focused_window.claim_native_key(time, key);
                         }
-                        focused_window.handle_input(input);
+                        gpui::dispatch_native_key(resent, Vec::new(), || {
+                            focused_window.handle_input(input)
+                        });
                         this.start_key_repeat(repeat_id, keycode, RepeatTarget::Window, keystroke);
                     }
                     wl_keyboard::KeyState::Released if !plan.modifier => {

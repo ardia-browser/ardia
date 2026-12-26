@@ -137,7 +137,7 @@ struct Blocker {
     user_files: Option<UserFiles>,
     begin_waiting: bool,
     user_edited: bool,
-    compile_marker: Option<CompileMarker>,
+    compile_guard: compile_guard::Guard,
     helper_ends: Option<CompileMarker>,
 }
 
@@ -265,7 +265,7 @@ fn begin() {
 
 fn finish_begin(b: &mut Blocker, files: UserFiles) {
     load_settings(b);
-    b.compile_marker = files.compile_marker;
+    b.compile_guard = compile_guard::Guard::new(files.compile_marker);
     b.bundled = b.rules_directory.as_deref().and_then(Bundled::read);
     if b.base.is_some() {
         if !b.user_edited {
@@ -798,32 +798,20 @@ fn compile(rulesets: Vec<String>, wanted: String) {
         finish_loading(wanted, None);
         return;
     };
-    let Some(attempt) = with(|b| compile_guard::next_attempt(b.compile_marker.as_ref(), &wanted))
-    else {
-        log::warn!("[blocker] skipping WebKit rules {wanted}: earlier compiles never finished");
-        with(|b| b.last_error = Some(compile_guard::GAVE_UP.into()));
-        finish_loading(wanted, None);
-        return;
-    };
-    let base = with(|b| {
-        b.compile_marker = Some(attempt.clone());
-        b.base.clone()
-    });
     let started = Instant::now();
     let user = with(|b| user_filters::user_key(&b.user, b.rejected_user.as_ref()).1);
     let carried = crate::counted::carried();
     std::thread::spawn(move || {
         let _counting = carried.enter();
-        if let Some(base) = base {
-            compile_guard::write(&base, &attempt);
-        }
         let encoded = assemble(&rulesets, &directory, &user);
         on_main(move || compile_lists(rulesets, wanted, encoded, started, user));
     });
 }
 
 fn compile_again(rulesets: Vec<String>, wanted: String) {
-    compile_finished(&wanted);
+    if with(|b| b.compile_guard.compiling(&wanted)) {
+        compile_finished(&wanted);
+    }
     let ended = with(|b| {
         b.helper_ends = compile_guard::next_attempt(b.helper_ends.as_ref(), &wanted);
         b.helper_ends.as_ref().map(|ends| ends.attempts)
@@ -843,12 +831,7 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
 
 fn compile_finished(wanted: &str) {
     let base = with(|b| {
-        if b.compile_marker
-            .as_ref()
-            .is_some_and(|marker| marker.key == wanted)
-        {
-            b.compile_marker = None;
-        }
+        b.compile_guard.finished(wanted);
         b.base.clone()
     });
     if let Some(base) = base {

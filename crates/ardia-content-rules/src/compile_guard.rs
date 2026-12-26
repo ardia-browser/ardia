@@ -22,6 +22,49 @@ pub fn next_attempt(earlier: Option<&CompileMarker>, key: &str) -> Option<Compil
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    Mark(CompileMarker),
+    Marked,
+    GiveUp,
+}
+
+#[derive(Debug, Default)]
+pub struct Guard {
+    earlier: Option<CompileMarker>,
+    compiling: Option<String>,
+}
+
+impl Guard {
+    pub fn new(earlier: Option<CompileMarker>) -> Self {
+        Self {
+            earlier,
+            compiling: None,
+        }
+    }
+
+    pub fn start(&mut self, key: &str) -> Start {
+        if self.compiling(key) {
+            return Start::Marked;
+        }
+        let Some(attempt) = next_attempt(self.earlier.as_ref(), key) else {
+            return Start::GiveUp;
+        };
+        self.earlier = Some(attempt.clone());
+        self.compiling = Some(key.to_owned());
+        Start::Mark(attempt)
+    }
+
+    pub fn compiling(&self, key: &str) -> bool {
+        self.compiling.as_deref() == Some(key)
+    }
+
+    pub fn finished(&mut self, key: &str) {
+        self.compiling.take_if(|compiling| compiling == key);
+        self.earlier.take_if(|earlier| earlier.key == key);
+    }
+}
+
 pub fn read(base: &Path) -> Option<CompileMarker> {
     std::fs::read(base.join(MARKER_FILE))
         .ok()
@@ -68,6 +111,33 @@ mod tests {
         let second = next_attempt(Some(&first), "k").expect("one retry");
         assert_eq!(second.attempts, 2);
         assert_eq!(next_attempt(Some(&second), "k"), None);
+    }
+
+    #[test]
+    fn one_run_marks_a_key_once_however_many_lists_it_compiles() {
+        let first = next_attempt(None, "k").expect("first attempt");
+        let mut guard = Guard::default();
+        assert_eq!(guard.start("k"), Start::Mark(first.clone()));
+        assert_eq!(guard.start("k"), Start::Marked);
+        assert!(guard.compiling("k") && !guard.compiling("other"));
+        let mut relaunched = Guard::new(Some(first));
+        assert!(!relaunched.compiling("k"));
+        assert!(matches!(relaunched.start("k"), Start::Mark(again) if again.attempts == 2));
+    }
+
+    #[test]
+    fn a_key_that_kept_crashing_stays_given_up_until_it_compiles() {
+        let crashed = CompileMarker {
+            key: "k".into(),
+            attempts: MOST_UNFINISHED_ATTEMPTS,
+        };
+        let mut guard = Guard::new(Some(crashed));
+        assert_eq!(guard.start("k"), Start::GiveUp);
+        assert_eq!(guard.start("k"), Start::GiveUp);
+        guard.finished("other");
+        assert_eq!(guard.start("k"), Start::GiveUp);
+        guard.finished("k");
+        assert!(matches!(guard.start("k"), Start::Mark(fresh) if fresh.attempts == 1));
     }
 
     #[test]

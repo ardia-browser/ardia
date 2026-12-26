@@ -73,6 +73,7 @@ impl Isolation {
                 Ok(_) => true,
                 Err(Failure::Refused(_)) => false,
                 Err(Failure::Ended) => return self.step_again(),
+                Err(Failure::GaveUp) => return (self.give_up)(),
             };
             self.search.borrow_mut().record(range, compiled);
             self.step();
@@ -85,7 +86,7 @@ impl Isolation {
             return (self.give_up)();
         }
         self.compiler
-            .replace(Rc::new(Compiler::new(self.store.clone())));
+            .replace(Rc::new(Compiler::new(self.store.clone(), None)));
         self.step();
     }
 }
@@ -142,7 +143,7 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
         finish_loading(wanted.clone(), None);
     });
     Rc::new(Isolation {
-        compiler: RefCell::new(Rc::new(Compiler::new(store.clone()))),
+        compiler: RefCell::new(Rc::new(Compiler::new(store.clone(), None))),
         store,
         search: RefCell::new(Bisect::new(rules.len())),
         checks: Cell::new(0),

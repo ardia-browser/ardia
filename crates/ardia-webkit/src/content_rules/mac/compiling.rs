@@ -6,6 +6,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSDate;
 
+use super::compile_guard::{self, Start};
 use super::helper::{Helper, Outcome};
 use super::submission::{self, Gather};
 use super::{
@@ -18,6 +19,7 @@ use super::{
 pub(super) enum Failure {
     Refused(String),
     Ended,
+    GaveUp,
 }
 
 impl fmt::Display for Failure {
@@ -25,6 +27,7 @@ impl fmt::Display for Failure {
         f.write_str(match self {
             Self::Refused(problem) => problem,
             Self::Ended => "WebKit stopped while it was compiling the content rules",
+            Self::GaveUp => compile_guard::GAVE_UP,
         })
     }
 }
@@ -56,8 +59,38 @@ fn compile_here(store: &WKContentRuleListStore, name: &str, json: &str, answer: 
     };
 }
 
+fn compile_in_the_app(
+    store: Retained<WKContentRuleListStore>,
+    key: Option<String>,
+    name: String,
+    json: String,
+    answer: Answer,
+) {
+    let start = key.map_or(Start::Marked, |key| with(|b| b.compile_guard.start(&key)));
+    let marker = match start {
+        Start::GiveUp => return answer(Err(Failure::GaveUp)),
+        Start::Mark(marker) => Some(marker),
+        Start::Marked => None,
+    };
+    let Some((marker, base)) = marker.zip(with(|b| b.base.clone())) else {
+        return compile_here(&store, &name, &json, answer);
+    };
+    let held = SendBox((store, answer));
+    let carried = crate::counted::carried();
+    std::thread::spawn(move || {
+        let _counting = carried.enter();
+        compile_guard::write(&base, &marker);
+        on_main(move || {
+            let held = held;
+            let (store, answer) = held.0;
+            compile_here(&store, &name, &json, answer);
+        });
+    });
+}
+
 fn look_up_stored(
     store: Retained<WKContentRuleListStore>,
+    key: Option<String>,
     name: String,
     json: String,
     answer: Answer,
@@ -68,7 +101,7 @@ fn look_up_stored(
         Ok(list) => answer(Ok(list)),
         Err(problem) => {
             log::warn!("[blocker] a compiled WebKit rule list didn't load: {problem}");
-            compile_here(&store, &name, &json, answer);
+            compile_in_the_app(store, key, name, json, answer);
         }
     });
     unsafe {
@@ -118,14 +151,16 @@ pub(super) fn compiler_in(
 
 pub(super) struct Compiler {
     store: Retained<WKContentRuleListStore>,
+    key: Option<String>,
     helper: Option<Helper>,
 }
 
 impl Compiler {
-    pub(super) fn new(store: Retained<WKContentRuleListStore>) -> Self {
+    pub(super) fn new(store: Retained<WKContentRuleListStore>, key: Option<String>) -> Self {
         let folder = with(|b| b.base.as_ref().map(|base| base.join("Store")));
         Self {
             store,
+            key,
             helper: folder.map(Helper::start),
         }
     }
@@ -138,18 +173,21 @@ impl Compiler {
     ) {
         let answer: Answer = Box::new(answer);
         let Some(helper) = &self.helper else {
-            return compile_here(&self.store, &name, &json, answer);
+            return compile_in_the_app(self.store.clone(), self.key.clone(), name, json, answer);
         };
         let held = SendBox((self.store.clone(), answer));
+        let key = self.key.clone();
         helper.compile(name.clone(), json, move |outcome| {
             on_main(move || {
                 let held = held;
                 let (store, answer) = held.0;
                 match outcome {
-                    Outcome::Stored(json) => look_up_stored(store, name, json, answer),
+                    Outcome::Stored(json) => look_up_stored(store, key, name, json, answer),
                     Outcome::Refused(problem) => answer(Err(Failure::Refused(problem))),
                     Outcome::Ended => answer(Err(Failure::Ended)),
-                    Outcome::Unavailable(json) => compile_here(&store, &name, &json, answer),
+                    Outcome::Unavailable(json) => {
+                        compile_in_the_app(store, key, name, json, answer);
+                    }
                 }
             });
         });
@@ -177,7 +215,7 @@ pub(super) fn compile_lists(
     let total = encoded.len();
     let names = Rc::new(identifiers(&wanted, total));
     let gather = Gather::new(total);
-    let compiler = Rc::new(Compiler::new(store));
+    let compiler = Rc::new(Compiler::new(store, Some(wanted.clone())));
     let submit = move |index: usize, json: String, finished: submission::Submission| {
         let gather = gather.clone();
         let wanted = wanted.clone();
@@ -202,6 +240,14 @@ pub(super) fn compile_lists(
             }
             if matches!(gather.borrow().failure, Some(Failure::Ended)) {
                 compile_again(rulesets.to_vec(), wanted);
+                return;
+            }
+            if matches!(gather.borrow().failure, Some(Failure::GaveUp)) {
+                log::warn!(
+                    "[blocker] skipping WebKit rules {wanted}: earlier compiles never finished"
+                );
+                with(|b| b.last_error = Some(Failure::GaveUp.to_string()));
+                finish_loading(wanted, None);
                 return;
             }
             compile_finished(&wanted);

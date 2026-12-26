@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { testFolder } from "../lib/test-folder.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const hdiutilLib = join(root, "scripts", "lib", "hdiutil.sh");
@@ -240,4 +241,34 @@ test("export-developer-id.sh uses APFS clone staging with ditto fallback and ver
     verify,
     /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*if \[ "\$deep_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/deep\.log" >&2[\s\S]*exit "\$deep_rc"[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?[\s\S]*if \[ "\$plugins_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/plugins\.log" >&2[\s\S]*exit "\$plugins_rc"/,
   );
+});
+
+test("only the renderer helpers are signed to make code at run time, and verify.sh refuses a GPU helper that can", () => {
+  const release = (name) => readFileSync(join(root, "scripts", "release", name), "utf8");
+  const box = testFolder("ardia-helper-signing-");
+  const kinds = ["Renderer", "GPU", "Aperitif Renderer", "Aperitif GPU"];
+  for (const kind of kinds) mkdirSync(join(box, "Helpers", `Chromium Helper (${kind}).app`), { recursive: true });
+  const signing = release("prepare-export.sh").match(/for helper in "\$fwv"\/Helpers\/\*\.app; do\n[\s\S]*?\ndone\n/)[0];
+  const signed = spawnSync("bash", ["-c", `set -eu
+sign_as() { printf '%s\\n' "$*"; }
+identity=id; entitlements_dir="$2"; fwv="$1"; sign_pids=()
+${signing}wait`, "bash", box, join(root, "packages", "ardiacore", "scripts", "signing")], { encoding: "utf8" });
+  assert.equal(signed.status, 0, signed.stderr);
+  const lines = signed.stdout.trim().split("\n");
+  assert.equal(lines.length, kinds.length);
+  for (const kind of kinds) {
+    const line = lines.find((text) => text.endsWith(`(${kind}).app`));
+    assert.match(line, /--options \S*\bruntime\b/, `${kind} runs under the hardened runtime`);
+    const file = line.match(/--entitlements (.*?\.entitlements)/)?.[1];
+    assert.equal(Boolean(file && /allow-jit/.test(readFileSync(file, "utf8"))), kind.endsWith("Renderer"), `${kind}: ${line}`);
+  }
+  const checks = release("verify.sh").match(/for helper in "\$fwv"\/Helpers\/\*"Renderer\)\.app"; do\n[\s\S]*?\ndone\nfor helper in "\$fwv"\/Helpers\/\*"GPU\)\.app"; do\n[\s\S]*?\ndone\n/)[0];
+  const verify = (jit) => spawnSync("bash", ["-c", `set -eu
+die() { echo "$*" >&2; exit 1; }
+entitlements() { case "$1" in ${jit}) echo com.apple.security.cs.allow-jit ;; esac; }
+fwv="$1"
+${checks}`, "bash", box], { encoding: "utf8" });
+  assert.equal(verify('*"Renderer).app"').status, 0);
+  assert.match(verify("*").stderr, /GPU\)\.app has allow-jit/);
+  assert.match(verify("nothing").stderr, /Renderer\)\.app lost allow-jit/);
 });

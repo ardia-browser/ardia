@@ -166,8 +166,8 @@ mod tests {
     #[test]
     fn platform_profiles_capture_each_os_contract() {
         let mac = PlatformProfile::for_os(Platform::Mac);
-        assert!(!mac.capabilities.app_saves_frames());
         assert!(!mac.capabilities.window_frames_use_workspace_coordinates());
+        assert!(!mac.capabilities.app_saves_frames());
         assert!(mac.capabilities.tab_containers());
         assert!(mac.capabilities.webkit_engine_option());
         assert!(mac.capabilities.copy_screenshot());

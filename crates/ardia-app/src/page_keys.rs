@@ -420,17 +420,19 @@ fn taken_for(
         if let Some(keystroke) = keystroke {
             use ardia_ui::keybindings::{DEVTOOLS_CONTEXT, reserved_command_for};
             let mut contexts = window.context_stack();
-            let picker_key =
-                keystroke.key == "c" && keystroke.modifiers == gpui::Modifiers::control_shift();
-            if picker_key && docked_devtools_focused(target) {
+            let picker_key = keystroke.key == "c"
+                && keystroke.modifiers == gpui::Modifiers::control_shift()
+                && docked_devtools_focused(target);
+            if picker_key {
+                contexts.push(gpui::KeyContext::parse(DEVTOOLS_CONTEXT).ok()?);
+            }
+            let command = reserved_command_for(&keystroke, &contexts, cx);
+            if picker_key && command.is_none() {
                 if plugins_listen {
                     window.dispatch_event(gpui::PlatformInput::KeySequenceInterrupted, cx);
                 }
-                contexts.push(gpui::KeyContext::parse(DEVTOOLS_CONTEXT).ok()?);
-                reserved_command_for(&keystroke, &contexts, cx)?;
-                return Some((window.focused(cx), false));
+                return None;
             }
-            let command = reserved_command_for(&keystroke, &contexts, cx);
             let holder = (KEYBOARD.get().holder)();
             let watched =
                 !plugins_listen || (in_same_page(target, holder) && watch_keyboard_loss(holder));
@@ -914,7 +916,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let handle = browser(cx);
-        let (runs, _keys) = plugin_runs(&["ctrl-shift-c", "ctrl-shift-x t"], handle, cx);
+        let (runs, keys) = plugin_runs(&["ctrl-shift-c", "ctrl-shift-x t"], handle, cx);
         let ardia = hosted();
         watch(ardia.owner as isize, handle, cx.to_async());
         keyboard_moves(true);
@@ -950,12 +952,23 @@ mod tests {
                 ["c", "command", "shift"].map(String::from).to_vec(),
             );
         cx.update(|cx| ardia_ui::keybindings::sync(&state, cx));
+        for held in [
+            sent(ardia.page, WM_KEYDOWN, C, true),
+            repeated(ardia.page, C),
+        ] {
+            assert!(
+                held.is_null(),
+                "a plugin runs before New Window there, as in a page, and keeps the held key"
+            );
+        }
+        assert!(sent(ardia.page, WM_KEYUP, C, true).is_null());
+        assert_eq!(runs.get(), 2);
+        drop(keys);
         assert_eq!(
             sent(ardia.page, WM_KEYDOWN, C, true),
             ardia.owner,
-            "New Window runs there once it was given the key, never the plugin"
+            "New Window runs there once it was given the key"
         );
-        assert_eq!(runs.get(), 1);
         DEVTOOLS_FOCUSED.set(false);
         forget(handle);
     }

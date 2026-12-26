@@ -1545,7 +1545,7 @@ test("Windows hosted pages resolve Copy URL with Chromium's docked DevTools focu
   assert.match(host, /message == devtools_focus\) \{\s*return Host::Get\(\)->DockedDevToolsFocused\(window\)/);
   assert.match(host, /DevToolsWindow::GetInTabWebContents[\s\S]*?Contains\(focused\)/);
   assert.match(hook, /SendMessageW\(root, \*DEVTOOLS_FOCUS,/);
-  assert.match(hook, /picker_key && docked_devtools_focused\(target\)[\s\S]*?DEVTOOLS_CONTEXT[\s\S]*?reserved_command_for\(&keystroke, &contexts, cx\)\?;[\s\S]*?offer_key_before_native_view/);
+  assert.match(hook, /docked_devtools_focused\(target\)[\s\S]*?DEVTOOLS_CONTEXT[\s\S]*?reserved_command_for\(&keystroke, &contexts, cx\);\s*if picker_key && command\.is_none\(\) \{[\s\S]*?return None;[\s\S]*?offer_key_before_native_view/);
 });
 
 test("every docked DevTools view keeps the element picker ahead of Copy URL", () => {

@@ -70,7 +70,7 @@ crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::note_tabs_for_file_arms remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::place_armed_download remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/file_arms/mod.rs::finish from crates/ardia-app/src/control_ops/files.rs::sweep_file_arm_copies_later remove_dir_all deletes or makes folders for files a control client picked; only control sessions have any (#13501)
-crates/ardia-app/src/file_arms/paths.rs::private_folder from crates/ardia-app/src/file_arms/mod.rs::download_picks create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/file_arms/paths/unix.rs::private_folder from crates/ardia-app/src/file_arms/mod.rs::download_picks create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/file_arms/paths/windows.rs::remove_empty_dir from crates/ardia-app/src/file_arms/mod.rs::finish remove_dir deletes or makes folders for files a control client picked; only control sessions have any (#13501)
 crates/ardia-app/src/folder_watch/backend.rs::flush from stop recv_timeout at quit, waits for the folder watcher for up to 10 s, outside the quit deadline (#13501)
 crates/ardia-app/src/global_hotkey/windows.rs::start from sync recv waits, with no limit, for the new shortcut thread to run once (#13501)

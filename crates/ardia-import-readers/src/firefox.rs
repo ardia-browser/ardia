@@ -205,8 +205,31 @@ pub fn history(places: &Path) -> Result<Vec<HistoryEntry>, String> {
 
 #[derive(Debug, Default)]
 pub struct CookieOutcome {
-    pub items: Vec<Cookie>,
+    pub by_container: std::collections::BTreeMap<i64, Vec<Cookie>>,
     pub skipped: usize,
+}
+
+impl CookieOutcome {
+    pub fn keeping(
+        mut self,
+        containers: &[i64],
+    ) -> (std::collections::BTreeMap<i64, Vec<Cookie>>, usize) {
+        let mut skipped = self.skipped;
+        self.by_container.retain(|container, list| {
+            let kept = containers.contains(container);
+            if !kept {
+                skipped += list.len();
+            }
+            kept
+        });
+        (self.by_container, skipped)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub container: i64,
+    pub partition: Option<String>,
 }
 
 fn cookie_store(profile: &Path) -> Result<Snapshot, String> {
@@ -223,12 +246,14 @@ pub fn cookies(profile: &Path, now_ms: f64) -> Result<CookieOutcome, String> {
         let (Some(host), Some(name)) = (row.text("host"), row.text("name")) else {
             return true;
         };
-        let (isolated, partition) =
-            origin_attributes(&row.text("originAttributes").unwrap_or_default());
-        if isolated {
+        let Some(Origin {
+            container,
+            partition,
+        }) = origin_attributes(&row.text("originAttributes").unwrap_or_default())
+        else {
             out.skipped += 1;
             return true;
-        }
+        };
         let expiry = row
             .int("expiry")
             .filter(|e| *e > 0)
@@ -239,7 +264,7 @@ pub fn cookies(profile: &Path, now_ms: f64) -> Result<CookieOutcome, String> {
         }
         let secure = row.int("isSecure").unwrap_or(0) != 0;
         let scheme_map = row.int("schemeMap").unwrap_or(0);
-        out.items.push(Cookie {
+        out.by_container.entry(container).or_default().push(Cookie {
             domain: host,
             name,
             value: Zeroizing::new(row.text("value").unwrap_or_default()),
@@ -304,9 +329,10 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-pub fn origin_attributes(suffix: &str) -> (bool, Option<String>) {
+pub fn origin_attributes(suffix: &str) -> Option<Origin> {
     let text = suffix.strip_prefix('^').unwrap_or(suffix);
     let mut isolated = false;
+    let mut container = 0;
     let mut partition = None;
     for pair in text.split('&').filter(|p| !p.is_empty()) {
         let (key, value) = match pair.split_once('=') {
@@ -318,7 +344,12 @@ pub fn origin_attributes(suffix: &str) -> (bool, Option<String>) {
             continue;
         }
         match key {
-            "userContextId" | "privateBrowsingId" => {
+            "userContextId" => match value.parse::<i64>() {
+                Ok(id) if id >= 0 => container = id,
+                _ if value.is_empty() => {}
+                _ => isolated = true,
+            },
+            "privateBrowsingId" => {
                 if value != "0" && !value.is_empty() {
                     isolated = true;
                 }
@@ -335,7 +366,10 @@ pub fn origin_attributes(suffix: &str) -> (bool, Option<String>) {
             _ => {}
         }
     }
-    (isolated, partition)
+    (!isolated).then_some(Origin {
+        container,
+        partition,
+    })
 }
 
 pub fn partition_site(key: &str) -> Option<String> {
@@ -599,7 +633,9 @@ mod tests {
         assert!(!cookie_store(profile.path()).unwrap().on_disk());
         let names: Vec<String> = cookies(profile.path(), 0.0)
             .unwrap()
-            .items
+            .by_container
+            .remove(&0)
+            .unwrap()
             .into_iter()
             .map(|c| c.name)
             .collect();
@@ -661,9 +697,11 @@ mod tests {
         assert!(tree.children.iter().flatten().all(|c| c.role.is_some()));
         assert_eq!(history(&profile.join("places.sqlite")).unwrap().len(), 4);
         assert_eq!(load_session(&profile).unwrap().tabs.len(), 3);
-        let cookies = cookies(&profile, ardia_state::store::now_ms() as f64).unwrap();
-        assert_eq!(cookies.items.len(), 6);
-        assert!(cookies.skipped > 0);
+        let (kept, skipped) = cookies(&profile, ardia_state::store::now_ms() as f64)
+            .unwrap()
+            .keeping(&[0]);
+        assert_eq!(kept[&0].len(), 6);
+        assert!(skipped > 0);
     }
 
     #[test]
@@ -697,14 +735,37 @@ mod tests {
     }
 
     #[test]
-    fn isolated_cookies_are_skipped_and_partitions_kept() {
-        assert_eq!(origin_attributes("^userContextId=2"), (true, None));
-        assert_eq!(origin_attributes("^privateBrowsingId=0"), (false, None));
+    fn private_and_first_party_cookies_are_skipped_while_containers_and_partitions_are_kept() {
+        let origin = |container, partition: Option<&str>| {
+            Some(Origin {
+                container,
+                partition: partition.map(str::to_owned),
+            })
+        };
+        assert_eq!(origin_attributes(""), origin(0, None));
+        assert_eq!(origin_attributes("^userContextId=2"), origin(2, None));
+        assert_eq!(origin_attributes("^userContextId=0"), origin(0, None));
+        assert_eq!(origin_attributes("^privateBrowsingId=0"), origin(0, None));
         assert_eq!(
             origin_attributes("^partitionKey=%28https%2Cexample.com%29"),
-            (false, Some("https://example.com".into()))
+            origin(0, Some("https://example.com"))
         );
-        assert!(origin_attributes("^partitionKey=bogus").0);
+        assert_eq!(
+            origin_attributes("^partitionKey=%28https%2Cexample.com%29&userContextId=7"),
+            origin(7, Some("https://example.com"))
+        );
+        assert_eq!(origin_attributes("^partitionKey=bogus"), None);
+        assert_eq!(origin_attributes("^privateBrowsingId=1"), None);
+        assert_eq!(
+            origin_attributes("^privateBrowsingId=1&userContextId=2"),
+            None
+        );
+        assert_eq!(
+            origin_attributes("^firstPartyDomain=example.com&userContextId=2"),
+            None
+        );
+        assert_eq!(origin_attributes("^userContextId=x"), None);
+        assert_eq!(origin_attributes("^userContextId=-1"), None);
         assert_eq!(same_site(Some(0), Some(0), true), "none");
         assert_eq!(same_site(Some(1), Some(2), true), "unspecified");
     }

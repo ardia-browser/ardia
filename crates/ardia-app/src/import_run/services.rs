@@ -104,6 +104,7 @@ impl AppCoordinator {
         profile: &ProfileId,
         credentials: Vec<Credential>,
         cancel: &Arc<AtomicBool>,
+        reported: std::rc::Rc<std::cell::Cell<bool>>,
     ) -> Result<Pending, String> {
         if credentials.is_empty() {
             return Ok(Box::pin(async { (0, Vec::new()) }));
@@ -134,6 +135,9 @@ impl AppCoordinator {
                         }
                     }
                 }
+            }
+            if saved + other == 0 || reported.replace(true) {
+                return (saved as usize, problems);
             }
             let mut props = serde_json::Map::new();
             props.insert("source".into(), serde_json::json!("browser"));

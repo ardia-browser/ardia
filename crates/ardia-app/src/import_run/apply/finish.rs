@@ -135,7 +135,9 @@ impl AppCoordinator {
                 };
                 if let Some(kind) = job.kind {
                     let tally = tallies.entry(kind).or_default();
-                    tally.done += landed;
+                    if job.count_done {
+                        tally.done += landed;
+                    }
                     tally.problems.extend(problems);
                 }
             }

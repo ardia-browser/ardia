@@ -863,7 +863,7 @@ pub const ROWS: &[Row] = &[
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),
     row("tabs.tabHold", Tabs, "Tabs and Top Apps", "Holding a tab over another tab", Popup("tabHold", TAB_HOLD))
-        .says("Hold a dragged tab on another tab for a moment.")
+        .says("Applies to timed drops involving pinned tabs, grouped tabs, and existing splits.")
         .keys("hold hover long hover rest drag drop group tab group make a group split split view side by side"),
     row("tabs.tabReorderHaptics", Tabs, "Tabs and Top Apps", "Haptic feedback when reordering tabs", Toggle("tabReorderHaptics"))
         .says("The trackpad ticks as a dragged tab moves to a new place or over another window.")

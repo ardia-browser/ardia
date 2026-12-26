@@ -26,6 +26,7 @@ use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::icon_size;
+use crate::sidebar::drag_motion::tab_drop::{TabDropDwell, TabDropZone, TabDropZones};
 use crate::sidebar::drag_motion::{
     self, Lane, Metrics, Preview, Room, RoomKey, RowFrame, aim_preview, aim_rows, aim_section,
     gap_beside, pins_a_row, room_targets, split_hit,
@@ -103,7 +104,7 @@ mod table_reuse_tests;
 mod window_tables;
 pub use cross_window::track_cross_window;
 mod tile_landing;
-use drop_hooks::{drop_event, in_a_group};
+use drop_hooks::in_a_group;
 pub use edge_glow::{EDGE_GLOW_FADE, EDGE_GLOW_FILL, edge_fade, edge_glow};
 pub use ghost_face::{GhostArt, GhostFace, GhostRest, ghost_face, ghost_faces, ghost_fill};
 use row_spots::visible_group;
@@ -546,6 +547,8 @@ pub struct DropTargets {
     pub room: Room,
     pub preview: Option<Preview>,
     pub group_preview: Option<Preview>,
+    spatial: Option<TabDropZones>,
+    tab_drop_dwell: TabDropDwell,
     rest: Option<SplitRest>,
     folder: FolderHold,
     pub over_tiles: bool,
@@ -1450,6 +1453,7 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
 pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
     let now = crate::sidebar::motion_clock::now();
     let m = Metrics::now();
+    let still = cx.reduce_motion();
     let mut hold: Option<Duration> = None;
     let changed = with_window(window, |state| {
         let sidebar_px = state.sidebar_px;
@@ -1490,6 +1494,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             s.aim.spot.clone(),
             s.aim.gap.clone(),
             s.aim.preview.as_ref().map(|p| (p.tab.clone(), p.half)),
+            s.aim.spatial.take(),
         );
         let (x, y) = (f32::from(pointer.x), f32::from(pointer.y) - s.scrolled());
         let away = s.profiles.dot.is_some()
@@ -1511,6 +1516,9 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
         let collapse =
             (s.kind == DragKind::Row && s.aim.source.is_some()) || s.kind == DragKind::Group;
         let mut armed: Option<(TabId, SplitHalf)> = None;
+        if into || away || over_tiles || split_over_tiles {
+            s.aim.tab_drop_dwell.clear();
+        }
         if into {
             s.aim.rest = None;
             s.aim.spot = None;
@@ -1566,16 +1574,28 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             let splits = holds && (s.tab_hold == TabHold::Group || split_ready);
             let two_stage = s.tab_hold == TabHold::Group && split_ready;
             let moving = s.moving.clone();
-            let offered = splits
+            let candidate = s.spatial_tab_drop(window, pointer, m);
+            let spatial = if let Some((tab, _, _)) = &candidate {
+                let (ready, next) = s.aim.tab_drop_dwell.aim(tab, now);
+                hold = next;
+                ready
+            } else {
+                s.aim.tab_drop_dwell.clear();
+                false
+            };
+            let pending = candidate.is_some() && !spatial;
+            let uses_hold = |target: &TabId| !s.spatial_source() || !s.ordinary_tab(target);
+            let offered = (splits && candidate.is_none())
                 .then(|| split_hit(&frames, source.as_ref(), s.aim.gap.as_ref(), point(x, y), m))
                 .flatten()
-                .filter(|(target, _)| !moving.contains(target))
+                .filter(|(target, _)| !moving.contains(target) && uses_hold(target))
                 .or_else(|| {
-                    let rest = s
-                        .aim
-                        .rest
-                        .as_ref()
-                        .filter(|r| (r.is_armed() || two_stage) && splits)?;
+                    let rest = s.aim.rest.as_ref().filter(|r| {
+                        (r.is_armed() || two_stage)
+                            && splits
+                            && candidate.is_none()
+                            && uses_hold(&r.target)
+                    })?;
                     let f = frames.iter().find(|f| f.tab == rest.target)?;
                     let top =
                         drag_motion::shown_top(f, &frames, source.as_ref(), s.aim.gap.as_ref(), m);
@@ -1652,7 +1672,13 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                 }
                 None => s.aim.rest = None,
             }
-            if let Some((target, half)) = armed.as_ref().filter(|_| !in_capsule) {
+            if let Some((tab, zone, zones)) = candidate.filter(|_| spatial) {
+                s.aim.spot = Some(match zone {
+                    TabDropZone::Group => DropSpot::Group(tab),
+                    TabDropZone::Split(half) => DropSpot::Split(tab, half),
+                });
+                s.aim.spatial = Some(zones);
+            } else if let Some((target, half)) = armed.as_ref().filter(|_| !in_capsule) {
                 s.aim.spot = Some(if s.preview_group() {
                     DropSpot::Group(target.clone())
                 } else {
@@ -1684,10 +1710,19 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                     }
                     (None, None) => aim_rows(&frames, source.as_ref(), s.aim.gap.as_ref(), y, m),
                 };
+                let previous_gap = s.aim.gap.clone();
                 s.aim_gap(spot);
+                if pending {
+                    s.aim.gap = previous_gap;
+                }
             }
         }
         s.aim.over_tiles = over_tiles;
+        let spatial_half = match (s.aim.spatial, &s.aim.spot) {
+            (Some(_), Some(DropSpot::Split(_, half))) => Some(*half),
+            _ => None,
+        };
+        s.aim.tab_drop_dwell.aim_split(spatial_half, now, still);
         let edge_dropped = disarm_edge_over_tiles(s);
         let pin_gap_to = if over_tiles && s.aim.tiles.pin_slot() {
             pin_slot_pitch()
@@ -1715,6 +1750,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
             s.aim.spot.clone(),
             s.aim.gap.clone(),
             s.aim.preview.as_ref().map(|p| (p.tab.clone(), p.half)),
+            s.aim.spatial,
         );
         moved || pin_gap_moved || panes_moved || edge_dropped || before != after
     });
@@ -1893,7 +1929,11 @@ fn set_spot(window: &str, spot: Option<DropSpot>, over_tiles: bool, win: &mut Wi
 }
 
 fn edge_may_hop(s: &ActiveDrag) -> bool {
-    s.grip.lift.is_lifted() && !s.aim.over_tiles && s.profiles.dot.is_none() && !drags_split(s)
+    s.grip.lift.is_lifted()
+        && !s.aim.over_tiles
+        && s.aim.spatial.is_none()
+        && s.profiles.dot.is_none()
+        && !drags_split(s)
 }
 
 fn disarm_edge_over_tiles(s: &mut ActiveDrag) -> bool {
@@ -2208,6 +2248,21 @@ pub fn row_gaps(c: &Chrome, tab: &TabId) -> (bool, bool) {
         Some(DropSpot::BeforeRow(t)) if t == tab => (s.phase.live(), false),
         Some(DropSpot::AfterRow(t)) if t == tab => (false, s.phase.live()),
         _ => (false, false),
+    })
+}
+
+pub(super) fn tab_drop_zone(
+    c: &Chrome,
+    tab: &TabId,
+) -> Option<(TabDropZone, TabDropZones, Option<drag_motion::Slide>)> {
+    with_drag(c.window.id.as_str(), |s| {
+        let zones = s.aim.spatial?;
+        let zone = match s.aim.spot.as_ref()? {
+            DropSpot::Group(target) if target == tab => TabDropZone::Group,
+            DropSpot::Split(target, half) if target == tab => TabDropZone::Split(*half),
+            _ => return None,
+        };
+        Some((zone, zones, s.aim.tab_drop_dwell.split_slide()))
     })
 }
 
@@ -2698,76 +2753,6 @@ impl DropContext {
         })]
     }
 
-    pub fn drop(&self, drag: &TabDrag, win: &mut Window, cx: &mut App) {
-        if !self.current {
-            return;
-        }
-        let Some(state) = take_drag(&self.window) else {
-            return;
-        };
-        crate::press_telemetry::note_drag_ended(
-            self.drop_kind(drag.dragged(), &state),
-            state.aim.spot.is_some(),
-            state.grip.lift.is_lifted(),
-        );
-        if !state.grip.lift.is_lifted() {
-            win.refresh();
-            return;
-        }
-        let mut messages = self.messages(drag.dragged(), &state);
-        if !messages.is_empty()
-            && crate::plugins::hooks::dispatch(drop_event(&state), &self.window, cx)
-        {
-            messages.clear();
-        }
-        let unchanged = messages
-            .iter()
-            .all(|msg| matches!(msg, Msg::Store(Action::PushToast { .. })));
-        if !unchanged {
-            if let Some(under) = pinned_row_drop(&state, &messages) {
-                crate::press_telemetry::note_pinned_row_drop(under);
-            }
-            note_drop_counts(&state, &messages);
-            if let Some(pinned) = split_lane_joined(&messages, &self.pins) {
-                crate::press_telemetry::note_split_joined_lane(pinned);
-            }
-        }
-        let lanes = state.profiles.at_home().then(|| self.lanes());
-        settle_after(&self.window, drag.dragged(), &state, unchanged, lanes);
-        for msg in messages {
-            self.emit.send(msg, win, cx);
-        }
-        win.refresh();
-    }
-
-    fn drop_kind(
-        &self,
-        tab: &TabId,
-        state: &ActiveDrag,
-    ) -> Option<crate::press_telemetry::SidebarDrop> {
-        use crate::press_telemetry::SidebarDrop;
-        let spot = state.aim.spot.as_ref()?;
-        if state.subject.is_group_or_folder() {
-            return None;
-        }
-        let known = self.pins.contains_key(tab) || self.splits.contains_key(tab);
-        if matches!(spot, DropSpot::Group(_) | DropSpot::Pane(..)) {
-            return None;
-        }
-        Some(match spot {
-            DropSpot::Split(_, SplitHalf::Left) => SidebarDrop::SplitLeft,
-            DropSpot::Split(_, SplitHalf::Right) => SidebarDrop::SplitRight,
-            _ if !known => SidebarDrop::OtherProfile,
-            DropSpot::Tile(_) | DropSpot::Folder(..) => SidebarDrop::Tile,
-            DropSpot::BeforeRow(_)
-            | DropSpot::AfterRow(_)
-            | DropSpot::RowsEnd
-            | DropSpot::PinnedEnd
-            | DropSpot::Group(_)
-            | DropSpot::Pane(..) => SidebarDrop::Gap,
-        })
-    }
-
     pub fn messages(&self, tab: &TabId, state: &ActiveDrag) -> Vec<Msg> {
         if let Some(pane) = state.subject.pane() {
             return self.pane_messages(tab, pane, state);
@@ -2850,7 +2835,7 @@ impl DropContext {
             .splits
             .get(target)
             .filter(|_| split_row_id(target).is_some());
-        if out.is_empty() {
+        if out.is_empty() || (state.aim.spatial.is_some() && self.groups.contains_key(target)) {
             return out;
         }
         let mut tabs = split.map_or_else(|| vec![target.clone()], |s| s.panes.clone());
@@ -4173,6 +4158,7 @@ pub struct Ghost {
     pub tile_width: f32,
     pub kind: DragKind,
     pub title_size: f32,
+    tab_icon_width: f32,
     pub card: crate::content::drag_card::DragCard,
     pub art: Option<GhostArt>,
     pub count: usize,
@@ -4316,6 +4302,7 @@ impl Ghost {
             tile_width,
             kind,
             title_size: row_look::title_size(c),
+            tab_icon_width: row_look::icon_size(c),
             card: crate::content::drag_card::DragCard::new(c, &tab.id),
             art: None,
             count: 1,
@@ -4411,6 +4398,7 @@ impl Render for GhostView {
                     window.sidebar_px,
                     s.profiles.dot.is_some(),
                     s.aim.into.is_some(),
+                    s.aim.spatial.is_some(),
                 ),
             )
         });
@@ -4426,12 +4414,12 @@ impl Render for GhostView {
             scrolled,
             page_hover,
             tile_target,
-            (sidebar_px, over_profiles, into),
+            (sidebar_px, over_profiles, into, spatial),
         ) = state;
         let tile_kind = ghost.kind == DragKind::Tile;
         let tile_face = ghost_tile_face(over_tiles, into, tile_kind, spot.as_ref());
         let pane = match (&spot, pointer) {
-            (Some(DropSpot::Split(target, half)), Some(pointer)) => frames
+            (Some(DropSpot::Split(target, half)), Some(pointer)) if !spatial => frames
                 .iter()
                 .find(|f| &f.tab == target && !full_split(&ghost.window, target))
                 .map(|f| {
@@ -4486,7 +4474,7 @@ impl Render for GhostView {
                 tile: 0.0,
                 pane: 1.0,
             }
-        } else if matches!(spot, Some(DropSpot::Group(_))) {
+        } else if !spatial && matches!(spot, Some(DropSpot::Group(_))) {
             let side = sidebar::row_height() - drag_motion::PANE_INSET * 2.0;
             let (shift_x, shift_y) = anchored_at(side, side);
             LookTarget {
@@ -4541,7 +4529,7 @@ impl Render for GhostView {
         let moving = look.moving(now);
         let tile_shown = look.tile.value(now) > 0.5;
         let pane_shown = look.pane.value(now);
-        let hidden = !lifted;
+        let hidden = !lifted || spatial && matches!(spot, Some(DropSpot::Split(..)));
         self.card.aim(matches!(page_hover, PageHover::Over), now);
         if moving || self.card.moving(now) {
             window.request_animation_frame();
@@ -4588,9 +4576,14 @@ impl Render for GhostView {
                 }
             }));
         }
+        let shift_y = if spatial {
+            points(grab.y) + sidebar::row_height() * 0.75 + ardia_theme::tokens::space::XS
+        } else {
+            look.shift_y.value(now)
+        };
         let face = div()
             .absolute()
-            .top(px(GHOST_CLIP_ROOM + look.shift_y.value(now)))
+            .top(px(GHOST_CLIP_ROOM + shift_y))
             .opacity(
                 (1.0 - pane_shown)
                     * if over_profiles {
@@ -4626,7 +4619,7 @@ impl Render for GhostView {
             .top(px(-GHOST_CLIP_ROOM))
             .w(px(clip_width.max(0.0)))
             .h(px(look.h.value(now)
-                + look.shift_y.value(now).abs()
+                + shift_y.abs()
                 + 2.0 * GHOST_CLIP_ROOM))
             .overflow_hidden()
             .child(face.left(px(look.shift_x.value(now) - clip_left)))

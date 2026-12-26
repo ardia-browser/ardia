@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,9 +9,15 @@ use ardia_state::{GroupId, TabId, WindowId};
 use crate::sidebar::drag::{
     PreviewLook, SPLIT_HOLD_DEBOUNCE_MS, SPLIT_REST_SLOP, SPLIT_STAGE_DEBOUNCE_MS, SplitHalf,
 };
+use crate::sidebar::drag_motion::tab_drop::{TabDropDwell, TabDropZone};
 use crate::sidebar::drag_motion::{MORPH_OMEGA, Preview, ROOM_OMEGA, Slide, aim_preview};
 use crate::sidebar::motion_clock;
 use crate::sidebar::strip_layout::{GAP, STRIP_HEIGHT, Slot};
+
+mod tab_drop;
+pub use tab_drop::{LocalDrop, cancel_local, local_dragged, local_hidden_slot, take_local_drop};
+pub(super) use tab_drop::{StripTabDrop, inline_tab_drop, tab_drop_preview, tab_drop_split_slide};
+use tab_drop::{ordinary_source, tab_drop_at};
 
 pub const INCOMING_REACH: f32 = 24.0;
 pub const STRIP_LIFT_SLOP: f32 = 16.0;
@@ -57,12 +64,14 @@ pub struct StripSlot {
     pub width: f32,
     pub tabs: Vec<TabId>,
     pub kind: SlotKind,
+    pub ordinary: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripSnapshot {
     pub origin_x: f32,
     pub strip_bottom: f32,
+    pub viewport: Range<f32>,
     pub hold_groups: bool,
     pub reduced_motion: bool,
     pub default_width: f32,
@@ -129,19 +138,13 @@ pub struct LocalDrag {
     pub slots: Vec<StripSlot>,
     pub origin_x: f32,
     pub strip_bottom: f32,
+    viewport: Range<f32>,
     shifts: Vec<Slide>,
+    tab_drop: Option<StripTabDrop>,
+    tab_drop_dwell: TabDropDwell,
     rest: Option<HoldRest>,
     split_preview: Option<Preview>,
     group_preview: Option<GroupHoldPreview>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct LocalDrop {
-    pub tab: TabId,
-    pub from: Option<usize>,
-    pub from_split: Vec<TabId>,
-    pub spot: StripSpot,
-    pub slots: Vec<StripSlot>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -282,6 +285,8 @@ pub fn note_strip(window: &WindowId, snapshot: StripSnapshot) {
                     .map(|_| Slide::resting(0.0, ROOM_OMEGA))
                     .collect();
                 local.rest = None;
+                local.tab_drop = None;
+                local.tab_drop_dwell.clear();
                 local.split_preview = None;
                 local.group_preview = None;
                 let max_gap = snapshot
@@ -291,6 +296,7 @@ pub fn note_strip(window: &WindowId, snapshot: StripSnapshot) {
                 local.gap = local.gap.map(|g| g.min(max_gap));
                 local.spot = local.gap.map(StripSpot::Move);
             }
+            local.viewport = snapshot.viewport;
             local.slots = snapshot.slots;
             local.drag_width = local
                 .from
@@ -342,59 +348,16 @@ pub fn begin_local(
                 slots: snapshot.slots,
                 origin_x: snapshot.origin_x,
                 strip_bottom: snapshot.strip_bottom,
+                viewport: snapshot.viewport,
                 shifts,
+                tab_drop: None,
+                tab_drop_dwell: TabDropDwell::default(),
                 rest: None,
                 split_preview: None,
                 group_preview: None,
             },
         );
     });
-}
-
-pub fn local_dragged(window: &WindowId) -> Option<TabId> {
-    with(|c| c.locals.get(window).map(|d| d.tab.clone()))
-}
-
-pub fn local_hidden_slot(window: &WindowId) -> Option<usize> {
-    with(|c| {
-        let drag = c.locals.get(window)?;
-        (!drag.lifted).then_some(drag.from).flatten()
-    })
-}
-
-pub fn cancel_local(window: &WindowId) {
-    with(|c| {
-        c.locals.remove(window);
-    });
-}
-
-pub fn take_local_drop(window: &WindowId, now: Instant) -> Option<LocalDrop> {
-    with(|c| {
-        let drag = c.locals.remove(window)?;
-        if drag.lifted {
-            return None;
-        }
-        let spot = drag.spot?;
-        let ghost = drag.pointer.0 - drag.grab - drag.origin_x;
-        let offsets = drag
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| drag.from_split.len() < 2 || Some(*i) != drag.from)
-            .map(|(i, slot)| match drag.from {
-                Some(from) if from == i => (slot.key.clone(), ghost - slot.left),
-                _ => (slot.key.clone(), drag.shifts[i].value(now)),
-            })
-            .collect();
-        c.landed.insert(window.clone(), LandedMotion { offsets });
-        Some(LocalDrop {
-            tab: drag.tab,
-            from: drag.from,
-            from_split: drag.from_split,
-            spot,
-            slots: drag.slots,
-        })
-    })
 }
 
 fn slot_shift_target(
@@ -454,6 +417,7 @@ fn hold_hit(
     band: f32,
     only_target: Option<&HoldTarget>,
 ) -> Option<(usize, HoldTarget, SplitHalf)> {
+    let spatial = ordinary_source(drag);
     for (i, slot) in drag.slots.iter().enumerate() {
         if Some(i) == drag.from {
             continue;
@@ -461,7 +425,7 @@ fn hold_hit(
         let left = shown_left(drag, i);
         match &slot.kind {
             SlotKind::Tab(id) => {
-                if id == &drag.tab || drag.from_split.contains(id) {
+                if id == &drag.tab || drag.from_split.contains(id) || (slot.ordinary && spatial) {
                     continue;
                 }
                 let target = HoldTarget::Tab(id.clone());
@@ -582,13 +546,33 @@ fn update_local(
     let before_gap = drag.gap;
     let before_lifted = drag.lifted;
     drag.pointer = pointer;
-    let lifted = pointer.1 > drag.strip_bottom + STRIP_LIFT_SLOP;
+    let tab_drop = tab_drop_at(drag, pointer, now);
+    let (ready, mut hold) = match &tab_drop {
+        Some(drop) => drag.tab_drop_dwell.aim(&drop.tab, now),
+        None => {
+            drag.tab_drop_dwell.clear();
+            (false, None)
+        }
+    };
+    let pending = tab_drop.is_some() && !ready;
+    let before_tab_drop = std::mem::replace(&mut drag.tab_drop, tab_drop.filter(|_| ready));
+    let lifted = drag.tab_drop.is_none() && pointer.1 > drag.strip_bottom + STRIP_LIFT_SLOP;
     drag.lifted = lifted;
-    let mut hold: Option<Duration> = None;
 
     if lifted {
         drag.rest = None;
         drag.spot = None;
+    } else if let Some(target) = &drag.tab_drop {
+        drag.rest = None;
+        drag.spot = target.spot().or_else(|| {
+            (!target.panel.is_some_and(|panel| panel.contains(pointer)))
+                .then_some(drag.gap)
+                .flatten()
+                .map(StripSpot::Move)
+        });
+    } else if pending {
+        drag.rest = None;
+        drag.spot = Some(StripSpot::Move(aim_gap(drag, pointer.0 - drag.origin_x)));
     } else {
         let sx = pointer.0 - drag.origin_x;
         let offered = hold_hit(drag, sx, HOLD_BAND, None).or_else(|| {
@@ -700,6 +684,13 @@ fn update_local(
         }
     }
 
+    let spatial_half = match drag.tab_drop.as_ref().and_then(|drop| drop.zone) {
+        Some(TabDropZone::Split(half)) => Some(half),
+        _ => None,
+    };
+    drag.tab_drop_dwell
+        .aim_split(spatial_half, now, drag.reduced_motion);
+
     let mut moved = false;
     for (i, slide) in drag.shifts.iter_mut().enumerate() {
         let target = slot_shift_target(i, drag.from, drag.gap, drag.lifted, drag.drag_width);
@@ -713,8 +704,8 @@ fn update_local(
         }
     }
 
-    let split_arm = match &drag.spot {
-        Some(StripSpot::Split(tab, half)) => Some((tab, *half)),
+    let split_arm = match (&drag.spot, &drag.tab_drop) {
+        (Some(StripSpot::Split(tab, half)), None) => Some((tab, *half)),
         _ => None,
     };
     if drag.reduced_motion {
@@ -728,9 +719,9 @@ fn update_local(
         aim_preview(&mut drag.split_preview, split_arm, now);
     }
 
-    let group_arm = match &drag.spot {
-        Some(StripSpot::Group(tab)) => Some(HoldTarget::Tab(tab.clone())),
-        Some(StripSpot::IntoGroup(id)) => Some(HoldTarget::Group(id.clone())),
+    let group_arm = match (&drag.spot, &drag.tab_drop) {
+        (Some(StripSpot::Group(tab)), None) => Some(HoldTarget::Tab(tab.clone())),
+        (Some(StripSpot::IntoGroup(id)), None) => Some(HoldTarget::Group(id.clone())),
         _ => None,
     };
     if drag.reduced_motion {
@@ -742,8 +733,11 @@ fn update_local(
         aim_group_preview(&mut drag.group_preview, group_arm.as_ref(), now);
     }
 
-    let changed =
-        moved || before_spot != drag.spot || before_gap != drag.gap || before_lifted != drag.lifted;
+    let changed = moved
+        || before_spot != drag.spot
+        || before_gap != drag.gap
+        || before_lifted != drag.lifted
+        || before_tab_drop != drag.tab_drop;
     (changed, hold)
 }
 
@@ -1020,6 +1014,7 @@ pub fn incoming_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sidebar::drag_motion::tab_drop::TAB_DROP_DWELL_MS;
 
     fn rect(x: f32, y: f32) -> ScreenRect {
         ScreenRect {
@@ -1038,6 +1033,7 @@ mod tests {
         StripSnapshot {
             origin_x: 100.0,
             strip_bottom: STRIP_HEIGHT,
+            viewport: 100.0..600.0,
             hold_groups,
             reduced_motion: false,
             default_width: 100.0,
@@ -1050,6 +1046,7 @@ mod tests {
                     width: 100.0,
                     tabs: vec![TabId::new(*id)],
                     kind: SlotKind::Tab(TabId::new(*id)),
+                    ordinary: false,
                 })
                 .collect(),
         }
@@ -1153,7 +1150,10 @@ mod tests {
         note_strip(&w, scrolled);
         let now = Instant::now();
         local_moved(&w, (290., 20.), now);
-        assert_eq!(take_local_drop(&w, now).unwrap().spot, StripSpot::Move(2));
+        assert_eq!(
+            take_local_drop(&w, now, None).unwrap().spot,
+            StripSpot::Move(2)
+        );
         assert!(!active(&w));
         forget_window(&w);
     }
@@ -1166,7 +1166,7 @@ mod tests {
         let shift = slot_offset(&w, 1, ms(now, 16));
         assert!(shift < 0.0 && shift > -(100.0 + GAP), "{shift}");
         assert_eq!(
-            take_local_drop(&w, now).expect("drop").spot,
+            take_local_drop(&w, now, None).expect("drop").spot,
             StripSpot::Move(1)
         );
         forget_window(&w);
@@ -1176,7 +1176,7 @@ mod tests {
         local_moved(&w, (290.0, 20.0), now);
         local_moved(&w, (290.0, below), ms(now, 16));
         assert_eq!(local_hidden_slot(&w), None);
-        assert!(take_local_drop(&w, ms(now, 32)).is_none());
+        assert!(take_local_drop(&w, ms(now, 32), None).is_none());
         forget_window(&w);
 
         let (w, now) = start_local("local-return", tab_snapshot(&["a", "b", "c"], false));
@@ -1184,7 +1184,9 @@ mod tests {
         local_moved(&w, (290.0, below), ms(now, 16));
         local_moved(&w, (140.0, 20.0), ms(now, 32));
         assert_eq!(
-            take_local_drop(&w, ms(now, 48)).expect("restored").spot,
+            take_local_drop(&w, ms(now, 48), None)
+                .expect("restored")
+                .spot,
             StripSpot::Move(0)
         );
         forget_window(&w);
@@ -1218,7 +1220,7 @@ mod tests {
         assert_eq!(look.half, SplitHalf::Left);
         let _ = local_moved(&w, (268.0, 20.0), ms(now, SPLIT_STAGE_DEBOUNCE_MS + 40));
         assert_eq!(
-            take_local_drop(&w, ms(now, SPLIT_STAGE_DEBOUNCE_MS + 50))
+            take_local_drop(&w, ms(now, SPLIT_STAGE_DEBOUNCE_MS + 50), None)
                 .expect("split drop")
                 .spot,
             StripSpot::Split(TabId::new("b"), SplitHalf::Right),
@@ -1237,6 +1239,7 @@ mod tests {
                 full: true,
                 stacked: false,
             },
+            ordinary: false,
         });
         let (w, now) = start_local("local-full-split", snap);
         assert!(local_moved(&w, (280.0, 20.0), now).1.is_none());
@@ -1249,6 +1252,83 @@ mod tests {
                 ms(now, SPLIT_STAGE_DEBOUNCE_MS + 40)
             )
             .is_none()
+        );
+        forget_window(&w);
+    }
+
+    #[test]
+    fn ordinary_strip_tabs_keep_reordering_until_the_zones_appear_then_switch_immediately() {
+        for hold_groups in [false, true] {
+            let mut snap = tab_snapshot(&["a", "b", "c"], hold_groups);
+            for slot in &mut snap.slots {
+                slot.ordinary = true;
+            }
+            let (w, now) = start_local("local-zones", snap.clone());
+            let b = TabId::new("b");
+            let left = 204.0;
+            let points = [
+                (left + 12.0, TabDropZone::Group),
+                (left + 45.0, TabDropZone::Split(SplitHalf::Left)),
+                (left + 80.0, TabDropZone::Split(SplitHalf::Right)),
+            ];
+            assert!(local_moved(&w, (points[0].0, 20.0), now).1.is_some());
+            assert!(tab_drop_preview(&w).is_none());
+            assert_eq!(
+                retarget_local(&w, ms(now, TAB_DROP_DWELL_MS - 1)),
+                (false, None)
+            );
+            let armed = ms(now, TAB_DROP_DWELL_MS + 10);
+            assert_eq!(retarget_local(&w, armed), (true, None));
+            for (x, zone) in points {
+                assert!(local_moved(&w, (x, 20.0), armed).1.is_none());
+                let preview = tab_drop_preview(&w).expect("drop zones");
+                assert_eq!((preview.tab, preview.zone), (b.clone(), Some(zone)));
+                assert!(split_preview(&w, &b, 100.0, now).is_none());
+                assert!(group_preview(&w, &b, now).is_none());
+            }
+            assert_eq!(
+                retarget_local(&w, ms(now, SPLIT_STAGE_DEBOUNCE_MS + 20)),
+                (false, None)
+            );
+            let drop =
+                take_local_drop(&w, armed, Some((left + 12.0, 20.0))).expect("group release");
+            assert_eq!(drop.spot, StripSpot::Group(b));
+            assert!(drop.spatial);
+            forget_window(&w);
+
+            let (w, now) = start_local("local-zones-quick-release", snap);
+            assert!(local_moved(&w, (left + 98.0, 20.0), now).0);
+            assert!(local_moved(&w, (left + 80.0, 20.0), now).1.is_some());
+            assert!(tab_drop_preview(&w).is_none());
+            let drop = take_local_drop(&w, now, Some((left + 80.0, 20.0))).expect("fast release");
+            assert_eq!(drop.spot, StripSpot::Move(1));
+            assert!(!drop.spatial);
+            forget_window(&w);
+        }
+    }
+
+    #[test]
+    fn narrow_strip_tabs_use_a_drop_panel_below_the_chip() {
+        let mut snap = tab_snapshot(&["a", "b"], true);
+        for slot in &mut snap.slots {
+            slot.ordinary = true;
+        }
+        snap.slots[1].width = 32.0;
+        let (w, now) = start_local("compact-zones", snap);
+        assert!(local_moved(&w, (220.0, 20.0), now).1.is_some());
+        let now = ms(now, TAB_DROP_DWELL_MS + 10);
+        assert_eq!(retarget_local(&w, now), (true, None));
+        let drop = tab_drop_preview(&w).expect("compact preview");
+        let panel = drop.panel.expect("panel below strip");
+        assert_eq!(drop.zone, None);
+        let y = panel.y + panel.h / 2.0;
+        let left = (panel.x + panel.w * 0.4, y);
+        let right = (panel.x + panel.w * 0.8, y);
+        assert_eq!(local_moved(&w, left, now), (true, None));
+        let drop = take_local_drop(&w, now, Some(right)).expect("split release in compact panel");
+        assert_eq!(
+            drop.spot,
+            StripSpot::Split(TabId::new("b"), SplitHalf::Right)
         );
         forget_window(&w);
     }

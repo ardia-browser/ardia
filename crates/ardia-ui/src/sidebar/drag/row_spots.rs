@@ -56,6 +56,45 @@ impl DropContext {
 }
 
 impl ActiveDrag {
+    pub(super) fn ordinary_tab(&self, tab: &TabId) -> bool {
+        self.loose_tab(tab) && !self.lanes.splits.contains_key(tab)
+    }
+
+    fn loose_tab(&self, tab: &TabId) -> bool {
+        self.lanes.pins.get(tab).is_some_and(Option::is_none) && folded_group_id(tab).is_none()
+    }
+
+    pub(super) fn spatial_source(&self) -> bool {
+        let source = match self.subject {
+            DragSubject::Tab => self.aim.source.is_some() && self.ordinary_tab(&self.tab),
+            DragSubject::Pane { .. } => self.loose_tab(&self.tab),
+            DragSubject::Group { .. } | DragSubject::Folder { .. } => false,
+        };
+        source && self.kind == DragKind::Row && self.moving.len() <= 1 && self.profiles.at_home()
+    }
+
+    pub(super) fn spatial_tab_drop(
+        &self,
+        window: &str,
+        pointer: Point<Pixels>,
+        metrics: Metrics,
+    ) -> Option<(TabId, TabDropZone, TabDropZones)> {
+        let view = self.scroll.bounds();
+        if !self.spatial_source() || (view.size.height > gpui::px(0.0) && !view.contains(&pointer))
+        {
+            return None;
+        }
+        let icon_width = self.grip.ghost.as_ref()?.tab_icon_width;
+        let (tab, row) = crate::sidebar::list_motion::row_at(
+            window,
+            pointer,
+            Pixels::from(metrics.height),
+            |tab| tab != &self.tab && self.ordinary_tab(tab),
+        )?;
+        let zones = TabDropZones::new(row.size, icon_width);
+        Some((tab, zones.at(pointer - row.origin)?, zones))
+    }
+
     fn moves_within(&self, group: &GroupId) -> bool {
         if self.subject.is_group_or_folder() {
             return false;

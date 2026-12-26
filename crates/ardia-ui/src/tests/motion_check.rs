@@ -15,7 +15,7 @@ use super::support::MacGlass;
 use super::support::{Browser, FRAME, InWindow, OpenWindow};
 use crate::msg::Msg;
 use crate::sidebar::paint_log::{self, Mark, Painted};
-use crate::sidebar::{drag, group_list, list_motion, motion_clock};
+use crate::sidebar::{group_list, list_motion, motion_clock};
 
 const SLOP: f32 = 0.5;
 const SETTLE_FRAMES: usize = 15;
@@ -249,6 +249,15 @@ impl Stage {
         drag_move(&mut v, target);
         v.simulate_mouse_up(target, LEFT, NO_MODS);
     }
+}
+
+fn tab_drop_folder_at(s: &Stage, cx: &mut Cx) -> Pt {
+    let onto = s.row(cx, 2);
+    let folder = crate::scale::px(
+        ardia_theme::layout::sidebar::ROW_CONTENT_LEFT
+            + ardia_theme::layout::sidebar::ROW_FAVICON / 2.0,
+    );
+    point(onto.left() + folder, onto.center().y)
 }
 
 pub(super) fn visual(b: &Browser, cx: &mut Cx) -> VisualTestContext {
@@ -1458,7 +1467,8 @@ pub enum Act {
     ProfileSwipe,
     Scroll,
     StripHover,
-    Hold(f32, bool),
+    TabDropAim,
+    TabDrop(bool),
     SplitReorder,
     Pane(usize, usize),
     SplitWholeDrag,
@@ -1506,22 +1516,27 @@ impl Act {
                 let at = s.tagged(cx, "strip-tab", &s.tabs[0]).center();
                 visual(&s.browser, cx).simulate_mouse_move(at, None, NO_MODS);
             }
-            Act::Hold(x_frac, split) => {
-                let (from, onto) = (s.row(cx, 5).center(), s.row(cx, 2));
-                let on = point(onto.origin.x + onto.size.width * x_frac, onto.center().y);
+            Act::TabDropAim => {
+                let (from, on) = (s.row(cx, 5).center(), tab_drop_folder_at(s, cx));
                 let mut v = visual(&s.browser, cx);
                 v.simulate_mouse_down(from, LEFT, NO_MODS);
                 drag_move(&mut v, from + point(px(0.), px(-12.)));
                 drag_move(&mut v, on);
-                drag_move(&mut v, on);
-                std::thread::sleep(Duration::from_millis(drag::SPLIT_HOLD_DEBOUNCE_MS + 40));
-                drag_move(&mut v, on + point(px(1.), px(0.)));
+                let dwell = Duration::from_millis(
+                    crate::sidebar::drag_motion::tab_drop::TAB_DROP_DWELL_MS + 10,
+                );
+                motion_clock::advance(dwell);
+                v.executor().advance_clock(dwell);
+                v.run_until_parked();
+            }
+            Act::TabDrop(split) => {
+                let (onto, on) = (s.row(cx, 2), tab_drop_folder_at(s, cx));
+                let mut v = visual(&s.browser, cx);
                 if split {
-                    let ms = drag::SPLIT_STAGE_DEBOUNCE_MS - drag::SPLIT_HOLD_DEBOUNCE_MS + 40;
-                    std::thread::sleep(Duration::from_millis(ms));
-                    v.simulate_mouse_move(on + point(px(2.), px(0.)), LEFT, NO_MODS);
+                    let right = point(onto.left() + onto.size.width * 0.75, on.y);
+                    v.simulate_mouse_move(right, LEFT, NO_MODS);
                 } else {
-                    v.simulate_mouse_up(on + point(px(1.), px(0.)), LEFT, NO_MODS);
+                    v.simulate_mouse_up(on, LEFT, NO_MODS);
                 }
             }
             Act::SplitReorder => {
@@ -1614,7 +1629,6 @@ const HDR: Act = Act::Click("group-header");
 const FOLDER: Act = Act::Click("folder-tile");
 const PIN: Act = Act::Press("alt-shift-cmd-d");
 const SIDE: Act = Act::Press("cmd-s");
-const RING: Act = Act::Hold(0.75, true);
 const GRP_OPEN: Setup = Setup::Group(6, 3, 4, false);
 const GRP_SHUT: Setup = Setup::Group(6, 3, 4, true);
 
@@ -1648,8 +1662,14 @@ pub const CASES: &[Case] = {
         c("sidebar open", SidebarOpen, SIDE, 24),
         c("command bar", Mid, Press("cmd-l"), 16),
         c("strip tab hover (w59)", TopStrip, StripHover, 12),
-        c("group on hover", Mid, Hold(0.5, false), 20),
-        c("group ring hands over to split", Mid, RING, 14),
+        c("drop on the folder target", Mid, TabDrop(false), 20).lead(TabDropAim, 20),
+        c(
+            "move from the folder target to right split",
+            Mid,
+            TabDrop(true),
+            14,
+        )
+        .lead(TabDropAim, 20),
         c("split pane reorder", Split, SplitReorder, 16),
         c("split pane drag-out", Split, Pane(1, 4), 20),
         c("split row whole drag", Split, SplitWholeDrag, 20),
@@ -1766,8 +1786,8 @@ motion_cases! {
     opening_the_sidebar_moves_cleanly => "sidebar open",
     opening_the_command_bar_moves_cleanly => "command bar",
     a_hovered_strip_tab_keeps_its_title_off_the_close_button => "strip tab hover (w59)",
-    holding_a_tab_on_another_groups_them_cleanly => "group on hover",
-    the_group_ring_hands_over_to_split_cleanly => "group ring hands over to split",
+    dropping_a_tab_on_the_folder_groups_them_cleanly => "drop on the folder target",
+    the_folder_highlight_switches_to_the_split_zone_cleanly => "move from the folder target to right split",
     a_split_pane_reorder_slides_cleanly => "split pane reorder",
     a_split_pane_dragged_out_lands_cleanly => "split pane drag-out",
     a_whole_split_row_drag_moves_cleanly => "split row whole drag",

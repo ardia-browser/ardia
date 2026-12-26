@@ -113,7 +113,7 @@ Old cases are held in `tools/lint-rules/ratchet.txt` (`native`: needs the OS, `h
 - **AI only through the plugin**: the base browser has no AI feature and runs no AI code. AI ships as a first-party Plugins v3 plugin (#2462, #2463), off until enabled, and anything it needs becomes a public extension point. Phone exceptions (Browse for Me and Pinch to Summarize) are documented in the phone docs.
 - **AI plugin UX**: reuse T3 Code's chat UX (timeline, streaming markdown, reasoning, work log, composer, copy, tables) with Ardia's Liquid Glass styling — only user messages and the composer use Liquid Glass; AI answers and the timeline run full width with no background; composer tab chips have equal top/left inset; the send button sits concentric inside the capsule end cap.
 - **Tab and sidebar UX (overrides legacy/Dia where they differ)**:
-  - Long-hovering a dragged tab over another tab opens split view; its first menu option creates a tab group (toggleable in Settings). The hover timer starts immediately on hover and does not reset when the cursor stops.
+  - Dragging one ordinary tab over another offers Group, Left Split, and Right Split after a 100 ms pause in both the sidebar and the top tab strip. The zones respond immediately once visible, and the drop commits on release. The Tab Hold setting governs timed drops involving pinned tabs, grouped tabs, and existing splits.
   - In split view, dragging a tab reorders it or moves it to the other pane.
   - Pressing `Cmd+1`..`Cmd+N` twice on the active tab resets it (keyboard equivalent of double-clicking a pinned/bookmarked tab).
   - Dropping a tab from one group onto a tab in another group creates a nested group.

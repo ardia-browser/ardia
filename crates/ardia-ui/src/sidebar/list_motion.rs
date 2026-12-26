@@ -15,9 +15,12 @@ mod close_gap;
 #[cfg(test)]
 mod flip_tests;
 mod reveal;
+mod row_bounds;
 
 pub use close_gap::{close_gap, closing_gap, hits_at_rest};
 pub use reveal::{REVEAL_MASK_REACH, Revealing, emerging, revealing};
+pub(super) use row_bounds::row_at;
+pub use row_bounds::{row_rect, row_rest};
 
 pub const SLIDE_MS: u64 = duration::BASE.as_millis() as u64;
 pub const APPEAR_MS: u64 = duration::BASE.as_millis() as u64;
@@ -373,30 +376,6 @@ pub fn row_top(window: &str, tab: &TabId) -> Option<f32> {
             return None;
         }
         Some(place.top)
-    })
-}
-
-pub fn row_rect(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
-    let now_pass = pass(window);
-    PLACES.with(|places| {
-        let places = places.borrow();
-        let place = places.get(&(window.to_owned(), tab.clone()))?;
-        if place.pass == 0 || place.pass + 1 < now_pass {
-            return None;
-        }
-        Some((place.drawn_top(), place.drawn_left(), place.width))
-    })
-}
-
-pub fn row_rest(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
-    let now_pass = pass(window);
-    PLACES.with(|places| {
-        let places = places.borrow();
-        let place = places.get(&(window.to_owned(), tab.clone()))?;
-        if place.pass == 0 || place.pass + 1 < now_pass {
-            return None;
-        }
-        Some((place.top, place.left, place.width))
     })
 }
 

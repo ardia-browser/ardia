@@ -5,12 +5,14 @@ mod hit_area;
 mod insets;
 mod peek;
 mod slots;
+mod tab_drop;
 mod widths;
 use drag_snapshot::DragGeometry;
 use hit_area::{chip_hit_outset, tile_hit_outset};
 use peek::disarm_peek_at_edge;
 pub use peek::*;
 use slots::{strip_body, tab_chip_tucked};
+use tab_drop::{compact_tab_drop_preview, local_commit, strip_tab_drop_preview};
 #[cfg(test)]
 pub(crate) use widths::STALE_STRIP_WIDTHS_KEPT;
 use widths::{StripWidths, WidthKey};
@@ -47,6 +49,7 @@ use crate::primitives::tokens::typography::TextRole;
 use crate::primitives::tokens::{opacity, space, type_size};
 use crate::sidebar::pinned_grid::click;
 use crate::sidebar::row_look;
+use crate::sidebar::strip_drag;
 use crate::sidebar::strip_layout::*;
 use crate::sidebar::tab_row::{drag_payload, plain_press, row_id};
 use crate::sidebar::tile_transition::{self, Surface};
@@ -828,202 +831,6 @@ fn retarget_local_later(
     .detach();
 }
 
-fn local_commit(
-    window_id: &WindowId,
-    emit: &crate::msg::Emit,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) -> bool {
-    let now = crate::sidebar::motion_clock::now();
-    let Some(drop) = crate::sidebar::strip_drag::take_local_drop(window_id, now) else {
-        return false;
-    };
-    let in_multi_split = drop.from_split.len() > 1;
-    match drop.spot {
-        crate::sidebar::strip_drag::StripSpot::Move(to) => {
-            if drop.from == Some(to) && !in_multi_split {
-                window.refresh();
-                return true;
-            }
-            if in_multi_split {
-                emit.send(
-                    Msg::Store(Action::RemoveFromSplit {
-                        tab: drop.tab.clone(),
-                    }),
-                    window,
-                    cx,
-                );
-            }
-            let rest: Vec<&crate::sidebar::strip_drag::StripSlot> = drop
-                .slots
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| Some(*i) != drop.from)
-                .map(|(_, s)| s)
-                .collect();
-            let before = rest
-                .get(to)
-                .and_then(|s| s.tabs.iter().find(|t| *t != &drop.tab).cloned());
-            emit.send(
-                Msg::DropTab {
-                    tab: drop.tab.clone(),
-                    before: None,
-                    group: None,
-                    pin: Some(false),
-                },
-                window,
-                cx,
-            );
-            emit.send(
-                Msg::Store(Action::MoveTabs {
-                    tabs: vec![drop.tab],
-                    window: window_id.clone(),
-                    before,
-                }),
-                window,
-                cx,
-            );
-        }
-        crate::sidebar::strip_drag::StripSpot::Group(target) => {
-            if in_multi_split && !drop.from_split.contains(&target) {
-                emit.send(
-                    Msg::Store(Action::RemoveFromSplit {
-                        tab: drop.tab.clone(),
-                    }),
-                    window,
-                    cx,
-                );
-            }
-            let mut tabs = drop
-                .slots
-                .iter()
-                .find_map(|s| match &s.kind {
-                    crate::sidebar::strip_drag::SlotKind::Split { lead, panes, .. }
-                        if lead == &target =>
-                    {
-                        Some(panes.clone())
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| vec![target.clone()]);
-            if !tabs.contains(&drop.tab) {
-                tabs.push(drop.tab.clone());
-            }
-            emit.send(
-                Msg::DropTab {
-                    tab: drop.tab,
-                    before: Some(target),
-                    group: None,
-                    pin: Some(false),
-                },
-                window,
-                cx,
-            );
-            emit.send(
-                Msg::Store(Action::CreateGroup {
-                    tabs,
-                    name: String::new(),
-                }),
-                window,
-                cx,
-            );
-        }
-        crate::sidebar::strip_drag::StripSpot::IntoGroup(group) => {
-            if in_multi_split {
-                emit.send(
-                    Msg::Store(Action::RemoveFromSplit {
-                        tab: drop.tab.clone(),
-                    }),
-                    window,
-                    cx,
-                );
-            }
-            emit.send(
-                Msg::DropTab {
-                    tab: drop.tab,
-                    before: None,
-                    group: Some(group),
-                    pin: Some(false),
-                },
-                window,
-                cx,
-            );
-        }
-        crate::sidebar::strip_drag::StripSpot::Split(target, half) => {
-            let split_slot = drop.slots.iter().find_map(|s| match &s.kind {
-                crate::sidebar::strip_drag::SlotKind::Split {
-                    lead,
-                    panes,
-                    full,
-                    stacked,
-                } if lead == &target => Some((panes.clone(), *full, *stacked)),
-                _ => None,
-            });
-            match split_slot {
-                Some((_, true, _)) => {
-                    emit.send(
-                        Msg::Store(crate::content::split_view::maxed_out_toast(window_id)),
-                        window,
-                        cx,
-                    );
-                }
-                Some((panes, false, stacked)) => {
-                    let anchor = match half {
-                        crate::sidebar::drag::SplitHalf::Left => panes.first().cloned(),
-                        crate::sidebar::drag::SplitHalf::Right => panes.last().cloned(),
-                    };
-                    if let Some(anchor) = anchor {
-                        let side = match (half, stacked) {
-                            (crate::sidebar::drag::SplitHalf::Left, false) => {
-                                ardia_state::splits::SplitSide::Left
-                            }
-                            (crate::sidebar::drag::SplitHalf::Right, false) => {
-                                ardia_state::splits::SplitSide::Right
-                            }
-                            (crate::sidebar::drag::SplitHalf::Left, true) => {
-                                ardia_state::splits::SplitSide::Top
-                            }
-                            (crate::sidebar::drag::SplitHalf::Right, true) => {
-                                ardia_state::splits::SplitSide::Bottom
-                            }
-                        };
-                        emit.send(
-                            Msg::Store(Action::DropIntoSplit {
-                                tab: drop.tab,
-                                anchor,
-                                side,
-                            }),
-                            window,
-                            cx,
-                        );
-                    }
-                }
-                None => {
-                    let side = match half {
-                        crate::sidebar::drag::SplitHalf::Left => {
-                            ardia_state::splits::SplitSide::Left
-                        }
-                        crate::sidebar::drag::SplitHalf::Right => {
-                            ardia_state::splits::SplitSide::Right
-                        }
-                    };
-                    emit.send(
-                        Msg::Store(Action::DropIntoSplit {
-                            tab: drop.tab,
-                            anchor: target,
-                            side,
-                        }),
-                        window,
-                        cx,
-                    );
-                }
-            }
-        }
-    }
-    window.refresh();
-    true
-}
-
 fn strip_group_drop_ring(c: &Chrome, shown: f32) -> AnyElement {
     let tokens = crate::sidebar::row_look::tokens_of(c);
     crate::sidebar::tab_row::group_drop_surface(c, tab_radius())
@@ -1617,6 +1424,7 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let now = crate::sidebar::motion_clock::now();
     let split_look = crate::sidebar::strip_drag::split_preview(&c.window.id, &tab.id, width, now);
     let group_hold = crate::sidebar::strip_drag::group_preview(&c.window.id, &tab.id, now);
+    let inline = strip_drag::inline_tab_drop(&c.window.id, &tab.id);
     let drag_icon = if tab
         .pin
         .as_ref()
@@ -1630,7 +1438,8 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
     let row = press_handlers_in(c, tab, row, None, payload)
         .when_some(split_look.as_ref(), |this, look| {
             this.opacity(1.0 - look.shown)
-        });
+        })
+        .when(inline.is_some(), |this| this.opacity(0.0));
     let paint_active = active
         && !crate::sidebar::active_indicator::strip_gliding_to(c.window.id.as_str(), &tab.id);
     chip_shell(row_id("strip", tab.id.as_str()), width)
@@ -1647,6 +1456,14 @@ fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> An
         })
         .when_some(group_hold, |this, (shown, _)| {
             this.child(strip_group_drop_ring(c, shown))
+        })
+        .when_some(inline.as_ref(), |this, drop| {
+            this.child(
+                strip_tab_drop_preview(c, tab, width, drop, active)
+                    .absolute()
+                    .left_0()
+                    .top(px(ITEM_TOP)),
+            )
         })
         .into_any_element()
 }
@@ -2814,7 +2631,8 @@ impl Render for DockGhost {
         window: &mut gpui::Window,
         _: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let hidden = crate::sidebar::dock_drag::ghost_hidden(&self.window);
+        let hidden = crate::sidebar::dock_drag::ghost_hidden(&self.window)
+            || strip_drag::tab_drop_preview(&self.window_id).is_some();
         if crate::sidebar::dock_drag::active(&self.window) {
             window.request_animation_frame();
         }
@@ -3650,6 +3468,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let drag_geometry = DragGeometry {
         origin_x: frame.origin + left + dock_span(dock) - scrolled,
         strip_bottom,
+        viewport: (frame.origin + left, frame.origin + left + page_width),
         reduced_motion: still,
         default_width: layout.widths.chip,
     };
@@ -4250,6 +4069,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                     .opacity(glow),
             )
         })
+        .children(compact_tab_drop_preview(c))
         .into_any_element()
 }
 

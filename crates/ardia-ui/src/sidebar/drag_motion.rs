@@ -13,6 +13,7 @@ use crate::scale::px;
 use crate::sidebar::drag::{DropSpot, SplitHalf, with_drag};
 
 mod row_frames;
+pub(crate) mod tab_drop;
 
 pub use row_frames::{Lane, Metrics, RowFrame, ShownTops, group_tail, shown_top};
 
@@ -76,10 +77,6 @@ impl Slide {
 
     pub fn moving(&self, now: Instant) -> bool {
         self.progress(now) < 1.0
-    }
-
-    pub fn target_value(&self) -> f32 {
-        self.to
     }
 
     pub fn aim(&mut self, to: f32, now: Instant) -> bool {
@@ -803,6 +800,7 @@ pub fn retarget_later(window_key: &str, after: Duration, win: &mut Window, cx: &
 
 #[cfg(test)]
 mod tests {
+    use super::tab_drop::{TabDropDwell, TabDropZone, TabDropZones};
     use super::*;
 
     #[test]
@@ -1322,6 +1320,47 @@ mod tests {
             split_hit(&frames, None, Some(&gap), pointer(180.0, 91.0), m()),
             Some((TabId::from("a"), SplitHalf::Right))
         );
+    }
+
+    #[test]
+    fn tab_drop_highlights_match_the_three_hit_zones() {
+        let width = px(230.0);
+        let height = px(36.0);
+        let zones = TabDropZones::new(size(width, height), sidebar::ROW_FAVICON);
+        let group = TabDropZone::Group;
+        let left = TabDropZone::Split(SplitHalf::Left);
+        let right = TabDropZone::Split(SplitHalf::Right);
+        let y = height / 2.0;
+        for zone in [group, left, right] {
+            assert_eq!(zones.at(zones.bounds(zone).center()), Some(zone));
+        }
+        assert_eq!(zones.at(point(zones.bounds(group).right(), y)), Some(left));
+        assert_eq!(zones.at(point(zones.bounds(left).right(), y)), Some(right));
+        assert_eq!(zones.at(point(width / 2.0, px(2.0))), None);
+        assert_eq!(zones.at(point(width / 2.0, height - px(2.0))), None);
+        assert_eq!(
+            zones.bounds(left).size.width,
+            zones.bounds(right).size.width
+        );
+    }
+
+    #[test]
+    fn a_tab_drop_slide_reverses_from_its_current_position_and_respects_reduce_motion() {
+        let now = Instant::now();
+        let mut dwell = TabDropDwell::default();
+        dwell.aim_split(Some(SplitHalf::Right), now, false);
+        dwell.aim_split(Some(SplitHalf::Left), now, false);
+        let turn = now + Duration::from_millis(24);
+        let position = dwell.split_slide().unwrap().value(turn);
+        assert!(position > 0.0 && position < 1.0);
+        dwell.aim_split(Some(SplitHalf::Right), turn, false);
+        let reversed = dwell.split_slide().unwrap();
+        assert_eq!(reversed.value(turn), position);
+        assert!(reversed.value(turn + Duration::from_millis(24)) < position);
+        dwell.aim_split(Some(SplitHalf::Left), turn, true);
+        let snapped = dwell.split_slide().unwrap();
+        assert_eq!(snapped.value(turn), 1.0);
+        assert!(!snapped.moving(turn));
     }
 
     #[test]

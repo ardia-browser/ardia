@@ -163,6 +163,7 @@ impl ChromeLayout {
         if self.toolbar == full_height {
             return;
         }
+        let in_toolbar = self.lights_in_toolbar();
         let Some(center) = self.lights.as_mut() else {
             return;
         };
@@ -172,7 +173,7 @@ impl ChromeLayout {
                 let to_y = ardia_theme::layout::lights::TOP_STRIP_CENTER[1];
                 center[1] = from_y + (to_y - from_y) * self.morph.t;
             }
-        } else if self.lights_in_toolbar() {
+        } else if in_toolbar {
             center[1] = self.card.y + self.toolbar / 2.0;
         }
     }

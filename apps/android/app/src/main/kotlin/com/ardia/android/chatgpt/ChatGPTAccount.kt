@@ -236,11 +236,11 @@ class ChatGPTAccount(context: Context, private val secrets: ChatGPTSecrets = Cha
                 val raced = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
                     select<LoopbackRequest.Outcome?> {
                         server.outcome.onAwait { it }
-                        tooLong.onAwait { LoopbackRequest.Outcome.Incomplete }
+                        tooLong.onAwait { server.answerOr(ChatGPTFailure.SignInIncomplete) }
                         returned.cameBackEmpty.onAwait { null }
                     }
                 }
-                val outcome = raced ?: if (server.outcome.isCompleted) server.outcome.await() else throw ChatGPTFailure.Cancelled
+                val outcome = raced ?: server.answerOr(ChatGPTFailure.Cancelled)
                 return finish(outcome, authorization, endpoints, previousSubject)
             } finally {
                 returned.stop()

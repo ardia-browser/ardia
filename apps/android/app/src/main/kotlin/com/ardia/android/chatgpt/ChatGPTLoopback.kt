@@ -1,5 +1,6 @@
 package com.ardia.android.chatgpt
 
+import com.ardia.chatgpt.ChatGPTFailure
 import com.ardia.chatgpt.LoopbackRequest
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
@@ -24,6 +25,11 @@ class ChatGPTLoopback private constructor(private val socket: ServerSocket, priv
         expectedState = state
         this.savedClientId = savedClientId
         if (!acceptor.isAlive) acceptor.start()
+    }
+
+    suspend fun answerOr(failure: ChatGPTFailure): LoopbackRequest.Outcome {
+        outcome.completeExceptionally(failure)
+        return outcome.await()
     }
 
     fun stop() {

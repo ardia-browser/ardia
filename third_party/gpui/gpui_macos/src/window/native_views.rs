@@ -1310,6 +1310,7 @@ pub(super) struct Layout {
     pub(super) deferred_input: Option<crate::DeferredInput>,
     pub(super) traffic_light: Option<TrafficLightRequest>,
     idle: bool,
+    pub(super) answers_key: bool,
 }
 
 impl Layout {
@@ -1452,6 +1453,7 @@ impl super::deferred_presents::Supersedes for Layout {
             deferred_input: crate::DeferredInput::merge(self.deferred_input, older.deferred_input),
             traffic_light: TrafficLightRequest::newer(self.traffic_light, older.traffic_light),
             idle: self.idle && older.idle,
+            answers_key: self.answers_key || older.answers_key,
             ..self
         }
     }
@@ -1716,6 +1718,7 @@ pub(super) fn plan_layout(
         deferred_input: None,
         traffic_light: None,
         idle: false,
+        answers_key: false,
     }
 }
 

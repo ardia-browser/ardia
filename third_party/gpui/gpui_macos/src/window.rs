@@ -792,6 +792,7 @@ pub(crate) struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<SeenKeyEquivalent>,
+    key_awaits_frame: bool,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
     pub(crate) window_move_serial: u64,
@@ -2040,6 +2041,7 @@ impl MacWindow {
                 appearance_changed_callback: None,
                 input_handler: None,
                 last_key_equivalent: None,
+                key_awaits_frame: false,
                 last_left_mouse_down_event: None,
                 handed_window_move: None,
                 window_move_serial: 0,
@@ -2639,6 +2641,7 @@ impl MacWindow {
             crate::fast::anchored_popup::drawn(&this);
             this.unpresented_frames = 0;
             let needs_idle_park = this.note_idle_park_activity();
+            native_view_layout.answers_key = std::mem::take(&mut this.key_awaits_frame);
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
                 if let FrameSource::Metal(frames) = &this.frame_source {
@@ -5273,6 +5276,7 @@ extern "C" fn handle_key_event(
 
     match event {
         PlatformInput::KeyDown(key_down_event) => {
+            lock.key_awaits_frame = true;
             // For certain keystrokes, macOS will first dispatch a "key equivalent" event.
             // If that event isn't handled, it will then dispatch a "key down" event. GPUI
             // makes no distinction between these two types of events, so we need to ignore

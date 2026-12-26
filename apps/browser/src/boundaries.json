@@ -4095,6 +4095,26 @@
       "detected": false
     },
     {
+      "id": "phone-links:androidBundledChromium",
+      "source": "native",
+      "detected": false,
+      "guard": "Only regular HTTP and HTTPS tabs without serialized WebView state can enter the bundled Chromium preview. Private pages and provider-specific state stay on their own WebView paths.",
+      "checks": [
+        "packages/phone/android/src/main/java/com/ardia/browser/BundledTabs.kt#fun PageSetup.canUseBundledChromium",
+        "packages/phone/android/src/test/java/com/ardia/browser/BundledTabsTest.kt#fun onlyOrdinaryWebPagesWithoutProviderStateUseChromium"
+      ]
+    },
+    {
+      "id": "phone-links:androidVersionAddress",
+      "source": "native",
+      "detected": false,
+      "guard": "Only an unscoped address bar submission of ardia://version or chrome://version opens About Ardia locally. The comparison ignores case, surrounding whitespace and one trailing slash. It accepts no parameters, fragments or additional paths. External intents and page navigation have no access to this shortcut.",
+      "checks": [
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/SearchSheet.kt#fun isVersionAddress",
+        "apps/android/app/src/test/kotlin/com/ardia/android/ui/VersionAddressTest.kt#fun onlyExactUnscopedVersionAddressesOpenAbout"
+      ]
+    },
+    {
       "id": "phone-links:ardiaScheme",
       "source": "phone-other-app",
       "detected": false,

@@ -32,6 +32,7 @@ const BLACKSMITH_ALLOWED = {
     "linux-update-helper": "blacksmith-4vcpu-ubuntu-2404",
   },
   "android-release.yml": { release: "blacksmith-16vcpu-ubuntu-2404" },
+  "engine-android.yml": { chromium: "blacksmith-32vcpu-ubuntu-2404" },
   "engine-ci.yml": {
     "pr-tree": "blacksmith-32vcpu-ubuntu-2404",
     "pr-mac": "blacksmith-12vcpu-macos-27",

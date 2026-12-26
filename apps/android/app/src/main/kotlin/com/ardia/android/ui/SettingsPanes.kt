@@ -693,6 +693,10 @@ internal fun AboutPane(browser: Browser, syncOffered: Boolean, open: (SettingsPa
         }
     }
     if (AppUpdates.offered) AppUpdateGroup()
+    val provider = remember(browser.engine) { browser.engine.providerDetails() }
+    SettingsGroup(header = "Browser engine", footer = browser.engine.engineDescription) {
+        item { SettingsNavRow(browser.engine.name, detail = provider) }
+    }
     SettingsGroup(footer = if (syncOffered) "No accounts. Your data stays on your devices and in the sync folder you choose." else "No accounts. Your data stays on this phone.") {
         aboutLinks.forEach { (title, url, badge) ->
             val (vector, tint) = badge

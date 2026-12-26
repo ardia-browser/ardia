@@ -1,0 +1,67 @@
+--- a/content/shell/android/java/src/org/chromium/content_shell/ShellManager.java
++++ b/content/shell/android/java/src/org/chromium/content_shell/ShellManager.java
+@@ -83,4 +83,26 @@
+     }
+
++    public Shell openArdiaTab(String url) {
++        ThreadUtils.assertOnUiThread();
++        if (mActiveShell != null) {
++            mActiveShell.getWebContents().updateWebContentsVisibility(Visibility.HIDDEN);
++        }
++        ShellManagerJni.get().launchShell(url);
++        if (mActiveShell == null) throw new IllegalStateException("No Chromium tab");
++        mActiveShell.findViewById(R.id.toolbar).setVisibility(GONE);
++        return mActiveShell;
++    }
++
++    public void selectArdiaTab(Shell next) {
++        ThreadUtils.assertOnUiThread();
++        if (mActiveShell == next) return;
++        if (mActiveShell != null) {
++            mActiveShell.getWebContents().updateWebContentsVisibility(Visibility.HIDDEN);
++            removeShell(mActiveShell);
++        }
++        if (mContentViewRenderView == null) throw new IllegalStateException("No render surface");
++        showShell(next);
++    }
++
+     @SuppressWarnings("unused")
+     @CalledByNative
+--- a/content/shell/browser/shell.cc
++++ b/content/shell/browser/shell.cc
+@@ -365,9 +365,8 @@
+ #endif  // !BUILDFLAG(IS_ANDROID)
+
+-  WebContents* result = new_contents.get();
+-  CreateShell(
+-      std::move(new_contents), AdjustWindowSize(window_features.bounds.size()),
+-      !delay_popup_contents_delegate_for_testing_ /* should_set_delegate */);
+-  return result;
++  if (was_blocked) {
++    *was_blocked = true;
++  }
++  return nullptr;
+ }
+
+@@ -466,4 +465,7 @@
+     base::OnceCallback<void(content::NavigationHandle&)>
+         navigation_handle_callback) {
++  if (params.disposition != ui::mojom::WindowOpenDisposition::kCurrentTab) {
++    return nullptr;
++  }
+   WebContents* target = nullptr;
+   switch (params.disposition) {
+--- a/content/shell/android/java/src/org/chromium/content_shell/Shell.java
++++ b/content/shell/android/java/src/org/chromium/content_shell/Shell.java
+@@ -112,4 +112,5 @@
+             contentViewHolder.addView(
+                     contentViewRenderView,
++                    0,
+                     new FrameLayout.LayoutParams(
+                             FrameLayout.LayoutParams.MATCH_PARENT,
+@@ -295,4 +296,4 @@
+         mIsFullscreen = enterFullscreen;
+         LinearLayout toolBar = (LinearLayout) findViewById(R.id.toolbar);
+-        toolBar.setVisibility(enterFullscreen ? GONE : VISIBLE);
++        toolBar.setVisibility(GONE);
+     }

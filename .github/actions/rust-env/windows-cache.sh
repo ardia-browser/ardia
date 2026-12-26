@@ -20,12 +20,23 @@ if [[ $1 == fetch ]]; then
   parts=$(mktemp -d "$RUNNER_TEMP/cargo-copy.XXXXXXXX")
   trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$stage" "$parts"' EXIT
   copies="repos/$GITHUB_REPOSITORY/actions/artifacts"
-  copy=$(timeout 20 gh api "$copies?name=$ARTIFACT&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) // empty | "\(.id) \(.size_in_bytes)"' | tr -d '\r')
+  listed=$(timeout 20 gh api "$copies?name=$ARTIFACT&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | reverse | .[:5][] | "\(.id) \(.size_in_bytes) \(.workflow_run.id)"' | tr -d '\r')
+  copy=""
+  while read -r id bytes run; do
+    [[ -n $run ]] || continue
+    supplier=$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path | split("@")[0]) \(.event)"' | tr -d '\r') || supplier="unknown"
+    case "$supplier" in
+      ".github/workflows/windows.yml push"|".github/workflows/windows.yml workflow_dispatch")
+        copy=$id
+        size=$bytes
+        break ;;
+    esac
+    echo "Cargo cache copy: skipped artifact $id from run $run ($supplier)"
+  done <<< "$listed"
   if [[ -z $copy ]]; then
-    echo "Cargo cache copy: main has no $ARTIFACT"
+    echo "Cargo cache copy: main's windows.yml has no $ARTIFACT"
     exit 0
   fi
-  read -r copy size <<< "$copy"
   url=$(curl -fsS --max-time 20 -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "${GITHUB_API_URL:-https://api.github.com}/$copies/$copy/zip")
   chunk=$((size / 16 + 1))
   pids=()

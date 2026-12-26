@@ -130,10 +130,10 @@ impl<T: AsRawFd + Read> Read for Timed<'_, T> {
 
 impl<T: AsRawFd + Write> Write for Timed<'_, T> {
     fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+        self.wait(libc::POLLOUT)?;
         if self.over() {
             return Err(ErrorKind::TimedOut.into());
         }
-        self.wait(libc::POLLOUT)?;
         self.pipe.write(&from[..from.len().min(PIPE_ROOM)])
     }
 

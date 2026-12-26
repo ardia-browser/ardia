@@ -6738,6 +6738,7 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
     if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     if (!/let Ok\(requests\) = until_the_end_of\(io::stdin\(\), move \|\| end\(0\)\) else \{\s*std::process::exit\(126\);\s*\};\s*let served = args/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the helper watches for the end of Ardia before it opens the store");
+    if (!/self\.wait\(libc::POLLOUT\)\?;\s*if self\.over\(\) \{\s*return Err\(ErrorKind::TimedOut\.into\(\)\);\s*\}\s*self\.pipe\.write\(/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the clock is read right before each write, so nothing is sent after the limit");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;

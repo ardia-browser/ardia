@@ -98,7 +98,9 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   The release's `macos-tests` run on `blacksmith-6vcpu-macos-27`, except `signed`: `signed-carryover.test.mjs` skips itself
   anywhere but on GitHub's machines, so keep it in that suite.
   `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `pr-mac` and `main-mac` run on
-  `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
+  `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `win-arm64` `tree.sh package` + `publish.sh`, using
+  `AC_LOCK_ROOT=$dest/.locks` and `PACKAGE_WORK`, with `mac_tree.sh pack`), and `pr-tree` and `main-tree` on
+  `blacksmith-16vcpu-ubuntu-2404`.
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
   Each non-release Linux display smoke and install suite runs on its own 8-vCPU Blacksmith runner (Arm64 smokes on the Arm one).
   Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and

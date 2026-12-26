@@ -204,25 +204,21 @@ fn keep_distinct(bodies: &[&[&str]], leads: Vec<usize>) -> Vec<usize> {
         }
         let mut changed = false;
         for ids in by_short.values() {
-            for i in ids {
-                let others: Vec<usize> = ids
-                    .iter()
-                    .copied()
-                    .filter(|j| !compare_words(bodies[*i], bodies[*j]).is_eq())
-                    .collect();
-                if others.is_empty() {
-                    continue;
-                }
-                let lead = if round == COLLISION_ROUNDS {
-                    0
-                } else {
-                    others
-                        .iter()
-                        .map(|j| shared_lead(bodies[*i], bodies[*j]))
-                        .fold(out[*i], usize::min)
-                };
-                if lead != out[*i] {
-                    out[*i] = lead;
+            let first = bodies[ids[0]];
+            let common = ids[1..]
+                .iter()
+                .filter_map(|&i| {
+                    let lead = shared_lead(first, bodies[i]);
+                    (lead != first.len() || lead != bodies[i].len()).then_some(lead)
+                })
+                .min();
+            let Some(common) = common else {
+                continue;
+            };
+            let limit = if round == COLLISION_ROUNDS { 0 } else { common };
+            for &i in ids {
+                if out[i] > limit {
+                    out[i] = limit;
                     changed = true;
                 }
             }
@@ -399,6 +395,56 @@ mod tests {
         assert_eq!(get(&t, "a"), Some("How to debounce"));
         assert_eq!(get(&t, "b"), Some("How to debounce"));
         assert_eq!(get(&t, "c"), Some("Rust lifetimes"));
+    }
+
+    #[test]
+    fn repeated_topics_keep_their_distinguishing_words() {
+        let inputs: Vec<_> = (0..400)
+            .map(|i| {
+                let title = format!("W{} Topic{} - Site", i / 2, i % 2);
+                (TabId::new(i.to_string()), "site".to_owned(), title)
+            })
+            .collect();
+        let titles = short_titles_of(&inputs);
+        for (id, _, title) in inputs {
+            assert_eq!(titles[&id], title.trim_end_matches(" - Site"));
+        }
+    }
+
+    #[test]
+    fn collisions_drop_only_the_prefix_shared_by_the_whole_group() {
+        let mut bodies: [&[&str]; 4] = [
+            &["İ", "A", "One", "Topic"],
+            &["i\u{307}", "a", "one", "TOPIC"],
+            &["İ", "A", "Two", "Topic"],
+            &["İ", "B", "Topic"],
+        ];
+        for _ in 0..bodies.len() {
+            let leads = bodies.iter().map(|body| body.len() - 1).collect();
+            assert_eq!(keep_distinct(&bodies, leads), [1; 4]);
+            bodies.rotate_left(1);
+        }
+    }
+
+    #[test]
+    fn final_collision_round_restores_distinct_titles_but_leaves_duplicates_short() {
+        let bodies: [&[&str]; 7] = [
+            &["Root", "A", "X"],
+            &["Root", "B", "X"],
+            &["Root", "C", "A", "X"],
+            &["Root", "D", "C", "A", "X"],
+            &["Root", "E", "D", "C", "A", "X"],
+            &["İ", "Topic"],
+            &["i\u{307}", "TOPIC"],
+        ];
+        let leads = vec![2, 2, 2, 2, 2, 1, 1];
+        assert_eq!(keep_distinct(&bodies, leads), [1, 1, 1, 0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn collisions_with_a_prefix_title_never_shorten_it_further() {
+        let bodies: [&[&str]; 2] = [&["Topic"], &["Topic", "Topic", "Topic"]];
+        assert_eq!(keep_distinct(&bodies, vec![0, 2]), [0, 1]);
     }
 
     #[test]

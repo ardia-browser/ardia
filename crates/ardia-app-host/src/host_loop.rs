@@ -169,6 +169,27 @@ pub(crate) fn clipboard_write_refusal(json: &str) -> Option<String> {
         .map(Value::to_string)
 }
 
+const ROUNDS_PAGES: &str = "ArdiaShell.roundPageCorners";
+
+thread_local! {
+    static PAGE_CORNERS: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+fn rounds_pages(info: &str) -> bool {
+    serde_json::from_str::<Value>(info).is_ok_and(|info| {
+        info["capabilities"]
+            .as_array()
+            .is_some_and(|listed| listed.iter().any(|item| item == ROUNDS_PAGES))
+    })
+}
+
+unsafe extern "C" fn host_described(_context: *mut c_void, json: *const c_char) {
+    if !json.is_null() {
+        let info = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+        PAGE_CORNERS.set(Some(rounds_pages(&info)));
+    }
+}
+
 fn parse_tab_drop(json: &str) -> Option<(u64, f32, f32)> {
     let value: Value = serde_json::from_str(json).ok()?;
     if value.get("error").is_some() {
@@ -561,6 +582,17 @@ impl HostLoop for TableLoop {
         );
     }
 
+    fn rounds_page_corners(&self) -> bool {
+        if self.wayland_display.is_none() {
+            return false;
+        }
+        if PAGE_CORNERS.get().is_none() {
+            PAGE_CORNERS.set(Some(false));
+            self.call_host("host.info", "{}", 0, host_described);
+        }
+        PAGE_CORNERS.get() == Some(true)
+    }
+
     fn watch_native_views(&self, notice: Box<dyn FnMut(NativeViewNotice)>) {
         if self.stopped.get() || self.wayland_display.is_none() {
             return;
@@ -684,6 +716,21 @@ mod tests {
         assert!(notice_watch_ended(r#"{"error":"Ardia is quitting"}"#));
         assert!(notice_watch_ended(""));
         assert!(!notice_watch_ended(r#"{"page":"9","event":"gone"}"#));
+    }
+
+    #[test]
+    fn only_an_engine_that_says_it_rounds_pages_gets_them_at_the_windows_edge() {
+        assert!(rounds_pages(
+            r#"{"capabilities":["ArdiaShell.extensionWindows","ArdiaShell.roundPageCorners"]}"#
+        ));
+        for older in [
+            r#"{"capabilities":["ArdiaShell.extensionWindows"]}"#,
+            r#"{"capabilities":"ArdiaShell.roundPageCorners"}"#,
+            r#"{"error":"not started"}"#,
+            "",
+        ] {
+            assert!(!rounds_pages(older), "{older}");
+        }
     }
 
     #[test]

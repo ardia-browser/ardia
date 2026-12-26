@@ -343,6 +343,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
+  AddDefaultDisabledFeatures(command_line,
+                             ardia_win::launch_features::kApprovalDebugging);
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
   AddDiskCacheSizeSwitch(command_line);
   if (!command_line->HasSwitch("energy-saver-fps-limit")) {
@@ -904,6 +906,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               "CalculateNativeWinOcclusion");
   AddDefaultDisabledFeatures(command_line,
                              ardia_win::launch_features::kFrozenTabMemoryPoll);
+  AddDefaultDisabledFeatures(command_line,
+                             ardia_win::launch_features::kApprovalDebugging);
   AddDiskCacheSizeSwitch(command_line);
   if (!command_line->HasSwitch("energy-saver-fps-limit")) {
     command_line->AppendSwitchASCII("energy-saver-fps-limit", "9001");

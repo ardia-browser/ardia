@@ -33,6 +33,8 @@ mod incognito;
 mod little_extensions;
 mod new_tab;
 mod pane;
+mod site_tint;
+pub use site_tint::{chrome_site_tint, site_tint};
 mod trailing;
 
 use actions::toolbar_popover_button;
@@ -145,16 +147,7 @@ pub fn ink(c: &Chrome) -> ToolbarInk {
 
 pub fn ink_for(c: &Chrome, tab: Option<&Tab>) -> ToolbarInk {
     let p = c.p;
-    let site = tab
-        .filter(|tab| c.state.settings.extend_website_color && !tab.url.is_empty())
-        .and_then(|tab| {
-            if c.host.reader_status(&tab.id).active {
-                Some(crate::pages::reader::reader_ground(c.look.dark))
-            } else {
-                ardia_state::adaptive_dark::page_tint(c.state, tab, c.look.app_dark(c.state))
-            }
-        })
-        .filter(|color| color.a > 0.5);
+    let site = tab.and_then(|tab| chrome_site_tint(c, tab));
     match site {
         Some(color) => site_ink(color),
         None => ToolbarInk {
@@ -1586,7 +1579,8 @@ fn stock_pane_bar(
     };
     let upper = pane.row != PaneRow::Lower;
     let leading = upper && pane.left <= 0.5;
-    let mut sidebar_toggle = pane.row == PaneRow::Leading && c.state.settings.show_sidebar_button;
+    let mut sidebar_toggle =
+        pane.row == PaneRow::Leading && crate::sidebar::header::toggle_in_toolbar(c);
     let actions = feed.actions_of(&c.window.profile_id);
     let casting = !pane.in_split && tab.is_some_and(|tab| feed.casting.contains(&tab.id));
     let shown_actions = if pane.in_split { 0 } else { actions.len() };
@@ -1679,7 +1673,8 @@ fn stock_pane_bar(
     let targets = edge_motion::EdgeTargets {
         reserve: plan.trailing.field_right,
         docks: trailing::dock_panel_edges(c).len(),
-        update: update_fit.is_some() && !(tabs_shown && c.state.sidebar_shown(window_id)),
+        update: update_fit.is_some()
+            && (c.layout.top_bar() || !(tabs_shown && c.state.sidebar_shown(window_id))),
         incognito: shows_incognito_badge(c, pane.owns_incognito),
     };
     let edge = match leading {
@@ -1692,6 +1687,9 @@ fn stock_pane_bar(
     let update = update_fit
         .filter(|_| edge.update > 0.0)
         .and_then(|fit| crate::sidebar::update_button::update_button_shown(c, fit, edge.update));
+    let (downloads_presence, downloads_slot) =
+        site_tint::top_bar_downloads(c, leading && c.layout.top_bar() && !folded);
+    plan.field_width = (plan.field_width - downloads_slot).max(0.0);
     let update_room = update_fit.filter(|_| update.is_some()).map(|fit| {
         let slot = crate::sidebar::update_button::slot(c, fit) * edge.update;
         plan.field_width -= slot;
@@ -1874,6 +1872,30 @@ fn stock_pane_bar(
     if edge.moving {
         controls = controls.child(crate::sidebar::tab_row::frame_pump());
     }
+    if let Some((shown, running)) = downloads_presence {
+        let update_end =
+            update_room.map_or(0.0, |(_, room)| room + crate::sidebar::update_button::GAP);
+        let left = plan.field_left + plan.field_width + update_end;
+        controls = controls
+            .child(crate::sidebar::strip_motion::frame_driver(running))
+            .when(shown > 0.0, |controls| {
+                controls.child(
+                    div()
+                        .debug_selector(|| "toolbar-downloads".into())
+                        .absolute()
+                        .left(px(left))
+                        .top(px(row.center - crate::sidebar::header::DOWNLOADS_SIZE / 2.0))
+                        .child(crate::sidebar::header_room::downloads_slot(
+                            crate::sidebar::header::downloads_button(
+                                c,
+                                crate::popovers::downloads::ButtonSpot::Toolbar,
+                            ),
+                            shown,
+                            downloads_slot / shown,
+                        )),
+                )
+            });
+    }
     if let (Some(button), Some((left, room))) = (update, update_room) {
         controls = controls.child(
             div()
@@ -1911,17 +1933,20 @@ fn stock_pane_bar(
             focused: pane.focused,
             body: controls.into_any_element(),
         })
-        .when(tab.is_some_and(|t| !t.url.is_empty()), |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(DIVIDER))
-                    .bg(bar.ink.divider),
-            )
-        })
+        .when(
+            !c.layout.top_bar() && tab.is_some_and(|t| !t.url.is_empty()),
+            |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(DIVIDER))
+                        .bg(bar.ink.divider),
+                )
+            },
+        )
         .into_any_element()
 }
 
@@ -2054,12 +2079,13 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
                 .filter(|(_, rect)| rect.y <= 0.5)
                 .filter_map(|(id, rect)| {
                     let tab = c.state.tab(id.as_str())?;
+                    let (left, width) = c.layout.pane_bar_span(rect);
                     Some(pane_bar(
                         c,
                         PaneBar {
                             tab: Some(tab),
-                            left: rect.x,
-                            width: rect.w,
+                            left,
+                            width,
                             row: if lead.as_ref() == Some(&id) {
                                 PaneRow::Leading
                             } else {

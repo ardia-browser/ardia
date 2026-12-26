@@ -59,7 +59,7 @@ fn page_px(points: f32) -> gpui::Pixels {
 fn pane_corners<E: Styled>(element: E, c: &Chrome) -> E {
     let corner = px(c.layout.frame.radius);
     let element = element.rounded_bl(corner).rounded_br(corner);
-    if c.layout.toolbar > 0.0 {
+    if c.layout.toolbar > 0.0 && !c.layout.top_bar() {
         element
     } else {
         element.rounded_tl(corner).rounded_tr(corner)

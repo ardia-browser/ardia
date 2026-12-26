@@ -267,6 +267,7 @@ fn build_sections(
 ) -> Sections {
     let tabs = state.view_tabs(window, profile);
     let pinned_members = groups::pinned_group_members(&state.groups);
+    let tiles_as_rows = state.sidebar_rail_shown(window);
     let mut tiles = Vec::new();
     let mut pinned = Vec::new();
     let mut live_folder_tabs = Vec::new();
@@ -279,6 +280,9 @@ fn build_sections(
             None if pinned_members.contains(&tab.id) => pinned.push(tab),
             None => unpinned.push(tab),
         }
+    }
+    if tiles_as_rows {
+        pinned.splice(0..0, std::mem::take(&mut tiles));
     }
     Sections {
         pinned: build(state, &pinned),
@@ -338,6 +342,12 @@ pub(super) struct FoldedRows<'a> {
 
 impl<'a> FoldedRows<'a> {
     pub(super) fn new(state: &BrowserState, window: &str, group: &'a TabGroup) -> Self {
+        if state.collapses_to_rail(window) {
+            return Self {
+                active: None,
+                shown: &[],
+            };
+        }
         Self {
             active: page_active(state, window, group),
             shown: group.shown_tab_ids.as_deref().unwrap_or_default(),
@@ -554,6 +564,138 @@ mod tests {
         let pinned = shared_sections(&world.state, first.as_str());
         assert_ne!(pinned.structural_generation, after.structural_generation);
         assert_eq!(pinned.tiles[0].id, id);
+    }
+
+    #[test]
+    fn the_icon_rail_lists_top_apps_then_pinned_then_other_tabs_in_sidebar_order() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let first = world.state.window(window.as_str()).unwrap().tab_ids[0].clone();
+        let tile = tab(&mut world, &window, "https://tile.example");
+        let pinned = tab(&mut world, &window, "https://pinned.example");
+        let grouped = tab(&mut world, &window, "https://grouped.example");
+        let last = tab(&mut world, &window, "https://last.example");
+        world.act(Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(TabPin::TILE),
+        });
+        world.act(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(TabPin::Row),
+        });
+        world.act(Action::CreateGroup {
+            tabs: vec![grouped.clone()],
+            name: "G".into(),
+        });
+        let built = sections(&world.state, window.as_str());
+        let rail = crate::sidebar::icon_rail::RailTabs::of(&built);
+        let ordered = built.ordered_tabs();
+        assert_eq!(
+            rail.ids(),
+            ordered
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            rail.tiles.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            [&tile]
+        );
+        assert_eq!(
+            rail.pinned
+                .iter()
+                .flat_map(crate::sidebar::icon_rail::RailEntry::tabs)
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>(),
+            std::slice::from_ref(&pinned)
+        );
+        for id in [&first, &grouped, &last] {
+            assert!(
+                rail.unpinned
+                    .iter()
+                    .flat_map(crate::sidebar::icon_rail::RailEntry::tabs)
+                    .any(|t| t.id == *id),
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folded_group_keeps_the_current_tab_only_outside_the_icon_layout() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let inside = tab(&mut world, &window, "https://inside.example");
+        world.act(Action::CreateGroup {
+            tabs: vec![inside.clone()],
+            name: "G".into(),
+        });
+        let group = world.state.group_of(inside.as_str()).unwrap().id.clone();
+        world.act(Action::UpdateGroup {
+            group,
+            patch: GroupPatch {
+                collapsed: Some(true),
+                ..GroupPatch::default()
+            },
+        });
+        world.act(Action::ActivateTab { tab: inside });
+        let folded_height = |state: &BrowserState| {
+            sections(state, window.as_str())
+                .unpinned
+                .iter()
+                .find(|entry| matches!(entry, Entry::Group { .. }))
+                .map(|entry| entry_height(state, window.as_str(), entry))
+                .unwrap()
+        };
+        let header_only = ardia_theme::layout::sidebar::GROUP_BORDER * 2.0
+            + ardia_theme::layout::sidebar::row_height();
+        assert!(folded_height(&world.state) > header_only);
+        world.act(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("collapsedTabs", "icons"),
+            from_sync: false,
+        });
+        assert_eq!(folded_height(&world.state), header_only);
+    }
+
+    #[test]
+    fn top_apps_list_as_the_first_pinned_rows_only_while_the_rail_shows() {
+        let mut world = World::new();
+        let window = world.window("https://a.example");
+        let tile = tab(&mut world, &window, "https://tile.example");
+        let pinned = tab(&mut world, &window, "https://pinned.example");
+        world.act(Action::SetPin {
+            tab: pinned.clone(),
+            pin: Some(TabPin::Row),
+        });
+        world.act(Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(TabPin::TILE),
+        });
+        world.act(Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("collapsedTabs", "icons"),
+            from_sync: false,
+        });
+        let pinned_ids = |sections: &Sections| -> Vec<TabId> {
+            sections.pinned.iter().flat_map(Entry::tab_ids).collect()
+        };
+        let open = shared_sections(&world.state, window.as_str());
+        assert_eq!(
+            open.tiles.iter().map(|t| &t.id).collect::<Vec<_>>(),
+            [&tile]
+        );
+        assert_eq!(pinned_ids(&open), std::slice::from_ref(&pinned));
+        world.act(Action::ToggleSidebar {
+            window: window.clone(),
+        });
+        let beside_rail = shared_sections(&world.state, window.as_str());
+        assert!(beside_rail.tiles.is_empty());
+        assert_eq!(pinned_ids(&beside_rail), [tile, pinned]);
+        world.act(Action::ToggleSidebar {
+            window: window.clone(),
+        });
+        assert_eq!(
+            shared_sections(&world.state, window.as_str()).tiles.len(),
+            1
+        );
     }
 
     #[test]

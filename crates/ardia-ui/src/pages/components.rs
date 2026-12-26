@@ -488,7 +488,7 @@ impl Render for Gallery {
                     .child(row().flex_nowrap().child(sections)),
             );
         let frame_radius = self.layout.frame.radius;
-        let top_radius = if self.layout.toolbar > 0.0 {
+        let top_radius = if self.layout.toolbar > 0.0 && !self.layout.top_bar() {
             0.0
         } else {
             frame_radius

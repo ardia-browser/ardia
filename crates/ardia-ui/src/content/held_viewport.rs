@@ -229,7 +229,10 @@ pub(crate) struct HeldPageSpans([(f32, f32); 3]);
 
 impl HeldPageSpans {
     pub(crate) fn new(card: Rect, uw: f32) -> Self {
-        Self([(0.0, uw), (card.x, card.w), (0.0, uw)])
+        Self::beside_rail(card, uw, 0.0)
+    }
+    pub(crate) fn beside_rail(card: Rect, uw: f32, shift: f32) -> Self {
+        Self([(shift, uw), (card.x, card.w), (shift, uw)])
     }
     pub(crate) fn undocked_width(self) -> f32 {
         self.0[0].1

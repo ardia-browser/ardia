@@ -18,6 +18,8 @@ use crate::primitives::controls::spinner;
 use crate::primitives::{favicon::render_favicon, tokens::space};
 use crate::window::chrome::{Chrome, tab_title};
 
+pub use super::slot_corners::{SlotCorners, page_corners};
+
 #[derive(Default)]
 struct Measured {
     frames: Vec<(TabId, Rect)>,
@@ -801,23 +803,6 @@ fn device_frame(bounds: Bounds<Pixels>, scale: f32) -> Option<Rect> {
     (frame.is_valid() && frame.width > 0.0 && frame.height > 0.0).then_some(frame)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SlotCorners {
-    pub top: f32,
-    pub bottom: f32,
-}
-
-impl SlotCorners {
-    pub fn native(&self) -> gpui::Corners<gpui::Pixels> {
-        gpui::Corners {
-            top_left: px(self.top),
-            top_right: px(self.top),
-            bottom_right: px(self.bottom),
-            bottom_left: px(self.bottom),
-        }
-    }
-}
-
 pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
     let p: &Palette = c.p;
     let loading = tab.live.loading;
@@ -826,8 +811,7 @@ pub fn placeholder(c: &Chrome, tab: &Tab, corners: SlotCorners) -> AnyElement {
         .debug_selector(|| "web-placeholder".into())
         .size_full()
         .relative()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
+        .map(|this| corners.shape(this))
         .continuous_corners()
         .bg(p.card)
         .overflow_hidden()
@@ -927,15 +911,7 @@ pub(crate) fn web_slot(
     if let Some(internal) = crate::pages::InternalPage::of(&tab.url)
         .and_then(|internal| crate::pages::internal_page(c, tab, &internal))
     {
-        return crate::primitives::plugin_surface::rounded_clip_frame(
-            gpui::Corners {
-                top_left: corners.top,
-                top_right: corners.top,
-                bottom_left: corners.bottom,
-                bottom_right: corners.bottom,
-            },
-            internal,
-        );
+        return crate::primitives::plugin_surface::rounded_clip_frame(corners.radii(), internal);
     }
     let Some(page) = page else {
         let page = placeholder(c, tab, corners);
@@ -950,11 +926,7 @@ pub(crate) fn web_slot(
             page
         };
     };
-    let frame = div()
-        .size_full()
-        .rounded_t(px(corners.top))
-        .rounded_b(px(corners.bottom))
-        .overflow_hidden();
+    let frame = corners.shape(div().size_full()).overflow_hidden();
     if let (Some(devtools), Some(layout)) = (&devtools, devtools_layout)
         && layout.devtools.width > 0.0
         && layout.devtools.height > 0.0

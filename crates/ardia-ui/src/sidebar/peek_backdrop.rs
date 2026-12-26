@@ -174,6 +174,7 @@ pub struct FloatingCard {
     pub keep_active: bool,
     pub painted: Option<PanelFallback>,
     pub elevation: f32,
+    pub flush: bool,
 }
 
 pub fn floating_card(
@@ -190,6 +191,7 @@ pub fn floating_card(
         keep_active,
         painted,
         elevation,
+        flush,
     } = card;
     let elevation = elevation.clamp(0.0, 1.0);
     let radius = radius * elevation;
@@ -200,17 +202,21 @@ pub fn floating_card(
         .child(crate::content::web_slot::page_hole(radius))
         .shadow(raised_shadow(look, elevation))
         .shadow_outside_only()
-        .child(
-            div().absolute().inset_0().opacity(elevation).child(
-                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
-                    .circular_corners()
-                    .sidebar_tint(look.glass)
-                    .keep_active(keep_active)
-                    .painted(painted),
-            ),
-        )
+        .when(!flush, |this| {
+            this.child(
+                div().absolute().inset_0().opacity(elevation).child(
+                    SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+                        .circular_corners()
+                        .sidebar_tint(look.glass)
+                        .keep_active(keep_active)
+                        .painted(painted),
+                ),
+            )
+        })
         .child(body)
-        .child(raised_rim(look, radius, elevation))
+        .when(!flush, |this| {
+            this.child(raised_rim(look, radius, elevation))
+        })
 }
 
 pub const UNMEASURED_HEIGHT: f32 = 120.0;

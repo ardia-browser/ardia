@@ -254,6 +254,19 @@
   "synced": true
  },
  {
+  "key": "collapsedTabs",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "hidden",
+    "icons"
+   ]
+  },
+  "default": "hidden",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "hideToolbarWhileScrolling",
   "schema": {
    "type": "boolean"

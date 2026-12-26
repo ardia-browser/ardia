@@ -25,6 +25,8 @@ use crate::window::page_overlays::HistoryDirection;
 
 mod downloads_button;
 mod press_to_drag;
+mod rail_toggle;
+pub use rail_toggle::{downloads_in_footer, toggle_beside_lights, toggle_in_toolbar};
 pub mod window_menu;
 
 pub use crate::sidebar::header_room::indicator_room;
@@ -94,10 +96,6 @@ pub fn indicator_shape(room: f32, text_width: f32, wanted: bool) -> IndicatorSha
     } else {
         IndicatorShape::Icon
     }
-}
-
-pub fn downloads_in_footer(c: &Chrome) -> bool {
-    c.layout.sidebar_shows_address() || header_actions_crowded(c)
 }
 
 fn header_menu_room(c: &Chrome) -> f32 {
@@ -911,7 +909,8 @@ pub fn header(c: &Chrome) -> AnyElement {
     let update = actions_here
         .then(|| crate::sidebar::update_button::update_button(c, fit))
         .flatten();
-    let room = buttons_room - sides * update_slot(fit);
+    let (toggle, toggle_room) = rail_toggle::beside_lights(c);
+    let room = buttons_room - sides * update_slot(fit) - toggle_room;
     let leading = if centred {
         centred_leading(
             if actions_here {
@@ -947,7 +946,7 @@ pub fn header(c: &Chrome) -> AnyElement {
                     .child(update),
             )
         })
-        .children(downloads.into_iter().flatten())
+        .children(downloads.into_iter().flatten().chain(toggle))
         .when(header_menu(c), |this| {
             this.child(
                 div()

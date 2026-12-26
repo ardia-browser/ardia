@@ -1294,6 +1294,7 @@ impl LittleArdiaWindowView {
             layout: ardia_state::model::EffectiveLayout::Sidebar,
             inset,
             sidebar_width: 0.0,
+            rail: 0.0,
             trailing: false,
             dock: 0.0,
             peek: 0.0,
@@ -1351,11 +1352,7 @@ impl LittleArdiaWindowView {
                     window,
                     cx,
                 );
-                let shape = SlotCorners {
-                    top: card_top_radius,
-                    bottom: card_bottom_radius,
-                }
-                .native();
+                let shape = SlotCorners::round(card_top_radius, card_bottom_radius).native();
                 let scale = crate::scale::current();
                 let dt_size = [card.w * scale, card.h * scale];
                 let dt_layout = devtools
@@ -1478,10 +1475,7 @@ impl LittleArdiaWindowView {
                 page,
                 devtools,
                 dt_layout,
-                SlotCorners {
-                    top: card_top_radius,
-                    bottom: card_bottom_radius,
-                },
+                SlotCorners::round(card_top_radius, card_bottom_radius),
                 page_slots.as_ref(),
             ),
             None => div().into_any_element(),

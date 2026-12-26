@@ -270,7 +270,7 @@ fn pick(
     }
 }
 
-fn menu(
+pub(crate) fn menu(
     c: &Chrome,
     tab: &Tab,
 ) -> impl Fn(&MouseDownEvent, &mut gpui::Window, &mut gpui::App) + 'static {

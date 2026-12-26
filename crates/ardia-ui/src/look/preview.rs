@@ -1,4 +1,5 @@
-use ardia_theme::{LookSource, ProfileColor, Theme};
+use ardia_state::BrowserState;
+use ardia_theme::{LookSource, ProfileColor, RgbaColor, Theme};
 use gpui::Hsla;
 
 use super::Look;
@@ -55,6 +56,14 @@ impl Look {
             theme,
             false,
         )));
+    }
+
+    pub(crate) fn on_site_ground(&self, state: &BrowserState, ground: RgbaColor) -> Look {
+        Look::painted(
+            state,
+            self.key.clone(),
+            self.theme.on_ground(ground).sidebar_ink(),
+        )
     }
 
     pub fn profile_accent(&self) -> Hsla {

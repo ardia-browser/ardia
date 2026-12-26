@@ -553,6 +553,7 @@ pub fn place(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonSpot {
     Strip,
+    Toolbar,
     Header,
     Footer,
 }
@@ -561,6 +562,8 @@ impl ButtonSpot {
     pub fn of(layout: &crate::window::layout::ChromeLayout, footer: bool) -> ButtonSpot {
         if layout.strip.is_some() || layout.strip_hidden() {
             ButtonSpot::Strip
+        } else if layout.top_bar() {
+            ButtonSpot::Toolbar
         } else if footer {
             ButtonSpot::Footer
         } else {
@@ -571,6 +574,7 @@ impl ButtonSpot {
     pub fn anchor(self) -> &'static str {
         match self {
             ButtonSpot::Strip => "downloads-button:strip",
+            ButtonSpot::Toolbar => "downloads-button:toolbar",
             ButtonSpot::Header => "downloads-button:header",
             ButtonSpot::Footer => "downloads-button:footer",
         }
@@ -606,6 +610,9 @@ pub(crate) fn button_rect_in(
             size,
             size,
         ));
+    }
+    if layout.top_bar() {
+        return Some(layout.top_bar_end(size, HEADER_RIGHT));
     }
     let sidebar = layout.shown_sidebar()?;
     if footer {
@@ -656,7 +663,7 @@ pub fn placement_for(c: &Chrome) -> Placement {
     let placed = place(
         (c.layout.width, c.layout.height),
         button_rect(c),
-        c.layout.strip.is_some(),
+        c.layout.strip.is_some() || c.layout.top_bar(),
         c.state.sidebar_side(c.window.id.as_str()) == ardia_state::model::SidebarSide::Right,
         c.layout.strip.is_none() && crate::sidebar::header::downloads_in_footer(c),
     );
@@ -1418,6 +1425,7 @@ mod tests {
             layout,
             inset: 8.0,
             sidebar_width: 190.0,
+            rail: 0.0,
             trailing: false,
             dock: 0.0,
             peek: 1.0,

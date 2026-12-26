@@ -1,7 +1,9 @@
 mod address;
 mod corners;
 mod docked_sidebar;
+mod rail;
 mod traffic_lights;
+pub use rail::{ToolbarSpan, peek_travel};
 pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
@@ -55,6 +57,7 @@ pub struct LayoutInput {
     pub layout: EffectiveLayout,
     pub inset: f32,
     pub sidebar_width: f32,
+    pub rail: f32,
     pub trailing: bool,
     pub dock: f32,
     pub peek: f32,
@@ -78,6 +81,7 @@ pub struct ChromeLayout {
     pub frame: PageFrame,
     pub sidebar: Option<Rect>,
     pub sidebar_width: f32,
+    pub rail: Option<Rect>,
     pub trailing: bool,
     pub sidebar_field: bool,
     pub header: f32,
@@ -100,16 +104,21 @@ pub struct ChromeLayout {
     pub sidebar_clip: Option<Rect>,
     pub float_morph: f32,
     pub float_peek: f32,
+    pub toolbar_span: ToolbarSpan,
+    pub page_side: f32,
+    pub side_top: f32,
+    pub side_shift: f32,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
 
 impl ChromeLayout {
     pub fn page(&self) -> Rect {
+        let lead = if self.trailing { 0.0 } else { self.page_side };
         Rect::new(
-            self.card.x,
+            self.card.x + lead,
             self.card.y + self.toolbar,
-            self.card.w,
+            (self.card.w - self.page_side).max(0.0),
             (self.card.h - self.toolbar).max(0.0),
         )
     }
@@ -217,41 +226,6 @@ impl ChromeLayout {
         )
     }
 
-    pub fn resting_peek(&self) -> Rect {
-        resting_peek(
-            self.frame,
-            self.width,
-            self.height,
-            self.sidebar_width,
-            self.trailing,
-        )
-    }
-
-    pub fn peek_shown(&self) -> f32 {
-        let Some(peek) = self.peek else {
-            return 0.0;
-        };
-        if self.float_morph > 0.0 {
-            return 1.0 + (self.float_peek - 1.0) * self.float_morph;
-        }
-        let rest = self.resting_peek().x;
-        let travel = peek.w + PEEK_OVERRUN;
-        if travel <= 0.0 {
-            return 1.0;
-        }
-        (1.0 - (peek.x - rest).abs() / travel).clamp(0.0, 1.0)
-    }
-
-    pub fn floating_band(&self) -> Option<Rect> {
-        let peek = self.peek?;
-        Some(if self.trailing {
-            let left = peek.x.min(self.width);
-            Rect::new(left, 0.0, (self.width - left).max(0.0), self.height)
-        } else {
-            Rect::new(0.0, 0.0, peek.right().max(0.0), self.height)
-        })
-    }
-
     pub fn shown_sidebar(&self) -> Option<Rect> {
         self.sidebar.or(self.peek)
     }
@@ -267,22 +241,6 @@ impl ChromeLayout {
     pub fn shows_strip_peek(&self, page_full_screen: bool) -> bool {
         self.layout == EffectiveLayout::TopStrip && self.strip.is_none() && !page_full_screen
     }
-}
-
-fn resting_peek(
-    frame: PageFrame,
-    width: f32,
-    height: f32,
-    sidebar_width: f32,
-    trailing: bool,
-) -> Rect {
-    let inset = frame.inset;
-    let x = if trailing {
-        width - inset - sidebar_width
-    } else {
-        inset
-    };
-    Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
 }
 
 fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {
@@ -353,6 +311,7 @@ pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLa
         LayoutInput {
             inset: 0.0,
             dock: 0.0,
+            rail: 0.0,
             page_full_screen: false,
             ..input
         },
@@ -430,6 +389,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             frame,
             sidebar: None,
             sidebar_width,
+            rail: None,
             trailing: false,
             sidebar_field,
             header,
@@ -468,22 +428,39 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             sidebar_clip: None,
             float_morph: 0.0,
             float_peek: 0.0,
+            toolbar_span: ToolbarSpan::Card,
+            page_side: 0.0,
+            side_top: 0.0,
+            side_shift: 0.0,
         };
     }
     let dock = ease(input.dock);
     let peek = ease(input.peek);
-    let docked_left = frame.card_left_at(dock, sidebar_width);
+    let rail_width = input.rail.max(0.0);
+    let top_bar = rail_width > 0.0 && input.layout == EffectiveLayout::Sidebar;
+    let side_shift = if top_bar { inset } else { 0.0 };
+    let docked_left = side_shift + frame.card_left_beside_rail(dock, sidebar_width, rail_width);
+    let collapsed_left = side_shift + frame.collapsed_card_left(rail_width);
+    let rail = (dock < 1.0)
+        .then(|| rail::rail_rect(input.trailing, width, height, rail_width))
+        .flatten();
     let (card_x, card_right) = if input.trailing {
         (inset, width - docked_left)
     } else {
         (docked_left, width - inset)
     };
-    let card = Rect::new(
+    let page_card = Rect::new(
         card_x,
         inset,
         (card_right - card_x).max(0.0),
         height - 2.0 * inset,
     );
+    let (header, first_row_top) = if top_bar {
+        (0.0, sidebar::PINNED_TOP - sidebar::HEADER)
+    } else {
+        (header, first_row_top)
+    };
+    let (card, page_side) = rail::top_bar_card(top_bar, page_card, inset, width, input.trailing);
     let lights_center = if arc {
         lights::ARC_CENTER
     } else {
@@ -507,17 +484,18 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         .or(peek_rect.filter(|_| peek >= 1.0))
         .map(|rect| {
             let edge = if input.trailing { rect.x } else { rect.right() };
+            let reserved = if top_bar { 0.0 } else { sidebar::HEADER };
             Rect::new(
                 edge - RESIZE_HANDLE / 2.0,
-                rect.y + sidebar::HEADER,
+                rect.y + reserved,
                 RESIZE_HANDLE,
-                (rect.h - sidebar::HEADER).max(0.0),
+                (rect.h - reserved).max(0.0),
             )
         });
     let reachable_spot =
         light_spot.filter(|spot| spot[0] > -lights::REACH && spot[0] < width + lights::REACH);
     let visible_lights = traffic_lights::placement(input, lights_center, reachable_spot);
-    let on_screen_spot = reachable_spot.filter(|spot| {
+    let on_screen_spot = reachable_spot.filter(|_| !top_bar).filter(|spot| {
         crate::window::caption_buttons::controls_on_screen(
             *spot,
             width,
@@ -530,7 +508,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             window_frame,
         )
     });
-    ChromeLayout {
+    let mut out = ChromeLayout {
         layout: input.layout,
         width,
         height,
@@ -539,13 +517,22 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         frame,
         sidebar: sidebar_rect,
         sidebar_width,
+        rail,
         trailing: input.trailing,
         sidebar_field,
         header,
         first_row_top,
         card,
         unreserved_card: card,
-        held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
+        held: HeldPageSpans::beside_rail(
+            page_card,
+            (width - inset - collapsed_left).max(0.0),
+            if input.trailing {
+                0.0
+            } else {
+                collapsed_left - inset
+            },
+        ),
         toolbar_place,
         toolbar,
         toolbar_row: toolbar,
@@ -571,7 +558,14 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         sidebar_clip,
         float_morph: if peek_rect.is_some() { float } else { 0.0 },
         float_peek,
-    }
+        toolbar_span: ToolbarSpan::of(top_bar),
+        page_side,
+        side_top: 0.0,
+        side_shift: 0.0,
+    };
+    out.shift_sides_inward(side_shift);
+    out.seat_sides_below_toolbar();
+    out
 }
 
 pub fn little_ardia_layout(width: f32, height: f32, inset: f32) -> (Rect, [f32; 2]) {
@@ -718,6 +712,7 @@ mod fixtures {
                 layout,
                 inset: 9.0,
                 sidebar_width: 236.0,
+                rail: 0.0,
                 trailing: false,
                 dock: 0.0,
                 peek: 0.0,
@@ -959,6 +954,217 @@ mod tests {
         hidden.peek = 0.0001;
         let tucked = chrome_layout(hidden);
         assert!(tucked.peek.expect("a peek").right() < 0.0);
+    }
+
+    #[test]
+    fn the_top_bar_page_rounds_every_corner_on_either_side() {
+        let mut collapsed = input(EffectiveLayout::Sidebar, 9.0);
+        collapsed.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        collapsed.dock = 0.0;
+        for trailing in [false, true] {
+            collapsed.trailing = trailing;
+            let layout = chrome_layout(collapsed);
+            let radii = crate::content::web_slot::page_corners(&layout).radii();
+            let radius = layout.page_corner_radius();
+            assert!(radius > 0.0);
+            assert_eq!(
+                (radii.top_left, radii.top_right),
+                (radius, radius),
+                "{trailing}"
+            );
+            assert_eq!((radii.bottom_left, radii.bottom_right), (radius, radius));
+        }
+        let mut arc = input(EffectiveLayout::ArcSidebar, 9.0);
+        arc.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        let layout = chrome_layout(arc);
+        let radii = crate::content::web_slot::page_corners(&layout).radii();
+        assert_eq!(radii.top_left, radii.top_right);
+    }
+
+    #[test]
+    fn split_pane_bars_sit_over_their_own_pages_and_fill_the_top_bar() {
+        for trailing in [false, true] {
+            let mut top_bar = input(EffectiveLayout::Sidebar, 9.0);
+            top_bar.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+            top_bar.trailing = trailing;
+            top_bar.dock = 0.0;
+            let layout = chrome_layout(top_bar);
+            let (page, card) = (layout.page(), layout.card);
+            let half = page.w / 2.0;
+            let (lead, lead_w) = layout.pane_bar_span(Rect::new(0.0, 0.0, half - 4.0, page.h));
+            let (next, next_w) =
+                layout.pane_bar_span(Rect::new(half + 4.0, 0.0, half - 4.0, page.h));
+            assert_eq!(lead, 0.0, "{trailing}");
+            assert_eq!(card.x + next, page.x + half + 4.0, "{trailing}");
+            assert_eq!(next + next_w, card.w, "{trailing}");
+            assert_eq!(card.x + lead + lead_w, page.x + half - 4.0, "{trailing}");
+            let mut railless = top_bar;
+            railless.rail = 0.0;
+            let plain = chrome_layout(railless);
+            let pane = Rect::new(120.0, 0.0, 200.0, 300.0);
+            assert_eq!(plain.pane_bar_span(pane), (pane.x, pane.w));
+        }
+    }
+
+    #[test]
+    fn the_top_bar_keeps_the_window_controls_out_of_the_sidebar_below_it() {
+        for trailing in [false, true] {
+            for (dock, peek) in [(1.0, 0.0), (0.0, 1.0), (0.5, 0.0)] {
+                let mut top_bar = input(EffectiveLayout::Sidebar, 9.0);
+                top_bar.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+                top_bar.trailing = trailing;
+                top_bar.dock = dock;
+                top_bar.peek = peek;
+                let layout = chrome_layout(top_bar);
+                assert!(layout.top_bar());
+                assert_eq!(layout.controls, None, "{trailing} {dock} {peek}");
+                assert_eq!(
+                    crate::window::caption_buttons::Spot::of(&layout),
+                    crate::window::caption_buttons::Spot::BareToolbar
+                );
+                let mut railless = top_bar;
+                railless.rail = 0.0;
+                railless.dock = 1.0;
+                assert!(chrome_layout(railless).controls.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn a_collapsed_sidebar_leaves_the_rail_beside_the_page_on_either_side() {
+        let rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        for layout in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+            let top_bar = layout == EffectiveLayout::Sidebar;
+            for inset in [0.0, 4.0, 9.0, 12.0] {
+                let mut collapsed = input(layout, inset);
+                collapsed.rail = rail;
+                collapsed.dock = 0.0;
+                let leading = chrome_layout(collapsed);
+                let frame = PageFrame::concentric(inset, WINDOW_CORNER_RADIUS);
+                let rest = frame.docked_card_left(rail).max(inset);
+                let side_top = if top_bar {
+                    leading.card.y + leading.toolbar
+                } else {
+                    0.0
+                };
+                let shift = if top_bar { inset } else { 0.0 };
+                assert_eq!(leading.top_bar(), top_bar);
+                assert_eq!(
+                    leading.rail,
+                    Some(Rect::new(shift, side_top, rail, 949.0 - side_top))
+                );
+                assert_eq!(leading.page().x, rest + shift, "{layout:?} inset {inset}");
+                assert_eq!(leading.page().right(), 1512.0 - inset);
+                assert_eq!(leading.card.x, if top_bar { inset } else { rest });
+                assert_eq!(leading.sidebar, None);
+                assert_eq!(leading.held.undocked_width(), leading.page().w);
+                collapsed.trailing = true;
+                let trailing = chrome_layout(collapsed);
+                assert_eq!(
+                    trailing.rail,
+                    Some(Rect::new(
+                        1512.0 - rail - shift,
+                        side_top,
+                        rail,
+                        949.0 - side_top
+                    ))
+                );
+                assert_eq!(trailing.page().x, inset);
+                assert_eq!(trailing.page().right(), 1512.0 - rest - shift);
+                collapsed.trailing = false;
+                let mut last = leading.page().x;
+                for step in 1..=20 {
+                    collapsed.dock = step as f32 / 20.0;
+                    let sliding = chrome_layout(collapsed);
+                    assert!(sliding.page().x >= last - 0.001, "step {step}");
+                    last = sliding.page().x;
+                }
+                collapsed.dock = 1.0;
+                let docked = chrome_layout(collapsed);
+                assert_eq!(docked.rail, None);
+                assert_eq!(docked.page().x, frame.docked_card_left(190.0) + shift);
+                if top_bar {
+                    assert_eq!(docked.sidebar.map(|rect| rect.y), Some(side_top));
+                    assert_eq!(docked.card.x, inset);
+                } else {
+                    let without = chrome_layout(LayoutInput {
+                        rail: 0.0,
+                        ..collapsed
+                    });
+                    assert_eq!(docked.card, without.card);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_peek_beside_the_rail_widens_from_the_rail_edge_and_lands_on_the_row_favicons() {
+        for trailing in [false, true] {
+            a_peek_beside_the_rail_lands_on_the_row_favicons_on(trailing);
+        }
+    }
+
+    fn a_peek_beside_the_rail_lands_on_the_row_favicons_on(trailing: bool) {
+        let rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        let mut collapsed = input(EffectiveLayout::Sidebar, 9.0);
+        collapsed.rail = rail;
+        collapsed.trailing = trailing;
+        collapsed.dock = 0.0;
+        assert!(!chrome_layout(collapsed).rail_handed_over());
+        collapsed.peek = 0.0001;
+        let opening = chrome_layout(collapsed);
+        assert!(opening.rail_handed_over());
+        let (rest, shown) = opening.peek_unveiled().expect("unveiled beside the rail");
+        assert!((shown.w - rail).abs() < 0.1);
+        let rail_rect = opening.rail.expect("a rail");
+        assert_eq!(
+            rail_rect.x,
+            if trailing {
+                opening.width - 9.0 - rail
+            } else {
+                9.0
+            }
+        );
+        assert!(
+            (rest.x + ardia_theme::layout::SIDEBAR_RAIL_TO_ROW_FAVICON - rail_rect.x).abs() < 0.1
+        );
+        assert!(rest.x <= shown.x && rest.right() >= shown.right());
+        let rail_favicon = rail_rect.x + rail / 2.0;
+        let row_favicon = rest.x
+            + ardia_theme::layout::sidebar::INSET
+            + ardia_theme::layout::sidebar::ROW_CONTENT_LEFT
+            + ardia_theme::layout::sidebar::ROW_FAVICON / 2.0;
+        assert!((rail_favicon - row_favicon).abs() < 0.1);
+        collapsed.peek = 1.0;
+        let open = chrome_layout(collapsed);
+        let (rest, shown) = open.peek_unveiled().expect("unveiled beside the rail");
+        assert_eq!(rest, open.resting_peek());
+        assert_eq!(shown, rest);
+    }
+
+    #[test]
+    fn tabs_across_the_top_and_a_full_screen_page_never_show_the_rail() {
+        let mut strip = input(EffectiveLayout::TopStrip, 9.0);
+        strip.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        strip.dock = 0.0;
+        assert_eq!(chrome_layout(strip).rail, None);
+        let mut page = input(EffectiveLayout::Sidebar, 9.0);
+        page.rail = ardia_theme::layout::SIDEBAR_RAIL_WIDTH;
+        page.dock = 0.0;
+        page.page_full_screen = true;
+        let full = chrome_layout(page);
+        assert_eq!(full.rail, None);
+        assert_eq!(full.card.x, 0.0);
+        for trailing in [false, true] {
+            for peek in [0.25, 1.0] {
+                let mut railed = page;
+                railed.trailing = trailing;
+                railed.peek = peek;
+                let mut bare = railed;
+                bare.rail = 0.0;
+                assert_eq!(chrome_layout(railed).peek, chrome_layout(bare).peek);
+            }
+        }
     }
 
     #[test]

@@ -2789,6 +2789,7 @@ mod tests {
             layout: kind,
             inset: 9.0,
             sidebar_width: 236.0,
+            rail: 0.0,
             trailing: false,
             dock: 1.0,
             peek: 0.0,

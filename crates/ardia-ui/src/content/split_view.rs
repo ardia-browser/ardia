@@ -1286,7 +1286,7 @@ fn card_drop_targets(c: &Chrome, panes: Vec<(TabId, Rect)>) -> AnyElement {
     let focus = panes
         .iter()
         .find(|(id, _)| panes.len() > 1 && c.is_active(id))
-        .map(|(_, pane)| focus_ring(c, frame, area, *pane));
+        .map(|(tab, pane)| focus_ring(c, frame, area, tab, *pane));
     PaneDropTargets {
         frame,
         focus,
@@ -1304,11 +1304,11 @@ fn card_drop_targets(c: &Chrome, panes: Vec<(TabId, Rect)>) -> AnyElement {
     .into_any_element()
 }
 
-fn focus_ring(c: &Chrome, frame: PaneFrame, area: Rect, pane: Rect) -> AnyElement {
+fn focus_ring(c: &Chrome, frame: PaneFrame, area: Rect, tab: &TabId, pane: Rect) -> AnyElement {
     let ring = crate::primitives::theme_bridge::hsla(c.look.theme.power_up_hue());
-    let (ring_width, outset) = focus_ring_metrics(c.layout.frame.split_gap, frame.framed);
     let drop = crate::sidebar::tab_strip::peek_drop(&c.window.id, c.layout);
     let pane = Rect::new(pane.x, pane.y + drop, pane.w, pane.h - drop);
+    let ((ring_width, outset), pane) = crate::window::top_bar::split_ring(c, frame, tab, pane);
     let ring_box = Rect::new(
         pane.x - outset,
         pane.y - outset,

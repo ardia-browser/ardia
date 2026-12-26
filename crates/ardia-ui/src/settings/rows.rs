@@ -1044,7 +1044,7 @@ pub const ROWS: &[Row] = &[
     row("appearance.hideToolbarWhileScrolling", Appearance, "Toolbar", "Shrink toolbar while scrolling", Toggle("hideToolbarWhileScrolling"))
         .says("Scrolling down shrinks the toolbar to a thin strip.")
         .keys("hide toolbar auto hide toolbar toolbar hides address bar hides collapse compact scroll shrink shrinking")
-        .when(When::StandardLayout, "Turn off Minimalism mode to use this"),
+        .when(When::ToolbarAddress, "Put the address in the toolbar and turn off Minimalism mode"),
     row("appearance.showFullUrl", Appearance, "Toolbar", "Show full address", Toggle("showFullUrl"))
         .says("Shows the path as well as the site. Point at the address to see it any time.")
         .keys("address url https full url address bar path query")
@@ -1531,6 +1531,51 @@ mod tests {
             assert!(!setting.explained, "{id}");
             assert!(matches(setting, query), "{query}");
         }
+    }
+
+    #[test]
+    fn shrink_toolbar_while_scrolling_shows_and_hints_like_compact_toolbar() {
+        use ardia_state::model::TabLayout::{Sidebar, Top};
+        use ardia_state::settings::AddressBar;
+        let compact = row("appearance.compactToolbar");
+        let shrink = row("appearance.hideToolbarWhileScrolling");
+        for (global, in_window, address_bar, minimalism_mode, shown) in [
+            (Sidebar, None, AddressBar::Toolbar, false, true),
+            (Sidebar, None, AddressBar::Sidebar, false, false),
+            (Sidebar, None, AddressBar::Toolbar, true, false),
+            (Top, None, AddressBar::Sidebar, false, true),
+            (Top, None, AddressBar::Toolbar, true, false),
+            (Sidebar, Some(Top), AddressBar::Sidebar, false, true),
+            (Top, Some(Sidebar), AddressBar::Sidebar, false, false),
+            (Top, Some(Sidebar), AddressBar::Toolbar, false, true),
+        ] {
+            let settings = Settings {
+                tab_layout: global,
+                address_bar,
+                minimalism_mode,
+                ..Settings::default()
+            };
+            let window = System {
+                top_tabs: in_window.map(|layout| layout == Top),
+                ..System::default()
+            };
+            let case =
+                format!("{global:?} {in_window:?} {address_bar:?} minimalism={minimalism_mode}");
+            for setting in [compact, shrink] {
+                assert_eq!(
+                    setting.shown_in(&settings, &window),
+                    shown,
+                    "{} {case}",
+                    setting.id
+                );
+                assert!(
+                    setting.searchable_in(&settings, &window),
+                    "{} {case}",
+                    setting.id
+                );
+            }
+        }
+        assert_eq!(shrink.needs, compact.needs);
     }
 
     #[test]

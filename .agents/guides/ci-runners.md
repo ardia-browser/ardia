@@ -72,9 +72,9 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-pgo.yml` `build` (Linux and Windows x64 cross-builds need the Chromium sticky disk), `engine-seed-tree.yml` `chunk`, `engine-series-base.yml` `pack-linux` |
 | `blacksmith-16vcpu-ubuntu-2404` | `mobile-core.yml` `android` (with an empty Cargo cache it ended after 450 s on 4 vCPUs, 301 s on 8 and 216 s on 16, #16357), `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to `blacksmith-4vcpu-ubuntu-2404`; costs the same as 8 vCPU only while it stays under 60 s), `linux.yml` `gpui-x64` (x64) for releases only (`inputs.version != ''`), `android-release.yml` `release` |
 | `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-arm64` whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
-| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --ci` (the default runner) and `--runner ubuntu`, `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI), `linux.yml` `gpui-verify` (X11 and Wayland smokes, one runner each) and `gpui-install` (one runner per deb, RPM and Flatpak suite), `deploy.yml` `docs` and `dashboard`, `deploy-site.yml` `build` |
+| `blacksmith-8vcpu-ubuntu-2404` | `scripts/agent/run --ci` (the default runner) and `--runner ubuntu`, `linux.yml` `gpui-x64` (all unversioned x64 `ci-package` builds with sticky disk, including full CI), `deploy.yml` `docs` and `dashboard`, `deploy-site.yml` `build` |
 | `blacksmith-8vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-verify-arm64` (X11 and Wayland smokes, one runner each) |
-| `blacksmith-4vcpu-ubuntu-2404` | `gpui.yml` `linux-test` shards, `linux-engine-fixtures.yml` `checks`, `kani.yml` `prove`, `rust.yml`'s Linux test jobs, `mobile-core.yml` `rust` and `android-engine`, `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
+| `blacksmith-4vcpu-ubuntu-2404` | `linux.yml` `gpui-verify` (X11 and Wayland smokes, one runner each) and `gpui-install` (one runner per deb, RPM and Flatpak suite), which start with the build and wait for it, `gpui.yml` `linux-test` shards, `linux-engine-fixtures.yml` `checks`, `kani.yml` `prove`, `rust.yml`'s Linux test jobs, `mobile-core.yml` `rust` and `android-engine`, `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `scripts/agent/run --runner windows` (the same commands took 17 to 50 minutes on four-core `windows-latest`) |
 | `blacksmith-16vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles the Windows GPUI tests and runs them in place, GUI harnesses included), `windows.yml` `gpui-x64-build` (a run without installers also assembles and smoke tests the app here; full runs and releases do that on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
@@ -92,7 +92,7 @@ runners, while `lint` and `windows-lint` run on 4-vCPU Blacksmith runners with s
 (`use_mold` in `rust-env`, which installs it with the dev packages) and keep their caches on Blacksmith instead of
 GitHub's repository cache. `linux.yml` links through `cargo-zigbuild`'s zig, so it keeps lld.
 
-`linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on 8-vCPU Blacksmith machines (#16255): on GitHub's 4 vCPUs
+`linux.yml` `gpui-verify`, `gpui-verify-arm64` and `gpui-install` run on Blacksmith (#16255): on GitHub's 4 vCPUs
 they took 77–223 seconds after the build and decided the workflow's wall clock. Their `actions/cache` entries live in
 Blacksmith's cache and only `main` saves them, so the first runs after a key change are cold: 245 seconds for a full x64 run,
 with about 60 of them in each display smoke's packages and uBlock Origin seed. The versioned release jobs on GitHub's runners
@@ -100,10 +100,12 @@ don't see those entries. `release-rpm-install` saves none of its own, so it down
 8 vCPUs: 16 built the same commit in 82 seconds against 72. `Linux GPUI scripts` stays on `ubuntu-24.04` because it runs
 beside the build and ends before verification does.
 
-`gpui-verify-arm64` starts with `gpui-arm64` instead of after it: it installs packages and fetches the engine while the app
-compiles, then waits for that build's upload. The arm64 build runs only when its engine table changes, so its verify caches are
-usually cold and the overlap hides them. `gpui-verify` (x64) runs far more often and still starts after its build, because two
-idle 8-vCPU runners would cost more than they save there. The fast arm64 build also runs the compiler frontend
+`gpui-verify`, `gpui-install` and `gpui-verify-arm64` start with their build instead of after it (#17254, #17374): each sets
+itself up while the app compiles, then waits for the upload. The wait polls the artifact service, as `windows.yml` does, so it
+spends no REST budget, and a failed build uploads a marker that ends it at once. The x64 checks have 4 vCPUs, at half the
+8-vCPU rate, because they are paid for while they wait. `gpui-waits` records what the main thread waits on, on a free
+`ubuntu-24.04` runner of its own. Don't fold it back into `gpui-verify`: beside the smoke test, a busy machine makes threads
+late, and late threads are what it lists. It only prints, so it never fails a run. The fast arm64 build also runs the compiler frontend
 on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
 seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
 recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.

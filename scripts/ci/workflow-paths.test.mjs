@@ -996,7 +996,8 @@ test("sticky disk readers discard overlays before post actions and only writers 
       assert.ok(matched(triggerPaths(text, "pull_request"), script), file);
     }
     for (const id of ids) {
-      const { steps, env } = jobs[id];
+      const { env } = jobs[id];
+      const steps = jobs[id].steps.filter((step) => !step.if?.includes("!success()"));
       const [reader, writer] = steps.filter(step => step.uses?.startsWith("useblacksmith/stickydisk@"));
       assert.equal(reader.with.commit, "false");
       assert.equal(reader.id, "sticky_reader");
@@ -1516,18 +1517,9 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
   assert.match(jobs["gpui-x64"].if, /inputs\.cpu != 'arm64'/);
   assert.ok(jobs["gpui-arm64"].if.includes("(inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true'))"));
-  assert.equal(jobs["gpui-verify"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
-  assert.equal(jobs["gpui-install"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-verify"]["runs-on"], "blacksmith-4vcpu-ubuntu-2404");
+  assert.equal(jobs["gpui-install"]["runs-on"], "blacksmith-4vcpu-ubuntu-2404");
   assert.equal(jobs["gpui-verify-arm64"]["runs-on"], "blacksmith-8vcpu-ubuntu-2404-arm");
-  for (const [id, build, prerequisites] of [
-    ["gpui-verify", "gpui-x64", ["gate", "identity"]],
-    ["gpui-install", "gpui-x64", ["gate", "identity"]],
-  ]) {
-    assert.deepEqual(jobs[id].needs, [...prerequisites, build], id);
-    assert.ok(jobs[id].if.includes(`needs.${build}.result == 'success'`), id);
-  }
-  assert.deepEqual(jobs["gpui-verify-arm64"].needs, ["gate", "identity"], "the arm64 verify runners set up while the app compiles");
-  assert.equal(jobs["gpui-verify-arm64"].permissions.actions, "read");
   const verifies = (inputs, outputs) => new Function("needs", "inputs", `return ${jobs["gpui-verify-arm64"].if.slice(3, -2).replace("!cancelled()", "true")}`)(
     { gate: { result: "skipped", outputs: {} }, identity: { result: "success", outputs: { package_build: "true", arm64_build: "false", ...outputs } } }, { cpu: "", version: "", ...inputs });
   assert.equal(verifies({}, {}), false);
@@ -1563,35 +1555,6 @@ test("only the fast arm64 build runs the compiler frontend on threads, and its d
   for (const other of [["1", "x64", "false"], ["0", "arm64", "false"], ["0", "arm64", "true"]]) assert.equal(wrapper(...other), "none", other.join());
   const compiler = spawnSync(join(REPO, "scripts/linux/rustc-threads.sh"), ["sh", "-c", 'echo "$RUSTC_BOOTSTRAP $*"', "rustc", "--crate-name", "ardia_ui"], { encoding: "utf8" });
   assert.equal(compiler.stdout.trim(), "1 --crate-name ardia_ui -Zthreads=8");
-});
-
-test("the arm64 verify runners take only the binaries of the build beside them and stop when it fails", (t) => {
-  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify-arm64"];
-  const at = (match) => steps.findIndex(match);
-  const wait = at((step) => step.name === "Wait for the binaries of a build that is still running");
-  assert.equal(steps[wait].if, "env.CPU == 'arm64'");
-  assert.equal(at((step) => step.uses?.startsWith("actions/download-artifact@")), wait + 1);
-  for (const id of ["runtime-start", "ubo", "engine-cache", "prep"]) assert.ok(at((step) => step.id === id) < wait, `${id} runs while the app compiles`);
-  assert.ok(at((step) => step.id === "ci-package") > wait);
-  const dir = mkdtempSync(join(tmpdir(), "linux-bins-wait-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const mock = `
-    sleep() { echo waited; SECONDS=$((SECONDS + 600)); }
-    gh() {
-      if [[ $2 == *artifacts* ]]; then echo "$BUILT"; else printf '%s\\t%s\\n' "$STATE" 2026-01-02T00:00:00Z; fi
-    }
-  `;
-  const run = (STATE, BUILT) => {
-    const result = spawnSync("bash", ["-c", mock + steps[wait].run], {
-      encoding: "utf8", timeout: 10000, env: { ...process.env, STATE, BUILT, CPU: "arm64", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "1" },
-    });
-    return [result.status, result.stdout.split("waited").length - 1];
-  };
-  assert.deepEqual(run("running", "2026-01-02T00:02:00Z"), [0, 0], "an upload of this build is enough");
-  assert.deepEqual(run("success", "2026-01-01T00:00:00Z"), [0, 0], "a re-run of verify alone reuses the finished build");
-  assert.deepEqual(run("running", "2026-01-01T00:00:00Z"), [1, 3], "an earlier attempt's upload is not this build");
-  assert.deepEqual(run("running", ""), [1, 3]);
-  for (const state of ["failure", "cancelled", "timed_out"]) assert.deepEqual(run(state, ""), [1, 0], state);
 });
 
 test("a release candidate that lost a Linux package ends red, a real release may go on without it", (t) => {
@@ -2550,13 +2513,13 @@ test("Linux verifies each recorded display independently and keeps both failure 
   assert.deepEqual(jobs["gpui-verify-arm64"].strategy, strategy);
   assert.equal(strategy["fail-fast"], false);
   assert.deepEqual(strategy.matrix.include, [{ display: "X11", suffix: "" }, { display: "Wayland", suffix: "-wayland" }]);
-  assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "smoke-gpui-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}");
+  assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "${{ env.ONLY_WAITS == 'true' && 'main-thread-waits' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}");
   const appimageRestore = steps.find((step) => step.id === "appimage-cache");
   assert.equal(appimageRestore.if, "matrix.display == 'Wayland'");
   const appimageSave = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with?.path === "~/.cache/ardia-appimage");
   assert.match(appimageSave.if, /matrix\.display == 'Wayland'/);
   const pkgStep = steps.find((step) => step.id === "ci-package");
-  assert.match(pkgStep.run, /if \[ "\$\{\{ matrix\.display \}\}" = Wayland \]; then\s+args\+=\(--appimage /);
+  assert.match(pkgStep.run, /if \[ "\$\{\{ matrix\.display \}\}" = Wayland \] && \[ "\$\{ONLY_WAITS:-\}" != true \]; then\s+args\+=\(--appimage /);
   const smoke = steps.find((step) => step.id === "smoke");
   assert.equal(smoke.env.SMOKE_DISPLAY, "${{ matrix.display }}");
   for (const { display } of strategy.matrix.include) {
@@ -3016,7 +2979,7 @@ test("desktop sparse checkout retries are bounded and preserve each job's failur
 
 test("Linux parallel checkout bounds slow transfers and stalled promisor connections", () => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
-  for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-verify-arm64", "gpui-install",
+  for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-waits", "gpui-verify-arm64", "gpui-install",
     "release-packages-x64", "release-packages-arm64", "release-flatpak-x64", "release-flatpak-arm64"]) {
     const { steps } = jobs[id];
     const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
@@ -3042,7 +3005,7 @@ test("Linux verify and install checkouts include engine key inputs, packaging, s
     "scripts/linux/flathub/zypak-bus-wait.patch", "scripts/linux/rpm/test-repo-build.sh", "scripts/linux/install-test-deps.sh", "scripts/linux/prepare-install-tools.sh",
     "scripts/linux/deb-install-test.sh", "scripts/linux/rpm-install-test.sh", "scripts/linux/flatpak-install-test.sh", "scripts/linux/quit-hang-report.sh",
   ];
-  for (const id of ["gpui-install", "gpui-verify", "gpui-verify-arm64"]) {
+  for (const id of ["gpui-install", "gpui-verify", "gpui-waits", "gpui-verify-arm64"]) {
     assert.equal(checkout(id).filter, "blob:none");
     assert.equal(checkout(id)["fetch-depth"], 1);
     const required = [...inputs, "version.env", "apps/cli/install.sh", "engine/engine-key.py", "scripts/linux/fetch-engine.sh",
@@ -4466,8 +4429,7 @@ test("Windows main push narrows arm64 builds to ARM64-impacting paths", async ()
 test("main-thread waits are recorded on pushes to main and when the recorder changes, not on every pull request", async () => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
   const depth = jobs.identity.steps.find((step) => step.id === "depth").with.script;
-  const step = jobs["gpui-verify"].steps.find((one) => one.name?.startsWith("Main-thread waits ("));
-  assert.match(step.if, /needs\.identity\.outputs\.main_thread_waits == 'true'/);
+  assert.match(jobs["gpui-waits"].if, /needs\.identity\.outputs\.main_thread_waits == 'true'/);
   assert.equal(jobs.identity.outputs.main_thread_waits, "${{ steps.depth.outputs.main_thread_waits }}");
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const decide = async (eventName, changed, { labels = [], draft = false, broken = false } = {}) => {
@@ -6234,6 +6196,7 @@ test("Linux engine cache keys depend on the matched TSV row digest rather than t
     "release-flatpak-x64",
     "release-flatpak-arm64",
     "gpui-verify",
+    "gpui-waits",
     "gpui-verify-arm64",
     "gpui-install",
   ];

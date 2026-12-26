@@ -146,6 +146,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      started: ${{ steps.started.outputs.at }}
       version: ${{ steps.identity.outputs.version }}
       build: ${{ steps.identity.outputs.build }}
       full: ${{ steps.depth.outputs.full }}
@@ -155,6 +156,8 @@ jobs:
       main_thread_waits: ${{ steps.depth.outputs.main_thread_waits }}
       engine_history: ${{ steps.engine-history.outputs.keys }}
     steps:
+      - id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -563,6 +566,16 @@ jobs:
       - name: Discard local sticky disk writes
         if: always() && steps.sticky_reader.outcome == 'success'
         run: scripts/ci/gpui-linux-sticky.sh discard "$STICKY_ROOT"
+      - name: Tell the waiting runners that the build failed
+        id: build-failed
+        if: ${{ !success() }}
+        run: echo "$GITHUB_JOB" > "$RUNNER_TEMP/build-failed.txt"
+      - if: ${{ !success() && steps.build-failed.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-${{ env.CPU }}-build-failed-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build-failed.txt
+          retention-days: 1
 
   gpui-arm64:
     name: Linux GPUI (arm64)
@@ -1270,10 +1283,10 @@ jobs:
             suffix: ""
           - display: Wayland
             suffix: -wayland
-    needs: [gate, identity, gpui-x64]
-    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 45
+    needs: [gate, identity]
+    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
@@ -1417,32 +1430,6 @@ jobs:
             echo "has_wayland=$has_wayland"
           } >> "$GITHUB_OUTPUT"
           echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
-      - name: Wait for the binaries of a build that is still running
-        if: env.CPU == 'arm64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          state="" started="" polls=0
-          until (( SECONDS >= 1800 )); do
-            built=$(gh api "$run/artifacts?name=linux-ci-bins-$CPU" --jq '.artifacts[0].created_at // ""') || built=""
-            if [[ -n "$built" ]] || (( polls++ % 5 == 0 )); then
-              job=$(gh api "$run/jobs?filter=latest&per_page=100" --jq "[.jobs[] | select(.name == \"Linux GPUI ($CPU)\")][0] | [.conclusion // \"running\", .started_at // \"\"] | @tsv") || job=""
-              IFS=$'\t' read -r state started <<<"$job" || true
-            fi
-            case "$state" in
-              success) exit 0 ;;
-              running | "") ;;
-              *) echo "::error::Linux GPUI ($CPU) ended with $state, so there is nothing to verify"; exit 1 ;;
-            esac
-            if [[ -n "$built" && -n "$started" && ! "$built" < "$started" ]]; then exit 0; fi
-            sleep 3
-          done
-          echo "::error::Linux GPUI ($CPU) uploaded no binaries in 30 minutes"
-          exit 1
-      - *download_bins
-      - *extract_bins
       - name: Wait for runtime and display tools
         if: ${{ !cancelled() && steps.runtime-start.outcome == 'success' }}
         run: |
@@ -1468,7 +1455,46 @@ jobs:
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
           chrome: ${{ steps.prep.outputs.engine_dir }}/chrome
-          save: ${{ steps.ubo.outputs.cache_hit != 'true' && matrix.display == 'X11' }}
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' && matrix.display == 'X11' && env.ONLY_WAITS != 'true' }}
+      - &await_bins
+        name: Wait for the build's binaries
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          BINS: linux-ci-bins-${{ env.CPU }}
+          BUILD_FAILED: linux-${{ env.CPU }}-build-failed-${{ github.run_attempt }}
+          BUILT_SINCE: ${{ needs.identity.outputs.started }}
+          WAIT_MINUTES: "45"
+        with:
+          script: |
+            const token = process.env.ACTIONS_RUNTIME_TOKEN;
+            const { scp } = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+            const [, run, job] = scp.split(" ").find((scope) => scope.startsWith("Actions.Results:")).split(":");
+            const url = new URL("/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts", process.env.ACTIONS_RESULTS_URL);
+            const request = {
+              method: "POST",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify({ workflow_run_backend_id: run, workflow_job_run_backend_id: job }),
+            };
+            const deadline = Date.now() + Number(process.env.WAIT_MINUTES) * 60000;
+            for (;;) {
+              try {
+                const response = await fetch(url, { ...request, signal: AbortSignal.timeout(10000) });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const artifacts = (await response.json()).artifacts ?? [];
+                if (artifacts.some(({ name }) => name === process.env.BUILD_FAILED)) return core.setFailed("The build failed, so there is nothing to test. See its job.");
+                const created = (artifact) => Date.parse(artifact.created_at ?? artifact.createdAt);
+                const anyAttempt = process.env.BUILD_FAILED.replace(/\d+$/, "");
+                const lastFailure = Math.max(0, ...artifacts.filter(({ name }) => name.startsWith(anyAttempt)).map(created));
+                const usable = (artifact) => created(artifact) >= Date.parse(process.env.BUILT_SINCE) && created(artifact) > lastFailure;
+                if (artifacts.some((artifact) => artifact.name === process.env.BINS && usable(artifact))) return;
+              } catch (error) {
+                core.info(`Could not list this run's artifacts: ${error.message}`);
+              }
+              if (Date.now() >= deadline) return core.setFailed(`${process.env.BINS} didn't arrive in ${process.env.WAIT_MINUTES} minutes. If its build passed over a day ago, re-run all jobs.`);
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+      - *download_bins
+      - *extract_bins
       - name: Package Linux GPUI (CI)
         id: ci-package
         run: |
@@ -1484,7 +1510,7 @@ jobs:
             --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
             --fast
           )
-          if [ "${{ matrix.display }}" = Wayland ]; then
+          if [ "${{ matrix.display }}" = Wayland ] && [ "${ONLY_WAITS:-}" != true ]; then
             args+=(--appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage")
           fi
           if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then
@@ -1493,7 +1519,7 @@ jobs:
           timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
       - name: Smoke ${{ matrix.display }}
         id: smoke
-        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' && env.ONLY_WAITS != 'true' }}
         timeout-minutes: 40
         env:
           SMOKE_DISPLAY: ${{ matrix.display }}
@@ -1655,7 +1681,7 @@ jobs:
           fi
           exit "$failed"
       - name: Main-thread waits (${{ matrix.display }}, prints only)
-        if: ${{ success() && needs.identity.outputs.main_thread_waits == 'true' && env.CPU == 'x64' && steps.prep.outputs.has_loader == 'true' && (matrix.display == 'X11' || steps.prep.outputs.has_wayland == 'true') }}
+        if: ${{ success() && env.ONLY_WAITS == 'true' && steps.prep.outputs.has_loader == 'true' && (matrix.display == 'X11' || steps.prep.outputs.has_wayland == 'true') }}
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -1665,19 +1691,20 @@ jobs:
           kind=$(tr '[:upper:]' '[:lower:]' <<<"${{ matrix.display }}")
           export HOME="$RUNNER_TEMP/$kind-home"
           unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
-          scripts/linux/main-thread-waits.sh --display "$kind" --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" \
+          mkdir -m 700 "$HOME"
+          scripts/linux/main-thread-waits.sh --warm --display "$kind" --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" \
             --app-library "$RUNNER_TEMP/linux-bins/libardia_app_host.so" --engine "${{ steps.prep.outputs.engine_dir }}" --out "$RUNNER_TEMP/main-thread-waits"
-      - if: ${{ success() && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.display == 'Wayland' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'Wayland' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ success() && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.ONLY_WAITS != 'true' && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -1685,7 +1712,7 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: smoke-gpui-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
+          name: ${{ env.ONLY_WAITS == 'true' && 'main-thread-waits' || 'smoke-gpui' }}-linux-${{ env.CPU }}${{ matrix.suffix }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           overwrite: true
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
@@ -1710,15 +1737,40 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  gpui-waits:
+    name: Linux GPUI main-thread waits (x64)${{ matrix.suffix }}
+    strategy: *verify_displays
+    needs: [gate, identity]
+    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.main_thread_waits == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ONLY_WAITS: "true"
+      CPU: x64
+      MACHINE: x86_64
+      ENGINE_ARCH: linux-x86_64
+      SUFFIX: ""
+      FULL: ${{ needs.identity.outputs.full }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+      RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}
+      DRM_CHECK: "false"
+      ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
+      XZ_OPT: -T0
+      ZSTD_NBTHREADS: "0"
+    steps: *gpui_verify_steps
+
   gpui-verify-arm64:
     name: Linux GPUI verify (arm64)${{ matrix.suffix }}
     strategy: *verify_displays
     needs: [gate, identity]
     if: ${{ !cancelled() && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404-arm
-    timeout-minutes: 45
+    timeout-minutes: 90
     permissions:
-      actions: read
       contents: read
     env:
       CPU: arm64
@@ -1741,10 +1793,10 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(needs.identity.outputs.install_suites) }}
-    needs: [gate, identity, gpui-x64]
-    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 45
+    needs: [gate, identity]
+    if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && inputs.build != 'app' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
@@ -1804,8 +1856,6 @@ jobs:
           echo "$rc" >"$RUNNER_TEMP/apt-install.status.part"
           mv "$RUNNER_TEMP/apt-install.status.part" "$RUNNER_TEMP/apt-install.status"
           EOF
-      - *download_bins
-      - *extract_bins
       - id: ubo
         uses: ./.github/actions/ubo
         with:
@@ -1829,6 +1879,9 @@ jobs:
           restore-keys: linux-tools-v2${{ env.SUFFIX }}-main-full-
       - *release_engine_key
       - *release_engine_cache
+      - *await_bins
+      - *download_bins
+      - *extract_bins
       - name: Package and run install test suite
         id: install
         env:

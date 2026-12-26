@@ -16,8 +16,11 @@ pub(super) fn shortcut_label(id: &str, title: &SharedString) -> SharedString {
         }
         let proper = matches!(
             word,
-            "Little" | "Ardia" | "Apple" | "Markdown" | "Top" | "Finder"
-        ) || matches!((previous, word), ("Top", "Apps") | ("Apple", "Events"));
+            "Little" | "Ardia" | "Apple" | "Arc" | "Markdown" | "Top" | "Finder"
+        ) || matches!(
+            (previous, word),
+            ("Top", "Apps") | ("Apple", "Events") | ("Arc", "Folders") | ("as", "Groups")
+        );
         if previous.is_empty() || proper || word.chars().skip(1).any(|c| c.is_ascii_uppercase()) {
             label.push_str(word);
         } else {

@@ -435,6 +435,35 @@ pub const fn capture_block_hint(platform: Platform) -> &'static str {
     }
 }
 
+pub const fn battery_low_says(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => "Pauses busy background tabs at 20% battery or in Low Power Mode.",
+        Platform::Windows | Platform::Linux => {
+            "Pauses busy background tabs at 20% battery or when battery saver is on."
+        }
+    }
+}
+
+pub const fn unplugged_says(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => "Pauses busy background tabs on battery or in Low Power Mode.",
+        Platform::Windows | Platform::Linux => {
+            "Pauses busy background tabs on battery or when battery saver is on."
+        }
+    }
+}
+
+pub const fn switch_to_tab_says(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it."
+        }
+        Platform::Windows | Platform::Linux => {
+            "Enter goes to a tab you already have open when it matches what you type. Off, Enter opens the page and the open tab is listed below it."
+        }
+    }
+}
+
 pub fn current_import_unlock_copy(
     app: &str,
     service: &str,
@@ -454,6 +483,51 @@ pub fn current_keys_for(text: &str) -> String {
 
 pub const fn current_password_manager_apps_note(in_applications: bool) -> &'static str {
     password_manager_apps_note(PLATFORM, in_applications)
+}
+
+pub const fn sync_explains(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => "Keep your profiles, tabs and settings the same on every Mac.",
+        Platform::Windows | Platform::Linux => {
+            "Keep your profiles, tabs and settings the same on every computer."
+        }
+    }
+}
+
+pub const fn hidden_elements_note(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Hidden with View › Hide Element… (⇧⌘H). They stay hidden on every visit, subdomains included."
+        }
+        Platform::Windows | Platform::Linux => {
+            "Hidden with Hide Element… (⇧⌘H). They stay hidden on every visit, subdomains included."
+        }
+    }
+}
+
+pub const fn report_leaves(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Exactly what leaves your Mac when you press Send. Only the title, description, kind and version go to the public GitHub issue."
+        }
+        Platform::Windows => {
+            "Exactly what leaves this PC when you press Send. Only the title, description, kind and version go to the public GitHub issue."
+        }
+        Platform::Linux => {
+            "Exactly what leaves this computer when you press Send. Only the title, description, kind and version go to the public GitHub issue."
+        }
+    }
+}
+
+pub const fn theme_color_description(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Mac => {
+            "Left and right change hue. Up and down change lightness. Hold Option to move just this color. Press Return to edit its value."
+        }
+        Platform::Windows | Platform::Linux => {
+            "Left and right change hue. Up and down change lightness. Hold Alt to move just this color. Press Enter to edit its value."
+        }
+    }
 }
 
 pub const COMPUTER: &str = computer(PLATFORM);
@@ -484,6 +558,13 @@ pub const CAPTURE_BLOCK_HINT: &str = capture_block_hint(PLATFORM);
 pub const EXTENSION_FOLDER_STAYS: &str = extension_folder_stays(PLATFORM);
 pub const NO_BROWSERS_TO_IMPORT: &str = no_browsers_to_import(PLATFORM);
 pub const FOUND_ON_THIS_COMPUTER: &str = found_on_this_computer(PLATFORM);
+pub const BATTERY_LOW_SAYS: &str = battery_low_says(PLATFORM);
+pub const UNPLUGGED_SAYS: &str = unplugged_says(PLATFORM);
+pub const SWITCH_TO_TAB_SAYS: &str = switch_to_tab_says(PLATFORM);
+pub const SYNC_EXPLAINS: &str = sync_explains(PLATFORM);
+pub const HIDDEN_ELEMENTS_NOTE: &str = hidden_elements_note(PLATFORM);
+pub const REPORT_LEAVES: &str = report_leaves(PLATFORM);
+pub const THEME_COLOR_DESCRIPTION: &str = theme_color_description(PLATFORM);
 
 pub const MAC_ONLY_WORDS: [&str; 7] = [
     "iCloud",
@@ -551,6 +632,13 @@ mod tests {
                 &tour_split_body(platform),
                 &tour_done_body(platform),
                 capture_block_hint(platform),
+                battery_low_says(platform),
+                unplugged_says(platform),
+                switch_to_tab_says(platform),
+                sync_explains(platform),
+                hidden_elements_note(platform),
+                report_leaves(platform),
+                theme_color_description(platform),
                 &unlock_lead,
                 &unlock_detail,
                 &format!("this {}", computer(platform)),
@@ -562,6 +650,9 @@ mod tests {
                     "{platform:?}: {text}"
                 );
                 assert!(!text.contains("Mac"), "{platform:?}: {text}");
+                for word in ["Low Power Mode", "Option", "Return", "View ›"] {
+                    assert!(!text.contains(word), "{platform:?}: {text}");
+                }
             }
         }
     }

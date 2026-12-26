@@ -339,9 +339,12 @@ fn still_where_restored(groups: &Groups, copies: &[Arc<Tab>]) -> bool {
         let current = groups::innermost_group_of(groups, tab.id.as_str());
         match (current, place.group.as_deref()) {
             (None, None) => true,
-            (Some(id), Some(saved)) if id == saved.id => {
+            (Some(id), Some(saved)) if id == saved.info.id => {
                 let group = &groups[&id];
-                group.name == saved.name && group.icon == saved.icon && group.color == saved.color
+                group.name == saved.info.name
+                    && group.icon == saved.info.icon
+                    && group.color == saved.info.color
+                    && groups::ancestors(groups, id.as_str()) == saved.ancestors
             }
             _ => false,
         }

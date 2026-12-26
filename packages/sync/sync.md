@@ -569,7 +569,8 @@ It covers profiles that share another's data (tabs are each profile's own).
   record's group where that group sits here, so a group this Mac has just moved keeps its place. A page already loaded
   here keeps its own title. A restored tab the user has put in another group since, or taken out of its group, and a
   tab opened in a group here, stay where they are and publish that instead. Changing the restored group's name,
-  icon or colour before the next sync also keeps the tab in that group and publishes the edit.
+  icon or colour, or moving it or one of its parents before the next sync, also keeps the tab in that group and
+  publishes the edit.
 - **Quiet profiles.** When no main window here shows or holds the profile (its last window closed, the app windowless,
   a launch without session restore), its adapter publishes only the closes it has recorded and applies nothing. Every
   sync with a window for the profile checks for live records that have no local tab and weren't closed here, and opens

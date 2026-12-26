@@ -1332,8 +1332,8 @@ fn a_restored_tab_is_not_published_until_its_live_details_are_installed() {
 
 #[test]
 fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
-    for edits in 0..8 {
-        let (folder, mut a, mut b, _) = open_tabs_with_idle("m", 1);
+    for edits in 0..16 {
+        let (folder, mut a, mut b, _) = open_tabs_with_idle("m", 2);
         create_group(&b, "m1", "Before");
         sync_both(&folder, &mut b, &mut a);
         b.dispatch(Action::CleanUpTabs {
@@ -1357,6 +1357,15 @@ fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
                 ..Default::default()
             },
         });
+        if edits & 8 != 0 {
+            let parent = create_group(&b, "m2", "Parent");
+            b.dispatch(Action::MoveGroup {
+                group: group.clone(),
+                before: None,
+                pinned: false,
+                parent: Some(parent),
+            });
+        }
         let expected = b.state().groups[&group].clone();
         sync_both(&folder, &mut b, &mut a);
         for (device, tab) in [(&b, restored.as_str()), (&a, "m1")] {
@@ -1367,6 +1376,12 @@ fn editing_a_restored_group_keeps_it_after_a_peer_ungrouped_the_tab() {
                 assert_eq!(g.name, expected.name);
                 assert_eq!(g.icon, expected.icon);
                 assert_eq!(g.color, expected.color);
+                assert_eq!(
+                    g.parent_id
+                        .as_ref()
+                        .map(|id| state.groups[id].name.as_str()),
+                    (edits & 8 != 0).then_some("Parent")
+                );
             }
         }
     }

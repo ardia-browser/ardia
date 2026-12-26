@@ -108,7 +108,13 @@ pub struct TabLive {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestoredPlace {
-    pub group: Option<Arc<crate::groups::ClosedGroupInfo>>,
+    pub group: Option<Arc<RestoredGroup>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoredGroup {
+    pub info: crate::groups::ClosedGroupInfo,
+    pub ancestors: Vec<crate::ids::GroupId>,
 }
 
 mod compare;

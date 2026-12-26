@@ -20,7 +20,8 @@ use super::ui::{UiOp, UiSink, UiState};
 
 const WAIT: Duration = Duration::from_secs(30);
 const FAKE_SESSION: i64 = 41;
-const DIFF_OVER_FULL_LISTING: f64 = 2.0;
+const DIFF_OVER_LISTING: f64 = 2.0;
+const DIFF_OVER_SERIALISING: f64 = 3.0;
 
 struct StoreEnv {
     store: Arc<BrowserStore>,
@@ -810,7 +811,7 @@ fn bound_shortcuts_dispatch_from_live_key_input_and_release_with_the_plugin(
 }
 
 #[test]
-fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_the_tabs() {
+fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_tabs() {
     let world = World::new();
     let first = world.active();
     for _ in 0..400 {
@@ -834,12 +835,20 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_the_tabs() {
     for (changed, reuse) in [(after, "reusing"), (Arc::new(regrouped), "rebuilding")] {
         let mut watch = TabWatch::default();
         watch.prime(&before, false);
-        let (mut listing, mut diffing) = (Duration::MAX, Duration::MAX);
+        let [mut listing, mut serialising, mut diffing] = [Duration::MAX; 3];
         for snapshot in [&changed, &before].into_iter().cycle().take(20) {
             let started = Instant::now();
             let listed = visible_tabs(snapshot, false);
             listing = listing.min(started.elapsed());
             assert_eq!(listed.len(), 401);
+            let started = Instant::now();
+            let serialised: Vec<Vec<u8>> = snapshot
+                .tabs
+                .values()
+                .map(|tab| serde_json::to_vec(tab.as_ref()).unwrap())
+                .collect();
+            serialising = serialising.min(started.elapsed());
+            assert_eq!(serialised.len(), 401);
             let started = Instant::now();
             let events = watch.changes(snapshot, false);
             diffing = diffing.min(started.elapsed());
@@ -848,11 +857,16 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_the_tabs() {
                 "{events:?}"
             );
         }
-        let ratio = diffing.as_secs_f64() / listing.as_secs_f64().max(f64::MIN_POSITIVE);
-        assert!(
-            ratio < DIFF_OVER_FULL_LISTING,
-            "diffing one changed tab while {reuse} the rest took {ratio:.1}x as long as listing every tab"
-        );
+        for (control, took, bound) in [
+            ("listing", listing, DIFF_OVER_LISTING),
+            ("serialising", serialising, DIFF_OVER_SERIALISING),
+        ] {
+            let ratio = diffing.as_secs_f64() / took.as_secs_f64().max(f64::MIN_POSITIVE);
+            assert!(
+                ratio < bound,
+                "diffing one changed tab while {reuse} the rest took {ratio:.1}x as long as {control} every tab"
+            );
+        }
     }
 }
 

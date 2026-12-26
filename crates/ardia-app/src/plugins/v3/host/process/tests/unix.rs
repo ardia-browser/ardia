@@ -1,8 +1,9 @@
 use super::*;
 
-const HANG_GUARD: Duration = Duration::from_secs(10);
-const FREED_AFTER: Duration = Duration::from_millis(20);
-const TRIES: usize = 50;
+const HANG_GUARD: Duration = Duration::from_secs(5);
+const FREED_AFTER: Duration = Duration::from_millis(200);
+const PROMPT: Duration = Duration::from_millis(20);
+const TRIES: usize = 10;
 
 struct StuckPipe {
     stuck: std::sync::mpsc::Sender<()>,
@@ -34,7 +35,7 @@ fn close_returns_while_a_write_is_stuck() -> bool {
     let closing = std::thread::spawn(move || {
         let started = Instant::now();
         let was_open = closer.close_stdin();
-        closed.send(was_open && started.elapsed() < FREED_AFTER)
+        closed.send(was_open && started.elapsed() < PROMPT)
     });
     let returned = close.recv_timeout(FREED_AFTER);
     assert!(
@@ -43,6 +44,11 @@ fn close_returns_while_a_write_is_stuck() -> bool {
     );
     drop(free);
     assert!(blocked.join().unwrap().is_err());
+    if returned.is_err() {
+        close
+            .recv_timeout(HANG_GUARD)
+            .expect("closeStdin returns once the write ends");
+    }
     closing.join().unwrap().unwrap();
     assert!(proc.stdin.lock().is_none(), "the pipe is dropped");
     proc.tree.kill();

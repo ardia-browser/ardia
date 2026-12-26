@@ -88,7 +88,7 @@ fn window_scope(state: &BrowserState, window: &WindowId) -> Option<WindowScope> 
 #[derive(Clone)]
 pub struct ShownDownloads {
     pub held: bool,
-    pub items: Rc<[Download]>,
+    pub items: Rc<[Arc<Download>]>,
     pub keys: Rc<[SharedString]>,
     pub revision: u64,
 }
@@ -113,11 +113,11 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
         {
             return memo.shown.clone();
         }
-        let items: Rc<[Download]> = if scope.is_some() {
+        let items: Rc<[Arc<Download>]> = if scope.is_some() {
             state
                 .downloads
                 .items()
-                .iter()
+                .shared()
                 .filter(|download| download_visible_in(state, download, window))
                 .cloned()
                 .collect()
@@ -129,7 +129,7 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
             .map(|download| SharedString::from(download.id.to_string()))
             .collect();
         let shown = ShownDownloads {
-            held: items.iter().any(awaits_keep),
+            held: items.iter().any(|download| awaits_keep(download)),
             items,
             keys,
             revision: virtual_list::next_revision(),
@@ -162,7 +162,7 @@ pub use super::download_files::{
 };
 use super::download_files::{known_file, recheck_when_finished_changed};
 
-pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Download> {
+pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Arc<Download>> {
     shown_downloads(state, window)
         .items
         .first()
@@ -528,7 +528,7 @@ impl RenderOnce for DownloadsPage {
     }
 }
 
-fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
+fn download_card(ctx: &Ctx, download: &Arc<Download>) -> AnyElement {
     let p = ctx.p;
     let exists = file_exists(download);
     let done = download.state == DownloadState::Finished && exists;
@@ -562,7 +562,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         },
         CARD_ICON,
     );
-    let menu_download = download.clone();
+    let menu_download = Arc::clone(download);
     let menu = ctx.clone();
     let mut buttons: Vec<AnyElement> = Vec::new();
     if blocked {
@@ -825,7 +825,7 @@ fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mu
     });
 }
 
-fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> AnyElement {
+fn download_menu_popover(ctx: &Ctx, download: &Arc<Download>, at: Point<Pixels>) -> AnyElement {
     let p = ctx.p;
     let exists = file_exists(download);
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -843,7 +843,7 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
             continue;
         };
         let run = ctx.clone();
-        let shown = download.clone();
+        let shown = Arc::clone(download);
         let glyph = match item {
             DownloadMenuItem::WhenDone => None,
             DownloadMenuItem::Keep => Some(Icon::Check),
@@ -1227,6 +1227,63 @@ mod tests {
         let saved = shown_downloads(&state, &window);
         let saved_names: Vec<&str> = saved.items.iter().map(|d| d.filename.as_str()).collect();
         assert_eq!(saved_names, ["newest.zip", "newer.zip", "oldest.zip"]);
+    }
+
+    #[test]
+    fn a_progress_tick_shows_the_stores_own_rows_instead_of_copies() {
+        let store = ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                0,
+            ),
+            ardia_state::ids::IdGen::with_launch("downloads-shared"),
+        );
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .expect("window opens")
+            .window
+            .expect("window id");
+        let row = |id: &str, state, start_time: f64| {
+            let mut row = download(state);
+            row.id = DownloadId::new(id);
+            row.path = std::env::temp_dir()
+                .join(format!("{id}.zip"))
+                .to_string_lossy()
+                .into_owned();
+            row.start_time = Some(start_time);
+            row
+        };
+        let upsert = |row: Download| {
+            store
+                .dispatch(Action::UpsertDownload {
+                    download: Box::new(row),
+                })
+                .expect("the download is listed");
+        };
+        upsert(row("old", DownloadState::Finished, 1_000.0));
+        upsert(row("new", DownloadState::Finished, 3_000.0));
+        let mut active = row("active", DownloadState::Downloading, 2_000.0);
+        upsert(active.clone());
+        for received in [10.0, 20.0] {
+            active.received = received;
+            upsert(active.clone());
+            let state = store.snapshot();
+            let shown = shown_downloads(&state, &window);
+            assert_eq!(shown.items.len(), 3);
+            assert_eq!(shown.items[1].received, received);
+            for (ours, stored) in shown.items.iter().zip(state.downloads.items()) {
+                let ours: &Download = ours;
+                assert!(std::ptr::eq(ours, stored), "{} was copied", stored.id);
+            }
+            let newest = newest_draggable_download(&state, &window).expect("a finished download");
+            let newest: &Download = &newest;
+            assert!(std::ptr::eq(newest, &state.downloads.items()[0]));
+        }
     }
 
     #[gpui::test]

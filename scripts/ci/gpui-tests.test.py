@@ -799,6 +799,45 @@ class DiscoveryTest(unittest.TestCase):
                 gpui.scan_source_tree(source, "macos", filesystem=True), (set(), {("tests", "linked"), ("tests", "resolved")}),
             )
 
+    def test_tests_that_read_all_sources_run_on_every_system(self):
+        for platform in ("macos", "windows", "linux"):
+            selectors = gpui.discover_selectors("ardia-app", platform=platform)
+            for test in (
+                "control_scope::tests::process_wide_state_is_per_scope_or_belongs_to_the_coordinator",
+                "counted::guard::every_continuation_in_ardia_app_counts_under_the_consent_it_began_under",
+                "counted::guard::every_queue_in_ardia_app_carries_the_consent_each_entry_was_queued_with",
+                "program_control::recovery::cli_control_is_written_only_through_a_setter_that_says_whose_choice_it_is",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_app", test))
+            selectors = gpui.discover_selectors("ardia-ui", platform=platform)
+            for test in (
+                "tests::us_english_copy::shipped_json_copy_uses_us_english",
+                "tests::design_system_leftovers::warning_text_and_glyphs_draw_in_the_readable_warning_ink",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_ui", test))
+
+    def test_a_helper_that_reads_all_sources_selects_its_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "guard.rs"
+            source.write_text(
+                'fn sources() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("src") }\n'
+                'const QUOTED: &str = "fn quoted() {";\n'
+                '#[test] fn uses_it() { scan(sources()); }\n'
+                '#[test] fn names_a_quoted_one() { quoted(); }\n'
+                '#[test] fn portable() { resources(); }\n'
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (set(), {("", "uses_it")}))
+
+    def test_a_module_in_a_string_or_comment_is_no_module(self):
+        text = (
+            'mod real { const A: &str = "mod quoted {"; }\n'
+            '// mod noted {\n/* mod blocked { */\n'
+            'const B: &str = r#"mod raw { "x" "#;\nmod last { fn f() {} }\n'
+        )
+        self.assertEqual([name for _, _, name in gpui.inline_mod_spans(text)], ["real", "last"])
+
     def test_case_alias_symlink_identity_test_is_selected_for_macos(self):
         selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(
@@ -4244,11 +4283,11 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "focused")
-        self.assertEqual(full["linux_shards"], list(range(1, 13)))
-        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (12, 12), (13, 12)):
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        for size, count in ((1, 1), (2, 1), (3, 3), (6, 6), (8, 8), (13, 8)):
             names = {f"crate-{i}" for i in range(size)}
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
-        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 12), ({"ardia-app", "ardia-ui"}, 12)):
+        for names, count in (({"ardia-app"}, 6), ({"ardia-ui"}, 8), ({"ardia-app", "ardia-ui"}, 8)):
             self.assertEqual(self.planner.shard_list(names, self.planner.LINUX_SHARDS), list(range(1, count + 1)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
@@ -7983,7 +8022,7 @@ def run_worker():
         protocol.flush()
 
 
-def run_parallel():
+def run_parallel(selected_ids=None):
     from concurrent.futures import ThreadPoolExecutor
     import queue
     import time
@@ -7991,10 +8030,17 @@ def run_parallel():
     started = time.monotonic()
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     class_rank = {"WindowsArchiveTest": 0, "RunnerTest": 1, "DiscoveryTest": 2, "ScopeTest": 3}
-    test_ids = sorted(iter_test_ids(suite), key=lambda name: (class_rank.get(name.split(".", 1)[0], 4), name))
+    all_ids = iter_test_ids(suite) if selected_ids is None else selected_ids
+    test_ids = sorted(all_ids, key=lambda name: (class_rank.get(name.split(".", 1)[0], 4), name))
     workers = min(os.cpu_count() or 1, 8, len(test_ids))
     if workers <= 1:
-        unittest.main()
+        if selected_ids is None:
+            unittest.main()
+        else:
+            result = unittest.TextTestRunner(verbosity=1).run(
+                unittest.defaultTestLoader.loadTestsFromNames(test_ids, sys.modules[__name__])
+            )
+            sys.exit(0 if result.wasSuccessful() else 1)
         return
     work = queue.SimpleQueue()
     for test_id in test_ids:
@@ -8074,9 +8120,60 @@ def run_parallel():
     sys.stderr.write(f"OK{suffix}\n")
 
 
+REPO_INVARIANT_TESTS = (
+    "test_darwin_filesystem_and_vault_calls_keep_native_coverage",
+    "test_filesystem_sensitive_tests_run_on_macos_without_another_test_binary",
+    "test_case_alias_symlink_identity_test_is_selected_for_macos",
+    "test_linux_adapters_keep_their_focused_tests",
+    "test_focused_windows_includes_tests_that_read_windows_release_inputs",
+    "test_discovers_macos_modules_and_direct_tests",
+    "test_primary_shortcuts_keep_their_focused_macos_coverage",
+    "test_discovers_native_platform_and_windows_engine_tests",
+    "test_discovers_engine_and_app_macos_targets",
+    "test_discovers_import_readers_macos_adapter_tests",
+    "test_discovers_webkit_macos_adapter_tests",
+    "test_expected_macos_harnesses_cover_every_workspace_custom_harness",
+    "test_every_linux_waiting_prefix_is_weighted_and_names_a_real_test",
+    "test_every_known_issue_names_a_test_or_message_that_still_exists",
+    "test_windows_message_pump_rechecks_time_even_with_a_continuous_backlog",
+    "test_macos_harnesses_have_distinct_objc_classes_and_relaunch_with_a_selector",
+    "test_macos_app_builds_one_target_and_dispatches_each_case_in_its_own_process",
+    "test_every_bin_an_integration_test_runs_is_one_the_stream_waits_for",
+    "test_macos_scale_parts_match_the_parts_the_harness_knows",
+    "test_windows_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_macos_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope",
+    "test_every_read_on_every_platform_entry_names_macos_sources_that_still_exist",
+    "test_no_rust_file_gpui_plan_calls_macos_only_builds_on_linux_or_windows",
+    "test_fake_engine_adapters_scope_to_their_own_platform",
+    "test_ardia_app_bin_is_gated_out_of_default_test_builds",
+)
+
+
+def run_repo_invariants():
+    loader = unittest.defaultTestLoader
+    module = sys.modules[__name__]
+    wanted = set(REPO_INVARIANT_TESTS)
+    selected = []
+    for test_id in iter_test_ids(loader.loadTestsFromModule(module)):
+        if test_id.rsplit(".", 1)[-1] in wanted:
+            selected.append(test_id)
+    found = {test_id.rsplit(".", 1)[-1] for test_id in selected}
+    missing = sorted(wanted - found)
+    if missing:
+        raise SystemExit(f"missing repo-invariant tests: {missing}")
+    if os.environ.get("GPUI_TESTS_SERIAL") == "1":
+        suite = loader.loadTestsFromNames(selected, module)
+        result = unittest.TextTestRunner(verbosity=1).run(suite)
+        sys.exit(0 if result.wasSuccessful() else 1)
+    run_parallel(selected)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--worker"]:
         run_worker()
+    elif sys.argv[1:] == ["--repo-invariants"]:
+        ensure_rust_toolchain()
+        run_repo_invariants()
     else:
         ensure_rust_toolchain()
         if len(sys.argv) == 1 and os.environ.get("GPUI_TESTS_SERIAL") != "1":

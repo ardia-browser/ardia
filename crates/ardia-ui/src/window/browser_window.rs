@@ -52,6 +52,7 @@ use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_morphing};
 use crate::window::motion::{DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
+use crate::window::overlay_layers::{MODAL_PRIORITY, POPOVER_PRIORITY};
 use crate::window::page_full_screen::entry_kind;
 use crate::window::page_overlays::{OverlayInput, PaneOverlayMsg, PaneOverlays, shows_empty_card};
 use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
@@ -4738,7 +4739,7 @@ impl BrowserWindowView {
         let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.page_background();
-        let radius = layout.frame.radius;
+        let radius = layout.page_corner_radius();
         let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
         let corners = SlotCorners {
             top,
@@ -5064,7 +5065,7 @@ impl BrowserWindowView {
         let page = chrome.layout.page();
         let held_origin = held_page.unwrap_or(page);
         let raster = Raster::new(window.scale_factor());
-        let radius = chrome.layout.frame.radius;
+        let radius = chrome.layout.page_corner_radius();
         let corners = SlotCorners {
             top: if chrome.layout.toolbar > 0.0 {
                 0.0
@@ -6427,7 +6428,7 @@ impl BrowserWindowView {
                             &chrome,
                             &install,
                         ))
-                        .with_priority(3),
+                        .with_priority(MODAL_PRIORITY),
                     )
                 },
             )
@@ -6439,7 +6440,7 @@ impl BrowserWindowView {
                         &chrome,
                         &list,
                     ))
-                    .with_priority(3),
+                    .with_priority(MODAL_PRIORITY),
                 )
             })
             .when_some(side_panel, |this, panel| {
@@ -6554,7 +6555,7 @@ impl BrowserWindowView {
             .when(downloads_open || downloads_appear > 0.0, |this| {
                 this.child(
                     deferred(downloads(&chrome, downloads_appear, downloads_press_away))
-                        .with_priority(2),
+                        .with_priority(POPOVER_PRIORITY),
                 )
             })
             .children(gpui::hot_call!(
@@ -6596,7 +6597,7 @@ impl BrowserWindowView {
                 active
                     .as_ref()
                     .and_then(|tab| crate::media::share::share_picker(&chrome, &tab.id)),
-                |this, picker| this.child(deferred(picker).with_priority(2)),
+                |this, picker| this.child(deferred(picker).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(popup, |this, popup| {
                 this.child(self.extension_popup_layer(&chrome, page, &popup, popup_body, window))
@@ -6616,7 +6617,7 @@ impl BrowserWindowView {
             .when_some(
                 self.overlays
                     .render_history(&chrome, page, history_buttons[0], history_buttons[1]),
-                |this, menu| this.child(deferred(menu).with_priority(2)),
+                |this, menu| this.child(deferred(menu).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(panel_layer.filter(|_| !bar_behind_search), |this, layer| {
                 let layer = match beside_peek.filter(|_| self.panel.is_hero()) {
@@ -6633,7 +6634,8 @@ impl BrowserWindowView {
             })
             .when_some(toasts(&chrome, page, &self.toast_stack), |this, toasts| {
                 this.child(
-                    deferred(crate::chrome_surfaces::toasts(&chrome, toasts)).with_priority(2),
+                    deferred(crate::chrome_surfaces::toasts(&chrome, toasts))
+                        .with_priority(POPOVER_PRIORITY),
                 )
             })
             .when_some(
@@ -6642,15 +6644,15 @@ impl BrowserWindowView {
                     crate::window::looks_active_in(window, cx),
                     self.backdrop.panel_fallback(window),
                 ),
-                |this, switcher| this.child(deferred(switcher).with_priority(2)),
+                |this, switcher| this.child(deferred(switcher).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(
                 crate::sidebar::search_tabs::panel(&chrome),
-                |this, search| this.child(deferred(search).with_priority(2)),
+                |this, search| this.child(deferred(search).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(
                 crate::sidebar::icon_picker::layer(&chrome),
-                |this, picker| this.child(deferred(picker).with_priority(3)),
+                |this, picker| this.child(deferred(picker).with_priority(MODAL_PRIORITY)),
             )
             .children(crate::sidebar::tile_letters::tile_letters_panel(&chrome))
             .children(crate::live::views::window_alert(
@@ -6664,12 +6666,12 @@ impl BrowserWindowView {
             .children(report_sheet)
             .when_some(
                 crate::onboarding::tour::overlay(&chrome, &self.emit, window, cx),
-                |this, tour| this.child(deferred(tour).with_priority(3)),
+                |this, tour| this.child(deferred(tour).with_priority(MODAL_PRIORITY)),
             )
             .when(self.confirm_close, |this| {
                 this.child(
                     deferred(close_with_downloads(&chrome, page, active_downloads.max(1)))
-                        .with_priority(3),
+                        .with_priority(MODAL_PRIORITY),
                 )
             });
         let body = body.children(super::preview_hooks::pill_overlay(cx));

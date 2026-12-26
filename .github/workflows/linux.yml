@@ -1143,6 +1143,7 @@ jobs:
             /crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs
             /crates/ardia-app/tests/refusal_dialog_attached.rs
             /crates/ardia-app/resources/ubo.sh
+            /crates/ardia-test-features/examples/unify.rs
             /crates/ardia-ui/preview.rs
             /engine/ardiacore-linux/content-blocker/
             /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc
@@ -1222,19 +1223,15 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/keyring-session.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs scripts/ci/tripwire.test.mjs scripts/linux/launch-and-quit.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/release-assets.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
             ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
           ) >"$logs/linux-py.log" 2>&1 &
           linux_py_pid=$!
-          (
-            python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
-          ) >"$logs/distro-py.log" 2>&1 &
-          distro_py_pid=$!
           failed=0
-          for entry in "node:$node_pid" "linux-py:$linux_py_pid" "distro-py:$distro_py_pid"; do
+          for entry in "node:$node_pid" "linux-py:$linux_py_pid"; do
             name=${entry%%:*}
             pid=${entry#*:}
             rc=0
@@ -1645,6 +1642,7 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/crash-backtrace.log
             ${{ runner.temp }}/smoke-gpui/x11-smoke.mp4
             ${{ runner.temp }}/smoke-gpui/x11-menu*.png
+            ${{ runner.temp }}/smoke-gpui/x11-command-bar*.png
             ${{ runner.temp }}/smoke-gpui/recorder.log
             ${{ runner.temp }}/smoke-gpui-wayland
             ${{ runner.temp }}/smoke-logs

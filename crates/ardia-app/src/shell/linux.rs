@@ -5,7 +5,7 @@ use ardia_ui::UtilityWindowKind;
 use gpui::{AnyWindowHandle, App, Window};
 
 use crate::coordinator::AppCoordinator;
-use crate::shell::{DownloadsQuestion, Shell, ShellBackend, ShellMode};
+use crate::shell::{Shell, ShellBackend, ShellMode};
 
 impl ShellBackend for Shell {
     const QUIT_WORDS: (&str, &str) = ("Quit", "quit");
@@ -23,20 +23,6 @@ impl ShellBackend for Shell {
         cx: &mut App,
     ) {
         crate::host_window::backend::observe(&self.coordinator, window, handle, cx);
-    }
-
-    fn show_downloads(
-        question: &DownloadsQuestion,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> futures::channel::oneshot::Receiver<usize> {
-        ardia_ui::host::confirmation_prompt(
-            false,
-            &question.detail,
-            &question.leave,
-            &question.keep,
-        )
-        .show(window, cx, &question.title)
     }
 
     fn utility_placement(_: UtilityWindowKind) -> Option<ardia_ui::UtilityPlacement> {

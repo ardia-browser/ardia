@@ -57,7 +57,7 @@ test("groupAlive counts a group whose only members are exited but unreaped as go
       if (printed.includes("\n")) resolve(Number(printed));
     });
     parent.once("error", reject);
-    parent.once("exit", (code) => reject(new Error(`perl exited ${code} before printing its child's pid`)));
+    parent.once("close", (code) => reject(new Error(`perl exited ${code} before printing its child's pid`)));
   });
   for (const end = Date.now() + 5000; Date.now() < end && (signalState(-zombie) === "gone" || groupAlive(zombie)); ) await new Promise((r) => setTimeout(r, 20));
   assert.notEqual(signalState(-zombie), "gone");
@@ -143,7 +143,7 @@ test("groupAlive returns true when the process-group leader is a zombie but a ch
       }
     });
     parent.once("error", failAll);
-    parent.once("exit", (code, signal) => failAll(new Error(`perl exited (${code ?? signal}) unexpectedly`)));
+    parent.once("close", (code, signal) => failAll(new Error(`perl exited (${code ?? signal}) unexpectedly`)));
     return () => {
       if (queued.length) return Promise.resolve(queued.shift());
       if (failure) return Promise.reject(failure);
@@ -316,7 +316,7 @@ test("isAlive counts another user's process, which refuses our signals, as alive
 
 test("await refuses a --pid that isn't a positive process id", () => {
   for (const pid of ["Operation not permitted", "0", "-1", "12x", "", "2147483648", "99999999999", "4294967297"]) {
-    const result = spawnSync(join(repo, "scripts/agent/await"), ["--timeout", "2", "--every", "0.2", "--pid", pid, "--", "false"], { encoding: "utf8", timeout: 10_000 });
+    const result = spawnSync("bash", [join(repo, "scripts/agent/await"), "--timeout", "2", "--every", "0.2", "--pid", pid, "--", "false"], { encoding: "utf8", timeout: 10_000 });
     assert.equal(result.status, 64, `${pid}: ${result.stderr}`);
     assert.match(result.stderr, /--pid needs a positive process id/);
   }

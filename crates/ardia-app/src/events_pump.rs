@@ -583,6 +583,7 @@ impl AppCoordinator {
             return;
         };
         self.person_pressed_page(&tab);
+        self.select_pressed_half(&window, tab);
         self.page_pressed_in(window);
     }
 
@@ -1339,6 +1340,7 @@ impl AppCoordinator {
                 urls,
                 sender,
                 mut activation,
+                pointer,
             } => {
                 if let Some(sender) = sender {
                     crate::link_sources::remember(
@@ -1356,14 +1358,22 @@ impl AppCoordinator {
                     self.open_url_seen(
                         url,
                         crate::links::Batch { index, len, id },
-                        front_incognito.clone(),
-                        activation.take_for_link(),
+                        crate::links::LinkArrival {
+                            front_incognito: front_incognito.clone(),
+                            activation: activation.take_for_link(),
+                            pointer,
+                        },
                     );
                 }
             }
-            EngineEvent::ContinuedActivity { url } => {
+            EngineEvent::ContinuedActivity { url, pointer } => {
                 ardia_telemetry::counts::count("handoffs_continued");
-                self.open_url_at(&url, crate::links::Batch::SINGLE);
+                let arrival = crate::links::LinkArrival {
+                    front_incognito: crate::links::front_incognito(&self.store.snapshot()),
+                    pointer,
+                    ..Default::default()
+                };
+                self.open_url_seen(&url, crate::links::Batch::SINGLE, arrival);
             }
             EngineEvent::DockReopen => self.effect(ShellEffect::DockReopened),
             EngineEvent::WindowRequested {
@@ -2164,12 +2174,7 @@ impl AppCoordinator {
         disposition: &str,
         url: &str,
     ) -> bool {
-        let keys = crate::new_tab_links::click_keys(
-            &crate::peek_links::last_mouse_up(),
-            self.clock_now(),
-            crate::peek_links::peek_test_hooks(),
-        )
-        .filter(|_| self.opened_by_click(tab, disposition));
+        let keys = self.keys_behind_link_tab(tab, disposition);
         crate::new_tab_links::route(
             &self.store.snapshot(),
             window,
@@ -2299,7 +2304,9 @@ impl AppCoordinator {
                 .engine()
                 .is_some_and(|engine| engine.tab_info(tab).is_ok());
         if !open {
-            self.bridge.lock().link_clicks.remove(&tab);
+            let mut bridge = self.bridge.lock();
+            bridge.link_clicks.remove(&tab);
+            bridge.offered_plain_clicks.remove(&tab);
         }
         open
     }

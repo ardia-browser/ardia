@@ -144,6 +144,7 @@ class FilterLists(
     @Volatile
     private var record: FilterBuildRecord
     private val states = HashMap<String, FilterListState>()
+    private val downloads = HashMap<String, Any>()
     private var isUpdating = false
     private var isOffline = false
     private var lastUpdated: Long?
@@ -701,12 +702,14 @@ class FilterLists(
     private suspend fun download(ids: List<String>, allowExpensive: Boolean, force: Boolean): Boolean {
         if (ids.isEmpty() || isDemo) return false
         isUpdating = true
+        val mark = Any()
         var changed = false
         var offline = false
         try {
             for (id in ids) {
                 if (sourceUrls(id).isEmpty()) continue
                 val wanted = customList(id)
+                downloads[id] = mark
                 states[id] = FilterListState.Downloading
                 publish()
                 var outcome: FilterListState? = FilterListState.Failed(DownloadMessages.GENERIC)
@@ -742,7 +745,7 @@ class FilterLists(
                         outcome = null
                         break
                     } catch (cancelled: CancellationException) {
-                        states.remove(id)
+                        if (downloads.remove(id, mark)) states.remove(id)
                         throw cancelled
                     } catch (error: NetworkUnavailableException) {
                         offline = true
@@ -752,10 +755,12 @@ class FilterLists(
                         outcome = FilterListState.Failed(DownloadMessages.forError(error))
                     }
                 }
+                if (!downloads.remove(id, mark)) continue
                 if (outcome == null || customList(id) !== wanted) states.remove(id) else states[id] = outcome
             }
         } finally {
-            isUpdating = false
+            downloads.values.removeAll { it === mark }
+            isUpdating = downloads.isNotEmpty()
             isOffline = offline
             saveRecord()
             lastUpdated = record.lists.values.mapNotNull { it.downloadedAt }.maxOrNull()

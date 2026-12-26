@@ -1,6 +1,9 @@
 package com.ardia.blocking
 
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,6 +160,36 @@ class FilterListsTest {
             lists.updateNow()
             assertEquals("||new.example^", lists.sourceFile(id).readText())
             assertNotNull(lists.list(id))
+        }
+    }
+
+    @Test
+    fun anOlderDownloadThatEndsLeavesTheNewerOneShownAsDownloading() = runBlocking {
+        Fixture().use { fixture ->
+            val url = "https://lists.test/own.txt"
+            fixture.downloader.serve(url, "||ads.example^")
+            val lists = fixture.lists()
+            val id = lists.addCustomList(url).id
+            val newerWaits = CompletableDeferred<Unit>()
+            val newerMayEnd = CompletableDeferred<Unit>()
+            var newer: Job? = null
+            fixture.downloader.beforeReply = {
+                lists.removeList(id).join()
+                lists.addCustomList(url)
+                fixture.downloader.beforeReply = {
+                    newerWaits.complete(Unit)
+                    newerMayEnd.await()
+                }
+                newer = launch { lists.updateNow() }
+                newerWaits.await()
+            }
+            lists.updateNow()
+            assertEquals(FilterListState.Downloading, lists.list(id)!!.state)
+            assertTrue(lists.state.value.isUpdating)
+            newerMayEnd.complete(Unit)
+            newer!!.join()
+            assertEquals(FilterListState.Ready, lists.list(id)!!.state)
+            assertFalse(lists.state.value.isUpdating)
         }
     }
 

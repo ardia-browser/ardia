@@ -396,6 +396,12 @@ fn ask_and_close(
             }
         };
         drop(asking);
+        if serving
+            .coordinator()
+            .is_some_and(|c| c.store().snapshot().window(w.as_str()).is_none())
+        {
+            return finish(Ok(json!({ "ok": true })));
+        }
         if ask.had_no_sheet() {
             return finish(Err(refused(format!("Window {w} stayed open: {UNSEEN}."))));
         }

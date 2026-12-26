@@ -454,15 +454,16 @@ mod tests {
         let rig = Rig::new();
         rig.by_hand();
         let id = rig.shown().expect("closing by hand asks").id;
-        let holds = || {
+        let refuses_commands = || {
             let message = rig.answer(rig.close(0)).expect_err("a question is up");
             assert!(message.contains("already closing or asking"), "{message}");
-            rig.by_hand();
             assert!(rig.is_open() && rig.shown().is_none() && rig.app.confirm_wanted(id));
         };
-        holds();
+        refuses_commands();
+        rig.by_hand();
+        refuses_commands();
         rig.warn(false);
-        holds();
+        refuses_commands();
         rig.warn(true);
         let state = rig.app.store().snapshot();
         for window in state.windows.keys().filter(|id| **id != rig.window) {
@@ -471,11 +472,36 @@ mod tests {
             });
         }
         assert_eq!(rig.app.store().snapshot().windows.len(), 1);
-        holds();
+        refuses_commands();
         rig.app.answer_confirm(id, true);
         rig.settle();
         rig.app.pump();
         assert!(!rig.is_open(), "a yes still closes it");
+    }
+
+    #[test]
+    fn closing_by_hand_needs_no_answer_once_nothing_is_left_to_ask() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        for by_command in [false, true] {
+            let rig = Rig::new();
+            let (id, reply) = if by_command {
+                let (id, reply) = rig.ask(0);
+                (id, Some(reply))
+            } else {
+                rig.by_hand();
+                (rig.shown().expect("closing by hand asks").id, None)
+            };
+            rig.warn(false);
+            rig.by_hand();
+            rig.app.pump();
+            assert!(!rig.is_open(), "by_command={by_command}");
+            rig.app.unanswered_confirm(id);
+            rig.settle();
+            assert!(!CloseQuestion::is_open(&rig.window));
+            if let Some(reply) = reply {
+                assert_eq!(rig.answer(reply), Ok(json!({ "ok": true })));
+            }
+        }
     }
 
     #[test]

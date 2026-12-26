@@ -515,7 +515,9 @@ impl AppCoordinator {
         if (agreed.is_none() && warnings_paused()) || !may_warn(action) {
             return Ok(None);
         }
-        if matches!(action, Action::CloseWindow { window } if CloseQuestion::is_open(window)) {
+        if by_command
+            && matches!(action, Action::CloseWindow { window } if CloseQuestion::is_open(window))
+        {
             return Err(AlreadyAsking);
         }
         let state = self.store().snapshot();

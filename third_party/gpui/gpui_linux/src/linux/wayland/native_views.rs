@@ -207,6 +207,46 @@ fn square_where_no_page_is_beneath(pages: &[NativeViewFrame], index: usize) -> g
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WindowShape {
+    pub(crate) area: Bounds<i32>,
+    pub(crate) square_area: Bounds<i32>,
+    pub(crate) radii: gpui::Corners<f32>,
+}
+
+impl WindowShape {
+    fn corners_for(&self, page: Bounds<i32>) -> gpui::Corners<f32> {
+        let corner = |across: i32, down: i32, radius: f32| {
+            let (across, down) = (across.max(0) as f32, down.max(0) as f32);
+            let (x, y) = (radius - across, radius - down);
+            if x > 0. && y > 0. && x * x + y * y > radius * radius {
+                radius - across.min(down)
+            } else {
+                0.
+            }
+        };
+        let left = page.left() - self.area.left();
+        let top = page.top() - self.area.top();
+        let right = self.area.right() - page.right();
+        let bottom = self.area.bottom() - page.bottom();
+        gpui::Corners {
+            top_left: corner(left, top, self.radii.top_left),
+            top_right: corner(right, top, self.radii.top_right),
+            bottom_right: corner(right, bottom, self.radii.bottom_right),
+            bottom_left: corner(left, bottom, self.radii.bottom_left),
+        }
+    }
+}
+
+fn larger_corners(a: gpui::Corners<f32>, b: gpui::Corners<f32>) -> gpui::Corners<f32> {
+    gpui::Corners {
+        top_left: a.top_left.max(b.top_left),
+        top_right: a.top_right.max(b.top_right),
+        bottom_right: a.bottom_right.max(b.bottom_right),
+        bottom_left: a.bottom_left.max(b.bottom_left),
+    }
+}
+
 pub(crate) struct BackdropGlobals {
     pub(crate) compositor: wl_compositor::WlCompositor,
     pub(crate) viewporter: wp_viewporter::WpViewporter,
@@ -531,6 +571,7 @@ pub(crate) struct WaylandNativeViews {
     focused_callback: Cell<Option<FocusedCallback>>,
     scale: Cell<f32>,
     window_area: Cell<Option<Bounds<i32>>>,
+    window_shape: Cell<Option<WindowShape>>,
     synchronized: Cell<bool>,
     parent_geometry_pending: Cell<bool>,
     generations: Cell<u64>,
@@ -577,6 +618,7 @@ impl WaylandNativeViews {
             focused_callback: Cell::new(None),
             scale: Cell::new(1.0),
             window_area: Cell::new(None),
+            window_shape: Cell::new(None),
             synchronized: Cell::new(false),
             parent_geometry_pending: Cell::new(false),
             generations: Cell::new(0),
@@ -599,6 +641,16 @@ impl WaylandNativeViews {
     pub(crate) fn set_window_area(&self, area: Bounds<i32>) {
         self.window_area
             .set((area.size.width > 0 && area.size.height > 0).then_some(area));
+    }
+
+    pub(crate) fn rounds_page_corners(&self) -> bool {
+        self.host
+            .as_ref()
+            .is_some_and(|host| host.rounds_page_corners())
+    }
+
+    pub(crate) fn set_window_shape(&self, shape: Option<WindowShape>) {
+        self.window_shape.set(shape);
     }
 
     fn settle_notices(&self) {
@@ -630,10 +682,12 @@ impl WaylandNativeViews {
             placed.iter().map(|(_, placement, _)| *placement).collect();
         let window = self.window_area.get();
         for (index, (_, placement, _)) in placed.iter_mut().enumerate() {
-            *placement = NativeViewFrame {
-                radii: square_where_no_page_is_beneath(&pages, index),
-                ..crop_where_uncovered(&pages, index, window)
-            };
+            let cropped = crop_where_uncovered(&pages, index, window);
+            let own = square_where_no_page_is_beneath(&pages, index);
+            let radii = self.window_shape.get().map_or(own, |shape| {
+                larger_corners(own, shape.corners_for(cropped.visible))
+            });
+            *placement = NativeViewFrame { radii, ..cropped };
         }
         placed
     }
@@ -1020,6 +1074,12 @@ impl WaylandNativeViews {
             }
         }
         let area = backdrop_area(placements.iter().map(|(_, placement)| placement.visible));
+        let area = match self.window_shape.get() {
+            Some(shape) => area
+                .map(|area| area.intersect(&shape.square_area))
+                .filter(|area| area.size.width > 0 && area.size.height > 0),
+            None => area,
+        };
         let backdrop_created = self.place_backdrop(area, background.unwrap_or_default());
         let input_stop_created = self.place_input_stop(area.is_some());
         if backdrop_created
@@ -2079,6 +2139,68 @@ mod tests {
                 gpui::Corners::default()
             ],
             "the page under a popup shows at the popup's corners; the window covers the others"
+        );
+    }
+
+    #[test]
+    fn a_page_never_sticks_out_of_a_round_window_and_is_square_where_it_need_not_be_round() {
+        let shape = WindowShape {
+            area: rect(0, 0, 400, 300),
+            square_area: rect(5, 5, 390, 290),
+            radii: gpui::Corners::all(16.),
+        };
+        let inside = |x: f32, y: f32, radius: f32, slack: f32| {
+            let (dx, dy) = ((radius - x).max(0.), (radius - y).max(0.));
+            dx * dx + dy * dy <= (radius + slack) * (radius + slack)
+        };
+        for left in 0..=20 {
+            for top in 0..=20 {
+                let page = rect(left, top, 200, 200);
+                let radii = shape.corners_for(page);
+                assert_eq!(
+                    [radii.top_right, radii.bottom_right, radii.bottom_left],
+                    [0.; 3],
+                    "only the corner at the window's corner is round"
+                );
+                let square_fits = inside(left as f32, top as f32, 16., 0.);
+                assert_eq!(radii.top_left == 0., square_fits, "{left},{top}: {radii:?}");
+                for x in 0..=80 {
+                    for y in 0..=80 {
+                        let (x, y) = (x as f32 / 4., y as f32 / 4.);
+                        assert!(
+                            !inside(x, y, radii.top_left, 0.)
+                                || inside(x + left as f32, y + top as f32, 16., 0.01),
+                            "{left},{top}: {x},{y} is on the page and off the window"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(shape.corners_for(shape.area), gpui::Corners::all(16.));
+        assert_eq!(
+            shape.corners_for(rect(150, 0, 250, 300)),
+            gpui::Corners {
+                top_right: 16.,
+                bottom_right: 16.,
+                ..Default::default()
+            },
+            "a page beside the sidebar is round on the window's side only"
+        );
+        assert_eq!(
+            shape.corners_for(rect(8, 8, 384, 284)),
+            gpui::Corners::default()
+        );
+        let tiled = WindowShape {
+            radii: gpui::Corners {
+                top_left: 16.,
+                ..Default::default()
+            },
+            ..shape
+        };
+        assert_eq!(
+            tiled.corners_for(shape.area),
+            tiled.radii,
+            "a tiled edge keeps square corners"
         );
     }
 

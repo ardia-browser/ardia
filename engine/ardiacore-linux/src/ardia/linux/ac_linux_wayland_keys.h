@@ -245,6 +245,9 @@ inline std::optional<PagePlacement> ValidPagePlacement(PagePlacement placement) 
   return placement;
 }
 
+inline constexpr char kRoundPageCornersCapability[] =
+    "ArdiaShell.roundPageCorners";
+
 struct PageCorners {
   float upper_left = 0;
   float upper_right = 0;

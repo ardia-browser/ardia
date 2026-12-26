@@ -8,6 +8,7 @@
 #include "ardia/linux/public/ardia_engine_api.h"
 #include "base/functional/callback.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
@@ -52,6 +53,11 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       const gfx::Rect& frame,
                       const gfx::Rect& clip_in_frame,
                       uint64_t seq);
+void RoundWaylandPage(BrowserWindowInterface* browser,
+                      const gfx::RoundedCornersF& corners,
+                      const gfx::Size& frame,
+                      const gfx::Rect& clip_in_frame);
+float WaylandUiScale(gfx::NativeWindow native);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);

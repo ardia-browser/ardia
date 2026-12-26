@@ -2984,7 +2984,18 @@ impl PlatformWindow for WaylandWindow {
             state.inset(),
             state.tiling,
         );
-        let window_area = native_window_area(window_area, state.client_corner_radii);
+        let round = state.client_corner_radii;
+        let square_area = native_window_area(window_area, round);
+        let shape =
+            self.0
+                .native_views
+                .rounds_page_corners()
+                .then(|| super::native_views::WindowShape {
+                    area: native_window_area(window_area, Corners::default()),
+                    square_area,
+                    radii: round.map(|radius| f32::from(*radius)),
+                });
+        let window_area = shape.map_or(square_area, |shape| shape.area);
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -3017,6 +3028,7 @@ impl PlatformWindow for WaylandWindow {
         let native_views = &self.0.native_views;
         native_views.set_scale(state.scale);
         native_views.set_window_area(window_area);
+        native_views.set_window_shape(shape);
         native_views.set_synchronized(state.interactive_resize);
         state.held_frame = None;
         let pages = native_views.page_placements(scene);
@@ -3329,6 +3341,10 @@ impl PlatformWindow for WaylandWindow {
             update_window(state);
             self.0.request_redraw();
         }
+    }
+
+    fn shapes_native_window(&self) -> bool {
+        self.0.native_views.rounds_page_corners()
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {

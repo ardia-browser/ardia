@@ -15,7 +15,10 @@
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/base_window.h"
 #include "ui/base/ozone_buildflags.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/ozone/platform_selection.h"
 
@@ -58,6 +61,7 @@ void ArdiaWaylandHostGone(void* host_surface);
 void ArdiaWaylandSetDialogParent(gfx::AcceleratedWidget dialog,
                                  void* parent_toplevel);
 bool ArdiaWaylandHostedHasKeyboard(gfx::AcceleratedWidget widget);
+float ArdiaWaylandHostedUiScale(gfx::AcceleratedWidget widget);
 bool ArdiaWaylandHostedHasKeyboardFocus(gfx::AcceleratedWidget widget);
 }
 #endif
@@ -255,6 +259,37 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
 #else
   return false;
 #endif
+}
+
+float WaylandUiScale(gfx::NativeWindow native) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  const gfx::AcceleratedWidget widget = WidgetOfNative(native);
+  if (widget != gfx::kNullAcceleratedWidget) {
+    return ui::ArdiaWaylandHostedUiScale(widget);
+  }
+#endif
+  return 1.f;
+}
+
+void RoundWaylandPage(BrowserWindowInterface* browser,
+                      const gfx::RoundedCornersF& corners,
+                      const gfx::Size& frame,
+                      const gfx::Rect& clip_in_frame) {
+  gfx::NativeWindow window = browser && browser->GetWindow()
+                                 ? browser->GetWindow()->GetNativeWindow()
+                                 : gfx::NativeWindow();
+  if (!window || !window->layer() ||
+      (corners.IsEmpty() && window->layer()->rounded_corner_radii().IsEmpty())) {
+    return;
+  }
+  const float to_dip = 1.f / WaylandUiScale(window);
+  const bool whole = corners.IsEmpty() || clip_in_frame == gfx::Rect(frame);
+  window->layer()->SetClipRect(
+      whole ? gfx::Rect()
+            : gfx::ScaleToEnclosingRectIgnoringError(clip_in_frame, to_dip));
+  window->layer()->SetRoundedCornerRadius(
+      gfx::ScaleRoundedCorners(corners, to_dip));
+  window->layer()->SetIsFastRoundedCorner(true);
 }
 
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel) {

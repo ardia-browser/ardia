@@ -7037,7 +7037,8 @@ function checkBlockerRulesAtQuit(source) {
   const taken = drain.search(/let blocker_rules = crate::webkit::content_rules::unfinished_saves\(\);/);
   assert.ok(taken >= 0 && taken < drain.search(/thread::Builder/), "the quit takes the blocker's unfinished saves on the main thread, before the thread that waits for them starts (#17256)");
   const quit = functionBody(code, "persist_and_stop_by") ?? "";
-  assert.match(quit, /blocker_rules_saved_by\(deadline\)/, "a quit waits for the blocker's saves (#17256)");
+  const waits = quit.search(/blocker_rules_saved_by\(deadline\)/);
+  assert.ok(waits > quit.search(/save_returned_choices_by\(/) && waits > quit.search(/\.close_files_by\(/), "a quit waits for the blocker's saves last, so they can't use up the time kept for the sync choices and the folder (#17256)");
   assert.match(quit, /\.and\(blocker_rules\)/, "a blocker save that was refused twice counts as a failed save at quit (#17256)");
 }
 
@@ -7059,6 +7060,9 @@ test("a quit waits for the blocker's rule files (#17256)", () => {
   for (const [from, to] of [["blocker_rules_saved_by(deadline)", "Settled::DONE"], [".and(blocker_rules)", ""], ["crate::webkit::content_rules::unfinished_saves()", "|_| Settled::DONE"]]) {
     assert.throws(() => checkBlockerRulesAtQuit(source.replace(from, to)), assert.AssertionError, from);
   }
+  const wait = "    let blocker_rules = during(Step::BlockerRules, || blocker_rules_saved_by(deadline));\n";
+  const sooner = source.replace(wait, "").replace("    let returned_choices = during(", `${wait}    let returned_choices = during(`);
+  assert.throws(() => checkBlockerRulesAtQuit(sooner), assert.AssertionError, "before the sync choices");
 });
 
 test("a quit tries refused sync choices once more before the folder closes (#14051)", () => {

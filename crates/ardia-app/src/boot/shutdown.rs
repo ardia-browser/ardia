@@ -205,7 +205,6 @@ fn persist_and_stop_by(
     let history = during(Step::History, || {
         crate::webkit::page::history_saved_by(deadline)
     });
-    let blocker_rules = during(Step::BlockerRules, || blocker_rules_saved_by(deadline));
     let app_icon = during(Step::AppIcon, || crate::app_icon_choice::saved_by(deadline));
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
@@ -224,22 +223,23 @@ fn persist_and_stop_by(
     let fenced = during(Step::CloseFolder, || {
         coordinator.store().close_files_by(deadline)
     });
+    let blocker_rules = during(Step::BlockerRules, || blocker_rules_saved_by(deadline));
     let required = services
         .and(history)
-        .and(blocker_rules)
         .and(app_icon)
         .and(stored)
         .and(link_senders)
         .and(state_files)
         .and(returned_choices)
-        .and(Settled::of(fenced, true));
+        .and(Settled::of(fenced, true))
+        .and(blocker_rules);
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, blocker rules {blocker_rules:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced}, blocker rules {blocker_rules:?})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, blocker rules {blocker_rules:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, blocker rules {blocker_rules:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

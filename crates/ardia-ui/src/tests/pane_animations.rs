@@ -3,7 +3,9 @@ use std::time::Duration;
 use ardia_state::{Action, GroupId, TabId};
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
-use super::support::{Browser, FRAME, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame};
+use super::support::{
+    Browser, FRAME, InWindow, MacGlass, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame,
+};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
     let page = browser.drawn(cx, "sidebar");
@@ -136,6 +138,91 @@ fn the_selected_pill_leaving_rebuilds_no_rows(cx: &mut TestAppContext) {
     assert_eq!(
         busiest, 0,
         "the pill's exit redraws only itself, never the rows"
+    );
+}
+
+fn pill_glass(browser: &Browser, cx: &mut TestAppContext) -> (Vec<f32>, usize) {
+    let pill = browser
+        .bounds(cx, "selected-row-pill")
+        .expect("the pill shows");
+    cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let center = pill.scale(window.scale_factor()).center();
+        let scene = window.rendered_scene();
+        let above_rows = scene
+            .groups
+            .iter()
+            .filter(|group| {
+                group
+                    .surface
+                    .is_some_and(|glass| glass.bounds.contains(&center))
+            })
+            .map(|group| group.alpha)
+            .collect();
+        let under_rows = scene
+            .liquid_glass_regions
+            .iter()
+            .filter(|glass| glass.bounds.contains(&center))
+            .count();
+        (above_rows, under_rows)
+    })
+}
+
+#[gpui::test]
+fn the_selected_pill_frosts_the_rows_under_it_through_its_whole_fade(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, tabs) = long_list_with_the_active_row_out_of_view(cx);
+    browser.visual(cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("glassTintAmount", 0.5),
+    );
+    rebuilds_per_frame(&browser, cx, 2);
+    assert_eq!(
+        pill_glass(&browser, cx),
+        (vec![1.0], 0),
+        "the resting pill is one glass surface above the row titles, with none beneath them"
+    );
+    let (style, tint) = browser.visual(cx).update(|window, _| {
+        window
+            .rendered_scene()
+            .groups
+            .iter()
+            .find_map(|group| group.surface)
+            .map(|glass| (glass.style, glass.tint))
+            .expect("the pill's glass")
+    });
+    assert_eq!(
+        style,
+        gpui::LiquidGlassStyle::Clear,
+        "the pill bends the titles under it instead of fogging them out"
+    );
+    assert!(
+        tint.is_some_and(|tint| tint.a <= 0.2),
+        "a heavier tint turns the pill near-solid: {tint:?}"
+    );
+    browser.activate_tab(cx, &tabs[1]);
+    let mut fading = Vec::new();
+    for _ in 0..12 {
+        rebuilds_per_frame(&browser, cx, 1);
+        if browser.bounds(cx, "selected-row-pill").is_none() {
+            break;
+        }
+        fading.push(pill_glass(&browser, cx));
+    }
+    assert!(
+        fading
+            .iter()
+            .any(|(above, _)| above.iter().any(|alpha| *alpha < 1.0)),
+        "the pill fades out: {fading:?}"
+    );
+    assert!(
+        fading
+            .iter()
+            .all(|(above, under)| above.len() == 1 && *under == 0),
+        "the pill keeps frosting the titles while it fades: {fading:?}"
     );
 }
 

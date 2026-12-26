@@ -11,13 +11,9 @@ use gpui::{
     div, point, prelude::*,
 };
 
-use crate::primitives::controls::pill_surface;
+use crate::primitives::controls::{pill_fill, pill_surface};
 use crate::primitives::favicon::render_favicon;
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::tokens::capsule;
 use crate::sidebar::{list_motion, row_look, scroll_edge};
 use crate::window::chrome::Chrome;
 
@@ -452,12 +448,7 @@ fn pill_face_with_id(
     marks: row_look::RowMarks,
 ) -> gpui::Stateful<gpui::Div> {
     let p = &look.p;
-    let radius = capsule(HEIGHT);
-    let fill = if look.glass {
-        p.tab_selected
-    } else {
-        p.theme_panel
-    };
+    let fill = pill_fill(look.glass, p);
     let lift = row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[fill]));
     let arrow_ink = if look.glass { p.text } else { p.icon };
     pill_surface(element_id, look.glass, HEIGHT, PAD_LEFT, PAD_RIGHT, p)
@@ -468,14 +459,6 @@ fn pill_face_with_id(
         .debug_selector(move || selector.into())
         .relative()
         .occlude()
-        .when(look.glass, |this| {
-            this.group(GLASS_CONTROL_GROUP).child(stateful_glass(
-                look,
-                radius,
-                GlassStates::TILE,
-                GlassBacking::Native,
-            ))
-        })
         .flex()
         .items_center()
         .gap(px(ICON_GAP))

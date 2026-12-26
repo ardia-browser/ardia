@@ -387,6 +387,10 @@ impl<'a> DownloadRows<'a> {
         self.0.iter().map(Arc::as_ref as _)
     }
 
+    pub fn shared(self) -> std::slice::Iter<'a, Arc<Download>> {
+        self.0.iter()
+    }
+
     pub fn len(self) -> usize {
         self.0.len()
     }

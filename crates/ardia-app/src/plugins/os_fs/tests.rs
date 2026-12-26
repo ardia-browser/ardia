@@ -139,6 +139,61 @@ fn a_pointer_publish_never_overwrites_an_entry_that_appears_during_staging() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_pointer_changes_in_one_step_and_never_leaves_its_name() {
+    use crate::plugins::beneath::{Folder, file_identity};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let folder = Folder::open(&root).unwrap();
+    let identity = || file_identity(&folder.open_regular("current").unwrap()).unwrap();
+    assert!(pointer::swap(&root, "current", "1.0.0-abc"));
+    let first = identity();
+    for version in ["22.100.2000-longer", "3.0.0"] {
+        assert!(pointer::swap(&root, "current", version));
+        assert_eq!(pointer::read(&root, "current").as_deref(), Some(version));
+        assert_eq!(identity(), first, "the file under the name stays the same");
+    }
+    let entry = root.join("current");
+    let changed = platform::rewrite(
+        &folder,
+        "current",
+        b"4.0.0\r\n",
+        |_| Ok(true),
+        || {
+            assert_eq!(std::fs::read(&entry).unwrap(), b"3.0.0\r\n");
+            Ok(())
+        },
+    );
+    assert!(changed.unwrap());
+    assert_eq!(std::fs::read(&entry).unwrap(), b"4.0.0\r\n");
+    assert_eq!(folder.all_names().unwrap(), ["current"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pointer_that_cant_change_in_one_step_is_still_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    assert!(pointer::swap(&root, "current", "1.0.0"));
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .open(root.join("current"))
+        .unwrap();
+    assert!(pointer::swap(&root, "current", "2.0.0"));
+    drop(held);
+    assert_eq!(pointer::read(&root, "current").as_deref(), Some("2.0.0"));
+    std::fs::hard_link(root.join("current"), root.join("another")).unwrap();
+    assert!(pointer::swap(&root, "current", "3.0.0"));
+    assert_eq!(pointer::read(&root, "current").as_deref(), Some("3.0.0"));
+    assert_eq!(pointer::read(&root, "another").as_deref(), Some("2.0.0"));
+}
+
 #[test]
 fn a_pointer_never_replaces_a_real_folder() {
     let dir = tempfile::tempdir().unwrap();

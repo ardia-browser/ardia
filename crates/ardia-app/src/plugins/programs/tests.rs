@@ -1099,6 +1099,67 @@ fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
     assert!(hidden_leftovers(&s).is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn every_command_started_while_its_plugin_updates_runs() {
+    const READERS: usize = 4;
+    const STARTS: usize = 60;
+    let s = scratch();
+    let store = s.places.plugin_store("kit");
+    let versions = ["1.0.0", "2.0.0"].map(|version| {
+        install_version(&s, "kit", version, &["kit"])
+            .unwrap()
+            .version
+    });
+    let started = s.root.join("start-often.cmd");
+    let command = runnable_path(&bin_entry(&s, "kit"));
+    std::fs::write(
+        &started,
+        format!("@for /l %%i in (1,1,{STARTS}) do @call \"{command}\" 2>nul || @echo failed\r\n"),
+    )
+    .unwrap();
+    let mut readers: Vec<_> = (0..READERS)
+        .map(|_| {
+            std::process::Command::new("cmd")
+                .args(["/D", "/C"])
+                .arg(runnable_path(&started))
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut updates = 0;
+    while readers
+        .iter_mut()
+        .any(|reader| reader.try_wait().unwrap().is_none())
+    {
+        updates += 1;
+        assert!(pointer::swap(&store, CURRENT, &versions[updates % 2]));
+    }
+    let said: Vec<String> = readers
+        .into_iter()
+        .flat_map(|reader| {
+            let output = reader.wait_with_output().unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            text.lines()
+                .map(|line| line.trim().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let failed = said.iter().filter(|line| *line == "failed").count();
+    assert_eq!(
+        failed,
+        0,
+        "of {} starts during {updates} updates",
+        said.len()
+    );
+    assert_eq!(said.len(), READERS * STARTS);
+    assert!(
+        said.iter()
+            .all(|line| ["kit 1.0.0", "kit 2.0.0"].contains(&line.as_str()))
+    );
+}
+
 #[test]
 fn a_checked_launcher_is_swapped_in_place_with_nothing_left_behind() {
     let s = scratch();

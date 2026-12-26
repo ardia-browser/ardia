@@ -1160,6 +1160,33 @@ fn a_folder_change_that_waits_for_its_turn_never_holds_up_closing() {
 }
 
 #[test]
+fn a_folder_change_that_gets_its_turn_after_closing_began_reads_no_plugins() {
+    let world = World::new();
+    let dir = world.data.path().join("Plugins").join("late");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        manifest("late", json!({})).to_string(),
+    )
+    .unwrap();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (manager, done) = (Arc::downgrade(&world.manager), Arc::clone(&closed));
+    world.manager.before_waiting(move || {
+        manager.upgrade().unwrap().shutdown();
+        done.store(true, Ordering::Release);
+    });
+    world.manager.rediscover();
+    assert!(
+        closed.load(Ordering::Acquire),
+        "it never waited for its turn"
+    );
+    assert!(
+        world.manager.ids().is_empty(),
+        "read the plugins while closing"
+    );
+}
+
+#[test]
 fn closing_never_deadlocks_on_a_folder_change_that_is_still_being_handled() {
     let world = World::new();
     let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);

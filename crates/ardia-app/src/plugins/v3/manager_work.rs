@@ -16,6 +16,8 @@ pub(super) struct Work {
     pub(super) reads: Reads,
     #[cfg(test)]
     pub(super) gave_up_waiting: AtomicBool,
+    #[cfg(test)]
+    before_waiting: parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 pub(super) struct WorkGuard(pub(super) Arc<Manager>);
@@ -62,8 +64,10 @@ impl Manager {
 
     pub(super) fn turn_unless_closing(&self) -> Option<MutexGuard<'_, ()>> {
         while !self.closing() {
+            #[cfg(test)]
+            self.run_before_waiting();
             if let Some(turn) = self.lifecycle.try_lock_for(LOOK_FOR_A_QUIT) {
-                return Some(turn);
+                return (!self.closing()).then_some(turn);
             }
         }
         None
@@ -80,6 +84,17 @@ impl Manager {
         let hot = self.hot.lock().as_ref().and_then(|hot| hot.watcher());
         let watchers = [self.folder_watcher(), hot].into_iter().flatten();
         watchers.map(|watcher| watcher.open_watches()).collect()
+    }
+
+    pub(in super::super) fn before_waiting(&self, step: impl FnOnce() + Send + 'static) {
+        *self.work.before_waiting.lock() = Some(Box::new(step));
+    }
+
+    fn run_before_waiting(&self) {
+        let step = self.work.before_waiting.lock().take();
+        if let Some(step) = step {
+            step();
+        }
     }
 
     pub(in super::super) fn gave_up_waiting(&self) -> bool {

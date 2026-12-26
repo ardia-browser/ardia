@@ -1370,6 +1370,16 @@ fn stays_out_of_an_automatic_group(leave: fn(TabId, GroupId) -> Action) {
 
 #[test]
 fn a_waiting_restored_tab_keeps_its_new_group_when_another_tab_changes() {
+    for failures in 0..=2 {
+        for local in 0..=failures + 1 {
+            for remote in 0..=failures + 1 {
+                check_restore_retries(failures, local, remote);
+            }
+        }
+    }
+}
+
+fn check_restore_retries(failures: usize, local: usize, remote: usize) {
     let (folder, mut a, mut b, _) = open_tabs_with_idle("v", 2);
     b.dispatch(Action::CleanUpTabs {
         tabs: vec![TabId::new("v1")],
@@ -1383,23 +1393,51 @@ fn a_waiting_restored_tab_keeps_its_new_group_when_another_tab_changes() {
         let tab = s.tabs.values().find(|t| t.pin_key() == "v1").unwrap();
         tab.id.clone()
     };
-    create_group(&b, restored.as_str(), "Mine");
-    create_group(&a, "v2", "Theirs");
-    a.sync(&folder);
-    let mut stale = ardia_sync::host::STALE_TRIES;
-    *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
-        if stale > 0 {
-            stale -= 1;
-            store.replace((*store.snapshot()).clone());
+    let key = format!("{OPEN_TAB}v1");
+    let record = b.live(&key);
+    let title = b.state().tabs[&restored].title.clone();
+    assert_ne!(title, "remote");
+    for attempt in 0..=failures {
+        if attempt == local {
+            create_group(&b, restored.as_str(), "Mine");
         }
-    }));
-    b.sync(&folder);
-    *b.cx.host.before_install.lock() = None;
+        if attempt == remote {
+            create_group(&a, "v2", "Theirs");
+            a.sync(&folder);
+        }
+        if attempt < failures {
+            let mut stale = ardia_sync::host::STALE_TRIES;
+            *b.cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
+                if stale > 0 {
+                    stale -= 1;
+                    store.replace((*store.snapshot()).clone());
+                }
+            }));
+        }
+        b.sync(&folder);
+        *b.cx.host.before_install.lock() = None;
+        let s = b.state();
+        if attempt < failures {
+            assert_eq!(b.live(&key), record);
+            assert_eq!(s.tabs[&restored].title, title);
+        }
+        assert_eq!(
+            s.group_of(restored.as_str()).map(|g| g.name.as_str()),
+            (local <= attempt).then_some("Mine")
+        );
+    }
     sync_both(&folder, &mut b, &mut a);
     for (device, tab) in [(&b, restored.as_str()), (&a, "v1")] {
         let s = device.state();
-        assert_eq!(s.group_of(tab).map(|g| g.name.as_str()), Some("Mine"));
-        assert_eq!(s.group_of("v2").map(|g| g.name.as_str()), Some("Theirs"));
+        assert_eq!(s.tabs[tab].title, "remote");
+        assert_eq!(
+            s.group_of(tab).map(|g| g.name.as_str()),
+            (local <= failures).then_some("Mine")
+        );
+        assert_eq!(
+            s.group_of("v2").map(|g| g.name.as_str()),
+            (remote <= failures).then_some("Theirs")
+        );
     }
 }
 

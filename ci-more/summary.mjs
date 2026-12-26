@@ -1,0 +1,7 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+const [out, wanted, rounds] = [process.argv[2], Number(process.argv[3]), Number(process.argv[4])]; const cells = new Map();
+for (const file of readdirSync(`${out}/good`).sort()) for (const line of readFileSync(`${out}/good/${file}`, "utf8").split("\n")) { const kind = /^(TRY|BSIDE) /.exec(line)?.[1]; if (!kind) continue; const [build, what, ...rest] = line.slice(kind.length + 1).split(" | "); const key = `${what} | ${kind === "BSIDE" ? "z B's sidebar" : "result"} | ${build}`; cells.set(key, [...(cells.get(key) ?? []), rest.join(" | ").replace(/load number \d+/g, "load number #").replace(/\d+\.\d s /g, "# s ")]); }
+let short = 0; let seen = 0;
+for (const [key, answers] of [...cells].sort()) { if (key.includes("| result |")) { seen += 1; if (answers.length !== rounds) short += 1; } const tally = {}; for (const one of answers) tally[one] = (tally[one] ?? 0) + 1; for (const [answer, times] of Object.entries(tally)) console.log(`SUMMARY ${key} | ${times} of ${answers.length} | ${answer}`); }
+const broken = existsSync(`${out}/broken.txt`) ? readFileSync(`${out}/broken.txt`, "utf8").trim().split("\n") : []; for (const one of broken) console.log(`SUMMARY BROKEN ${one}`);
+const fine = !broken.length && !short && seen === wanted; console.log(`VERDICT ${fine ? `all ${wanted} combinations gave ${rounds} results` : `NOT COMPLETE: ${seen} of ${wanted} combinations seen, ${short} without exactly ${rounds} results, ${broken.length} broken`}`); process.exit(fine ? 0 : 1);

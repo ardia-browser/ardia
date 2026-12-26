@@ -7,10 +7,11 @@ use ardia_theme::layout::sidebar;
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, point};
 
 use super::nested_fold::{Active, Nested, nested, set_folded};
-use super::support::{SteppedClock, id_selector, tab_row};
+use super::support::{SteppedClock, id_selector, release, tab_row};
 use crate::scale::px;
 use crate::sidebar::drag::live_spot;
 use crate::sidebar::group_list::{BRANCH_ENDS, folder_art::FOLDER_TARGETS};
+use crate::sidebar::list_motion::{offset, row_drawn_top};
 use crate::sidebar::motion_clock::advance;
 
 fn minimal(cx: &mut TestAppContext, active: Active) -> Nested {
@@ -164,6 +165,10 @@ fn center(nested: &Nested, cx: &mut TestAppContext, row: usize) -> Point<Pixels>
 fn assert_ends_at(nested: &Nested, cx: &mut TestAppContext, rows: &[usize], headers: usize) {
     let ends = painted_ends(nested, cx);
     assert_eq!(ends.len(), rows.len() + headers, "one for each: {ends:?}");
+    assert_ends_meet(nested, cx, rows, &ends);
+}
+
+fn assert_ends_meet(nested: &Nested, cx: &mut TestAppContext, rows: &[usize], ends: &[Pixels]) {
     for row in rows {
         let center = center(nested, cx, *row).y;
         assert!(
@@ -201,7 +206,48 @@ fn assert_branches_follow_a_drag(
         live_spot(nested.browser.window.as_str()).is_some(),
         "the drag has a place to land"
     );
-    center(&nested, cx, 9).y - before
+    let moved = center(&nested, cx, 9).y - before;
+    release(&mut visual, to);
+    for _ in 0..40 {
+        let ends = painted_ends(&nested, cx);
+        assert_ends_meet(&nested, cx, left, &ends);
+        advance(Duration::from_millis(10));
+    }
+    nested.browser.settle_rows(cx);
+    let state = nested.browser.state();
+    let rows: Vec<usize> = (0..nested.tabs.len())
+        .filter(|row| state.group_of(nested.tabs[*row].as_str()).is_some())
+        .collect();
+    let still_nested = state.groups[&nested.inner].parent_id.is_some();
+    assert_ends_at(&nested, cx, &rows, usize::from(still_nested));
+    moved
+}
+
+#[gpui::test]
+fn branches_stay_on_rows_that_slide_to_a_new_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let nested = minimal(cx, Active::Outside);
+    let window = nested.browser.window.clone();
+    let rest = center(&nested, cx, 8).y;
+    nested.browser.act(
+        cx,
+        Action::MoveTab {
+            tab: nested.tabs[9].clone(),
+            window: window.clone(),
+            index: 6,
+        },
+    );
+    let mut slid = false;
+    for _ in 0..20 {
+        assert_ends_at(&nested, cx, &(1..10).collect::<Vec<_>>(), 1);
+        let drawn = || row_drawn_top(window.as_str(), &nested.tabs[8]);
+        let painted = drawn();
+        slid |= offset(window.as_str(), &nested.tabs[8]).is_some_and(|y| y.abs() > 1.0);
+        advance(Duration::from_millis(10));
+        assert_eq!(drawn(), painted, "a row stays where it was last drawn");
+    }
+    assert!(slid, "the row slides");
+    assert!(center(&nested, cx, 8).y - rest > px(20.0));
 }
 
 #[gpui::test]

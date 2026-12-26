@@ -35,6 +35,7 @@ struct RowPlace {
     height: f32,
     slide_from: Point<f32>,
     since: Option<Instant>,
+    painted_shift: f32,
     pass: u64,
 }
 
@@ -380,7 +381,7 @@ pub fn row_top(window: &str, tab: &TabId) -> Option<f32> {
 
 pub fn row_drawn_top(window: &str, tab: &TabId) -> Option<f32> {
     let place = place_of(window, tab)?;
-    fresh(window, &place).then(|| place.drawn_top())
+    fresh(window, &place).then_some(place.top + place.painted_shift)
 }
 
 pub fn row_rect(window: &str, tab: &TabId) -> Option<(f32, f32, f32)> {
@@ -570,7 +571,9 @@ fn observe(
                 place.since = Some(motion_clock::now());
             }
         }
-        shift_of(place)
+        let shift = shift_of(place);
+        place.painted_shift = shift.map_or(0.0, |shift| shift.y);
+        shift
     })
 }
 

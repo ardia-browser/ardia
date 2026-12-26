@@ -249,3 +249,10 @@ test("a page window that is shown is looked at again every second, covered or no
   const patch = read("../patches/chromium-win-covered-windows.patch");
   assert.match(patch, /^\+  ArdiaRecheck\(\);\n }\n \n void NativeWindowOcclusionTrackerWin::OnSuspend\(\) \{\n\+  ardia_recheck_timer_\.Stop\(\);$/m);
 });
+
+test("a page resized while its window is only covered keeps its old picture, and one hidden for any other reason doesn't", () => {
+  const added = read("../patches/chromium-win-covered-windows.patch").split("\n").filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
+  assert.match(added, /surface_dip_size_ != current_frame_size_in_dip_ &&\s*!client_->ArdiaIsOnlyCovered\(\)\) \{/);
+  assert.match(added, /bool DelegatedFrameHostClient::ArdiaIsOnlyCovered\(\) const \{\s*return false;\s*\}/);
+  assert.match(added, /return render_widget_host_view_->visibility_ == Visibility::OCCLUDED &&\s*host &&\s*host->GetNativeWindowOcclusionState\(\) ==\s*aura::Window::OcclusionState::OCCLUDED;/);
+});

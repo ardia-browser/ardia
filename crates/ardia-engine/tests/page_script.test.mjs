@@ -1592,10 +1592,11 @@ test("a click on a live stream in Picture in Picture never seeks it, by the elem
     for (const reported of [false, true]) {
       const { video, session, asked, skip } = pictureInPictureVideo({ duration: reported ? 90 : Infinity }, handlers);
       if (reported) session.setPositionState({ duration: Infinity, position: 60 });
-      skip(10);
-      skip(-10);
-      assert.equal(video.currentTime, 60, `${handlers} ${reported}`);
-      assert.deepEqual(asked, [], `${handlers} ${reported}`);
+      for (const seconds of [10, -10]) {
+        skip(seconds);
+        assert.equal(video.currentTime, 60, `${handlers} ${reported} ${seconds}`);
+        assert.deepEqual(asked, [], `${handlers} ${reported} ${seconds}`);
+      }
     }
   }
 });

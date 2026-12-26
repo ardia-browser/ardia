@@ -2986,6 +2986,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     ardia::desktop::DesktopTabCallReply done = AppValueReply(std::move(reply));
+    LinuxKeepsPausedForSleepQuestion chrome_reasons_only(
+        StringArg(args, "method"));
     if (!ardia::desktop::DispatchDesktopTabCall(
             contents, StringArg(args, "method"), args, done, TabCallHooks())) {
       std::move(done).Run(
@@ -3005,6 +3007,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     ardia::desktop::DesktopTabCallReply done = AppValueReply(std::move(reply));
+    LinuxKeepsPausedForSleepQuestion chrome_reasons_only(StringArg(args, "op"));
     if (!ardia::desktop::DispatchDesktopTabOp(
             contents, StringArg(args, "op"), args, done, TabCallHooks())) {
       std::move(done).Run(

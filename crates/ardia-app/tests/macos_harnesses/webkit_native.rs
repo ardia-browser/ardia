@@ -297,6 +297,10 @@ mod macos {
             "digest": "nativetest",
             "network": [block("good-one"), block("(refused"), block("good-two")],
         });
+        let settled = wait(20, || {
+            let rules = content_rules::state();
+            rules["loading"].is_null() && rules["lists"].as_u64() == Some(1)
+        });
         let waiting_to_die = a_helper_dies_after(1);
         if let Ok(filters) = serde_json::from_value(filters) {
             content_rules::use_user_filters(filters);
@@ -320,7 +324,7 @@ mod macos {
             wait(5, || rejected().contains("(refused")) && !rejected().contains("good-");
         run.check(
             "a helper that dies in the search for a refused filter costs no other filter",
-            told && !waiting_to_die.exists() && only_the_bad_one,
+            settled && told && !waiting_to_die.exists() && only_the_bad_one,
         );
         content_rules::user_filters_text(String::new());
         let _ = wait(10, || {

@@ -500,7 +500,8 @@ fn settings_route_exposes_v3_programs_and_relinks_through_v3() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].plugin, "cli");
     assert_eq!(listed[0].programs, vec!["ardia".to_owned()]);
-    assert!(route.relink_programs("cli").is_ok());
+    let relinked = route.relink_programs("cli").unwrap();
+    assert_eq!(futures::executor::block_on(relinked), Ok(Ok(())));
     bench.manager.shutdown();
 }
 
@@ -537,7 +538,8 @@ fn official_update_with_changed_manifest_relinks_instead_of_looping_on_unreviewe
     let listed = route.plugin_programs();
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].can_relink(), "{:?}", listed[0]);
-    assert!(route.relink_programs("cli").is_ok());
+    let relinked = route.relink_programs("cli").unwrap();
+    assert_eq!(futures::executor::block_on(relinked), Ok(Ok(())));
     assert!(matches!(
         manager.programs().state("cli"),
         Some(LinkState::Linked { ref version, .. }) if version.starts_with("0.11.0-")

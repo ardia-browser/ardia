@@ -4,8 +4,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use parking_lot::MutexGuard;
 
+use super::super::programs::LinkState;
 use super::Manager;
 
 const LOOK_FOR_A_QUIT: Duration = Duration::from_millis(50);
@@ -60,6 +62,39 @@ impl Manager {
 
     pub(in super::super) fn begin_reading(&self) -> Reading {
         self.work.reads.begin()
+    }
+
+    pub fn relink_programs_in_background(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Option<oneshot::Receiver<Result<(), String>>> {
+        let relink = self.programs.begin_relink(id)?;
+        let (answer, reply) = oneshot::channel();
+        let guard = WorkGuard::enter(self);
+        let plugin = id.to_owned();
+        let spawned = crate::counted::thread_under(
+            "ardia-plugins-v3-relink",
+            crate::counted::token(),
+            move || {
+                let guard = guard;
+                let worker = &guard.0;
+                let outcome = match worker.programs.relink(&plugin) {
+                    Ok(LinkState::Failed(reason)) | Err(reason) => Err(reason),
+                    Ok(_) => Ok(()),
+                };
+                if let Err(problem) = &outcome {
+                    log::debug!("programs for {plugin} weren't relinked: {problem}");
+                }
+                worker.env.changed();
+                let _ = answer.send(outcome);
+            },
+        );
+        if spawned.is_err() {
+            self.programs.undo_relink(id, relink);
+            log::warn!(target: "ardia_app::plugins::v3", "couldn't start linking a plugin's programs again");
+            return None;
+        }
+        Some(reply)
     }
 
     pub(super) fn turn_unless_closing(&self) -> Option<MutexGuard<'_, ()>> {

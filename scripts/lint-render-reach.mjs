@@ -658,8 +658,16 @@ class Workspace {
     const { text, callByEnd } = fn.entry;
     const open = outerOpen(text, binding.start, fn.start);
     if (binding.closure) return text[open] === "(" && callByEnd.has(open) ? this.receiver(callByEnd.get(open)) : null;
-    const matched = text.lastIndexOf("match ", open);
-    return text[open] === "{" && matched > fn.start && !/[;{}]/.test(text.slice(matched, open)) ? [matched + 6, open] : null;
+    if (text[open] !== "{") return null;
+    for (let matched = text.lastIndexOf("match ", open); matched > fn.start; matched = text.lastIndexOf("match ", matched - 1)) {
+      let at = matched + 6;
+      while (at < open && !/[;{}]/.test(text[at])) {
+        at = skipLiteral(text, at);
+        at = (closers[text[at]] ? closeOf(text, at) : at) + 1;
+      }
+      if (at === open) return [matched + 6, open];
+    }
+    return null;
   }
 
   receiver(call) {

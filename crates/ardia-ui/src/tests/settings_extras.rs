@@ -873,6 +873,49 @@ fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn linking_an_official_plugins_commands_again_keeps_the_failure_until_it_worked(
+    cx: &mut TestAppContext,
+) {
+    use crate::plugins::model::{PluginPrograms, ProgramsStatus};
+    let (host, handle) = plugins_pane(cx);
+    let programs = |status| {
+        vec![PluginPrograms {
+            plugin: "cli".into(),
+            title: "Command Line".into(),
+            programs: vec!["ardia".into()],
+            status,
+        }]
+    };
+    let failed = || ProgramsStatus::Failed {
+        reason: "its folder couldn't be read".into(),
+    };
+    let failure = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| {
+            assert!(view.extras.official_busy.is_empty(), "nothing is installed");
+            view.extras.official_failures.get("cli").cloned()
+        })
+    };
+    handle.with_view(cx, |view, _, _| {
+        let failures = &mut view.extras.official_failures;
+        failures.insert("cli".into(), "It failed before.".into());
+    });
+    for (answer, kept) in [(Err("Still locked.".to_owned()), true), (Ok(()), false)] {
+        host.set_plugin_programs(programs(failed()));
+        let tell = host.hold_program_relink();
+        send(cx, handle, "settings:extras:again:cli");
+        assert!(failure(cx).is_some(), "the answer isn't there yet");
+        host.set_plugin_programs(programs(ProgramsStatus::Linking));
+        send(cx, handle, "settings:extras:again:cli");
+        assert!(failure(cx).is_some());
+        tell.send(answer).expect("Settings waits for the answer");
+        cx.run_until_parked();
+        assert_eq!(failure(cx).is_some(), kept);
+    }
+    assert!(host.program_relinks().iter().all(|plugin| plugin == "cli"));
+    assert_eq!(host.program_relinks().len(), 4);
+}
+
+#[gpui::test]
 fn the_first_agent_task_requires_an_active_linked_official_command(cx: &mut TestAppContext) {
     use crate::plugins::model::{PluginPrograms, ProgramsStatus};
     let (host, handle) = plugins_pane(cx);

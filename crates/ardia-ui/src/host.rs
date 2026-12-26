@@ -1364,9 +1364,12 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         Vec::new()
     }
 
-    fn relink_programs(&self, plugin: &str) -> Result<(), String> {
+    fn relink_programs(
+        &self,
+        plugin: &str,
+    ) -> Option<futures::channel::oneshot::Receiver<Result<(), String>>> {
         let _ = plugin;
-        Err("This plugin has no programs.".to_owned())
+        None
     }
 
     fn download_settings(&self, profile: &ProfileId) -> Option<DownloadSettings> {

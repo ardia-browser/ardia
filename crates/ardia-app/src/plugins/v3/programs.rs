@@ -51,6 +51,11 @@ struct Book {
     generation: u64,
 }
 
+pub struct Relink {
+    generation: u64,
+    before: Option<(u64, LinkState)>,
+}
+
 pub struct Linker {
     data_dir: PathBuf,
     isolated: bool,
@@ -392,6 +397,30 @@ impl Linker {
         for handle in handles {
             let _ = handle.join();
         }
+    }
+
+    pub fn begin_relink(&self, id: &str) -> Option<Relink> {
+        let mut book = self.book.lock();
+        let before = book.states.get(id).cloned();
+        if !book.requests.contains_key(id) || matches!(before, Some((_, LinkState::Linking))) {
+            return None;
+        }
+        book.generation += 1;
+        let generation = book.generation;
+        book.states
+            .insert(id.to_owned(), (generation, LinkState::Linking));
+        Some(Relink { generation, before })
+    }
+
+    pub fn undo_relink(&self, id: &str, relink: Relink) {
+        let mut book = self.book.lock();
+        if book.states.get(id).map(|(at, _)| *at) != Some(relink.generation) {
+            return;
+        }
+        match relink.before {
+            Some(before) => book.states.insert(id.to_owned(), before),
+            None => book.states.remove(id),
+        };
     }
 
     pub fn relink(&self, id: &str) -> Result<LinkState, String> {

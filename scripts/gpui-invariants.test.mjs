@@ -6280,6 +6280,21 @@ function checkDesktopRestart(source) {
   }
 }
 
+function checkWindowSizeKnownBeforeAttach(source) {
+  const shell = production(source);
+  const observed = shell.indexOf("self.observe_browser(&window, kind, handle, cx);");
+  const attached = shell.indexOf("self.coordinator.attach_app_window(&window, native, content);");
+  assert.ok(observed >= 0 && attached > observed, "a window's size is recorded before the engine hears of it, or extensions see a 0x0 window");
+}
+
+test("extensions hear a new window's size with the window", () => {
+  const shell = read(`${app}/shell/mod.rs`);
+  checkWindowSizeKnownBeforeAttach(shell);
+  const observe = "self.observe_browser(&window, kind, handle, cx);";
+  const attach = "self.coordinator.attach_app_window(&window, native, content);";
+  assert.throws(() => checkWindowSizeKnownBeforeAttach(shell.replace(observe, "").replace(attach, `${attach}\n${observe}`)), /0x0 window/);
+});
+
 test("desktop restart follows the shared target and has no private launchers", () => {
   checkDesktopRestart(read);
   assert.throws(() => checkDesktopRestart((path) => path === `${app}/boot.rs`

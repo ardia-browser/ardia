@@ -1696,7 +1696,11 @@ impl WaylandWindowStatePtr {
             let mut state = self.state.borrow_mut();
             let state = &mut *state;
             let callback_timeout = state.frame_timeout();
-            let prepared = state.held_frame.take().and_then(|held| {
+            let current = state
+                .held_frame
+                .take()
+                .filter(|held| self.native_views.hosts_every(&held.pages));
+            let prepared = current.and_then(|held| {
                 let renderer = state.renderer.as_mut()?;
                 let frame = renderer.take_prepared()?;
                 (!renderer.device_lost()).then_some((held, renderer, frame))

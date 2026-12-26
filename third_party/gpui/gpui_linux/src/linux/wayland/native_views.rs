@@ -898,6 +898,15 @@ impl WaylandNativeViews {
         deadline
     }
 
+    pub(crate) fn hosts_every(&self, pages: &PlacedPages) -> bool {
+        self.settle_notices();
+        self.views.try_borrow().is_ok_and(|views| {
+            pages
+                .iter()
+                .all(|(id, _, _)| views.iter().any(|attached| attached.id == *id))
+        })
+    }
+
     pub(crate) fn shown(&self, scene: &Scene) -> Vec<NativeViewId> {
         let scale = self.scale.get();
         let Ok(views) = self.views.try_borrow() else {
@@ -2302,6 +2311,18 @@ mod tests {
             Some(start + RESIZE_WAIT_CAP),
             "a notice for the earlier attachment's placement never releases the new hold"
         );
+    }
+
+    #[test]
+    fn a_frame_held_for_a_page_that_went_away_is_no_longer_current() {
+        let host = Rc::new(RecordingHost::default());
+        let (views, id, _server) = views_with_one_page(host);
+        let held = placed_at(id, 1000);
+        views.place_pages(placed_at(id, 800));
+        assert!(views.hosts_every(&held));
+        views.detach(id);
+        assert!(!views.hosts_every(&held));
+        assert!(views.hosts_every(&Vec::new()));
     }
 
     struct RegistryOnly;

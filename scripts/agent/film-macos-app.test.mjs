@@ -15,6 +15,7 @@ const job = YAML.parse(readFileSync(join(root, ".github/workflows/agent-check.ym
 const step = (name) => job.steps.find((candidate) => candidate.name === name);
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
+const [OWN, OLDER, SHARED, NEWEST] = ["1", "2", "3", "4"].map((digit) => digit.repeat(40));
 const MAC = ["Darwin", "arm64", "macos", "27"];
 
 function python(body, { file = script, env = {} } = {}) {
@@ -87,7 +88,8 @@ function lab(t) {
   const builder = `#!/bin/bash
 set -e
 echo "$(cat source) $*" >> "${dir}/builds"
-env | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
+cat "$ARDIACORE_ENGINE_TABLE" > "${dir}/engine"
+env | grep -v ENGINE_TABLE | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
 [ ! -e "${dir}/broken" ]
 while [ "$1" != --out ]; do shift; done
 rm -rf "$2/Ardia.app"
@@ -98,9 +100,15 @@ ln -s MacOS "$2/Ardia.app/Contents/Current"
 echo "==> ready: $2/Ardia.app"
 `;
   writeFileSync(join(repo, "scripts/build-gpui-macos.sh"), builder, { mode: 0o755 });
-  writeFileSync(join(repo, ".gitignore"), "/target/\n/.agent-check-tools/\n");
   writeFileSync(join(repo, "steady"), "steady");
+  mkdirSync(join(repo, "engine"));
+  mkdirSync(join(repo, "packages/ardiacore"), { recursive: true });
+  writeFileSync(join(repo, "engine/engine-key.sh"), `#!/bin/bash\ncat "${dir}/key"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "key"), OWN);
+  const engines = [["# the engines"], [OWN, "engine-own", "sum-own"], [OLDER, "engine-older", "sum-older", SHARED], [NEWEST, "engine-newest", "sum-newest"]];
+  writeFileSync(join(repo, "packages/ardiacore/prebuilt-engines.tsv"), engines.map((row) => `${row.join("\t")}\n`).join(""));
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  writeFileSync(join(repo, ".git/info/exclude"), "/target/\n/.agent-check-tools/\n");
   const commit = (source) => {
     writeFileSync(join(repo, "source"), source);
     git("add", ".");
@@ -213,6 +221,19 @@ test("both sides build with the GPUI cache's flags, and only files that match th
   assert.equal(readFileSync(join(films.dir, "env"), "utf8"), sides);
   const fresh = (path) => statSync(join(films.repo, path)).mtime > old;
   assert.deepEqual([fresh("source"), fresh("steady")], [true, false]);
+});
+
+test("an app gets its commit's own engine, or the newest one its commit lists, never one published later", (t) => {
+  const films = lab(t);
+  const engineFor = (key) => {
+    writeFileSync(join(films.dir, "key"), key);
+    const after = films.run(["after", "--out", films.out]);
+    assert.equal(after.status, 0, after.stderr);
+    return [readFileSync(join(films.dir, "engine"), "utf8"), /gets its newest, 444444444444; later engine changes aren't in the film/.test(after.stderr)];
+  };
+  assert.deepEqual(engineFor(OWN), [`${OWN}\tengine-own\tsum-own\t${OWN}\n`, false]);
+  assert.deepEqual(engineFor(OLDER), [`${OLDER}\tengine-older\tsum-older\t${SHARED}\n`, false]);
+  assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-newest\tsum-newest\t${NEWEST}\n`, true]);
 });
 
 test("nothing compiles outside CI or on another system", (t) => {

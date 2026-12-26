@@ -65,8 +65,7 @@ pub fn is_top_app(tab: &Tab) -> bool {
 
 fn sharing_data_of<'a>(s: &'a BrowserState, profile: &ProfileId) -> Option<&'a str> {
     let p = s.profiles.get(profile)?;
-    p.share_top_apps
-        .then(|| p.data_id.as_deref().unwrap_or(p.id.as_str()))
+    p.share_top_apps.then(|| p.data_key())
 }
 
 pub fn top_apps_shared(s: &BrowserState, a: &ProfileId, b: &ProfileId) -> bool {

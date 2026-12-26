@@ -1631,8 +1631,9 @@ impl SettingsWindowView {
                 if self.state.settings.spaces_enabled =>
             {
                 let profile = panes::selected_profile(self);
-                self.people
-                    .update(cx, |layer, cx| layer.create_space(profile, window, cx));
+                self.people.update(cx, |layer, cx| {
+                    layer.open_create(Vec::new(), profile, window, cx)
+                });
             }
             Msg::People(msg) => self
                 .people

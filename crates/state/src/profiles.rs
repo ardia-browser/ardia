@@ -193,6 +193,11 @@ pub struct Container {
     pub icon: Option<String>,
 }
 
+pub(crate) fn merge_containers<'a>(items: impl Iterator<Item = &'a Container>) -> Vec<Container> {
+    let mut seen = std::collections::HashSet::new();
+    items.filter(|c| seen.insert(&c.id)).cloned().collect()
+}
+
 pub fn default_containers(profile: &ProfileId) -> Vec<Container> {
     [
         ("personal", "Personal", ProfileColor::Blue, "house.fill"),

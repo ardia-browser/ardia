@@ -10,6 +10,28 @@ pub fn data_of(state: &BrowserState, id: &ProfileId) -> Option<String> {
     Some(state.profiles.get(id)?.data_key().to_owned())
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct DataGroup {
+    pub data_id: String,
+    pub profile_ids: Vec<ProfileId>,
+}
+
+pub fn data_groups(state: &BrowserState) -> Vec<DataGroup> {
+    let mut groups = indexmap::IndexMap::<&str, Vec<ProfileId>>::new();
+    for id in state.profile_order.iter() {
+        if let Some(p) = state.profiles.get(id) {
+            groups.entry(p.data_key()).or_default().push(id.clone());
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(key, profile_ids)| DataGroup {
+            data_id: key.to_owned(),
+            profile_ids,
+        })
+        .collect()
+}
+
 pub fn representative(state: &BrowserState, owner: &str) -> Option<ProfileId> {
     let original = ProfileId::new(owner);
     std::iter::once(&original)
@@ -120,17 +142,8 @@ pub fn list_of(names: &[String], joiner: &str) -> String {
 }
 
 pub fn top_apps_description(state: &BrowserState, id: &ProfileId) -> String {
-    let name_of = |profile: &ProfileId| {
-        state
-            .profiles
-            .get(profile)
-            .map(|found| found.name.clone())
-            .unwrap_or_default()
-    };
-    let own = !state
-        .profiles
-        .get(id)
-        .is_some_and(|found| found.share_top_apps);
+    let name_of = |profile: &ProfileId| state.profiles[profile].name.clone();
+    let own = !state.profiles.get(id).is_some_and(|p| p.share_top_apps);
     if own {
         return "Keeps its own Top Apps.".to_owned();
     }
@@ -141,11 +154,7 @@ pub fn top_apps_description(state: &BrowserState, id: &ProfileId) -> String {
             list_of(&siblings, "and")
         );
     }
-    let others: Vec<String> = shared_with(state, id)
-        .iter()
-        .filter(|other| *other != id)
-        .map(name_of)
-        .collect();
+    let others: Vec<String> = sharing_profiles(state, id).iter().map(name_of).collect();
     format!("Shares once {} does.", list_of(&others, "or"))
 }
 
@@ -153,7 +162,49 @@ pub fn top_apps_description(state: &BrowserState, id: &ProfileId) -> String {
 mod tests {
     use super::*;
     use crate::actions::ProfilePatch;
-    use crate::{Action, BrowserStore, IdGen};
+    use crate::persistence::{DataDir, Limits, profile_config::FILE, session::SESSION};
+    use crate::{Action, BrowserStore, IdGen, settings::SettingsPatch};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn open(dir: &DataDir) -> BrowserStore {
+        BrowserStore::open(dir.clone(), Default::default())
+            .unwrap()
+            .0
+    }
+
+    fn session(state: &BrowserState) -> (tempfile::TempDir, DataDir) {
+        let root = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(root.path());
+        dir.write_atomic(SESSION, state.session_json().as_bytes())
+            .unwrap();
+        (root, dir)
+    }
+
+    fn read(dir: &DataDir, file: &str) -> Value {
+        dir.read_json(file, Limits::DOCUMENT).unwrap().unwrap()
+    }
+
+    fn spaces(store: &BrowserStore, enabled: bool) {
+        store
+            .dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("spacesEnabled", enabled),
+                from_sync: false,
+            })
+            .unwrap();
+        assert!(store.flush(WAIT));
+    }
+
+    fn create_profile(store: &BrowserStore, name: &str) -> ProfileId {
+        let action = Action::CreateProfile {
+            name: name.into(),
+            color: None,
+            icon: None,
+        };
+        store.dispatch(action).unwrap().profile.unwrap()
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -168,10 +219,7 @@ mod tests {
 
     fn three_profiles() -> (BrowserState, ProfileId, ProfileId, ProfileId) {
         let mut state = BrowserState::default();
-        let ids: Vec<ProfileId> = ["work", "side", "home"]
-            .iter()
-            .map(|id| ProfileId::new(*id))
-            .collect();
+        let ids = ["work", "side", "home"].map(ProfileId::new);
         let profiles = std::sync::Arc::make_mut(&mut state.profiles);
         profiles.clear();
         for (index, id) in ids.iter().enumerate() {
@@ -184,15 +232,21 @@ mod tests {
             profile.data_id = (index == 1).then(|| "work".to_owned());
             profiles.insert(id.clone(), std::sync::Arc::new(profile));
         }
-        state.profile_order = std::sync::Arc::new(ids.clone());
-        (state, ids[0].clone(), ids[1].clone(), ids[2].clone())
+        state.profile_order = std::sync::Arc::new(ids.to_vec());
+        let [work, side, home] = ids;
+        (state, work, side, home)
     }
 
     #[test]
     fn spaces_use_local_names_and_leave_sync_keys_alone() {
         let (mut state, work, side, home) = three_profiles();
         assert!(!state.settings.spaces_enabled);
-        for key in ["spacesEnabled", "localProfileNames"] {
+        for key in [
+            "spacesEnabled",
+            "containersEnabled",
+            "localProfileNames",
+            "localProfileIcons",
+        ] {
             let info = crate::settings::Settings::info(key).unwrap();
             assert!(!info.synced && !info.config_file);
         }
@@ -215,9 +269,7 @@ mod tests {
 
     #[test]
     fn moving_the_parent_preserves_its_folder_and_recovers_its_name() {
-        use crate::persistence::{
-            DataDir, Limits, profile_config, session::session_from_doc, written::Written,
-        };
+        use crate::persistence::{profile_config, session::session_from_doc, written::Written};
         let (mut initial, owner, side, work) = three_profiles();
         let settings = std::sync::Arc::make_mut(&mut initial.settings);
         settings.spaces_enabled = true;
@@ -244,12 +296,8 @@ mod tests {
         assert_eq!(state.engine_profile(&side), owner.to_string());
         let root = tempfile::tempdir().unwrap();
         let dir = DataDir::new(root.path());
-        let save = || profile_config::save(&dir, &state, &mut Written::default()).unwrap();
-        let read = || {
-            dir.read_json("profiles.json", Limits::DOCUMENT)
-                .unwrap()
-                .unwrap()
-        };
+        let save = || profile_config::save(&dir, &state, &mut Written::default(), 1).unwrap();
+        let read = || read(&dir, FILE);
         save();
         assert_eq!(read()["profiles"][owner.as_str()]["parent"], side.as_str());
         assert_eq!(read()["profiles"][work.as_str()]["parent"], work.as_str());
@@ -274,10 +322,6 @@ mod tests {
             data.settings.local_profile_names[owner.as_str()],
             "Personal"
         );
-        dir.write_atomic("profiles.json", br#"{"version":2}"#)
-            .unwrap();
-        save();
-        assert_eq!(read()["version"], 2);
         move_to_work(side);
         let after = store.snapshot();
         assert_eq!(after.profiles.len(), 4);
@@ -285,82 +329,208 @@ mod tests {
     }
 
     #[test]
+    fn damaged_profiles_are_kept_aside_and_new_profiles_survive_restart() {
+        for bad in [
+            "{",
+            "",
+            "{}",
+            r#"{"version":1,"profiles":[]}"#,
+            r#"{"version":1,"profiles":{"a":{"parent":"b","spaces":["a"]}}}"#,
+            r#"{"version":1,"profiles":{"a":{"parent":"a","spaces":["a","a"]}}}"#,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(root.path());
+            let store = open(&dir);
+            spaces(&store, true);
+            dir.write_atomic(FILE, bad.as_bytes()).unwrap();
+            let id = create_profile(&store, "Study");
+            assert!(store.flush(WAIT), "{bad:?}");
+            drop(store);
+            assert_eq!(open(&dir).snapshot().profiles[&id].name, "Study");
+            assert_eq!(
+                read(&dir, FILE)["profiles"][id.as_str()]["parent"],
+                id.as_str()
+            );
+            let backups = dir.list("profiles-unreadable-");
+            assert_eq!(backups.len(), 1);
+            assert_eq!(
+                dir.read(&backups[0], 4096).unwrap().unwrap(),
+                bad.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn newer_profiles_stay_untouched_while_the_session_saves() {
+        for doc in [r#"{"version":2}"#, r#"{"version":2.0}"#] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(root.path());
+            dir.write_atomic(FILE, doc.as_bytes()).unwrap();
+            let store = open(&dir);
+            spaces(&store, true);
+            let id = create_profile(&store, "Study");
+            assert!(store.flush(WAIT));
+            assert_eq!(dir.read(FILE, 4096).unwrap().unwrap(), doc.as_bytes());
+            assert_eq!(
+                read(&dir, SESSION)["profiles"][id.as_str()]["name"],
+                "Study"
+            );
+            assert!(dir.list("profiles-unreadable-").is_empty());
+        }
+    }
+
+    #[test]
+    fn an_unwritable_profiles_file_does_not_block_session_saves() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(root.path());
+        let store = open(&dir);
+        spaces(&store, true);
+        std::fs::rename(root.path().join(FILE), root.path().join("old")).unwrap();
+        std::fs::create_dir(root.path().join(FILE)).unwrap();
+        for name in ["Study", "Work"] {
+            let id = create_profile(&store, name);
+            assert!(!store.flush(WAIT));
+            assert_eq!(read(&dir, SESSION)["profiles"][id.as_str()]["name"], name);
+        }
+        std::fs::remove_dir(root.path().join(FILE)).unwrap();
+        assert!(store.flush(WAIT));
+        assert_eq!(read(&dir, FILE)["profiles"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn containers_created_while_spaces_are_off_keep_their_tabs() {
+        for restart in [false, true] {
+            let (state, work, side, _) = three_profiles();
+            let (_root, dir) = session(&state);
+            let mut store = open(&dir);
+            spaces(&store, true);
+            spaces(&store, false);
+            store
+                .dispatch(Action::CreateContainer {
+                    profile: side.clone(),
+                    name: "School".into(),
+                    color: Default::default(),
+                    icon: None,
+                })
+                .unwrap();
+            let id = store.snapshot().profiles[&side]
+                .containers
+                .last()
+                .unwrap()
+                .id
+                .clone();
+            let tab = store
+                .dispatch(Action::OpenInContainer {
+                    profile: side.clone(),
+                    container: Some(id.clone()),
+                    window: None,
+                    url: Some("https://school.example/".into()),
+                    new_window: false,
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            if restart {
+                assert!(store.flush(WAIT));
+                drop(store);
+                store = open(&dir);
+            }
+            spaces(&store, true);
+            let check = |state: &BrowserState| {
+                assert_eq!(state.tabs[&tab].container_id.as_ref(), Some(&id));
+                for member in [&work, &side] {
+                    assert_eq!(
+                        state.profiles[member].container(&id).unwrap().name,
+                        "School"
+                    );
+                }
+            };
+            check(&store.snapshot());
+            drop(store);
+            check(&open(&dir).snapshot());
+        }
+    }
+
+    #[test]
+    fn turning_spaces_back_on_keeps_container_edits_and_deletions() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(root.path());
+        let store = open(&dir);
+        let profile = ProfileId::default_profile();
+        spaces(&store, true);
+        spaces(&store, false);
+        let containers = &store.snapshot().profiles[&profile].containers;
+        let renamed = containers[0].id.clone();
+        let removed = containers[1].id.clone();
+        store
+            .dispatch(Action::UpdateContainer {
+                profile: profile.clone(),
+                container: renamed.clone(),
+                name: "Private".into(),
+                color: Default::default(),
+                icon: None,
+            })
+            .unwrap();
+        store
+            .dispatch(Action::DeleteContainer {
+                profile: profile.clone(),
+                container: removed.clone(),
+            })
+            .unwrap();
+        spaces(&store, true);
+        drop(store);
+        let state = open(&dir).snapshot();
+        let current = &state.profiles[&profile];
+        assert_eq!(current.container(&renamed).unwrap().name, "Private");
+        assert!(current.container(&removed).is_none());
+        assert_eq!(current.containers.len(), containers.len() - 1);
+    }
+
+    #[test]
     fn an_enabled_legacy_session_seeds_profiles_without_an_edit() {
         let (mut state, _, _, _) = three_profiles();
         std::sync::Arc::make_mut(&mut state.settings).spaces_enabled = true;
-        let root = tempfile::tempdir().unwrap();
-        let dir = crate::DataDir::new(root.path());
-        dir.write_atomic("session.json", state.session_json().as_bytes())
-            .unwrap();
-        let (store, _) = BrowserStore::open(dir.clone(), Default::default()).unwrap();
-        assert!(store.flush(std::time::Duration::from_secs(5)));
-        assert!(dir.exists("profiles.json"));
+        let (_root, dir) = session(&state);
+        assert!(open(&dir).flush(WAIT));
+        assert!(dir.exists(FILE));
     }
 
     #[test]
     fn spaces_seed_the_profile_file_and_leave_it_alone_while_disabled() {
-        use crate::{DataDir, settings::SettingsPatch};
         let (state, work, side, home) = three_profiles();
-        let root = tempfile::tempdir().unwrap();
-        let dir = DataDir::new(root.path());
-        dir.write_atomic("session.json", state.session_json().as_bytes())
-            .unwrap();
-        let (store, _) = BrowserStore::open(dir, Default::default()).unwrap();
-        let toggle = |enabled: bool| {
-            store
-                .dispatch(Action::UpdateSettings {
-                    patch: SettingsPatch::new().set("spacesEnabled", enabled),
-                    from_sync: false,
-                })
-                .unwrap();
-            assert!(store.flush(std::time::Duration::from_secs(5)));
-        };
-        let file = root.path().join("profiles.json");
+        let (_root, dir) = session(&state);
+        let store = open(&dir);
+        let file = dir.root().join(FILE);
         assert!(!file.exists());
-        toggle(true);
-        let read = || std::fs::read(&file).unwrap();
-        let original = read();
-        let value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        spaces(&store, true);
+        let original = std::fs::read(&file).unwrap();
         assert_eq!(
-            value["profiles"][work.as_str()]["spaces"],
-            serde_json::json!(["work", "side"])
+            read(&dir, FILE)["profiles"][work.as_str()]["spaces"],
+            json!(["work", "side"])
         );
-        toggle(false);
+        spaces(&store, false);
+        let patch = SettingsPatch::new().set("localProfileNames", json!({"work":"Stale"}));
         store
             .dispatch(Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("localProfileNames", serde_json::json!({"work":"Stale"})),
+                patch,
                 from_sync: false,
             })
             .unwrap();
-        assert!(store.flush(std::time::Duration::from_secs(5)));
-        assert_eq!(read(), original);
-        toggle(true);
-        assert!(
-            !store
-                .snapshot()
-                .settings
-                .local_profile_names
-                .contains_key("work")
-        );
+        assert!(store.flush(WAIT));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        spaces(&store, true);
+        assert!(store.snapshot().settings.local_profile_names.is_empty());
+        let target = Destination::Existing(home.clone());
         store
-            .dispatch(Action::MoveSpace(
-                side.clone(),
-                Destination::Existing(home.clone()),
-            ))
+            .dispatch(Action::MoveSpace(side.clone(), target))
             .unwrap();
-        assert!(store.flush(std::time::Duration::from_secs(5)));
-        let value: serde_json::Value = serde_json::from_slice(&read()).unwrap();
-        assert!(
-            value["profiles"][home.as_str()]["spaces"]
-                .as_array()
-                .unwrap()
-                .contains(&serde_json::json!(side))
+        assert!(store.flush(WAIT));
+        let group = &read(&dir, FILE)["profiles"][home.as_str()];
+        assert!(group["spaces"].as_array().unwrap().contains(&json!(side)));
+        assert_eq!(
+            read(&dir, SESSION)["profiles"][side.as_str()]["dataId"],
+            home.as_str()
         );
-        let mirror: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.path().join("session.json")).unwrap())
-                .unwrap();
-        assert_eq!(mirror["profiles"][side.as_str()]["dataId"], home.as_str());
     }
 
     #[test]
@@ -380,29 +550,25 @@ mod tests {
             "Keeps its own Top Apps."
         );
         let store = BrowserStore::in_memory(state, IdGen::with_launch("t"));
-        store
-            .dispatch(Action::UpdateProfile {
-                profile: work.clone(),
-                patch: ProfilePatch {
-                    share_top_apps: Some(true),
-                    ..ProfilePatch::default()
-                },
-            })
-            .unwrap();
+        let share = |profile: &ProfileId| {
+            let patch = ProfilePatch {
+                share_top_apps: Some(true),
+                ..Default::default()
+            };
+            store
+                .dispatch(Action::UpdateProfile {
+                    profile: profile.clone(),
+                    patch,
+                })
+                .unwrap();
+        };
+        share(&work);
         let state = store.snapshot();
         assert_eq!(
             top_apps_description(&state, &work),
             "Shares once Side does."
         );
-        store
-            .dispatch(Action::UpdateProfile {
-                profile: side.clone(),
-                patch: ProfilePatch {
-                    share_top_apps: Some(true),
-                    ..ProfilePatch::default()
-                },
-            })
-            .unwrap();
+        share(&side);
         let state = store.snapshot();
         assert_eq!(
             top_apps_description(&state, &work),

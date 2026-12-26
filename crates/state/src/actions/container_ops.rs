@@ -16,24 +16,16 @@ fn container_icon(icon: Option<String>) -> Option<String> {
 
 impl Tx<'_> {
     pub(super) fn join_container_lists(&mut self) {
-        let mut groups = std::collections::BTreeMap::<String, Vec<ProfileId>>::new();
-        for id in self.s.profile_order.iter() {
-            if let Some(key) = crate::profile_circles::data_of(self.s, id) {
-                groups.entry(key).or_default().push(id.clone());
-            }
-        }
-        for (owner, mut group) in groups {
+        for group in crate::profile_circles::data_groups(self.s) {
+            let owner = group.data_id;
+            let mut group = group.profile_ids;
             if group.len() < 2 {
                 continue;
             }
             group.sort_by_key(|id| id.as_str() != owner);
-            let mut seen = HashSet::new();
-            let mut merged: Vec<_> = group
-                .iter()
-                .flat_map(|id| &self.s.profiles[id].containers)
-                .filter(|c| seen.insert(c.id.clone()))
-                .cloned()
-                .collect();
+            let mut merged = crate::profiles::merge_containers(
+                group.iter().flat_map(|id| &self.s.profiles[id].containers),
+            );
             for id in &group[1..] {
                 for preset in crate::profiles::default_containers(id) {
                     if merged

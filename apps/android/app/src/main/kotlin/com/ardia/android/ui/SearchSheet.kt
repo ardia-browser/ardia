@@ -58,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -145,6 +146,14 @@ private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSu
 
 private const val REMOTE_SUGGESTION_PAUSE_MS = 160L
 
+internal fun isVersionAddress(text: String, scoped: Boolean): Boolean {
+    if (scoped) return false
+    return when (text.trim().removeSuffix("/").lowercase()) {
+        "ardia://version", "chrome://version" -> true
+        else -> false
+    }
+}
+
 @Composable
 fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
@@ -162,7 +171,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
         val text = withContext(Dispatchers.IO) { readClipboardQuery(context) }
         val isUrl = if (text != null) {
             withContext(Dispatchers.Default) {
-                runCatching { browser.store.omnibox.classify(text) is InputKind.Url }.getOrDefault(false)
+                isVersionAddress(text, false) || runCatching { browser.store.omnibox.classify(text) is InputKind.Url }.getOrDefault(false)
             }
         } else false
         clipboardText = text
@@ -174,8 +183,9 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
     val address = remember(session.serial) { AddressText(session.text) }
     val typed = address.typed
     var results by remember(session.serial) { mutableStateOf<SearchRows<Suggestion>?>(null) }
-    val rows = results?.shown(typed, incognito).orEmpty()
     var searchScope by remember(session.serial) { mutableStateOf<SearchScopeInfo?>(null) }
+    val versionAddress = isVersionAddress(typed, searchScope != null)
+    val rows = if (versionAddress) emptyList() else results?.shown(typed, incognito).orEmpty()
     var offered by remember(session.serial) { mutableStateOf<SearchScopeInfo?>(null) }
     var closing by remember(session.serial) { mutableStateOf(false) }
     val anchor = remember(session.serial) { anchors.rect(session.origin) }
@@ -206,7 +216,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
         return true
     }
     fun warm(query: String) {
-        if (query.isBlank()) {
+        if (query.isBlank() || isVersionAddress(query, false)) {
             results = null
             offered = null
             return
@@ -228,7 +238,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
     LaunchedEffect(session.serial, typed, incognito, address.preventInline, searchScope) {
         val query = typed
         if (searchScope != null) return@LaunchedEffect
-        if (query.isBlank()) {
+        if (query.isBlank() || versionAddress) {
             results = null
             offered = null
             return@LaunchedEffect
@@ -261,8 +271,14 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
             results = results?.takeIf { it.query == query }?.copy(held = emptyList())
         }
     }
-    val submit = { text: String ->
+    fun submit(text: String) {
         val active = searchScope
+        if (isVersionAddress(text, active != null)) {
+            browser.cancelSearch()
+            SettingsNav.request(SettingsPane.About)
+            browser.openSettings()
+            return
+        }
         val url = if (active != null && text.isNotBlank()) browser.store.omnibox.scopedSearchUrl(active, text.trim()) else null
         if (url != null) browser.go(url, TabOrigin.SEARCH) else browser.submit(text)
     }
@@ -313,9 +329,10 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
                 }
                 val clip = clipboardText
                 if (typed.isBlank() && searchScope == null && clip != null) {
-                    PasteSuggestionRow(
+                    SearchActionRow(
+                        title = if (clipboardIsUrl) "Paste and Go" else "Paste and Search",
+                        icon = ArdiaSymbols.docOnDoc,
                         text = clip,
-                        isUrl = clipboardIsUrl,
                         onActivate = { submit(clip) },
                         modifier = Modifier.padding(start = Spacing.page, end = Spacing.page, bottom = Spacing.tight),
                     )
@@ -332,7 +349,15 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
                         modifier = Modifier.padding(bottom = Spacing.tight),
                     )
                 }
-                if (typed.isNotBlank() && searchScope == null) {
+                if (versionAddress) {
+                    SearchActionRow(
+                        title = SettingsPane.About.title,
+                        icon = ArdiaSymbols.info,
+                        text = typed.trim(),
+                        onActivate = { submit(typed) },
+                        modifier = Modifier.padding(start = Spacing.page, end = Spacing.page, bottom = Spacing.tight),
+                    )
+                } else if (typed.isNotBlank() && searchScope == null) {
                     BrowseForMeRow(
                         query = typed,
                         isPrivate = incognito,
@@ -591,9 +616,8 @@ private fun readClipboardQuery(context: android.content.Context): String? {
 }
 
 @Composable
-private fun PasteSuggestionRow(text: String, isUrl: Boolean, onActivate: () -> Unit, modifier: Modifier = Modifier) {
+private fun SearchActionRow(title: String, icon: ImageVector, text: String, onActivate: () -> Unit, modifier: Modifier = Modifier) {
     val colors = SemanticColors.current
-    val title = if (isUrl) "Paste and Go" else "Paste and Search"
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -606,7 +630,7 @@ private fun PasteSuggestionRow(text: String, isUrl: Boolean, onActivate: () -> U
         horizontalArrangement = Arrangement.spacedBy(Spacing.small),
     ) {
         Box(Modifier.size(Spacing.section).clip(Corners.tile).background(colors.rest), contentAlignment = Alignment.Center) {
-            Symbol(ArdiaSymbols.docOnDoc, size = Bar.fieldIcon, tint = colors.accent)
+            Symbol(icon, size = Bar.fieldIcon, tint = colors.accent)
         }
         SuggestionText(title, text, Modifier.weight(1f))
     }

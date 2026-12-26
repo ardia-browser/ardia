@@ -28,8 +28,10 @@ class DevelopmentWebViewEngine(
     internal val sitePreferences: SitePreferences = SitePreferences.Defaults,
     liveLimit: Int = LIVE_LIMIT,
 ) : PageEngine {
-    override val name: String = "System WebView (development only)"
-    override val isDevelopmentOnly: Boolean = true
+    override val name: String = "Android WebView"
+    override val isDevelopmentOnly: Boolean = false
+
+    fun providerDetails(): String = webViewProviderDetails(runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull())
 
     internal val appContext: Context = context.applicationContext
     internal val mainHandler = Handler(Looper.getMainLooper())

@@ -626,7 +626,7 @@ index 63e6c612def60eaad4c01a874a3479dcf4c12409..8eed2c12746eaecadee5ff91f997bc28
        registration_info,
        base::BindOnce(&ComponentUpdateService::RegisterComponent,
 diff --git a/components/component_updater/component_updater_service.cc b/components/component_updater/component_updater_service.cc
-index 7bd15cd04453e5c197a930e608de9098c3566377..7c359e1a46a3e91a285ac7cba8ed43eb8d443114 100644
+index 7bd15cd04453e5c197a930e608de9098c3566377..8f300f77e362c33af2ee47a1beea5265c9a91242 100644
 --- a/components/component_updater/component_updater_service.cc
 +++ b/components/component_updater/component_updater_service.cc
 @@ -11,10 +11,12 @@
@@ -650,7 +650,7 @@ index 7bd15cd04453e5c197a930e608de9098c3566377..7c359e1a46a3e91a285ac7cba8ed43eb
  #include "components/prefs/pref_registry_simple.h"
  #include "components/prefs/pref_service.h"
  #include "components/update_client/configurator.h"
-@@ -55,6 +56,13 @@ enum UpdateType {
+@@ -55,6 +56,14 @@ enum UpdateType {
    UPDATE_TYPE_COUNT,
  };
  
@@ -659,12 +659,13 @@ index 7bd15cd04453e5c197a930e608de9098c3566377..7c359e1a46a3e91a285ac7cba8ed43eb
 +        "efniojlnjndmcbiieegkicadnoecjjef",
 +        "giekcmmlnklenlaomppkphknjmnnpneh",
 +        "hfnkpimlhhgieaddgfemjhofmfblmnib",
++        "jflookgnkcckhobaglndicnbbgbonegd",
 +    });
 +
  }  // namespace
  
  namespace component_updater {
-@@ -341,11 +349,8 @@ update_client::CrxComponent CrxUpdateService::ToCrxComponent(
+@@ -341,11 +350,8 @@ update_client::CrxComponent CrxUpdateService::ToCrxComponent(
        component.allow_updates_on_metered_connection;
  
    crx.brand = brand_;
@@ -677,7 +678,7 @@ index 7bd15cd04453e5c197a930e608de9098c3566377..7c359e1a46a3e91a285ac7cba8ed43eb
  
    bool component_updates_enabled =
        config_->GetPrefService()->GetBoolean(prefs::kComponentUpdatesEnabled);
-@@ -526,8 +531,9 @@ void CrxUpdateService::GetCrxComponents(
+@@ -526,8 +532,9 @@ void CrxUpdateService::GetCrxComponents(
    std::vector<std::optional<CrxComponent>> crxs;
    for (std::optional<ComponentRegistration> item :
         component_updater::GetCrxComponents(components_, ids)) {
@@ -690,7 +691,7 @@ index 7bd15cd04453e5c197a930e608de9098c3566377..7c359e1a46a3e91a285ac7cba8ed43eb
    std::move(callback).Run(crxs);
  }
 diff --git a/components/component_updater/component_updater_service_unittest.cc b/components/component_updater/component_updater_service_unittest.cc
-index 6b4d65b66baa2c545777519cd7b89b82499703c7..db18f8519aa29ed27547edc83a35d5c9ae1de3d9 100644
+index 6b4d65b66baa2c545777519cd7b89b82499703c7..90dbf2aef049308eca6584d90c39d2f0e6f2dec0 100644
 --- a/components/component_updater/component_updater_service_unittest.cc
 +++ b/components/component_updater/component_updater_service_unittest.cc
 @@ -20,6 +20,7 @@
@@ -701,7 +702,7 @@ index 6b4d65b66baa2c545777519cd7b89b82499703c7..db18f8519aa29ed27547edc83a35d5c9
  #include "base/test/metrics/histogram_tester.h"
  #include "base/test/task_environment.h"
  #include "base/test/test_future.h"
-@@ -757,6 +758,59 @@ TEST_F(ComponentUpdaterTest,
+@@ -757,6 +758,62 @@ TEST_F(ComponentUpdaterTest,
    EXPECT_TRUE(item.component);
  }
  
@@ -713,11 +714,12 @@ index 6b4d65b66baa2c545777519cd7b89b82499703c7..db18f8519aa29ed27547edc83a35d5c9
 +
 +  const std::string crl_set = "hfnkpimlhhgieaddgfemjhofmfblmnib";
 +  const std::string pki_metadata = "efniojlnjndmcbiieegkicadnoecjjef";
++  const std::string safety_tips = "jflookgnkcckhobaglndicnbbgbonegd";
 +  const std::string ssl_error_assistant = "giekcmmlnklenlaomppkphknjmnnpneh";
 +  const std::string denied = "jebgalgnebhfojomionfpkfelancnnkf";
 +  const std::string unregistered = "ihfokbkgjpifnbbojhneepfflplebdkc";
 +  for (const std::string& id :
-+       {crl_set, denied, pki_metadata, ssl_error_assistant}) {
++       {crl_set, denied, pki_metadata, safety_tips, ssl_error_assistant}) {
 +    ASSERT_TRUE(component_updater().RegisterComponent(ComponentRegistration(
 +        id, {}, base::ToVector(update_client::jebg_hash), base::Version("1.0"),
 +        {}, {}, nullptr, base::MakeRefCounted<MockInstaller>(), false, true,
@@ -741,12 +743,12 @@ index 6b4d65b66baa2c545777519cd7b89b82499703c7..db18f8519aa29ed27547edc83a35d5c9
 +  std::move(crx_data_callback)
 +      .Run(
 +          {denied, crl_set, unregistered, pki_metadata, denied,
-+           ssl_error_assistant},
++           ssl_error_assistant, safety_tips},
 +          base::BindLambdaForTesting(
 +              [&](const std::vector<std::optional<update_client::CrxComponent>>&
 +                      result) { crxs = result; }));
 +
-+  ASSERT_EQ(6u, crxs.size());
++  ASSERT_EQ(7u, crxs.size());
 +  EXPECT_FALSE(crxs[0]);
 +  ASSERT_TRUE(crxs[1]);
 +  EXPECT_EQ(crl_set, crxs[1]->app_id);
@@ -756,6 +758,8 @@ index 6b4d65b66baa2c545777519cd7b89b82499703c7..db18f8519aa29ed27547edc83a35d5c9
 +  EXPECT_FALSE(crxs[4]);
 +  ASSERT_TRUE(crxs[5]);
 +  EXPECT_EQ(ssl_error_assistant, crxs[5]->app_id);
++  ASSERT_TRUE(crxs[6]);
++  EXPECT_EQ(safety_tips, crxs[6]->app_id);
 +}
 +
  TEST_F(ComponentUpdaterTest, Cancel) {

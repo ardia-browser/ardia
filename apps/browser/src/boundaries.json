@@ -4143,7 +4143,7 @@
         "crates/ardia-app/src/system_probe/mod.rs#login_item_isolated",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_autostart_dir",
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_escape_exec",
-        "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
+        "crates/ardia-app/src/system_probe/linux_login/unix.rs#linux_set_open_at_login_in",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
       ],

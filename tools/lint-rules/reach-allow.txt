@@ -188,10 +188,10 @@ crates/ardia-app/src/saved_history.rs::retire_history_file from retire_saved_his
 crates/ardia-app/src/shared_folders/storage.rs::save_folders from crates/ardia-app/src/shared_folders/bindings.rs::save replace saves the shared folder list with a disk flush when one is removed (#13501)
 crates/ardia-app/src/system_probe/linux.rs::is_flatpak from login_item_supported exists one check for /.flatpak-info, cached for the whole run
 crates/ardia-app/src/system_probe/linux.rs::is_flatpak from set_open_at_login exists one check for /.flatpak-info, cached for the whole run
-crates/ardia-app/src/system_probe/linux_login.rs::create_temp_autostart_file from linux_set_open_at_login_in open writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from linux_login_executable metadata*2 writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from linux_set_open_at_login_in metadata*2 writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/ardia-app/src/system_probe/linux_login.rs::linux_set_open_at_login_in from crates/ardia-app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+remove_file*3+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login/unix.rs::create_temp_autostart_file from linux_set_open_at_login_in open writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from linux_login_executable metadata writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file from crates/ardia-app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in metadata writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in from crates/ardia-app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+remove_file*3+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
 crates/ardia-app/src/system_state/linux.rs::read_memory_now from crates/ardia-app/src/system_state/mod.rs::current_for_hub read_lossy /proc answers from memory, not from a disk
 crates/ardia-app/src/system_state/linux.rs::read_memory_now from crates/ardia-app/src/system_state/mod.rs::global read_lossy /proc answers from memory, not from a disk
 crates/ardia-app/src/system_state/linux/psi.rs::own_pressure_files from sampled_psi_pressure read_lossy the kernel's memory pressure files answer from memory, not from a disk

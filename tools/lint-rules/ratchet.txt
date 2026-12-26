@@ -57,7 +57,6 @@ os-split-outside-adapter crates/ardia-app/src/screen_capture/patience.rs 4 nativ
 os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit.rs 2 history: a Unix folder mode, which ardia_fs::fs_modes wraps, and one wording
 os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/files.rs 3 native: kill(2) and OpenProcess
 os-split-outside-adapter crates/ardia-app/src/sync_engine/recovery_kit/page.rs 3 history: wording per OS; ask ardia_state::platform_copy for the finished text
-os-split-outside-adapter crates/ardia-app/src/system_probe/linux_login.rs 3 native: the Unix execute bit, and autostart files in an inline module that #17273 moves to an adapter file
 os-split-outside-adapter crates/ardia-app/src/telemetry/mod.rs 2 history: adds native messaging counts from a Unix-only module
 os-split-outside-adapter crates/ardia-app/src/telemetry_events/crashes.rs 5 native: crash report formats differ per OS
 os-split-outside-adapter crates/ardia-app/src/telemetry_snapshot.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough

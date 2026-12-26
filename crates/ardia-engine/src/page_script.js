@@ -2503,6 +2503,116 @@
   addEventListener("pagehide", guard((e) => e.isTrusted && hadExclusive && send("peekGone", {})));
   document.addEventListener("pointerlockchange", tellExclusive);
   document.addEventListener("fullscreenchange", tellExclusive);
+  if (/^Mac/.test(navigator.platform) && clock) {
+    const PlaceMap = WeakMap;
+    const readClock = clock.now;
+    const PLAYERS = "video, iframe, canvas";
+    const MOST_PLAYERS = 30;
+    const MAIN_VIDEO_SHARE = 0.2;
+    const WHOLE_PAGE_SHARE = 0.95;
+    const ENTRY_HOLD_MS = 110;
+    const EXIT_HOLD_MS = 200;
+    const MOST_HOLD_TURNS = 2e7;
+    let places = null;
+    let mainVideo = null;
+    let mainPlace = null;
+    let wholePage = null;
+    let heldEntry = false;
+    const holdThisFrame = (ms) => {
+      const end = apply(readClock, clock, []) + ms;
+      for (let turns = 0; turns < MOST_HOLD_TURNS && apply(readClock, clock, []) < end; turns++);
+    };
+    const notePlaces = (el) => {
+      for (; el && el.nodeType === 1 && !places.has(el); el = el.parentElement || (el.getRootNode && el.getRootNode().host)) {
+        const box = el.getBoundingClientRect();
+        places.set(el, [box.x + scrollX, box.y + scrollY, box.width, box.height]);
+      }
+    };
+    const shownArea = ([x, y, width, height]) => {
+      const across = Math.min(x + width - scrollX, innerWidth) - Math.max(x - scrollX, 0);
+      const down = Math.min(y + height - scrollY, innerHeight) - Math.max(y - scrollY, 0);
+      return Math.max(across, 0) * Math.max(down, 0);
+    };
+    const pictureIn = (video, [x, y, width, height]) => {
+      const shape = video.videoWidth / video.videoHeight;
+      if (!(shape > 0) || Math.abs(width - height * shape) <= 2 || getComputedStyle(video).objectFit !== "contain") return [x, y, width, height];
+      const across = Math.min(width, height * shape);
+      const down = across / shape;
+      return [x + (width - across) / 2, y + (height - down) / 2, across, down];
+    };
+    const shownFrame = (video) => {
+      const [, , width, height] = places.get(video);
+      for (let el = video; el; el = el.parentElement) {
+        const box = places.get(el);
+        if (Math.abs(box[2] - width) > 2 || Math.abs(box[3] - height) > 2) continue;
+        if (shownArea(box) >= (width * height) / 2) return box;
+      }
+      return null;
+    };
+    const noteMainVideo = (players) => {
+      const view = innerWidth * innerHeight;
+      let most = view * MAIN_VIDEO_SHARE;
+      mainVideo = null;
+      wholePage = view * WHOLE_PAGE_SHARE;
+      for (let i = 0; i < players.length && i < MOST_PLAYERS; i++) {
+        const video = players[i];
+        if (video.localName !== "video") continue;
+        const frame = shownFrame(video);
+        const area = frame ? shownArea(frame) : 0;
+        if (area >= most) [mainVideo, mainPlace, most] = [video, pictureIn(video, frame), area];
+        places.set(video, pictureIn(video, places.get(video)));
+      }
+    };
+    const placeOf = (el) => {
+      const own = places && places.get(el);
+      const whole = el === document.documentElement || el === document.body || (!!own && shownArea(own) >= wholePage);
+      return whole && el !== mainVideo && mainVideo && el.contains(mainVideo) ? mainPlace : own;
+    };
+    const takesText = (el) => !!el && (el.isContentEditable || el.localName === "input" || el.localName === "textarea" || el.localName === "select");
+    const noteBeforeFullScreen = guard((e) => {
+      if (!e.isTrusted || holds(fullscreenGetter)) return;
+      if (e.type === "keydown" && (e.repeat || e.metaKey || e.ctrlKey || e.altKey || takesText(e.target))) return;
+      const players = document.querySelectorAll(PLAYERS);
+      if (!players.length) return;
+      places = new PlaceMap();
+      for (let i = 0; i < players.length && i < MOST_PLAYERS; i++) notePlaces(players[i]);
+      noteMainVideo(players);
+      notePlaces(e.composedPath()[0]);
+    });
+    const noteFrame = guard((e) => {
+      const frame = e.type === "blur" ? document.activeElement : e.target;
+      if (!e.isTrusted || !frame || frame.localName !== "iframe" || holds(fullscreenGetter)) return;
+      places = new PlaceMap();
+      mainVideo = null;
+      notePlaces(frame);
+    });
+    if (isTop) {
+      addEventListener("mousedown", noteBeforeFullScreen, true);
+      addEventListener("keydown", noteBeforeFullScreen, true);
+      addEventListener("mouseover", noteFrame, true);
+      addEventListener("blur", noteFrame);
+    }
+    addEventListener(
+      "fullscreenchange",
+      guard((e) => {
+        if (!e.isTrusted) return;
+        const el = fullscreenGetter && apply(fullscreenGetter, document, []);
+        if (!el) {
+          if (heldEntry) holdThisFrame(EXIT_HOLD_MS);
+          heldEntry = false;
+          return;
+        }
+        if (heldEntry || outerHeight >= screen.height || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        heldEntry = true;
+        if (isTop) {
+          const place = placeOf(el);
+          send("fullScreenPlace", { place: place ? [place[0] - scrollX, place[1] - scrollY, place[2], place[3]] : null, width: innerWidth });
+        }
+        holdThisFrame(ENTRY_HOLD_MS);
+      }),
+      true
+    );
+  }
   const documentHasFocus = Document.prototype.hasFocus;
   document.addEventListener(
     "fullscreenerror",

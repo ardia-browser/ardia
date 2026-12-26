@@ -398,7 +398,7 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
       return this._pointerLockElement ?? null;
     }
     get fullscreenElement() {
-      return null;
+      return this._fullscreenElement ?? null;
     }
     querySelector() {
       return null;
@@ -3724,4 +3724,166 @@ test("iCloud Passwords popover transition guard survives hostile page prototype 
   assert.equal(host._inlineStyle.getPropertyPriority("transition"), "important");
   assert.equal(host._inlineStyle.getPropertyValue("animation"), "none");
   assert.equal(host._inlineStyle.getPropertyPriority("animation"), "important");
+});
+
+function fullScreenPage({ platform = "MacIntel", top = true, reducedMotion = false, outerHeight = 800 } = {}) {
+  let now = 0;
+  const env = loadPageScript({
+    top,
+    overrides: {
+      navigator: { platform },
+      performance: { now: () => (now += 1), timeOrigin: 0 },
+      matchMedia: () => ({ matches: reducedMotion, addEventListener() {}, removeEventListener() {} }),
+      screen: { width: 1920, height: 1080 },
+      outerHeight,
+      scrollX: 0,
+      scrollY: 40,
+    },
+  });
+  const { Event, HTMLElement } = env.sandbox;
+  let boxReads = 0;
+  const box = { x: 100, y: 60, width: 640, height: 360 };
+  const player = new HTMLElement({ localName: "div" });
+  const video = new HTMLElement({ localName: "video", parentElement: player });
+  for (const el of [player, video]) el.getBoundingClientRect = () => (boxReads++, { ...box });
+  player.contains = (el) => el === player || el === video;
+  env.document.querySelectorAll = (selector) => (selector === "video, iframe, canvas" ? [video] : []);
+  const press = (type, { target = player, isTrusted = true, ...keys } = {}) => {
+    const event = new Event(type, { target, isTrusted });
+    for (const [name, value] of Object.entries({ target, composedPath: () => [target], ...keys }))
+      Object.defineProperty(event, name, { value, configurable: true });
+    env.sandbox.dispatchEvent(event);
+  };
+  const change = (el, init = {}) => {
+    env.document._fullscreenElement = el;
+    const before = now;
+    env.sandbox.dispatchEvent(new Event("fullscreenchange", init));
+    return now - before;
+  };
+  const places = () => env.messages.filter((m) => m.kind === "fullScreenPlace").map((m) => m.data);
+  return { env, HTMLElement, player, box, press, change, places, boxReads: () => boxReads };
+}
+
+test("a player going full screen is reported where it was before, and its frame is held both ways", () => {
+  const page = fullScreenPage();
+  page.press("mousedown");
+  Object.assign(page.box, { x: 0, y: 0, width: 1280, height: 800 });
+  assert.ok(page.change(page.player) >= 110);
+  assert.deepEqual(page.places(), [{ place: [100, 60, 640, 360], width: 1280 }]);
+  assert.ok(page.change(null) >= 200);
+  assert.ok(page.change(null) < 5);
+});
+
+test("a player's place follows a scroll between the press and full screen", () => {
+  const page = fullScreenPage();
+  page.press("keydown", { key: "f" });
+  page.env.sandbox.scrollY = 140;
+  page.change(page.player);
+  assert.deepEqual(page.places()[0].place, [100, -40, 640, 360]);
+});
+
+test("a player nobody pressed goes full screen with no place", () => {
+  const page = fullScreenPage();
+  page.change(page.player);
+  assert.deepEqual(page.places(), [{ place: null, width: 1280 }]);
+});
+
+for (const [what, whole, videoBox, expected] of [
+  ["starts from its main video", true, { x: 40, y: 60, width: 800, height: 450 }, [40, 20, 800, 450]],
+  ["with only a small video starts from the whole page", true, { x: 40, y: 60, width: 160, height: 90 }, [0, -40, 1280, 4000]],
+  ["that holds a video beside other things starts from itself", false, { x: 40, y: 60, width: 800, height: 450 }, [20, 0, 1000, 600]],
+]) {
+  test(`a full-screen element ${whole ? "that is the whole page " : ""}${what}`, () => {
+    const page = fullScreenPage();
+    const { HTMLElement } = page;
+    const app = new HTMLElement({ localName: "ytd-app" });
+    const video = new HTMLElement({ localName: "video", parentElement: app });
+    app.contains = (el) => el === app || el === video;
+    app.getBoundingClientRect = () => (whole ? { x: 0, y: -40, width: 1280, height: 4000 } : { x: 20, y: 0, width: 1000, height: 600 });
+    video.getBoundingClientRect = () => ({ ...videoBox, y: videoBox.y - 40 });
+    page.env.document.querySelectorAll = () => [video];
+    page.press("keydown", { target: app, key: "f" });
+    page.change(app);
+    assert.deepEqual(page.places()[0].place, expected);
+  });
+}
+
+for (const [when, videoTop, size, expected] of [
+  ["before it plays, with its video parked above it", -428, {}, [0, 56, 960, 484]],
+  ["while it plays, without its side bars", 56, { videoWidth: 1920, videoHeight: 1080 }, [(960 - (484 * 16) / 9) / 2, 56, (484 * 16) / 9, 484]],
+]) {
+  test(`YouTube's full-screen root starts from its player ${when}`, () => {
+    const page = fullScreenPage();
+    page.env.sandbox.getComputedStyle = () => ({ objectFit: "contain" });
+    const { HTMLElement } = page;
+    const root = page.env.document.documentElement;
+    const player = new HTMLElement({ localName: "div" });
+    const holder = new HTMLElement({ localName: "div", parentElement: player });
+    const video = new HTMLElement({ localName: "video", parentElement: holder });
+    Object.assign(video, size);
+    root.contains = () => true;
+    root.getBoundingClientRect = () => ({ x: 0, y: 0, width: 1280, height: 0 });
+    player.getBoundingClientRect = () => ({ x: 0, y: 56, width: 960, height: 484 });
+    holder.getBoundingClientRect = () => ({ x: 0, y: 56, width: 960, height: 0 });
+    video.getBoundingClientRect = () => ({ x: 0, y: videoTop, width: 960, height: 484 });
+    page.env.document.querySelectorAll = () => [video];
+    page.press("keydown", { target: player, key: "f" });
+    page.change(root);
+    const { place } = page.places()[0];
+    place.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 0.01, `${place}`));
+  });
+}
+
+test("a framed player holds its own frame and leaves the place to the top page", () => {
+  const page = fullScreenPage({ top: false });
+  page.press("mousedown");
+  assert.equal(page.boxReads(), 0);
+  assert.ok(page.change(page.player) >= 110);
+  assert.deepEqual(page.places(), []);
+});
+
+for (const [how, type] of [["the pointer enters", "mouseover"], ["focus enters", "blur"]]) {
+  test(`an embedded player is placed when ${how} its frame`, () => {
+    const page = fullScreenPage();
+    const frame = new page.HTMLElement({ localName: "iframe" });
+    let box = { x: 20, y: 90, width: 620, height: 349 };
+    frame.getBoundingClientRect = () => box;
+    page.env.document.activeElement = type === "blur" ? frame : page.env.document.body;
+    page.press(type, { target: type === "blur" ? page.env.sandbox : frame });
+    box = { x: 0, y: 0, width: 1280, height: 800 };
+    page.change(frame);
+    assert.deepEqual(page.places()[0].place, [20, 90, 620, 349]);
+  });
+}
+
+test("typing, shortcuts and scripted presses never measure the players", () => {
+  const page = fullScreenPage();
+  page.press("keydown", { target: new page.HTMLElement({ localName: "input" }) });
+  page.press("keydown", { target: new page.HTMLElement({ localName: "div", isContentEditable: true }) });
+  page.press("keydown", { metaKey: true });
+  page.press("keydown", { repeat: true });
+  page.press("mousedown", { isTrusted: false });
+  assert.equal(page.boxReads(), 0);
+  page.press("mousedown");
+  assert.ok(page.boxReads() > 0);
+});
+
+for (const [why, options] of [
+  ["off the Mac", { platform: "Linux x86_64" }],
+  ["with reduced motion", { reducedMotion: true }],
+  ["in a window that already fills the screen", { outerHeight: 1080 }],
+]) {
+  test(`no frame is held for full screen ${why}`, () => {
+    const page = fullScreenPage(options);
+    page.press("mousedown");
+    assert.ok(page.change(page.player) < 5);
+    assert.ok(page.change(null) < 5);
+    assert.deepEqual(page.places(), []);
+  });
+}
+
+test("a page's own fullscreenchange event holds nothing", () => {
+  const page = fullScreenPage();
+  assert.ok(page.change(page.player, { isTrusted: false }) < 5);
+  assert.deepEqual(page.places(), []);
 });

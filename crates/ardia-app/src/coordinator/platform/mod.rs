@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use ardia_engine::{EngineTabId, NativeView, NativeWindow};
-use ardia_state::WindowId;
+use ardia_state::{TabId, WindowId};
 use ardia_ui::{UiHost, UtilityWindowKind};
 use parking_lot::Mutex;
 
@@ -153,6 +153,13 @@ pub(crate) fn safari_access() -> bool {
 
 pub(crate) fn can_exit_page_full_screen(_: &AppCoordinator, _: &gpui::Window) -> bool {
     true
+}
+
+pub(crate) fn page_draw_answer(
+    app: &AppCoordinator,
+    tab: &TabId,
+) -> futures::future::LocalBoxFuture<'static, Option<serde_json::Value>> {
+    app.evaluate_page(tab, crate::coordinator::PAGE_DRAW_STATE_SCRIPT)
 }
 
 pub(crate) fn will_exit_page_full_screen(_: &AppCoordinator) {}

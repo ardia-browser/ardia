@@ -160,6 +160,12 @@ fn build_bridge(manifest: &Path, repo: &Path) {
             .into_iter()
             .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
             .collect();
+    let full_screen_dir = bridge_dir.join("full_screen");
+    let full_screen_sources: Vec<PathBuf> =
+        emit_relative_dir_files(&full_screen_dir, "src/macos/full_screen", &["h", "mm"])
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
+            .collect();
     if custom_header_dir.is_some() {
         println!("cargo:rerun-if-changed={}", header.display());
     } else {
@@ -172,6 +178,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
         .files(&pip_sources)
         .files(&capture_sources)
         .files(&sheets_sources)
+        .files(&full_screen_sources)
         .include(&bridge_dir)
         .include(&pip_dir)
         .link_lib_modifier("+whole-archive")

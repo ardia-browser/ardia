@@ -13,7 +13,7 @@ use ardia_ui::{Confirmation, HostCommand, HostTabView, UiHost, UtilityWindowKind
 use futures::channel::oneshot::Receiver;
 use gpui::AnyWindowHandle;
 
-use super::{AppCoordinator, PAGE_DRAW_STATE_SCRIPT, ShellEffect, platform, top_app};
+use super::{AppCoordinator, ShellEffect, platform, top_app};
 
 fn plugin_route(
     v3: Option<&Arc<crate::plugins::v3::Manager>>,
@@ -126,7 +126,7 @@ impl UiHost for AppCoordinator {
         tab_id: TabId,
     ) -> futures::channel::oneshot::Receiver<Option<ardia_ui::host::PageDrawState>> {
         let (tx, rx) = futures::channel::oneshot::channel();
-        let reply = self.evaluate_page(&tab_id, PAGE_DRAW_STATE_SCRIPT);
+        let reply = platform::page_draw_answer(self, &tab_id);
         self.spawn(async move {
             let drawn = reply.await.and_then(|value| {
                 let list = value.as_array()?;

@@ -2100,6 +2100,11 @@ impl App {
         self.platform.primary_display()
     }
 
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
+    }
+
     /// Returns whether `screen_capture_sources` may work.
     pub fn is_screen_capture_supported(&self) -> bool {
         self.platform.is_screen_capture_supported()

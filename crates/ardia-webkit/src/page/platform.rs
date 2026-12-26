@@ -79,6 +79,11 @@ pub fn shown_in_window(tab: &TabId) -> bool {
     false
 }
 
+pub fn is_capturing(tab: &TabId) -> bool {
+    let _ = tab;
+    false
+}
+
 pub fn is_in_fullscreen(tab: &TabId) -> bool {
     let _ = tab;
     false

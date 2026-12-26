@@ -615,7 +615,7 @@ impl X11Connection {
                 common,
                 clicks: ClickCount::new(Instant::now()),
                 fast_unseen_presses: Default::default(),
-                fast_key_repeats: Default::default(),
+                fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats::watching(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
                 compositor_gpu,
@@ -1612,10 +1612,10 @@ impl X11Client {
                     }
                     keystroke
                 };
-                let is_repeat = state.fast_key_repeats.is_repeat(&event);
+                let repeat = state.fast_key_repeats.repeat(&event);
                 let names = key_names(&state.xkb, event.detail);
                 drop(state);
-                gpui::dispatch_native_key(is_repeat, names, || {
+                gpui::dispatch_native_key(repeat, names, || {
                     window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                         keystroke,
                         is_held: false,
@@ -2186,6 +2186,18 @@ impl X11Client {
         )
         .log_err()
         .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
+    }
+
+    pub(crate) fn pointer_position(&self) -> Option<(gpui::DisplayId, Point<Pixels>)> {
+        let state = self.0.borrow();
+        let xcb = &state.xcb_connection;
+        let root = xcb.setup().roots.get(state.x_root_index)?.root;
+        let pointer = xcb.query_pointer(root).ok()?.reply().log_err()?;
+        let logical = |device: i16| px(f32::from(device) / state.scale_factor);
+        pointer.same_screen.then(|| {
+            let position = point(logical(pointer.root_x), logical(pointer.root_y));
+            (gpui::DisplayId::new(state.x_root_index as u64), position)
+        })
     }
 
     #[cfg(feature = "screen-capture")]

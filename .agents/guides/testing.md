@@ -354,7 +354,16 @@ Windows attached checks are skipped when every changed path is macOS-only.
 
 **What a ready pull request runs.** Once it is ready for review, a change to shared code in `ardia-ui`, `ardia-engine`,
 `ardia-webkit` or shared GPUI runs the native Mac tests and Mac lint, and one in `ardia-ui` also compiles and lints for
-Windows. The `land` label starts nothing and adds nothing. A draft skips the Mac and Windows tests.
+Windows. The `land` label adds the macOS bundle. A draft skips the Mac and Windows tests.
+
+**Files another system compiles only for its tests.** A module or item behind `#[cfg(any(windows, test))]`, or reached through a
+`#[path]` from one, also builds on the Mac, but only in the test build, where a function can lose its last caller while Linux
+still uses it (#17221). `gpui-plan.py` follows those gates and runs Mac and Windows lint for the edited file's own crate on each
+system that compiles it. Mac lint covers only `MACOS_CLIPPY_CRATES`. Every edit under `ardia-app`'s `updater` and
+`updater_progress` is linted on each system that compiles it. A file compiled only for tests everywhere counts too; an inline
+`#[cfg(test)]` module in a shared file doesn't, and is linted on Linux only. Name a folder `windows`, `linux` or `macos` only
+when no other system builds it: `gpui-plan.test.py` fails otherwise. `BROWSER_WINDOW_SOURCES` exempts only paths named after
+Windows. For a shared path named after Linux or macOS, change its rule in `platform_path` as well.
 
 **Tests that depend on the Mac's file system.** A Mac ignores upper and lower case in file names and reaches its temporary
 folder through a link, so a test can pass on Linux and fail there. A ready pull request that touches a crate in
@@ -376,6 +385,15 @@ does the same for messages. `tests` holds Rust test function names and `output` 
 a harness's `FAIL …` line. Read the issue before re-running: a listed test can also fail for a new reason. List only open
 issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
 gone from the source.
+
+**What a label reruns.** Adding `land` or `full-ci` starts `gpui.yml` again, and `scripts/ci/gpui-reuse.mjs` skips each job
+whose newest run on the same head passed. `GPUI crates` accepts that skip, and still compares the Mac report with the Linux
+ones, from the earlier run if it has to. A job runs again when it failed, was cancelled or never ran, when its scope
+isn't the one that run recorded (each `GPUI test scope` job puts a hash per job in a `GPUI job scopes` notice, since GitHub's API
+doesn't return step summaries), when the pull request isn't based on main or its base changed
+since, or when the earlier run started over 24 hours ago. The skipped job isn't tested against main as it is now, which the Land
+gate never asked for; the push to main tests that. If the lookup fails, everything runs. "Re-run all jobs" always runs
+everything. A job that reads a new `needs.plan.outputs` value needs it in `JOBS` in that script (`gpui-reuse.test.mjs` checks).
 
 A push to main that touches `gpui.yml`'s paths tests everything that changed since main's last green `gpui.yml` run. A
 newer push can replace a run that is still waiting; the next one covers its changes too. Without a green run to compare
@@ -473,7 +491,7 @@ draft ready for review runs them, and the Land gate refuses a draft. `GPUI macOS
 ready, only with `land` or `full-ci`, and on every `main` push that touches packaging inputs and every release tag. The Agent check workflow reads the macOS cache for
 its Xcode version.
 
-`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `4`; without `-Shard` it runs everything.
+`windows.yml` splits `scripts/windows/installer-check.ps1` into shards `1` to `6`; without `-Shard` it runs everything.
 Give a new slow check a shard, and keep the jobs about equally long ([CI runners](ci-runners.md)). A release runs them on
 the installer it ships.
 

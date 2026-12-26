@@ -375,17 +375,22 @@ impl Shell {
                 hold,
                 pressed,
                 is_repeat,
-                held_since_a_window_closed,
+                key_hold,
             } => {
                 let coordinator = self.coordinator.clone();
-                let step = move |step, _: &mut App| coordinator.step_linux_page_hold(hold, step);
+                let repeats = is_repeat || key_hold.survived_a_closing();
+                let step = move |step, _: &mut App| {
+                    let runs = matches!(step, crate::linux_page_keys::HoldStep::Activate { .. });
+                    gpui::note_key_repeats(runs && repeats);
+                    coordinator.step_linux_page_hold(hold, step);
+                };
                 match self.coordinator.gpui_window(&window) {
                     Some(handle)
                         if cx.page_key_outlived_its_window(
                             handle.window_id(),
                             &pressed,
                             is_repeat,
-                            held_since_a_window_closed,
+                            key_hold,
                         ) =>
                     {
                         step(crate::linux_page_keys::HoldStep::Finish, cx)

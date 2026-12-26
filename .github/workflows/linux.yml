@@ -101,8 +101,8 @@ env:
   GIT_CONFIG_VALUE_1: "30"
 
 concurrency:
-  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ inputs.drm && '-drm' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.version == '' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main') }}
 
 jobs:
   gate:
@@ -458,7 +458,7 @@ jobs:
           STICKY_WRITER: ${{ steps.sticky_writer.outcome }}
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
           FAST_CI: ${{ (env.FULL != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}
-          ARDIA_SKIP_SYMBOLS: ${{ (needs.identity.outputs.main_thread_waits != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}
+          ARDIA_SKIP_SYMBOLS: ${{ ((needs.identity.outputs.main_thread_waits != 'true' || env.CPU != 'x64') && env.RELEASE_MODE != 'true') && '1' || '0' }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/linux-build"
@@ -470,6 +470,7 @@ jobs:
           (
             app_target="$STICKY_ROOT/target"
             if [ "$FAST_CI" != 1 ]; then app_target="$STICKY_ROOT/target-zigbuild"; fi
+            if [ "$FAST_CI" = 1 ] && [ "$CPU" = arm64 ]; then export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/linux/rustc-threads.sh"; fi
             if [ "$RELEASE_MODE" != true ]; then
               app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$app_target")
             else
@@ -1366,8 +1367,6 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - *download_bins
-      - *extract_bins
       - id: ubo
         uses: ./.github/actions/ubo
         with:
@@ -1413,6 +1412,32 @@ jobs:
             echo "has_wayland=$has_wayland"
           } >> "$GITHUB_OUTPUT"
           echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
+      - name: Wait for the binaries of a build that is still running
+        if: env.CPU == 'arm64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          state="" started="" polls=0
+          until (( SECONDS >= 1800 )); do
+            built=$(gh api "$run/artifacts?name=linux-ci-bins-$CPU" --jq '.artifacts[0].created_at // ""') || built=""
+            if [[ -n "$built" ]] || (( polls++ % 5 == 0 )); then
+              job=$(gh api "$run/jobs?filter=latest&per_page=100" --jq "[.jobs[] | select(.name == \"Linux GPUI ($CPU)\")][0] | [.conclusion // \"running\", .started_at // \"\"] | @tsv") || job=""
+              IFS=$'\t' read -r state started <<<"$job" || true
+            fi
+            case "$state" in
+              success) exit 0 ;;
+              running | "") ;;
+              *) echo "::error::Linux GPUI ($CPU) ended with $state, so there is nothing to verify"; exit 1 ;;
+            esac
+            if [[ -n "$built" && -n "$started" && ! "$built" < "$started" ]]; then exit 0; fi
+            sleep 3
+          done
+          echo "::error::Linux GPUI ($CPU) uploaded no binaries in 30 minutes"
+          exit 1
+      - *download_bins
+      - *extract_bins
       - name: Wait for runtime and display tools
         if: ${{ !cancelled() && steps.runtime-start.outcome == 'success' }}
         run: |
@@ -1559,16 +1584,21 @@ jobs:
           if [ -n "$smoke_pid" ]; then
             wait "$smoke_pid" || smoke_rc=$?
           fi
-          if [ "${#reauth_pids[@]}" -gt 0 ]; then
-            for pid in "${reauth_pids[@]}"; do
-              wait "$pid" || reauth_rc=1
-            done
-          fi
           location_rc=0
           if [ "$HAS_LOADER" = true ] && [ "$kind" = x11 ]; then
             location_args=(--package "$package" --out "$RUNNER_TEMP/location")
             if [ "$ENGINE_EXACT" != true ]; then location_args+=(--allow-old-engine); fi
-            run_timed location timeout -k 30s 5m scripts/linux/keyring-session node scripts/linux/location-check.mjs "${location_args[@]}" || location_rc=$?
+            (
+              export HOME="$RUNNER_TEMP/location-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/location-runtime"
+              unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+              mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || exit 1
+              run_timed location timeout -k 30s 5m scripts/linux/keyring-session node scripts/linux/location-check.mjs "${location_args[@]}"
+            ) || location_rc=$?
+          fi
+          if [ "${#reauth_pids[@]}" -gt 0 ]; then
+            for pid in "${reauth_pids[@]}"; do
+              wait "$pid" || reauth_rc=1
+            done
           fi
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
@@ -1678,11 +1708,12 @@ jobs:
   gpui-verify-arm64:
     name: Linux GPUI verify (arm64)${{ matrix.suffix }}
     strategy: *verify_displays
-    needs: [gate, identity, gpui-arm64]
-    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    needs: [gate, identity]
+    if: ${{ !cancelled() && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.identity.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
     env:
       CPU: arm64

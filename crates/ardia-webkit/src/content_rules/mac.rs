@@ -137,7 +137,8 @@ struct Blocker {
     user_files: Option<UserFiles>,
     begin_waiting: bool,
     user_edited: bool,
-    compile_marker: Option<CompileMarker>,
+    compile_guard: compile_guard::Guard,
+    marker_saves: compile_guard::Saves,
     helper_ends: Option<CompileMarker>,
 }
 
@@ -265,7 +266,7 @@ fn begin() {
 
 fn finish_begin(b: &mut Blocker, files: UserFiles) {
     load_settings(b);
-    b.compile_marker = files.compile_marker;
+    b.compile_guard = compile_guard::Guard::new(files.compile_marker);
     b.bundled = b.rules_directory.as_deref().and_then(Bundled::read);
     if b.base.is_some() {
         if !b.user_edited {
@@ -794,46 +795,33 @@ fn look_up(identifiers: Vec<String>, wanted: String, rulesets: Vec<String>) {
 }
 
 fn compile(rulesets: Vec<String>, wanted: String) {
+    if with(|b| b.desired_key != wanted) {
+        with(|b| b.loading_key = None);
+        reselect();
+        return;
+    }
     let (Some(_), Some(directory)) = (store(), with(|b| b.rules_directory.clone())) else {
         finish_loading(wanted, None);
         return;
     };
-    let Some(attempt) = with(|b| compile_guard::next_attempt(b.compile_marker.as_ref(), &wanted))
-    else {
-        log::warn!("[blocker] skipping WebKit rules {wanted}: earlier compiles never finished");
-        with(|b| b.last_error = Some(compile_guard::GAVE_UP.into()));
-        finish_loading(wanted, None);
-        return;
-    };
-    let base = with(|b| {
-        b.compile_marker = Some(attempt.clone());
-        b.base.clone()
-    });
     let started = Instant::now();
     let user = with(|b| user_filters::user_key(&b.user, b.rejected_user.as_ref()).1);
     let carried = crate::counted::carried();
     std::thread::spawn(move || {
         let _counting = carried.enter();
-        if let Some(base) = base {
-            compile_guard::write(&base, &attempt);
-        }
         let encoded = assemble(&rulesets, &directory, &user);
         on_main(move || compile_lists(rulesets, wanted, encoded, started, user));
     });
 }
 
 fn compile_again(rulesets: Vec<String>, wanted: String) {
-    compile_finished(&wanted);
+    app_compile_ended(&wanted);
     let ended = with(|b| {
         b.helper_ends = compile_guard::next_attempt(b.helper_ends.as_ref(), &wanted);
         b.helper_ends.as_ref().map(|ends| ends.attempts)
     });
-    if with(|b| b.desired_key != wanted) {
-        with(|b| b.loading_key = None);
-        reselect();
-        return;
-    }
-    if ended.is_none_or(|ended| ended >= compile_guard::MOST_UNFINISHED_ATTEMPTS) {
+    let given_up = ended.is_none_or(|ended| ended >= compile_guard::MOST_UNFINISHED_ATTEMPTS);
+    if given_up && with(|b| b.desired_key == wanted) {
         with(|b| b.last_error = Some(compiling::Failure::Ended.to_string()));
         finish_loading(wanted, None);
         return;
@@ -841,19 +829,28 @@ fn compile_again(rulesets: Vec<String>, wanted: String) {
     compile(rulesets, wanted);
 }
 
-fn compile_finished(wanted: &str) {
-    let base = with(|b| {
-        if b.compile_marker
-            .as_ref()
-            .is_some_and(|marker| marker.key == wanted)
-        {
-            b.compile_marker = None;
-        }
-        b.base.clone()
-    });
-    if let Some(base) = base {
-        compile_guard::clear(&base, wanted);
+fn rules_loaded(wanted: &str) {
+    if with(|b| b.compile_guard.finished(wanted)) {
+        save_marker(None, || {});
     }
+}
+
+fn app_compile_ended(wanted: &str) {
+    if with(|b| b.compile_guard.ended(wanted)) {
+        save_marker(None, || {});
+    }
+}
+
+fn save_marker(marker: Option<CompileMarker>, then: impl FnOnce() + Send + 'static) {
+    let (save, base) = with(|b| (b.marker_saves.next(marker), b.base.clone()));
+    let carried = crate::counted::carried();
+    std::thread::spawn(move || {
+        let _counting = carried.enter();
+        if let Some(base) = base {
+            save.run(&base);
+        }
+        then();
+    });
 }
 
 fn remove_stale(current: BTreeSet<String>, previous: String) {
@@ -876,6 +873,9 @@ fn remove_stale(current: BTreeSet<String>, previous: String) {
 }
 
 fn finish_loading(wanted: String, made: Option<Vec<Retained<WKContentRuleList>>>) {
+    if made.is_some() {
+        rules_loaded(&wanted);
+    }
     let install_now = with(|b| {
         b.loading_key = None;
         if made.is_none() {

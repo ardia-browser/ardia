@@ -457,14 +457,14 @@ mod linux_host {
             };
             fake_pointer(&engine, kind, A, None);
         };
-        let [first, second, stays, third, fourth] = [true, true, false, true, true].map(open);
+        let [first, second, stays, third, fourth, fifth, unrelated] =
+            [true, true, false, true, true, true, false].map(open);
 
         let page_key_is_dropped = |name: &str| {
             handle.update(|cx| {
                 let window = cx.windows()[0].window_id();
                 let names = [name.to_owned()];
-                let held = gpui::key_held_since_a_window_closed(&names);
-                cx.page_key_outlived_its_window(window, &names, false, held)
+                cx.page_key_outlived_its_window(window, &names, false, gpui::key_hold(&names))
             })
         };
 
@@ -501,6 +501,40 @@ mod linux_host {
         host.pump_for(Duration::from_millis(1200));
         assert_eq!(fourth.1.get(), 0, "without Shift it is still the same key");
         fake_pointer(&engine, xproto::KEY_RELEASE_EVENT, SLASH, None);
+
+        focus_window(&host, &engine, fifth.0);
+        hold(true);
+        host.pump_until(|| fifth.1.get() == 1, "a key to close its window");
+        hold(false);
+        host.pump_for(Duration::from_millis(100));
+        engine
+            .set_input_focus(xproto::InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME)
+            .unwrap();
+        hold(true);
+        handle.update(|cx| {
+            let xid = |window: &mut Window| match raw_window_handle::HasWindowHandle::window_handle(
+                window,
+            )
+            .map(|handle| handle.as_raw())
+            {
+                Ok(RawWindowHandle::Xcb(handle)) => handle.window.get(),
+                Ok(RawWindowHandle::Xlib(handle)) => handle.window as u32,
+                _ => 0,
+            };
+            for window in cx.windows() {
+                let _ = window.update(cx, |_, window, _| {
+                    if xid(window) == unrelated.0 {
+                        window.remove_window();
+                    }
+                });
+            }
+        });
+        host.pump_for(Duration::from_millis(100));
+        assert!(
+            !page_key_is_dropped("a"),
+            "a hold that began after its last window closed belongs to no closed window"
+        );
+        hold(false);
 
         handle.update(|cx| {
             for window in cx.windows() {

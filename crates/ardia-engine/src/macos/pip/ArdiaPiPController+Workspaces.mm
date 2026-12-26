@@ -128,12 +128,30 @@ BOOL JoinsFullScreenSpaces(NSWindow *window) {
 }
 
 void JoinFullScreenSpaces(NSWindow *window) {
-  const NSWindowCollectionBehavior exclusive = NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary |
+  AnswerNonactivatingPanelForMarkedWindows();
+  const BOOL wasMarked = MarkedToJoinFullScreenSpaces(window);
+  objc_setAssociatedObject(window, kJoinsFullScreenSpacesKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  const NSWindowCollectionBehavior exclusive = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorManaged |
+                                               NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary |
                                                NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone;
   const NSWindowCollectionBehavior joined = (window.collectionBehavior & ~exclusive) | NSWindowCollectionBehaviorCanJoinAllSpaces |
                                             NSWindowCollectionBehaviorFullScreenAuxiliary;
-  if (joined != window.collectionBehavior) window.collectionBehavior = joined;
-  objc_setAssociatedObject(window, kJoinsFullScreenSpacesKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (joined != window.collectionBehavior || !wasMarked) window.collectionBehavior = joined;
+}
+
+void SyncFullScreenSpaces(NSWindow *window) {
+  if (!window) return;
+  JoinFullScreenSpaces(window);
+  const NSWindowCollectionBehavior joined = window.collectionBehavior;
+  window.collectionBehavior = joined & ~NSWindowCollectionBehaviorCanJoinAllSpaces;
+  window.collectionBehavior = joined;
+}
+
+void RejoinFullScreenSpaces(NSWindow *window) {
+  if (!window || !window.visible || window.isOnActiveSpace) return;
+  SyncFullScreenSpaces(window);
+  [window orderOut:nil];
+  [window orderFrontRegardless];
 }
 
 void FloatOverActiveSpace(NSWindow *window) {

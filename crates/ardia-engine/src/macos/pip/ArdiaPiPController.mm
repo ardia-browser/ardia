@@ -231,6 +231,13 @@ NSString *CornerName(int corner) {
                                               object:window
                                                queue:nil
                                           usingBlock:^(NSNotification *) { [weakSelf detach]; }]];
+    [_observers addObject:[center addObserverForName:NSWindowDidExitFullScreenNotification
+                                              object:nil
+                                               queue:nil
+                                          usingBlock:^(NSNotification *note) {
+                                            ArdiaPiPController *controller = weakSelf;
+                                            if (controller && note.object != controller.window) ardia_pip::SyncFullScreenSpaces(controller.window);
+                                          }]];
     _spaceObserver = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
                                                                                  object:nil
                                                                                   queue:nil

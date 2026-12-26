@@ -233,6 +233,8 @@ void NoteDocumentPress(NSEvent *event);
 BOOL DocumentJustPressed();
 BOOL JoinsFullScreenSpaces(NSWindow *window);
 void JoinFullScreenSpaces(NSWindow *window);
+void SyncFullScreenSpaces(NSWindow *window);
+void RejoinFullScreenSpaces(NSWindow *window);
 void FloatOverActiveSpace(NSWindow *window);
 NSScreen *ScreenFor(NSRect frame);
 void PreventActivation(NSWindow *window);

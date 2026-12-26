@@ -252,11 +252,11 @@ pub(super) fn compile_lists(
             if let Some(failure) = failure {
                 log::warn!("[blocker] WebKit rules didn't compile: {failure}");
                 let failure = failure.to_string();
+                app_compile_ended(&wanted);
                 if !user.is_empty() {
                     isolate_uncompiled(user.to_vec(), failure, wanted.clone());
                     return;
                 }
-                app_compile_ended(&wanted);
                 with(|b| b.last_error = Some(failure));
                 finish_loading(wanted, None);
                 return;

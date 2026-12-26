@@ -6104,6 +6104,11 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   assert.match(restart, /super::streams::watches\(&state\.roots\)/, "backend::restart must plan watches through streams::watches");
   assert.match(restart, /watcher\.watch\(&watch\.path,\s*recursive_mode\(watch\.mode\)\)/, "backend::restart must translate WatchMode via recursive_mode");
   assert.doesNotMatch(restart, /\bRecursiveMode::Recursive\b/, "backend::restart must never hardcode RecursiveMode::Recursive");
+  const pollers = rust(app).filter((path) => /\b(?:RecommendedWatcher|recommended_watcher|ReadDirectoryChangesWatcher::new)\b/.test(production(read(path))));
+  assert.deepEqual(pollers, [`${app}/folder_watch/linux.rs`], "notify's Windows watcher wakes ten times a second per watcher, so Windows folders go through folder_watch/windows.rs");
+  const port = production(read(`${app}/folder_watch/windows.rs`));
+  assert.match(functionBody(port, "next"), /GetQueuedCompletionStatus\([^;]*\bINFINITE,?\s*\)/, "the Windows folder watcher sleeps until Windows reports a change");
+  assert.match(functionBody(port, "completed"), /folder\.close\(\);[\s\S]*\bdrop\(folders\);/, "a folder whose watch failed is closed before the lock is released, so whoever stops watching it can rename its parent right away");
   const streams = production(read(`${app}/folder_watch/streams.rs`));
   const streamMode = functionBody(streams, "stream_mode");
   assert.ok(streamMode, "streams::stream_mode exists");

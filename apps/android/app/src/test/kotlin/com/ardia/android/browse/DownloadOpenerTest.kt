@@ -52,6 +52,7 @@ class DownloadOpenerTest {
 
     internal class SlowMedia : ContentProvider() {
         val files = linkedMapOf("report.pdf" to 7L, "photo.jpg" to 8L)
+        val sizes = mutableMapOf<String, Long>()
         val askedFrom = java.util.concurrent.CopyOnWriteArrayList<Thread>()
         val asked = CountDownLatch(1)
 
@@ -74,13 +75,16 @@ class DownloadOpenerTest {
         override fun onCreate() = true
 
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-            if (selectionArgs!!.single() == neverAnswersFor && onAWorker) {
+            val wanted = selectionArgs?.single()
+            if (wanted != null && wanted == neverAnswersFor && onAWorker) {
                 stuck.countDown()
                 letGo.await()
             }
             waits()
-            val found = MatrixCursor(arrayOf(MediaStore.MediaColumns._ID))
-            files[selectionArgs.single()]?.let { found.addRow(arrayOf(it)) }
+            val found = MatrixCursor(projection!!)
+            for ((name, id) in files) {
+                if (wanted == null || wanted == name) found.addRow(arrayOf(id, name, sizes[name] ?: 1L))
+            }
             return found
         }
 
@@ -209,6 +213,41 @@ class DownloadOpenerTest {
         tap(finished("c", "photo.jpg", "application/octet-stream"))
         mediaAnswers()
         assertEquals("image/jpeg", opened().single().type)
+    }
+
+    private fun opensAs(record: DownloadRecord): String? {
+        tap(record)
+        threads.submit {}.get(20, TimeUnit.SECONDS)
+        settle()
+        return opened().singleOrNull()?.data?.lastPathSegment
+    }
+
+    @Test
+    fun aFileAndroidStoredUnderAnotherNameStillOpens() {
+        media.answer.countDown()
+        media.files += listOf("microg (1).apk" to 20L, "photo (1).png" to 21L, "two  spaces.txt" to 22L, "a.tar (12).gz" to 23L)
+        media.sizes += listOf("microg (1).apk" to 500L, "photo (1).png" to 600L, "two  spaces.txt" to 700L, "a.tar (12).gz" to 800L)
+        showList()
+        fun saved(name: String, bytes: Long) = finished(name, name, null).copy(receivedBytes = bytes)
+        assertEquals("20", opensAs(saved("microg.apk", 500)))
+        assertEquals("21", opensAs(saved("Photo.PNG", 600)))
+        assertEquals("22", opensAs(saved("two spaces.txt", 1)))
+        assertEquals("23", opensAs(saved("a.tar.gz", 800)))
+        assertEquals(emptyList<String>(), notices)
+    }
+
+    @Test
+    fun anotherFileWithANumberedNameNeverOpensInstead() {
+        media.answer.countDown()
+        media.files += listOf("microg (1).apk" to 20L, "microg (1) copy.apk" to 21L, "microg.zip" to 22L)
+        media.sizes += listOf("microg (1).apk" to 499L, "microg (1) copy.apk" to 500L, "microg.zip" to 500L)
+        showList()
+        assertNull(opensAs(finished("m", "microg.apk", null).copy(receivedBytes = 500)))
+        assertEquals(listOf("This file isn\u2019t in Downloads anymore"), notices)
+        media.files["microg.apk"] = 23L
+        media.files["microg (2).apk"] = 24L
+        media.sizes["microg (2).apk"] = 500L
+        assertEquals("the file that has the name wins", "23", opensAs(finished("m", "microg.apk", null).copy(receivedBytes = 500)))
     }
 
     @Test

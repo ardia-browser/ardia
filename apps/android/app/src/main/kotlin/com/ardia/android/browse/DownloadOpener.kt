@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.ardia.browser.DownloadRules
 import com.ardia.mobile.DownloadRecord
+import com.ardia.mobile.cleanFileName
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,21 +64,32 @@ internal fun rememberDownloadOpener(isShown: () -> Boolean, notice: (String) -> 
 }
 
 private fun viewing(resolver: ContentResolver, record: DownloadRecord): Intent? {
-    val uri = locate(resolver, record.fileName) ?: return null
+    val uri = locate(resolver, record) ?: return null
     return Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, DownloadRules.namingType(record.mimeType) ?: resolver.getType(uri))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
-private fun locate(resolver: ContentResolver, fileName: String): Uri? {
+private data class SavedFile(val uri: Uri, val name: String, val size: Long)
+
+private val numbered = Regex("^(.*) \\(\\d+\\)(\\.[^.]*)?$")
+
+private fun locate(resolver: ContentResolver, record: DownloadRecord): Uri? = runCatching {
+    val named = savedFiles(resolver, "${MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(record.fileName)).firstOrNull()
+    (named ?: underAnotherName(savedFiles(resolver, null, null), record))?.uri
+}.getOrNull()
+
+private fun underAnotherName(files: List<SavedFile>, record: DownloadRecord): SavedFile? =
+    files.firstOrNull { cleanFileName(it.name) == record.fileName }
+        ?: files.firstOrNull { file ->
+            val (stem, ending) = numbered.find(file.name)?.destructured ?: return@firstOrNull false
+            file.size == record.receivedBytes && cleanFileName(stem + ending).equals(record.fileName, ignoreCase = true)
+        }
+
+private fun savedFiles(resolver: ContentResolver, selection: String?, arguments: Array<String>?): List<SavedFile> {
     val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    return runCatching {
-        resolver.query(
-            collection,
-            arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
-            arrayOf(fileName),
-            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
-        )?.use { cursor -> if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null }
-    }.getOrNull()
+    val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
+    return resolver.query(collection, columns, selection, arguments, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
+        buildList { while (cursor.moveToNext()) add(SavedFile(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1).orEmpty(), cursor.getLong(2))) }
+    }.orEmpty()
 }

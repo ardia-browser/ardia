@@ -3496,6 +3496,38 @@ test("a mouse-caused focus on the video counts only with the browser's activatio
   assert.equal(video.paused, true);
 });
 
+test("in every order of presses on a video's own controls, link presses, moves and next videos, only the latest press counts: a link's until the page moves, the controls' for one move", async () => {
+  const LENGTH = 6;
+  const STEPS = ["controls", "link", "move", "next"];
+  for (let number = 0; number < STEPS.length ** LENGTH; number++) {
+    const path = [];
+    for (let rest = number, i = 0; i < LENGTH; i++, rest = Math.floor(rest / STEPS.length)) path.push(STEPS[rest % STEPS.length]);
+    const { env, clock, video } = autoplayPage();
+    env.setUserActive(true);
+    let page = 0;
+    let movesLeft = -1;
+    for (const step of [...path, "next"]) {
+      clock.now += 100;
+      if (step === "controls") {
+        focusOn(env, video);
+        movesLeft = 1;
+      } else if (step === "link") {
+        pressOn(env, [env.sandbox, env.document, linkTo(env, `${WATCH}link`)]);
+        movesLeft = 0;
+      } else if (step === "move") {
+        moveTo(env, `${WATCH}${++page}`);
+        movesLeft--;
+      } else {
+        video.pause();
+        env.dispatchAlong([env.sandbox, env.document, video], mediaEvent("emptied", video));
+        video.currentSrc = `blob:${++page}`;
+        const played = await video.play().then(() => true, () => false);
+        assert.equal(played, movesLeft >= 0, `${path} at video ${page}`);
+      }
+    }
+  }
+});
+
 test("a page faking a mouse-caused focus after load can't start its video, even right after a click elsewhere", async () => {
   const { env, video } = autoplayPage();
   env.setUserActive(true);

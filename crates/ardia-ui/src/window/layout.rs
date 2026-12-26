@@ -1740,6 +1740,20 @@ mod tests {
                         start_controls[0] >= base.width - base.sidebar_width,
                         "right sidebar controls lost anchor: {start_controls:?}"
                     );
+                    if sidebar_kind == EffectiveLayout::Sidebar
+                        && crate::window::caption_buttons::platform()
+                            == ardia_state::shortcuts::Platform::Mac
+                    {
+                        assert!(steps[0].lights_in_toolbar());
+                        assert!(steps[0].toolbar_lights_inset() > 0.0);
+                        assert!(steps[1].toolbar_lights_inset() > 0.0);
+                        assert_eq!(steps[4].toolbar_lights_inset(), 0.0);
+                        assert!(
+                            steps
+                                .windows(2)
+                                .all(|w| w[1].toolbar_lights_inset() <= w[0].toolbar_lights_inset())
+                        );
+                    }
                 }
                 assert!(steps.windows(2).all(|w| w[1].card.y >= w[0].card.y));
                 assert!(steps.windows(2).all(|w| w[1].card.w >= w[0].card.w));

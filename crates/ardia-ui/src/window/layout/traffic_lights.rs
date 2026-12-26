@@ -98,7 +98,15 @@ impl ChromeLayout {
     }
 
     pub fn lights_in_toolbar(&self) -> bool {
-        self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
+        let layout = if self.morph.active {
+            self.morph.sidebar_layout
+        } else {
+            self.layout
+        };
+        let in_toolbar = self
+            .lights
+            .is_some_and(|[_, y]| !self.morph.active || y + LIGHT_GLYPH_HALF > self.card.y);
+        in_toolbar && toolbar_owns_lights(self.trailing, layout)
     }
 
     pub(crate) fn toolbar_corner_share(&self) -> f32 {
@@ -118,8 +126,19 @@ impl ChromeLayout {
     }
 
     pub fn toolbar_lights_inset(&self) -> f32 {
+        let full = (crate::sidebar::header::mac_lights_end() - self.card.x).max(0.0);
         if self.lights_in_toolbar() {
-            (crate::sidebar::header::mac_lights_end() - self.card.x).max(0.0)
+            full
+        } else if self.morph.active
+            && toolbar_owns_lights(self.trailing, self.morph.sidebar_layout)
+            && let Some([_, y]) = self.lights
+        {
+            let cleared = (self.card.y - (y + LIGHT_GLYPH_HALF)).max(0.0);
+            let max_gap = (ardia_theme::layout::tab_strip::CARD_TOP
+                - (ardia_theme::layout::lights::TOP_STRIP_CENTER[1] + LIGHT_GLYPH_HALF))
+                .max(1.0);
+            let share = (1.0 - cleared / max_gap).clamp(0.0, 1.0);
+            (full * share).round()
         } else {
             0.0
         }
@@ -142,6 +161,7 @@ impl ChromeLayout {
 
     pub(crate) fn align_toolbar_lights(&mut self, full_height: f32) {
         if self.lights_in_toolbar()
+            && !self.morph.active
             && self.toolbar != full_height
             && let Some(center) = self.lights.as_mut()
         {

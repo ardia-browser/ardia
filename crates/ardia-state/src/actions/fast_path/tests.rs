@@ -239,3 +239,25 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn page_titles_drop_reordering_controls_before_comparing_or_storing() {
+    let ids = IdGen::with_launch("title");
+    for flags in [0, 15] {
+        let mut state = fixture(flags);
+        let tab = state.tabs.keys().next().unwrap().clone();
+        let update = |title: &str| Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                title: Some(title.into()),
+                ..Default::default()
+            },
+        };
+        let clean = "עברית\u{200e} العربية\u{200f}\u{61c} می\u{200c}روم 👩‍💻";
+        let raw = format!("\u{202e}{clean}\u{2066}");
+        state.apply(update(&raw), 120, &ids).unwrap();
+        assert_eq!(state.tabs[&tab].title, clean);
+        let repeated = state.apply(update(&raw), 121, &ids).unwrap();
+        assert!(!repeated.changes.topics.intersects(Topics::TABS));
+    }
+}

@@ -9,6 +9,7 @@ use ardia_engine::{
 };
 use ardia_state::actions::{Action, NewTab, PageUpdate};
 use ardia_state::new_tab_home::NewTabHome;
+use ardia_state::omnibox::safety::clean_title;
 use ardia_state::tabs::{FindState, SecurityState};
 use ardia_state::windows::{Popover, Toast, ToastKind, WindowKind};
 use ardia_state::{BrowserStore, ProfileId, TabId, WindowId};
@@ -653,11 +654,9 @@ impl AppCoordinator {
                     return None;
                 }
                 let listed = self.store.snapshot();
-                let same = self
-                    .state_tab(event.tab()?)
-                    .and_then(|tab| listed.tab(tab.as_str()).map(|t| t.title == *title))
-                    .unwrap_or(true);
-                if same {
+                let tab = self.state_tab(event.tab()?)?;
+                let previous = &listed.tab(tab.as_str())?.title;
+                if previous == title || *previous == clean_title(title) {
                     return None;
                 }
                 PageUpdate {
@@ -758,7 +757,7 @@ impl AppCoordinator {
                     .store
                     .snapshot()
                     .tab(tab.as_str())
-                    .is_some_and(|listed| listed.title == *title);
+                    .is_some_and(|t| t.title == *title || t.title == clean_title(title));
             if unchanged {
                 return None;
             }

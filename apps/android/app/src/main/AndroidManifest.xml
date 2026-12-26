@@ -82,6 +82,16 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".system.SearchWidgetConfigureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/widget_customize_title"
+            android:theme="@style/ArdiaRust">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".share.ShareActivity"
             android:exported="true"
             android:excludeFromRecents="true"
@@ -175,6 +185,13 @@
                 android:value="false" />
         </service>
         <receiver
+            android:name=".system.SearchWidgetUpgradeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name="com.ardia.browser.android.system.SearchWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_search">
@@ -183,7 +200,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/search_widget_info" />
+                android:resource="@xml/native_search_widget_info" />
         </receiver>
         <receiver
             android:name="com.ardia.browser.android.system.MacTabsWidgetReceiver"

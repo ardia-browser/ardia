@@ -1,8 +1,12 @@
 package com.ardia.android.system
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.widget.RemoteViews
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +14,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -28,6 +33,8 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.components.CircleIconButton
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -54,16 +61,103 @@ import androidx.glance.unit.ColorProvider
 import com.ardia.appmodel.SystemLink
 import com.ardia.browser.android.system.MacTabsWidgetReceiver
 import com.ardia.browser.android.system.SearchWidgetReceiver
+import com.ardia.android.MainActivity
 import com.ardia.android.R
 import com.ardia.design.Monogram
 import com.ardia.design.ProfileLook
-import com.ardia.design.Radius
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class SearchWidgetUpgradeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val provider = ComponentName(context, SearchWidgetReceiver::class.java)
+        for (id in AppWidgetManager.getInstance(context).getAppWidgetIds(provider)) {
+            SearchWidgetStyleStore.initialize(context, id)
+        }
+    }
+}
 
 object ArdiaWidgets {
     internal val REVISION = longPreferencesKey("ardia.widget.revision")
+    private val searchPublishLocks = ConcurrentHashMap<Int, Mutex>()
 
-    suspend fun refreshSearch(context: Context) = refresh(context, SearchWidget(), SearchWidgetReceiver::class.java)
+    private fun searchPublishLock(appWidgetId: Int): Mutex =
+        searchPublishLocks.computeIfAbsent(appWidgetId) { Mutex() }
+
+    fun releaseSearchLock(appWidgetId: Int) {
+        searchPublishLocks.remove(appWidgetId)
+    }
+
+    suspend fun refreshSearch(context: Context) {
+        val ids = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, SearchWidgetReceiver::class.java))
+        }.getOrDefault(IntArray(0))
+        for (id in ids) publishSearch(context, id)
+    }
+
+    fun isSearchWidget(context: Context, appWidgetId: Int): Boolean =
+        appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetInfo(appWidgetId)?.provider ==
+                ComponentName(context, SearchWidgetReceiver::class.java)
+        }.getOrDefault(false)
+
+    suspend fun publishSearch(context: Context, appWidgetId: Int): Boolean = withContext(Dispatchers.Default) {
+        if (!isSearchWidget(context, appWidgetId)) return@withContext false
+        searchPublishLock(appWidgetId).withLock {
+            try {
+                repeat(3) {
+                    if (!isSearchWidget(context, appWidgetId)) return@withLock false
+                    val snapshot = SearchWidgetStyleStore.snapshot(context, appWidgetId)
+                    val manager = AppWidgetManager.getInstance(context)
+                    val glanceId = GlanceAppWidgetManager(context).getGlanceIdBy(appWidgetId)
+                    val views = SearchWidget(snapshot.style).compose(
+                        context,
+                        glanceId,
+                        manager.getAppWidgetOptions(appWidgetId),
+                        state = emptyPreferences(),
+                    )
+                    if (!isSearchWidget(context, appWidgetId)) return@withLock false
+                    val submitted = SearchWidgetStyleStore.submit(context, appWidgetId, snapshot) {
+                        manager.updateAppWidget(appWidgetId, views)
+                    }
+                    if (submitted) return@withLock true
+                }
+                false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ArdiaWidgets", "Could not publish search widget", error)
+                false
+            }
+        }
+    }
+
+    fun publishInitialSearch(context: Context, appWidgetId: Int): Boolean {
+        if (!isSearchWidget(context, appWidgetId)) return false
+        return try {
+            val manager = AppWidgetManager.getInstance(context)
+            val views = RemoteViews(context.packageName, R.layout.native_search_widget_fallback)
+            fun bind(viewId: Int, intent: Intent) {
+                views.setOnClickPendingIntent(viewId, PendingIntent.getActivity(context, viewId, intent, PendingIntent.FLAG_IMMUTABLE))
+            }
+            bind(R.id.fallback_app, Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
+            bind(R.id.fallback_search, IncomingLinks.intentFor(context, SystemLink.Search(null)))
+            bind(R.id.fallback_voice, IncomingLinks.intentFor(context, SystemLink.VoiceSearch))
+            if (!isSearchWidget(context, appWidgetId)) return false
+            manager.updateAppWidget(appWidgetId, views)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("ArdiaWidgets", "Could not publish initial search widget", error)
+            false
+        }
+    }
 
     suspend fun refreshMacTabs(context: Context) = refresh(context, MacTabsWidget(), MacTabsWidgetReceiver::class.java)
 
@@ -72,14 +166,20 @@ object ArdiaWidgets {
             val glance = GlanceAppWidgetManager(context)
             AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, receiver)).map(glance::getGlanceIdBy)
         }.getOrDefault(emptyList())
-        for (id in ids) {
-            try {
-                updateAppWidgetState(context, id) { it[REVISION] = (it[REVISION] ?: 0L) + 1L }
-                widget.update(context, id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-            }
+        for (id in ids) refreshOne(context, widget, id)
+    }
+
+    private suspend fun updateRevision(context: Context, id: GlanceId) {
+        updateAppWidgetState(context, id) { it[REVISION] = (it[REVISION] ?: 0L) + 1L }
+    }
+
+    private suspend fun refreshOne(context: Context, widget: GlanceAppWidget, id: GlanceId) {
+        try {
+            updateRevision(context, id)
+            widget.update(context, id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
         }
     }
 
@@ -113,7 +213,6 @@ object ArdiaWidgets {
 private object WidgetShape {
     val radius = 26.dp
     val inset = 16.dp
-    val innerRadius = Radius.concentric(radius, inset)
 }
 
 @Composable
@@ -138,85 +237,93 @@ private fun WidgetPanel(colors: WidgetColors.DayNight, label: String, modifier: 
     }
 }
 
-class SearchWidget : GlanceAppWidget() {
+class SearchWidget(private val snapshot: SearchWidgetStyle? = null) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM))
 
+    override suspend fun onDelete(context: Context, glanceId: GlanceId) {
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+        SearchWidgetStyleStore.remove(context, appWidgetId)
+    }
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        provideContent { key(currentState(ArdiaWidgets.REVISION) ?: 0L) { SearchWidgetContent() } }
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        provideContent {
+            key(currentState(ArdiaWidgets.REVISION) ?: 0L, appWidgetId) {
+                SearchWidgetContent(snapshot ?: SearchWidgetStyleStore.read(context, appWidgetId))
+            }
+        }
     }
 
     companion object {
-        val SMALL = DpSize(110.dp, 110.dp)
-        val MEDIUM = DpSize(250.dp, 110.dp)
+        val SMALL = DpSize(110.dp, 48.dp)
+        val MEDIUM = DpSize(160.dp, 48.dp)
     }
 }
 
 @Composable
-private fun SearchWidgetContent() {
+private fun SearchWidgetContent(style: SearchWidgetStyle) {
     val context = LocalContext.current
     val isSmall = LocalSize.current.width < SearchWidget.MEDIUM.width
     val look = SystemStore.shared(context).loadSnapshot().look
     ArdiaWidgets.logUpdate(context, "search", look)
-    val colors = WidgetColors.dayNight(look, themed = true)
-    val inkProvider = ArdiaWidgets.both(colors) { it.ink }
-    val capsule = ArdiaWidgets.both(colors) { it.capsule }
-    WidgetPanel(colors, ArdiaWidgets.label(context, ArdiaWidgets.Kind.Search)) {
-        Column(GlanceModifier.fillMaxSize().padding(WidgetShape.inset)) {
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Image(ImageProvider(R.drawable.ardia_logo), contentDescription = null, modifier = GlanceModifier.size(46.dp, 37.dp))
-                Spacer(GlanceModifier.defaultWeight())
-                if (!isSmall) {
-                    Text(
-                        context.getString(R.string.app_name),
-                        style = TextStyle(color = ArdiaWidgets.both(colors) { it.ink.copy(alpha = 0.85f) }, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                    )
-                }
-            }
-            Spacer(GlanceModifier.defaultWeight())
+    val colors = WidgetColors.search(context, look, style)
+    val sdk = Build.VERSION.SDK_INT
+    val inkProvider = if (WidgetColors.usesSystemInk(style, sdk)) ColorProvider(R.color.widget_system_ink) else ArdiaWidgets.both(colors) { it.ink }
+    val capsule = if (WidgetColors.usesSystemCapsule(style, sdk)) ColorProvider(R.color.widget_system_capsule) else ArdiaWidgets.both(colors) { it.capsule }
+    val searchBarHeight = 48.dp
+    val openApp = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+    Box(GlanceModifier.fillMaxSize().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        Box(
+            GlanceModifier
+                .fillMaxWidth()
+                .height(searchBarHeight)
+                .clickable(
+                    ArdiaWidgets.open(context, SystemLink.Search(null)),
+                    rippleOverride = R.drawable.native_search_widget_ripple,
+                )
+                .semantics { contentDescription = context.getString(R.string.widget_search) },
+        ) {
+            Image(
+                ImageProvider(R.drawable.native_search_widget_pill),
+                contentDescription = null,
+                modifier = GlanceModifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+                colorFilter = ColorFilter.tint(capsule),
+            )
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     GlanceModifier
                         .defaultWeight()
-                        .height(44.dp)
-                        .background(capsule)
-                        .cornerRadius(WidgetShape.innerRadius)
-                        .padding(horizontal = 14.dp)
-                        .clickable(ArdiaWidgets.open(context, SystemLink.Search(null)))
-                        .semantics { contentDescription = context.getString(R.string.widget_search) },
+                        .height(searchBarHeight)
+                        .padding(start = if (isSmall) 0.dp else 12.dp),
+                    horizontalAlignment = if (isSmall) Alignment.CenterHorizontally else Alignment.Start,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Image(
-                        ImageProvider(R.drawable.ic_shortcut_search),
-                        contentDescription = null,
-                        modifier = GlanceModifier.size(16.dp),
-                        colorFilter = ColorFilter.tint(inkProvider),
+                        SearchWidgetIconRenderer.widgetProvider(context, style),
+                        contentDescription = context.getString(R.string.app_name),
+                        modifier = GlanceModifier.size(32.dp).clickable(
+                            actionStartActivity(openApp),
+                            rippleOverride = R.drawable.native_search_widget_ripple,
+                        ),
+                        colorFilter = if (style.icon == SearchWidgetIcon.Monochrome) ColorFilter.tint(inkProvider) else null,
                     )
-                    Spacer(GlanceModifier.width(6.dp))
-                    Text(
-                        context.getString(if (isSmall) R.string.widget_search else R.string.widget_search_or_enter_address),
-                        maxLines = 1,
-                        style = TextStyle(color = inkProvider, fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                    )
-                }
-                if (!isSmall) {
-                    Spacer(GlanceModifier.width(8.dp))
-                    Box(
-                        GlanceModifier
-                            .size(44.dp)
-                            .background(capsule)
-                            .cornerRadius(WidgetShape.innerRadius)
-                            .clickable(ArdiaWidgets.open(context, SystemLink.VoiceSearch))
-                            .semantics { contentDescription = context.getString(R.string.widget_voice_search) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Image(
-                            ImageProvider(R.drawable.ic_shortcut_voice),
-                            contentDescription = null,
-                            modifier = GlanceModifier.size(18.dp),
-                            colorFilter = ColorFilter.tint(inkProvider),
+                    if (!isSmall) {
+                        Spacer(GlanceModifier.width(8.dp))
+                        Text(
+                            context.getString(R.string.widget_search),
+                            maxLines = 1,
+                            style = TextStyle(color = inkProvider, fontSize = 15.sp, fontWeight = FontWeight.Medium),
                         )
                     }
                 }
+                CircleIconButton(
+                    imageProvider = ImageProvider(R.drawable.ic_shortcut_voice),
+                    contentDescription = context.getString(R.string.widget_voice_search),
+                    onClick = ArdiaWidgets.open(context, SystemLink.VoiceSearch),
+                    backgroundColor = null,
+                    contentColor = inkProvider,
+                )
             }
         }
     }

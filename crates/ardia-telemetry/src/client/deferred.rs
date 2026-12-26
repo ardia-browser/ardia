@@ -84,12 +84,16 @@ impl Client {
     pub(super) fn event_delivery(
         &self,
         deferred: Option<Delivery>,
+        at: Option<i64>,
         sharing: bool,
     ) -> (Option<String>, Delivery) {
         let saved = self.saved.lock();
         let mut delivery = deferred.unwrap_or_else(|| Delivery {
             local: true,
-            watch: saved.watch_report_now(crate::ids::now_ms()),
+            watch: at.map_or_else(
+                || saved.watch_report_now(crate::ids::now_ms()),
+                |at| saved.watch_report_at(at),
+            ),
         });
         if !sharing {
             delivery.watch = None;
@@ -149,12 +153,10 @@ impl DeferredCapture {
     pub fn at_frame(self, at: i64) -> impl FnOnce(&'static str, &Map<String, Value>) + Send {
         let watch = self.client.upgrade().and_then(|client| {
             let saved = client.saved.try_lock()?;
-            if saved.number("watchStartedAt")? > at
-                || saved.epoch().as_deref() != Some(self.consent.as_ref()?.epoch())
-            {
+            if saved.epoch().as_deref() != Some(self.consent.as_ref()?.epoch()) {
                 return None;
             }
-            saved.watch_report_now(at)
+            saved.watch_report_at(at)
         });
         move |event, props| self.capture(event, props, at, watch)
     }

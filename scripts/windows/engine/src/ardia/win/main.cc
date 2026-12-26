@@ -42,6 +42,7 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
@@ -401,21 +402,11 @@ void WriteLaunchLog(const std::string& line) {
   fclose(file);
 }
 
-void SaveInAppData(const std::wstring& name, const std::string& json) {
+void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
   const std::wstring data_dir = AppDataDirectory();
   if (data_dir.empty()) {
     return;
   }
-  FILE* file = nullptr;
-  if (_wfopen_s(&file, (data_dir + L"\\" + name).c_str(), L"wb") != 0 ||
-      !file) {
-    return;
-  }
-  fwrite(json.data(), 1, json.size(), file);
-  fclose(file);
-}
-
-void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
   const std::string json =
       "{\"waitedForPreviousMs\":" +
       std::to_string(facts.predecessor_wait_ms < 0 ? 0
@@ -426,7 +417,14 @@ void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
       (facts.recovered_to.empty() ? "false" : "true") +
       ",\"profileHeldByAnother\":" +
       (facts.profile_held_by_another ? "true" : "false") + "}\n";
-  SaveInAppData(L"launch-guard.json", json);
+  FILE* file = nullptr;
+  if (_wfopen_s(&file, (data_dir + L"\\launch-guard.json").c_str(), L"wb") !=
+          0 ||
+      !file) {
+    return;
+  }
+  fwrite(json.data(), 1, json.size(), file);
+  fclose(file);
 }
 
 void NoteLaunchGuard() {
@@ -545,8 +543,13 @@ void FailStart(start_failure::Kind kind,
                int64_t code,
                const std::wstring& reason) {
   MarkStartSettled();
-  SaveInAppData(start_failure::kRecordFile,
-                start_failure::Record(kind, code));
+  const std::wstring data_dir = AppDataDirectory();
+  if (!data_dir.empty() &&
+      !base::ImportantFileWriter::WriteFileAtomically(
+          base::FilePath(data_dir).Append(start_failure::kRecordFile),
+          start_failure::Record(kind, code))) {
+    WriteLaunchLog("couldn't save the failed start for the next launch");
+  }
   LOG(ERROR) << "Ardia: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(

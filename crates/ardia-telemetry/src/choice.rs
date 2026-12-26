@@ -166,6 +166,11 @@ impl Saved {
         (now < until).then_some(report)
     }
 
+    pub fn watch_report_at(&self, at: i64) -> Option<String> {
+        let started = self.number("watchStartedAt")?;
+        (started <= at).then(|| self.watch_report_now(at)).flatten()
+    }
+
     pub fn check_watch(&self, now: i64, steady_ms: Option<i64>) -> WatchCheck {
         let (Some(_), Some(started), Some(until)) = (
             self.text("watchReport"),

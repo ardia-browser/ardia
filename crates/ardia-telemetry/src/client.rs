@@ -846,7 +846,7 @@ impl Client {
             self.dropped_while_off.fetch_add(1, Ordering::Relaxed);
             return false;
         }
-        let (install_id, delivery) = self.event_delivery(deferred, sharing);
+        let (install_id, delivery) = self.event_delivery(deferred, options.at, sharing);
         let at = options.at.unwrap_or_else(now_ms);
         let mut properties = self.info.read().context(&self.session_id(), delivery.watch);
         for (key, value) in clean_properties(props) {

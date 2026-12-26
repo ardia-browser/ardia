@@ -228,6 +228,21 @@ mod start_failure_tests {
     }
 
     #[test]
+    fn only_a_start_that_failed_after_a_feedback_report_carries_its_number() {
+        for (age, report) in [(3600, None), (0, Some("FB-1"))] {
+            let started = start_isolated(true);
+            let dir = DataDir::new(started.client.data_dir());
+            started.client.start_watch("FB-1", 1);
+            leave(&dir, BLOCKED, SystemTime::now() - Duration::from_secs(age));
+            look(&started, &dir);
+            assert!(started.client.persist_now(SETTLE));
+            let sent = queued(&dir);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["properties"]["watch_report"].as_str(), report);
+        }
+    }
+
+    #[test]
     fn a_record_whose_event_cannot_be_saved_is_sent_again_as_the_same_event() {
         let mut started = start_isolated(true);
         let dir = fail_a_start(&started);

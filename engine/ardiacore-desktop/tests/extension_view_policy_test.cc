@@ -154,7 +154,7 @@ using Answers = std::vector<std::vector<bool>>;
 
 void TestTheSecondOfTwoCallsGetsThePopup() {
   PopupCalls calls;
-  int browser;
+  int browser = 0;
   const int first = calls.Call("tab", &browser);
   const int second = calls.Call("tab", &browser);
   assert((calls.answers == Answers{{false}, {}}));
@@ -167,8 +167,8 @@ void TestTheSecondOfTwoCallsGetsThePopup() {
 
 void TestOnlyTheRequestedViewAnswers() {
   PopupCalls calls;
-  int browser;
-  int other;
+  int browser = 0;
+  int other = 0;
   const int request = calls.Call("tab", &browser);
   assert(!calls.requests.IsWaiting(0, &browser, 1, "alpha"));
   assert(!calls.requests.IsWaiting(request, &other, 1, "alpha"));
@@ -180,8 +180,8 @@ void TestOnlyTheRequestedViewAnswers() {
 
 void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
   PopupCalls calls;
-  int browser;
-  int other;
+  int browser = 0;
+  int other = 0;
   const int request = calls.Call("tab", &browser);
   assert(calls.Call("", &other) == 0);
   assert(calls.Call("moved out", &other, 0) == 0);
@@ -191,8 +191,8 @@ void TestAPageOutsideArdiaLeavesTheWaitingCallAlone() {
 
 void TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall() {
   PopupCalls calls;
-  int browser;
-  int popup_browser;
+  int browser = 0;
+  int popup_browser = 0;
   const int request = calls.Call("tab", &browser);
   calls.Move("tab", &browser, 1);
   assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
@@ -204,7 +204,7 @@ void TestATabPutIntoAWindowTheHostDoesNotKnowEndsTheCall() {
 
 void TestATabClosedWhileItsPopupLoadsEndsTheCall() {
   PopupCalls calls;
-  int browser;
+  int browser = 0;
   const int request = calls.Call("tab", &browser);
   calls.Close("another tab");
   calls.Close("");
@@ -220,7 +220,7 @@ void TestATabClosedWhileItsPopupLoadsEndsTheCall() {
 void TestAnOpenViewIsAnsweredOnce() {
   for (bool loads_first : {true, false}) {
     PopupCalls calls;
-    int browser;
+    int browser = 0;
     const int request = calls.Call("tab", &browser);
     assert(calls.requests.IsWaiting(request, &browser, 1, "alpha"));
     assert(calls.requests.current() == request);
@@ -266,8 +266,8 @@ void TestAPageThatMovedToAnotherWindowCannotAnswer() {
 
 void TestAnOpenPopupEndsWhenItsTabMovesToAnotherWindow() {
   PopupCalls calls;
-  int browser;
-  int target;
+  int browser = 0;
+  int target = 0;
   const int first = calls.Call("tab", &browser);
   assert(calls.requests.IsWaiting(first, &browser, 1, "alpha"));
   calls.Move("tab", &target, 2);

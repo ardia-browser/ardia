@@ -55,10 +55,11 @@ pub fn report_new(
 }
 
 pub(super) fn sending_window(client: &Client) -> Option<Window> {
-    let window = Window::read(|field| client.saved_number(field));
-    if window.is_none() {
-        client.save_fields(crashes_count_from(now_ms()));
-    }
+    let mut window = None;
+    client.save_from(|saved| {
+        window = Window::read(|field| saved.number(field));
+        window.is_none().then(|| crashes_count_from(now_ms()))
+    });
     window
 }
 

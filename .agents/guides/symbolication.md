@@ -50,8 +50,8 @@ the saved addresses and builds the event signature.
 ## Which crash reports count
 
 `telemetry.json` keeps two times. `crashesSince` is when this period began: sharing was turned on, or the anonymous ID
-was reset. `Saved::apply` sets it for both, and saving progress never touches it. `crashCursor` is how far the Mac's
-reports were read. A report counts when its file is newer than `crashCursor` and its crash is newer than `crashesSince`
+was reset. `Saved::apply` sets it for both, and nothing else can set it back. `crashCursor` is how far the Mac's
+reports were read, and never goes back, not even when the clock does. A report counts when its file is newer than `crashCursor` and its crash is newer than `crashesSince`
 (`native_crash/window.rs`), because a report can be written after sharing was turned on for a crash from before.
 
 ## Crash reports that are lost on purpose

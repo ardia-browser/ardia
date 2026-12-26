@@ -767,8 +767,15 @@ impl Client {
     }
 
     fn save(&self, patch: Map<String, Value>) {
+        self.save_from(|_| Some(patch));
+    }
+
+    pub(crate) fn save_from(&self, patch: impl FnOnce(&Saved) -> Option<Map<String, Value>>) {
         {
             let mut saved = self.saved.lock();
+            let Some(patch) = patch(&saved) else {
+                return;
+            };
             saved.apply(patch);
             self.revision.fetch_add(1, Ordering::SeqCst);
         }
@@ -2156,6 +2163,21 @@ pub(crate) mod tests {
         h.worker.handle(Msg::Persist { ack: None });
         let stored = stored_queue(&h.worker.queue_path(), current.as_deref());
         assert!(stored.0.is_empty());
+    }
+
+    #[test]
+    fn a_save_that_depends_on_the_saved_state_holds_it_from_the_look_to_the_change() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let h = harness(true);
+        h.client.save_from(|saved| {
+            assert!(h.client.saved.try_lock().is_none());
+            assert_eq!(saved.number("crashCursor"), None);
+            Some(Map::from_iter([("crashCursor".to_owned(), json!(7))]))
+        });
+        assert_eq!(h.client.saved_number("crashCursor"), Some(7));
+        let revision = h.client.revision.load(Ordering::SeqCst);
+        h.client.save_from(|_| None);
+        assert_eq!(h.client.revision.load(Ordering::SeqCst), revision);
     }
 
     static NESTED: Mutex<Option<Arc<Client>>> = Mutex::new(None);

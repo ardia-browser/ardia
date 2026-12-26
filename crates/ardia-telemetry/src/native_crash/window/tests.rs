@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::choice::{Saved, new_identity};
+use crate::choice::{Saved, crashes_count_from, new_identity};
 
 #[derive(Clone, Copy, Debug)]
 enum Step {
@@ -30,6 +30,7 @@ struct Crashed {
     at: i64,
     written: Option<i64>,
     period: Option<u32>,
+    must_be_sent: bool,
     sent: bool,
 }
 
@@ -40,21 +41,30 @@ struct World {
     period: u32,
     crashes: Vec<Crashed>,
     progress: Option<i64>,
+    first_look: Option<i64>,
     taken: Vec<Step>,
 }
 
 impl World {
-    fn new(sharing: bool) -> Self {
-        let doc = json!({"sharing": sharing, "installId": "id-0", "epoch": "period-0",
-            "decidedAt": 1, "crashCursor": 1, "crashesSince": 1});
+    fn new(sharing: bool, start_known: bool) -> Self {
+        let mut doc = json!({"sharing": sharing, "installId": "id-0", "epoch": "period-0"});
+        if start_known {
+            doc[CRASH_CURSOR] = json!(1);
+            doc[CRASHES_SINCE] = json!(1);
+        }
         Self {
             now: 100,
             saved: Saved::from_doc(doc.as_object().cloned().unwrap_or_default()),
             period: 0,
             crashes: Vec::new(),
             progress: None,
+            first_look: None,
             taken: Vec::new(),
         }
+    }
+
+    fn window(&self) -> Option<Window> {
+        Window::read(|field| self.saved.number(field))
     }
 
     fn save(&mut self, patch: Map<String, Value>) {
@@ -64,7 +74,10 @@ impl World {
     }
 
     fn read_reports(&mut self) {
-        let window = Window::read(|field| self.saved.number(field)).expect("a saved start");
+        let Some(window) = self.window() else {
+            self.first_look = self.first_look.or(Some(self.now));
+            return;
+        };
         let mut latest = window.written_after;
         for crash in &mut self.crashes {
             let Some(written) = crash.written else {
@@ -94,6 +107,9 @@ impl World {
     }
 
     fn save_progress(&mut self) {
+        if let Some(at) = self.first_look.take() {
+            self.save(crashes_count_from(at));
+        }
         if let Some(latest) = self.progress.take() {
             self.save(Map::from_iter([(CRASH_CURSOR.to_owned(), json!(latest))]));
         }
@@ -116,6 +132,7 @@ impl World {
                 at: self.now,
                 written: None,
                 period: self.saved.sharing().then_some(self.period),
+                must_be_sent: self.window().is_some(),
                 sent: false,
             }),
             Step::WriteReport => {
@@ -135,7 +152,10 @@ impl World {
         self.save_progress();
         self.read_reports();
         let missed = self.crashes.iter().find(|crash| {
-            crash.written.is_some() && crash.period == Some(self.period) && !crash.sent
+            crash.must_be_sent
+                && crash.written.is_some()
+                && crash.period == Some(self.period)
+                && !crash.sent
         });
         if self.saved.sharing() {
             assert!(missed.is_none(), "lost {missed:?} after {:?}", self.taken);
@@ -160,9 +180,33 @@ fn explore(world: &World, left: usize) -> usize {
 
 #[test]
 fn every_order_of_steps_sends_each_crash_of_this_period_once_and_no_other() {
-    for sharing in [false, true] {
-        let orders = explore(&World::new(sharing), DEPTH);
+    for (sharing, start_known) in [(false, true), (true, true), (false, false), (true, false)] {
+        let orders = explore(&World::new(sharing, start_known), DEPTH);
         assert_eq!(orders, STEPS.len().pow(DEPTH as u32));
+    }
+}
+
+#[test]
+fn a_report_already_read_stays_read_when_the_clock_goes_back_before_a_new_period() {
+    let doc = json!({"sharing": true, "installId": "a", "epoch": "e",
+        "crashCursor": 2_000, "crashesSince": 900});
+    let saved = Saved::from_doc(doc.as_object().cloned().unwrap_or_default());
+    let report = |crashed: f64, written: f64| Report {
+        time: crashed,
+        file_time: written,
+        ..Report::default()
+    };
+    let switch = |on: bool| Map::from_iter([("sharing".to_owned(), json!(on))]);
+    let reset = vec![new_identity(&saved, "b", "session")];
+    for patches in [reset, vec![switch(false), switch(true)]] {
+        let mut saved = saved.clone();
+        for patch in patches {
+            saved.apply_at(patch, 1_000);
+        }
+        let window = Window::read(|field| saved.number(field)).expect("a start");
+        assert_eq!((window.written_after, window.crashed_after), (2_000, 1_000));
+        assert!(!window.takes(&report(1_500.0, 2_000.0)));
+        assert!(window.takes(&report(2_100.0, 2_200.0)));
     }
 }
 

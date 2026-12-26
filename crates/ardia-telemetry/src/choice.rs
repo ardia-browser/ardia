@@ -201,22 +201,28 @@ impl Saved {
         let was_sharing = self.sharing();
         let was_id = self.install_id();
         let read_until = self.number(CRASH_CURSOR);
+        let began = self.number(CRASHES_SINCE);
         for (key, value) in patch {
             self.doc.insert(key, value);
         }
-        if self.number(CRASH_CURSOR) < read_until {
-            self.doc.insert(CRASH_CURSOR.into(), json!(read_until));
-        }
+        self.keep_at_least(CRASHES_SINCE, began);
         let replaced = was_id.is_some() && self.install_id() != was_id;
         let changed = self.sharing() != was_sharing || self.install_id() != was_id;
         if replaced || changed && self.sharing() {
             self.doc.extend(crashes_count_from(now));
         }
+        self.keep_at_least(CRASH_CURSOR, read_until);
         let rotated = changed || self.epoch().is_none();
         if rotated {
             self.doc.insert("epoch".into(), Value::String(uuidv4()));
         }
         rotated
+    }
+
+    fn keep_at_least(&mut self, field: &str, before: Option<i64>) {
+        if self.number(field) < before {
+            self.doc.insert(field.into(), json!(before));
+        }
     }
 
     pub fn to_json(&self) -> Vec<u8> {
@@ -396,5 +402,11 @@ mod tests {
             saved.apply_at(one(CRASH_CURSOR, late), 50);
             assert_eq!(times(&saved), (Some(40), Some(40)));
         }
+        saved.apply_at(crashes_count_from(35), 60);
+        assert_eq!(
+            times(&saved),
+            (Some(40), Some(40)),
+            "a first start from before"
+        );
     }
 }

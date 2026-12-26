@@ -200,6 +200,13 @@ export function roundsProblems(rounds, expected, perRound = roundProblems) {
   return problems;
 }
 
+export function missingWindowMarks(rounds) {
+  const list = (xs) => (Array.isArray(xs) ? xs : []);
+  return rounds.flatMap((round, i) => ["control", "candidate"].flatMap((side) => ["session", "windows", "quick"].flatMap((phase) =>
+    list(round[side]?.[phase]).flatMap((run, k) => list(run?.newWindow).flatMap((w, n) =>
+      (w?.missing ? [`round ${i + 1}, ${side}: ${phase} ${k}, new window ${n} never marked its interface${kept(w)}`] : []))))));
+}
+
 function whyNoPower(run, video) {
   if (!run) return "the energy phase didn't run";
   if (!run.display) return "the screen's state couldn't be read";
@@ -320,6 +327,7 @@ function main() {
     console.log("gate: INVALID");
     process.exit(2);
   }
+  for (const note of missingWindowMarks(raw)) console.log(`note: ${note}`);
   let incomplete;
   try {
     incomplete = roundsProblems(raw, { launchRuns: +opt["launch-runs"], runs: +opt.runs }, opt.quick ? quickRoundProblems : roundProblems);

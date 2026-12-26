@@ -44,5 +44,10 @@ test("what can't be kept is left out and never ends the bench", async (t) => {
   const said = await keepMissingMark({ dir, marks: none, appLog: none, windows: async () => { throw new Error("no socket"); }, picture: () => false });
   assert.equal(said, `its window state couldn't be read; windows.json in ${dir}`);
   assert.match(readFileSync(join(dir, "windows.json"), "utf8"), /no socket/);
-  assert.match(await keepMissingMark({ dir, marks: none, appLog: none, windows: async () => null, picture: () => { throw new Error("capture failed"); } }), /nothing could be kept: capture failed/);
+  const noPicture = await keepMissingMark({ dir, marks: none, appLog: none, windows: async () => null, picture: () => { throw new Error("capture failed"); } });
+  assert.equal(noPicture, `its window state couldn't be read; windows.json in ${dir}; window.png: capture failed`);
+  const blocked = join(out, "a-file");
+  writeFileSync(blocked, "");
+  const nothing = await keepMissingMark({ dir: join(blocked, "launch-3"), marks: none, appLog: none, windows: async () => null, picture: () => false });
+  assert.match(nothing, /^its window state couldn't be read; nothing could be kept; folder: .+; windows\.json: /);
 });

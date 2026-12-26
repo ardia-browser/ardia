@@ -215,6 +215,11 @@ pub fn generate_dts(
             "  export function {name}(props: {base_props} & ({}) & {{{events} }}): Element;",
             widget.props_type()
         );
+        let _ = writeln!(
+            out,
+            "  export namespace {name} {{ const acceptsChildren: {}; const events: readonly string[]; }}",
+            widget.accepts_children()
+        );
     }
     out.push_str("}\n");
     for module in modules {

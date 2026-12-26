@@ -88,12 +88,19 @@ pub struct RenderOutput {
     pub wire: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidgetExport {
+    pub name: String,
+    pub accepts_children: bool,
+    pub events: Vec<String>,
+}
+
 #[derive(Clone)]
 pub struct EngineEnv {
     pub limits: EngineLimits,
     pub host: Arc<HostRegistry>,
     pub sources: Arc<dyn ModuleSource>,
-    pub widget_names: Arc<[String]>,
+    pub widget_exports: Arc<[WidgetExport]>,
     pub link: HostLink,
     pub epoch: Epoch,
     pub diagnostics: Arc<Diagnostics>,

@@ -783,18 +783,6 @@ pub fn jsx_runtime_source() -> &'static str {
     "const __ui = globalThis.__ardiaUi;\nexport const jsx = __ui.jsx;\nexport const jsxs = __ui.jsx;\nexport const Fragment = __ui.Fragment;\n"
 }
 
-pub fn widgets_module_source(names: &[String]) -> String {
-    let mut source = String::from("const __ui = globalThis.__ardiaUi;\n");
-    for name in names {
-        let _ = writeln!(
-            source,
-            "export const {name} = (props) => __ui.widget({}, props);",
-            json_string(name)
-        );
-    }
-    source
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

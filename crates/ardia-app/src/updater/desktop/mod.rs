@@ -471,6 +471,10 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
             return true;
         }
         let channel = current_channel();
+        if self.backend.ready(channel).is_none() && D::handle_install_without_ready(channel) {
+            updater::clear_install_when_ready();
+            return true;
+        }
         let read_until = updater::pending_update()
             .filter(|pending| pending.downloaded)
             .map(|_| Instant::now() + CLICK_READ_LIMIT);
@@ -478,9 +482,6 @@ impl<D: DesktopUpdateDriver> DesktopSparkle<D> {
         if joined.is_none() {
             updater::clear_install_when_ready();
             drop_offer_from_another_channel::<D>(channel);
-            if self.backend.ready(channel).is_none() && D::handle_install_without_ready(channel) {
-                return true;
-            }
         }
         let session = joined.or_else(|| {
             let started = self.begin(true)?;
@@ -1737,6 +1738,44 @@ pub(super) mod tests {
             assert_eq!(updater::pending_update(), None);
             assert_eq!(backend.ready(UpdateChannel::Stable), None);
             assert!(backend.0.lock().install_calls.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_package_managers_update_shows_its_steps_whatever_a_check_does() {
+        let _guard = ResetGuard;
+        let managed = FakeOffer {
+            version: "0.2.99".to_owned(),
+            build: 9900,
+            managed: true,
+        };
+        let offline = Session::Failed(Failure::Unreachable("offline".into()));
+        for outcome in [offline, Session::Found(managed.clone())] {
+            for check_ends_before_the_click in [None, Some(false), Some(true)] {
+                reset_fake_env();
+                let backend = FakeBackend::new("https://example.invalid/");
+                let sparkle = DesktopSparkle::<FakeLinuxDriver>::from_backend(backend.clone());
+                sparkle.begin(true);
+                backend.complete_next(Session::Found(managed.clone()));
+                drain_deferred();
+                if check_ends_before_the_click.is_some() {
+                    sparkle.begin(true);
+                }
+                if check_ends_before_the_click == Some(true) {
+                    backend.complete_next(outcome.clone());
+                }
+                assert!(sparkle.install());
+                let shown = || FAKE_LINUX.with(|state| state.borrow().shown_steps.clone());
+                assert_eq!(shown(), ["0.2.99"], "{outcome:?}");
+                if check_ends_before_the_click == Some(false) {
+                    backend.complete_next(outcome.clone());
+                }
+                drain_deferred();
+                assert_eq!(shown(), ["0.2.99"], "{outcome:?}");
+                let again = FAKE_LINUX.with(|state| state.borrow().shown_after_found.clone());
+                assert!(again.is_empty(), "{outcome:?}");
+                assert!(!sparkle.session_in_progress());
+            }
         }
     }
 

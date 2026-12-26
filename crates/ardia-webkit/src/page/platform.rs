@@ -27,6 +27,15 @@ pub fn hold_retiring(tab: &TabId) -> Option<NativeViewHandle> {
     None
 }
 
+pub fn leave(tab: &TabId) -> Option<u64> {
+    let _ = tab;
+    None
+}
+
+pub fn close_left(left: u64) {
+    let _ = left;
+}
+
 pub fn retiring_view(tab: &TabId) -> Option<NativeViewHandle> {
     let _ = tab;
     None
@@ -75,6 +84,11 @@ pub fn view(tab: &TabId) -> Option<NativeViewHandle> {
 }
 
 pub fn shown_in_window(tab: &TabId) -> bool {
+    let _ = tab;
+    false
+}
+
+pub fn is_capturing(tab: &TabId) -> bool {
     let _ = tab;
     false
 }

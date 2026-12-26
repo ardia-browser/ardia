@@ -879,6 +879,12 @@ def process_running(pid):
         return False
 
 
+def wait_for_exit(process):
+    while process.poll() is None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=0.2)
+
+
 def stop_flatpak_builder(builder, timeout=10):
     tree = process_tree(builder.pid)
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
@@ -895,7 +901,7 @@ def stop_flatpak_builder(builder, timeout=10):
                 pass
         if builder.returncode is not None and not any(map(process_running, tree[1:])):
             return
-    builder.wait()
+    wait_for_exit(builder)
 
 
 def run_flatpak_builder(command):
@@ -907,7 +913,7 @@ def run_flatpak_builder(command):
             lines.append(line)
             if FLATPAK_BUILDER_PROGRESS.match(line):
                 print(f'flatpak-builder: {line.rstrip()}', file=sys.stderr, flush=True)
-        builder.wait()
+        wait_for_exit(builder)
     except BaseException:
         stop_flatpak_builder(builder)
         sys.stderr.write(''.join(lines))

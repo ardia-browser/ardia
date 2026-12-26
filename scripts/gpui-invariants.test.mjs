@@ -675,7 +675,10 @@ test("Linux hands a window move to the window manager only after a held drag pas
   const waylandClient = production(read(`${linux}/linux/wayland/client.rs`));
   assert.match(waylandClient, /state\.fast_move_gate\.pressed\(/);
   assert.match(waylandClient, /if button == MouseButton::Left && button_state == wl_pointer::ButtonState::Released\s*\{\s*state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;\s*\}\s*if state\.mouse_focused_window\.is_none\(\)/, "a left release disarms the gate even over a native view");
-  assert.match(waylandClient, /wl_pointer::Event::Leave \{ \.\. \} => \{\s*drop\(state\);\s*this\.pointer_left\(\);\s*\}/);
+  assert.match(waylandClient, /wl_pointer::Event::Leave \{ \.\. \} => \{\s*drop\(state\);\s*this\.pointer_left_surface\(\);\s*\}/);
+  assert.match(waylandClient, /state\.held_pointer\.left\(held\)\s*\};\s*if exits \{\s*self\.pointer_left\(\);\s*\}/, "leaving with no button held ends at once");
+  assert.match(waylandClient, /state\.held_pointer\.batch_ended\(\)\)\s*\{\s*self\.pointer_left\(\);\s*\}/, "a held button that left and entered nothing, as when the compositor takes over a move, ends with its batch");
+  assert.match(waylandClient, /Enter::ExitThenFresh => self\.pointer_left\(\),/, "a held button that enters another window ends first");
   const pointerLeft = block(waylandClient, /fn pointer_left\(&self\) \{([\s\S]*?)\n    \}/, "WaylandClientStatePtr::pointer_left");
   assert.match(pointerLeft, /state\.fast_move_gate\.released\(\);\s*state\.fast_move_press = None;/, "leaving the surface, or losing the seat's pointer, drops a pending move");
   assert.match(read("crates/ardia-ui/src/sidebar/header/press_to_drag.rs"), /super::move_window_after_drag\(window\);/, "PressToDrag starts its move only after its own drag, so it must not be gated a second time in another coordinate space");
@@ -689,6 +692,34 @@ test("Linux hands a window move to the window manager only after a held drag pas
   assert.match(waylandMoveStart, /if state\.lifting_touch \{\s*return WindowMoveStart::Deferred;\s*\}\s*match state\.fast_move_gate\.request\(\)/, "a tap presses the title bar only once its touch is over, so it must never start a move (#14791)");
   assert.match(waylandClient, /if let Some\(press\) = start_move \{\s*window\.begin_window_move\(Some\(press\)\);\s*\}/);
   assert.doesNotMatch(waylandClient, /\} else \{\s*state\.fast_move_gate\.released\(\);/, "another button's press must not drop a held left drag's pending move");
+});
+
+test("a held key can't act on the window behind the one it closed (#17115)", () => {
+  const gpui = read("third_party/gpui/gpui/src/window.rs");
+  const dispatch = block(gpui, /(fn dispatch_scoped_event\([\s\S]*?let frame_demand_before)/, "dispatch_scoped_event");
+  assert.match(dispatch, /held_keys::drop_outlived\(self, &event, cx\)/);
+  const x11 = read("third_party/gpui/gpui_linux/src/linux/x11/client.rs");
+  assert.match(block(x11, /(\n {12}Event::KeyPress\(event\) => \{[\s\S]*?PlatformInput::KeyDown)/, "KeyPress"), /fast_key_repeats\.repeat\(&event\)[\s\S]*dispatch_native_key\(repeat, names, /, "X11 sends a repeat as a new press");
+  assert.match(block(x11, /(pub fn drop_window\([\s\S]*?\n {4}\}\n)/, "drop_window"), /\.window_closed\(/);
+  const effects = read("crates/ardia-app/src/shell/effects.rs");
+  assert.match(block(effects, /(ShellEffect::RunPageShortcut \{[\s\S]*?dispatch_page_shortcut)/, "RunPageShortcut"), /page_key_outlived_its_window\(/);
+  assert.match(x11, /KeyRepeats::watching\(\)/, "an X11 release can be half of a repeat");
+  assert.match(block(production(read("crates/ardia-app/src/page_keys.rs")), /(WM_KEYUP \| WM_SYSKEYUP => \{[\s\S]*?\n {8}\}\n)/, "WM_KEYUP"), /note_key_is_up\(/, "a key let go over a page is held no longer (#17224)");
+});
+
+test("a held key can't answer the question its first press opened (#17158)", () => {
+  const view = read("crates/ardia-ui/src/window/browser_window.rs");
+  assert.match(block(view, /(fn request_close\([\s\S]*?\n {4}\}\n)/, "request_close"), /if self\.confirm_close\.is_some\(\) && gpui::key_repeats\(\) \{\s+return;/);
+  const both = ["note_key_repeats", "note_key_let_go"];
+  const reports = {
+    "third_party/gpui/gpui/src/fast/held_keys.rs": both,
+    "crates/ardia-app/src/held_keys/macos.rs": both,
+    "crates/ardia-app/src/page_keys.rs": both,
+    "crates/ardia-app/src/shell/effects.rs": ["note_key_repeats"],
+  };
+  for (const [path, calls] of Object.entries(reports)) {
+    for (const call of calls) assert.match(production(read(path)), new RegExp(`(?<!fn )\\b${call}\\(`), `${path} sees keys the others don't, so it calls ${call}`);
+  }
 });
 
 test("keys a focused page hands to Ardia never wait on or give up for the bridge lock (#12753)", () => {
@@ -1912,6 +1943,18 @@ test("every Stop on a WebKit page is kept until the load starts or goes through 
     "refuse a stopped load first of all, forget its address, so the page can't use it to skip the content rules, and stop an older load that is still running");
 });
 
+test("Back and Forward over a running load keep a WebKit tab's place in history (#17284)", () => {
+  const page = (file) => maskLiterals(production(read(`crates/ardia-webkit/src/page/macos/${file}`)));
+  const [gate, delegate, navigation] = ["gate.rs", "delegate.rs", "navigation.rs"].map(page);
+  assert.match(functionBody(gate, "step"), /\bunshown\(\) \{\s*stop_load\([^]*\bgoBack\(\)/, "stop a load that hasn't shown before stepping");
+  assert.match(delegate, /fn heading_for\([^{]*\{[^}]*\bhistory_step\b[^;]*\.heading_for\(/, "swipes and pages step without Ardia: WebKit names the entry");
+  assert.match(functionBody(navigation, "decide_navigation"), /\bnote_history_step\(delegate, action\)/);
+  assert.match(functionBody(delegate, "committed"), /\bcompare_with_history\([^]*\bself\.on_commit\([^]*\bfinish_history_step\(self\)/, "compare the page with the list before reporting its address, and repair the list after");
+  assert.match(functionBody(navigation, "committed_address"), /!load_dropped\(web\) && !list_lags\(web\)/, "a list that lags names the wrong page");
+  assert.match(functionBody(delegate, "terminated"), /\bhistory_step\.take\(\)/);
+  assert.match(functionBody(gate, "finish_history_step"), /\bif missed && !delegate\.ivars\(\)\.first_load\.waiting\(\) \{[^}]*queue_delegate_step\(/, "a repair never overtakes a newer request");
+});
+
 test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
   const open = functionBody(source, "open");
@@ -2047,7 +2090,7 @@ test("a Stop on a WebKit tab whose restored load hasn't started waits for that s
     return [...code.matchAll(call)].map((found) => innermost(fns, found.index)?.name);
   }).sort();
   assert.deepEqual(callers(/\bstopLoading\b/g), ["retire", "stop_load"], "stop a load through stop_load");
-  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "stop"],
+  assert.deepEqual(callers(/(?<!\bfn )\bstop_load\(/g), ["decide_navigation", "flush", "pass_on_held_stop", "step", "stop"],
     "WebKit ignores stopLoading before a load starts: stop a tab through commands::stop");
   const body = (file, name) => functionBody(maskLiterals(production(read(`${folder}/${file}`))), name);
   assert.match(body("commands.rs", "stop"), /if\s*!hold_stop_until_start\([^)]*\)\s*\{\s*stop_load\(/,
@@ -6602,6 +6645,26 @@ test("a summoned Little Ardia takes the keyboard when macOS gives it to a window
   assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
 });
 
+test("Little Ardia and its search choose their display in one place, and every platform says where the pointer is", () => {
+  const little = functionBody(production(read(`${ui}/lib.rs`)), "open_little_ardia_window");
+  const search = functionBody(production(read(`${ui}/little_search.rs`)), "options");
+  for (const [name, body] of [["Little Ardia", little], ["its search", search]]) {
+    assert.match(body, /\bOpeningDisplay::choose\(/, `${name} asks window::opening_display`);
+    assert.match(body, /\bdisplay\.place\(&mut options\)/, `${name} takes the chosen display`);
+  }
+  assert.match(production(read(`${app}/shell/mod.rs`)), /from_link: crate::little_handoff::opened_by_link\(&window\),/);
+  const gpui = "third_party/gpui";
+  for (const path of ["gpui_windows/src/platform.rs", "gpui_linux/src/linux/platform.rs", "gpui_macos/src/platform.rs"]) {
+    assert.match(production(read(`${gpui}/${path}`)), /\bfn pointer_position\(&self\)/, `${path} answers cx.pointer_position()`);
+  }
+});
+
+test("Search with Little Ardia is never larger than its display, and its panel follows the window (#17252)", () => {
+  const search = production(read(`${ui}/little_search.rs`));
+  assert.match(functionBody(search, "options"), /\[width\.min\(frame\[2\]\), height\.min\(frame\[3\]\)\]/);
+  assert.doesNotMatch(search, /px\(BAR_WIDTH/, "a fixed width runs past a narrow display");
+});
+
 test("a link from another app carries where it was clicked to the Little Ardia it opens", () => {
   const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
   assert.match(bridge, /opened\[@"pointer"\] = ardia_links::Pointer\(NSEvent\.mouseLocation\);/);
@@ -6673,13 +6736,21 @@ test("WebKit parses content rule lists in the helper process, never on the app's
       if (calls !== allowed) found.push(`${path} compiles ${calls} times, not ${allowed}`);
     }
     if (!/fn compile_here\([^{]*\{\s*unsafe \{\s*store\.compileContentRuleList/.test(compiling)) found.push("compile_here holds the one call");
-    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 5) found.push("a new caller of compile_here");
-    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_here\(/.test(compiling)) found.push("without a folder to share, the app compiles");
-    if (!/Outcome::Unavailable\(json\) => compile_here\(/.test(compiling)) found.push("without a helper, the app compiles");
-    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_here\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
-    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_here\(&store, &name, &json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
+    if ([...compiling.matchAll(/\bcompile_here\(/g)].length !== 4) found.push("a new caller of compile_here");
+    if (!/fn compile_in_the_app\([^{]*\{[\s\S]*?Start::GiveUp => answer\(Err\(Failure::GaveUp\)\),[\s\S]*?Start::Mark\(marker\) => \{[\s\S]*?save_marker\(Some\(marker\), move \|\| \{\s*on_main\([\s\S]*?compile_here\(/.test(compiling)) found.push("a compile in the app is marked on disk before it starts");
+    if ([...text(`${folder}/content_rules/mac.rs`).matchAll(/save_marker\(Some/g)].length) found.push("the marker is written although the helper may compile");
+    if (!/let Some\(helper\) = &self\.helper else \{\s*return compile_in_the_app\(/.test(compiling)) found.push("without a folder to share, the app compiles");
+    if (!/Outcome::Unavailable\(json\) => \{\s*compile_in_the_app\(/.test(compiling)) found.push("without a helper, the app compiles");
+    if (/Outcome::(Stored\(\w+\)|Refused\(\w+\)|Ended) => compile_(here|in_the_app)\(/.test(compiling)) found.push("a list the helper answered compiles again in the app");
+    if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
+    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it");
+    const loading = text(`${folder}/content_rules/mac.rs`);
+    if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
+    if (!/let Ok\(requests\) = until_the_end_of\(io::stdin\(\), move \|\| end\(0\)\) else \{\s*std::process::exit\(126\);\s*\};\s*let served = args/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the helper watches for the end of Ardia before it opens the store");
+    if (!/self\.wait\(libc::POLLOUT\)\?;\s*if self\.over\(\) \{\s*return Err\(ErrorKind::TimedOut\.into\(\)\);\s*\}\s*self\.pipe\.write\(/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the clock is read right before each write, so nothing is sent after the limit");
     const main = text("crates/ardia-app/src/main.rs");
     if (!/fn main\(\) \{\s*ardia_app::enter_pty_if_requested\(\);\s*ardia_app::enter_content_rules_if_requested\(\);\s*let code = ardia_app::run\(/.test(main)) found.push("the helper starts before Ardia does");
     return found;
@@ -6690,7 +6761,11 @@ test("WebKit parses content rule lists in the helper process, never on the app's
   for (const [path, text] of [
     [compiling, source.replace("Outcome::Ended => answer(Err(Failure::Ended)),", "Outcome::Ended => compile_here(&store, &name, \"\", answer),")],
     [compiling, source.replace("compile_again(rulesets.to_vec(), wanted);", "")],
-    [compiling, source.replace("compile_here(&store, &name, &json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
+    [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
+    [compiling, source.replace("save_marker(Some(marker), move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
     [`${folder}/content_rules/mac.rs`, `${production(read(`${folder}/content_rules/mac.rs`))}\nfn again() { store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(None, None, None); }\n`],
     ["crates/ardia-app/src/main.rs", production(read("crates/ardia-app/src/main.rs")).replace("    ardia_app::enter_content_rules_if_requested();\n", "")],
@@ -7571,4 +7646,39 @@ test("the page script never cancels a pinch as a Command scroll (#16959)", () =>
   assert.match(script, /const isPinch = \(e\) => withControl\(e\) && !controlHeld;/);
   const blocking = [...script.matchAll(/\["wheel", (\w+), blocking\]/g)].map((match) => match[1]);
   assert.deepEqual([...new Set(blocking)], ["onCommandWheel"], "a new wheel listener that can cancel must let pinches through too");
+});
+
+test("a Wayland drag stays with its window until the button is released (#17098)", () => {
+  const client = production(read(waylandClient));
+  const window = production(read("third_party/gpui/gpui_linux/src/linux/wayland/window.rs"));
+  const leave = block(client, /wl_pointer::Event::Leave \{ \.\. \} => \{([\s\S]*?)\n            \}/, "the pointer's Leave");
+  assert.match(leave, /this\.pointer_left_surface\(\);/, "GNOME 49 and newer send Leave in the middle of a drag, so it can't end the drag by itself");
+  assert.doesNotMatch(leave, /pointer_left\(\)/);
+  assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
+  assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
+  assert.match(window, /if !keeps_pointer \{\s*apply_input_region\(/, "a frame drawn during a drag leaves the pages out of the pointer's way");
+  assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");
+  assert.match(client, /state\.page_pointer = page;\s*state\.dragged_over_page\(local\);/, "a drag that enters a page notes where, so a release there isn't sent to where the pointer left the window");
+  assert.match(client, /wl_pointer::Event::Motion \{[^}]*\} if state\.held_pointer\.over_page\(\) => \{\s*state\.dragged_over_page\(/, "and so does each move over it");
+  assert.match(client, /if let Some\(position\) = page\.window_position\(\) \{\s*self\.mouse_location = Some\(position\);/);
+  assert.match(client, /let page = client\.borrow_mut\(\)\.page_pointer\.take\(\);\s*self\.pointer_left\(\);[\s\S]{0,400}?\.page_pointer = page;/, "a release over a page keeps the page and the place on it for the next press");
+});
+
+test("Linux and Windows tell the window which page the pointer is over (#17098)", () => {
+  const wayland = production(read(waylandClient));
+  assert.match(wayland, /NativeViewPointerEvent \{\s*page: Some\(gpui::HoveredPage::View\(page\.id\)\),?\s*\}/, "Wayland: entering a page");
+  assert.match(wayland, /NativeViewPointerEvent::default\(\)/, "Wayland: leaving it");
+  const x11 = production(read("third_party/gpui/gpui_linux/src/linux/x11/client.rs"));
+  assert.match(x11, /Event::EnterNotify\(crossing\) => self\.page_crossed\(&crossing, true\)/);
+  assert.match(x11, /Event::LeaveNotify\(crossing\) => self\.page_crossed\(&crossing, false\)/);
+  const windows = production(read("third_party/gpui/gpui_windows/src/native_views.rs"));
+  const route = block(windows, /fn route_native_view_message\([\s\S]*?\{([\s\S]*?)\n    \}/, "route_native_view_message");
+  assert.doesNotMatch(route, /pointer_over_page/, "Windows: the engine keeps its own windows' messages from pre_translate_message, and every page is one, so page hover can't be read there");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/window.rs")), /crate::fast::page_pointer::watch\(\);/, "Windows: opening a window starts the message hook that sees them");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /GetWindow\(root, GW_OWNER\)/, "Windows: a real page is a top-level window the app's window owns, not a child of it");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /WM_MOUSEMOVE => moved_over\(message\.hwnd\),\s*WM_MOUSELEAVE => left\(message\.hwnd\),/);
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /if previous != window \{\s*tell\(previous, HWND::default\(\)\);\s*\}\s*if !window\.is_invalid\(\) \{\s*crate::fast::pointer_exit::track\(page, TME_LEAVE\);/, "Windows: a move to another window's page ends the first window's hover, and a page that never asked Windows for its leave still sends one");
+  assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_page\(HWND::default\(\)\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
+  const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
+  assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");
 });

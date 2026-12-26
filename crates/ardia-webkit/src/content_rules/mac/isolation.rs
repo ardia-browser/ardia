@@ -1,13 +1,13 @@
 use super::{
     Bisect, Finish, NSError, NSString, Rc, RcBlock, RefCell, RejectedUserFilters, Retained,
-    WKContentRuleListStore,
+    WKContentRuleListStore, app_compile_ended,
     compiling::{Compiler, Failure},
-    finish_loading, store, user_filters, with,
+    finish_loading, save_in_order, store, user_filters, with,
 };
 use std::cell::Cell;
 
 use ardia_content_rules::{
-    CHECK_PREFIX, compile_guard::MOST_UNFINISHED_ATTEMPTS, packer::NetworkRule,
+    CHECK_PREFIX, compile_guard::MOST_UNFINISHED_ATTEMPTS, filter_files, packer::NetworkRule,
 };
 
 fn reject_user(digest: String, error: String, rules: Vec<String>) {
@@ -16,19 +16,14 @@ fn reject_user(digest: String, error: String, rules: Vec<String>) {
         error,
         rules: Some(rules),
     };
-    let base = with(|b| {
+    with(|b| {
         b.user_edited = true;
         b.rejected_user = Some(rejected.clone());
-        b.base.clone()
     });
-    if let Some(base) = base {
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&base);
-            if let Ok(data) = serde_json::to_vec(&rejected) {
-                let _ = std::fs::write(base.join("user-filters-rejected.json"), data);
-            }
-        });
-    }
+    save_in_order(
+        |turns| &mut turns.rejected,
+        move |base| filter_files::write_rejected(base, &rejected),
+    );
 }
 
 struct Isolation {
@@ -38,8 +33,9 @@ struct Isolation {
     checks: Cell<usize>,
     ended: Cell<u32>,
     rules: Rc<Vec<NetworkRule>>,
+    wanted: String,
     finish: Finish,
-    give_up: Box<dyn Fn()>,
+    give_up: Box<dyn Fn(Failure)>,
 }
 
 impl Isolation {
@@ -73,6 +69,7 @@ impl Isolation {
                 Ok(_) => true,
                 Err(Failure::Refused(_)) => false,
                 Err(Failure::Ended) => return self.step_again(),
+                Err(Failure::GaveUp) => return (self.give_up)(Failure::GaveUp),
             };
             self.search.borrow_mut().record(range, compiled);
             self.step();
@@ -82,10 +79,12 @@ impl Isolation {
     fn step_again(self: Rc<Self>) {
         self.ended.set(self.ended.get() + 1);
         if self.ended.get() >= MOST_UNFINISHED_ATTEMPTS {
-            return (self.give_up)();
+            return (self.give_up)(Failure::Ended);
         }
-        self.compiler
-            .replace(Rc::new(Compiler::new(self.store.clone())));
+        self.compiler.replace(Rc::new(Compiler::new(
+            self.store.clone(),
+            self.wanted.clone(),
+        )));
         self.step();
     }
 }
@@ -105,12 +104,15 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
     });
     let rules = Rc::new(rules);
     let left_alone = wanted.clone();
-    let give_up = Box::new(move || {
-        with(|b| b.last_error = Some(Failure::Ended.to_string()));
+    let give_up = Box::new(move |failure: Failure| {
+        app_compile_ended(&left_alone);
+        with(|b| b.last_error = Some(failure.to_string()));
         finish_loading(left_alone.clone(), None);
     });
     let finish_rules = rules.clone();
+    let searched = wanted.clone();
     let finish: Finish = Rc::new(move |search: &Bisect, checks: usize| {
+        app_compile_ended(&searched);
         let found: Vec<String> = search
             .rejected()
             .into_iter()
@@ -127,7 +129,7 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
             finish_rules.len()
         );
         if with(|b| b.user.digest != digest) {
-            finish_loading(wanted.clone(), None);
+            finish_loading(searched.clone(), None);
             return;
         }
         let mut all = earlier.clone();
@@ -139,15 +141,16 @@ pub(super) fn isolate_uncompiled(rules: Vec<NetworkRule>, error: String, wanted:
                     .unwrap_or_else(|| error.clone()),
             )
         });
-        finish_loading(wanted.clone(), None);
+        finish_loading(searched.clone(), None);
     });
     Rc::new(Isolation {
-        compiler: RefCell::new(Rc::new(Compiler::new(store.clone()))),
+        compiler: RefCell::new(Rc::new(Compiler::new(store.clone(), wanted.clone()))),
         store,
         search: RefCell::new(Bisect::new(rules.len())),
         checks: Cell::new(0),
         ended: Cell::new(0),
         rules,
+        wanted,
         finish,
         give_up,
     })

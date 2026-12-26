@@ -64,7 +64,8 @@ fn drop_offer_if(drops: impl FnOnce(UpdateChannel, u64) -> bool) {
         .is_some_and(|(channel, build)| drops(channel, build))
     {
         drop_offer::<WindowsDriver>();
-        super::progress::retire_desktop_ready();
+        updater::settle_now();
+        updater::notify_updates();
     }
 }
 

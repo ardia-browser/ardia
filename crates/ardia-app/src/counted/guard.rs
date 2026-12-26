@@ -252,14 +252,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac.rs settings_changed thread",
-        "no-telemetry",
-    ),
-    (
-        "webkit/content_rules/mac.rs use_user_filters thread",
-        "no-telemetry",
-    ),
-    (
         "webkit/content_rules/mac/compiling.rs answer_once block",
         "no-telemetry",
     ),
@@ -268,11 +260,15 @@ const REVIEWED: &[(&str, &str)] = &[
         "no-telemetry",
     ),
     (
-        "webkit/content_rules/mac/isolation.rs reject_user thread",
+        "webkit/content_rules/mac/helper.rs until_the_end_of thread",
         "no-telemetry",
     ),
     (
         "webkit/content_rules/mac/isolation.rs step block",
+        "no-telemetry",
+    ),
+    (
+        "webkit/content_rules/mac/saves.rs save_in_order thread",
         "no-telemetry",
     ),
     (

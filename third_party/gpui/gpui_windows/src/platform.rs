@@ -842,6 +842,10 @@ impl Platform for WindowsPlatform {
         WindowsDisplay::primary_monitor().map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 
+    fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        WindowsDisplay::under_pointer()
+    }
+
     fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner
             .state

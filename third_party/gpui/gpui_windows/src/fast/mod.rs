@@ -30,6 +30,7 @@ pub(crate) mod layers;
 pub(crate) mod native_tests;
 pub(crate) mod occlusion;
 pub(crate) mod opaque_tiles;
+pub(crate) mod page_pointer;
 pub(crate) mod partial;
 pub(crate) mod pointer_exit;
 pub(crate) mod popup_host;

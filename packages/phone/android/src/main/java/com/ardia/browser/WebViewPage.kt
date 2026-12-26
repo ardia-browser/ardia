@@ -140,6 +140,7 @@ internal class WebViewPage(
         }
     }
     private var pendingVisit: VisitKind? = null
+    private var pageLoads = 0L
     private var unvisited: Pair<String, VisitKind>? = savedBundle?.let(::readUnvisited)
     private val coverNavigation = PageCoverNavigation<Navigation, NavigationPage>(SystemClock::uptimeMillis)
     internal val coverNavigationAborted = coverNavigation.aborted
@@ -157,6 +158,7 @@ internal class WebViewPage(
             override fun onNavigationStarted(navigation: Navigation) {
                 if (web !== webView) return
                 if (!navigation.isSameDocument) update(PageState::nextNavigation)
+                if (!navigation.isSameDocument) pageLoadStarted(navigation.url)
                 coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
                 if (engine.supportsDocumentStartScripts) {
                     scriptlets.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
@@ -783,7 +785,7 @@ internal class WebViewPage(
         scriptlets.listening(listens)
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (web === webView) coverNavigation.legacyDownload(url)
-            emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+            downloadStarted(web, url, userAgent, contentDisposition, mimeType, contentLength)
         }
         web.setFindListener { ordinal, count, isDone ->
             if (findQuery.isNotEmpty()) mutableFind.value = FindResult(findQuery, if (count == 0) -1 else ordinal, count, isDone)
@@ -1010,7 +1012,12 @@ internal class WebViewPage(
         update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
     }
 
+    private fun pageLoadStarted(url: String) {
+        if (url != "about:blank") pageLoads += 1
+    }
+
     private fun prepareAppNavigation(web: WebView, url: String) {
+        pageLoadStarted(url)
         update(PageState::nextNavigation)
         coverNavigation.prepareAppNavigation(web.url, url)
         prepareNavigation(web, url)
@@ -1271,6 +1278,7 @@ internal class WebViewPage(
     }
 
     internal fun startRendererNavigation(web: WebView, url: String, isRedirect: Boolean, hasGesture: Boolean) {
+        pageLoadStarted(url)
         if (isRedirect) coverNavigation.legacyRedirect(url)
         val kind = if (isRedirect) null else rendererNavigationKind(hasGesture)
         if (kind == VisitKind.Link) clearHistoryNavigationGuard()
@@ -1432,11 +1440,11 @@ internal class WebViewPage(
         }
     }
 
+    internal fun newTabOpensInApp(url: String): Boolean = !ExternalLinks.isSameSite(url, mutableState.value.host) && opensInApp(url)
+
     internal fun opensInApp(url: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val target = BrowserUrl.host(url) ?: return false
-        if (target == mutableState.value.host || !engine.sitePreferences.opensLinksInApps(target, isPrivate)) return false
-        return launch(ExternalLauncher.appLinkIntent(url))
+        if (!ExternalLinks.triesAppFirst(url, mutableState.value.host) || !engine.sitePreferences.opensLinksInApps(BrowserUrl.host(url), isPrivate)) return false
+        return ExternalLauncher.tappedLinkIntent(engine.appContext, url)?.let(::launch) ?: false
     }
 
     internal fun emit(event: PageEvent) {
@@ -1459,6 +1467,27 @@ internal class WebViewPage(
         } catch (error: SecurityException) {
             false
         }
+    }
+
+    internal fun downloadStarted(web: WebView, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, contentLength: Long) {
+        emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
+        if (BrowserUrl.isWeb(url)) closeIfNeverShown(web)
+    }
+
+    internal fun closeIfNeverShown(web: WebView) {
+        if (isPrivate) return
+        val loads = pageLoads
+        mainHandler.post {
+            if (web !== webView || !showedNothing(web)) return@post
+            web.evaluateJavascript("document.body?document.body.childNodes.length:0") { children ->
+                if (web === webView && loads == pageLoads && children == "0" && showedNothing(web)) emit(PageEvent.CloseRequested)
+            }
+        }
+    }
+
+    private fun showedNothing(web: WebView): Boolean {
+        val history = web.copyBackForwardList()
+        return (0 until history.size).all { history.getItemAtIndex(it)?.url == "about:blank" }
     }
 
     private fun emitDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, contentLength: Long, knownName: String? = null) {

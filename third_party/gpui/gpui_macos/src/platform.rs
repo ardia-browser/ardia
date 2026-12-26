@@ -837,6 +837,10 @@ impl Platform for MacPlatform {
         Some(Rc::new(MacDisplay::primary()))
     }
 
+    fn pointer_position(&self) -> Option<(DisplayId, gpui::Point<gpui::Pixels>)> {
+        MacDisplay::under_pointer()
+    }
+
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         MacDisplay::all()
             .map(|screen| Rc::new(screen) as Rc<_>)

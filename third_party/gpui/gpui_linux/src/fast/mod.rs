@@ -10,6 +10,8 @@
 pub(crate) mod click_count;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod composition;
+#[cfg(feature = "wayland")]
+pub(crate) mod held_pointer;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) mod popup_host;
 #[cfg(feature = "wayland")]
@@ -26,7 +28,11 @@ pub(crate) mod x11_borrowed_keys;
 pub(crate) mod x11_compositor;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_focus;
+#[cfg(feature = "x11")]
+pub(crate) mod x11_key_repeats;
 pub(crate) mod x11_keyboard_loss;
+#[cfg(feature = "x11")]
+pub(crate) mod x11_opening_press;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_pointer_exit;
 #[cfg(feature = "x11")]

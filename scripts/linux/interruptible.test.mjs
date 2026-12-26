@@ -165,12 +165,13 @@ def interrupted(*job):
         time.sleep(0.01)
     raise KeyboardInterrupt
 def job(_):
-    (busy / "job").touch()
-    time.sleep(0.8)
-    try:
-        builder()
-    except subprocess.CalledProcessError:
-        builder(half=scratch / "package")
+    with tempfile.TemporaryDirectory(dir=scratch):
+        (busy / "job").touch()
+        time.sleep(0.8)
+        try:
+            builder()
+        except subprocess.CalledProcessError:
+            builder(half=scratch / "package")
 interruptible.concurrent.futures.ThreadPoolExecutor.submit = interrupted
 try:
     interruptible.at_once(job, [1, 2], 2)
@@ -179,9 +180,12 @@ except KeyboardInterrupt:
     (scratch / "package").unlink(missing_ok=True)
     raise`,
   "one job failed and another still runs": `
+started = threading.Event()
 def job(fails):
     if fails:
+        started.wait()
         raise ValueError("a job failed")
+    started.set()
     child()
 interruptible.at_once(job, [True, False], 2)`,
 };
@@ -198,8 +202,12 @@ test("Ctrl-C starts no job that was still queued", { skip }, async (t) => {
 
 test("jobs keep their order, and a failure is passed on once running jobs are done and drops the queued ones", { skip }, async (t) => {
   const { output } = await interrupted(t, `
-ran = []
+ran, started = [], threading.Event()
 def work(n):
+    if n == 3:
+        started.wait()
+    if n == 4:
+        started.set()
     time.sleep(0.02 * (3 - n % 3))
     ran.append(n)
     if n == 3:

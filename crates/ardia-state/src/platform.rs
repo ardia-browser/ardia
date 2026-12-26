@@ -113,6 +113,14 @@ impl PlatformCapabilities {
     pub const fn file_stamps_show_every_change(self) -> bool {
         matches!(self.0, Platform::Mac | Platform::Linux)
     }
+
+    pub const fn offers_middle_click_autoscroll(self) -> bool {
+        self.0.is_mac()
+    }
+
+    pub const fn save_dialog_picks_its_first_folder(self) -> bool {
+        matches!(self.0, Platform::Windows)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -211,6 +219,8 @@ mod tests {
         assert!(mac.capabilities.file_names_ignore_case());
         assert!(mac.capabilities.mac_key_codes());
         assert!(mac.capabilities.file_stamps_show_every_change());
+        assert!(mac.capabilities.offers_middle_click_autoscroll());
+        assert!(!mac.capabilities.save_dialog_picks_its_first_folder());
         assert_eq!(mac.chrome.chrome_background, ChromeBackground::LiquidGlass);
         assert_eq!(mac.chrome.floating_kind, FloatingWindowKind::Normal);
         assert!(!mac.chrome.inline_delete_profile_dialog);
@@ -235,6 +245,8 @@ mod tests {
         assert!(windows.capabilities.file_names_ignore_case());
         assert!(!windows.capabilities.mac_key_codes());
         assert!(!windows.capabilities.file_stamps_show_every_change());
+        assert!(!windows.capabilities.offers_middle_click_autoscroll());
+        assert!(windows.capabilities.save_dialog_picks_its_first_folder());
         assert!(windows.capabilities.app_saves_frames());
         assert_eq!(windows.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(windows.chrome.floating_kind, FloatingWindowKind::Normal);
@@ -260,6 +272,8 @@ mod tests {
         assert!(!linux.capabilities.file_names_ignore_case());
         assert!(!linux.capabilities.mac_key_codes());
         assert!(linux.capabilities.file_stamps_show_every_change());
+        assert!(!linux.capabilities.offers_middle_click_autoscroll());
+        assert!(!linux.capabilities.save_dialog_picks_its_first_folder());
         assert!(linux.capabilities.app_saves_frames());
         assert_eq!(linux.chrome.chrome_background, ChromeBackground::Opaque);
         assert_eq!(linux.chrome.floating_kind, FloatingWindowKind::Floating);

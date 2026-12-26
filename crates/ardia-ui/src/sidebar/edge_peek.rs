@@ -23,6 +23,7 @@ pub struct SidebarEdgeWatch {
     pub hold: f32,
     pub trailing: bool,
     pub while_pressed: bool,
+    pub out: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -45,6 +45,18 @@
       "the_pages_escape_closes_little_ardia_once_back_hides_its_ask_behind_a_new_tab",
       "the_pages_escape_closes_little_ardia_without_waiting_on_a_busy_bridge"
     ],
+    "crates/ardia-app/src/pin_handoff/waiting_switch_tests.rs": [
+      "a_command_leaves_both_windows_as_after_a_switch_that_never_waited",
+      "a_command_that_opens_a_box_leaves_a_waiting_switch_alone",
+      "a_link_that_waits_for_its_page_is_left_alone",
+      "a_page_closed_before_its_move_is_reported_does_not_come_back",
+      "a_page_with_unsaved_input_is_only_closed_if_the_person_leaves_it",
+      "a_reload_reaches_the_tab_just_switched_to",
+      "close_tab_closes_the_tab_just_switched_to",
+      "no_other_command_completes_a_waiting_switch",
+      "only_a_switch_that_still_waits_in_that_window_is_completed",
+      "the_switch_happens_once_and_the_other_window_gets_its_picture"
+    ],
     "crates/ardia-app/src/shell/menu/tests.rs": [
       "a_page_load_installs_no_hosted_menu_and_greys_stop_when_asked",
       "a_paused_pager_only_holds_the_menu_while_its_window_is_on_screen",

@@ -523,8 +523,9 @@ impl AppCoordinator {
         if let Some(ran) = self.control_run_plugin(connection, params)? {
             return Ok(ran);
         }
+        let plan = plan_run(&self.store().snapshot(), params)?;
+        self.complete_switch_before(plan.command.id(), plan.window.as_ref(), plan.tab.as_ref());
         let state = self.store().snapshot();
-        let plan = plan_run(&state, params)?;
         crate::control_tabs::shared_run_refusal(
             self,
             &state,

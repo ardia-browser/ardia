@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId};
+use ardia_state::commands::Command;
 use ardia_state::pin_handoff::{
     CAPTURE_DEADLINE, HandoffRequest, PAINT_DEADLINE, PictureRequest, PinHandoffs, SECOND_LOOK,
 };
@@ -171,6 +172,34 @@ impl AppCoordinator {
             }
         }
         self.commit_handoff(request, begun);
+    }
+
+    pub(crate) fn complete_switch_before(
+        &self,
+        command: &str,
+        window: Option<&WindowId>,
+        named: Option<&TabId>,
+    ) -> bool {
+        let at_once = Command::parse_id(command).is_some_and(|(c, _)| c.acts_at_once_on_the_tab());
+        let window = window.cloned().or_else(|| self.focused_window());
+        named.is_none()
+            && at_once
+            && window.is_some_and(|window| self.complete_waiting_switch(&window))
+    }
+
+    pub(crate) fn complete_waiting_switch(&self, window: &WindowId) -> bool {
+        let now = self.store.snapshot();
+        let request = {
+            let bridge = self.bridge.lock();
+            let waiting = bridge.pin_handoffs.waiting_in(window, &now);
+            let typed = waiting.filter(|request| !bridge.pin_links.contains_key(&request.token));
+            typed.cloned()
+        };
+        let Some(request) = request else {
+            return false;
+        };
+        self.commit_handoff(request, now);
+        true
     }
 
     fn commit_handoff(&self, request: HandoffRequest, begun: Arc<BrowserState>) {
@@ -453,6 +482,9 @@ impl AppCoordinator {
 fn paint_wait() -> Duration {
     PAINT_DEADLINE.min(Duration::from_millis(34))
 }
+
+#[cfg(test)]
+mod waiting_switch_tests;
 
 #[cfg(test)]
 mod tests {

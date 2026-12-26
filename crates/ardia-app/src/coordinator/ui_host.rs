@@ -177,6 +177,10 @@ impl UiHost for AppCoordinator {
         self.replace_note_of(tab)
     }
 
+    fn complete_waiting_switch(&self, window: &WindowId, command: &str) -> bool {
+        self.complete_switch_before(command, Some(window), None)
+    }
+
     fn run_app_command(&self, window: WindowId, command: &str) {
         let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
         if let Err(problem) = self.run_command_at(command, None, target, None) {

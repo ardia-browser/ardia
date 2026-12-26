@@ -134,9 +134,13 @@ impl<P: Clone> PinHandoffs<P> {
         family_key(s, tab).is_some_and(|family| self.pending.contains_key(&family))
     }
 
-    pub fn pending_for(&self, window: &WindowId, s: &BrowserState) -> Option<u64> {
+    pub fn waiting_in(&self, window: &WindowId, s: &BrowserState) -> Option<&HandoffRequest> {
         let request = &self.latest_in.get(window)?.request;
-        self.still_wanted(request, s).then_some(request.token)
+        self.still_wanted(request, s).then_some(request)
+    }
+
+    pub fn pending_for(&self, window: &WindowId, s: &BrowserState) -> Option<u64> {
+        self.waiting_in(window, s).map(|request| request.token)
     }
 
     pub fn note_selections(&mut self, revision: u64, s: &BrowserState) {
@@ -575,6 +579,42 @@ mod tests {
             }
         }
         assert_eq!(checked, 560);
+    }
+
+    #[test]
+    fn a_completed_switch_commits_exactly_once() {
+        let state = shared();
+        let copy = TabId::new("b");
+        let moved = swap_pin_page(&state, &copy).unwrap().state;
+        let window = WindowId::new("w2");
+        for completed_after in 0..=3 {
+            let mut handoffs = PinHandoffs::<u64>::default();
+            let request = handoffs.begin(&state, &copy, 1).unwrap();
+            let mut commits = 0;
+            for step in 0..3 {
+                if step == completed_after {
+                    let waiting = handoffs.waiting_in(&window, &state).cloned();
+                    assert_eq!(waiting.as_ref(), Some(&request));
+                    handoffs.settle(&request);
+                    handoffs.unbridge(&request);
+                    commits += 1;
+                }
+                let state = if commits > 0 { &moved } else { &state };
+                let target = handoffs.activation_target(&request, state);
+                match step {
+                    1 if target.is_some() => handoffs.bridge(&request, request.token),
+                    2 => {
+                        commits += usize::from(target.is_some());
+                        handoffs.settle(&request);
+                        handoffs.unbridge(&request);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(commits, 1, "completed after step {completed_after}");
+            assert!(handoffs.waiting_in(&window, &moved).is_none());
+            assert!(handoffs.bridges.is_empty());
+        }
     }
 
     #[test]

@@ -597,6 +597,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.host.complete_waiting_switch(&self.window_id, id) {
+            self.on_store(ardia_state::Topics::ALL, window, cx);
+        }
         if id == crate::sidebar::strip_modes::STRIP_LIST_COMMAND {
             ardia_telemetry::counts::count("tab_strip_list_opens_from_count");
             crate::sidebar::search_tabs::open(self, window, cx);

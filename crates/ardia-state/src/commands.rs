@@ -841,6 +841,13 @@ impl Command {
         )
     }
 
+    pub fn acts_at_once_on_the_tab(self) -> bool {
+        matches!(
+            self,
+            Command::CloseTab | Command::Reload | Command::ForceReload
+        )
+    }
+
     pub fn id(self) -> &'static str {
         self.key()
     }

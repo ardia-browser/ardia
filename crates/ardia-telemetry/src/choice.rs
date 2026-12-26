@@ -44,8 +44,6 @@ pub enum WatchCheck {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     doc: Map<String, Value>,
-    held: Map<String, Value>,
-    hold: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,10 +116,7 @@ impl Saved {
             });
             doc.insert("epoch".into(), legacy.map_or(Value::Null, Value::String));
         }
-        Saved {
-            doc,
-            ..Saved::default()
-        }
+        Saved { doc }
     }
 
     pub fn doc(&self) -> &Map<String, Value> {
@@ -200,7 +195,6 @@ impl Saved {
         let was_sharing = self.sharing();
         let was_id = self.install_id();
         for (key, value) in patch {
-            self.held.shift_remove(&key);
             self.doc.insert(key, value);
         }
         let rotated =
@@ -211,36 +205,8 @@ impl Saved {
         rotated
     }
 
-    pub(crate) fn hold(&self) -> u64 {
-        self.hold
-    }
-
-    pub(crate) fn apply_held(&mut self, patch: Map<String, Value>) {
-        let mut held = std::mem::take(&mut self.held);
-        for field in patch.keys() {
-            held.entry(field.as_str())
-                .or_insert_with(|| self.doc.get(field).cloned().unwrap_or_default());
-        }
-        self.apply(patch);
-        self.held = held;
-        self.hold += 1;
-    }
-
-    pub(crate) fn waits_for(&self, hold: u64) -> bool {
-        !self.held.is_empty() && self.hold == hold
-    }
-
-    pub(crate) fn release(&mut self, hold: u64) -> bool {
-        let released = self.waits_for(hold);
-        if released {
-            self.held.clear();
-        }
-        released
-    }
-
     pub fn to_json(&self) -> Vec<u8> {
         let mut doc = self.doc.clone();
-        doc.extend(self.held.clone());
         doc.insert("version".into(), json!(STATE_VERSION));
         serde_json::to_vec(&Value::Object(doc)).unwrap_or_default()
     }

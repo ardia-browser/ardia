@@ -202,9 +202,7 @@ enum Msg {
         line: String,
         after_clears: u64,
     },
-    SaveChoice {
-        hold: u64,
-    },
+    SaveChoice,
     PeriodChanged,
     Flush(Option<SyncSender<()>>),
     Posted {
@@ -421,7 +419,7 @@ impl Client {
                 )
             };
             *published = revision;
-            if !self.deliver_save() && !self.ending.load(Ordering::Acquire) {
+            if !self.deliver(Msg::SaveChoice) && !self.ending.load(Ordering::Acquire) {
                 self.write_saved();
             }
             self.scope
@@ -796,7 +794,7 @@ impl Client {
         let changed = self
             .scope
             .with(|scope| consent::publish_period_in(scope, sharing, epoch.as_deref()));
-        if !self.deliver_save() && !self.ending.load(Ordering::Acquire) {
+        if !self.deliver(Msg::SaveChoice) && !self.ending.load(Ordering::Acquire) {
             self.write_saved();
         }
         if changed {
@@ -1009,6 +1007,7 @@ impl Client {
             json!(install_id.unwrap_or_else(|| self.upcoming_install_id())),
         );
         patch.insert("crashCursor".into(), json!(now));
+        patch.insert("sharingSince".into(), json!(now));
         patch.insert("lastVersion".into(), json!(info.app_version));
         patch.insert("lastBuild".into(), json!(info.app_build));
         patch.insert("settingsDay".into(), Value::Null);
@@ -1049,7 +1048,7 @@ impl Client {
         patch.shift_remove("watchEndedNotice");
         patch.insert("sharing".into(), json!(keeps_sharing));
         patch.insert("installId".into(), json!(install_id));
-        patch.insert("crashCursor".into(), json!(now_ms()));
+        patch.insert("sharingSince".into(), json!(now_ms()));
         patch.insert(
             "sessionId".into(),
             if had_session {
@@ -1316,7 +1315,6 @@ struct Worker {
     drain: Option<Drain>,
     flush_waiters: Vec<SyncSender<()>>,
     persist_due: Option<Instant>,
-    hold: u64,
     local: LocalStore,
     timers: Vec<Timer>,
     #[cfg(test)]
@@ -1343,7 +1341,6 @@ impl Worker {
             drain: None,
             flush_waiters: Vec::new(),
             persist_due: None,
-            hold: 0,
             local,
             timers: Vec::new(),
             #[cfg(test)]
@@ -1572,7 +1569,9 @@ impl Worker {
                 line,
                 after_clears,
             } => self.record_local(day, line, after_clears),
-            Msg::SaveChoice { hold } => self.save_choice(hold),
+            Msg::SaveChoice => {
+                self.client.write_saved();
+            }
             Msg::PeriodChanged => {}
             Msg::Flush(ack) => {
                 self.flush_due = None;
@@ -1638,15 +1637,10 @@ impl Worker {
             return false;
         };
         let queue = self.queue_path();
-        let landed = self
-            .client
+        self.client
             .gate
             .write(|| store::write_atomic(&queue, &bytes).is_ok())
-            .unwrap_or(false);
-        if landed {
-            self.release_held();
-        }
-        landed
+            .unwrap_or(false)
     }
 
     fn schedule_flush(&mut self, delay: Duration) {
@@ -1877,7 +1871,7 @@ pub(crate) mod tests {
         let mut messages = h
             ._messages
             .try_iter()
-            .filter(|msg| !matches!(msg, Msg::SaveChoice { .. }));
+            .filter(|msg| !matches!(msg, Msg::SaveChoice));
         let Some(Msg::Local { line, .. }) = messages.next() else {
             panic!("missing local switch");
         };
@@ -1987,7 +1981,7 @@ pub(crate) mod tests {
         let mut messages = h
             ._messages
             .try_iter()
-            .filter(|msg| !matches!(msg, Msg::SaveChoice { .. }));
+            .filter(|msg| !matches!(msg, Msg::SaveChoice));
         assert!(matches!(messages.next(), Some(Msg::WorkAdded)));
         assert!(matches!(
             messages.next(),
@@ -2184,110 +2178,6 @@ pub(crate) mod tests {
         h.worker.handle(Msg::Persist { ack: None });
         let stored = stored_queue(&h.worker.queue_path(), current.as_deref());
         assert!(stored.0.is_empty());
-    }
-
-    impl Harness {
-        fn restarted(&self) -> (Saved, usize) {
-            let saved = Saved::read(&self.client.dir);
-            let queue = stored_queue(&self.worker.queue_path(), saved.epoch().as_deref());
-            (saved, queue.0.len())
-        }
-
-        fn handle_all(&mut self, mut after_each: impl FnMut(&Harness)) {
-            while let Ok(message) = self._messages.try_recv() {
-                self.worker.handle(message);
-                after_each(self);
-            }
-        }
-
-        fn fail_a_start(&self) {
-            self.client
-                .save_fields(Map::from_iter([("crashCursor".to_owned(), json!(1))]));
-            let consent = consent::consent_now();
-            let consent = consent.as_ref();
-            assert!(crate::native_crash::report_start_failure(
-                &self.client,
-                9_000,
-                &Map::new(),
-                consent
-            ));
-            assert!(!crate::native_crash::start_failure_is_due(
-                &self.client,
-                9_000,
-                consent
-            ));
-        }
-    }
-
-    #[test]
-    fn the_sent_mark_never_reaches_the_disk_before_its_event() {
-        let _serial = consent::TEST_PERIOD.lock();
-        for mark_message_lost in [false, true] {
-            let _scope = crate::scope::isolated();
-            let mut h = harness(true);
-            if mark_message_lost {
-                while h.client.tx.try_send(Msg::Flush(None)).is_ok() {}
-                h._messages.try_iter().take(3).for_each(drop);
-            }
-            h.fail_a_start();
-            h.client.write_saved();
-            let never_ahead = |h: &Harness| {
-                let (saved, queued) = h.restarted();
-                assert!(saved.number("startFailureSent").is_none() || queued == 1);
-            };
-            never_ahead(&h);
-            h.handle_all(never_ahead);
-            h.client.save_fields(Map::new());
-            h.handle_all(never_ahead);
-            let (saved, queued) = h.restarted();
-            assert_eq!((saved.number("startFailureSent"), queued), (Some(9_000), 1));
-        }
-    }
-
-    #[test]
-    fn the_sent_mark_waits_for_the_next_queue_write_that_works() {
-        let _serial = consent::TEST_PERIOD.lock();
-        let _scope = crate::scope::isolated();
-        let mut h = harness(true);
-        let queue = h.worker.queue_path();
-        std::fs::create_dir_all(queue.join("in the way")).unwrap();
-        h.fail_a_start();
-        h.handle_all(|h| {
-            assert_eq!(h.restarted().0.number("startFailureSent"), None);
-        });
-        h.client.save_fields(Map::new());
-        h.handle_all(|_| {});
-        assert_eq!(h.restarted().0.number("startFailureSent"), None);
-        std::fs::remove_dir_all(&queue).unwrap();
-        h.worker.handle(Msg::Persist { ack: None });
-        let (saved, queued) = h.restarted();
-        assert_eq!((saved.number("startFailureSent"), queued), (Some(9_000), 1));
-    }
-
-    #[test]
-    fn a_waiting_crash_time_never_replaces_the_one_a_new_sharing_period_set() {
-        let _serial = consent::TEST_PERIOD.lock();
-        type Change = fn(&Client);
-        let changes: [Change; 2] = [
-            |client| drop(client.replace_install_id()),
-            |client| {
-                client.set_sharing(false, SharingSource::Settings, None);
-                client.set_sharing(true, SharingSource::Settings, None);
-            },
-        ];
-        for change in changes {
-            let _scope = crate::scope::isolated();
-            let mut h = harness(true);
-            let cursor = |at: i64| Map::from_iter([("crashCursor".to_owned(), json!(at))]);
-            h.client.save_fields(cursor(1));
-            h.client.save_after_queued_events(cursor(9_000));
-            change(&h.client);
-            let set = h.client.saved_number("crashCursor");
-            assert!(set > Some(9_000));
-            h.client.write_saved();
-            assert_eq!(h.restarted().0.number("crashCursor"), set);
-            h.handle_all(|h| assert_eq!(h.restarted().0.number("crashCursor"), set));
-        }
     }
 
     static NESTED: Mutex<Option<Arc<Client>>> = Mutex::new(None);

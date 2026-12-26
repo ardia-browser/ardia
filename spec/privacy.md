@@ -145,11 +145,12 @@ Linux and Windows it reads them only from inside the profile its engine opened, 
 never sends the everyday app's crashes, and the everyday app never sends that launch's.
 
 On Windows, a start that fails before the app runs leaves `start-failure.json` in the data folder, with only the kind of
-failure, the Windows error or refusal code and whether a security policy blocked it. The next start that works
-sends it once as `app_start_failed` if sharing is on and has been on, with the same anonymous ID, since before the file
-was written. Otherwise it removes the file unsent, as it does with one dated in the future. Ardia looks at the file when
-it starts and every hour, like at crash reports: a file it can't read yet or that a full queue refused stays for the
-next look, and one that was sent is removed by the next look. Other systems never read or remove it.
+failure, the Windows error or refusal code and whether a security policy blocked it. Ardia looks at it when it starts
+and every hour. It renames the file to `start-failure.sending.json`, sends it as `app_start_failed` if it was written
+after sharing was last turned on and the anonymous ID last reset (`sharingSince` in `telemetry.json`), and removes it
+once the event is saved in the queue. With sharing off, or for an older file, one dated in the future or one that isn't
+a valid record, it removes the file unsent. A file it can't read yet, or whose event couldn't be saved, stays for the
+next look, which sends the same event with the same ID and time. Other systems never read or remove it.
 
 - **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
   use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or
@@ -172,11 +173,10 @@ next look, and one that was sent is removed by the next look. Other systems neve
   report can name the version an update put in the app's place. When the note has no version and the report's build ID
   isn't the running one, no version is sent.
 
-A crash from while sharing was off is never sent, then or later. Nor is a crash report last written before the anonymous
-ID was reset. If the settings don't say when sharing was turned on, it counts from the first time the app looks, so no
-older crash is sent.
-What's sent is the module and offset of each frame, the signal or exception code, the kind of process, its uptime,
-version and build IDs: never the report itself, memory, folders or an unknown library's name.
+A crash from while sharing was off is never sent, then or later. If the settings don't say when sharing was turned on,
+it counts from the first time the app looks, so no older crash is sent. What's sent is the module and offset of each
+frame, the signal or exception code, the kind of process, its uptime, version and build IDs: never the report itself,
+memory, folders or an unknown library's name.
 
 A report that a full queue refused is tried again by a later scan. A report read twice keeps one event ID, so the queue
 drops the repeat, and so does the server on the same day. On Linux and Windows a dump that can't be read yet is tried in

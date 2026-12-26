@@ -46,30 +46,3 @@ fn a_mac_report_read_again_after_a_full_queue_keeps_its_id() {
         assert_eq!(report(), 0);
     });
 }
-
-#[test]
-fn a_failed_start_a_full_queue_refused_is_sent_by_the_next_look_and_only_once() {
-    crate::client::tests::with_a_stopped_worker(|client, fill_all_but, sent| {
-        let consent = crate::consent_now();
-        let look = |written: i64| {
-            start_failure_is_due(client, written, consent.as_ref())
-                && report_start_failure(client, written, &Map::new(), consent.as_ref())
-        };
-        fill_all_but(0);
-        assert!(!look(9_000));
-        assert!(start_failure_is_due(client, 9_000, consent.as_ref()));
-        sent();
-        assert!(look(9_000));
-        let disk = std::fs::read_to_string(client.data_dir().join("telemetry.json"));
-        assert!(
-            !disk.expect("saved").contains(START_FAILURE_FIELD),
-            "the mark reached the disk before the queued report did"
-        );
-        let first = sent();
-        assert!(!look(9_000));
-        client.save_fields(Map::from_iter([(START_FAILURE_FIELD.into(), Value::Null)]));
-        assert!(look(9_000), "the mark was lost in a crash");
-        assert_eq!(sent(), first, "one ID for one failed start");
-        assert!(look(9_001), "another failed start");
-    });
-}

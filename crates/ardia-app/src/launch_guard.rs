@@ -5,10 +5,13 @@ mod adapter;
 pub(crate) use adapter::note;
 use ardia_state::DataDir;
 use ardia_state::persistence::{Limits, PersistError};
-use ardia_telemetry::{Client, Consent, native_crash};
+use ardia_telemetry::{Client, Consent, native_crash, still_valid};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 const START_FAILURE: &str = "start-failure.json";
+const CLAIMED: &str = "start-failure.sending.json";
+const QUEUE_WAIT: Duration = Duration::from_secs(5);
 
 fn start_failure_props(record: &Value) -> Option<Map<String, Value>> {
     let kind = record["kind"]
@@ -24,57 +27,78 @@ fn start_failure_props(record: &Value) -> Option<Map<String, Value>> {
     ]))
 }
 
-fn written_ms(dir: &DataDir) -> Option<i64> {
-    let written = dir
-        .path(START_FAILURE)
-        .ok()?
-        .metadata()
-        .ok()?
-        .modified()
-        .ok()?;
+fn claim_start_failure(client: &Client, dir: &DataDir) -> Result<i64, PersistError> {
+    let claimed = dir.path(CLAIMED)?;
+    if !claimed.try_exists()? {
+        let left = dir.path(START_FAILURE)?;
+        client
+            .write_under_profile(|| std::fs::rename(left, &claimed))
+            .ok_or(PersistError::Fenced)??;
+    }
+    let written = claimed.metadata()?.modified()?;
     let since_epoch = written
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    i64::try_from(since_epoch.as_millis()).ok()
+    Ok(since_epoch.as_millis() as i64)
 }
 
-fn send_start_failure(client: &Client, dir: &DataDir, consent: Option<&Consent>) -> bool {
-    let Some(written) = written_ms(dir) else {
-        return false;
-    };
-    if native_crash::start_failure_is_due(client, written, consent) {
-        let record = match dir.read_json(START_FAILURE, Limits::DOCUMENT) {
-            Ok(record) => record,
+fn send_start_failure(
+    client: &Client,
+    dir: &DataDir,
+    consent: Option<&Consent>,
+) -> Result<(), PersistError> {
+    let written = claim_start_failure(client, dir)?;
+    let since = client.saved_number("sharingSince").unwrap_or(0);
+    let record = if still_valid(consent)
+        && since < written
+        && written <= crate::telemetry_events::now_ms()
+    {
+        match dir.read_json(CLAIMED, Limits::DOCUMENT) {
             Err(PersistError::Json(_)) => None,
-            Err(problem) => {
-                log::warn!("couldn't read the last failed start yet: {problem}");
-                return false;
-            }
-        };
-        if let Some(props) = record.as_ref().and_then(start_failure_props) {
-            return native_crash::report_start_failure(client, written, &props, consent);
+            read => read?,
+        }
+    } else {
+        None
+    };
+    if let Some(props) = record.as_ref().and_then(start_failure_props) {
+        let queued = native_crash::report_start_failure(client, written, &props, consent)
+            && client.persist_now(QUEUE_WAIT);
+        if !queued {
+            return Ok(());
         }
     }
-    if let Some(Err(problem)) = client.write_under_profile(|| dir.remove(START_FAILURE)) {
-        log::warn!("couldn't clear the last failed start: {problem}");
-    }
-    false
+    client
+        .write_under_profile(|| dir.remove(CLAIMED))
+        .ok_or(PersistError::Fenced)??;
+    Ok(())
 }
 
 pub(crate) fn report_start_failure(client: &Client) {
-    if !adapter::RECORDS_FAILED_STARTS {
-        return;
+    if adapter::RECORDS_FAILED_STARTS {
+        look_for_start_failures(client);
     }
+}
+
+fn look_for_start_failures(client: &Client) {
     let dir = DataDir::new(client.data_dir());
-    client.every(
-        std::time::Duration::ZERO,
-        Some(ardia_telemetry::HOUR),
-        move || {
-            if let Some(client) = ardia_telemetry::client() {
-                send_start_failure(&client, &dir, crate::counted::token().as_ref());
+    client.every(Duration::ZERO, Some(ardia_telemetry::HOUR), move || {
+        if ![START_FAILURE, CLAIMED].iter().any(|name| dir.exists(name)) {
+            return;
+        }
+        let dir = dir.clone();
+        let token = crate::counted::token();
+        let look = move || {
+            if let Some(client) = ardia_telemetry::client()
+                && let Err(problem) =
+                    send_start_failure(&client, &dir, crate::counted::token().as_ref())
+            {
+                log::warn!("couldn't finish with the last failed start yet: {problem}");
             }
-        },
-    );
+        };
+        if let Err(problem) = crate::counted::utility_under("ardia-start-failure", token, look) {
+            log::warn!("couldn't look at the last failed start: {problem}");
+        }
+    });
 }
 
 #[cfg(test)]
@@ -82,24 +106,21 @@ mod start_failure_tests {
     use super::*;
     use crate::telemetry::test_client::{Started, start_isolated};
     use ardia_telemetry::SharingSource;
-    use std::time::{Duration, SystemTime};
+    use ardia_telemetry::client::QUEUE_DOC;
+    use std::time::{Instant, SystemTime};
 
+    const SETTLE: Duration = Duration::from_secs(60);
     const BLOCKED: &str = "{\"kind\":\"library\",\"code\":4551,\"blockedByPolicy\":true}\n";
-
-    pub(super) fn sharing_since_long_ago(sharing: bool) -> Started {
-        let started = start_isolated(sharing);
-        let since = Map::from_iter([("crashCursor".to_owned(), json!(1))]);
-        started.client.save_fields(since);
-        started
-    }
+    const REFUSED: &str = "{\"kind\":\"refused\",\"code\":1,\"blockedByPolicy\":false}\n";
 
     fn fail_a_start(started: &Started) -> DataDir {
         let dir = DataDir::new(started.client.data_dir());
-        dir.write_atomic(START_FAILURE, BLOCKED.as_bytes()).unwrap();
+        leave(&dir, BLOCKED, SystemTime::now());
         dir
     }
 
-    fn date(dir: &DataDir, at: SystemTime) {
+    fn leave(dir: &DataDir, record: &str, at: SystemTime) {
+        dir.write_atomic(START_FAILURE, record.as_bytes()).unwrap();
         std::fs::File::options()
             .write(true)
             .open(dir.path(START_FAILURE).unwrap())
@@ -108,113 +129,208 @@ mod start_failure_tests {
             .unwrap();
     }
 
-    pub(super) fn send(started: &Started, dir: &DataDir) -> bool {
-        send_start_failure(
-            &started.client,
-            dir,
-            ardia_telemetry::consent_now().as_ref(),
-        )
+    pub(super) fn look(started: &Started, dir: &DataDir) {
+        let consent = ardia_telemetry::consent_now();
+        let _ = send_start_failure(&started.client, dir, consent.as_ref());
     }
 
-    pub(super) fn a_start_removes_the_record() -> bool {
-        let started = sharing_since_long_ago(false);
+    fn left(dir: &DataDir) -> [bool; 2] {
+        [START_FAILURE, CLAIMED].map(|name| dir.exists(name))
+    }
+
+    fn queued(dir: &DataDir) -> Vec<Value> {
+        let queue = dir.read_json(QUEUE_DOC, Limits::DOCUMENT).ok().flatten();
+        let events = queue.and_then(|queue| queue["events"].as_array().cloned());
+        let mut events = events.unwrap_or_default();
+        events.retain(|event| event["event"] == "app_start_failed");
+        events
+    }
+
+    fn block_the_queue(dir: &DataDir) -> std::path::PathBuf {
+        let queue = dir.path(QUEUE_DOC).unwrap();
+        let _ = std::fs::remove_file(&queue);
+        std::fs::create_dir_all(queue.join("in the way")).unwrap();
+        queue
+    }
+
+    pub(super) fn left_after_a_start(start: fn(&Client), wait: Duration) -> bool {
+        let started = start_isolated(true);
         let dir = fail_a_start(&started);
-        report_start_failure(&started.client);
+        start(&started.client);
         let (done, finished) = std::sync::mpsc::channel();
         started.client.every(Duration::ZERO, None, move || {
             let _ = done.send(());
         });
-        finished.recv_timeout(Duration::from_secs(10)).unwrap();
-        !dir.exists(START_FAILURE)
+        finished.recv_timeout(SETTLE).unwrap();
+        let deadline = Instant::now() + wait;
+        while left(&dir) != [false; 2] && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        left(&dir) != [false; 2]
     }
 
     #[test]
-    fn a_failed_start_is_sent_once_only_while_sharing_is_on_and_removed_after() {
+    fn the_look_at_start_sends_and_removes_the_record() {
+        assert!(!left_after_a_start(look_for_start_failures, SETTLE));
+    }
+
+    #[test]
+    fn a_failed_start_is_sent_once_only_while_sharing_is_on_and_removed() {
         for sharing in [true, false] {
-            let started = sharing_since_long_ago(sharing);
+            let started = start_isolated(sharing);
             let dir = fail_a_start(&started);
-            assert_eq!(send(&started, &dir), sharing);
-            assert_eq!(dir.exists(START_FAILURE), sharing);
-            assert!(!send(&started, &dir));
-            assert!(!dir.exists(START_FAILURE));
+            look(&started, &dir);
+            assert_eq!(left(&dir), [false; 2]);
+            look(&started, &dir);
+            assert!(started.client.persist_now(SETTLE));
+            assert_eq!(queued(&dir).len(), usize::from(sharing));
         }
     }
 
     #[test]
-    fn a_record_that_could_not_be_removed_never_reaches_a_later_sharing_period() {
+    fn a_record_from_before_this_sharing_period_is_removed_unsent() {
         type Change = fn(&Client);
-        let cases: [(bool, Change); 3] = [
-            (true, |_| {}),
+        let cases: [(bool, Change); 2] = [
             (false, |client| {
                 client.set_sharing(true, SharingSource::Settings, None)
             }),
             (true, |client| drop(client.replace_install_id())),
         ];
-        for (at, (sharing, change)) in cases.into_iter().enumerate() {
-            let mut started = sharing_since_long_ago(sharing);
-            let stuck = fail_a_start(&started);
-            assert!(stuck.fence().close(Duration::ZERO));
-            assert_eq!(send(&started, &stuck), sharing);
-            assert!(!send(&started, &stuck));
-            assert!(stuck.exists(START_FAILURE));
-            change(&started.client);
-            started.restart();
-            assert!(started.client.is_sharing());
-            let dir = DataDir::new(started.client.data_dir());
-            assert!(!send(&started, &dir), "case {at}");
-            assert!(!dir.exists(START_FAILURE));
+        for (sharing, change) in cases {
+            for claimed in [false, true] {
+                let mut started = start_isolated(sharing);
+                let dir = fail_a_start(&started);
+                if claimed {
+                    claim_start_failure(&started.client, &dir).unwrap();
+                }
+                change(&started.client);
+                started.restart();
+                assert!(started.client.is_sharing());
+                look(&started, &dir);
+                assert_eq!(left(&dir), [false; 2]);
+                assert!(started.client.persist_now(SETTLE));
+                assert!(queued(&dir).is_empty());
+            }
         }
     }
 
     #[test]
-    fn a_record_stays_once_shutdown_has_ended_all_writes() {
-        let started = sharing_since_long_ago(false);
+    fn a_record_whose_event_cannot_be_saved_is_sent_again_as_the_same_event() {
+        let mut started = start_isolated(true);
         let dir = fail_a_start(&started);
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        assert!(started.client.seal_by(deadline));
-        assert!(!send(&started, &dir));
-        assert!(dir.exists(START_FAILURE));
+        let queue = block_the_queue(&dir);
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false, true]);
+        std::fs::remove_dir_all(&queue).unwrap();
+        assert!(started.client.persist_now(SETTLE));
+        let first = queued(&dir);
+        assert_eq!(first.len(), 1);
+        block_the_queue(&dir);
+        started.restart();
+        std::fs::remove_dir_all(&queue).unwrap();
+        assert!(started.client.persist_now(SETTLE));
+        assert!(queued(&dir).is_empty(), "the event was lost with the queue");
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false; 2]);
+        let again = queued(&dir);
+        assert_eq!(again.len(), 1);
+        for field in ["uuid", "timestamp"] {
+            assert!(first[0][field].is_string());
+            assert_eq!(again[0][field], first[0][field]);
+        }
     }
 
     #[test]
-    fn a_record_that_cannot_be_dated_is_dropped() {
+    fn a_record_a_full_channel_refused_is_kept_for_the_next_look() {
         let started = start_isolated(true);
         let dir = fail_a_start(&started);
-        assert!(!send(&started, &dir), "no known start of sharing");
-        assert!(!dir.exists(START_FAILURE));
-        let started = {
-            drop(started);
-            sharing_since_long_ago(true)
-        };
-        let dir = fail_a_start(&started);
-        date(&dir, SystemTime::now() + Duration::from_secs(3600));
-        assert!(!send(&started, &dir), "written in the future");
-        assert!(!dir.exists(START_FAILURE));
+        let (held, holding) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = parking_lot::Mutex::new(released);
+        started.client.every(Duration::ZERO, None, move || {
+            let _ = held.send(());
+            let _ = released.lock().recv();
+        });
+        holding.recv_timeout(SETTLE).unwrap();
+        for _ in 0..5_000 {
+            started.client.flush();
+        }
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false, true]);
+        drop(release);
+        assert!(started.client.persist_now(SETTLE));
+        assert!(queued(&dir).is_empty());
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false; 2]);
+        assert_eq!(queued(&dir).len(), 1);
+    }
+
+    #[test]
+    fn a_second_failed_start_survives_the_cleanup_of_the_first() {
+        let started = start_isolated(true);
+        let dir = DataDir::new(started.client.data_dir());
+        let now = SystemTime::now();
+        leave(&dir, BLOCKED, now - Duration::from_secs(2));
+        let queue = block_the_queue(&dir);
+        look(&started, &dir);
+        leave(&dir, REFUSED, now - Duration::from_secs(1));
+        std::fs::remove_dir_all(queue).unwrap();
+        look(&started, &dir);
+        assert_eq!(left(&dir), [true, false]);
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false; 2]);
+        let sent = queued(&dir);
+        let kinds: Vec<_> = sent.iter().map(|e| &e["properties"]["kind"]).collect();
+        assert_eq!(kinds, ["library", "refused"]);
+    }
+
+    #[test]
+    fn nothing_is_touched_once_shutdown_has_ended_all_writes() {
+        for claimed in [false, true] {
+            let started = start_isolated(false);
+            let dir = fail_a_start(&started);
+            if claimed {
+                claim_start_failure(&started.client, &dir).unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            assert!(started.client.seal_by(deadline));
+            look(&started, &dir);
+            assert_eq!(left(&dir), [!claimed, claimed]);
+        }
+    }
+
+    #[test]
+    fn a_record_dated_in_the_future_is_removed_unsent() {
+        let started = start_isolated(true);
+        let dir = DataDir::new(started.client.data_dir());
+        leave(&dir, BLOCKED, SystemTime::now() + ardia_telemetry::HOUR);
+        look(&started, &dir);
+        assert_eq!(left(&dir), [false; 2]);
+        assert!(started.client.persist_now(SETTLE));
+        assert!(queued(&dir).is_empty());
     }
 
     #[test]
     fn only_the_kind_the_code_and_the_block_leave_the_record() {
-        let started = sharing_since_long_ago(true);
+        let started = start_isolated(true);
         let dir = DataDir::new(started.client.data_dir());
         let mut written = SystemTime::now();
         let mut take = |record: &str| {
-            dir.write_atomic(START_FAILURE, record.as_bytes()).unwrap();
             written -= Duration::from_secs(1);
-            date(&dir, written);
-            let sent = send(&started, &dir);
-            let props = dir.read_json(START_FAILURE, Limits::DOCUMENT);
-            let props = props.ok().flatten().as_ref().and_then(start_failure_props);
-            assert_eq!(sent, props.is_some(), "{record}");
-            assert_eq!(dir.exists(START_FAILURE), sent, "{record}");
-            props.map(Value::Object)
+            leave(&dir, record, written);
+            let before = queued(&dir).len();
+            look(&started, &dir);
+            assert_eq!(left(&dir), [false; 2], "{record}");
+            queued(&dir).get(before).map(|event| {
+                let sent = &event["properties"];
+                assert!(!event.to_string().contains("Ann"));
+                json!([sent["kind"], sent["code"], sent["blocked_by_policy"]])
+            })
         };
-        assert_eq!(
-            take(BLOCKED),
-            Some(json!({"kind": "library", "code": 4551, "blocked_by_policy": true}))
-        );
+        assert_eq!(take(BLOCKED), Some(json!(["library", 4551, true])));
         assert_eq!(
             take(r#"{"kind":"refused","code":-2,"blockedByPolicy":false,"path":"C:\\Users\\Ann"}"#),
-            Some(json!({"kind": "refused", "code": -2, "blocked_by_policy": false}))
+            Some(json!(["refused", -2, false]))
         );
         for odd in [
             "",

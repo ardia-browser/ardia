@@ -63,14 +63,6 @@ pub(super) fn sharing_since(client: &Client) -> Option<i64> {
     since
 }
 
-const START_FAILURE_FIELD: &str = "startFailureSent";
-
-pub fn start_failure_is_due(client: &Client, written_ms: i64, consent: Option<&Consent>) -> bool {
-    still_valid(consent)
-        && client.saved_number(START_FAILURE_FIELD) != Some(written_ms)
-        && sharing_since(client).is_some_and(|since| since < written_ms && written_ms <= now_ms())
-}
-
 pub fn report_start_failure(
     client: &Client,
     written_ms: i64,
@@ -81,17 +73,11 @@ pub fn report_start_failure(
     let epoch = consent.map(Consent::epoch).unwrap_or_default();
     let options = CaptureOptions {
         persist: true,
+        at: Some(written_ms),
         uuid: Some(event_id(epoch, client.data_dir(), written_ms, event)),
         ..CaptureOptions::default()
     };
-    let accepted = client.capture(event, props, consent, options);
-    if accepted {
-        client.save_after_queued_events(Map::from_iter([(
-            START_FAILURE_FIELD.to_owned(),
-            json!(written_ms),
-        )]));
-    }
-    accepted
+    client.capture(event, props, consent, options)
 }
 
 pub(super) struct Outgoing<'a> {

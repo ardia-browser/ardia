@@ -22,7 +22,11 @@ fn guard_wrote(folder: &std::path::Path, unfinished: u32, set_aside: bool) {
 
 #[test]
 fn a_start_that_works_removes_the_record_of_a_failed_one() {
-    assert!(crate::launch_guard::start_failure_tests::a_start_removes_the_record());
+    use crate::launch_guard::{QUEUE_WAIT, report_start_failure, start_failure_tests};
+    assert!(!start_failure_tests::left_after_a_start(
+        report_start_failure,
+        QUEUE_WAIT * 4
+    ));
 }
 
 #[test]

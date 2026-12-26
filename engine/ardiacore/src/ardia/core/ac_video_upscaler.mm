@@ -8,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "ardia/core/ac_video_upscaler_ase.h"
 #include "ardia/core/ac_video_upscaler_internal.h"
 #include "base/functional/bind.h"
 #include "base/trace_event/trace_event.h"
@@ -58,9 +59,14 @@ void Upscaler::Process(bool allowed, std::vector<VideoUpscaleCandidate>& candida
   if (!gate_open_) {
     gate_open_ = true;
     disabled_.reset();
+    ase_failed_ = false;
     TRACE_EVENT_INSTANT0("gpu", "ArdiaVSR.GateOpen", TRACE_EVENT_SCOPE_THREAD);
   }
+  bool supported = AseAvailable();
   if (@available(macOS 26.0, *)) {
+    supported = true;
+  }
+  if (supported) {
     VideoUpscaleCandidate* best = nullptr;
     std::optional<VideoKey> best_key;
     for (auto& candidate : candidates) {
@@ -162,7 +168,6 @@ bool Upscaler::Upscaling(const VideoKey& key) {
   return active_.has_value();
 }
 
-API_AVAILABLE(macos(26.0))
 std::optional<Plan> Upscaler::MakePlan(const VideoUpscaleCandidate& candidate, const VideoKey& key) {
   Plan plan;
   plan.key = key;
@@ -180,40 +185,52 @@ std::optional<Plan> Upscaler::MakePlan(const VideoUpscaleCandidate& candidate, c
   }
   const float ratio = std::min(key.target.width() / key.crop.width(),
                                key.target.height() / key.crop.height());
-  if (!VideoToolboxQuarantined() && VTLowLatencySuperResolutionScalerConfiguration.isSupported &&
-      key.format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
-    const gfx::Size aligned(AlignUp16(plan.region.width()), AlignUp16(plan.region.height()));
-    const CMVideoDimensions max =
-        VTLowLatencySuperResolutionScalerConfiguration.maximumDimensions;
-    const CMVideoDimensions min =
-        VTLowLatencySuperResolutionScalerConfiguration.minimumDimensions;
-    if (aligned.width() <= max.width && aligned.height() <= max.height &&
-        aligned.width() >= min.width && aligned.height() >= min.height) {
-      NSArray<NSNumber*>* factors = [VTLowLatencySuperResolutionScalerConfiguration
-          supportedScaleFactorsForFrameWidth:aligned.width()
-                                 frameHeight:aligned.height()];
-      for (NSNumber* factor in factors) {
-        if (factor.floatValue <= ratio + 0.001f && factor.floatValue > plan.vt_factor) {
-          plan.vt_factor = factor.floatValue;
+  if (@available(macOS 26.0, *)) {
+    if (!VideoToolboxQuarantined() && VTLowLatencySuperResolutionScalerConfiguration.isSupported &&
+        key.format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
+      const gfx::Size aligned(AlignUp16(plan.region.width()), AlignUp16(plan.region.height()));
+      const CMVideoDimensions max =
+          VTLowLatencySuperResolutionScalerConfiguration.maximumDimensions;
+      const CMVideoDimensions min =
+          VTLowLatencySuperResolutionScalerConfiguration.minimumDimensions;
+      if (aligned.width() <= max.width && aligned.height() <= max.height &&
+          aligned.width() >= min.width && aligned.height() >= min.height) {
+        NSArray<NSNumber*>* factors = [VTLowLatencySuperResolutionScalerConfiguration
+            supportedScaleFactorsForFrameWidth:aligned.width()
+                                   frameHeight:aligned.height()];
+        for (NSNumber* factor in factors) {
+          if (factor.floatValue <= ratio + 0.001f && factor.floatValue > plan.vt_factor) {
+            plan.vt_factor = factor.floatValue;
+          }
         }
-      }
-      if (plan.vt_factor > 0 && vt_failed_ != aligned) {
-        plan.vt_input = aligned;
-        plan.vt_needs_pad = plan.region != gfx::Rect(plan.surface_size) ||
-                            aligned != plan.surface_size;
-      } else {
-        plan.vt_factor = 0;
+        if (plan.vt_factor > 0 && vt_failed_ != aligned) {
+          plan.vt_input = aligned;
+          plan.vt_needs_pad = plan.region != gfx::Rect(plan.surface_size) ||
+                              aligned != plan.surface_size;
+        } else {
+          plan.vt_factor = 0;
+        }
       }
     }
   }
   if (plan.vt_factor > 0) {
     plan.rgb_size = key.target;
-  } else {
+    plan.needs_metalfx = false;
+    return plan;
+  }
+  if (!ase_failed_ && AseAvailable() && plan.region == gfx::Rect(plan.surface_size)) {
+    plan.use_ase = true;
+    plan.rgb_size = key.target;
+    plan.needs_metalfx = false;
+    return plan;
+  }
+  if (@available(macOS 26.0, *)) {
     plan.rgb_size = gfx::Size(static_cast<int>(std::ceil(key.crop.width())),
                               static_cast<int>(std::ceil(key.crop.height())));
+    plan.needs_metalfx = plan.rgb_size != key.target;
+    return plan;
   }
-  plan.needs_metalfx = plan.vt_factor == 0 && plan.rgb_size != key.target;
-  return plan;
+  return std::nullopt;
 }
 
 void Upscaler::Forget() {
@@ -226,7 +243,7 @@ void Upscaler::Forget() {
 
 bool Upscaler::HoldsAnything() const {
   return kit_ || kit_requested_ || setup_worker_ || job_in_flight_ || cache_output_ ||
-         !outputs_.empty();
+         !outputs_.empty() || ase_failed_;
 }
 
 void Upscaler::CancelSetup() {
@@ -268,12 +285,16 @@ void Upscaler::TearDown() {
   output_size_ = gfx::Size();
   active_.reset();
   vt_failed_ = gfx::Size();
+  ase_failed_ = false;
   jobs_ = 0;
   misses_ = 0;
 }
 
 std::unique_ptr<VideoUpscaler> CreateVideoUpscaler(base::RepeatingClosure on_upscaled) {
   if (@available(macOS 26.0, *)) {
+    return std::make_unique<Upscaler>(std::move(on_upscaled));
+  }
+  if (AseAvailable()) {
     return std::make_unique<Upscaler>(std::move(on_upscaled));
   }
   return nullptr;

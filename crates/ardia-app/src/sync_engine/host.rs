@@ -78,6 +78,57 @@ impl MainThread for AppCoordinator {
         });
         true
     }
+
+    fn content_blocker_call(
+        &self,
+        profile: &ProfileId,
+        name: &str,
+        args: Value,
+        sender: std::sync::mpsc::SyncSender<Option<Value>>,
+    ) -> bool {
+        match name {
+            ardia_sync::host::CONTENT_BLOCKER_HIDDEN_FILTERS => {
+                let Some(read) = self.profile_user_filters(profile) else {
+                    return false;
+                };
+                self.spawn(async move {
+                    let _ = sender.send(read.await.ok());
+                });
+                true
+            }
+            ardia_sync::host::CONTENT_BLOCKER_SAVE_HIDDEN_FILTERS => {
+                let expected = args.get("expected").and_then(Value::as_str);
+                let text = args.get("text").and_then(Value::as_str);
+                let (Some(expected), Some(text)) = (expected, text) else {
+                    return false;
+                };
+                let Some(save) = self.save_profile_user_filters(profile, expected, text) else {
+                    return false;
+                };
+                let me = self.weak();
+                let profile = profile.clone();
+                self.spawn(async move {
+                    let outcome = match save.await {
+                        Ok(_) => {
+                            if let Some(me) = me.upgrade() {
+                                me.note_hidden_filters_changed(&profile);
+                                me.hidden_elements_changed_for_settings();
+                                me.refresh_content_blocker();
+                            }
+                            Some(Value::Bool(true))
+                        }
+                        Err(problem) => {
+                            log::debug!("hidden filters from sync weren't saved: {problem}");
+                            None
+                        }
+                    };
+                    let _ = sender.send(outcome);
+                });
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]

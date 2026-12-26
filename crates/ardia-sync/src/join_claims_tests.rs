@@ -194,7 +194,9 @@ fn every_profile_adapter_keyed_by_this_computers_ids_waits_until_the_scope_joins
     use super::adapters::pinned::{
         GROUP_LOOK, PIN_HOME, PIN_LETTERS, PIN_ORDER, PIN_ROW, TILE_FOLDER,
     };
-    use super::adapters::{self, BOOKMARK, DEVICE_TABS, HISTORY, SEND, extensions::EXTENSION};
+    use super::adapters::{
+        self, BOOKMARK, DEVICE_TABS, HISTORY, SEND, extensions::EXTENSION, hidden::HIDDEN,
+    };
     use ardia_state::actions::ProfilePatch;
     let local_ids = [
         "pin",
@@ -213,6 +215,7 @@ fn every_profile_adapter_keyed_by_this_computers_ids_waits_until_the_scope_joins
         EXTENSION,
         DEVICE_TABS,
         SEND,
+        HIDDEN,
     ];
     let (folder, a) = (tmp(), mac("pc-a"));
     a.engine.turn_on(&pstr(folder.path())).unwrap();

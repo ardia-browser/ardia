@@ -55,7 +55,7 @@ fn reset_monotonic() {
 fn advance_monotonic(ms: f64) {
     TEST_MONOTONIC_MS.with(|clock| clock.set(clock.get() + ms));
 }
-const ALL_SYNC_TYPES: [&str; 7] = [
+const ALL_SYNC_TYPES: [&str; 8] = [
     "settings",
     "pinned",
     "bookmarks",
@@ -63,6 +63,7 @@ const ALL_SYNC_TYPES: [&str; 7] = [
     "tabs",
     "passwords",
     "extensions",
+    "hiddenElements",
 ];
 
 #[derive(Default)]
@@ -1743,6 +1744,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         "send:",
         "pws:",
         "ext:",
+        "hid:",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -1767,6 +1769,7 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             "ext:".to_owned(),
             "h:".to_owned(),
             "pws:".to_owned(),
+            "hid:".to_owned(),
         ]),
         "every engine-backed adapter must wait when profile is closed"
     );
@@ -1897,6 +1900,10 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
             extension_key(&ext_id(15)),
             json!({ "on": true, "inc": false, "pin": false }),
         ),
+        (
+            super::adapters::hidden::rule_key("x.com##.fixture"),
+            json!("x.com##.fixture"),
+        ),
     ];
 
     let longest_prefix = |prefixes: &BTreeSet<String>, key: &str| -> Option<String> {
@@ -1968,6 +1975,25 @@ fn all_registered_sync_engine_adapters_are_enumerated_and_stay_o1() {
         })
         .unwrap();
 
+    struct HiddenFixtureStore(Mutex<String>);
+    impl super::adapters::hidden::HiddenStore for HiddenFixtureStore {
+        fn read(&self, _: &ProfileId) -> Option<String> {
+            Some(self.0.lock().clone())
+        }
+        fn save(&self, _: &ProfileId, expected: &str, text: &str) -> bool {
+            let mut stored = self.0.lock();
+            if stored.trim() != expected.trim() {
+                return false;
+            }
+            *stored = text.trim().to_owned();
+            true
+        }
+    }
+    a.engine
+        .memory
+        .lock()
+        .slot::<super::adapters::hidden::HiddenHook>(super::adapters::hidden::HOOK)
+        .0 = Some(Arc::new(HiddenFixtureStore(Mutex::new(String::new()))));
     let transport = MemoryTransport::default();
     let mut clock = Clock::new(&device, None);
     let now = || ardia_state::store::now_ms();

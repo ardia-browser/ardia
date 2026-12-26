@@ -1535,18 +1535,25 @@ impl AppCoordinator {
         let restoring = elements.len() as u64;
         let restored: Vec<HiddenElement> = elements.into_iter().filter(|e| !e.session).collect();
         self.spawn(async move {
-            if let Some(call) = call
-                && let Err(error) = call.await
-            {
-                ardia_telemetry::counts::count("hidden_element_write_failures");
-                log::warn!("hidden elements weren't restored: {error}");
-            } else {
+            let ok = match call {
+                None => true,
+                Some(call) => match call.await {
+                    Ok(_) => true,
+                    Err(error) => {
+                        ardia_telemetry::counts::count("hidden_element_write_failures");
+                        log::warn!("hidden elements weren't restored: {error}");
+                        false
+                    }
+                },
+            };
+            if ok {
                 ardia_telemetry::counts::add("hidden_elements_restored", restoring);
             }
             let Some(me) = me.upgrade() else {
                 return;
             };
-            if !restored.is_empty() {
+            if ok && !restored.is_empty() {
+                me.note_hidden_filters_changed(&current.profile_id);
                 me.reload_covered_tabs(&current.profile_id, &restored);
             }
             me.hidden_elements_changed_for_settings();
@@ -1617,6 +1624,7 @@ impl AppCoordinator {
         Some(async move {
             call.await?;
             if let Some(me) = me.upgrade() {
+                me.note_hidden_filters_changed(&profile);
                 me.reload_covered_tabs(&profile, &elements);
             }
             Ok(())
@@ -1830,12 +1838,17 @@ impl AppCoordinator {
         );
         let me = self.weak();
         let tab = tab.clone();
+        let changed = before.profile_id.clone();
         self.spawn(async move {
-            if let Err(error) = call.await {
+            let saved = call.await;
+            if let Err(error) = &saved {
                 ardia_telemetry::counts::count("hidden_element_write_failures");
                 log::warn!("the hidden element wasn't saved: {error}");
             }
             if let Some(me) = me.upgrade() {
+                if saved.is_ok() {
+                    me.note_hidden_filters_changed(&changed);
+                }
                 me.hidden_elements_changed_for_settings();
                 me.refresh_hidden_elements(&tab);
             }

@@ -44,9 +44,18 @@ pub trait MainThread: Send + Sync {
         args: Value,
         sender: std::sync::mpsc::SyncSender<Option<SecretValue>>,
     ) -> bool;
+    fn content_blocker_call(
+        &self,
+        profile: &ProfileId,
+        name: &str,
+        args: Value,
+        sender: std::sync::mpsc::SyncSender<Option<Value>>,
+    ) -> bool;
 }
 
 pub const ENGINE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CONTENT_BLOCKER_HIDDEN_FILTERS: &str = "hiddenFilters";
+pub const CONTENT_BLOCKER_SAVE_HIDDEN_FILTERS: &str = "saveHiddenFilters";
 pub const MAIN_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STALE_TRIES: usize = 6;
 pub const QUIT_CHECK: Duration = Duration::from_millis(20);
@@ -391,5 +400,24 @@ impl SyncHost {
 
     pub fn owed_a_write(&self, profile: &ProfileId, kind: &str) -> bool {
         self.open_writes.any(profile, kind)
+    }
+
+    pub fn content_blocker_call(
+        &self,
+        profile: &ProfileId,
+        name: &str,
+        args: Value,
+        timeout: Duration,
+    ) -> Option<Value> {
+        let profile = profile.clone();
+        let name = name.to_owned();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let started = self.on_main(MAIN_TIMEOUT, move |coordinator| {
+            coordinator.content_blocker_call(&profile, &name, args, sender)
+        })?;
+        if !started {
+            return None;
+        }
+        self.answer_unless_quitting(&receiver, timeout).flatten()
     }
 }

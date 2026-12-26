@@ -592,7 +592,7 @@ pub const METHODS: &[SocketMethod] = &[
         "sync.setType", true, Later(set_type) wait Some(ACKNOWLEDGED_ANSWER), "{status, types, profiles, …}",
         "Choose whether a kind of data syncs, as the checklist in Settings › General does",
         schema::obj(json!({
-            "type": schema::one_of(&["bookmarks", "history", "tabs", "pinned", "passwords", "extensions", "settings"], "The kind of data"),
+            "type": schema::one_of(&["bookmarks", "history", "tabs", "pinned", "passwords", "extensions", "hiddenElements", "settings"], "The kind of data"),
             "on": schema::bool("On or off")
         }), &["type", "on"])
     },

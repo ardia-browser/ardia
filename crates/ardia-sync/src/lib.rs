@@ -1168,6 +1168,11 @@ impl SyncEngine {
         true
     }
 
+    pub fn note_hidden_filters_changed(&self, profile: &ProfileId) {
+        adapters::hidden::note_changed(&self.memory, profile);
+        self.sync_now();
+    }
+
     pub fn run_cycle_now(&self, retiring: bool, force_passwords: bool) {
         self.exclusively(false, || {
             let _span = ardia_profile::span(ardia_profile::Span::SyncCycle);

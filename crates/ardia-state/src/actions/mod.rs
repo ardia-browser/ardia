@@ -36,6 +36,7 @@ mod group_moves;
 mod group_ops;
 mod layout_restore;
 mod library;
+mod little_links;
 mod move_tabs;
 mod new_tab_command;
 mod peek;
@@ -803,9 +804,7 @@ impl<'a> Tx<'a> {
                 place,
             } => self.move_group_to_profile(&group, &profile, background, place.as_ref()),
             Action::SplitTabs { tabs, orientation } => self.split_tabs(&tabs, orientation),
-            Action::OpenSplitPane { window, side, url } => {
-                self.open_split_pane(&window, side, url).map(|_| ())
-            }
+            Action::OpenSplitPane { window, side, url } => self.open_pane(&window, side, url),
             Action::SplitBeside { tab, side } => self.split_beside(&tab, side),
             Action::RemoveFromSplit { tab } => self.remove_from_split(tab),
             Action::Unsplit { split } => self.unsplit(split),

@@ -136,7 +136,7 @@ impl AppCoordinator {
         self.forget_pages_deleted_by(&action);
         self.forget_closed_pages_deleted_by(&action);
         if !self.holds_windows() {
-            return self.commit_action(action);
+            return self.commit_noting_tabs_behind_little(action);
         }
         let from_sync = FROM_SYNC.get();
         let (action, opens_held) = match action {
@@ -152,7 +152,7 @@ impl AppCoordinator {
             other => (other, false),
         };
         let before = self.store().snapshot();
-        let outcome = self.commit_action(action)?;
+        let outcome = self.commit_noting_tabs_behind_little(action)?;
         if opens_held && let Some(window) = outcome.window.clone() {
             self.held_windows.lock().insert(window);
         }

@@ -999,6 +999,101 @@ mod windows_host {
         inputs.borrow_mut().clear();
     }
 
+    fn page_hover_follows_the_pointer(
+        platform: &Rc<dyn Platform>,
+        (hwnd, page): (HWND, HWND),
+        crossings: &dyn Fn() -> Vec<Option<HoveredPage>>,
+        inside: [i32; 4],
+    ) {
+        let over = Some(HoveredPage::AtCursor);
+        let on_page: [i32; 2] = inside[..2].try_into().unwrap();
+        let raise = |window: HWND, on_top: HWND, more: SET_WINDOW_POS_FLAGS| unsafe {
+            let flags = SWP_NOMOVE | SWP_NOACTIVATE | more;
+            SetWindowPos(window, Some(on_top), 0, 0, 120, 120, flags).expect("a raised window")
+        };
+        let heard = || {
+            pump_for(Duration::from_millis(80));
+            crossings()
+        };
+        let show = |window: HWND, what: &str| {
+            raise(window, HWND_TOPMOST, SWP_SHOWWINDOW);
+            pointer_over(window, [20, 20], window, what);
+            let moved = client_lparam([20, 20]);
+            unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), moved) }.unwrap();
+        };
+        let away = || {
+            place_under_cursor(hwnd, [-300, -300]);
+        };
+        raise(hwnd, HWND_TOPMOST, SWP_NOSIZE);
+        away();
+        heard();
+
+        pointer_over(hwnd, on_page, page, "a page inside the window");
+        let moved = client_lparam(on_page);
+        for _ in 0..2 {
+            unsafe { PostMessageW(Some(page), WM_MOUSEMOVE, WPARAM(0), moved) }.unwrap();
+        }
+        assert_eq!(
+            heard(),
+            [over],
+            "GPUI hears once that a page has the pointer"
+        );
+        assert!(leave_tracked_for(page), "Windows reports when it leaves");
+        away();
+        assert_eq!(heard(), [None], "the page never asked for that report");
+
+        let popup = create_test_window(WS_POPUP, Some(hwnd));
+        let foreign = create_test_window(WS_POPUP, None);
+        show(
+            popup,
+            "a page in a window of its own, as the engine makes them",
+        );
+        assert_eq!(heard(), [over]);
+        show(foreign, "another window");
+        assert_eq!(
+            heard(),
+            [None],
+            "a window of the app that is no page ends it"
+        );
+
+        let (other, other_hwnd) = open_window(platform, 90);
+        let others = Rc::new(RefCell::new(Vec::new()));
+        other.on_input(Box::new({
+            let others = others.clone();
+            move |input| {
+                if let PlatformInput::NativeViewPointer(crossed) = input {
+                    others.borrow_mut().push(crossed.page);
+                }
+                DispatchEventResult::default()
+            }
+        }));
+        let other_popup = create_test_window(WS_POPUP, Some(other_hwnd));
+        show(popup, "the first window's page");
+        assert_eq!(heard(), [over]);
+        show(other_popup, "the second window's page");
+        assert_eq!(
+            heard(),
+            [None],
+            "the window the pointer came from hears it left"
+        );
+        assert_eq!(others.borrow_mut().split_off(0), [over]);
+        let late = LPARAM(0);
+        unsafe { PostMessageW(Some(popup), WM_MOUSELEAVE, WPARAM(0), late) }.unwrap();
+        assert_eq!(heard(), []);
+        assert_eq!(others.borrow().len(), 0, "a late leave ends no other hover");
+
+        for window in [other_popup, foreign, popup] {
+            unsafe { DestroyWindow(window) }.expect("the test's own window closes");
+        }
+        drop(other);
+        unsafe {
+            let flags = SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 40, 40, 0, 0, flags)
+                .expect("the test window goes back")
+        };
+        heard();
+    }
+
     fn place_under_cursor(window: HWND, client: [i32; 2]) -> Option<HWND> {
         let mut cursor = POINT::default();
         unsafe { GetCursorPos(&mut cursor) }.ok()?;
@@ -1185,68 +1280,7 @@ mod windows_host {
                 })
                 .collect::<Vec<_>>()
         };
-        let post = |window: HWND, message: u32, at: [i32; 2]| {
-            unsafe { PostMessageW(Some(window), message, WPARAM(0), client_lparam(at)) }.unwrap()
-        };
-        let at = inside[..2].try_into().unwrap();
-        pump_for(Duration::from_millis(50));
-        post(page, WM_MOUSELEAVE, [0, 0]);
-        pump_for(Duration::from_millis(50));
-        crossings();
-        let heard = || {
-            pump_for(Duration::from_millis(50));
-            crossings()
-        };
-        let over = Some(HoveredPage::AtCursor);
-        let popup = create_test_window(WS_POPUP, Some(hwnd));
-        let inner = create_test_window(WS_CHILD, Some(popup));
-        for (page, what) in [
-            (page, "a page inside the window"),
-            (
-                popup,
-                "a page in a window of its own, as the engine makes them",
-            ),
-            (inner, "a window inside such a page"),
-        ] {
-            post(page, WM_MOUSEMOVE, at);
-            post(page, WM_MOUSEMOVE, at);
-            assert_eq!(
-                heard(),
-                [over],
-                "GPUI hears once that the pointer is over {what}"
-            );
-            post(hwnd, WM_MOUSEMOVE, [5, 5]);
-            post(page, WM_MOUSELEAVE, [0, 0]);
-            assert_eq!(
-                heard(),
-                [None],
-                "and once that it is back on the window: {what}"
-            );
-            post(page, WM_MOUSEMOVE, at);
-            post(page, WM_MOUSELEAVE, [0, 0]);
-            assert_eq!(heard(), [over, None], "or that it left altogether: {what}");
-        }
-        post(page, WM_MOUSEMOVE, at);
-        post(popup, WM_MOUSEMOVE, at);
-        post(page, WM_MOUSELEAVE, [0, 0]);
-        assert_eq!(
-            heard(),
-            [over, over],
-            "a late leave doesn't end the hover of the next page"
-        );
-        post(popup, WM_MOUSELEAVE, [0, 0]);
-        assert_eq!(heard(), [None]);
-        let foreign = create_test_window(WS_POPUP, None);
-        post(foreign, WM_MOUSEMOVE, at);
-        assert_eq!(
-            heard(),
-            [],
-            "another window of the app is no page of this one"
-        );
-        unsafe {
-            DestroyWindow(popup).ok();
-            DestroyWindow(foreign).ok();
-        }
+        page_hover_follows_the_pointer(platform, (hwnd, page), &crossings, inside);
         page_messages();
 
         inputs.borrow_mut().clear();

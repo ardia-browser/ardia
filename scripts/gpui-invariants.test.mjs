@@ -7605,6 +7605,7 @@ test("Linux and Windows tell the window which page the pointer is over (#17098)"
   assert.match(production(read("third_party/gpui/gpui_windows/src/window.rs")), /crate::fast::page_pointer::watch\(\);/, "Windows: opening a window starts the message hook that sees them");
   assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /GetWindow\(root, GW_OWNER\)/, "Windows: a real page is a top-level window the app's window owns, not a child of it");
   assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /WM_MOUSEMOVE => moved_over\(message\.hwnd\),\s*WM_MOUSELEAVE => left\(message\.hwnd\),/);
+  assert.match(production(read("third_party/gpui/gpui_windows/src/fast/page_pointer.rs")), /if previous != window \{\s*tell\(previous, HWND::default\(\)\);\s*\}\s*if !window\.is_invalid\(\) \{\s*crate::fast::pointer_exit::track\(page, TME_LEAVE\);/, "Windows: a move to another window's page ends the first window's hover, and a page that never asked Windows for its leave still sends one");
   assert.match(production(read("third_party/gpui/gpui_windows/src/events.rs")), /fn handle_mouse_move_msg\([\s\S]{0,300}?self\.pointer_over_page\(HWND::default\(\)\);/, "Windows: a move over the window itself ends the page's hover before the move is dispatched");
   const handle = production(read("crates/ardia-ui/src/content/pane_handle.rs"));
   assert.match(handle, /NativeViewPointerEvent/, "a page there takes the mouse moves itself, so a hover watch that only hears MouseMoveEvent never fires over it");

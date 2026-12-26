@@ -6,6 +6,7 @@ use windows::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::{
         Controls::WM_MOUSELEAVE,
+        Input::KeyboardAndMouse::TME_LEAVE,
         WindowsAndMessaging::{
             CallNextHookEx, GA_ROOT, GW_OWNER, GetAncestor, GetClassNameW, GetWindow, HC_ACTION,
             MSG, PM_REMOVE, PostMessageW, SetWindowsHookExW, WH_GETMESSAGE, WM_MOUSEMOVE,
@@ -48,11 +49,18 @@ unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM
 }
 
 fn moved_over(page: HWND) {
-    if PAGE_AND_WINDOW.get().0 == page {
+    let (current, previous) = PAGE_AND_WINDOW.get();
+    if current == page {
         return;
     }
     let window = window_hosting(page).unwrap_or_default();
     PAGE_AND_WINDOW.set((page, window));
+    if previous != window {
+        tell(previous, HWND::default());
+    }
+    if !window.is_invalid() {
+        crate::fast::pointer_exit::track(page, TME_LEAVE);
+    }
     tell(window, page);
 }
 
@@ -65,18 +73,10 @@ fn left(page: HWND) {
 }
 
 fn tell(window: HWND, page: HWND) {
-    if window.is_invalid() {
-        return;
+    if !window.is_invalid() {
+        let page = WPARAM(page.0 as usize);
+        unsafe { PostMessageW(Some(window), WM_GPUI_PAGE_POINTER, page, LPARAM(0)) }.log_err();
     }
-    unsafe {
-        PostMessageW(
-            Some(window),
-            WM_GPUI_PAGE_POINTER,
-            WPARAM(page.0 as usize),
-            LPARAM(0),
-        )
-    }
-    .log_err();
 }
 
 fn window_hosting(page: HWND) -> Option<HWND> {

@@ -54,7 +54,9 @@ pub fn placed_origin(display: [f32; 4], size: [f32; 2]) -> [f32; 2] {
     let [left, top, width, height] = display;
     [
         left + ((width - size[0]) / 2.0).max(0.0),
-        top + (height * FROM_TOP - SHADOW_ROOM).max(0.0),
+        top + (height * FROM_TOP - SHADOW_ROOM)
+            .min(height - size[1])
+            .max(0.0),
     ]
 }
 

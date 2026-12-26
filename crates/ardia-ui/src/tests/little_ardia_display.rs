@@ -6,6 +6,7 @@ use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, WindowId,
 
 use super::support::{AnyWindow, Browser};
 use crate::keybindings::page_keyboard::set_page_keyboard_owner;
+use crate::little_search::{FROM_TOP, SHADOW_ROOM, placed_origin};
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
@@ -53,6 +54,16 @@ fn a_link_opens_little_ardia_on_the_display_with_the_pointer(cx: &mut TestAppCon
     assert_eq!(display, Some(second));
     assert_eq!(bounds.center(), second_display().center());
     assert!(bounds.size.width < second_display().size.width);
+}
+
+#[test]
+fn the_search_bar_stays_whole_on_a_short_display_and_keeps_its_place_on_a_tall_one() {
+    let bar = [1044., 663.];
+    let top = |height: f32| placed_origin([0., 100., 1280., height], bar)[1] - 100.;
+    assert_eq!(top(720.), 720. - 663.);
+    assert_eq!(top(600.), 0.);
+    let tall = 1080. * FROM_TOP - SHADOW_ROOM;
+    assert!((top(1080.) - tall).abs() < 0.01);
 }
 
 #[gpui::test]

@@ -175,7 +175,7 @@ pub fn open_little_ardia_window(
         .then(|| window::opening_display::OpeningDisplay::choose(target.from_link, cx))
         .flatten();
     let visible = display
-        .map(|display| display.visible.size)
+        .map(|display| display.bounds.size)
         .or_else(|| Some(cx.primary_display()?.bounds().size))
         .map_or([1512.0, 949.0], |size| {
             [f32::from(size.width), f32::from(size.height)]
@@ -187,10 +187,7 @@ pub fn open_little_ardia_window(
     }
     let display = display.filter(|_| !has_frame);
     let bounds = match display {
-        Some(display) => gpui::Bounds::centered_at(
-            display.visible.center(),
-            size(px(size_points[0]), px(size_points[1])),
-        ),
+        Some(display) => display.centered(size(px(size_points[0]), px(size_points[1]))),
         None => window::frame_bounds(little.frame.as_ref(), size_points, cx),
     };
     let mut options = window::window_options(window::WindowSpec {

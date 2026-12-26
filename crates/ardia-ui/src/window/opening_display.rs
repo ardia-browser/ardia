@@ -1,4 +1,4 @@
-use gpui::{App, Bounds, DisplayId, Pixels, Point, WindowOptions};
+use gpui::{App, Bounds, DisplayId, Pixels, Point, Size, WindowOptions};
 
 type Monitor = (Bounds<Pixels>, Bounds<Pixels>);
 
@@ -6,7 +6,7 @@ type Monitor = (Bounds<Pixels>, Bounds<Pixels>);
 pub struct OpeningDisplay {
     id: DisplayId,
     pub bounds: Bounds<Pixels>,
-    pub visible: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
     only: bool,
 }
 
@@ -23,6 +23,10 @@ impl OpeningDisplay {
             .map(|display| (display.id(), display.monitor_bounds()))
             .collect();
         among(&displays, at)
+    }
+
+    pub fn centered(self, size: Size<Pixels>) -> Bounds<Pixels> {
+        Bounds::centered_at(self.visible.center(), size.min(&self.visible.size))
     }
 
     pub fn place(self, options: &mut WindowOptions) {
@@ -46,10 +50,15 @@ fn among(
     (id, at): (DisplayId, Point<Pixels>),
 ) -> Option<OpeningDisplay> {
     let (_, monitors) = displays.iter().find(|(display, _)| *display == id)?;
-    let (bounds, visible) = monitors
+    let nearest = || {
+        monitors
+            .iter()
+            .min_by(|(a, _), (b, _)| away(a, at).total_cmp(&away(b, at)))
+    };
+    let &(bounds, visible) = monitors
         .iter()
-        .copied()
-        .min_by(|(a, _), (b, _)| away(a, at).total_cmp(&away(b, at)))?;
+        .find(|(bounds, _)| bounds.contains(&at))
+        .or_else(nearest)?;
     Some(OpeningDisplay {
         id,
         bounds,
@@ -97,6 +106,7 @@ mod tests {
             (&apart[..], left(), 10., first),
             (&apart, right(), 1700., second),
             (&shared, left(), 1599., first),
+            (&shared, left(), 1600., second),
             (&shared, left(), 1601., second),
             (&shared, left(), 9000., second),
             (&shared, left(), -50., first),
@@ -106,6 +116,18 @@ mod tests {
             assert_eq!(chosen.id, id);
             assert!(!chosen.only, "several monitors ask for their position");
         }
+    }
+
+    #[test]
+    fn a_window_is_centred_beside_the_bar_and_never_larger_than_the_room_there() {
+        let alone = [(left(), vec![monitor(0., 1600.)])];
+        let chosen = among(&alone, (left(), at(10.))).expect("a display");
+        let fits = chosen.centered(size(px(900.), px(640.)));
+        assert_eq!(
+            fits,
+            Bounds::new(point(px(350.), px(160.)), size(px(900.), px(640.)))
+        );
+        assert_eq!(chosen.centered(size(px(9000.), px(9000.))), chosen.visible);
     }
 
     #[test]

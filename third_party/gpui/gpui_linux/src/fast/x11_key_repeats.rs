@@ -327,9 +327,9 @@ mod tests {
                 assert_eq!(older_press, !late);
                 let in_another_window = KeyPressEvent {
                     event: 7,
-                    ..key(65, 100)
+                    ..key(65, 130)
                 };
-                waiting.wait(key(65, 100));
+                waiting.wait(key(65, 130));
                 assert_eq!(is_fake(&mut waiting, in_another_window, late), !late);
                 waiting.wait(key(65, 150));
                 assert!(is_fake(&mut waiting, key(65, 150), true));

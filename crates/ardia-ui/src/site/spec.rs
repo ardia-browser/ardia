@@ -189,7 +189,7 @@ fn rows(c: &Chrome, ui: &SiteUi, tab: &Tab, data: &SitePanel) -> Vec<RowSpec> {
     let engine_choice = c.host.offers_engine_choice();
     let webkit_page = engine_choice
         && ardia_state::engines::tab_engine(c.state, tab.id.as_str())
-            == ardia_state::model::PageEngine::Webkit;
+            != ardia_state::model::PageEngine::Chromium;
     let switchable = ardia_state::engines::switchable_engine(settings, url);
     let sound = site_sound(c, tab, data);
     let everywhere = settings.block_autoplay_everywhere;

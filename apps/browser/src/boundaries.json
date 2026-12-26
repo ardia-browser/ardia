@@ -1923,6 +1923,18 @@
       "detected": false
     },
     {
+      "id": "ladybird:hub-events",
+      "detected": false,
+      "source": "page",
+      "guard": "The macOS hub reader checks message lengths and endpoint IDs. New tabs require a source view, a matching live page generation and an HTTP or HTTPS site. The coordinator takes the window and profile from the source tab and skips history for private tabs.",
+      "checks": [
+        "crates/ardia-app/src/ladybird/mach_ipc.rs#fn parse_received_message",
+        "crates/ardia-app/src/ladybird/protocol.rs#pub fn decode_hub_message",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn on_ladybird_event",
+        "crates/ardia-app/src/ladybird/tabs.rs#fn note_ladybird_visit"
+      ]
+    },
+    {
       "id": "rust-webkit-handler:ardia-webkit/src/content_rules/scripts.rs",
       "source": "page",
       "guard": "The content blocker's cosmetic lookup (a reply handler in its own content world): lookup_request takes only a dictionary whose hostnames and entities are arrays of at most 64 and 256 strings of at most 255 UTF-16 units each, and anything missing, oversized or of another type gets no reply and never reaches CosmeticIndex::lookup; the reply holds only selectors from the installed lists",

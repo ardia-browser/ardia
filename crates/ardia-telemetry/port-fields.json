@@ -370,6 +370,7 @@
     "usage_counts.dropped_crx_refused": ".crx files dropped on a window that Ardia refused before installing: not a regular file, over 1 GB, or not copied",
     "usage_counts.dropped_crx_staging_reclaimed": "Leftover copies of dropped .crx files removed at launch, left by a quit before their install finished",
     "usage_counts.element_picks_not_unique": "Hide Element picks turned down because no hiding rule could find only the picked element (nothing was hidden)",
+    "usage_counts.engine_switches_to_ladybird": "Page engine switches to the experimental Ladybird engine",
     "usage_counts.engine_host_input_rejected": "Linux and Windows only: engine messages dropped unread because they were over the size limit, malformed, or named a tab with another window or profile; and app answers held back before they reached the engine because they answered a quit or download confirmation the engine had already ended, or a quit without naming its attempt",
     "usage_counts.engine_page_activations": "Times a page, a DevTools client or the ardia command asked the engine to bring a tab forward and the app switched to that tab and its window",
     "usage_counts.engine_unsupported_ops": "Linux and Windows only: DesktopEngine operations that encountered EngineError::Unsupported because the host runs API v1 or did not implement the requested op, including silent fallbacks, with zero URLs or PII",

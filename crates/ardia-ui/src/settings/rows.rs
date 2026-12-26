@@ -373,7 +373,10 @@ impl Row {
             When::TabHoverMenu => settings.show_tab_hover_menu,
             When::SyncOn => system.sync_on,
             When::AutomaticEngine => settings.engine_mode == EngineMode::Automatic,
-            When::WebKitInUse => settings.engine_mode != EngineMode::Chromium,
+            When::WebKitInUse => matches!(
+                settings.engine_mode,
+                EngineMode::Automatic | EngineMode::Webkit
+            ),
         }
     }
 }
@@ -674,7 +677,7 @@ pub const ROWS: &[Row] = &[
         .says("Ardia asks before doing any of these.")
         .keys("quit confirm cmd q last window exit warn before quitting close window warn before closing a window with multiple tabs close tab warn before closing last tab in a profile close group folder accidentally warn before closing a tab group warn before moving tabs between profiles warn last tab move tab"),
     row("general.engineMode", General, "Web engine", "Engine", Control::Custom(C::EngineMode))
-        .keys("engine mode only just chromium only webkit only safari automatic always webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
+        .keys("engine mode only just chromium only webkit only ladybird libweb experimental safari automatic always webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitOffered, ""),
     row("general.searchControlled", General, "Search", "An extension is controlling this setting", Control::Custom(C::SearchControlled))
         .says("To change your default search engine, disable the extension or manage its settings.")

@@ -1769,7 +1769,8 @@
    "enum": [
     "automatic",
     "chromium",
-    "webkit"
+    "webkit",
+    "ladybird"
    ]
   },
   "default": "automatic",
@@ -1783,7 +1784,8 @@
    "type": "string",
    "enum": [
     "chromium",
-    "webkit"
+    "webkit",
+    "ladybird"
    ]
   },
   "default": "chromium",
@@ -1798,7 +1800,8 @@
     "type": "string",
     "enum": [
      "chromium",
-     "webkit"
+     "webkit",
+     "ladybird"
     ]
    }
   },

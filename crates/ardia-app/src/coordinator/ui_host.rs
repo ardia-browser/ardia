@@ -87,7 +87,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn page_full_screen_takes_window(&self, tab_id: &TabId) -> bool {
-        !crate::webkit::page::has(tab_id)
+        !crate::webkit::page::has(tab_id) && !crate::ladybird::page::has(tab_id)
     }
 
     fn window_transitions(&self, window_id: &WindowId) -> u64 {
@@ -198,6 +198,9 @@ impl UiHost for AppCoordinator {
         match command {
             PageEngineCommand::OpenIn { tab, engine } => {
                 self.open_page_in_engine(&tab, engine, Some(Some(engine)), true);
+            }
+            PageEngineCommand::OpenOnce(tab, engine) => {
+                self.open_page_in_engine(&tab, engine, None, true)
             }
             PageEngineCommand::Toggle(tab) => self.toggle_engine_of(&tab),
             PageEngineCommand::Reset(tab) => {
@@ -1412,6 +1415,9 @@ impl UiHost for AppCoordinator {
         log::debug!("focusing the page of {tab_id}");
         if crate::webkit::page::has(&tab_id) {
             return crate::webkit::page::focus(&tab_id);
+        }
+        if crate::ladybird::page::has(&tab_id) {
+            return Some(crate::ladybird::page::focus(&tab_id));
         }
         self.with_engine_tab(&tab_id, "focus", |engine, id| engine.focus(id));
         None

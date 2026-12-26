@@ -4,6 +4,8 @@ mod applescript_main_thread;
 pub(super) mod common;
 #[path = "../hosted_input.rs"]
 mod hosted_input;
+#[path = "../ladybird_native.rs"]
+mod ladybird_native;
 #[path = "../native_popover_size.rs"]
 mod native_popover_size;
 #[path = "../native_windows.rs"]
@@ -27,6 +29,7 @@ pub(super) fn run() {
     match std::env::args().nth(1).as_deref() {
         Some("applescript_main_thread") => applescript_main_thread::run(),
         Some("hosted_input") => hosted_input::run(),
+        Some("ladybird_native") => ladybird_native::run(),
         Some("native_popover_size") => native_popover_size::run(),
         Some("native_windows") => native_windows::run(),
         Some("password_popover") => password_popover::run(),

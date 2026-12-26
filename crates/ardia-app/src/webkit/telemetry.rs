@@ -30,6 +30,7 @@ mod tests {
                 ..EngineSwap::default()
             },
         );
+        note_engine_swap(PageEngine::Ladybird, EngineSwap::default());
         note_cookies_carried(PageEngine::Webkit, 4);
         note_webkit_count("errorPageRetry");
         note_webkit_count("blockerStrictBlocked");
@@ -40,7 +41,8 @@ mod tests {
         let taken = take();
         assert_eq!(taken["engine_site_moves"], 1);
         assert_eq!(taken["engine_site_moves_opened_tabs"], 1);
-        assert_eq!(taken["engine_switches"], 2);
+        assert_eq!(taken["engine_switches"], 3);
+        assert_eq!(taken["engine_switches_to_ladybird"], 1);
         assert_eq!(taken["engine_switches_to_webkit"], 1);
         assert_eq!(taken["engine_switch_ms_total"], 420);
         assert_eq!(taken["engine_switch_ms_max"], 300);

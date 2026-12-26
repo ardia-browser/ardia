@@ -63,7 +63,10 @@ impl AppCoordinator {
             }
             HostCommand::GoBack(tab) => self.go_back(tab),
             HostCommand::GoForward(tab) => {
-                if self.hide_new_tab(&tab) || self.webkit_go_forward(&tab) {
+                if self.hide_new_tab(&tab)
+                    || self.webkit_go_forward(&tab)
+                    || self.ladybird_go_forward(&tab)
+                {
                     return;
                 }
                 self.with_engine_tab(&tab, "go forward", |engine, id| engine.go_forward(id));
@@ -73,7 +76,10 @@ impl AppCoordinator {
             HostCommand::StopLoading(tab) => {
                 self.bridge.lock().cancel_reload(&tab);
                 self.cancel_late_new_tab_page(&tab);
-                if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
+                if self.internal_page_of(&tab).is_some()
+                    || self.webkit_stop(&tab)
+                    || self.ladybird_stop(&tab)
+                {
                     return;
                 }
                 self.remember_first_load(&tab);
@@ -86,7 +92,9 @@ impl AppCoordinator {
             }
             HostCommand::ZoomStep(tab, direction) => {
                 let direction = direction.clamp(-1, 1);
-                if self.webkit_zoom_step(&tab, direction) {
+                if self.webkit_zoom_step(&tab, direction)
+                    || self.ladybird_zoom_step(&tab, direction)
+                {
                     return;
                 }
                 self.with_engine_tab(&tab, "zoom", |engine, id| engine.zoom_step(id, direction));
@@ -387,7 +395,7 @@ impl AppCoordinator {
         if self.show_new_tab_behind(&tab) {
             return;
         }
-        if self.webkit_go_back(&tab) {
+        if self.webkit_go_back(&tab) || self.ladybird_go_back(&tab) {
             return;
         }
         self.with_engine_tab(&tab, "go back", |engine, id| engine.go_back(id));
@@ -408,7 +416,7 @@ impl AppCoordinator {
             return;
         }
         self.note_reload(&tab);
-        if self.webkit_reload(&tab, ignore_cache) {
+        if self.webkit_reload(&tab, ignore_cache) || self.ladybird_reload(&tab, ignore_cache) {
             self.reload_accepted(&tab);
             return;
         }
@@ -473,7 +481,7 @@ impl AppCoordinator {
                 ..current
             },
         });
-        if self.webkit_find(&tab, &query, forward) {
+        if self.webkit_find(&tab, &query, forward) || self.ladybird_find(&tab, &query, forward) {
         } else if query.is_empty() {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         } else {
@@ -482,7 +490,7 @@ impl AppCoordinator {
     }
 
     fn stop_finding(&self, tab: TabId) {
-        if !self.webkit_stop_finding(&tab) {
+        if !self.webkit_stop_finding(&tab) && !self.ladybird_stop_finding(&tab) {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         }
         let stopped = Action::SetFind {

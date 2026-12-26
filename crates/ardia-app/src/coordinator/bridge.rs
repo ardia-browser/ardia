@@ -467,6 +467,7 @@ pub struct Bridge {
     pub tab_pictures: crate::tab_pictures::TabPictures,
     pub capture: crate::capture::Captures,
     pub webkit: crate::webkit::tabs::WebKitBook,
+    pub ladybird: crate::ladybird::tabs::LadybirdBook,
     pub lifecycle: crate::tab_lifecycle::LifecycleBook,
     pub typed_redirects: crate::typed_redirects::TypedRedirectWatch,
 }

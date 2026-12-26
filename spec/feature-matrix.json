@@ -139,6 +139,19 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "ladybird-embedding": {
+      "title": "Experimental Ladybird rendering in an Ardia tab",
+      "core": "ardia-app",
+      "macos": "implemented",
+      "windows": "not-applicable:ladybird-uses-mach-ipc-and-calayerhost",
+      "linux": "not-applicable:ladybird-uses-mach-ipc-and-calayerhost",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine",
+      "needs": [
+        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_LADYBIRD",
+        "stub:ardia-app.ladybird.page#stub::open"
+      ]
+    },
     "link-peek": {
       "title": "Link Peek overlay",
       "core": "platform-native",

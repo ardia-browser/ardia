@@ -895,6 +895,26 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
                 ))))
                 .entry(),
         );
+        use ardia_state::model::PageEngine;
+        let (id, title, engine) =
+            if ardia_state::engines::tab_engine(state, tab.id.as_str()) == PageEngine::Ladybird {
+                ("engineWebkit", "Open in WebKit", PageEngine::Webkit)
+            } else {
+                (
+                    "engineLadybird",
+                    "Open in Ladybird (Experimental)",
+                    PageEngine::Ladybird,
+                )
+            };
+        others.push(
+            MenuItem::new(id, title)
+                .icon(Icon::Globe)
+                .msg(Msg::Site(crate::site::SiteMsg::OpenOnce(
+                    tab.id.clone(),
+                    engine,
+                )))
+                .entry(),
+        );
     }
     others.extend(unread);
     if !others.is_empty() {

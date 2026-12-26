@@ -986,6 +986,9 @@ mod macos {
                     page::current_url(&web) == url && !unsafe { web.isLoading() }
                 }),
                 PageEngine::Chromium => !page::has(tab) && h.app.engine_tab(tab).is_some(),
+                PageEngine::Ladybird => {
+                    ardia_app::ladybird::page::page_url(tab).as_deref() == Some(url)
+                }
             };
             there && shown && h.app.queued_jobs() == 0
         })

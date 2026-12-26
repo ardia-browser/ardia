@@ -161,7 +161,8 @@ impl AppCoordinator {
             self.carry_zoom(tab, to, url);
             return futures::future::ready(None).boxed_local();
         }
-        let read = keep_scroll.then(|| self.evaluate_page(tab, SCROLL_POSITION));
+        let read = (keep_scroll && !crate::ladybird::page::has(tab))
+            .then(|| self.evaluate_page(tab, SCROLL_POSITION));
         let consent = ardia_telemetry::counts::consent_in_scope();
         let me = Arc::clone(self);
         let tab = tab.clone();
@@ -258,6 +259,13 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn finish_swap_if_waiting(&self, tab: &TabId) {
+        let id = with_swaps(|swaps| swaps.live.get(tab).map(|s| s.id));
+        if let Some(id) = id {
+            self.finish_swap(tab, id, false);
+        }
+    }
+
     pub(crate) fn finish_swap(&self, tab: &TabId, id: u64, timed_out: bool) {
         let taken = with_swaps(|swaps| {
             if swaps.live.get(tab).is_some_and(|s| s.id == id) {
@@ -312,11 +320,17 @@ impl AppCoordinator {
             }
             swap.watching = true;
             swap.visible = visible;
-            Some((swap.id, swap.scroll, swap.consent.clone()))
+            Some((swap.id, swap.to, swap.scroll, swap.consent.clone()))
         });
-        let Some((id, scroll, consent)) = started else {
+        let Some((id, to, scroll, consent)) = started else {
             return;
         };
+        if to == PageEngine::Ladybird {
+            if !visible {
+                self.finish_swap(tab, id, false);
+            }
+            return;
+        }
         if !visible && scroll.is_none() {
             self.finish_swap(tab, id, false);
             return;

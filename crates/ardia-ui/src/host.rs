@@ -78,6 +78,7 @@ pub enum UpdateCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageEngineCommand {
+    OpenOnce(TabId, ardia_state::model::PageEngine),
     OpenIn {
         tab: TabId,
         engine: ardia_state::model::PageEngine,

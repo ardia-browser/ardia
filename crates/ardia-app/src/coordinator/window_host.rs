@@ -367,7 +367,7 @@ impl AppCoordinator {
     pub fn tab_views(&self, tab: &TabId) -> Option<HostTabView> {
         let state = self.store.snapshot();
         state.tab(tab.as_str())?;
-        if let Some(views) = self.webkit_views(tab) {
+        if let Some(views) = self.webkit_views(tab).or_else(|| self.ladybird_views(tab)) {
             return Some(views);
         }
         let empty = HostTabView {

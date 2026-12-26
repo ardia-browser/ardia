@@ -380,7 +380,7 @@ impl AppCoordinator {
             return false;
         }
         let engine = tab_engine(state, tab.as_str());
-        if engine == PageEngine::Chromium {
+        if engine != PageEngine::Webkit {
             if page::has(tab) {
                 self.close_webkit_page(tab);
             }
@@ -587,8 +587,16 @@ impl AppCoordinator {
         };
         let target = engines::typed_navigation_engine(&state, listed, url);
         let current = tab_engine(&state, tab.as_str());
-        let live = page::has(tab) || self.engine_tab(tab).is_some();
-        if target != current || (live && (target == PageEngine::Webkit) != page::has(tab)) {
+        let has_webkit = page::has(tab);
+        let has_ladybird = crate::ladybird::page::has(tab);
+        let has_chromium = self.engine_tab(tab).is_some();
+        let live = has_webkit || has_ladybird || has_chromium;
+        let matches_live = match target {
+            PageEngine::Chromium => has_chromium && !has_webkit && !has_ladybird,
+            PageEngine::Webkit => has_webkit && !has_ladybird && !has_chromium,
+            PageEngine::Ladybird => has_ladybird && !has_webkit && !has_chromium,
+        };
+        if target != current || (live && !matches_live) {
             if target != current {
                 self.forget_page_made_tab(tab);
             }
@@ -600,11 +608,15 @@ impl AppCoordinator {
             self.mark_dirty();
             return true;
         }
-        if page::has(tab) {
+        if has_webkit {
             page::load(tab, url);
             return true;
         }
-        if target == PageEngine::Webkit {
+        if has_ladybird {
+            crate::ladybird::page::load(tab, url);
+            return true;
+        }
+        if target != PageEngine::Chromium {
             self.mark_dirty();
             return true;
         }
@@ -615,6 +627,9 @@ impl AppCoordinator {
         self.retire_for_swap(tab);
         if page::has(tab) {
             self.close_webkit_page(tab);
+        }
+        if crate::ladybird::page::has(tab) {
+            self.close_ladybird_page(tab);
         }
         if let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) {
             self.retire_engine_tab(tab, engine_tab, &engine);
@@ -1786,7 +1801,8 @@ impl AppCoordinator {
         let reachable =
             can_switch_engine(&url) || (engine == PageEngine::Chromium && web_store_page(&url));
         let forced = mode_engine_for(&state, listed, &url);
-        if !reachable
+        if (engine == PageEngine::Ladybird && !self.check_ladybird(&state))
+            || !reachable
             || forced.is_some_and(|forced| forced != engine)
             || routed.as_ref().is_some_and(|routed| !routed(self, &url))
         {
@@ -2034,6 +2050,10 @@ impl AppCoordinator {
     ) -> HashMap<(ProfileId, String, PageEngine), ModeCarry> {
         let mut groups = HashMap::new();
         for (id, to, url) in moving {
+            if *to == PageEngine::Ladybird || tab_engine(state, id.as_str()) == PageEngine::Ladybird
+            {
+                continue;
+            }
             let tab = &state.tabs[id];
             let Some(origin) = site_of(url).filter(|_| !tab.is_incognito()) else {
                 continue;
@@ -2092,6 +2112,9 @@ impl AppCoordinator {
 
     pub fn change_engine_mode(&self, mode: EngineMode) {
         let before = self.store().snapshot();
+        if mode == EngineMode::Ladybird && !self.check_ladybird(&before) {
+            return;
+        }
         if self.bridge.lock().webkit.mode_pending.is_some() || before.settings.engine_mode == mode {
             return;
         }
@@ -2183,7 +2206,7 @@ impl AppCoordinator {
                 let moving = mode_moves(&current, mode);
                 if me.carries_site_data() {
                     me.carry_mode_pages(&current, &moving, &checked).await;
-                    if std::mem::take(&mut carry_recent) {
+                    if std::mem::take(&mut carry_recent) && mode != EngineMode::Ladybird {
                         let to = if mode == EngineMode::Webkit {
                             PageEngine::Webkit
                         } else {

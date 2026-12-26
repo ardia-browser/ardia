@@ -25,6 +25,7 @@ impl EngineTimes {
         match engine {
             PageEngine::Chromium => self.chromium,
             PageEngine::Webkit => self.webkit,
+            PageEngine::Ladybird => None,
         }
     }
 
@@ -32,6 +33,7 @@ impl EngineTimes {
         match engine {
             PageEngine::Chromium => self.chromium = Some(at),
             PageEngine::Webkit => self.webkit = Some(at),
+            PageEngine::Ladybird => {}
         }
     }
 }
@@ -370,4 +372,16 @@ pub fn read_ledger(text: &str) -> Ledger {
 
 pub fn ledger_json(ledger: &Ledger) -> String {
     json!({ "profiles": ledger, "version": DOC_VERSION }).to_string()
+}
+
+#[test]
+fn ladybird_does_not_share_site_data_timestamps() {
+    let mut times = EngineTimes::default();
+    times.set(PageEngine::Chromium, 1.0);
+    times.set(PageEngine::Webkit, 2.0);
+    times.set(PageEngine::Ladybird, 3.0);
+
+    assert_eq!(times.get(PageEngine::Ladybird), None);
+    assert_eq!(times.get(PageEngine::Chromium), Some(1.0));
+    assert_eq!(times.get(PageEngine::Webkit), Some(2.0));
 }

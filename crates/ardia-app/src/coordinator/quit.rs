@@ -426,6 +426,7 @@ impl AppCoordinator {
         self.shutting_down.store(true, Ordering::Release);
         self.invalidate_autoplay();
         crate::webkit::page::flush_history();
+        crate::ladybird::page::shutdown_all();
     }
 
     pub(crate) fn engine_quit_unanswered(&self, attempt: Option<&str>) {

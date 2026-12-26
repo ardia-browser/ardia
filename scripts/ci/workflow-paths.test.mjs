@@ -1517,6 +1517,27 @@ test("Linux GPUI consumers wait only for their own architecture's build", () => 
   }
 });
 
+test("only the fast arm64 build runs the compiler frontend on threads, and its dependencies never see the unstable flag", (t) => {
+  const { env, run } = YAML.parse(workflow("linux.yml")).jobs["gpui-arm64"].steps.find((step) => step.id === "build");
+  assert.equal(env.RUSTC_BOOTSTRAP, undefined);
+  assert.doesNotMatch(workflow("linux.yml"), /RUSTC_BOOTSTRAP|RUSTC_WRAPPER/, "an exported RUSTC_BOOTSTRAP recompiles every dependency");
+  const [app] = run.match(/app_target="\$STICKY_ROOT\/target"\n[\s\S]*?(?=printf '%s\\n' "\$app_lib")/) ?? [];
+  assert.ok(app, "the build step compiles the app");
+  const wrapper = (FAST_CI, CPU, RELEASE_MODE) => {
+    const dir = mkdtempSync(join(tmpdir(), "linux-threads-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(join(dir, "scripts/linux"), { recursive: true });
+    writeFileSync(join(dir, "scripts/linux/build-gpui.sh"), '#!/bin/sh\necho "${RUSTC_WORKSPACE_WRAPPER:-none}"\n', { mode: 0o755 });
+    const result = spawnSync("bash", ["-euc", `${app}\nbasename "$app_lib"`], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, STICKY_ROOT: dir, FAST_CI, CPU, RELEASE_MODE } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  assert.equal(wrapper("1", "arm64", "false"), "rustc-threads.sh");
+  for (const other of [["1", "x64", "false"], ["0", "arm64", "false"], ["0", "arm64", "true"]]) assert.equal(wrapper(...other), "none", other.join());
+  const compiler = spawnSync(join(REPO, "scripts/linux/rustc-threads.sh"), ["sh", "-c", 'echo "$RUSTC_BOOTSTRAP $*"', "rustc", "--crate-name", "ardia_ui"], { encoding: "utf8" });
+  assert.equal(compiler.stdout.trim(), "1 --crate-name ardia_ui -Zthreads=8");
+});
+
 test("the arm64 verify runners take only the binaries of the build beside them and stop when it fails", (t) => {
   const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify-arm64"];
   const at = (match) => steps.findIndex(match);

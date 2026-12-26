@@ -103,7 +103,10 @@ beside the build and ends before verification does.
 `gpui-verify-arm64` starts with `gpui-arm64` instead of after it: it installs packages and fetches the engine while the app
 compiles, then waits for that build's upload. The arm64 build runs only when its engine table changes, so its verify caches are
 usually cold and the overlap hides them. `gpui-verify` (x64) runs far more often and still starts after its build, because two
-idle 8-vCPU runners would cost more than they save there.
+idle 8-vCPU runners would cost more than they save there. The fast arm64 build also runs the compiler frontend
+on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
+seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
+recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.
 
 `deploy.yml` builds the docs and dashboard on the runner, in the same pinned Alpine image production uses, and sends
 Hexclave a Dockerfile and one `app.tar` (#16292). Hexclave's own builder has one worker and a slow disk: there the docs' npm installs

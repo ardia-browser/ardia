@@ -130,11 +130,12 @@ const PULL_FIELDS = `
   commits(last: 1) { nodes { commit { oid ${SUITE_FIELDS} statusCheckRollup { contexts(first: ${CONTEXT_PAGE}, after: $after) { ${CONTEXT_FIELDS} } } } } }
   tail: commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(last: ${CONTEXT_PAGE}) { totalCount ${CONTEXT_FIELDS} } } } } }`;
 
+const BUDGET_FIELDS = "rateLimit { remaining resetAt }";
+
 const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  ${BUDGET_FIELDS}
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PULL_FIELDS} } }
 }`;
-
-const BUDGET_FIELDS = "rateLimit { remaining resetAt }";
 
 const QUEUE_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
   ${BUDGET_FIELDS}
@@ -163,22 +164,26 @@ const LIST_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
 
 function pullsQuery(numbers) {
   const fields = numbers.map((number) => `p${number}: pullRequest(number: ${number}) { ${PULL_FIELDS} }`);
-  return `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
+  return `query($owner: String!, $name: String!, $after: String) { ${BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
 }
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  ${BUDGET_FIELDS}
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid files(first: ${FILE_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { path } } } }
 }`;
 
 const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  ${BUDGET_FIELDS}
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid reviewThreads(first: ${THREAD_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved comments(first: 1) { nodes { author { __typename login } } } } } } }
 }`;
 
 const PULL_REVISIONS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  ${BUDGET_FIELDS}
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid } }
 }`;
 
 const HEAD_PULLS_QUERY = `query($owner: String!, $name: String!, $sha: GitObjectID!) {
+  ${BUDGET_FIELDS}
   repository(owner: $owner, name: $name) {
     object(oid: $sha) { ... on Commit { associatedPullRequests(first: 50) { nodes { number state headRefOid } } } }
   }
@@ -186,6 +191,7 @@ const HEAD_PULLS_QUERY = `query($owner: String!, $name: String!, $sha: GitObject
 
 const IP_ALLOW_LIST = /\bIP allow list enabled\b/;
 const IP_ALLOW_LIST_TOLERANT = Symbol("ipAllowListTolerant");
+const BUDGET = Symbol("budget");
 const HIDDEN_PATHS_SHOWN = 5;
 const HIDDEN_FILES = "GitHub hid some of its changed files";
 
@@ -216,6 +222,19 @@ function tolerateIpAllowList(github, warn) {
     }
   };
   return tolerant;
+}
+
+function watchBudget(github) {
+  if (github[BUDGET]) return github;
+  const watched = Object.create(github);
+  const budget = { remaining: Infinity, resetAt: "" };
+  watched[BUDGET] = budget;
+  watched.graphql = async (query, variables) => {
+    const data = await github.graphql(query, variables);
+    if (data && data.rateLimit && data.rateLimit.remaining < budget.remaining) Object.assign(budget, data.rateLimit);
+    return data;
+  };
+  return watched;
 }
 
 function normalizeContext(node) {
@@ -380,7 +399,7 @@ function issueFacts(node) {
 
 function issueQuery(numbers) {
   const fields = numbers.map((number, index) => `i${index}: issueOrPullRequest(number: ${number}) { __typename }`);
-  return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
+  return `query($owner: String!, $name: String!) { ${BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
 }
 
 async function readIssueKinds(github, repo, numbers) {
@@ -1021,7 +1040,7 @@ async function resolveCodeRabbit(github, repo, pull) {
   let allUnresolved = pull.coderabbit.unnamed ? 0 : pull.coderabbit.allUnresolved || 0;
   const seen = new Set([after]);
   try {
-    for (let page = 1; page < THREAD_PAGES; page += 1) {
+    for (let page = pull.coderabbit.unnamed ? 0 : 1; page < THREAD_PAGES; page += 1) {
       const data = await github.graphql(THREADS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number, after });
       const node = data && data.repository && data.repository.pullRequest;
       const threads = node && node.reviewThreads;
@@ -1405,14 +1424,23 @@ function pullRequestsOf(data) {
   return connection;
 }
 
-function limitResetAt(error) {
-  const limited = ((error && error.errors) || []).some((item) => item && (item.type === "RATE_LIMIT" || item.type === "RATE_LIMITED"));
-  return limited ? Number(error.headers && error.headers["x-ratelimit-reset"]) * 1000 || 0 : 0;
+function limitResetAt(error, now = Date.now()) {
+  if (!error) return 0;
+  const response = error.response || {};
+  const headers = response.headers || error.headers || {};
+  const usedUp = Number(headers["x-ratelimit-remaining"] ?? NaN) === 0;
+  const retryAfter = Number(headers["retry-after"] ?? NaN);
+  const refused = [403, 429].includes(error.status) && (/rate limit|abuse detection/i.test(error.message) || usedUp || retryAfter >= 0);
+  const limited = (error.errors || response.errors || []).some((item) => item && (item.type === "RATE_LIMIT" || item.type === "RATE_LIMITED"));
+  if (!refused && !limited) return 0;
+  if (retryAfter >= 0) return now + retryAfter * 1000;
+  const reset = Number(headers["x-ratelimit-reset"] ?? NaN) * 1000;
+  return (usedUp || limited) && reset > 0 ? reset : now + PASS_EVERY_MS;
 }
 
 function readInFull(pull) {
   const facts = [pull.issue, pull.visual, pull.uiSurface];
-  return pull.complete && pull.labelsComplete && pull.suitesComplete && facts.every((fact) => fact && fact.state !== "unknown") && Boolean(pull.coderabbit && pull.coderabbit.complete);
+  return pull.complete && pull.labelsComplete && pull.suitesComplete && facts.every((fact) => fact && fact.state !== "unknown") && Boolean(pull.codex && pull.codex.complete && pull.coderabbit && pull.coderabbit.complete);
 }
 
 async function readBatch(github, repo, numbers, core) {
@@ -1427,10 +1455,13 @@ async function readBatch(github, repo, numbers, core) {
 }
 
 async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP_DAYS * DAY_MS, autoMerge = true, write, issueCache = new Map(), visualCache = new Map(), uiSurfaceCache = new Map(), judged = new Map() }) {
+  github = watchBudget(github);
+  const budget = github[BUDGET];
+  budget.remaining = Infinity;
+  const low = () => budget.remaining < BUDGET_RESERVE;
   const changed = [];
   const failed = [];
   let waiting = false;
-  let budget = null;
   const byHead = new Map();
   const prints = new Map();
   const add = (node) => {
@@ -1439,10 +1470,8 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
   };
   const collect = async (query, take) => {
     let cursor = null;
-    for (let page = 0; page < 50; page += 1) {
-      const data = await github.graphql(query, { owner: repo.owner, name: repo.repo, cursor });
-      const connection = pullRequestsOf(data);
-      budget = data.rateLimit || budget;
+    for (let page = 0; page < 50 && !low(); page += 1) {
+      const connection = pullRequestsOf(await github.graphql(query, { owner: repo.owner, name: repo.repo, cursor }));
       for (const node of connection.nodes) if (node && take(node) === false) return;
       if (!connection.pageInfo.hasNextPage) return;
       cursor = connection.pageInfo.endCursor;
@@ -1456,7 +1485,6 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
     if (Date.parse(node.updatedAt) >= since || (autoMerge && node.autoMergeRequest)) add(node);
     else return autoMerge;
   });
-  if (budget && budget.remaining < BUDGET_RESERVE) return { changed, waiting: true, resumeAt: Date.parse(budget.resetAt) || now + PASS_EVERY_MS };
 
   const unchanged = async (number, node) => {
     judged.delete(number);
@@ -1483,6 +1511,7 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
       if (plan && plan.status === "in_progress") waiting = true;
       if (!plan || plan.action !== "none") changed.push(sha);
     } catch (error) {
+      if (limitResetAt(error)) throw error;
       failed.push(`#${numbers.join(",")}: ${error.message}`);
     }
   };
@@ -1493,16 +1522,22 @@ async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP
     if (last && last.print === prints.get(numbers[0]) && now - last.at < REREAD_MS) waiting = waiting || last.pending;
     else heads.push([sha, numbers]);
   }
-  for (let start = 0; start < heads.length; start += PULL_BATCH * BATCHES_AT_ONCE) {
+  let paused = low();
+  for (let start = 0; start < heads.length && !paused; start += PULL_BATCH * BATCHES_AT_ONCE) {
     const group = heads.slice(start, start + PULL_BATCH * BATCHES_AT_ONCE);
     const alone = group.filter(([, numbers]) => numbers.length === 1).map(([, [number]]) => number);
     const batches = [];
     for (let at = 0; at < alone.length; at += PULL_BATCH) batches.push(readBatch(github, repo, alone.slice(at, at + PULL_BATCH), core));
     const nodes = new Map((await Promise.all(batches)).flat().map((node) => [node.number, node]));
-    for (const [sha, numbers] of group) await judge(sha, numbers, nodes.get(numbers[0]));
+    for (const [sha, numbers] of group) {
+      paused = low();
+      if (paused) break;
+      await judge(sha, numbers, nodes.get(numbers[0]));
+    }
   }
-  if (failed.length) throw new Error(`The sweep couldn't check ${failed.length} head(s): ${failed.join("; ")}`);
-  return { changed, waiting };
+  const resumeAt = paused ? Date.parse(budget.resetAt) || now + PASS_EVERY_MS : 0;
+  if (failed.length) throw Object.assign(new Error(`The sweep couldn't check ${failed.length} head(s): ${failed.join("; ")}`), { resumeAt });
+  return paused ? { changed, waiting: true, resumeAt } : { changed, waiting };
 }
 
 function endRunAfter(ms) {
@@ -1514,7 +1549,7 @@ function endRunAfter(ms) {
 }
 
 async function serve({ github, context, core, sha = "", numbers = "", watchdog = endRunAfter, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
-  github = tolerateIpAllowList(github, (message) => core && core.warning(message));
+  github = watchBudget(tolerateIpAllowList(github, (message) => core && core.warning(message)));
   let stop = null;
   const arm = () => {
     if (stop) stop();
@@ -1563,7 +1598,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
       }
     } catch (error) {
       failure = error;
-      resumeAt = limitResetAt(error);
+      resumeAt = error.resumeAt || limitResetAt(error, now());
       if (core) core.warning(error.message);
     } finally {
       disarm();
@@ -1571,7 +1606,7 @@ async function serve({ github, context, core, sha = "", numbers = "", watchdog =
     const age = now() - started;
     if (age >= PASS_LIMIT_MS || (settled && age >= PASS_EVERY_MS)) break;
     const pause = Math.max(PASS_EVERY_MS, resumeAt - now());
-    if (resumeAt && core) core.warning(`GitHub's GraphQL budget for this repository is nearly used up, so the gate leaves the rest to other checks until ${new Date(resumeAt).toISOString().slice(11, 16)} UTC`);
+    if (resumeAt && core) core.warning(`GitHub's API budget for this repository is nearly used up, so the gate leaves the rest to other checks until ${new Date(resumeAt).toISOString().slice(11, 16)} UTC`);
     if (age + pause > PASS_LIMIT_MS) break;
     await sleep(pause);
   }
@@ -1709,6 +1744,7 @@ module.exports = {
   readPullContexts,
   openPullsAtHead,
   gateHead,
+  limitResetAt,
   sweep,
   serve,
   labels,

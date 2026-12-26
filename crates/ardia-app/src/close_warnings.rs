@@ -27,6 +27,7 @@ pub const QUIT_ASK_AGAIN: &str = "Don't ask again";
 pub const MOVE_ASK_AGAIN: &str = "Don't warn me again";
 pub const MOVE_MESSAGE: &str = "Moving tabs between profiles could result in some data being lost.";
 pub const CANCEL: &str = "Cancel";
+const COMES_BACK: &str = " brings it back.";
 
 pub(crate) fn quit_question_tag(attempt: u64) -> String {
     format!("quit-question-{attempt}")
@@ -337,7 +338,7 @@ fn group_warning(state: &BrowserState, next: &BrowserState, group: &str) -> Opti
     if newest(next) != newest(state)
         && let Some(way) = group_way_back(state)
     {
-        message.push_str(&format!(" {way} brings it back."));
+        message.push_str(&format!(" {way}{COMES_BACK}"));
     }
     Some(Warning {
         kind: WarningKind::ClosingTabGroup,
@@ -441,6 +442,7 @@ fn question_before(
         Some(asked) => {
             membership::has_unnamed(&asked.closing, &fresh.closing)
                 || membership::has_unnamed(&asked.downloads, &running)
+                || (asked.message.contains(COMES_BACK) && !fresh.message.contains(COMES_BACK))
         }
     };
     ask.then(|| needed::over_downloads(fresh, running))
@@ -1012,6 +1014,33 @@ mod tests {
             w.act(close);
             assert_eq!(w.state.closed.groups.len(), 1 + usize::from(kept));
         }
+    }
+
+    #[test]
+    fn a_group_that_lost_its_way_back_is_asked_about_again() {
+        let mut w = World::new();
+        let window = w.window(&["", "https://a.example"]);
+        let tabs = w.tabs(&window);
+        let group = w.act(Action::CreateGroup {
+            tabs: tabs.clone(),
+            name: "Work".into(),
+        });
+        let close = Action::CloseGroup {
+            group: group.group.expect("group"),
+        };
+        let again = |w: &World, asked: &Warning| {
+            question_before(&w.state, &w.ids, &close, Some(asked), false)
+        };
+        let asked = w.warning(&close).expect("groups ask");
+        assert!(asked.message.contains(COMES_BACK), "{}", asked.message);
+        assert_eq!(again(&w, &asked), None);
+        w.act(Action::CloseTabs {
+            tabs: vec![tabs[1].clone()],
+            last_closes_window: false,
+        });
+        let fresh = again(&w, &asked).expect("the promise no longer holds");
+        assert_eq!(fresh.message, "This group's 1 tab closes with it.");
+        assert_eq!(again(&w, &fresh), None);
     }
 
     #[test]

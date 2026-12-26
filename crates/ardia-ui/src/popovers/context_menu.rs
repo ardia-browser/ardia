@@ -2646,19 +2646,21 @@ mod menu_window_tests {
         entries
             .iter()
             .filter_map(|entry| match entry {
-                MenuEntry::Item(item) => Some((&item.key, &item.title, item.verbatim)),
-                MenuEntry::Submenu(sub) => Some((&sub.key, &sub.title, sub.verbatim)),
+                MenuEntry::Item(item) => Some((entry, &item.key, &item.title, item.verbatim)),
+                MenuEntry::Submenu(sub) => Some((entry, &sub.key, &sub.title, sub.verbatim)),
                 MenuEntry::Header(_) | MenuEntry::Separator => None,
             })
-            .filter(|(key, title, verbatim)| {
+            .filter(|(entry, key, title, verbatim)| {
                 let row =
                     browser.drawn(cx, crate::tests::support::leak(format!("menu-{key}:title")));
-                let menu = browser.update(cx, |_, window, _| level_width(entries, 1000.0, window));
-                let needs =
-                    browser.update(cx, |_, window, _| title_width(title, *verbatim, window));
-                f32::from(row.size.width) < needs && menu < 320.0
+                let alone = std::slice::from_ref(*entry);
+                let (needs, fits) = browser.update(cx, |_, window, _| {
+                    let fits = level_width(alone, 1000.0, window) < 320.0;
+                    (title_width(title, *verbatim, window), fits)
+                });
+                f32::from(row.size.width) < needs && fits
             })
-            .map(|(_, title, _)| title.clone())
+            .map(|(_, _, title, _)| title.clone())
             .collect()
     }
 

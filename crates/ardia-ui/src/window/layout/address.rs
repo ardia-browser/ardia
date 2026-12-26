@@ -59,6 +59,7 @@ impl ToolbarPlace {
 impl ChromeLayout {
     pub fn sidebar_shows_address(&self) -> bool {
         self.layout == EffectiveLayout::ArcSidebar
+            || (self.morph.active && self.morph.sidebar_layout == EffectiveLayout::ArcSidebar)
     }
 
     pub fn toolbarless(&self) -> bool {

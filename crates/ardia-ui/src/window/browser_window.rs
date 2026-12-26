@@ -51,6 +51,7 @@ use crate::window::backdrop::BackdropDriver;
 use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::close_question::CloseQuestion;
 use crate::window::layout::{ChromeLayout, FloatMorph, LayoutInput, Rect, chrome_layout_morphing};
+use crate::window::layout_morph::LayoutMorph;
 use crate::window::motion::{DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::overlay_layers::{MODAL_PRIORITY, POPOVER_PRIORITY};
@@ -177,8 +178,9 @@ pub struct BrowserWindowView {
     pub(crate) backdrop: BackdropDriver,
     pub(crate) ui: ChromeUi,
     pub(crate) dock: Motion,
+    pub(crate) layout_morph: LayoutMorph,
     pub(super) dock_slide: Option<super::dock_motion::DockSlide>,
-    slide_frames: Option<crate::window::slide_frames::SlideFrames>,
+    pub(super) slide_frames: Option<crate::window::slide_frames::SlideFrames>,
     pub(crate) peek: Motion,
     pub(crate) float_morph: Motion,
     pub(crate) float_peek: Motion,
@@ -564,7 +566,11 @@ impl BrowserWindowView {
             cx,
             Self::on_host_data,
         );
-        let shown = state.sidebar_shown(window_id.as_str());
+        let (shown, initial_layout, initial_trailing) = (
+            state.sidebar_shown(window_id.as_str()),
+            state.effective_layout(window_id.as_str()),
+            state.sidebar_side(window_id.as_str()) == ardia_state::model::SidebarSide::Right,
+        );
         let profile = state
             .window(window_id.as_str())
             .map(|w| w.profile_id.clone())
@@ -606,6 +612,7 @@ impl BrowserWindowView {
             backdrop: BackdropDriver::default(),
             ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
+            layout_morph: LayoutMorph::at(initial_layout, initial_trailing),
             dock_slide: None,
             slide_frames: None,
             peek: Motion::rest(0.0),
@@ -1200,6 +1207,7 @@ impl BrowserWindowView {
                 cx.defer_in(window, |view, window, cx| view.close_panel(window, cx));
             }
         }
+        self.sync_layout_morph(now, window, cx);
         let shown = self.state.sidebar_shown(self.window_id.as_str());
         let target = if shown { 1.0 } else { 0.0 };
         if (self.dock.target() - target).abs() > f32::EPSILON {
@@ -1218,8 +1226,7 @@ impl BrowserWindowView {
                 strip,
                 peek_out > 0.01,
             );
-            let animated = movement != DockMove::Jump;
-            if animated {
+            if movement != DockMove::Jump {
                 crate::window::motion::begin_chrome_motion(window);
                 ardia_telemetry::counts::count("sidebar_slides");
                 if movement == DockMove::HoverToDock {
@@ -4319,6 +4326,7 @@ impl BrowserWindowView {
         let morph = FloatMorph {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
+            layout: self.layout_morph.slice(layout, now),
         };
         let computed = chrome_layout_morphing(
             LayoutInput {
@@ -4742,7 +4750,7 @@ impl BrowserWindowView {
         let mut out = HashMap::new();
         let background = self.look.page_background();
         let radius = layout.page_corner_radius();
-        let top = if layout.toolbar > 0.0 { 0.0 } else { radius };
+        let top = (radius - layout.toolbar).max(0.0);
         let corners = SlotCorners {
             top,
             bottom: radius,
@@ -5069,11 +5077,7 @@ impl BrowserWindowView {
         let raster = Raster::new(window.scale_factor());
         let radius = chrome.layout.page_corner_radius();
         let corners = SlotCorners {
-            top: if chrome.layout.toolbar > 0.0 {
-                0.0
-            } else {
-                radius
-            },
+            top: (radius - chrome.layout.toolbar).max(0.0),
             bottom: radius,
         };
         let stock = |tab: &Arc<Tab>, rect: Rect, viewport: Rect| -> AnyElement {
@@ -5386,7 +5390,7 @@ impl BrowserWindowView {
         }
         self.frame_removed_in_full_screen = removed;
         self.sidebar_field = layout.sidebar_field;
-        if layout.layout != EffectiveLayout::TopStrip {
+        if layout.layout != EffectiveLayout::TopStrip && !layout.morph.active {
             crate::sidebar::strip_modes::forget(&self.window_id);
         }
         let strip_peek = layout.shows_strip_peek(page_full);
@@ -6012,6 +6016,7 @@ impl BrowserWindowView {
         let sidebar_moving = dock_moving;
         let sweeping = crate::sidebar::tile_transition::in_motion(self.window_id.as_str());
         let stationary = sidebar_moving
+            && !layout.morph.active
             && !root_replaced
             && !sweeping
             && !ui.a11y_active
@@ -6028,7 +6033,7 @@ impl BrowserWindowView {
         };
         let sidebar_view = layout.sidebar.map(|rect| {
             let clip = layout.sidebar_clip.unwrap_or(rect);
-            let view = place_sidebar(rect);
+            let view = Self::wrap_morph_sidebar(&layout, place_sidebar(rect));
             div()
                 .id(crate::sidebar::SIDEBAR_HOST)
                 .debug_selector(|| "sidebar-clip".into())

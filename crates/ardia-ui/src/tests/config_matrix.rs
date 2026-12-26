@@ -416,7 +416,10 @@ pub fn build(config: &Config, active: Active, cx: &mut Cx) -> Scene {
     if config.sidebar == Sidebar::Hidden && config.vertical() {
         b.keys(cx, "cmd-s");
     }
-    with_view(&b, cx, |v, _, _| v.snap_dock(v.dock.target()));
+    with_view(&b, cx, |v, _, _| {
+        v.snap_dock(v.dock.target());
+        v.snap_layout_morph();
+    });
     if !config.key {
         visual(&b, cx).deactivate_window();
     }

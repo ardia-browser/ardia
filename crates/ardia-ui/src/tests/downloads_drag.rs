@@ -515,7 +515,10 @@ fn browser_on_a_page(cx: &mut TestAppContext, layout: PageLayout) -> Browser {
             super::sidebar_peek_holds::hide_sidebar(&browser, cx);
             super::sidebar_peek_holds::peek_out(&browser, cx);
         }
-        PageLayout::TopTabs => browser.keys(cx, "shift-cmd-s"),
+        PageLayout::TopTabs => {
+            browser.keys(cx, "shift-cmd-s");
+            browser.snap_layout_morph(cx);
+        }
     }
     browser.redraw(cx);
     browser

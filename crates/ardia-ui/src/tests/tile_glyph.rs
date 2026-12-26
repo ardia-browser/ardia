@@ -811,6 +811,7 @@ fn a_letter_top_app_names_its_pinned_site_while_its_tab_signs_in_elsewhere(
         "the sidebar's Top App keeps the pinned site's letter while its tab is on the sign-in site"
     );
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "tab-strip").is_some() && browser.bounds(cx, "sidebar").is_none(),

@@ -58,11 +58,25 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
         .rounded(px(c.layout.page_corner_radius()))
         .map(|this| crate::content::split_view::card_fill(this, c, card, c.p.card))
         .when(toolbar_row > 0.0 && !spec.collapsed_toolbar, |this| {
-            this.child(match c.active {
+            let bar = match c.active {
                 Some(tab) if spec.developer_bar => {
                     gpui::hot_call!(crate::content::developer_bar::developer_bar, c, tab, card.w)
                 }
                 _ => gpui::hot_call!(crate::content::toolbar::toolbar, c, card, None),
+            };
+            let full = ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar).height;
+            this.child(if c.layout.morph.active && toolbar_row < full {
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(card.w))
+                    .h(px(toolbar_row))
+                    .overflow_hidden()
+                    .child(bar)
+                    .into_any_element()
+            } else {
+                bar
             })
         })
         .when(bookmarks_bar > 0.0, |this| {

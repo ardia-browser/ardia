@@ -175,6 +175,7 @@ fn external_drag_is_not_a_tab_after_an_unframed_strip_drag(cx: &mut TestAppConte
     let other = browser.new_tab(cx, "https://other.test/");
     browser.act(cx, ardia_state::Action::ActivateTab { tab: first });
     browser.keys(cx, "shift-cmd-s");
+    browser.snap_layout_morph(cx);
     let tab = browser.bounds(cx, selector("strip-tab", &other)).unwrap();
     let page = browser.bounds(cx, "page").unwrap();
     let edge = point(page.origin.x + px(24.), page.center().y);

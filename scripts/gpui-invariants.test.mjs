@@ -6647,6 +6647,12 @@ test("Little Ardia and its search choose their display in one place, and every p
   }
 });
 
+test("Search with Little Ardia is never larger than its display, and its panel follows the window (#17252)", () => {
+  const search = production(read(`${ui}/little_search.rs`));
+  assert.match(functionBody(search, "options"), /\[width\.min\(frame\[2\]\), height\.min\(frame\[3\]\)\]/);
+  assert.doesNotMatch(search, /px\(BAR_WIDTH/, "a fixed width runs past a narrow display");
+});
+
 test("a link from another app carries where it was clicked to the Little Ardia it opens", () => {
   const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
   assert.match(bridge, /opened\[@"pointer"\] = ardia_links::Pointer\(NSEvent\.mouseLocation\);/);

@@ -1,5 +1,5 @@
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -22,6 +22,10 @@ use crate::linux_update_kind::{
 use crate::net::Transport;
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 use crate::windows_updates::{Failure, RELEASE_FEED, fetch_capped};
+
+#[path = "linux_updates_staged.rs"]
+mod staged;
+use staged::Staged;
 
 pub const APPCAST: &str = "appcast.xml";
 pub const RELEASE_DOWNLOADS: &str = "https://github.com/ardia-browser/ardia/releases/download/";
@@ -269,28 +273,6 @@ fn holds(path: &Path, package: &Package) -> bool {
         && hasher.finalize()[..] == package.sha256
 }
 
-fn write_whole(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let partial = folder.join(format!(
-        "{name}.{}{PARTIAL_SUFFIX}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&partial)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&partial, folder.join(name)));
-    if written.is_err() {
-        std::fs::remove_file(&partial).ok();
-    }
-    written
-}
-
 fn version_folder(root: &Path, version: &str) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::create_dir_all(root)?;
@@ -340,6 +322,10 @@ pub fn download_with_progress(
     let folder = version_folder(root, &offer.version).map_err(io)?;
     let name = package.kind.package_name_for(&offer.version, CPU);
     let path = folder.join(&name);
+    let manifest =
+        Staged::write(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
+    let signature =
+        Staged::write(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
     if !holds(&path, &package) {
         let partial = folder.join(format!(
             "{name}.{}{PARTIAL_SUFFIX}",
@@ -349,8 +335,8 @@ pub fn download_with_progress(
         let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
         download_signed(transport, &asset, &partial, &path, progress)?;
     }
-    write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
-    write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
+    manifest.publish().map_err(io)?;
+    signature.publish().map_err(io)?;
     prune_entries(root, Some(&folder), true, |name| {
         Version::parse(name).is_ok()
     });

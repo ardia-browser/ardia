@@ -737,7 +737,21 @@ fn a_failed_download_of_a_republished_version_keeps_the_update_already_downloade
         Err(Failure::Checksum)
     );
     assert_eq!(files(), kept);
-    let whole = serving(release("0.2.50", &[(PackageKind::Deb, republished)]));
+    let papers = [offer.manifest.clone(), offer.signature.clone()];
+    let folder = ready.folder.clone();
+    let assets = release("0.2.50", &[(PackageKind::Deb, republished)]);
+    let whole = StubTransport::new(Box::new(move |_, url, _| {
+        let on_disk: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+            .collect();
+        assert!(
+            papers.iter().all(|paper| on_disk.contains(paper)),
+            "nothing is left to write once the new package lands"
+        );
+        let (_, reply) = assets.iter().find(|(path, _)| path == url).unwrap();
+        reply.clone()
+    }));
     download(&*whole, &feed(), &offer, root.path()).expect("downloaded");
     assert!(files().iter().all(|file| !kept.contains(file)));
 }

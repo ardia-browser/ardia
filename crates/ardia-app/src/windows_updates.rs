@@ -259,7 +259,7 @@ pub fn verify_offer(
     };
     let offered = (update.version, update.build);
     if !is_newer(offered, (&install.version, install.build)).map_err(Failure::Refused)? {
-        return Err(Failure::Refused(UpdateError::NotNewer));
+        return Ok(UP_TO_DATE);
     }
     Ok(Checked::Offer(Offer {
         version: update.version.to_owned(),
@@ -1013,13 +1013,13 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             offered("0.2.51-nightly.2", 7500, &nightly_4),
-            Err(Failure::Refused(UpdateError::NotNewer)),
-            "a lower version is refused whatever its build"
+            Ok(UP_TO_DATE),
+            "a lower version is never offered whatever its build"
         );
         assert_eq!(
             offered("0.2.51-nightly.4", 7500, &nightly_4),
-            Err(Failure::Refused(UpdateError::NotNewer)),
-            "the same version under a higher build is refused"
+            Ok(UP_TO_DATE),
+            "the same version under a higher build is never offered"
         );
         assert_eq!(
             offered("0.2.52", 7300, &nightly_4),
@@ -1493,7 +1493,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_feed_that_goes_missing_keeps_the_downloaded_installer() {
+    fn only_a_feed_that_can_be_read_withdraws_the_downloaded_installer() {
         let folder = tempfile::tempdir().unwrap();
         let files = Arc::new(Mutex::new(release("0.2.51-nightly.4", 7400, b"installer")));
         let served = files.clone();
@@ -1517,6 +1517,17 @@ pub(crate) mod tests {
             }));
             wait.recv_timeout(Duration::from_secs(10)).unwrap()
         };
+        assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
+        *files.lock() = release(&installed(7300).version, 7600, b"rebuilt");
+        assert_eq!(
+            run(UpdateChannel::Nightly),
+            Session::UpToDate {
+                newer_than_latest: false
+            },
+            "the running version published again means the newer one was withdrawn"
+        );
+        assert_eq!(backend.ready(UpdateChannel::Nightly), None);
+        *files.lock() = release("0.2.51-nightly.4", 7400, b"installer");
         assert!(matches!(run(UpdateChannel::Nightly), Session::Ready(_)));
         files.lock().clear();
         assert_eq!(

@@ -12,7 +12,6 @@ os-split-outside-adapter crates/ardia-app/src/coordinator/quit.rs 1 history: onl
 os-split-outside-adapter crates/ardia-app/src/coordinator/ui_host.rs 1 native: takes the keyboard back from the page's window on Windows
 os-split-outside-adapter crates/ardia-app/src/file_arms/mod.rs 1 history: file transfers are offered only on macOS though the Unix code runs on Linux
 os-split-outside-adapter crates/ardia-app/src/folder_watch/backend.rs 6 native: Windows watches a folder's parents by itself
-os-split-outside-adapter crates/ardia-app/src/folder_watch/paths.rs 5 native: Windows path separators and letter case
 os-split-outside-adapter crates/ardia-app/src/handoff.rs 1 history: window focus alone decides on Linux and Windows; GPUI knows app activity everywhere
 os-split-outside-adapter crates/ardia-app/src/host_window/mod.rs 1 native: reads a window's geometry from Windows
 os-split-outside-adapter crates/ardia-app/src/import/discovery.rs 1 native: other browsers keep their data in other folders per OS
@@ -30,13 +29,11 @@ os-split-outside-adapter crates/ardia-app/src/popup_host/fake.rs 1 history: the 
 os-split-outside-adapter crates/ardia-app/src/popup_host/mod.rs 2 native: tells the popup policy which OS it runs on
 os-split-outside-adapter crates/ardia-app/src/race_lab/mod.rs 1 history: a test helper kept from Windows
 os-split-outside-adapter crates/ardia-app/src/relaunch/no_update.rs 2 native: the Windows installer restarts Ardia itself
-os-split-outside-adapter crates/ardia-app/src/screen_capture/patience.rs 4 native: only on Windows does a capture wait for another program's window to draw
 os-split-outside-adapter crates/ardia-app/src/telemetry_events/crashes.rs 5 native: crash report formats differ per OS
 os-split-outside-adapter crates/ardia-app/src/windows_updates.rs 13 native: Windows file handles, paths and process flags; the Unix half serves its tests
 os-split-outside-adapter crates/ardia-app/src/windows_updates/at_quit.rs 6 native: starts the Windows installer while Ardia or Windows ends; the other half serves its tests
 os-split-outside-adapter crates/ardia-engine-ipc/src/engine.rs 1 native: a shared texture is passed differently per OS
 os-split-outside-adapter crates/ardia-engine-ipc/src/process.rs 8 native: starts and stops the engine with a socket pair or a Windows job
-os-split-outside-adapter crates/ardia-import-readers/src/chromium_secrets.rs 4 native: DPAPI
 os-split-outside-adapter crates/ardia-state/src/commands/availability.rs 2 history: the table of commands each OS can't run; new per-OS commands go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts.rs 6 history: the shared table of keys and key names per OS; new per-OS keys go here
 os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 native: Option types characters on macOS

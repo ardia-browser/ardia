@@ -3,7 +3,7 @@ use std::sync::Arc;
 use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, Bounds, DisplayId, Pixels, TestAppContext, point, px, size};
 
-use super::support::Browser;
+use super::support::{AnyWindow, Browser};
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 

@@ -162,6 +162,8 @@ struct MockState {
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
     idle_unload_error: Option<EngineError>,
+    kept_data: Vec<BrowsingDataKind>,
+    forgotten_downloads: Vec<String>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -1372,7 +1374,11 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(profile) = state.profiles.get_mut(&id) {
             profile.released = false;
         }
-        Reply::ok(id)
+        drop(state);
+        let kind = crate::mock_gate::HeldKind::LoadProfile {
+            folder: directory_name.to_owned(),
+        };
+        self.gate.pass(kind, Reply::ok(id))
     }
 
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
@@ -1515,7 +1521,9 @@ impl BrowserEngine for MockBrowserEngine {
         state
             .calls
             .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
-        if kinds.contains(&BrowsingDataKind::History) {
+        if kinds.contains(&BrowsingDataKind::History)
+            && !state.kept_data.contains(&BrowsingDataKind::History)
+        {
             let cutoff_all = since_ms.is_none();
             for tab in state
                 .tabs
@@ -1530,9 +1538,10 @@ impl BrowserEngine for MockBrowserEngine {
             }
         }
         let dir = state.profile(profile).map(|p| p.info.path.clone());
+        let answer = state.answer_clear(kinds);
         drop(state);
         self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
-        Reply::ok(())
+        Reply::ready(answer)
     }
 
     fn clear_container(
@@ -2941,6 +2950,13 @@ mod tests {
         );
         assert!(entries.last().unwrap().current);
         assert!(!engine.tab_info(tab).unwrap().can_go_forward);
+        let history = [BrowsingDataKind::History];
+        for (kept, left) in [(&history[..], 3), (&[][..], 1)] {
+            engine.keep_data(kept);
+            let cleared = block_on(engine.clear_browsing_data(profile, &history, None));
+            assert_eq!(cleared.is_ok(), kept.is_empty());
+            assert_eq!(engine.navigation_entries(tab).unwrap().len(), left);
+        }
     }
 
     #[test]

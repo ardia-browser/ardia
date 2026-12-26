@@ -719,6 +719,20 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn set_frame_on_screen(&self, window: AnyWindowHandle, shown: Option<bool>) {
+        self.test_window(window).set_frame_on_screen(shown);
+    }
+
+    #[allow(missing_docs)]
+    pub fn show_next_frame(&self, window: AnyWindowHandle) {
+        self.test_window(window)
+            .simulate_frame_request(crate::RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+    }
+
+    #[allow(missing_docs)]
     pub fn set_keys_elsewhere(&self, window: AnyWindowHandle, elsewhere: bool) {
         self.test_window(window).set_keys_elsewhere(elsewhere);
     }

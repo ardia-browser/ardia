@@ -641,6 +641,45 @@ fn a_secret_store_that_never_answers_holds_neither_the_removal_nor_the_plugin_ma
 }
 
 #[test]
+fn a_secret_being_saved_while_its_plugin_is_removed_is_gone_before_the_removal_says_so() {
+    use super::host::secrets::{ClearedFirst, SecretStore};
+    use crate::plugins::secrets::PluginSecrets;
+    let bench = bench();
+    let good = archive("1.0.0", "");
+    bench.manager.set_official_catalog(vec![entry(&good, None)]);
+    approve_v2(&bench);
+    bench
+        .manager
+        .set_official_transport(Some(Arc::new(Served(good))));
+    bench.manager.start();
+    let ctx = bench.manager.running("cli").unwrap();
+    let slow = Arc::new(SilentStore::never_asked_on_this_thread());
+    let keychain = PluginSecrets::isolated(bench.data.clone()).answered_by(Some(slow.clone()));
+    let store = ClearedFirst::new(SecretStore::Keychain(keychain), &ctx);
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| store.call(&ctx, |store| store.set("cli", "late", "abc")));
+        slow.wait_until_asked();
+        let identity = bench.manager.removal_identity("cli").unwrap();
+        let removal = bench.manager.remove_confirmed_official("cli", &identity);
+        assert!(removal.removed, "a slow secret store holds no removal");
+        let mut left = removal.secrets.unwrap().left;
+        let mut said = left.try_recv().unwrap();
+        while said.is_none() && ctx.clearing.held() == 0 {
+            std::thread::yield_now();
+            said = left.try_recv().unwrap();
+        }
+        slow.answer(Ok(()));
+        assert_eq!(saving.join().unwrap(), Ok(()));
+        let said = said.unwrap_or_else(|| futures::executor::block_on(left).unwrap());
+        assert_eq!(said, None);
+    });
+    let secrets = PluginSecrets::isolated(bench.data.clone());
+    assert_eq!(secrets.get("v3.cli", "late").unwrap(), None);
+    assert!(secrets.keys("v3.cli").unwrap().is_empty());
+    bench.manager.shutdown();
+}
+
+#[test]
 fn a_removal_waits_for_a_running_install_without_holding_its_caller() {
     let (bench, _, _) = installed_cli();
     let identity = bench.manager.removal_identity("cli").unwrap();

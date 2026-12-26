@@ -2275,7 +2275,11 @@ impl X11Client {
             parent_window,
             supports_xinput_gestures,
             is_bgr,
-        )?;
+        );
+        if window.is_err() {
+            state.floating_windows.remove(&x_window);
+        }
+        let window = window?;
         check_reply(
             || "Failed to set XdndAware property",
             state.xcb_connection.change_property32(

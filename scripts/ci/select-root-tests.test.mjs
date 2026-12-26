@@ -374,6 +374,14 @@ test("a pull request that changes any script the entry guard scan reads runs it"
   }
 });
 
+test("a pull request that changes any Python script runs the thread pool scan", () => {
+  for (const file of ["scripts/linux/new.py", "scripts/release/new.py", "apps/dashboard/pipeline/new.py", "scripts/agent/film-gnome", "scripts/engine/ci/bin/timeout"]) {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] });
+    assert.ok(full || globs.includes("scripts/python-pools.test.mjs"), file);
+  }
+  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/linux/smoke-gpui.mjs"] }).globs.includes("scripts/python-pools.test.mjs"));
+});
+
 test("a pull request that changes any script the hello scan reads runs it", () => {
   const testFile = "scripts/lib/control-start.test.mjs";
   const scan = new RegExp(readFileSync(testFile, "utf8").match(/filter\(\(path\) => \/(.*?)\/\.test\(path\)/)[1]);

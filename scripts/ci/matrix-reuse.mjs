@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { lookUp, passed } from "./gpui-reuse.mjs";
+import { fingerprint, lookUp, newest, notice, orRunEverything, passed } from "./check-reuse.mjs";
 
 export const WORKFLOWS = {
   kani: {
@@ -18,14 +17,11 @@ export const WORKFLOWS = {
   },
 };
 
-const fingerprint = (covers) => createHash("sha256").update(JSON.stringify(covers)).digest("hex").slice(0, 16);
-
-export const record = (kind, scope) =>
-  `::notice title=${WORKFLOWS[kind].title}::${WORKFLOWS[kind].groups(scope).map(({ key, covers }) => `${key}=${fingerprint(covers)}`).join(" ") || "none"}`;
+export const record = (kind, scope) => notice(WORKFLOWS[kind].title, WORKFLOWS[kind].groups(scope).map(({ key, covers }) => [key, fingerprint(covers)]), "none");
 
 export function remaining(kind, { runs, scope }) {
   return WORKFLOWS[kind].groups(scope).flatMap(({ key, covers, checks, entries }) => {
-    const run = runs.find((earlier) => earlier.checks.some((check) => checks.includes(check.name) && check.conclusion !== "SKIPPED"));
+    const run = newest(runs, (name) => checks.includes(name));
     return run && passed(run, checks) && run.scopes[key] === fingerprint(covers) ? [] : entries;
   });
 }
@@ -40,9 +36,5 @@ function main(env, kind, mode) {
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  try {
-    main(process.env, process.argv[2], process.argv[3]);
-  } catch (error) {
-    console.log(`::warning::Could not record or look up job scopes, so passed jobs run again: ${String(error.message).split("\n")[0]}`);
-  }
+  orRunEverything("job scopes", () => main(process.env, process.argv[2], process.argv[3]));
 }

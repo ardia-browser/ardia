@@ -252,6 +252,7 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     "/packages/core-rs/",
     "/third_party/gpui/",
     "/scripts/ci/kani*",
+    "/scripts/ci/check-reuse.mjs",
     "/scripts/ci/gpui-reuse.mjs",
     "/scripts/ci/matrix-reuse.mjs",
     "/scripts/lib/cargo-path.sh",

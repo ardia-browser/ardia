@@ -190,10 +190,17 @@ MACOS_LIBTEST_WEIGHTS = (
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
 WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
+WINDOWS_BESIDE_HARNESSES_WEIGHTS = {
+    "platform::backend::updater::platform::desktop::tests::every_order_of_click_reply_timeout_check_and_quit_ends_a_click_once": 2700,
+    "platform::backend::notifications::toast::tests::runs_that_never_finish_are_stopped_at_the_deadline_with_their_output": 1000,
+    "hosted_desktop::tests::nothing_starts_after_a_quit_that_ran_out_of_time_to_save": 1000,
+    "fast::tests::held_keys::on_windows_only_repeats_of_a_key_whose_window_closed_are_dropped": 750,
+    "fast::tests::held_keys::on_x11_another_key_that_stays_down_changes_nothing": 750,
+    "fast::tests::held_keys::on_x11_only_repeats_of_a_key_whose_window_closed_are_dropped": 700,
+}
 WINDOWS_SINGLETON_WEIGHTS = {
     "plugins::programs::tests::concurrent_readers_always_find_the_launcher_and_both_version_pointers": 720,
-    "platform::backend::notifications::toast::tests::runs_that_never_finish_are_stopped_at_the_deadline_with_their_output": 120,
-    "hosted_desktop::tests::nothing_starts_after_a_quit_that_ran_out_of_time_to_save": 120,
+    **WINDOWS_BESIDE_HARNESSES_WEIGHTS,
 }
 CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for name, weight in (
     ("a_start_that_fails_or_hangs_", 680),
@@ -391,6 +398,7 @@ MACOS_INCREMENTAL_UNITS = (
 WINDOWS_INCREMENTAL_UNITS = (
     ("ardia_app-", 2), ("ardia_ui-", 2), ("ardia_state-", 2), ("ardia_engine-", 2), ("integration-", 1),
 )
+WINDOWS_TEST_INCREMENTAL_UNITS = (*WINDOWS_INCREMENTAL_UNITS, ("gpui-", 2))
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
@@ -2758,10 +2766,8 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
 
 
 def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages=()):
-    unfiltered = WINDOWS_ONLY_TEST_CRATES | set(portable_packages)
-    selectors = {
-        pkg: discover_selectors(pkg, platform="windows") for pkg in packages if focused and pkg not in unfiltered
-    }
+    found = windows_selectors(packages, portable_packages) if focused else {}
+    selectors = {pkg: targets for pkg, targets in found.items() if targets is not None}
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
@@ -3709,6 +3715,41 @@ def run_gpui_windows_checks(standard):
     return ran
 
 
+def run_windows_tests(jobs, workers, on_the_desktop):
+    beside = [job for job in jobs if WINDOWS_BESIDE_HARNESSES_WEIGHTS.keys() >= set(job.names)]
+    first = [job for job in jobs if job not in beside]
+    lanes = min(len(beside), max(1, workers // 2))
+    queue = LibtestQueue(WINDOWS_RACE_LAB_THREADS)
+    queue.add(beside)
+    errors = []
+    passed, result = set(), None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(run_libtest_jobs, queue, workers=lanes, race_limit=WINDOWS_RACE_LAB_THREADS) if beside else None
+        try:
+            try:
+                if first:
+                    passed |= run_libtest_jobs(first, workers=max(1, workers - lanes), race_limit=WINDOWS_RACE_LAB_THREADS)
+                result = on_the_desktop()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(error)
+            if running is not None:
+                try:
+                    passed |= wait_for_result(running)
+                except ValueError as error:
+                    errors.append(error)
+        except BaseException:
+            with queue.ready:
+                queue.pending.clear()
+                queue.ready.notify_all()
+            stop_active_processes()
+            raise
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ValueError("\n".join(str(error) for error in errors))
+    return passed, result
+
+
 def run_windows(packages, output, *, run_harnesses=False, archive=None, gpui_windows_checks=False, portable_packages=()):
     focused, doc_packages = windows_test_scope(packages, run_harnesses, portable_packages)
     harnesses = windows_harnesses(run_harnesses, packages)
@@ -3733,12 +3774,15 @@ def run_windows(packages, output, *, run_harnesses=False, archive=None, gpui_win
     )
     workers = os.cpu_count() or 4
     print(f"==> windows: {len(expected)} tests in {len(jobs)} libtest chunks on {workers} workers", flush=True)
-    passed = run_libtest_jobs(jobs, workers=workers, race_limit=WINDOWS_RACE_LAB_THREADS) if jobs else set()
+
+    def on_the_desktop():
+        lanes = [[harness_job(executables, pair) for pair in harnesses]]
+        counts = run_lanes(lanes, beside=doctests if doc_packages else None) or (0, 0)
+        return counts, run_gpui_windows_checks(standard) if gpui_windows_checks else []
+
+    passed, ((doctest_count, ignored_doctests), checks) = run_windows_tests(jobs, workers, on_the_desktop)
     if passed != expected:
         raise ValueError(f"windows: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
-    lanes = [[harness_job(executables, pair) for pair in harnesses]]
-    doctest_count, ignored_doctests = run_lanes(lanes, beside=doctests if doc_packages else None) or (0, 0)
-    checks = run_gpui_windows_checks(standard) if gpui_windows_checks else []
     finish_portable(
         "windows", output, harnesses, expected, ignored, passed, doctest_count, ignored_doctests,
         extra={"shard": [1, 1], "listed": sorted(expected), "checks": checks},
@@ -4361,7 +4405,8 @@ def dispatch(args):
             with open(output, "a") as file:
                 file.write(f"staged={str(staged).lower()}\n")
     elif args.command == "stage-windows-incremental":
-        stage_incremental("windows-incremental", WINDOWS_INCREMENTAL_UNITS, args.profile, time.time() - 2 * 86400)
+        units = WINDOWS_TEST_INCREMENTAL_UNITS if args.profile == "debug" else WINDOWS_INCREMENTAL_UNITS
+        stage_incremental("windows-incremental", units, args.profile, time.time() - 2 * 86400)
     elif args.command == "prune-sticky":
         prune_sticky(args.root, package_messages=args.package_messages)
     elif args.command == "prune-bundle":

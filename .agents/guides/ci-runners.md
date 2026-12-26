@@ -106,10 +106,11 @@ spends no REST budget, and a failed build uploads a marker that ends it at once.
 8-vCPU rate, because they are paid for while they wait. On a run that records what the main thread
 waits on, `gpui-verify` does so right after its smoke test, and the login password and location checks run in `gpui-reauth` on
 free `ubuntu-24.04` runners. Don't run them beside the recorder: a busy machine makes threads late, and late threads are part of
-what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. The fast arm64 build also runs the compiler frontend
+what it lists. The recorder itself took 108 seconds on a free runner, so it stays on Blacksmith. Every unversioned arm64 build, `full-ci` included, runs the compiler frontend
 on 8 threads (`scripts/linux/rustc-threads.sh`): `ardia-ui` and `ardia-app` compile one after the other and each spent about 55
 seconds there on one thread, so more vCPUs alone didn't help. The wrapper sets `RUSTC_BOOTSTRAP` itself, because exporting it
-recompiles every dependency. Releases and x64 keep the stable single-threaded frontend.
+recompiles every dependency. Releases and x64 keep the stable single-threaded frontend. `full-ci` builds
+without it took 183 to 199 seconds against 95 for the fast build (#17449).
 
 `deploy.yml` builds the docs and dashboard on the runner, in the same pinned Alpine image production uses, and sends
 Hexclave a Dockerfile and one `app.tar` (#16292). Hexclave's own builder has one worker and a slow disk: there the docs' npm installs
@@ -235,6 +236,8 @@ execution environment.
   Keep the state of the test builds as well as the libraries. It is most of the 3 GB test cache, but without it an
   `ardia-state` edit took 105 to 116 seconds to build on 8 vCPUs instead of 39 to 41, and restoring the older 1 GB cache was only
   about 15 seconds faster (#16548).
+  The test cache also keeps `gpui`'s library and test state (`WINDOWS_TEST_INCREMENTAL_UNITS`), about 0.6 GB compressed. On 8 vCPUs a
+  one-line `gpui` edit rebuilt the tests in 38 and 95 seconds with it, and in 124 and 131 without (#17417).
 - `macos` compiles its tests incrementally too. On 6 vCPUs, three real pull request diffs rebuilt in 60, 62 and 33 seconds
   instead of 100, 106 and 120 (#17133). `stage-macos-incremental` keeps the state of the slowest crates
   (`MACOS_INCREMENTAL_UNITS`) in `target/macos-incremental` and fails when the build left none.

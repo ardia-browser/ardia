@@ -147,13 +147,19 @@ pub fn replace_launcher(
         return Swapped::Failed;
     };
     before_publish();
-    match replace_checked(&folder, name, expected.as_bytes(), text.as_bytes(), || {
-        Ok(())
-    }) {
+    let swap = || {
+        replace_checked(&folder, name, expected.as_bytes(), text.as_bytes(), || {
+            Ok(())
+        })
+    };
+    match cmd::once_free(swap, std::thread::sleep) {
         Ok(true) => Swapped::Done,
         Ok(false) => Swapped::Changed,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Swapped::Changed,
-        Err(_) => Swapped::Failed,
+        Err(error) => {
+            log::warn!("{name} wasn't swapped: {error}");
+            Swapped::Failed
+        }
     }
 }
 
@@ -358,6 +364,32 @@ mod tests {
         assert!(changed.unwrap());
         assert_eq!(std::fs::read(&entry).unwrap(), b"next");
         assert_eq!(folder.all_names().unwrap(), [name]);
+    }
+
+    #[test]
+    fn a_launcher_held_for_a_moment_is_swapped_once_it_is_free() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let folder = Folder::open(&root).unwrap();
+        let entry = root.join("ardia.cmd");
+        std::fs::write(&entry, b"previous").unwrap();
+        let swap = || replace_checked(&folder, "ardia.cmd", b"previous", b"next", || Ok(()));
+        let hold = || {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(fs::FILE_SHARE_READ)
+                .open(&entry)
+                .unwrap()
+        };
+        let held = hold();
+        let mut waited = 0;
+        let refused = cmd::once_free(swap, |_| waited += 1);
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(32));
+        assert_eq!(waited, 6);
+        let mut held = Some(held);
+        assert!(cmd::once_free(swap, |_| drop(held.take())).unwrap());
+        assert_eq!(std::fs::read(&entry).unwrap(), b"next");
     }
 
     #[test]

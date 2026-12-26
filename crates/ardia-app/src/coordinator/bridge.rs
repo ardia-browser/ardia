@@ -242,6 +242,23 @@ impl Bridge {
         frames.any(|(tab, _)| Some(tab) == listed)
     }
 
+    pub(crate) fn page_holes_closed(&self, window: &WindowId) -> bool {
+        let wanted = self.page_holes.get(window);
+        let mut placed = self.placed_slots.get(window).into_iter().flatten();
+        placed.all(|(page, slot)| {
+            let slot = match slot {
+                crate::reconcile::SlotPlacement::Hidden => return true,
+                crate::reconcile::SlotPlacement::Pending { attempts, .. } => return *attempts == 0,
+                crate::reconcile::SlotPlacement::Placed(slot) => slot,
+            };
+            let tab = self.tabs.by_right(page);
+            slot.holes.iter().all(|open| {
+                let mut holes = wanted.into_iter().flatten();
+                holes.any(|(cut, hole)| Some(cut) == tab && hole == open)
+            })
+        })
+    }
+
     pub(crate) fn asks_in(&self, frames: &[(TabId, Rect)]) -> bool {
         let asking = self.asking_tab.as_ref();
         frames.iter().any(|(tab, _)| Some(tab) == asking)

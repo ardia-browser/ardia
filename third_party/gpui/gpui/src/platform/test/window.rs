@@ -50,6 +50,7 @@ pub(crate) struct TestWindowState {
     loses_draws: bool,
     native_view_placements_shown: Option<bool>,
     shades_foreign_windows: bool,
+    frame_on_screen: Option<bool>,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -199,6 +200,7 @@ impl TestWindow {
             loses_draws: false,
             native_view_placements_shown: None,
             shades_foreign_windows: true,
+            frame_on_screen: None,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
@@ -298,6 +300,10 @@ impl TestWindow {
     #[allow(missing_docs)]
     pub fn set_native_view_placements_shown(&self, shown: bool) {
         self.0.lock().native_view_placements_shown = Some(shown);
+    }
+
+    pub fn set_frame_on_screen(&self, shown: Option<bool>) {
+        self.0.lock().frame_on_screen = shown;
     }
 
     pub fn set_shades_foreign_windows(&self, shades: bool) {
@@ -859,6 +865,10 @@ impl PlatformWindow for TestWindow {
 
     fn native_view_placements_shown(&self) -> bool {
         self.0.lock().native_view_placements_shown.unwrap_or(true)
+    }
+
+    fn frame_on_screen(&self) -> Option<bool> {
+        self.0.lock().frame_on_screen
     }
 
     fn shades_foreign_windows(&self) -> bool {

@@ -1127,6 +1127,66 @@ fn removing_the_installed_copy_stops_a_runtime_even_when_a_dev_copy_matches() {
 }
 
 #[test]
+fn a_folder_change_that_waits_for_its_turn_never_holds_up_closing() {
+    let world = World::new();
+    let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);
+    world.approve("poke");
+    let handling = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (manager, entered) = (Arc::downgrade(&world.manager), Arc::clone(&handling));
+    let watcher = Arc::new(crate::folder_watch::FolderWatcher::new(Box::new(
+        move |_| {
+            entered.store(true, Ordering::Release);
+            while let Some(manager) = manager.upgrade() {
+                if !manager.is_running("poke") {
+                    manager.rediscover();
+                    return;
+                }
+                std::thread::yield_now();
+            }
+        },
+    )));
+    watcher.watch(vec![dir.to_string_lossy().into_owned()]);
+    world.manager.watch_with(watcher);
+    crate::folder_watch::write_until_seen(
+        |touch| std::fs::write(dir.join("main.ts"), touch.to_string()).unwrap(),
+        || handling.load(Ordering::Acquire),
+        "watcher handling a plugin change",
+    );
+    world.manager.shutdown();
+    assert!(
+        !world.manager.gave_up_waiting(),
+        "closing and the folder change waited for each other"
+    );
+}
+
+#[test]
+fn a_folder_change_that_gets_its_turn_after_closing_began_reads_no_plugins() {
+    let world = World::new();
+    let dir = world.data.path().join("Plugins").join("late");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        manifest("late", json!({})).to_string(),
+    )
+    .unwrap();
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (manager, done) = (Arc::downgrade(&world.manager), Arc::clone(&closed));
+    world.manager.before_waiting(move || {
+        manager.upgrade().unwrap().shutdown();
+        done.store(true, Ordering::Release);
+    });
+    world.manager.rediscover();
+    assert!(
+        closed.load(Ordering::Acquire),
+        "it never waited for its turn"
+    );
+    assert!(
+        world.manager.ids().is_empty(),
+        "read the plugins while closing"
+    );
+}
+
+#[test]
 fn closing_never_deadlocks_on_a_folder_change_that_is_still_being_handled() {
     let world = World::new();
     let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);

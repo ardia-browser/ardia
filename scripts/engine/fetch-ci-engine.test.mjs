@@ -448,6 +448,7 @@ const UNTIMED_WAIT = /\bas_completed\(|\bpool\.map\(|\bfor \w+ in [\w.]+\.std(?:
 const CATCHES_INTERRUPT = /^[ \t]*except\b[^:]{0,400}\bKeyboardInterrupt\b/m;
 
 const STORE_WAITS_ON_ITS_OWN_THREADS = ["tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "rc = proc.wait()", "self.cond.wait()", "self.cond.wait()", "tar_rc = tar_proc.wait()", "zstd_rc = zstd_proc.wait()", "self.cond.wait()"];
+const PACKAGING_WAITS_ON_POOL_THREADS = ["scripts/linux/package.py: xz.wait()", "scripts/linux/package.py: if xz.wait() != 0:"];
 const STORE_URL_LOOKUPS = Array(3).fill("location, generation = url.get()");
 
 function untimedWaitsThatMissInterrupts(source) {
@@ -472,7 +473,7 @@ test("no Python script that acts on a signal waits on its main thread without a 
     return file.endsWith(".py") || (/(^|\/)[^./]+$/.test(file) && /^#!.*python/.test(readFileSync(join(root, file), "utf8")));
   });
   for (const file of ["scripts/engine/fetch_ranges.py", "scripts/ci/gpui-tests.py", "scripts/linux/linux_formats.py", "scripts/linux/browser_slot.py", "scripts/engine/ci/artifact_store.py", "scripts/engine/ci/bin/timeout"]) assert.ok(files.includes(file), file);
-  assert.deepEqual(files.flatMap((file) => untimedWaitsThatMissInterrupts(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), [...STORE_URL_LOOKUPS, ...STORE_WAITS_ON_ITS_OWN_THREADS].map((line) => `scripts/engine/ci/artifact_store.py: ${line}`));
+  assert.deepEqual(files.flatMap((file) => untimedWaitsThatMissInterrupts(readFileSync(join(root, file), "utf8")).map((line) => `${file}: ${line.trim()}`)), [...STORE_URL_LOOKUPS, ...STORE_WAITS_ON_ITS_OWN_THREADS].map((line) => `scripts/engine/ci/artifact_store.py: ${line}`).concat(PACKAGING_WAITS_ON_POOL_THREADS));
 });
 
 function engineOnStorage(t) {

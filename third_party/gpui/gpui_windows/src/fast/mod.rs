@@ -23,6 +23,7 @@ pub(crate) mod font_fallback;
 pub(crate) mod frame;
 pub(crate) mod frame_blur;
 pub(crate) mod frame_schedule;
+pub(crate) mod frame_shown;
 pub(crate) mod globals;
 pub(crate) mod initial_placement;
 pub(crate) mod layers;

@@ -3,7 +3,6 @@ clone-to-compare crates/ardia-ui/src/window/active_switch.rs 2 active_tab_only a
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
 os-split-outside-adapter crates/ardia-app/src/auto_clean_up.rs 2 history: Linux and Windows wake every minute because their timers may stop in sleep; one shared wait would do
 os-split-outside-adapter crates/ardia-app/src/boot.rs 1 native: the engine names profile folders differently on Windows
-os-split-outside-adapter crates/ardia-app/src/capture/save.rs 7 history: local time through libc and FILETIME; jiff already gives it on every OS
 os-split-outside-adapter crates/ardia-app/src/child_cpu/counters.rs 1 native: reads Windows memory counters
 os-split-outside-adapter crates/ardia-app/src/cli/mod.rs 2 native: the engine's profile folder and the macOS bundle id
 os-split-outside-adapter crates/ardia-app/src/config_settings.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough

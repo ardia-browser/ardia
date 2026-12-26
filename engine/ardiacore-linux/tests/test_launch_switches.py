@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import re
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import unquote
 from support import SOURCE, DESKTOP_SOURCE, REPO
 
 
@@ -297,6 +299,7 @@ int main(int argc, char** argv) {
   assert(!config.At("testInstance").boolean);
   assert(config.At("test").dict->values.empty());
   assert(!config.At("switches").dict->At("newTabPrewarm").boolean);
+  const std::string heap_checks = "," + std::string(ardia::desktop_memory::kHeapCheckFeatures);
   const std::string allocator_defaults = "," + std::string(ardia::desktop_memory::kDisabledFeatures);
   if (scenario == "defaults") {
     assert(!ardiacore::TestFlag("mediaRouteProvider"));
@@ -315,7 +318,7 @@ int main(int argc, char** argv) {
     assert(expected_enabled != nullptr);
     assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled) + allocator_defaults);
     assert(command->SwitchCount("disable-features") == 1);
-    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled));
+    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled) + heap_checks);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "test-cast-sink") {
     assert(ardiacore::TestFlag("mediaRouteProvider"));
@@ -357,14 +360,14 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + heap_checks);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "V8ConcurrentSparkplug.A:V8ConcurrentSparkplugMaxThreads/2,"
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + heap_checks);
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -377,8 +380,7 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("enable-features") ==
            "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
-           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
-           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
+           "Canvas2dDeferredFlush,UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust" + heap_checks + ",BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
@@ -571,6 +573,11 @@ fn main() {
         caches = ['PartitionAllocLargeEmptySlotSpanRing', 'PartitionAllocLargeThreadCacheSize',
                   'PartitionAllocAdjustSizeWhenInForeground']
         reducer = '--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 --memory-reducer-delay-ms=4000'
+        policy = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_memory_policy.h').read_text()
+        literal = policy.split('kHeapCheckFeatures =', 1)[1].split(';', 1)[0]
+        heap_checks = ''.join(re.findall(r'"([^"]*)"', literal)).split(',')
+        quarantine = json.loads(unquote(heap_checks[1].split('/', 1)[1]))
+        self.assertTrue(quarantine['*']['main']['enable-quarantine'])
         for args, per_site, disabled, js in [
             ([], False, caches, reducer),
             (['--process-per-tab', '--js-flags=--nomemory_reducer_limit_based'],
@@ -603,6 +610,7 @@ fn main() {
                         or (platform == 'macOS' and sys.platform in ('darwin', 'win32'))
                     )
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
+                    self.assertEqual([f for f in enabled if f in heap_checks], heap_checks)
                     self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
                                      [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]

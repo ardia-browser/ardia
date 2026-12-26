@@ -407,6 +407,17 @@ mod macos {
         let _ = wait(10, || content_rules::state()["loading"].is_null());
     }
 
+    fn processor_seconds(process: u32) -> Option<f64> {
+        let told = std::process::Command::new("/bin/ps")
+            .args(["-o", "cputime=", "-p", &process.to_string()])
+            .output()
+            .ok()?;
+        let told = String::from_utf8(told.stdout).ok()?;
+        told.trim().split(':').try_fold(0.0, |total, part| {
+            Some(total * 60.0 + part.replace(',', ".").parse::<f64>().ok()?)
+        })
+    }
+
     fn a_helper_ends_with_ardia_in_the_middle_of_a_list(run: &mut Run, _base: &str) {
         use std::os::unix::process::CommandExt;
         let store = std::env::temp_dir()
@@ -432,17 +443,30 @@ mod macos {
                     .spawn()
             })
             .and_then(|mut helper| {
+                let missing = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+                let mut requests = helper.stdin.take().ok_or_else(missing)?;
+                let mut answers = helper.stdout.take().ok_or_else(missing)?;
                 let mut ready = [0; 2];
-                if let Some(answers) = &mut helper.stdout {
-                    answers.read_exact(&mut ready)?;
+                answers.read_exact(&mut ready)?;
+                for text in ["orphan", json.as_str()] {
+                    requests.write_all(&(text.len() as u64).to_le_bytes())?;
+                    requests.write_all(text.as_bytes())?;
                 }
-                if let Some(mut requests) = helper.stdin.take() {
-                    for text in ["orphan", json.as_str()] {
-                        requests.write_all(&(text.len() as u64).to_le_bytes())?;
-                        requests.write_all(text.as_bytes())?;
-                    }
+                let sent = processor_seconds(helper.id()).ok_or_else(missing)?;
+                let compiling = wait(60, || {
+                    processor_seconds(helper.id()).is_some_and(|now| now >= sent + 0.1)
+                });
+                drop(requests);
+                let gone = wait(10, || {
+                    helper.try_wait().is_ok_and(|status| status.is_some())
+                });
+                if !gone {
+                    let _ = helper.kill();
                 }
-                Ok(ready == *b"R\x01" && helper.wait()?.success())
+                let mut answered = Vec::new();
+                answers.read_to_end(&mut answered)?;
+                let left_in_order = helper.wait()?.success();
+                Ok(ready == *b"R\x01" && compiling && gone && answered.is_empty() && left_in_order)
             });
         let left = std::fs::read_dir(&store).map_or(0, |files| {
             files

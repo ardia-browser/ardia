@@ -15,6 +15,7 @@ const READY: [u8; 2] = [b'R', 1];
 const STORED: u8 = 0;
 const REFUSED: u8 = 1;
 const LONGEST: u64 = 1 << 30;
+const LONGEST_PROBLEM: u64 = 1 << 20;
 const PIPE_ROOM: usize = 512;
 const PATIENCE: Patience = Patience {
     start: Duration::from_secs(60),
@@ -126,14 +127,14 @@ impl<T: AsRawFd + Write> Write for Timed<'_, T> {
     }
 }
 
-fn read_text(from: &mut impl Read) -> io::Result<Option<String>> {
+fn read_text(from: &mut impl Read, longest: u64) -> io::Result<Option<String>> {
     let mut size = [0; 8];
     if from.read(&mut size[..1])? == 0 {
         return Ok(None);
     }
     from.read_exact(&mut size[1..])?;
     let size = u64::from_le_bytes(size);
-    if size > LONGEST {
+    if size > longest {
         return Err(ErrorKind::InvalidData.into());
     }
     let mut text = String::new();
@@ -155,8 +156,8 @@ fn serve(
 ) -> io::Result<()> {
     answers.write_all(&READY)?;
     answers.flush()?;
-    while let Some(name) = read_text(&mut requests)? {
-        let json = read_text(&mut requests)?.ok_or(ErrorKind::UnexpectedEof)?;
+    while let Some(name) = read_text(&mut requests, LONGEST)? {
+        let json = read_text(&mut requests, LONGEST)?.ok_or(ErrorKind::UnexpectedEof)?;
         match compile(&name, &json) {
             Ok(()) => answers.write_all(&[STORED])?,
             Err(problem) => {
@@ -228,7 +229,7 @@ impl Process {
                 STORED_LISTS.fetch_add(1, Ordering::Relaxed);
                 Ok(Ok(()))
             }
-            REFUSED => read_text(answers)?
+            REFUSED => read_text(answers, LONGEST_PROBLEM)?
                 .map(Err)
                 .ok_or(ErrorKind::UnexpectedEof.into()),
             _ => Err(ErrorKind::InvalidData.into()),
@@ -362,7 +363,9 @@ mod tests {
         }
         assert!(serve(&whole[..0], Vec::new(), |_, _| panic!("no list")).is_ok());
         let huge = (LONGEST + 1).to_le_bytes();
-        assert!(read_text(&mut &huge[..]).is_err());
+        assert!(read_text(&mut &huge[..], LONGEST).is_err());
+        let long_problem = (LONGEST_PROBLEM + 1).to_le_bytes();
+        assert!(read_text(&mut &long_problem[..], LONGEST_PROBLEM).is_err());
     }
 
     #[test]

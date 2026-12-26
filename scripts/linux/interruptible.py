@@ -1,5 +1,7 @@
 import concurrent.futures
 import contextlib
+import ctypes
+import functools
 import os
 import signal
 import subprocess
@@ -10,6 +12,7 @@ import time
 CHECK_SECONDS = 0.2
 STOP_SECONDS = 10
 JOBS = "interruptible-job"
+PR_SET_CHILD_SUBREAPER = 36
 
 
 def at_once(work, items, workers):
@@ -28,13 +31,32 @@ def at_once(work, items, workers):
     return [future.result(timeout=0) for future in futures]
 
 
+@functools.cache
+def warn(problem):
+    print(f"{problem}, so an interrupted build may leave processes running", file=sys.stderr, flush=True)
+
+
 def processes():
     try:
-        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE, text=True, timeout=2).stdout
-    except OSError:
+        ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE, text=True)
+    except OSError as error:
+        warn(f"ps can't start ({error})")
         return {}
+    with ps:
+        try:
+            listed = ps.communicate(timeout=2)[0]
+        except subprocess.TimeoutExpired:
+            ps.kill()
+            raise
     rows = (line.split(None, 3) for line in listed.splitlines())
-    return {int(pid): (int(parent), started) for pid, parent, state, started in rows if not state.startswith("Z")}
+    return {int(pid): (int(parent), started) for pid, parent, state, started in rows if not state.startswith("Z") and int(pid) != ps.pid}
+
+
+def adopt_orphans():
+    if sys.platform == "linux":
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+            warn(f"the kernel won't hand over orphans ({os.strerror(ctypes.get_errno())})")
 
 
 def stop_all(jobs=False):
@@ -51,15 +73,20 @@ def stop_all(jobs=False):
             known.update((pid, listed[pid][1]) for pid in tree[1:])
             for pid, started in known:
                 if pid in listed and listed[pid][1] == started:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                    try:
                         os.kill(pid, signal.SIGTERM if time.monotonic() < end - STOP_SECONDS / 2 else signal.SIGKILL)
-                        busy = True
+                    except PermissionError:
+                        continue
+                    except ProcessLookupError:
+                        pass
+                    busy = True
             if not busy:
                 return
         time.sleep(CHECK_SECONDS)
 
 
 def run(main):
+    adopt_orphans()
     try:
         return main()
     except KeyboardInterrupt:

@@ -734,14 +734,9 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
     visual.run_until_parked();
     browser.redraw(cx);
 
-    assert!(
-        browser.bounds(cx, "field-actions-hint").is_some(),
-        "hovering the URL side shows the quiet trailing hint"
-    );
-    assert!(
-        browser.bounds(cx, "field-site-trailing").is_none(),
-        "hovering the URL side must not spawn action buttons under the pointer"
-    );
+    assert!(browser.bounds(cx, "url-trail-shown").is_none());
+    let copy = browser.drawn(cx, "field-copy");
+    let site = browser.drawn(cx, "field-site-trailing");
     assert!(
         browser.bounds(cx, "sidebar-field-extensions").is_none(),
         "hovering the URL side must not spawn extension buttons under the pointer"
@@ -764,7 +759,8 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
     browser.redraw(cx);
 
     point_at(&browser, cx, "arc-address-actions");
-    assert!(browser.bounds(cx, "field-site-trailing").is_some());
+    assert_eq!(browser.drawn(cx, "field-copy"), copy);
+    assert_eq!(browser.drawn(cx, "field-site-trailing"), site);
     assert!(
         browser.bounds(cx, "toolbar-extensions").is_some(),
         "excess pinned extensions collapse into the single overflow button"
@@ -785,7 +781,7 @@ fn sidebar_address_field_keeps_url_clickable_on_left_and_reveals_capped_actions_
     visual.run_until_parked();
     browser.redraw(cx);
     assert!(
-        browser.bounds(cx, "field-site-trailing").is_none(),
-        "moving back onto the URL text collapses trailing buttons"
+        browser.bounds(cx, "sidebar-field-extensions").is_none(),
+        "moving back onto the URL text collapses the extensions"
     );
 }

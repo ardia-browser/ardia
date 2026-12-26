@@ -729,12 +729,12 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     );
     let always =
         c.state.settings.address_bar_buttons == ardia_state::settings::AddressBarButtons::Always;
-    let shown = field_buttons(always, actions_hovered, insecure);
+    let shown = field_buttons(always, field_hovered || actions_hovered, insecure);
     let host = crate::content::toolbar::page_host_label(&tab.url);
     let trail = crate::content::toolbar::url_trail(
         &tab.url,
         &tab.display_title(),
-        field_hovered,
+        always && field_hovered,
         c.state.settings.show_full_url,
     );
     let site = Msg::TogglePopover(ardia_state::windows::Popover::SiteControls);
@@ -849,7 +849,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         None,
         EmptyFieldButtons::default(),
     ) {
-        trailing.push(row);
+        trailing.insert(if always { trailing.len() } else { 0 }, row);
     }
     out.push(field_actions_container(
         c,

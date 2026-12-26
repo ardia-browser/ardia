@@ -244,6 +244,11 @@ fn history_waits_while_an_earlier_write_has_no_answer() {
         let history = state.history_of(&default).unwrap();
         history.entries().map(|entry| entry.last_visit).max()
     };
+    let refused = || {
+        let inner = b.inner.lock();
+        let applying = inner.scopes.values().flat_map(|scope| &scope.applying);
+        applying.flatten().filter(|batch| batch.f.is_some()).count()
+    };
     let start = ardia_state::store::now_ms() - 86_400_000;
 
     b_engine.stuck.store(true, Ordering::Release);
@@ -258,6 +263,7 @@ fn history_waits_while_an_earlier_write_has_no_answer() {
         b.run_cycle_now(false, false);
         assert_eq!(b_engine.called("ac_history_add"), 1, "round {round}");
         assert_eq!(last_visit(), None, "round {round}");
+        assert_eq!(refused(), 0, "round {round}: waiting isn't a refusal");
     }
 
     let owed = b_engine.owed.lock().remove(0);

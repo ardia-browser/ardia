@@ -7855,5 +7855,5 @@ test("a tab's history is in memory from the moment its write is queued until the
   assert.deepEqual(queued, [lists], "queue a tab's history with saved_lists::queue_save, or a tab that wakes before the write reads an older file");
   assert.match(functionBody(code, "queue_save") ?? "", /unwritten\.keep\([\s\S]*queue_history\(HistoryJob::Write\(save\)\)/, "the list is kept before its write is queued");
   assert.match(functionBody(code, "saved_history") ?? "", /writes\.unwritten\.list\([\s\S]*opened_file::open\(/, "memory is asked before the file");
-  assert.match(functionBody(production(read("crates/ardia-webkit/src/page_safety.rs")), "clear_history") ?? "", /writes\.unwritten\.forget\(&folder\);/, "clearing browsing data drops the lists in memory, too");
+  assert.match(functionBody(production(read("crates/ardia-webkit/src/page_safety.rs")), "clear_history") ?? "", /writes\.unwritten\.clear\(&folder, cutoff, generation\);/, "clearing browsing data drops the lists in memory, too");
 });

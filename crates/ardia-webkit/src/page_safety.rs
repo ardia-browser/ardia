@@ -4,7 +4,7 @@ use ardia_fs::{beneath::Folder, opened_file};
 use objc2::Message as _;
 use objc2_foundation::{NSHTTPURLResponse, NSURLResponse};
 use std::path::PathBuf;
-use std::sync::{Mutex as SafetyMutex, OnceLock as SafetyOnce};
+use std::sync::{Arc, Mutex as SafetyMutex, OnceLock as SafetyOnce};
 
 #[path = "page_safety/examined.rs"]
 mod examined;
@@ -14,7 +14,7 @@ mod saved_lists;
 use crate::page_events::PageEvent;
 use crate::page_text::{self as text, Interstitial};
 use crate::{certs, downloads};
-use saved_lists::{Unwritten, saved_history};
+use saved_lists::{SavedList, Unwritten, saved_history};
 
 type Answered = Box<dyn FnOnce(isize, Option<String>)>;
 type Cancelled = Box<dyn FnOnce()>;
@@ -2275,7 +2275,7 @@ enum HistoryOutcome {
 fn run_history_job(job: HistoryJob) -> HistoryOutcome {
     match job {
         HistoryJob::Write(save) => match saved_lists::write_and_settle(save) {
-            Ok(()) => HistoryOutcome::Done,
+            Ok(_) => HistoryOutcome::Done,
             Err(problem) => {
                 log::warn!("[webkit] a tab history snapshot couldn't be written: {problem}");
                 HistoryOutcome::SnapshotFailed
@@ -2845,7 +2845,7 @@ struct CopiedHistory {
     profile: String,
     generation: u64,
     url: String,
-    state: Vec<u8>,
+    state: Arc<[u8]>,
 }
 
 thread_local! {
@@ -2893,7 +2893,7 @@ pub fn keep_copied_history(waiting: impl Fn(&TabId) -> bool) {
     });
 }
 
-fn take_copied_history(spec: &PageSpec) -> Option<(String, Vec<u8>)> {
+fn take_copied_history(spec: &PageSpec) -> Option<SavedList> {
     let copied = COPIED_HISTORY.with(|copies| copies.borrow_mut().remove(&spec.tab))?;
     let folder = history_folder(&spec.profile)?;
     let current = copied.profile == spec.profile
@@ -2909,7 +2909,7 @@ fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> 
     }
     let folder = history_folder(&spec.profile)?;
     let generation = history_generation(&folder);
-    let of_this_page = |(url, _): &(String, Vec<u8>)| text::same_page(url, &spec.url);
+    let of_this_page = |(url, _): &SavedList| text::same_page(url, &spec.url);
     let (_, state) = copied
         .filter(of_this_page)
         .or_else(|| saved_history(&folder, &spec.tab).filter(of_this_page))?;
@@ -2939,7 +2939,7 @@ fn apply_history(web: &WKWebView, state: &[u8]) -> bool {
     restored
 }
 
-fn live_history(web: &WKWebView) -> Option<(String, Vec<u8>)> {
+fn live_history(web: &WKWebView) -> Option<SavedList> {
     let item = (unsafe { web.backForwardList().currentItem() })?;
     let url = unsafe { item.URL() }
         .absoluteString()
@@ -2962,7 +2962,7 @@ fn live_history(web: &WKWebView) -> Option<(String, Vec<u8>)> {
         if pointer.is_null() {
             return None;
         }
-        std::slice::from_raw_parts(pointer, length).to_vec()
+        Arc::from(std::slice::from_raw_parts(pointer, length))
     };
     Some((url, bytes))
 }
@@ -3019,7 +3019,7 @@ struct HistorySave {
     file: PathBuf,
     folder: PathBuf,
     body: serde_json::Value,
-    state: Vec<u8>,
+    state: Arc<[u8]>,
     ticket: u64,
     generation: u64,
     epoch: Option<Option<String>>,
@@ -3087,9 +3087,11 @@ fn clear_history(profile: &str, since_ms: Option<f64>, done: Box<dyn FnOnce(bool
         let Ok(mut writes) = history_writes().lock() else {
             return;
         };
-        *writes.generations.entry(folder.clone()).or_insert(0) += 1;
+        let generation = writes.generations.entry(folder.clone()).or_insert(0);
+        *generation += 1;
+        let generation = *generation;
         writes.written.retain(|file, _| !file.starts_with(&folder));
-        writes.unwritten.forget(&folder);
+        writes.unwritten.clear(&folder, cutoff, generation);
     }
     if let Some(cutoff) = cutoff {
         if let Ok(mut writes) = history_writes().lock() {
@@ -3160,7 +3162,7 @@ fn save_history_sync(delegate: &PageDelegate) {
     save_history_now(delegate);
 }
 
-fn write_history(save: HistorySave) -> std::io::Result<()> {
+fn write_history(save: HistorySave) -> std::io::Result<bool> {
     let HistorySave {
         file,
         folder,
@@ -3179,13 +3181,13 @@ fn write_history(save: HistorySave) -> std::io::Result<()> {
     run_history_hook(&folder, HistoryHookPoint::MarkerRead);
     let epoch = {
         let Ok(mut writes) = history_writes().lock() else {
-            return Ok(());
+            return Ok(false);
         };
         if writes.generations.get(&folder).copied().unwrap_or(0) != generation
             || writes.written.get(&file).is_some_and(|last| *last > ticket)
             || writes.unmarked.contains(&folder)
         {
-            return Ok(());
+            return Ok(false);
         }
         writes.written.insert(file.clone(), ticket);
         match (epoch, read) {
@@ -3204,14 +3206,14 @@ fn write_history(save: HistorySave) -> std::io::Result<()> {
     let folder = folder.as_path();
     let file = file.as_path();
     if history_marker(folder, "forgotten").exists() {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(epoch) = epoch {
         body["epoch"] = serde_json::Value::String(epoch);
     }
     let data = serde_json::to_vec(&body)?;
     if data.len() > 32 * 1024 * 1024 {
-        return Ok(());
+        return Ok(false);
     }
     let _ = std::fs::create_dir_all(folder);
     let partial = file.with_extension("partial");
@@ -3223,12 +3225,12 @@ fn write_history(save: HistorySave) -> std::io::Result<()> {
     if !current {
         drop(publishing);
         let _ = std::fs::remove_file(&partial);
-        return Ok(());
+        return Ok(false);
     }
     written?;
     let published = std::fs::rename(&partial, file);
     drop(publishing);
-    published
+    published.map(|()| true)
 }
 
 fn history_snapshot(delegate: &PageDelegate) -> Option<HistorySave> {
@@ -3568,7 +3570,7 @@ mod history_tests {
             file,
             folder: folder.clone(),
             body: serde_json::json!({ "version": 1, "url": "https://slow.example" }),
-            state: vec![7; 4 * 1024 * 1024],
+            state: vec![7; 4 * 1024 * 1024].into(),
             ticket: 1,
             generation: history_generation(&folder),
             epoch: None,
@@ -3623,7 +3625,7 @@ mod history_tests {
             file: file.clone(),
             folder: folder.clone(),
             body: serde_json::json!({ "version": 1, "url": "https://before-the-clear.example" }),
-            state: b"private history".to_vec(),
+            state: b"private history".as_slice().into(),
             ticket: 1,
             generation: history_generation(&folder),
             epoch: None,
@@ -3668,7 +3670,7 @@ mod history_tests {
             file: file.clone(),
             folder: folder.clone(),
             body: serde_json::json!({ "version": 1, "url": "https://stale.example" }),
-            state: Vec::new(),
+            state: Arc::default(),
             ticket: 1,
             generation: history_generation(&folder),
             epoch: Some(Some("before".into())),
@@ -3695,7 +3697,7 @@ mod history_tests {
             file: file.clone(),
             folder: folder.clone(),
             body: serde_json::json!({ "version": 1, "url": "https://queued.example" }),
-            state: Vec::new(),
+            state: Arc::default(),
             ticket,
             generation,
             epoch: None,
@@ -3725,7 +3727,7 @@ mod history_tests {
             file: file.clone(),
             folder: folder.clone(),
             body: serde_json::json!({ "version": 1, "url": url }),
-            state: Vec::new(),
+            state: Arc::default(),
             ticket,
             generation,
             epoch: None,
@@ -3758,7 +3760,7 @@ mod history_tests {
         let save = |ticket: u64, url: &str| HistorySave {
             file: file.clone(),
             ticket,
-            state: url.as_bytes().to_vec(),
+            state: url.as_bytes().into(),
             ..snapshot(&folder, url)
         };
         let woken = || saved_history(&folder, &tab).map(|(url, state)| (url, state.len()));
@@ -3792,6 +3794,21 @@ mod history_tests {
             .entry(folder.clone())
             .or_insert(0) += 1;
         assert_eq!(woken(), None, "a clear reaches the list in memory");
+
+        std::fs::remove_file(&folder).unwrap();
+        let huge = HistorySave {
+            state: vec![1; 25 * 1024 * 1024].into(),
+            ..save(4, "https://slept.example/huge")
+        };
+        history_queue().begin_capture();
+        saved_lists::queue_save(huge);
+        assert!(
+            drained().succeeded,
+            "a list too big for a file is no failure"
+        );
+        assert!(!file.exists());
+        let kept = Some(("https://slept.example/huge".to_owned(), 25 * 1024 * 1024));
+        assert_eq!(woken(), kept, "so it stays in memory");
     }
 
     fn own_history_queue() {
@@ -3803,7 +3820,7 @@ mod history_tests {
             file: folder.join("TAB"),
             folder: folder.to_path_buf(),
             body: serde_json::json!({ "version": 1, "url": url }),
-            state: b"private history".to_vec(),
+            state: b"private history".as_slice().into(),
             ticket: 1,
             generation: history_generation(folder),
             epoch: None,

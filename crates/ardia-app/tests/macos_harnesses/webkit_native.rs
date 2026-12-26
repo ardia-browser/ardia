@@ -3043,6 +3043,15 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         (@call $name:ident($run:ident, $base:ident, $server:ident) base server) => { $name($run, $base, $server) };
     }
 
+    fn page_behind(tab: &TabId) -> Option<String> {
+        let web = page::web_of(tab)?;
+        let entry = history_entry(&web, -1)?;
+        let url: Option<Retained<AnyObject>> = unsafe { msg_send![&*entry, URL] };
+        let url = url?;
+        let text: Option<Retained<NSString>> = unsafe { msg_send![&*url, absoluteString] };
+        text.map(|text| text.to_string())
+    }
+
     fn a_tab_opened_again_before_its_history_is_written_keeps_its_back_list(
         run: &mut Run,
         base: &str,
@@ -3075,7 +3084,8 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             blocked
                 && visited
                 && page::open(spec(&tab, third.clone(), &woken)).is_some()
-                && wait(15, || landed(&woken, true)),
+                && wait(15, || landed(&woken, true))
+                && page_behind(&tab).is_some_and(|url| url == format!("{base}/strict")),
         );
         let _ = std::fs::remove_dir(&in_the_way);
         page::close(&tab);

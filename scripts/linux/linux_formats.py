@@ -1105,6 +1105,7 @@ def from_dir(root, version, rpm=None, flatpak=None, flatpak_repo=None, screensho
         if path is not None and path.exists():
             raise ValueError(f'refusing to overwrite {path}')
     root = pathlib.Path(root).resolve()
+    runtime_files.check_staged_binaries(root, cpu)
     if rpm is not None:
         build_rpm(root, rpm, version, cpu=cpu)
         print(rpm)

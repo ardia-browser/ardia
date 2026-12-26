@@ -364,8 +364,8 @@ def copy(source, destination):
     return names
 
 
-def is_elf(path):
-    if path.is_symlink() or not path.is_file():
+def is_elf(path, *, follow_symlinks=False):
+    if (not follow_symlinks and path.is_symlink()) or not path.is_file():
         return False
     with path.open('rb') as handle:
         return handle.read(4) == b'\x7fELF'
@@ -377,6 +377,29 @@ def elf_machine(path):
     if len(header) < 20 or header[:4] != b'\x7fELF':
         return None
     return int.from_bytes(header[18:20], 'little' if header[5] == 1 else 'big')
+
+
+def wrong_machines(paths, cpu):
+    wanted = ELF_MACHINES[check_cpu(cpu)]
+    return [path for path in paths if elf_machine(path) != wanted]
+
+
+def check_machines(binaries, cpu):
+    wrong = wrong_machines(binaries, cpu)
+    if wrong:
+        raise ValueError(f'{wrong[0]} is not an ELF for {cpu}')
+
+
+def check_staged_binaries(root, cpu):
+    binaries = []
+    for path in root.rglob('*'):
+        if path.is_symlink() and path.is_dir():
+            raise ValueError(f'directory symlink in staged package: {path.relative_to(root)}')
+        if is_elf(path, follow_symlinks=True):
+            binaries.append(path)
+    binaries.sort()
+    check_machines(binaries, cpu)
+    check_page_sizes(binaries, cpu)
 
 
 def strippable(directory):

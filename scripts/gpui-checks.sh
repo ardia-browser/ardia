@@ -210,9 +210,7 @@ if [ "$scope" = none ]; then scope=""; fi
 if [ "$scope" = all ]; then tested=("${all_crates[@]}"); else read -r -a tested <<<"$scope" || true; fi
 
 shared_features=()
-if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ] && [[ " ${tested[*]-} " != *" ardia-test-features "* ]]; then
-  shared_features=(-p ardia-test-features)
-fi
+if [ "$(uname -s)" = Darwin ] && [ -z "${CI:-}" ]; then shared_features=(-p ardia-test-features); fi
 
 for step in check clippy test attached dialogs; do
   if has_step "$step"; then runtime_shaders_needed || true; break; fi

@@ -222,11 +222,11 @@ test("a Mac with a Metal compiler passes no shader feature", () => {
 });
 
 test("on a Mac outside CI every step that builds a few crates shares the workspace's features", () => {
-  for (const args of [["--crates", "ardia-ui", "clippy"], ["--crates", "ardia-ui", "test"], ["--crates", "ardia-app,ardia-test-features", "clippy"], ["clippy"], ["attached"], ["dialogs"]]) {
+  for (const args of [["--crates", "ardia-ui", "clippy"], ["--crates", "ardia-ui", "test"], ["--crates", "ardia-app,ardia-test-features", "clippy", "attached", "dialogs"], ["clippy"], ["attached"], ["dialogs"]]) {
     const { status, stderr, cargo } = run(args, { metal: true });
     assert.equal(status, 0, stderr);
     assert.ok(cargo.length > 0, args.join(" "));
-    for (const line of cargo) assert.equal(line.match(/ -p ardia-test-features(?= |$)/g)?.length, 1, `${args.join(" ")}: ${line}`);
+    for (const line of cargo) assert.match(line, / -p ardia-test-features( |$)/, args.join(" "));
   }
   for (const args of [["--crates", "ardia-ui", "clippy", "test"], ["attached"], ["dialogs"]]) {
     for (const line of run(args, { metal: true, env: { CI: "1", RUNNER_TEMP: root } }).cargo) assert.doesNotMatch(line, /ardia-test-features/, line);

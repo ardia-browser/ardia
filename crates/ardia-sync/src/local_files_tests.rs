@@ -855,6 +855,90 @@ fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
 }
 
 #[test]
+fn a_full_disk_costs_one_cycle_four_tries() {
+    let p = pair();
+    for n in 0..6 {
+        p.open(&p.file(&format!("{n}.pdf"), PDF));
+    }
+    cycle(&[&p.a, &p.a]);
+    assert_eq!(p.blobs().len(), 6);
+    let blocked = p.b.data.path().join(CACHE_FOLDER);
+    std::fs::write(&blocked, "in the way").unwrap();
+    cycle(&[&p.b]);
+    let (device, scope, vault) = (p.b.dev_id(), scope(&p.b), p.vault());
+    {
+        let inner = p.b.engine.inner.lock();
+        let cx = p.b.engine.context(&inner, &device, None);
+        let mut round = super::adapters::local_files::Round::new(p.b.engine.local_files(&vault));
+        let mut receive = || {
+            let synced = inner.scopes.get(&scope);
+            let profile = ProfileId::new("default");
+            super::adapters::local_files::receive(&cx, &profile, &scope, &mut round, synced, true);
+        };
+        receive();
+        std::fs::remove_file(&blocked).unwrap();
+        receive();
+    }
+    assert!(
+        copies(&p.b).is_empty(),
+        "the four tries of this cycle are used up"
+    );
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 4);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 6, "every file is tried again");
+}
+
+#[test]
+fn a_reopened_or_duplicated_copy_stays_when_the_sender_closes_its_file() {
+    for duplicated in [false, true] {
+        let p = pair();
+        let sent = p.open(&p.file("a.pdf", PDF));
+        cycle(&[&p.a, &p.b]);
+        let delivered = copies(&p.b).remove(0);
+        let open_again = if duplicated {
+            Action::DuplicateTab {
+                tab: delivered.id.clone(),
+                background: false,
+            }
+        } else {
+            close(&p.b, delivered.id.clone());
+            Action::ReopenClosed { window: None }
+        };
+        p.b.store.dispatch(open_again).unwrap();
+        let mut others = copies(&p.b);
+        others.retain(|tab| tab.id != delivered.id);
+        let opened = others.remove(0);
+        assert_eq!(
+            opened.last_active_at, opened.created_at,
+            "it is made and selected at once"
+        );
+        let state = p.b.store.snapshot();
+        let beside = state.windows[&opened.window_id]
+            .tab_ids
+            .iter()
+            .find(|id| cached_blob(&state.tabs[*id].url).is_none())
+            .unwrap();
+        for action in [
+            Action::ActivateTab {
+                tab: beside.clone(),
+            },
+            Action::SleepTabs {
+                tabs: vec![opened.id.clone()],
+            },
+        ] {
+            p.b.store.dispatch(action).unwrap();
+        }
+        let asleep = p.b.store.snapshot().tabs[&opened.id].page.kind.clone();
+        assert_eq!(asleep, PageKind::Asleep);
+        close(&p.a, sent);
+        cycle(&[&p.a, &p.b]);
+        let left: Vec<TabId> = copies(&p.b).into_iter().map(|tab| tab.id).collect();
+        assert_eq!(left, [opened.id], "duplicated: {duplicated}");
+    }
+}
+
+#[test]
 fn a_dismissed_copy_stays_away_after_a_restart() {
     let mut p = pair();
     p.open(&p.file("a.pdf", PDF));

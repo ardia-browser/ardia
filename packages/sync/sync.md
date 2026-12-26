@@ -618,10 +618,12 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   is `SyncedFiles/<scope tag>/<file id>.<type>` in the data folder, readable only by the user, in an unloaded tab with
   the file's name. A file that isn't whole yet, or changed in the last 10
   minutes and doesn't authenticate, is tried again each cycle; after that one that doesn't match is refused for good.
+  A cycle takes in at most 4 files over all profiles. One that can't be saved, as on a full disk, counts too and is tried again.
   A copy counts as delivered once the session holding its tab is saved; if Ardia crashes first, it is delivered again.
 - **Going away.** When the tab closes or leaves the file, or the profile stops syncing, its device deletes the record and
   then the sealed file. A sealed file the storage won't delete is tried again each cycle, also for a profile that no
-  longer syncs. Copies nobody has opened close; an opened copy stays, asleep or not. Closing a copy never reaches the sender. A
+  longer syncs. Copies nobody has opened close; an opened copy stays, asleep or not. Only the tab sync made counts as unopened
+  (`deliveredBySync` in the saved tab), so a reopened or duplicated copy stays too. Closing a copy never reaches the sender. A
   copy is deleted once no tab, pin or Reopen Closed Tab entry has had it for a day, so Back still finds it. A sealed file with no record is deleted after 30 days, and
   the records of a computer removed from sync are deleted by the others.
   Clean Up keeps the file synced while its tab is in Recently Cleaned, and two tabs on one file send it once.

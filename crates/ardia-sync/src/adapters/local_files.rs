@@ -23,6 +23,7 @@ use crate::local_files::{LocalFiles, Received, Refusal, blobs_in_use, cached_blo
 
 pub const LOCAL_FILE: &str = "lfile:";
 const LEDGER: &str = "localFiles";
+const DELIVERED: &str = "deliveredBySync";
 const MOST_FILES: usize = 20;
 const MOST_PER_CYCLE: usize = 4;
 
@@ -331,6 +332,7 @@ fn open_copy(cx: &CycleContext, profile: &ProfileId, name: &str, url: &str, now:
             tab.title = name.to_owned();
             tab.custom_title = Some(name.to_owned());
             tab.page = TabPage::IDLE;
+            tab.extra.insert(DELIVERED.to_owned(), Value::Bool(true));
             let mut next = state.clone();
             Arc::make_mut(&mut next.tabs).insert(id.clone(), Arc::new(tab));
             if let Some(window) = Arc::make_mut(&mut next.windows).get_mut(&home) {
@@ -370,6 +372,10 @@ fn note_opened(cx: &CycleContext, blobs: Vec<String>) {
     opened.extend(blobs.into_iter().map(|blob| (blob, saved.clone())));
 }
 
+fn never_opened(tab: &Tab) -> bool {
+    tab.extra.contains_key(DELIVERED) && tab.last_active_at == tab.created_at
+}
+
 fn unread_copies(
     state: &BrowserState,
     profile: &ProfileId,
@@ -383,7 +389,7 @@ fn unread_copies(
             tab.profile_id == *profile
                 && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
                 && regular_open_tab(state, tab, &members)
-                && tab.last_active_at == tab.created_at
+                && never_opened(tab)
                 && cached_blob(&tab.url).is_some_and(|blob| ended.contains_key(&blob))
         })
         .map(|tab| tab.id.clone())
@@ -487,6 +493,7 @@ pub fn receive(
                 .any(|sent| sent.record.get("h").and_then(Value::as_str) == Some(&record.sha256));
             let mut refused = sent_here;
             let already_open = open.contains(&record.blob);
+            let mut tried = true;
             let done = sent_here
                 || already_open
                 || match files.receive(scope, &record) {
@@ -497,15 +504,19 @@ pub fn receive(
                         }
                         opened
                     }
-                    Received::Waiting => false,
+                    Received::NotSaved => false,
+                    Received::Waiting => {
+                        tried = false;
+                        false
+                    }
                     Received::Refused => {
                         ardia_telemetry::counts::count("sync_files_refused");
                         refused = true;
                         true
                     }
                 };
+            *copies -= usize::from(tried);
             if done {
-                *copies -= 1;
                 settled.push(record.blob.clone());
                 let receipt = Receipt { saved: refused };
                 ledger.received.insert(record.blob, receipt);

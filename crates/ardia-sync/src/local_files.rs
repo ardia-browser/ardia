@@ -35,6 +35,7 @@ pub enum Refusal {
 
 pub enum Received {
     Here(String),
+    NotSaved,
     Waiting,
     Refused,
 }
@@ -199,7 +200,7 @@ impl LocalFiles<'_> {
                     "[sync] a synced file couldn't be saved: {:?}",
                     problem.kind()
                 );
-                Received::Waiting
+                Received::NotSaved
             }
         }
     }

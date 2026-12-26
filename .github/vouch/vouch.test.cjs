@@ -184,6 +184,7 @@ function fakeGithub({
   androidRuns = {},
   linuxEngineRuns = {},
   gpuiRuns = {},
+  windowsRuns = {},
   engineRuns = {},
   jobs = {},
   currentList = FILES.list,
@@ -278,7 +279,7 @@ function fakeGithub({
     },
     actions: {
       listWorkflowRuns: record("actions.listWorkflowRuns", ({ head_sha, workflow_id }) => {
-        const found = ({ "mobile-core.yml": runs, "android.yml": androidRuns, "linux-engine-fixtures.yml": linuxEngineRuns, "gpui.yml": gpuiRuns, "engine-ci.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
+        const found = ({ "mobile-core.yml": runs, "android.yml": androidRuns, "linux-engine-fixtures.yml": linuxEngineRuns, "gpui.yml": gpuiRuns, "windows.yml": windowsRuns, "engine-ci.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
         return { data: { workflow_runs: typeof found === "function" ? found() : found } };
       }),
       listJobsForWorkflowRun: record("actions.listJobsForWorkflowRun", ({ run_id }) => ({ data: jobs[run_id] || [] })),
@@ -726,6 +727,21 @@ test("sweep re-runs use GraphQL checkSuites to skip REST calls when nothing is w
   assert.ok(!lookups.some(([sha]) => sha === "a1" || sha === "a4"));
   assert.deepEqual(lookups.filter(([sha]) => sha === "a2"), [["a2", "mobile-core.yml"]]);
   assert.equal(lookups.filter(([sha]) => sha === "a3").length, vouch.GATED_WORKFLOWS.length);
+});
+
+test("the sweep leaves a Windows run that reused every job alone and re-runs one its gate held back", async () => {
+  const jobs = (identity) => ["gate", "identity", "Windows GPUI (x64 build)", "Windows GPUI (x64)"].map((name, at) => ({ name, conclusion: ["success", identity, "skipped", "skipped"][at] }));
+  const windowsRuns = { a1: [runOf(1, 101)], a2: [runOf(2, 201)] };
+  const pulls = [1, 2].map((number) => pr(number, "alice", { labels: [vouch.TRUSTED], sha: `a${number}`, updated_at: NOW }));
+  const suites = Object.fromEntries([[1, "success"], [2, "skipped"]].map(([number, identity]) => [number, { nodes: [{
+    status: "COMPLETED", conclusion: "SUCCESS", workflowRun: { event: "pull_request", file: { path: ".github/workflows/windows.yml" } },
+    checkRuns: { pageInfo: { hasNextPage: false }, nodes: jobs(identity).map((job) => ({ name: job.name, conclusion: job.conclusion.toUpperCase() })) },
+  }] }]));
+  for (const rerunSuites of [suites, null]) {
+    const github = fakeGithub({ pulls, windowsRuns, jobs: { 101: jobs("success"), 201: jobs("skipped") }, rerunSuites });
+    const { result } = await invoke("run", { github, eventName: "schedule" });
+    assert.deepEqual(result.rerun.map((item) => [item.number, item.workflow, item.runId]), [[2, "windows.yml", 201]]);
+  }
 });
 
 test("sweep stops build re-runs cleanly below 2500 remaining REST requests and still runs claims, rules and summary", async () => {

@@ -69,9 +69,9 @@ private final class FileServer {
   }
 }
 
-@Suite("Retrying a download leaves nothing behind", .serialized, .timeLimit(.minutes(2)))
+@Suite("Retrying a download leaves nothing behind", .timeLimit(.minutes(2)))
 struct RetryClearsUpTests {
-  enum Place: CaseIterable, Sendable { case normal, incognito, onlyIncognitoTab }
+  enum Place: Sendable { case normal, incognito, onlyIncognitoTab }
   enum Answer: CaseIterable, Sendable { case download, cancel, pageCrashes, showsAPage }
 
   private static func until(_ what: String, _ isTrue: () async throws -> Bool) async throws {
@@ -92,8 +92,22 @@ struct RetryClearsUpTests {
     return try #require(center.items.last?.id).uuidString.lowercased()
   }
 
-  @Test("The old row goes once the download starts, and the tab closes if it only asked for the file", arguments: Place.allCases, Answer.allCases)
-  func retry(place: Place, answer: Answer) async throws {
+  @Test("The old row goes once the download starts, and the tab closes if it only asked for the file", .serialized, arguments: Answer.allCases)
+  func retry(answer: Answer) async throws {
+    try await Self.retry(place: .normal, answer: answer)
+  }
+
+  @Test("In Incognito, the old row goes once the download starts, and the tab closes if it only asked for the file", .serialized, arguments: Answer.allCases)
+  func retryInIncognito(answer: Answer) async throws {
+    try await Self.retry(place: .incognito, answer: answer)
+  }
+
+  @Test("The only Incognito tab stays open after a retry, and the old row goes once the download starts", .serialized, arguments: Answer.allCases)
+  func retryInTheOnlyIncognitoTab(answer: Answer) async throws {
+    try await Self.retry(place: .onlyIncognitoTab, answer: answer)
+  }
+
+  private static func retry(place: Place, answer: Answer) async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let server = try await FileServer()

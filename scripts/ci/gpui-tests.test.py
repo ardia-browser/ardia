@@ -6729,6 +6729,19 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0"})
         self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
 
+    def test_the_windows_test_cache_also_keeps_the_library_and_test_state_of_gpui(self):
+        now = time.time()
+        shutil.rmtree(self.target / "incremental", ignore_errors=True)
+        for name, age in (("gpui-old", 3), ("gpui-lib", 2), ("gpui-test", 1), ("gpui_windows-0", 1), ("ardia_app-0", 1)):
+            entry = self.put(f"target/debug/incremental/{name}/session/query-cache.bin")
+            os.utime(entry.parent.parent, (now - age, now - age))
+        subprocess.run(
+            [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "stage-windows-incremental", "debug"],
+            env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, check=True,
+        )
+        saved = self.target.parent / "windows-incremental"
+        self.assertEqual({path.name for path in saved.iterdir()}, {"gpui-lib", "gpui-test", "ardia_app-0"})
+
     def test_non_gpui_and_macos_attached_targets_regression(self):
         packages = gpui.REPO / "scripts/ci/gpui-plan.py"
         spec = importlib.util.spec_from_file_location("gpui_plan_reg", packages)

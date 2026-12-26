@@ -2428,8 +2428,11 @@
     {
       "id": "sync-local-files:source",
       "source": "page",
-      "guard": "A tab's file: address is only a request to read that file. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
+      "guard": "A tab's file: address is only a request to read that file. An address that ever came in a pin record, or was left by a pin another device undid, is refused, however it is written and whichever tab shows it; the list is saved in the same state change as the pin and refuses every file once full. Links, folders, special files, hidden folders, Library and AppData, system folders, Ardia's data and the sync folder are refused by the opened file's real path, as are files over 25 MB and those whose bytes don't match their type.",
       "checks": [
+        "crates/ardia-sync/src/local_files/from_sync.rs#pub(crate) fn note_synced_pins",
+        "crates/ardia-sync/src/local_files/from_sync.rs#pub(crate) fn opened_only_here",
+        "crates/ardia-sync/src/local_files_tests.rs#a_file_address_another_device_pinned_is_never_sent",
         "crates/ardia-sync/src/local_files.rs#fn read_shareable",
         "crates/ardia-sync-protocol/src/local_files.rs#pub fn shareable_place",
         "crates/ardia-sync/src/local_files_tests.rs#files_that_must_stay_here_are_never_written_to_the_sync_folder"

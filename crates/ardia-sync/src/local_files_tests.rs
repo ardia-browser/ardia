@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ardia_state::actions::{Action, ProfilePatch};
-use ardia_state::model::PageKind;
+use ardia_state::model::{PageKind, TabPin};
 use ardia_state::persistence::DataDir;
 use ardia_state::persistence::session::LoadOptions;
 use ardia_state::tabs::Tab;
@@ -11,6 +11,7 @@ use ardia_sync_protocol::local_files::MAX_FILE_BYTES;
 use tempfile::TempDir;
 use url::Url;
 
+use super::local_files::from_sync::{FROM_SYNC, note_addresses, opened_only_here};
 use super::local_files::{CACHE_FOLDER, cached_blob};
 use super::profile_scope;
 use super::rebase_tests::create_profile;
@@ -854,6 +855,21 @@ fn a_folder_that_refuses_writes_costs_one_cycle_four_tries() {
     assert_eq!(p.blobs().len(), 4);
 }
 
+fn receive_around(p: &Pair, between: impl FnOnce()) {
+    let (device, scope, vault) = (p.b.dev_id(), scope(&p.b), p.vault());
+    let inner = p.b.engine.inner.lock();
+    let cx = p.b.engine.context(&inner, &device, None);
+    let mut round = super::adapters::local_files::Round::new(p.b.engine.local_files(&vault));
+    let mut receive = || {
+        let synced = inner.scopes.get(&scope);
+        let profile = ProfileId::new("default");
+        super::adapters::local_files::receive(&cx, &profile, &scope, &mut round, synced, true);
+    };
+    receive();
+    between();
+    receive();
+}
+
 #[test]
 fn a_full_disk_costs_one_cycle_four_tries() {
     let p = pair();
@@ -865,20 +881,7 @@ fn a_full_disk_costs_one_cycle_four_tries() {
     let blocked = p.b.data.path().join(CACHE_FOLDER);
     std::fs::write(&blocked, "in the way").unwrap();
     cycle(&[&p.b]);
-    let (device, scope, vault) = (p.b.dev_id(), scope(&p.b), p.vault());
-    {
-        let inner = p.b.engine.inner.lock();
-        let cx = p.b.engine.context(&inner, &device, None);
-        let mut round = super::adapters::local_files::Round::new(p.b.engine.local_files(&vault));
-        let mut receive = || {
-            let synced = inner.scopes.get(&scope);
-            let profile = ProfileId::new("default");
-            super::adapters::local_files::receive(&cx, &profile, &scope, &mut round, synced, true);
-        };
-        receive();
-        std::fs::remove_file(&blocked).unwrap();
-        receive();
-    }
+    receive_around(&p, || std::fs::remove_file(&blocked).unwrap());
     assert!(
         copies(&p.b).is_empty(),
         "the four tries of this cycle are used up"
@@ -887,6 +890,164 @@ fn a_full_disk_costs_one_cycle_four_tries() {
     assert_eq!(copies(&p.b).len(), 4);
     cycle(&[&p.b]);
     assert_eq!(copies(&p.b).len(), 6, "every file is tried again");
+}
+
+#[test]
+fn files_read_before_they_are_whole_cost_four_tries_and_hold_no_other_file_back() {
+    let p = pair();
+    for n in 0..6 {
+        p.open(&p.file(&format!("{n}.pdf"), PDF));
+    }
+    cycle(&[&p.a, &p.a]);
+    let blobs = p.blobs();
+    assert_eq!(blobs.len(), 6);
+    let whole: Vec<Vec<u8>> = blobs.iter().map(|b| std::fs::read(b).unwrap()).collect();
+    for (path, bytes) in blobs.iter().zip(&whole).take(5) {
+        let mut half = bytes.clone();
+        half[700..].fill(0);
+        std::fs::write(path, half).unwrap();
+    }
+    cycle(&[&p.b, &p.b]);
+    assert_eq!(copies(&p.b).len(), 1, "the whole one gets its turn");
+    receive_around(&p, || {
+        for (path, bytes) in blobs.iter().zip(&whole) {
+            std::fs::write(path, bytes).unwrap();
+        }
+    });
+    assert_eq!(copies(&p.b).len(), 1, "the four tries are used up");
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 5);
+    cycle(&[&p.b]);
+    assert_eq!(copies(&p.b).len(), 6);
+}
+
+#[test]
+fn a_copy_without_a_receipt_closes_when_its_file_is_already_gone() {
+    for opened in [false, true] {
+        let p = pair();
+        let sent = p.open(&p.file("a.pdf", PDF));
+        cycle(&[&p.a, &p.b]);
+        p.b.engine.doc.lock().extra.shift_remove("localFiles");
+        if opened {
+            let mut state = (*p.b.store.snapshot()).clone();
+            let mut tab = copies(&p.b).remove(0);
+            tab.last_active_at += 1;
+            std::sync::Arc::make_mut(&mut state.tabs)
+                .insert(tab.id.clone(), std::sync::Arc::new(tab));
+            p.b.store.replace(state);
+        }
+        close(&p.a, sent);
+        cycle(&[&p.a, &p.b]);
+        assert_eq!(copies(&p.b).len(), usize::from(opened), "opened: {opened}");
+    }
+}
+
+#[test]
+fn a_file_address_another_device_pinned_is_never_sent() {
+    for guarded in [true, false] {
+        let p = pair();
+        let secret = Url::from_file_path(p.file("Documents/secret.pdf", PDF)).unwrap();
+        let pin_all = |pin: Option<TabPin>| {
+            let state = p.a.store.snapshot();
+            for tab in state.tabs.keys().cloned() {
+                let pin = pin.clone();
+                if p.a.store.snapshot().tabs.contains_key(&tab) {
+                    p.a.store.dispatch(Action::SetPin { tab, pin }).unwrap();
+                }
+            }
+        };
+        let there = || {
+            let state = p.b.store.snapshot();
+            let mut tabs = state.tabs.values().filter(|t| t.url == secret.as_str());
+            tabs.next().map(|tab| (**tab).clone())
+        };
+        let sent = || {
+            let doc = p.b.engine.doc.lock();
+            let scope = profile_scope(&doc.profiles["default"].sync_id);
+            let ledger = doc.extra.get("localFiles").and_then(|all| all.get(&scope));
+            let sent = ledger.and_then(|ledger| ledger["sent"].as_object());
+            sent.is_some_and(|sent| sent.contains_key(secret.as_str()))
+        };
+        add_tab(&p.a, secret.as_str());
+        pin_all(Some(TabPin::TILE));
+        cycle(&[&p.a, &p.b]);
+        assert!(there().unwrap().pin.is_some());
+        pin_all(None);
+        cycle(&[&p.a, &p.b]);
+        let left = there().unwrap();
+        assert!(left.pin.is_none(), "the pin became a regular tab");
+        assert!(!left.page.has_page(), "nobody opened it");
+        if !guarded {
+            let mut state = (*p.b.store.snapshot()).clone();
+            std::sync::Arc::make_mut(&mut state.persisted)
+                .extra
+                .shift_remove(FROM_SYNC)
+                .unwrap();
+            p.b.store.replace(state);
+        }
+        cycle(&[&p.b, &p.b]);
+        assert!(there().is_some());
+        assert_eq!(sent(), !guarded, "guarded: {guarded}");
+    }
+}
+
+#[test]
+fn a_file_address_pinned_before_this_was_checked_is_not_sent_once_unpinned_here() {
+    let p = pair();
+    let secret = Url::from_file_path(p.file("Documents/secret.pdf", PDF)).unwrap();
+    let tab = add_tab(&p.a, secret.as_str());
+    let pin = Some(TabPin::TILE);
+    p.a.store.dispatch(Action::SetPin { tab, pin }).unwrap();
+    cycle(&[&p.a, &p.b]);
+    let mut state = (*p.b.store.snapshot()).clone();
+    std::sync::Arc::make_mut(&mut state.persisted)
+        .extra
+        .shift_remove(FROM_SYNC)
+        .unwrap();
+    let there: Vec<TabId> = state
+        .tabs
+        .values()
+        .filter(|tab| tab.url == secret.as_str())
+        .map(|tab| tab.id.clone())
+        .collect();
+    p.b.store.replace(state);
+    let unpin = Action::PinTabs {
+        tabs: there,
+        pin: None,
+    };
+    p.b.store.dispatch(unpin).unwrap();
+    let state = p.b.store.snapshot();
+    let mut left = state.tabs.values().filter(|t| t.url == secret.as_str());
+    assert!(left.any(|tab| tab.pin.is_none()));
+    cycle(&[&p.b, &p.b]);
+    assert!(p.blobs().is_empty());
+}
+
+#[test]
+fn an_address_from_sync_is_known_however_it_is_written() {
+    let mut state = (*fresh_store("addresses").snapshot()).clone();
+    let file = "file:///C:/Users/ann/a.pdf";
+    assert!(opened_only_here(&state)(file));
+    assert!(note_addresses(&mut state, &[file]));
+    assert!(!note_addresses(&mut state, &[file]));
+    for same in [
+        file,
+        "FILE:///C:/Users/ann/a.pdf#page=2",
+        "file:///C:/Users/./ann/b/../a.pdf",
+        "file:///C:/Users//ann/%61.pdf",
+        "file:///C:/users/ann/A.PDF",
+    ] {
+        assert!(!opened_only_here(&state)(same), "{same}");
+    }
+    let other = "file:///C:/Users/ann/b.pdf";
+    assert!(opened_only_here(&state)(other));
+    let many: Vec<String> = (0..300).map(|n| format!("file:///C:/{n}.pdf")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    note_addresses(&mut state, &many);
+    assert!(
+        !opened_only_here(&state)(other),
+        "a full list sends nothing"
+    );
 }
 
 #[test]

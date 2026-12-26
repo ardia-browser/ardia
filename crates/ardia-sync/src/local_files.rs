@@ -15,6 +15,8 @@ use url::Url;
 
 use crate::vault::{BlobRead, Vault};
 
+pub(crate) mod from_sync;
+
 pub const CACHE_FOLDER: &str = "SyncedFiles";
 const UNUSED: &str = "unused";
 const KEPT_UNUSED: Duration = Duration::from_secs(86_400);
@@ -35,7 +37,7 @@ pub enum Refusal {
 
 pub enum Received {
     Here(String),
-    NotSaved,
+    ReadInVain,
     Waiting,
     Refused,
 }
@@ -176,6 +178,7 @@ impl LocalFiles<'_> {
         }
         let bytes = match self.vault.read_blob(scope, &record.blob, record.size) {
             BlobRead::Waiting => return Received::Waiting,
+            BlobRead::Unfinished => return Received::ReadInVain,
             BlobRead::Refused => return Received::Refused,
             BlobRead::Opened(bytes) => bytes,
         };
@@ -200,7 +203,7 @@ impl LocalFiles<'_> {
                     "[sync] a synced file couldn't be saved: {:?}",
                     problem.kind()
                 );
-                Received::NotSaved
+                Received::ReadInVain
             }
         }
     }

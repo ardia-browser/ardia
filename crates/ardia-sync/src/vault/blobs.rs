@@ -20,6 +20,7 @@ fn sealed_bytes(size: u64) -> u64 {
 
 pub enum BlobRead {
     Waiting,
+    Unfinished,
     Refused,
     Opened(Zeroizing<Vec<u8>>),
 }
@@ -90,7 +91,7 @@ impl Vault {
         match self.keys.open(&sealed, &tag, id) {
             Ok(bytes) => BlobRead::Opened(bytes),
             Err(_) if settled => BlobRead::Refused,
-            Err(_) => BlobRead::Waiting,
+            Err(_) => BlobRead::Unfinished,
         }
     }
 
@@ -176,7 +177,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             vault.read_blob("p:one", &two, size),
-            BlobRead::Waiting
+            BlobRead::Unfinished
         ));
         let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         copied.set_modified(hour_ago).unwrap();

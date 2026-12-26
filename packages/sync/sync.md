@@ -610,6 +610,12 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   and WebM, when name and bytes agree, up to 25 MB. At most 20 files a profile, 4 a cycle over all profiles. The file goes once, as it was
   then; a later change to it isn't sent while its tab stays on it, unless the sealed file goes missing from the sync folder:
   then the file is sent again as it is now.
+- **Only files opened on this computer.** A pin's address comes from another device, and unpinning it there leaves a
+  regular tab here. So applying pins notes every local file address they carry, and that of each pin they undo, as a
+  hash in the session (`fileAddressesFromSync`), in the same change as the tabs, and each cycle notes those of the pins
+  already synced before it sends anything. This includes the person's own pinned files. A tab on a noted address never sends its
+  file, whichever window, copy or reopened tab shows it, even if the person opens the same file later. A full list (256)
+  sends nothing.
 - **What stays.** HTML, SVG and anything else that can run a script; links, folders and special files; hidden folders,
   `Library` (except iCloud Drive and CloudStorage), `AppData`, everything outside the home folder that isn't another
   drive (and there, folders named like a system or home folder), Ardia's data and the sync folder. The check uses the opened file's real path, so a linked folder can't get
@@ -618,7 +624,8 @@ reads and writes files, and `crates/ardia-sync/src/adapters/local_files.rs` runs
   is `SyncedFiles/<scope tag>/<file id>.<type>` in the data folder, readable only by the user, in an unloaded tab with
   the file's name. A file that isn't whole yet, or changed in the last 10
   minutes and doesn't authenticate, is tried again each cycle; after that one that doesn't match is refused for good.
-  A cycle takes in at most 4 files over all profiles. One that can't be saved, as on a full disk, counts too and is tried again.
+  A cycle takes in at most 4 files over all profiles. One that was read but isn't whole yet, or can't be saved, as on a
+  full disk, counts too. It is tried again after the files that haven't had a turn.
   A copy counts as delivered once the session holding its tab is saved; if Ardia crashes first, it is delivered again.
 - **Going away.** When the tab closes or leaves the file, or the profile stops syncing, its device deletes the record and
   then the sealed file. A sealed file the storage won't delete is tried again each cycle, also for a profile that no

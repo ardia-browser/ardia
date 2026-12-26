@@ -19,7 +19,8 @@ use super::pinned::open_tabs::{Mode, holds_open_tabs, mode, regular_open_tab};
 use super::pinned::{home_window, new_tab_id, pinned_members};
 use super::{CycleContext, DEVICE};
 use crate::host::MAIN_TIMEOUT;
-use crate::local_files::{LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
+use crate::local_files::from_sync::opened_only_here;
+use crate::local_files::{CACHE_FOLDER, LocalFiles, Received, Refusal, blobs_in_use, cached_blob};
 
 pub const LOCAL_FILE: &str = "lfile:";
 const LEDGER: &str = "localFiles";
@@ -44,6 +45,9 @@ struct Receipt {
 
 #[derive(Default)]
 struct OpenedThisLaunch(HashMap<String, Arc<AtomicBool>>);
+
+#[derive(Default)]
+struct ReadInVain(Vec<String>);
 
 pub struct Round<'a> {
     files: LocalFiles<'a>,
@@ -204,6 +208,7 @@ struct Files {
 
 fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
     let members = pinned_members(state);
+    let opened_here = opened_only_here(state);
     let mine = |tab: &&Arc<Tab>| tab.profile_id == *profile;
     let cleaned = state
         .closed
@@ -218,6 +223,7 @@ fn files_of(state: &BrowserState, profile: &ProfileId) -> Files {
             .filter(mine)
             .filter(|tab| regular_open_tab(state, tab, &members))
             .filter_map(|tab| sendable_file(&tab.url))
+            .filter(|url| opened_here(url))
             .collect(),
         held: state
             .tabs
@@ -376,24 +382,21 @@ fn never_opened(tab: &Tab) -> bool {
     tab.extra.contains_key(DELIVERED) && tab.last_active_at == tab.created_at
 }
 
-fn unread_copies(
-    state: &BrowserState,
-    profile: &ProfileId,
-    ended: &BTreeMap<String, Receipt>,
-) -> Vec<TabId> {
+fn unread_copies<'a>(
+    state: &'a BrowserState,
+    profile: &'a ProfileId,
+) -> impl Iterator<Item = (String, &'a Tab)> {
     let members = pinned_members(state);
     state
         .tabs
         .values()
-        .filter(|tab| {
+        .filter(move |tab| {
             tab.profile_id == *profile
                 && matches!(tab.page.kind, PageKind::Idle | PageKind::Asleep)
                 && regular_open_tab(state, tab, &members)
                 && never_opened(tab)
-                && cached_blob(&tab.url).is_some_and(|blob| ended.contains_key(&blob))
         })
-        .map(|tab| tab.id.clone())
-        .collect()
+        .filter_map(|tab| Some((cached_blob(&tab.url)?, &**tab)))
 }
 
 fn close_unread_copies(
@@ -403,7 +406,10 @@ fn close_unread_copies(
 ) -> bool {
     let (profile, ended) = (profile.clone(), ended.clone());
     let close = move |state: &BrowserState, dispatch: &dyn Fn(Action) -> bool| {
-        let tabs = unread_copies(state, &profile, &ended);
+        let tabs: Vec<TabId> = unread_copies(state, &profile)
+            .filter(|(blob, _)| ended.contains_key(blob))
+            .map(|(_, tab)| tab.id.clone())
+            .collect();
         tabs.is_empty() || dispatch(Action::CloseTabsClosedElsewhere { tabs })
     };
     if !cx.host.has_main() {
@@ -456,10 +462,19 @@ pub fn receive(
     if !settled.is_empty() && files.vault.remove_blobs(scope, &settled).is_ok() {
         ledger.withdrawn.retain(|blob| !settled.contains(blob));
     }
-    let (kept, ended): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut ledger.received)
+    let (kept, mut ended): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut ledger.received)
         .into_iter()
         .partition(|(blob, _)| live.contains(blob.as_str()));
     ledger.received = kept;
+    if synced.joined && synced.pending == 0 && synced.damaged.is_empty() {
+        let folder = format!("/{CACHE_FOLDER}/{}/", files.vault.blob_folder_name(scope));
+        let state = cx.host.state();
+        ended.extend(
+            unread_copies(&state, profile)
+                .filter(|(blob, tab)| !live.contains(blob.as_str()) && tab.url.contains(&folder))
+                .map(|(blob, _)| (blob, Receipt::default())),
+        );
+    }
     if !ended.is_empty() && !close_unread_copies(cx, profile, &ended) {
         *close_owed = true;
         ledger.received.extend(ended);
@@ -476,12 +491,19 @@ pub fn receive(
             .values()
             .filter_map(|tab| cached_blob(&tab.url))
             .collect();
-        let arrived: Vec<FileRecord> = records
+        let mut arrived: Vec<FileRecord> = records
             .iter()
             .filter(|(_, value)| device_of(value) != Some(cx.device_id.as_str()))
             .filter_map(|(key, value)| file_record(key, value))
             .filter(|record| !ledger.received.contains_key(&record.blob))
             .collect();
+        let vain_slot = format!("{LEDGER}:{scope}");
+        let mut in_vain = {
+            let mut memory = cx.memory.lock();
+            std::mem::take(&mut memory.slot::<ReadInVain>(&vain_slot).0)
+        };
+        in_vain.retain(|blob| live.contains(blob.as_str()));
+        arrived.sort_by_key(|record| in_vain.iter().position(|blob| *blob == record.blob));
         let mut settled = Vec::new();
         for record in arrived {
             if *copies == 0 {
@@ -504,7 +526,7 @@ pub fn receive(
                         }
                         opened
                     }
-                    Received::NotSaved => false,
+                    Received::ReadInVain => false,
                     Received::Waiting => {
                         tried = false;
                         false
@@ -520,8 +542,12 @@ pub fn receive(
                 settled.push(record.blob.clone());
                 let receipt = Receipt { saved: refused };
                 ledger.received.insert(record.blob, receipt);
+            } else if tried {
+                in_vain.retain(|blob| *blob != record.blob);
+                in_vain.push(record.blob);
             }
         }
+        cx.memory.lock().slot::<ReadInVain>(&vain_slot).0 = in_vain;
         note_opened(cx, settled);
         if synced.pending == 0 && synced.damaged.is_empty() {
             let wanted: HashSet<String> = live

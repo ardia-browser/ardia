@@ -4309,7 +4309,9 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
 });
 
 test("linux.yml and windows.yml never cancel in-progress main pushes and Linux separates zigbuild sticky targets", (t) => {
-  assert.equal(YAML.parse(workflow("windows.yml")).concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  const windowsCancels = YAML.parse(workflow("windows.yml")).concurrency["cancel-in-progress"].replace(/^\$\{\{|\}\}$/g, "");
+  const windowsOnMain = (event_name) => new Function("github", "inputs", `return ${windowsCancels}`)({ event_name, ref: "refs/heads/main" }, { version: "" });
+  assert.deepEqual(["push", "workflow_dispatch", "pull_request"].map(windowsOnMain), [false, false, true]);
   const { concurrency } = YAML.parse(workflow("linux.yml"));
   const queue = (event_name, ref, inputs = {}, run_id = 1) => {
     const github = { event_name, ref, run_id, workflow: "Linux", event: { pull_request: {} } };

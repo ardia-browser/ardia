@@ -126,6 +126,18 @@ installers smoke tests the x64 app inside `Windows GPUI (x64 build)`, so `Window
 build and test what it changed. A job is skipped only when `identity` clearly answers `false`, and never in a release: without a
 clear answer it runs and fails.
 
+Adding `land` or `full-ci` starts `windows.yml` again, and `scripts/ci/windows-reuse.mjs` skips each job whose newest run on
+the same head passed with the same scope. Every pull request run records that scope as a hash per job in a `Windows job scopes`
+notice on `identity`. The build number isn't part of it, since it changes with every commit on main. A build runs again whenever
+a job that waits for its binaries does, and a job counts as passed only if its build passed in the same run. Runs over 24 hours
+old, from before a base change or without a readable notice don't count, and a failed lookup or "Re-run all jobs" runs
+everything. A job that reads a new `needs.identity.outputs` value needs it in `JOBS` in that script
+(`windows-reuse.test.mjs` checks). `vouch.cjs` tells a fork's fully reused run from one its gate held back by `identity`,
+which succeeds only in the first, so keep that job running.
+
+A manual `windows.yml` run without a version on a branch other than main cancels the one before it on that branch. Start one
+with `build=everything` if you need both the x64 and arm64 apps.
+
 `installer-check.ps1` waits out the installer's own 30-second limit three times, so its checks have six shards: `1` is
 the installed copy's update settings and an update while a scanner reads `Ardia.exe`, `2`, `3` and `4` are the updates
 something blocks, `5` is the locked legacy file and `6` is the blocked installers. Every shard but `6` alone checks the

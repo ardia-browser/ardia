@@ -927,6 +927,30 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_added_in_front_of_older_ones_stays_and_the_oldest_goes() {
+        let closed = |id: &str, batch: Option<&str>| -> ClosedTab {
+            serde_json::from_value(json!({"id": id, "tab": snapshot(), "windowId": "w", "index": 0, "group": null, "closedAt": 7, "closeBatch": batch})).unwrap()
+        };
+        for whole in [1, 3] {
+            let mut lists = ClosedLists::default();
+            let batch = (whole > 1).then_some("b");
+            let first = (0..whole).map(|i| closed(&format!("first{i}"), batch));
+            let rest = (whole..MAX_CLOSED_TABS).map(|i| closed(&format!("c{i}"), None));
+            lists.push_tabs(first.chain(rest));
+            let before = lists.clone();
+            lists.tabs.insert(0, closed("added", None));
+            lists.keep_newest(&before);
+            assert_eq!(lists.tabs[0].id.as_str(), "added");
+            let left = lists
+                .tabs
+                .iter()
+                .filter(|c| c.id.as_str().starts_with("first"));
+            assert_eq!(left.count(), if whole > 1 { whole } else { 0 });
+            assert_eq!(lists.tabs.len(), MAX_CLOSED_TABS + usize::from(whole > 1));
+        }
+    }
+
+    #[test]
     fn lists_stay_bounded_and_pick_the_newest_entry() {
         let mut lists = ClosedLists::default();
         let closed = |id: &str, at: Millis| -> ClosedTab {

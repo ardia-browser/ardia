@@ -1175,3 +1175,24 @@ fn a_page_listed_while_loading_drops_the_oldest_closed_tab() {
         assert_eq!(listed[0], format!("https://closed.test/{oldest}"));
     }
 }
+
+#[test]
+fn starting_fresh_with_a_full_list_drops_the_oldest_closed_tab() {
+    for closed_before in [0, 49, 50] {
+        let mut w = World::new();
+        let window = w.open();
+        let pin = w.open_tab(&window, HOME);
+        w.set_pin(&pin, Some(TabPin::TILE));
+        for n in 0..closed_before {
+            let tab = w.open_tab(&window, &format!("https://closed.test/{n}"));
+            w.act(close(vec![tab]));
+        }
+        w.open();
+        w.set_setting("restoreSession", false);
+        go_to(&mut w, &pin, PAGE);
+        let loaded = reloaded(&w.state, w.now + 1);
+        let kept = listed(&loaded);
+        assert_eq!(kept.last(), Some(&PAGE), "{closed_before}");
+        assert_eq!(kept.len(), (closed_before + 1).min(50), "{closed_before}");
+    }
+}

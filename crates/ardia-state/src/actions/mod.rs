@@ -1059,7 +1059,6 @@ impl BrowserState {
             .filter(|w| w.kind == WindowKind::Main)
             .map(|w| (w.id.clone(), w.profile_id.clone()))
             .collect();
-        let saved = Arc::clone(&self.closed);
         let mut tx = Tx::new(&mut self, now, &ids);
         for (window, profile) in &active_windows {
             if tx.s.persisted.parked_pins.contains_key(profile) {
@@ -1072,7 +1071,6 @@ impl BrowserState {
             OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
             OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
         }
-        crate::closed::settle_closed_tabs(&mut self, &saved);
         self.refresh_frozen_count();
         self
     }

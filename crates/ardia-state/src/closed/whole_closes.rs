@@ -1,4 +1,4 @@
-use super::{ClosedLists, ClosedTab, MAX_CLOSED_TABS};
+use super::{ClosedLists, MAX_CLOSED_TABS};
 use crate::state::BrowserState;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,21 +11,23 @@ pub(crate) fn settle_closed_tabs(next: &mut BrowserState, before: &Arc<ClosedLis
 
 impl ClosedLists {
     pub(super) fn keep_newest(&mut self, before: &ClosedLists) {
+        let over = self.tabs.len().saturating_sub(MAX_CLOSED_TABS);
         let known: HashSet<_> = before.tabs.iter().map(|c| &c.id).collect();
-        let added = self.tabs.iter().position(|c| !known.contains(&c.id));
-        let older = added.unwrap_or(self.tabs.len());
-        trim(&mut self.tabs, older);
+        let mut older = (0..self.tabs.len()).filter(|at| known.contains(&self.tabs[*at].id));
+        let mut leaving: Vec<usize> = older.by_ref().take(over).collect();
+        let batch_of = |at: usize| self.tabs[at].close_batch.as_ref();
+        if let Some(batch) = older.next().and_then(batch_of) {
+            while leaving
+                .last()
+                .is_some_and(|at| batch_of(*at) == Some(batch))
+            {
+                leaving.pop();
+            }
+        }
+        let mut at = 0..;
+        self.tabs.retain(|_| {
+            at.next()
+                .is_some_and(|at| leaving.binary_search(&at).is_err())
+        });
     }
-}
-
-fn trim(tabs: &mut Vec<ClosedTab>, older: usize) {
-    let mut over = tabs.len().saturating_sub(MAX_CLOSED_TABS).min(older);
-    while over > 0
-        && over < tabs.len()
-        && tabs[over].close_batch.is_some()
-        && tabs[over - 1].close_batch == tabs[over].close_batch
-    {
-        over -= 1;
-    }
-    tabs.drain(..over);
 }

@@ -44,7 +44,7 @@ const page = (navigationApi) => {
   let time = 0;
   const heard = {};
   const target = (heardHere = heard) => ({
-    addEventListener: (type, run) => (heardHere[type] ??= []).push(run),
+    addEventListener: (type, run) => (heardHere[type] ??= new Set()).add(run),
   });
   const emit = (type, event = {}) => (heard[type] ?? []).forEach((run) => run({ type, isTrusted: true, ...event }));
   class HTMLAnchorElement {
@@ -100,8 +100,9 @@ const page = (navigationApi) => {
   on.blockAutoplay();
   const { heard: hearsInDocument, ask } = askedPlay();
   const video = (src, root) => {
-    const hears = root ? (event) => (root.heardInRoot[event.type] ?? []).forEach((run) => run(event)) : hearsInDocument;
-    const m = Object.assign(new HTMLMediaElement(), { currentSrc: src, paused: true });
+    const heardOnPlayer = {};
+    const m = Object.assign(new HTMLMediaElement(), target(heardOnPlayer), { currentSrc: src, paused: true, home: root });
+    const hears = root ? (event) => [m.home?.heardInRoot, heardOnPlayer].forEach((heardHere) => heardHere?.[event.type]?.forEach((run) => run(event))) : hearsInDocument;
     m.pause = () => {
       if (m.paused) return;
       m.paused = true;
@@ -132,6 +133,11 @@ const page = (navigationApi) => {
     goAround: (url) => (location.href = url),
     wait: (ms) => (time += ms),
     press: (href, type = "pointerdown", key) => emit(type, { key, composedPath: () => (href ? [{}, new HTMLAnchorElement(href)] : [{}]) }),
+    pressInClosedRoot: (root, href) => {
+      const event = { type: "pointerdown", isTrusted: true };
+      emit("pointerdown", { composedPath: () => [{}] });
+      root.heardInRoot.pointerdown.forEach((run) => run({ ...event, composedPath: () => [new HTMLAnchorElement(href), root] }));
+    },
     push: (url) => {
       history.pushState(null, "", url);
       if (navigationApi) emit("currententrychange", { navigationType: "push" });
@@ -323,6 +329,30 @@ for (const navigationApi of [true, false]) {
     assert.equal(m.play(), false);
   });
 
+  test(`a link in a closed shadow root is a link, not a click on Play (${kind})`, () => {
+    const p = page(navigationApi);
+    const root = p.shadowRoot();
+    const m = p.video("a", root);
+    p.pressInClosedRoot(root, at(1));
+    p.push(at(1));
+    assert.equal(m.play(), false);
+  });
+
+  test(`a chosen player that gets its next video outside its shadow root waits when it comes back (${kind})`, () => {
+    const p = page(navigationApi);
+    const root = p.shadowRoot();
+    const m = p.video("a", root);
+    p.press();
+    assert.equal(m.play(), true);
+    p.wait(60_000);
+    m.home = null;
+    m.load("b");
+    m.home = root;
+    m.fallBackTo("c");
+    p.push(at(1));
+    assert.equal(m.play(), false);
+  });
+
   test(`a video the page pauses and resumes counts from its first start (${kind})`, () => {
     const p = page(navigationApi);
     const m = p.video("a");
@@ -444,7 +474,10 @@ const STEPS = {
       if (state.choice === `${n}`) state.choice = "gone";
       Object.assign(state.players[n], { grant: null, playing: false });
     }],
-    [`source ${n}`, (p) => p.players[n].fallBackTo(`${n}-${p.count()}`)],
+    [`source ${n}`, (p, state) => {
+      p.players[n].fallBackTo(`${n}-${p.count()}`);
+      if (state.players[n].grant) state.players[n].grant.fellBack = true;
+    }],
   ])),
 };
 
@@ -475,5 +508,5 @@ test("every reachable state with a player in the page and one in a shadow root f
       if (!seen.has(key)) seen.set(key, { state: next, path: [...path, step] });
     }
   }
-  assert.equal(seen.size, 1735);
+  assert.equal(seen.size, 6294);
 });

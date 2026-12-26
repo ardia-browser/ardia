@@ -99,6 +99,9 @@ if (kind === "sources") {
   for (const src of ["/missing.wav", URL.createObjectURL(sound)]) player.append(Object.assign(document.createElement("source"), { src, type: "audio/wav" }));
 }
 home.append(player);
+const opener = link;
+opener.style.cssText = "position:absolute;top:0;left:0;height:200px;width:200px";
+home.append(opener);
 const resume = () => {
   for (const id of [3, 4]) history.pushState(null, "", "/videos?v=" + id);
   player.pause();
@@ -113,7 +116,7 @@ const open = (id) => {
   player.play().catch(() => {});
   document.body.dataset.opened = id;
 };
-link.onclick = (e) => { e.preventDefault(); open(1); };
+opener.onclick = (e) => { e.preventDefault(); open(1); };
 play.onclick = () => { player.play(); document.body.dataset.pressed = 1; };
 new MutationObserver(() => setTimeout(() => open(2), 5500)).observe(document.body, { attributeFilter: ["data-next"] });
 new MutationObserver(resume).observe(document.body, { attributeFilter: ["data-resume"] });

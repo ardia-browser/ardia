@@ -246,8 +246,12 @@
       if (e.type === "pause" || e.type === "ended" || e.type === "emptied") started.delete(e.target);
       if (e.type === "ended" || e.type === "emptied") grants.delete(e.target);
     };
+    const shadowEvents = ["play", "loadedmetadata", "pause", "ended", "emptied"];
     const heardInShadow = (e) => {
-      if (e.target instanceof HTMLMediaElement) heard(e);
+      const m = e.target;
+      if (!(m instanceof HTMLMediaElement)) return;
+      if (e.type === "play") for (const type of shadowEvents) m.addEventListener(type, heardInShadow);
+      heard(e);
     };
     let shadowProbe = null;
     document.addEventListener("ardia:shadow-probe", (e) => (shadowProbe = e.relatedTarget), true);
@@ -255,7 +259,9 @@
       "ardia:shadow-root",
       () => {
         const root = shadowProbe?.getRootNode?.();
-        if (root) for (const type of ["play", "loadedmetadata", "pause", "ended", "emptied"]) root.addEventListener(type, heardInShadow, true);
+        if (!root) return;
+        for (const type of shadowEvents) root.addEventListener(type, heardInShadow, true);
+        for (const type of ["pointerdown", "keydown"]) root.addEventListener(type, pressed, true);
       },
       true,
     );

@@ -8,6 +8,7 @@ on:
       - "apps/android/engine/chromium/**"
       - "apps/android/app/src/chromium/**"
       - "apps/android/app/src/chromiumTest/**"
+      - "apps/android/app/src/engineTest/**"
       - "packages/phone/android/src/main/java/com/ardia/browser/BundledTabs.kt"
       - "packages/phone/android/src/main/java/com/ardia/browser/PageEngine.kt"
       - "engine/patches/build/helium-pins.ini"
@@ -57,6 +58,8 @@ jobs:
 
   inputs:
     needs: gate
+    outputs:
+      comparison: ${{ steps.comparison.outputs.ref }}
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -69,25 +72,45 @@ jobs:
           python3 engine/patches/build/chromium-pin.py commit
           python3 -m unittest discover -s scripts/engine/android
 
+      - id: comparison
+        if: >-
+          github.event.action == 'synchronize' && github.event.number == 17097 &&
+          github.repository == 'ardia-browser/ardia' && github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor == 'shivamhwp' && github.run_attempt == '1' &&
+          github.event.before == '74e7bc36a8e09120ccea3a1a09d60d57447fd3af'
+        run: echo "ref=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+
   chromium:
     needs: inputs
-    if: ${{ !cancelled() && needs.inputs.result == 'success' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true') }}
+    if: ${{ !cancelled() && needs.inputs.result == 'success' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true' || needs.inputs.outputs.comparison != '') }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 350
+    env:
+      CPU: ${{ needs.inputs.outputs.comparison && 'arm64' || inputs.cpu || 'x64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ needs.inputs.outputs.comparison || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 17
       - name: Install resource remapper
-        run: sudo apt-get install -y libasm-java
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasm-java
       - name: Allow emulator acceleration
-        if: inputs.cpu != 'arm64'
+        if: env.CPU == 'x64'
         run: sudo chown "$(id -u)" /dev/kvm
       - name: Build Chromium with Android navigation
-        env:
-          CPU: ${{ inputs.cpu || 'x64' }}
         run: scripts/agent/locked chromium -- scripts/engine/android/build.sh "$CPU"
+      - name: Save Android comparison files
+        if: ${{ !cancelled() && env.CPU == 'arm64' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-engine-comparison-arm64
+          path: ${{ runner.temp }}/ardia-comparison/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: warn

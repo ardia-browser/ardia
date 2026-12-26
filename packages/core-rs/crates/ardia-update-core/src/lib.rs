@@ -2,6 +2,8 @@
 
 mod error;
 mod manifest;
+#[cfg(feature = "post-quantum")]
+mod post_quantum;
 mod version;
 mod windows;
 
@@ -10,6 +12,11 @@ pub use manifest::{
     package_in_linux_manifest, parse_linux_manifest, verify_linux_manifest, verify_linux_update,
     verify_linux_update_for, LinuxManifest, Package, PackageKind, LINUX_MANIFEST_HEADER, LINUX_UPDATE_PUBLIC_KEY,
     MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, PUBLIC_KEY_BYTES, SHA256_BYTES, SIGNATURE_BYTES,
+};
+#[cfg(feature = "post-quantum")]
+pub use post_quantum::{
+    verify_linux_manifest_hybrid, verify_linux_update_hybrid, verify_windows_update_hybrid, HybridKeys,
+    HybridSignatures, LINUX_CONTEXT, POST_QUANTUM_KEY_BYTES, POST_QUANTUM_SIGNATURE_BYTES, WINDOWS_CONTEXT,
 };
 pub use version::{check_offer, Channel, Version, MAX_VERSION_BYTES};
 pub use windows::{

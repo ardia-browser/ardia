@@ -124,7 +124,7 @@ class HostedPointerLockTests(unittest.TestCase):
         )
         hosted_cc = ''.join(hunk.text('after') for hunk in self.files[HOSTED_WINDOW])
         self.assertIn('void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,', hosted_cc)
-        self.assertEqual(hosted_cc.count('pointer_constraints->UnlockOwner(root_surface());'), 3)
+        self.assertEqual(hosted_cc.count('LockPointer(false);'), 3)
 
     def test_hosted_pages_keep_the_lock_they_inherit(self):
         hosted = HOSTED.read_text()

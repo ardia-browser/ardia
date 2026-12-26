@@ -4,6 +4,7 @@ const SENT_TOGETHER: Duration = Duration::from_millis(10);
 const SHORTEST_HOLD: Duration = Duration::from_millis(80);
 const LONGEST_WAIT_FOR_A_HOLD: Duration = Duration::from_millis(200);
 const BEFORE_A_FIRST_REPEAT: Duration = Duration::from_millis(350);
+const SENT_EARLY: Duration = Duration::from_millis(10);
 
 struct Down {
     key: u32,
@@ -74,6 +75,7 @@ impl ResentKeys {
             || resent.is_some_and(|release| {
                 release.read.saturating_duration_since(release.since)
                     >= repeat_delay.clamp(LONGEST_WAIT_FOR_A_HOLD, BEFORE_A_FIRST_REPEAT)
+                        - SENT_EARLY
             })
     }
 
@@ -240,13 +242,17 @@ mod tests {
             };
             repeats_with(delay, &[slow, up(rest), down(TOGETHER)])[2]
         };
-        for handling in [0, 100, 300, 400, 550, 600, 2000] {
-            let rest = REPEAT_DELAY.saturating_sub(handling);
-            assert!(held(REPEAT_DELAY, handling, rest), "{handling} ms");
+        for delay in [200, 201, 250, 300, 350, 400, REPEAT_DELAY] {
+            for early in [0, 1, 3, 10] {
+                for handling in (0..=delay).chain([2000]) {
+                    let rest = (delay - early).saturating_sub(handling);
+                    assert!(held(delay, handling, rest), "{delay} {early} {handling}");
+                }
+            }
         }
-        assert!(held(REPEAT_DELAY, 300, 50) && !held(REPEAT_DELAY, 300, 49));
+        assert!(held(REPEAT_DELAY, 300, 40) && !held(REPEAT_DELAY, 300, 39));
         for delay in [0, 100, 200] {
-            assert!(held(delay, 150, 50) && !held(delay, 150, 49), "{delay} ms");
+            assert!(held(delay, 150, 40) && !held(delay, 150, 39), "{delay} ms");
         }
     }
 
@@ -360,7 +366,7 @@ mod tests {
                 } else {
                     0
                 };
-                expected.push(idle >= 200 || whole >= 350);
+                expected.push(idle >= 200 || whole >= 340);
             }
             assert_eq!(repeats(&steps), expected, "{steps:?}");
         }

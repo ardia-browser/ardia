@@ -1773,6 +1773,7 @@ impl WaylandClientStatePtr {
             let Ok(mut state) = client.try_borrow_mut() else {
                 return;
             };
+            state.fast_resent_keys.batch_ended();
             let Some(window) = state.pending_keyboard_leave.take() else {
                 return;
             };

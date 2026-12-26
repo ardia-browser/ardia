@@ -15,6 +15,7 @@ struct Release {
     time: u32,
     held: Duration,
     handled: Instant,
+    batch_ended: bool,
 }
 
 #[derive(Default)]
@@ -44,12 +45,14 @@ impl ResentKeys {
                 time,
                 held,
                 handled: now,
+                batch_ended: false,
             });
             return false;
         }
         let resent = release.filter(|release| {
             (release.key, release.time) == (key, time)
-                && now.saturating_duration_since(release.handled) < SENT_TOGETHER
+                && (!release.batch_ended
+                    || now.saturating_duration_since(release.handled) < SENT_TOGETHER)
         });
         let held = resent.map_or(Duration::ZERO, |release| release.held);
         self.down.push(Down {
@@ -58,6 +61,12 @@ impl ResentKeys {
             handled: now,
         });
         held >= (repeat_delay / 2).clamp(SHORTEST_HOLD, LONGEST_WAIT_FOR_A_HOLD)
+    }
+
+    pub(crate) fn batch_ended(&mut self) {
+        if let Some(release) = &mut self.just_released {
+            release.batch_ended = true;
+        }
     }
 
     pub(crate) fn handled(&mut self, now: Instant) {
@@ -86,6 +95,7 @@ mod tests {
         time: u32,
         pressed: bool,
         handling: u64,
+        ends_batch: bool,
     }
 
     fn step(after: u64, key: u32, time: u32, pressed: bool) -> Step {
@@ -95,6 +105,7 @@ mod tests {
             time,
             pressed,
             handling: 0,
+            ends_batch: true,
         }
     }
 
@@ -124,6 +135,9 @@ mod tests {
             );
             now += Duration::from_millis(step.handling);
             keys.handled(now);
+            if step.ends_batch {
+                keys.batch_ended();
+            }
             repeats
         };
         steps.iter().map(told).collect()
@@ -142,6 +156,21 @@ mod tests {
         ];
         let expected = [false, false, true, false, true, false, false];
         assert_eq!(repeats(&held), expected);
+    }
+
+    #[test]
+    fn halves_read_in_one_batch_belong_together_however_late_the_second_is_handled() {
+        let read_with_the_press = Step {
+            ends_batch: false,
+            ..up(REPEAT_DELAY)
+        };
+        assert!(repeats(&[down(0), read_with_the_press, down(50)])[2]);
+        assert!(!repeats(&[down(0), up(REPEAT_DELAY), down(50)])[2]);
+        let tap = Step {
+            ends_batch: false,
+            ..up(TAP)
+        };
+        assert_eq!(repeats(&[down(0), tap, down(TOGETHER)]), [false; 3]);
     }
 
     #[test]

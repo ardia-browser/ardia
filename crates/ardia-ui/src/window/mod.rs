@@ -46,6 +46,7 @@ pub mod saved_frame;
 pub mod sidebar_peek;
 pub mod sidebar_press_away;
 pub mod slide_frames;
+pub(crate) mod swipe_done;
 pub mod swipe_overlay;
 pub mod swipe_tracker;
 pub mod switch_hold;

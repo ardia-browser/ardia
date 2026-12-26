@@ -17,6 +17,9 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use crate::fs_modes::{EntryKind, EntryStamp};
 pub use crate::is_cloud_placeholder_attributes;
 
+#[path = "beneath/swap_wait.rs"]
+mod swap_wait;
+
 const READ_DIRECTORY: u32 = fs::FILE_LIST_DIRECTORY | fs::FILE_TRAVERSE | fs::FILE_READ_ATTRIBUTES;
 const SHARING: u32 = fs::FILE_SHARE_READ | fs::FILE_SHARE_WRITE | fs::FILE_SHARE_DELETE;
 const MAX_NAME: usize = 255;
@@ -582,6 +585,17 @@ impl Folder {
         disposition: u32,
         kind: u32,
     ) -> io::Result<File> {
+        self.open_entry_shared(name, access, disposition, kind, SHARING)
+    }
+
+    fn open_entry_shared(
+        &self,
+        name: &str,
+        access: u32,
+        disposition: u32,
+        kind: u32,
+        sharing: u32,
+    ) -> io::Result<File> {
         let mut name = name_utf16(name)?;
         let byte_len = (2 * name.len()) as u16;
         let name = win::UNICODE_STRING {
@@ -606,7 +620,7 @@ impl Folder {
                 &mut result,
                 null(),
                 fs::FILE_ATTRIBUTE_NORMAL,
-                SHARING,
+                sharing,
                 disposition,
                 nt::FILE_SYNCHRONOUS_IO_NONALERT | nt::FILE_OPEN_REPARSE_POINT | kind,
                 null(),
@@ -673,7 +687,16 @@ impl Folder {
     }
 
     pub fn read_bounded(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
-        absent(self.open_regular(name))?
+        self.read_once_swapped(name, limit, std::thread::sleep)
+    }
+
+    fn read_once_swapped(
+        &self,
+        name: &str,
+        limit: usize,
+        pause: impl FnMut(std::time::Duration),
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.once_swapped(name, || self.open_regular(name), pause)?
             .map(|file| contents(file, limit))
             .transpose()
     }

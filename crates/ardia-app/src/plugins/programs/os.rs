@@ -14,11 +14,31 @@ pub mod cmd {
     pub const LAUNCHER_LIMIT: usize = 8192;
     pub(super) static LAUNCHER_IO: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
 
+    const RETRY_DELAYS_MS: [u64; 6] = [1, 2, 4, 8, 16, 32];
+
+    fn may_clear(error: &io::Error) -> bool {
+        matches!(error.raw_os_error(), Some(32 | 6800))
+            || error.kind() == io::ErrorKind::PermissionDenied
+    }
+
+    pub(super) fn once_free<T>(
+        mut attempt: impl FnMut() -> io::Result<T>,
+        mut pause: impl FnMut(Duration),
+    ) -> io::Result<T> {
+        for delay in RETRY_DELAYS_MS {
+            match attempt() {
+                Err(error) if may_clear(&error) => pause(Duration::from_millis(delay)),
+                settled => return settled,
+            }
+        }
+        attempt()
+    }
+
     pub fn read_bytes<R: Read>(
         mut open: impl FnMut() -> io::Result<(R, u64)>,
         mut pause: impl FnMut(Duration),
     ) -> io::Result<Vec<u8>> {
-        let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
+        let mut delays = RETRY_DELAYS_MS.into_iter();
         loop {
             let snapshot = LAUNCHER_IO.read();
             let result = open().and_then(|(reader, length)| {
@@ -35,12 +55,7 @@ pub mod cmd {
             let conflict = match result {
                 Ok(Some(bytes)) => return Ok(bytes),
                 Ok(None) => io::Error::other("launcher length changed while reading"),
-                Err(error)
-                    if matches!(error.raw_os_error(), Some(32 | 6800))
-                        || error.kind() == io::ErrorKind::PermissionDenied =>
-                {
-                    error
-                }
+                Err(error) if may_clear(&error) => error,
                 Err(error) => return Err(error),
             };
             let Some(delay) = delays.next() else {
@@ -464,13 +479,19 @@ mod imp {
             return Swapped::Failed;
         };
         before_publish();
-        match replace_checked(&folder, name, expected.as_bytes(), text.as_bytes(), || {
-            Ok(())
-        }) {
+        let swap = || {
+            replace_checked(&folder, name, expected.as_bytes(), text.as_bytes(), || {
+                Ok(())
+            })
+        };
+        match cmd::once_free(swap, std::thread::sleep) {
             Ok(true) => Swapped::Done,
             Ok(false) => Swapped::Changed,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Swapped::Changed,
-            Err(_) => Swapped::Failed,
+            Err(error) => {
+                log::warn!("{name} wasn't swapped: {error}");
+                Swapped::Failed
+            }
         }
     }
 
@@ -681,6 +702,32 @@ mod imp {
         }
 
         #[test]
+        fn a_launcher_held_for_a_moment_is_swapped_once_it_is_free() {
+            use std::os::windows::fs::OpenOptionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let folder = Folder::open(&root).unwrap();
+            let entry = root.join("ardia.cmd");
+            std::fs::write(&entry, b"previous").unwrap();
+            let swap = || replace_checked(&folder, "ardia.cmd", b"previous", b"next", || Ok(()));
+            let hold = || {
+                OpenOptions::new()
+                    .read(true)
+                    .share_mode(fs::FILE_SHARE_READ)
+                    .open(&entry)
+                    .unwrap()
+            };
+            let held = hold();
+            let mut waited = 0;
+            let refused = cmd::once_free(swap, |_| waited += 1);
+            assert_eq!(refused.unwrap_err().raw_os_error(), Some(32));
+            assert_eq!(waited, 6);
+            let mut held = Some(held);
+            assert!(cmd::once_free(swap, |_| drop(held.take())).unwrap());
+            assert_eq!(std::fs::read(&entry).unwrap(), b"next");
+        }
+
+        #[test]
         fn aborting_a_verified_launcher_update_leaves_the_original_bytes() {
             let dir = tempfile::tempdir().unwrap();
             let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -702,8 +749,33 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::cmd::{LAUNCHER_IO, read_bytes};
+    use super::cmd::{LAUNCHER_IO, once_free, read_bytes};
     use std::io::{self, Read};
+
+    #[test]
+    fn a_launcher_swap_waits_only_for_a_file_that_may_come_free() {
+        let run = |code: i32, free_after: usize| {
+            let (mut tries, mut waited) = (0, 0);
+            let outcome = once_free(
+                || {
+                    tries += 1;
+                    if tries > free_after {
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(code))
+                    }
+                },
+                |_| waited += 1,
+            );
+            (outcome.is_ok(), waited)
+        };
+        for busy in [32, 6800] {
+            assert_eq!(run(busy, 0), (true, 0));
+            assert_eq!(run(busy, 6), (true, 6));
+            assert_eq!(run(busy, 7), (false, 6), "it gives up");
+        }
+        assert_eq!(run(2, 1), (false, 0), "a missing file is no wait");
+    }
 
     #[test]
     fn launcher_read_excludes_transactions_from_open_through_close() {

@@ -80,7 +80,6 @@ pub struct SplitEmptyPane {
     pub picked: Option<String>,
     pub focused: bool,
     pub text: String,
-    pub(crate) placeholder: &'static str,
     _input: Subscription,
     _index: Subscription,
 }
@@ -271,7 +270,6 @@ impl BrowserWindowView {
                         picked: None,
                         focused,
                         text: String::new(),
-                        placeholder: "",
                         _input: sub,
                         _index: index,
                     },
@@ -478,10 +476,9 @@ impl BrowserWindowView {
                 pane.picked = None;
                 pane.text.clear();
                 pane.panel.reset_typed();
-                pane.panel.input.update(cx, |input, cx| {
-                    input.set_text("", false, cx);
-                    input.set_placeholder(pane.placeholder, cx);
-                });
+                pane.panel
+                    .input
+                    .update(cx, |input, cx| input.set_text("", false, cx));
             }
         } else if self.state.split_of(tab.as_str()).is_some() {
             ardia_telemetry::counts::count("split_empty_pane_escape_closes");
@@ -622,6 +619,7 @@ pub fn split_empty_state(
         tab: me.clone(),
         msg: m,
     };
+    let placeholder = pane.panel.fixed_placeholder.unwrap_or_default();
     let search = if pane.typing {
         div()
             .id("split-empty-field")
@@ -637,7 +635,7 @@ pub fn split_empty_state(
     } else {
         crate::primitives::list::ListRow::highlight_surface(
             "split-empty-search",
-            pane.placeholder,
+            placeholder,
             false,
             true,
             p,
@@ -666,7 +664,7 @@ pub fn split_empty_state(
                     .truncate()
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .text_color(p.text_secondary)
-                    .child(pane.placeholder)
+                    .child(placeholder)
             }),
     );
     let list: Vec<AnyElement> = if typed {

@@ -1100,13 +1100,16 @@ struct PendingHover {
     submenu_key: Option<SharedString>,
 }
 
+type LevelState = (Option<SharedString>, gpui::ScrollHandle, Option<f32>);
+
 struct MenuKeys {
     focus: gpui::FocusHandle,
     stock: gpui::FocusHandle,
     path: Vec<usize>,
     focused: bool,
     blur: Option<gpui::Subscription>,
-    scrolls: Vec<(Option<SharedString>, gpui::ScrollHandle)>,
+    scrolls: Vec<LevelState>,
+    measured_in: (gpui::Size<Pixels>, f32),
     still: Option<Point<Pixels>>,
     aim: Option<AimHold>,
     aim_generation: u64,
@@ -1124,7 +1127,7 @@ fn clear_aim(keys: &mut MenuKeys) {
 
 fn reopened(
     path: &mut Vec<SharedString>,
-    scrolls: &mut Vec<(Option<SharedString>, gpui::ScrollHandle)>,
+    scrolls: &mut Vec<LevelState>,
     depth: usize,
     key: Option<SharedString>,
 ) -> bool {
@@ -1207,7 +1210,7 @@ fn move_keyboard(
     });
     if let Some(&row) = next.last()
         && row != NO_ROW
-        && let Some((_, scroll)) = keys.read(cx).scrolls.get(next.len() - 1)
+        && let Some((_, scroll, _)) = keys.read(cx).scrolls.get(next.len() - 1)
     {
         scroll.scroll_to_item(row);
     }
@@ -1288,36 +1291,30 @@ fn below_back_rows(offsets: &[f32], stacked: &[bool]) -> Vec<f32> {
         .collect()
 }
 
-fn scrolls_match(
-    scrolls: &[(Option<SharedString>, gpui::ScrollHandle)],
-    open: &[SharedString],
-) -> bool {
+fn scrolls_match(scrolls: &[LevelState], open: &[SharedString]) -> bool {
     scrolls.len() == open.len() + 1
         && scrolls[0].0.is_none()
         && scrolls[1..]
             .iter()
             .zip(open)
-            .all(|((key, _), open)| key.as_ref() == Some(open))
+            .all(|((key, ..), open)| key.as_ref() == Some(open))
 }
 
-fn sync_scrolls(
-    scrolls: &mut Vec<(Option<SharedString>, gpui::ScrollHandle)>,
-    open: &[SharedString],
-) {
+fn sync_scrolls(scrolls: &mut Vec<LevelState>, open: &[SharedString]) {
     let wanted: Vec<Option<SharedString>> = std::iter::once(None)
         .chain(open.iter().cloned().map(Some))
         .collect();
     let kept = scrolls
         .iter()
         .zip(&wanted)
-        .take_while(|((key, _), wanted)| key == *wanted)
+        .take_while(|((key, ..), wanted)| key == *wanted)
         .count();
     scrolls.truncate(kept);
     scrolls.extend(
         wanted[kept..]
             .iter()
             .cloned()
-            .map(|key| (key, gpui::ScrollHandle::new())),
+            .map(|key| (key, gpui::ScrollHandle::new(), None)),
     );
 }
 
@@ -1472,6 +1469,7 @@ impl RenderOnce for MenuList {
                 focused: false,
                 blur: None,
                 scrolls: Vec::new(),
+                measured_in: Default::default(),
                 still: None,
                 aim: None,
                 aim_generation: 0,
@@ -1560,10 +1558,18 @@ impl RenderOnce for MenuList {
             entries = &sub.children;
         }
         let across = menu_room(f32::from(viewport.width), scale);
-        let widths: Vec<f32> = std::iter::once(self.entries.as_slice())
-            .chain(subs.iter().map(|(_, sub)| sub.children.as_slice()))
-            .map(|entries| level_width(entries, across, window))
-            .collect();
+        let widths: Vec<f32> = keys.update(cx, |keys, _| {
+            if std::mem::replace(&mut keys.measured_in, (viewport, scale)) != (viewport, scale) {
+                keys.scrolls.iter_mut().for_each(|level| level.2 = None);
+            }
+            std::iter::once(self.entries.as_slice())
+                .chain(subs.iter().map(|(_, sub)| sub.children.as_slice()))
+                .zip(&mut keys.scrolls)
+                .map(|(entries, (.., width))| {
+                    *width.get_or_insert_with(|| level_width(entries, across, window))
+                })
+                .collect()
+        });
         let lefts = submenu_lefts(
             f32::from(self.at.x),
             f32::from(viewport.width),
@@ -1580,7 +1586,7 @@ impl RenderOnce for MenuList {
             .read(cx)
             .scrolls
             .iter()
-            .map(|(_, scroll)| {
+            .map(|(_, scroll, _)| {
                 settled_scroll(
                     f32::from(scroll.offset().y),
                     f32::from(scroll.max_offset().y),
@@ -1613,7 +1619,7 @@ impl RenderOnce for MenuList {
                 .read(cx)
                 .scrolls
                 .iter()
-                .map(|(_, scroll)| scroll.clone())
+                .map(|(_, scroll, _)| scroll.clone())
                 .collect(),
             keys: keys.clone(),
             parents,
@@ -2742,6 +2748,62 @@ mod menu_window_tests {
             width(&["Issuer: Example Trust ".repeat(4).as_str()], cx),
             320.0
         );
+    }
+
+    #[gpui::test]
+    fn an_open_submenu_keeps_its_size_and_form_when_a_tab_title_grows(cx: &mut TestAppContext) {
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://title.example/");
+        let row = crate::tests::support::leak(format!("menu-open:{}", tab.as_str()));
+        let rename = |title: &str, cx: &mut TestAppContext| {
+            let update = ardia_state::PageUpdate {
+                title: Some(title.to_owned()),
+                ..Default::default()
+            };
+            browser.update_page(cx, &tab, update);
+            browser.redraw(cx);
+        };
+        let open = |cx: &mut TestAppContext| {
+            let at = gpui::point(gpui::px(8.0), gpui::px(40.0));
+            send(
+                &browser,
+                cx,
+                Msg::Menu(Some((MenuTarget::SidebarOverflow, at))),
+            );
+            browser.click(cx, "menu-open");
+            browser.redraw(cx);
+        };
+        let shown = |cx: &mut TestAppContext| {
+            (
+                browser.drawn(cx, "context-submenu"),
+                browser.bounds(cx, "menu-back:1"),
+                browser.drawn(cx, row),
+            )
+        };
+        rename("Short", cx);
+        resize(&browser, cx, Some(530.0), 700.0);
+        open(cx);
+        let before = shown(cx);
+        assert_eq!(before.1, None);
+        move_mouse(&browser, cx, before.2.center());
+        rename(&"A very long title ".repeat(9), cx);
+        assert_eq!(shown(cx), before);
+        let other = browser.drawn(cx, "menu-clean").center();
+        move_mouse(&browser, cx, other);
+        cx.background_executor
+            .advance_clock(SUBMENU_AIM_TIMEOUT + Duration::from_millis(40));
+        cx.run_until_parked();
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "context-submenu").is_none());
+        browser.click(cx, "menu-open");
+        browser.redraw(cx);
+        let reopened = shown(cx);
+        assert!(reopened.0.size.width > before.0.size.width);
+        assert!(reopened.1.is_some());
+        rename("Short", cx);
+        assert_eq!(shown(cx), reopened);
+        resize(&browser, cx, Some(531.0), 700.0);
+        assert_eq!(shown(cx).0.size.width, before.0.size.width);
     }
 
     fn open_help(browser: &Browser, cx: &mut TestAppContext) {

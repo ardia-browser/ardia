@@ -2,10 +2,11 @@ use super::{BrowserWindowView, CommandPanel, Context, Subscription, TabId, Windo
 use crate::omnibox::{IndexReady, PanelKey};
 use crate::primitives::text_input::InputEvent;
 
-fn search_placeholder(host: &dyn crate::host::UiHost) -> &'static str {
-    let asks = host
-        .plugin_detail("ai")
-        .is_some_and(|plugin| plugin.official && plugin.active);
+fn search_placeholder(host: &dyn crate::host::UiHost, private: bool) -> &'static str {
+    let asks = !private
+        && host
+            .plugin_detail("ai")
+            .is_some_and(|plugin| plugin.official && plugin.active);
     if asks {
         crate::i18n::t("Search or Ask a Question")
     } else {
@@ -18,10 +19,11 @@ impl BrowserWindowView {
         if self.split_empty.panes.is_empty() {
             return;
         }
-        let placeholder = search_placeholder(self.host.as_ref());
+        let private = crate::pages::links::private_window(&self.state, &self.window_id);
+        let placeholder = search_placeholder(self.host.as_ref(), private);
         for pane in self.split_empty.panes.values_mut() {
-            if pane.placeholder != placeholder {
-                pane.placeholder = placeholder;
+            if pane.panel.fixed_placeholder != Some(placeholder) {
+                pane.panel.fixed_placeholder = Some(placeholder);
                 pane.panel
                     .input
                     .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -100,9 +102,6 @@ impl BrowserWindowView {
                     );
                     pane.panel
                         .refresh(&state, &window_id, *edit, ardia_state::store::now_ms(), cx);
-                    pane.panel
-                        .input
-                        .update(cx, |input, cx| input.set_placeholder(pane.placeholder, cx));
                     let profile =
                         crate::omnibox::provider_queries::window_profile(&state, &window_id);
                     let pane_tab = tab.clone();

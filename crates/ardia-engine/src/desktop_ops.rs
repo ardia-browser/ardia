@@ -22,7 +22,7 @@ const COMMAND_IDS: &[(&str, Id)] = &[
     ("profile", Id::Profile),
 ];
 
-fn payload_of(command: &impl Serialize) -> EngineResult<Value> {
+pub(super) fn payload_of(command: &impl Serialize) -> EngineResult<Value> {
     serde_json::to_value(command).map_err(|e| EngineError::bad_argument(e.to_string()))
 }
 
@@ -1199,6 +1199,32 @@ mod tests {
             reply.block().unwrap().as_deref(),
             Some("blockjmkbacgjkknlgpkjjiijinjdanf"),
             "the answer that comes after the call returned still reaches the app"
+        );
+    }
+
+    #[test]
+    fn a_page_area_goes_to_the_window_with_the_keys_of_the_kept_tabs() {
+        let s = setup(true);
+        let gone = EngineTabId::from_raw(987_654).unwrap();
+        s.engine
+            .window_command(
+                s.window,
+                WindowCommand::SetPageArea {
+                    width: 1401.0,
+                    height: 941.0,
+                    width_dip: 1121.0,
+                    height_dip: 753.0,
+                    keep: vec![s.tab, gone],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "window.op".into(),
+                json!({ "op": "setPageArea", "width": 1401.0, "height": 941.0, "widthDip": 1121.0, "heightDip": 753.0, "keep": [key_of(&s)] }),
+                WINDOW
+            )
         );
     }
 

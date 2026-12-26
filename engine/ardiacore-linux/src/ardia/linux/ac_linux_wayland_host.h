@@ -52,6 +52,8 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       const gfx::Rect& frame,
                       const gfx::Rect& clip_in_frame,
                       uint64_t seq);
+void SizeHiddenWaylandPage(BrowserWindowInterface* browser,
+                           const gfx::Size& logical_size);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
 void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);

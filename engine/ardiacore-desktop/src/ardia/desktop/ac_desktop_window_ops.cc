@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -300,6 +301,35 @@ Profile* FindLoadedDesktopProfile(std::string_view name,
   return otr;
 }
 
+base::Value HandleSetPageArea(const base::DictValue& args,
+                              uint64_t window_handle,
+                              const DesktopWindowOpHooks& hooks) {
+  if (!hooks.is_window_open || !hooks.is_window_open.Run(window_handle)) {
+    return base::Value(ErrorDict("the window closed"));
+  }
+  std::set<std::string> keep;
+  if (const base::ListValue* keys = args.FindList("keep")) {
+    for (const base::Value& key : *keys) {
+      if (key.is_string()) {
+        keep.insert(key.GetString());
+      }
+    }
+  }
+  std::optional<DesktopPageArea> area = MakeDesktopPageArea(
+      args.FindDouble("width").value_or(0.0),
+      args.FindDouble("height").value_or(0.0),
+      args.FindDouble("widthDip").value_or(0.0),
+      args.FindDouble("heightDip").value_or(0.0), std::move(keep));
+  if (!area) {
+    return base::Value(ErrorDict("bad arguments"));
+  }
+  hooks.core->page_areas().Set(window_handle, std::move(*area));
+  if (hooks.size_hidden_pages) {
+    hooks.size_hidden_pages.Run(window_handle);
+  }
+  return base::Value(OkDict());
+}
+
 std::optional<base::Value> DispatchDesktopWindowOp(
     std::string_view op,
     const base::DictValue& args,
@@ -307,6 +337,9 @@ std::optional<base::Value> DispatchDesktopWindowOp(
     const DesktopWindowOpHooks& hooks) {
   if (op == "restoreTab") {
     return HandleRestoreTab(args, window_handle, hooks);
+  }
+  if (op == "setPageArea") {
+    return HandleSetPageArea(args, window_handle, hooks);
   }
   if (op == "duplicateTab") {
     return HandleDuplicateTab(args, window_handle, hooks);

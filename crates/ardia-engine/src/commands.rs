@@ -220,6 +220,13 @@ pub enum WindowCommand {
     SetAutomation {
         on: bool,
     },
+    SetPageArea {
+        width: f64,
+        height: f64,
+        width_dip: f64,
+        height_dip: f64,
+        keep: Vec<EngineTabId>,
+    },
     ExtensionWindow {
         tabs: Vec<EngineTabId>,
         focused: bool,

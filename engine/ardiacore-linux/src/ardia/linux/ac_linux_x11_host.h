@@ -6,6 +6,7 @@
 #include <string>
 
 #include "ardia/linux/public/ardia_engine_api.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
@@ -53,6 +54,7 @@ bool ShowX11PageInParent(uint32_t page_xid,
                          int width,
                          int height,
                          BrowserWindowInterface* browser);
+void SizeHiddenX11Page(BrowserWindowInterface* browser, const gfx::Size& size);
 void HideX11PageWindow(uint32_t page_xid, bool reparent_to_root);
 void ReparentX11WindowToRoot(uint32_t page_xid);
 void ClearX11WindowShape(uint32_t window_xid);

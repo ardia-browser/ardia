@@ -1142,6 +1142,7 @@ impl AppCoordinator {
                 bridge.strip_follow.forget(&window);
                 bridge.shown.remove(&window);
                 bridge.page_slots.remove(&window);
+                bridge.page_areas.remove(&window);
                 bridge.page_holes.remove(&window);
                 bridge.mounted_viewports.remove(&window);
                 bridge.chrome_recoverable.remove(&window);
@@ -5788,6 +5789,80 @@ mod tests {
                 pip(false);
                 assert!(take().is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn hidden_pages_hear_the_page_area_once_a_resize_rests_and_leave_split_panes_alone() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.transport.speaks_v2.store(true, Ordering::Relaxed);
+            let start = Instant::now();
+            let passed = Arc::new(Mutex::new(Duration::ZERO));
+            let reading = passed.clone();
+            h.app.set_clock(move || start + *reading.lock());
+            let told = |h: &SlotApp| -> Vec<Value> {
+                h.calls_of("window.op")
+                    .into_iter()
+                    .filter(|args| args["op"] == "setPageArea")
+                    .collect()
+            };
+            let area = |width: f64| {
+                let area = Rect::new(240.0, 45.0, width, 560.0);
+                h.app.page_area(h.window.clone(), area, 1.25);
+                h.pump_all();
+            };
+            h.slots(Vec::new());
+            assert!(told(&h).is_empty(), "{backend:?}: nothing was measured yet");
+            area(700.0);
+            assert_eq!(
+                told(&h),
+                [
+                    json!({ "op": "setPageArea", "width": 700.0, "height": 560.0, "widthDip": 560.0, "heightDip": 448.0, "keep": [] })
+                ],
+                "{backend:?}"
+            );
+            for step in 1..=60u32 {
+                *passed.lock() = Duration::from_millis(16) * step;
+                h.slots_at(
+                    Some(Rect::new(240.0, 45.0, 700.0 + f64::from(step), 560.0)),
+                    Vec::new(),
+                );
+                area(700.0 + f64::from(step));
+            }
+            assert_eq!(told(&h).len(), 1, "{backend:?}: the edge still moves");
+            *passed.lock() += crate::hidden_page_state::area::SETTLES_AFTER;
+            h.wait_until(|h| told(h).len() > 1);
+            let rested = told(&h);
+            assert_eq!(rested.len(), 2, "{backend:?}");
+            assert_eq!(rested[1]["width"], json!(760.0));
+
+            let other = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/pane".into()),
+                        background: true,
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.pump_all();
+            assert_eq!(told(&h).len(), 2, "{backend:?}: a new tab resizes nothing");
+            h.app
+                .dispatch_action(Action::SplitTabs {
+                    tabs: vec![h.tab.clone(), other],
+                    orientation: ardia_state::model::Orientation::Horizontal,
+                })
+                .unwrap();
+            h.pump_all();
+            let split = told(&h);
+            assert_eq!(split.len(), 3, "{backend:?}");
+            assert_eq!(split[2]["keep"].as_array().map(Vec::len), Some(2));
         }
     }
 

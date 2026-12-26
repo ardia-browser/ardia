@@ -264,6 +264,15 @@ bool ShowX11PageInParent(uint32_t page_xid,
 #endif
 }
 
+void SizeHiddenX11Page(BrowserWindowInterface* browser, const gfx::Size& size) {
+  ui::BaseWindow* window = browser ? browser->GetWindow() : nullptr;
+  gfx::NativeWindow native = window ? window->GetNativeWindow() : nullptr;
+  aura::WindowTreeHost* host = native ? native->GetHost() : nullptr;
+  if (host && host->GetBoundsInPixels().size() != size) {
+    host->SetBoundsInPixels(gfx::Rect(host->GetBoundsInPixels().origin(), size));
+  }
+}
+
 void HideX11PageWindow(uint32_t page_xid, bool reparent_to_root) {
   if (page_xid == 0) {
     return;

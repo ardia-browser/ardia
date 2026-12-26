@@ -25,6 +25,10 @@ const DESKTOP_HOSTS_ONLY_OPS = new Map([
     "profile.clearBrowsingData",
     "macOS calls the ac_browsing_data_clear service behind it directly; ArdiaCore's own clearBrowsingData reports no result",
   ],
+  [
+    "window.setPageArea",
+    "on macOS the app parks hidden pages on its own shelf, which follows the shown page's slot (hidden_pages/macos.rs)",
+  ],
 ]);
 const EXTENSION_VIEW_ONLY_OPS = new Set(["setPopupMaxHeight"]);
 const ALLOWED_DESKTOP_VERBS = new Set(["tab.op", "tab.call", "tab.close", "tab.show"]);

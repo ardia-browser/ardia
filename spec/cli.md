@@ -206,8 +206,15 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   A background tab lays out at its window's page area, the size it has when the person opens it, so a screenshot or
   layout read from it matches what they'll see. On macOS the app keeps every tab bound to a window and not shown
   (opened by the app, by `Target.createTarget` or in another profile's space) on a hidden shelf that follows the shown
-  page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). Linux and Windows size a
-  hosted page only when it's shown (#10841, #12393).
+  page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). On Linux and Windows the app
+  sends the engine each window's page area (`setPageArea`, `hidden_pages/area.rs`), at once for a new window and once
+  a resize has rested for 150 ms after that; the engine opens new pages at it and resizes the hidden ones without
+  showing them. The panes of a split and the peek that aren't shown keep the size they last had.
+  A tab the person just left keeps the size it was shown at until the area next changes. Two cases on Linux still
+  read an old size. On Wayland, a background tab that counts as visible follows only the first resize: one the app
+  opened, until it is shown (#12289), and one a command is attached to, until the resize after the session ends. And a
+  tab moved to another window while it was shown keeps its size until it is shown again (#14304). Read `innerWidth`
+  and `innerHeight` when the exact size matters.
 
   Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`), and
   every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Ardia.*` replies)

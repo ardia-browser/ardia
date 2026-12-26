@@ -281,6 +281,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         _holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
     }
+    fn page_area(&self, _window: WindowId, _area: ardia_engine::Rect, _scale: f32) {}
     fn devtools_layout(
         &self,
         _tab_id: TabId,

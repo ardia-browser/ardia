@@ -29,8 +29,8 @@ use gpui::{
 };
 
 use self::drag_aim::{clear_covered_spot, track_bar};
-pub use self::fit::bar_height;
 use self::fit::{Spot, ZoneItem};
+pub use self::fit::{bar_height, room_in_any_tab};
 use crate::content::toolbar::{ToolbarInk, ink, top_band};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
 use crate::look::Palette;

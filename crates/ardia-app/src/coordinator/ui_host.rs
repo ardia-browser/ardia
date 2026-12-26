@@ -273,33 +273,11 @@ impl UiHost for AppCoordinator {
         frames: Vec<(TabId, Rect)>,
         holes: Vec<(TabId, ardia_engine::PageHole)>,
     ) {
-        if self.store.snapshot().window(window.as_str()).is_none() {
-            return;
-        }
-        let holes = if crate::popup_host::needs_page_holes(self.backend()) {
-            holes
-        } else {
-            Vec::new()
-        };
-        let mut bridge = self.bridge.lock();
-        if self.is_shutting_down() && !bridge.asks_in(&frames) {
-            return;
-        }
-        let same_holes = bridge
-            .page_holes
-            .get(&window)
-            .map_or(holes.is_empty(), |known| known == &holes);
-        if bridge.page_slots.get(&window) == Some(&frames) && same_holes {
-            return;
-        }
-        bridge.page_slots.insert(window.clone(), frames);
-        if holes.is_empty() {
-            bridge.page_holes.remove(&window);
-        } else {
-            bridge.page_holes.insert(window, holes);
-        }
-        drop(bridge);
-        self.mark_dirty();
+        self.take_page_slots(window, frames, holes);
+    }
+
+    fn page_area(&self, window: WindowId, area: Rect, scale: f32) {
+        self.measure_page_area(window, area, f64::from(scale));
     }
 
     fn set_mounted_viewports(&self, window: WindowId, mut tabs: Vec<TabId>) {

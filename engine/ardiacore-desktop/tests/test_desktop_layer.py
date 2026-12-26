@@ -1906,6 +1906,20 @@ int main() {
 '''.replace('IS_QUITTING', re.search(r'^bool IsQuitting\(\) \{\n.*?^\}$', (WIN / 'main.cc').read_text(), re.S | re.M).group())
 
 
+class PageAreaTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_hidden_pages_take_their_windows_area(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-page-area-') as scratch:
+            binary = pathlib.Path(scratch, 'page_area_test')
+            built = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE),
+                                    str(ROOT / 'tests/page_area_test.cc'), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertRegex(ran.stdout, r'^[1-9]\d* checks, 0 failures$')
+
+
 class CommittedQuitStallTests(unittest.TestCase):
     def build_and_run(self, scratch, name, extra):
         compiler = os.environ.get('CXX', 'c++')

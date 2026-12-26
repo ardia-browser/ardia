@@ -3072,6 +3072,9 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             command @ (WindowCommand::SetInternal { .. } | WindowCommand::SetAutomation { .. }) => {
                 self.set_window_flag(window, command)
             }
+            ref command @ WindowCommand::SetPageArea { ref keep, .. } => {
+                self.set_page_area(window, command, keep)
+            }
             command @ (WindowCommand::ShowInactive | WindowCommand::SetActedFullScreen { .. }) => {
                 self.window_op_command(window, command)
             }

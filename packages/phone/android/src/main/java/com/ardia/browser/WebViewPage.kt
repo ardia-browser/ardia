@@ -140,6 +140,7 @@ internal class WebViewPage(
         }
     }
     private var pendingVisit: VisitKind? = null
+    private var pageLoads = 0L
     private var unvisited: Pair<String, VisitKind>? = savedBundle?.let(::readUnvisited)
     private val coverNavigation = PageCoverNavigation<Navigation, NavigationPage>(SystemClock::uptimeMillis)
     internal val coverNavigationAborted = coverNavigation.aborted
@@ -157,6 +158,7 @@ internal class WebViewPage(
             override fun onNavigationStarted(navigation: Navigation) {
                 if (web !== webView) return
                 if (!navigation.isSameDocument) update(PageState::nextNavigation)
+                if (!navigation.isSameDocument) pageLoadStarted(navigation.url)
                 coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
                 if (engine.supportsDocumentStartScripts) {
                     scriptlets.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
@@ -1010,7 +1012,12 @@ internal class WebViewPage(
         update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
     }
 
+    private fun pageLoadStarted(url: String) {
+        if (url != "about:blank") pageLoads += 1
+    }
+
     private fun prepareAppNavigation(web: WebView, url: String) {
+        pageLoadStarted(url)
         update(PageState::nextNavigation)
         coverNavigation.prepareAppNavigation(web.url, url)
         prepareNavigation(web, url)
@@ -1271,6 +1278,7 @@ internal class WebViewPage(
     }
 
     internal fun startRendererNavigation(web: WebView, url: String, isRedirect: Boolean, hasGesture: Boolean) {
+        pageLoadStarted(url)
         if (isRedirect) coverNavigation.legacyRedirect(url)
         val kind = if (isRedirect) null else rendererNavigationKind(hasGesture)
         if (kind == VisitKind.Link) clearHistoryNavigationGuard()
@@ -1468,10 +1476,11 @@ internal class WebViewPage(
 
     internal fun closeIfNeverShown(web: WebView) {
         if (isPrivate) return
+        val loads = pageLoads
         mainHandler.post {
             if (web !== webView || !showedNothing(web)) return@post
             web.evaluateJavascript("document.body?document.body.childNodes.length:0") { children ->
-                if (web === webView && children == "0" && showedNothing(web)) emit(PageEvent.CloseRequested)
+                if (web === webView && loads == pageLoads && children == "0" && showedNothing(web)) emit(PageEvent.CloseRequested)
             }
         }
     }

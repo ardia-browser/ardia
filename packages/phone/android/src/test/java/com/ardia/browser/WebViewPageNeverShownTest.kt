@@ -46,7 +46,10 @@ class WebViewPageNeverShownTest {
     }
 
     private class Shown(context: Context, private val urls: List<String>, private val children: String) : WebView(context) {
+        var whileAsked: () -> Unit = {}
+
         override fun evaluateJavascript(script: String, callback: ValueCallback<String>?) {
+            whileAsked()
             callback?.onReceiveValue(children)
         }
 
@@ -62,7 +65,7 @@ class WebViewPageNeverShownTest {
         override fun getRequestHeaders() = emptyMap<String, String>()
     }
 
-    private fun events(vararg history: String, isPrivate: Boolean = false, children: String = "0", act: (WebViewPage, WebView) -> Unit): List<String> {
+    private fun events(vararg history: String, isPrivate: Boolean = false, children: String = "0", act: (WebViewPage, Shown) -> Unit): List<String> {
         val seen = mutableListOf<String>()
         runTest(UnconfinedTestDispatcher()) {
             val sites = object : SitePreferences by SitePreferences.Defaults {
@@ -80,7 +83,7 @@ class WebViewPageNeverShownTest {
         return seen
     }
 
-    private fun download(url: String): (WebViewPage, WebView) -> Unit = { page, web -> page.downloadStarted(web, url, null, null, "application/zip", 1) }
+    private fun download(url: String): (WebViewPage, Shown) -> Unit = { page, web -> page.downloadStarted(web, url, null, null, "application/zip", 1) }
 
     @Test
     fun aTabThatOnlyDownloadedClosesAfterItAsked() {
@@ -92,6 +95,16 @@ class WebViewPageNeverShownTest {
     fun aTabWithAPageStaysOpen() {
         assertEquals(listOf("Download"), events("https://news.example/", act = download(FILE)))
         assertEquals(listOf("Download"), events("about:blank", "https://news.example/", act = download(FILE)))
+    }
+
+    @Test
+    fun aTabThatStartsAPageBeforeItClosesStaysOpen() {
+        val next = "https://files.example/thanks"
+        assertEquals(listOf("Download"), events { page, web -> download(FILE)(page, web); page.load(next) })
+        assertEquals(listOf("Download"), events { page, web ->
+            download(FILE)(page, web)
+            web.whileAsked = { page.startRendererNavigation(web, next, isRedirect = false, hasGesture = false) }
+        })
     }
 
     @Test
@@ -107,7 +120,7 @@ class WebViewPageNeverShownTest {
 
     @Test
     fun aTabThatOnlyOpenedAnAppCloses() {
-        val tap: (WebViewPage, WebView) -> Unit = { page, web -> assertTrue(WebViewPageClient(page).shouldOverrideUrlLoading(web, Tap)) }
+        val tap: (WebViewPage, Shown) -> Unit = { page, web -> assertTrue(WebViewPageClient(page).shouldOverrideUrlLoading(web, Tap)) }
         assertEquals(listOf("CloseRequested"), events(act = tap))
         assertEquals(emptyList<String>(), events("https://news.example/", act = tap))
     }

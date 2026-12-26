@@ -82,7 +82,7 @@ impl AppCoordinator {
         if !adopts_engine_offers(self.backend()) {
             log::info!(
                 "the engine offered a tab for {} that this host doesn't adopt",
-                offer.url
+                crate::logging::origin_only(&offer.url)
             );
             return;
         }

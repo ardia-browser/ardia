@@ -50,6 +50,18 @@ pub fn flush() {
     log::logger().flush();
 }
 
+pub fn origin_only(address: &str) -> String {
+    let Ok(parsed) = url::Url::parse(address) else {
+        return "an unreadable address".to_owned();
+    };
+    let scheme = parsed.scheme();
+    match (parsed.host_str(), parsed.port()) {
+        (Some(host), Some(port)) => format!("{scheme}://{host}:{port}"),
+        (Some(host), None) => format!("{scheme}://{host}"),
+        (None, _) => format!("{scheme}:"),
+    }
+}
+
 struct QueuedLogger {
     inner: env_logger::Logger,
     backlog: Arc<Backlog>,
@@ -196,6 +208,31 @@ mod tests {
     use super::*;
     use log::Level;
     use std::sync::mpsc::{Sender, channel};
+
+    #[test]
+    fn a_logged_address_keeps_only_its_scheme_host_and_port() {
+        for (address, logged) in [
+            (
+                "https://example.com/reset?token=abc#top",
+                "https://example.com",
+            ),
+            (
+                "http://localhost:3000/callback?code=abc",
+                "http://localhost:3000",
+            ),
+            ("https://me:secret@example.com/", "https://example.com"),
+            (
+                "chrome-extension://abcdef/page.html?q=1",
+                "chrome-extension://abcdef",
+            ),
+            ("file:///Users/me/private.html", "file:"),
+            ("data:text/html,private", "data:"),
+            ("about:blank", "about:"),
+            ("private words", "an unreadable address"),
+        ] {
+            assert_eq!(origin_only(address), logged);
+        }
+    }
 
     fn enabled(target: &str, level: Level) -> bool {
         let logger = env_logger::Builder::new()

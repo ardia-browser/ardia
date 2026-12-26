@@ -1778,6 +1778,18 @@ test("the wall-clock pattern catches sleeps, elapsed reads and Instant::now", ()
   assert.doesNotMatch("let a = motion_clock::now(); motion_clock::since(a);", wallClock);
 });
 
+test("work that stops after a few milliseconds reads the clock a test can hold still", () => {
+  const timed = rust(app).filter((path) => !path.endsWith("/pressure_budget.rs")).flatMap((path) =>
+    rustFns(production(read(path)))
+      .filter(({ body }) => /\bcan_continue_(?:slice|with_budget)\b|\bPRESSURE_SLICE_BUDGET_MS\b/.test(body))
+      .map(({ name, body }) => ({ name, body })));
+  assert.deepEqual(timed.map(({ name }) => name).sort(), ["sleep_unused_tabs_with_slice", "sweep", "unload_idle_profile"]);
+  for (const { name, body } of timed) {
+    assert.match(body, /\.slice_clock\.start\(\)/, `${name}: time the batch with lifecycle.slice_clock`);
+    assert.doesNotMatch(body, wallClock, `${name}: a busy machine decides how far this gets`);
+  }
+});
+
 test("hosted input waits for events without fixed sleeps", () => {
   const source = maskLiterals(withoutComments(read("crates/ardia-app/tests/macos_harnesses/hosted_input.rs")));
   const route = functionBody(source, "gpui_routes_input_through_a_plain_host_window");

@@ -89,7 +89,7 @@ const BLOCKER_FILES = ["manifest.json", "js/vapi.js", "js/vapi-common.js", "js/v
 const UBO_TUNING = { selfieDelayInSeconds: 3, autoUpdateDelayAfterLaunch: 600 };
 export const UBO_SEED = "ardia-seed/storage.json";
 
-export function uboSeedProblems(seedText, start, storageSource) {
+export function uboSeedProblems(seedText, start, cacheSource) {
   const problems = [];
   if (!start.includes("await ardiaSeedFromPackage();")) problems.push("js/start.js doesn't load the seed");
   let storage = null;
@@ -100,7 +100,7 @@ export function uboSeedProblems(seedText, start, storageSource) {
   if (typeof storage.version !== "string" || !storage.version) problems.push("the seed has no version");
   if (!Array.isArray(storage.selectedFilterLists)) problems.push("the seed has no list selection");
   try {
-    for (const key of selfieKeys(storageSource)) if (typeof storage[key] !== "string" || !storage[key]) problems.push(`the seed has no ${key}`);
+    for (const key of selfieKeys(cacheSource)) if (typeof storage[key] !== "string" || !storage[key]) problems.push(`the seed has no ${key}`);
   } catch (error) {
     problems.push(errorText(error));
   }
@@ -808,7 +808,7 @@ class Smoke {
     const seeding = uboSeedProblems(
       await readFile(join(blocker, UBO_SEED), "utf8").catch(() => null),
       await readFile(join(blocker, "js", "start.js"), "utf8").catch(() => ""),
-      await readFile(join(blocker, "js", "storage.js"), "utf8").catch(() => ""),
+      await readFile(join(blocker, "js", "cachestorage.js"), "utf8").catch(() => ""),
     );
     if (seeding.length) throw new Error(`the packaged uBlock Origin is not seeded: ${seeding.join("; ")}`);
     let last;

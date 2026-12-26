@@ -39,10 +39,6 @@
       "linux": "The update prewarm runs after a Sparkle update on macOS only; Linux packages update through the package manager.",
       "windows": "The update prewarm runs after a Sparkle update on macOS only; the Windows updater installs at quit without a prewarm run."
     },
-    "app_launched.chip": {
-      "linux": "tracked:#12383",
-      "windows": "tracked:#12383"
-    },
     "app_launched.gpu": {
       "linux": "tracked:#12383",
       "windows": "tracked:#12383"
@@ -85,7 +81,6 @@
   },
   "adapters": {
     "wakeups": ["perf_memory.browser_wakeups_per_s"],
-    "chip": ["app_launched.chip"],
     "graphics": ["app_launched.gpu", "app_launched.displays", "app_launched.max_scale"],
     "thermal_state": ["perf_freeze.thermal"],
     "pressure_level": ["perf_freeze.memory_pressure", "page_process_gone.memory_pressure"],

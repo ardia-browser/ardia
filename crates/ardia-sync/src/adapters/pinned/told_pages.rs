@@ -4,7 +4,7 @@ use ardia_state::sync_engine::IndexMap;
 use ardia_state::{BrowserState, ProfileId};
 use serde_json::Value;
 
-use super::{PIN_TAB, home_window, windows_home_first};
+use super::{PIN_TAB, home_window, pinned_members, windows_home_first};
 use crate::adapters::CycleContext;
 
 const TITLE_REST_MS: i64 = 10 * 60_000;
@@ -119,6 +119,34 @@ pub(super) fn hold_told_pages(
     Outgoing { prefix, now, pages }
 }
 
+fn sent_pages(s: &BrowserState, profile: &ProfileId, prefix: &str) -> HashMap<String, Page> {
+    let pins = prefix == PIN_TAB;
+    let members = pinned_members(s);
+    let home = pins.then(|| home_window(s, profile)).flatten();
+    let mut pages = HashMap::new();
+    let mut add = |key: &str, url: &str, title: &str| {
+        pages
+            .entry(format!("{prefix}{key}"))
+            .or_insert_with(|| Page {
+                url: url.to_owned(),
+                title: title.to_owned(),
+            });
+    };
+    for w in windows_home_first(s, home.as_ref()) {
+        for t in w.tab_ids.iter().filter_map(|id| s.tabs.get(id)) {
+            let pinned = t.pin.is_some() || members.contains(&t.id);
+            if t.profile_id == *profile && pinned == pins {
+                add(t.pin_key(), &t.url, &t.title);
+            }
+        }
+    }
+    let parked = s.persisted.parked_pins.get(profile).filter(|_| pins);
+    for p in parked.into_iter().flat_map(|park| &park.tabs) {
+        add(&p.id, &p.snapshot.url, &p.snapshot.title);
+    }
+    pages
+}
+
 pub(super) fn forget_pages_sync_wrote(
     cx: &CycleContext,
     profile: &ProfileId,
@@ -126,20 +154,10 @@ pub(super) fn forget_pages_sync_wrote(
     before: &BrowserState,
     after: &BrowserState,
 ) {
-    let home = (prefix == PIN_TAB).then(|| home_window(after, profile));
-    let mut met = HashSet::new();
-    let published = windows_home_first(after, home.flatten().as_ref())
-        .into_iter()
-        .flat_map(|w| w.tab_ids.clone())
-        .filter_map(|id| after.tabs.get(&id))
-        .filter(|t| t.profile_id == *profile && met.insert(t.pin_key().to_owned()));
+    let before = sent_pages(before, profile, prefix);
+    let after = sent_pages(after, profile, prefix);
     with_told(cx, profile, prefix, |told| {
-        for tab in published {
-            let was = before.tabs.get(&tab.id);
-            if was.is_none_or(|was| was.url != tab.url || was.title != tab.title) {
-                told.remove(&format!("{prefix}{}", tab.pin_key()));
-            }
-        }
+        told.retain(|key, _| before.get(key) == after.get(key));
     });
 }
 

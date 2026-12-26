@@ -202,6 +202,52 @@ fn going_back_right_after_sync_changed_an_unloaded_page_still_goes_out() {
     assert_eq!(there(&macs[1]).0, first, "the page opened here went out");
 }
 
+fn close_the_profiles_windows(m: &Mac) {
+    let id = ProfileId::new("other");
+    let act = Action::CreateProfileAs {
+        id: id.clone(),
+        name: "Other".into(),
+        color: None,
+        icon: None,
+    };
+    m.store.dispatch(act).unwrap();
+    let kept = open_win(&m.store, &id, None);
+    let s = m.store.snapshot();
+    for window in s.windows.keys().filter(|w| **w != kept) {
+        let window = window.clone();
+        m.store.dispatch(Action::CloseWindow { window }).unwrap();
+    }
+}
+
+fn parked_page(m: &Mac) -> String {
+    let s = m.store.snapshot();
+    let parked = &s.persisted.parked_pins[&profile()].tabs;
+    assert_eq!(parked.len(), 1);
+    parked[0].snapshot.url.clone()
+}
+
+#[test]
+fn going_back_right_after_sync_changed_a_page_in_a_closed_window_still_goes_out() {
+    let (_folder, macs) = three_macs(Shared::GroupMember);
+    close_the_profiles_windows(&macs[2]);
+    for _ in 0..3 {
+        round(&macs);
+    }
+    assert_eq!(parked_page(&macs[2]), PAGE);
+    let second = format!("{PAGE}second");
+    show(&macs[0], &second, "second");
+    macs[0].cycles(1);
+    macs[2].cycles(1);
+    assert_eq!(parked_page(&macs[2]), second, "the kept pin follows");
+    open_win(&macs[2].store, &profile(), None);
+    show(&macs[2], PAGE, "back");
+    for _ in 0..3 {
+        round(&macs);
+    }
+    let expected = (PAGE.to_owned(), "back".to_owned());
+    assert_eq!(there(&macs[1]), expected, "the page opened here went out");
+}
+
 #[test]
 fn a_title_that_changes_before_every_sync_is_not_sent_every_time() {
     for shared in [Shared::OpenTab, Shared::Tile] {

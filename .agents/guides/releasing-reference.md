@@ -189,7 +189,9 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
   (`scripts/release/sparkle-key.test.mjs` fails on any script that runs `generate_keys` or `sign_update`, or
   `generate_appcast` without `--ed-key-file`; test scripts sign with a throwaway key from a temp file). Its public half
   is `SUPublicEDKey` in `crates/ardia-app/resources/release/Info.plist`. Every update must be signed with it, so keep a
-  backup of the file.
+  backup of the file. `SUVerifyUpdateBeforeExtraction` beside it makes Sparkle check that signature before it unpacks
+  the zip (`verify.sh` refuses an app without it). A zip signed with a new key is then refused too: to change the key,
+  ship the first update that has it as a Developer ID-signed DMG, the only other proof Sparkle takes before unpacking.
 - For notarization, an App Store Connect API key (Team Keys, Developer role). Keep `AuthKey_<id>.p8`
   outside the repo (e.g. `~/.private_keys/`, mode 600) and point `scripts/.notary.env` (untracked) at it:
   `NOTARY_KEY=<path>`, `NOTARY_KEY_ID=<id>`, `NOTARY_ISSUER=<issuer id>`. release.sh prefers it to the

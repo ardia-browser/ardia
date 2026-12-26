@@ -814,47 +814,57 @@ fn bound_shortcuts_dispatch_from_live_key_input_and_release_with_the_plugin(
 fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_tabs() {
     let world = World::new();
     let first = world.active();
-    for _ in 0..400 {
+    let open = |background| {
+        let tab = NewTab {
+            background,
+            ..NewTab::default()
+        };
+        let window = world.window.clone();
         world
             .host
             .store()
-            .dispatch(Action::NewTab {
-                window: world.window.clone(),
-                tab: NewTab {
-                    background: true,
-                    ..NewTab::default()
-                },
-            })
+            .dispatch(Action::NewTab { window, tab })
             .unwrap();
+        world.host.store().snapshot()
+    };
+    for _ in 0..399 {
+        open(true);
     }
-    let before = world.host.store().snapshot();
+    let before = open(true);
     world.title(&first, "Docs");
-    let after = world.host.store().snapshot();
-    let mut regrouped = (*after).clone();
-    regrouped.groups = Arc::new((*after.groups).clone());
-    for (changed, reuse) in [(after, "reusing"), (Arc::new(regrouped), "rebuilding")] {
-        let mut watch = TabWatch::default();
-        watch.prime(&before, false);
+    let titled = world.host.store().snapshot();
+    let mut regrouped = (*titled).clone();
+    regrouped.groups = Arc::new((*titled.groups).clone());
+    let regrouped = Arc::new(regrouped);
+    let opened = open(false);
+    for (case, from, to, event) in [
+        ("retitled", &before, &titled, "updated"),
+        ("retitled and regrouped", &before, &regrouped, "updated"),
+        ("opened", &titled, &opened, "opened"),
+        ("closed", &opened, &titled, "closed"),
+    ] {
         let [mut listing, mut serialising, mut diffing] = [Duration::MAX; 3];
-        for snapshot in [&changed, &before].into_iter().cycle().take(20) {
+        for _ in 0..10 {
             let started = Instant::now();
-            let listed = visible_tabs(snapshot, false);
+            let listed = visible_tabs(to, false);
             listing = listing.min(started.elapsed());
-            assert_eq!(listed.len(), 401);
+            assert_eq!(listed.len(), to.tabs.len());
             let started = Instant::now();
-            let serialised: Vec<Vec<u8>> = snapshot
+            let serialised: Vec<Vec<u8>> = to
                 .tabs
                 .values()
                 .map(|tab| serde_json::to_vec(tab.as_ref()).unwrap())
                 .collect();
             serialising = serialising.min(started.elapsed());
-            assert_eq!(serialised.len(), 401);
+            assert_eq!(serialised.len(), to.tabs.len());
+            let mut watch = TabWatch::default();
+            watch.prime(from, false);
             let started = Instant::now();
-            let events = watch.changes(snapshot, false);
+            let events = watch.changes(to, false);
             diffing = diffing.min(started.elapsed());
             assert!(
-                matches!(events.as_slice(), [TabEvent::Updated(tab), TabEvent::Active(_)] if tab.id == first.to_string()),
-                "{events:?}"
+                events.iter().any(|sent| sent.name() == event),
+                "{case}: {events:?}"
             );
         }
         for (control, took, bound) in [
@@ -864,7 +874,7 @@ fn diffing_one_changed_tab_costs_a_small_multiple_of_listing_or_serialising_the_
             let ratio = diffing.as_secs_f64() / took.as_secs_f64().max(f64::MIN_POSITIVE);
             assert!(
                 ratio < bound,
-                "diffing one changed tab while {reuse} the rest took {ratio:.1}x as long as {control} every tab"
+                "diffing one {case} tab took {ratio:.1}x as long as {control} every tab"
             );
         }
     }

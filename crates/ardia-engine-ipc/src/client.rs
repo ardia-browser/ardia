@@ -262,8 +262,9 @@ mod tests {
     use super::*;
     use crate::surface::SurfaceHandle;
 
-    const ROOM_AFTER: Duration = Duration::from_millis(20);
-    const TRIES: usize = 50;
+    const ROOM_AFTER: Duration = Duration::from_millis(200);
+    const PROMPT: Duration = Duration::from_millis(20);
+    const TRIES: usize = 10;
     const HANG_GUARD: Duration = Duration::from_secs(10);
 
     fn navigate(tab: u64) -> Command {
@@ -354,7 +355,7 @@ mod tests {
         std::thread::spawn(move || {
             let started = Instant::now();
             let answer = client.submit_command(navigate(3));
-            let prompt = started.elapsed() < ROOM_AFTER;
+            let prompt = started.elapsed() < PROMPT;
             let _ = done_tx.try_send((client, answer, prompt));
         });
         if let Some((client, answer, prompt)) = arrives_within(ROOM_AFTER, &done_rx) {

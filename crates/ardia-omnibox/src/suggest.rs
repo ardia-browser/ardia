@@ -2155,8 +2155,9 @@ mod tests {
         let tenth = &rows[..rows.len() / 10];
         let mut best = [std::time::Duration::MAX; 2];
         for _ in 0..7 {
+            let unqueried = index.clone();
             let started = std::time::Instant::now();
-            let result = build_suggestions(typed, &index, &[], &options);
+            let result = build_suggestions(typed, &unqueried, &[], &options);
             best[0] = best[0].min(started.elapsed());
             check(&result);
             let started = std::time::Instant::now();

@@ -1080,13 +1080,14 @@ impl AppCoordinator {
         ask: OpeningAsk,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
     ) {
-        self.decide_opening_by(Self::active_decide_hooks, ask, then);
+        self.decide_opening_by(Self::active_decide_hooks, ask, true, then);
     }
 
     fn decide_opening_by(
         &self,
         rules: impl FnOnce(&Self) -> DecideRules,
         ask: OpeningAsk,
+        can_wait: bool,
         then: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,
     ) {
         let key = ask.tab.clone().filter(|_| ask.via == "typed");
@@ -1122,6 +1123,9 @@ impl AppCoordinator {
             Some(Found::Verdict(Some(verdict))) => {
                 ardia_telemetry::counts::count("cli_decide_rules_applied");
                 return then(self, Some(verdict));
+            }
+            Some(Found::Program(hook)) if !can_wait => {
+                return then(self, serving_connection(&hook).map(|_| Opening::Cancel));
             }
             Some(Found::Program(hook)) => hook,
         };

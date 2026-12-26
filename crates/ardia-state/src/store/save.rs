@@ -55,16 +55,19 @@ pub(super) fn save_dirty(
             Ok(outcome) => {
                 pin_backup = outcome;
                 let json = state.session_json();
-                let profiles = if files.target() == session::SESSION
-                    && state.settings.spaces_enabled
-                {
-                    crate::persistence::profile_config::save(dir, state, &mut files.profile_config)
-                } else {
-                    Ok(())
-                };
-                match profiles
-                    .and_then(|_| files.write_session(&json, now).map_err(|e| e.to_string()))
-                {
+                if files.target() == session::SESSION && state.settings.spaces_enabled {
+                    note(
+                        crate::persistence::profile_config::save(
+                            dir,
+                            state,
+                            &mut files.profile_config,
+                            now,
+                        )
+                        .map_err(|e| format!("profile configuration: {e}")),
+                        &mut failed.session,
+                    );
+                }
+                match files.write_session(&json, now) {
                     Ok(wrote) => {
                         session_saved = Some(if wrote {
                             SessionSaved::Written

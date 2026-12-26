@@ -221,7 +221,7 @@ pub fn description(view: &SettingsWindowView, id: &str) -> Option<String> {
             "Its tabs sync here; the data it shares syncs with the profile that owns it."
                 .to_owned(),
         ),
-        "profiles.clearBrowsingData" => Some(if sharing {
+        "profiles.clearBrowsingData" => Some(if sharing && !state.settings.spaces_enabled {
             "History, cookies, site data and cached files, for every profile that shares them."
                 .to_owned()
         } else {

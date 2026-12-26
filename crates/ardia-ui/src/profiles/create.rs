@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::primitives::theme_bridge::hsla;
-use crate::profiles::{DataGroup, data_groups, profile_names, tokens};
+use crate::profiles::{DataGroup, profile_names, tokens};
 use crate::scale::px;
 
 pub const STACK_DOT: f32 = 12.0;
@@ -36,10 +36,23 @@ pub fn share_description(single: bool) -> &'static str {
     }
 }
 
-pub fn chosen_name(typed: &str, profile_count: usize) -> String {
+pub fn name_prompt(state: &BrowserState) -> &'static str {
+    if state.settings.spaces_enabled {
+        "Space name"
+    } else {
+        "Profile name"
+    }
+}
+
+pub fn chosen_name(typed: &str, state: &BrowserState) -> String {
     let name = typed.trim();
     if name.is_empty() {
-        format!("Profile {}", profile_count + 1)
+        let kind = if state.settings.spaces_enabled {
+            "Space"
+        } else {
+            "Profile"
+        };
+        format!("{kind} {}", state.profile_order.len() + 1)
     } else {
         name.to_owned()
     }
@@ -54,7 +67,7 @@ pub fn selected_group<'a>(
         .or_else(|| groups.first())
 }
 
-pub fn color_stack(colors: &[Hsla], dark: bool) -> AnyElement {
+pub fn color_stack(colors: &[Hsla], dark: bool, diameter: f32) -> AnyElement {
     let shown = &colors[..colors.len().min(4)];
     let ring: Hsla = rgba(if dark {
         tokens::STACK_RING_DARK
@@ -66,17 +79,17 @@ pub fn color_stack(colors: &[Hsla], dark: bool) -> AnyElement {
         .flex_none()
         .flex()
         .w(px(
-            STACK_DOT + shown.len().saturating_sub(1) as f32 * STACK_DOT * 0.6
+            diameter + shown.len().saturating_sub(1) as f32 * diameter * 0.6
         ))
         .children(shown.iter().enumerate().map(|(i, color)| {
             div()
                 .flex_none()
-                .size(px(STACK_DOT))
+                .size(px(diameter))
                 .rounded_full()
                 .bg(*color)
                 .border(px(1.))
                 .border_color(ring)
-                .when(i > 0, |this| this.ml(px(-STACK_DOT * 0.4)))
+                .when(i > 0, |this| this.ml(px(-diameter * 0.4)))
         }))
         .into_any_element()
 }
@@ -106,18 +119,19 @@ pub fn group_label(state: &BrowserState, group: &DataGroup) -> SharedString {
     SharedString::from(profile_names(&names))
 }
 
-pub fn groups(state: &BrowserState) -> Vec<DataGroup> {
-    data_groups(state)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn names_fall_back_like_the_store() {
-        assert_eq!(chosen_name("  Work ", 2), "Work");
-        assert_eq!(chosen_name("   ", 2), "Profile 3");
+        let mut state = BrowserState::default();
+        state.profile_order = std::sync::Arc::new(vec![ProfileId::default_profile()]);
+        assert_eq!(chosen_name("  Work ", &state), "Work");
+        assert_eq!(chosen_name("   ", &state), "Profile 2");
+        std::sync::Arc::make_mut(&mut state.settings).spaces_enabled = true;
+        assert_eq!(chosen_name("   ", &state), "Space 2");
+        assert_eq!(chosen_name("  Study ", &state), "Study");
     }
 
     #[test]

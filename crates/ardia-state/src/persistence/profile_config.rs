@@ -1,14 +1,21 @@
-use super::{DataDir, Limits, session::SessionData, written::Written};
+use super::{DataDir, Limits, PersistError, session::SessionData, written::Written};
 use crate::{
     BrowserState, ProfileId, profile_circles,
     profiles::{Container, Profile},
     settings::Settings,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub(crate) const FILE: &str = "profiles.json";
+
+enum Stored {
+    Missing,
+    Damaged,
+    Newer,
+    Current(Config),
+}
 
 #[derive(Serialize, Deserialize)]
 struct Config {
@@ -44,7 +51,7 @@ pub(super) fn infer_containers(data: &mut SessionData, missing: bool) {
 
 pub(crate) fn restore(dir: &DataDir, data: &mut SessionData) {
     if data.settings.spaces_enabled {
-        restore_profiles(dir, &mut data.settings, data.profiles.values_mut());
+        restore_profiles(dir, &mut data.settings, data.profiles.values_mut(), true);
     }
 }
 
@@ -55,32 +62,45 @@ pub(crate) fn enable(dir: &DataDir, state: &mut BrowserState) {
         Arc::make_mut(&mut state.profiles)
             .values_mut()
             .map(Arc::make_mut),
+        false,
     );
+}
+
+fn read(dir: &DataDir) -> Result<Stored, PersistError> {
+    let value = match dir.read_json(FILE, Limits::DOCUMENT) {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(Stored::Missing),
+        Err(PersistError::Json(_)) => return Ok(Stored::Damaged),
+        Err(e) => return Err(e),
+    };
+    if super::version_field(value.get("version")).is_some_and(|v| v > 1) {
+        return Ok(Stored::Newer);
+    }
+    let Ok(config) = serde_json::from_value::<Config>(value) else {
+        return Ok(Stored::Damaged);
+    };
+    let mut seen = HashSet::new();
+    if config.version != 1
+        || config
+            .profiles
+            .values()
+            .any(|g| !g.spaces.contains(&g.parent) || g.spaces.iter().any(|id| !seen.insert(id)))
+    {
+        return Ok(Stored::Damaged);
+    }
+    Ok(Stored::Current(config))
 }
 
 fn restore_profiles<'a>(
     dir: &DataDir,
     settings: &mut Settings,
     profiles: impl Iterator<Item = &'a mut Profile>,
+    recover_containers: bool,
 ) {
-    let Ok(Some(value)) = dir.read_json(FILE, Limits::DOCUMENT) else {
+    let Ok(Stored::Current(config)) = read(dir) else {
         return;
     };
-    let Ok(config) = serde_json::from_value::<Config>(value) else {
-        return;
-    };
-    if config.version != 1 {
-        return;
-    }
-    let mut spaces: std::collections::HashMap<_, _> = profiles.map(|p| (p.id.clone(), p)).collect();
-    let mut seen = std::collections::HashSet::new();
-    if config
-        .profiles
-        .values()
-        .any(|g| !g.spaces.contains(&g.parent) || g.spaces.iter().any(|id| !seen.insert(id)))
-    {
-        return;
-    }
+    let mut spaces: HashMap<_, _> = profiles.map(|p| (p.id.clone(), p)).collect();
     for (key, group) in config.profiles {
         let id = ProfileId::new(&key);
         if id.is_incognito()
@@ -96,8 +116,11 @@ fn restore_profiles<'a>(
             };
             present = true;
             p.data_id = (member != id).then(|| key.clone());
-            if let Some(list) = &group.containers {
-                p.containers.clone_from(list);
+            if recover_containers
+                && let Some(saved) = &group.containers
+                && p.containers != *saved
+            {
+                p.containers = crate::profiles::merge_containers(p.containers.iter().chain(saved));
             }
             if let Some(mode) = group.top_apps.get(member.as_str()) {
                 p.share_top_apps = mode == "profile";
@@ -123,10 +146,8 @@ pub(crate) fn save(
     dir: &DataDir,
     state: &BrowserState,
     written: &mut Written,
-) -> Result<(), String> {
-    if !state.settings.spaces_enabled {
-        return Ok(());
-    }
+    now: crate::model::Millis,
+) -> Result<(), PersistError> {
     let mut profiles = BTreeMap::new();
     for id in state.profile_order.iter() {
         let Some(key) = profile_circles::data_of(state, id) else {
@@ -152,17 +173,16 @@ pub(crate) fn save(
         version: 1,
         profiles,
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(std::io::Error::other)?;
     if !written.holds(&bytes) {
-        if let Some(old) = dir
-            .read_json(FILE, Limits::DOCUMENT)
-            .map_err(|e| format!("reading profiles: {e}"))?
-            && old["version"] != 1
-        {
-            return Ok(());
+        match read(dir)? {
+            Stored::Newer => return Ok(()),
+            Stored::Damaged => {
+                dir.keep_aside(FILE, now)?;
+            }
+            Stored::Missing | Stored::Current(_) => {}
         }
-        dir.write_atomic(FILE, &bytes)
-            .map_err(|e| format!("profile configuration: {e}"))?;
+        dir.write_atomic(FILE, &bytes)?;
         written.wrote(&bytes);
     }
     Ok(())

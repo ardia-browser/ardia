@@ -27,8 +27,8 @@ use crate::profiles::create::{
 use crate::profiles::{PROFILE_SYMBOLS, tokens, unused_profile_color};
 use crate::scale::px;
 
-mod create_space;
 mod filter;
+mod names;
 
 use filter::FilterSheet;
 
@@ -154,8 +154,8 @@ impl PeopleLayer {
 
     pub fn handle(&mut self, msg: PeopleMsg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
-            PeopleMsg::CreateProfile => self.open_create(Vec::new(), window, cx),
-            PeopleMsg::CreateProfileMovingTabs(tabs) => self.open_create(tabs, window, cx),
+            PeopleMsg::CreateProfile => self.open_create(Vec::new(), None, window, cx),
+            PeopleMsg::CreateProfileMovingTabs(tabs) => self.open_create(tabs, None, window, cx),
             PeopleMsg::Rename(profile) => self.open_rename(profile, window, cx),
             PeopleMsg::OpenIconPicker { profile, place } => {
                 self.open_picker(profile, place, window, cx)
@@ -187,13 +187,8 @@ impl PeopleLayer {
         let Some(sheet) = self.create.take() else {
             return;
         };
-        let typed = sheet.input.read(cx).text().to_owned();
         let state = self.host.store().snapshot();
-        let name = if state.settings.spaces_enabled && typed.trim().is_empty() {
-            format!("Space {}", state.profile_order.len() + 1)
-        } else {
-            chosen_name(&typed, state.profile_order.len())
-        };
+        let name = chosen_name(sheet.input.read(cx).text(), &state);
         self.host.dispatch(Action::CreateProfile {
             name,
             color: Some(sheet.form.color),
@@ -207,7 +202,7 @@ impl PeopleLayer {
             .cloned()
         {
             if sheet.form.share {
-                let groups = create::groups(&state);
+                let groups = super::data_groups(&state);
                 if let Some(with) = selected_group(&groups, sheet.form.share_with.as_ref())
                     .and_then(|g| g.profile_ids.first().cloned())
                 {
@@ -240,20 +235,12 @@ impl PeopleLayer {
         let Some(found) = state.profile(profile.as_str()) else {
             return;
         };
-        let p = self.look(window).p;
-        let name = found.name.clone();
-        let input = cx.new(|cx| TextInput::new("Profile name", cx));
-        input.update(cx, |input, cx| {
-            input.set_style(crate::primitives::text_input::InputStyle::palette(&p), cx);
-            input.set_text(name, true, cx);
-        });
-        let subscription = cx.subscribe_in(&input, window, |layer, _, event, _, cx| match event {
-            InputEvent::Submit(_) => layer.submit_rename(cx),
-            InputEvent::Cancel => layer.close(cx),
-            _ => {}
-        });
-        self.remember_opener(window, cx);
-        focus_input(&input, window, cx);
+        let (input, subscription) = self.name_input(
+            create::name_prompt(&state),
+            Some(found.name.clone()),
+            window,
+            cx,
+        );
         self.rename = Some(RenameSheet {
             profile,
             live_folder: None,
@@ -351,19 +338,7 @@ impl PeopleLayer {
         else {
             return;
         };
-        let p = self.look(window).p;
-        let input = cx.new(|cx| TextInput::new("Live folder name", cx));
-        input.update(cx, |input, cx| {
-            input.set_style(crate::primitives::text_input::InputStyle::palette(&p), cx);
-            input.set_text(name, true, cx);
-        });
-        let subscription = cx.subscribe_in(&input, window, |layer, _, event, _, cx| match event {
-            InputEvent::Submit(_) => layer.submit_rename(cx),
-            InputEvent::Cancel => layer.close(cx),
-            _ => {}
-        });
-        self.remember_opener(window, cx);
-        focus_input(&input, window, cx);
+        let (input, subscription) = self.name_input("Live folder name", Some(name), window, cx);
         self.rename = Some(RenameSheet {
             profile: ProfileId::default_profile(),
             live_folder: Some(folder),
@@ -456,7 +431,7 @@ impl PeopleLayer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.host.store().snapshot();
-        let groups = create::groups(&state);
+        let groups = super::data_groups(&state);
         let spaces = state.settings.spaces_enabled;
         let single = groups.len() == 1;
         let form = sheet.form.clone();
@@ -514,6 +489,7 @@ impl PeopleLayer {
                     .child(create::color_stack(
                         &create::group_swatches(&state, group),
                         p.dark,
+                        create::STACK_DOT,
                     ))
                     .child(
                         div()

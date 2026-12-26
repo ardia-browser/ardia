@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FocusHandle, Hsla, IntoElement,
     KeyDownEvent, Keystroke, MouseButton, MouseMoveEvent, MouseUpEvent, OngoingScroll,
     ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Styled, Window, canvas,
-    deferred, div, point, prelude::*, rgba,
+    deferred, div, point, prelude::*,
 };
 
 use crate::host::UiHost;
@@ -33,7 +33,7 @@ use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{Curve, SpringPair, Tween, duration};
 use crate::primitives::tokens::{capsule, space};
 use crate::profiles::layer::{PeopleMsg, ProfilePlace};
-use crate::profiles::{PROFILE_SYMBOLS, profile_badge, tokens as profile_tokens};
+use crate::profiles::{PROFILE_SYMBOLS, create::color_stack, profile_badge};
 use crate::reorder_row::trade_index;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
@@ -116,33 +116,6 @@ pub fn icon_title(icon: Option<&str>) -> String {
             .unwrap_or_else(|| "Symbol".to_owned());
     }
     icon.map(str::to_owned).unwrap_or_else(|| "None".to_owned())
-}
-
-fn color_stack(colors: &[Hsla], dark: bool) -> AnyElement {
-    let shown = &colors[..colors.len().min(4)];
-    let ring: Hsla = rgba(if dark {
-        profile_tokens::STACK_RING_DARK
-    } else {
-        profile_tokens::STACK_RING_LIGHT
-    })
-    .into();
-    div()
-        .flex_none()
-        .flex()
-        .w(px(
-            STACK_DOT + shown.len().saturating_sub(1) as f32 * STACK_DOT * 0.6
-        ))
-        .children(shown.iter().enumerate().map(|(i, color)| {
-            div()
-                .flex_none()
-                .size(px(STACK_DOT))
-                .rounded_full()
-                .bg(*color)
-                .border(px(1.))
-                .border_color(ring)
-                .when(i > 0, |this| this.ml(px(-STACK_DOT * 0.4)))
-        }))
-        .into_any_element()
 }
 
 fn extra_row(
@@ -268,7 +241,7 @@ pub fn shared_data_rows(view: &SettingsWindowView) -> Vec<AnyElement> {
     vec![extra_row(
         &p,
         "profile-shared-data".to_owned(),
-        Some(color_stack(&colors, p.dark)),
+        Some(color_stack(&colors, p.dark, STACK_DOT)),
         SharedString::new_static(crate::i18n::t("Shared data")),
         Some(crate::i18n::tf(
             "{profiles} share cookies, passwords, extensions, bookmarks and history. Each keeps its own tabs.",

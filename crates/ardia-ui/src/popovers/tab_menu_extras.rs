@@ -62,13 +62,15 @@ fn container_items(
 }
 
 pub fn container_entries(state: &BrowserState, tab: &Tab) -> Vec<MenuEntry> {
-    if !state.settings.containers_enabled || tab.profile_id.is_incognito() {
+    if tab.profile_id.is_incognito() {
         return Vec::new();
     }
     let Some(profile) = state.profile(tab.profile_id.as_str()) else {
         return Vec::new();
     };
-    if profile.containers.is_empty() {
+    if tab.container_id.is_none()
+        && (!state.settings.containers_enabled || profile.containers.is_empty())
+    {
         return Vec::new();
     }
     let tab_id = tab.id.clone();

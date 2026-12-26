@@ -1587,6 +1587,7 @@ mod tests {
         assert!(row("profiles.identities").shown(&settings));
         assert!(row("profiles.containers").shown(&settings));
         assert!(!row("profiles.shareTopApps").shown(&settings));
+        assert!(row("profiles.clearBrowsingData").shown(&settings));
         settings.containers_enabled = false;
         assert!(!row("profiles.containerIndicator").shown(&settings));
         for id in [
@@ -1601,6 +1602,7 @@ mod tests {
         for id in [
             "profiles.identities",
             "profiles.localName",
+            "profiles.clearBrowsingData",
             "profiles.siteSettings",
             "profiles.passwordManager",
         ] {

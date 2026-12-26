@@ -1451,6 +1451,32 @@ fn personalize_layout_cards_update_settings_and_persist_to_new_windows(cx: &mut 
 }
 
 #[gpui::test]
+fn clear_browsing_data_uses_the_selected_profile_in_spaces_mode(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.patch(cx, SettingsPatch::new().set("spacesEnabled", true));
+    add_profiles(&browser.host, &["Studio"]);
+    let studio = browser.state().profile_order[1].clone();
+    let (handle, mut v) = open_settings(&browser.host, cx, true, None);
+    click(&mut v, &format!("profile-pill:{studio}"));
+    super::support::send_settings_command(cx, handle, "clearBrowsingData");
+    let state = browser.state();
+    let history = state
+        .tabs
+        .values()
+        .find(|tab| tab.url == "ardia://history")
+        .unwrap();
+    assert_eq!(history.profile_id, studio);
+    let shown = Browser::show(cx, browser.host.clone(), history.window_id.clone());
+    shown.redraw(cx);
+    assert!(shown.bounds(cx, "clear-data-dialog").is_some());
+    shown.click(cx, "clear-data-confirm");
+    assert!(browser.host.calls().iter().any(|call| matches!(call,
+        crate::mock::HostCall::ClearBrowsingData { profile, request }
+        if profile == &studio && request.since == Some(request.started_at - 3_600_000)
+    )));
+}
+
+#[gpui::test]
 fn profiles_show_one_pill_per_identity_and_spaces_can_switch(cx: &mut TestAppContext) {
     let (host, handle, mut v) = settings(cx, |host| {
         host.dispatch(Action::UpdateSettings {

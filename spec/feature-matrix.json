@@ -530,6 +530,13 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "containersEnabled": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
     "copyUrlHintsShown": {
       "macos": "implemented",
       "windows": "implemented",
@@ -772,6 +779,20 @@
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
     "loadProfilesWhenOpened": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "localProfileIcons": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "localProfileNames": {
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -1312,6 +1333,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "spacesEnabled": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
     },
     "spacesFollowAppearance": {
       "macos": "shared",

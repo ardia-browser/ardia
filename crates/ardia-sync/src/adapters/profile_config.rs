@@ -91,27 +91,26 @@ impl Adapter for ProfileConfig {
                 continue;
             }
             let space = ProfileId::new(id.as_str());
-            let Some(owner) = data_of(&state, &space) else {
+            let Some(profile) = state.profiles.get(&space) else {
                 continue;
             };
-            if owner != *id
+            let owner = profile.data_key();
+            if owner != id
                 && ardia_state::profile_circles::owns_shared_data(&state, &space)
                 && self.0.data_profile(&space).is_none()
             {
                 continue;
             }
-            let Some(target) = links.get(&owner).filter(|l| active(l)) else {
+            let Some(target) = links.get(owner).filter(|l| active(l)) else {
                 continue;
             };
-            let profile = &state.profiles[&space];
-            let mode = profile.top_apps_mode();
             values.insert(
                 key,
                 json!({
                     "version":1, "owner":target.sync_id,
                     "name":state.settings.local_profile_names.get(id),
                     "icon":state.settings.local_profile_icons.get(id),
-                    "topApps":mode
+                    "topApps":profile.top_apps_mode()
                 }),
             );
         }
@@ -138,8 +137,7 @@ impl Adapter for ProfileConfig {
         if records.held() || !host.state().settings.spaces_enabled {
             return false;
         }
-        let mut metadata = Vec::new();
-        let mut moves = Vec::new();
+        let mut updates = Vec::new();
         for key in changed {
             let Some(row) = visible.get(key).filter(|v| v["version"] == 1) else {
                 continue;
@@ -151,18 +149,20 @@ impl Adapter for ProfileConfig {
                 records.defer(key);
                 continue;
             };
-            metadata.push((id.clone(), row, key));
-            moves.push((id, target, key));
+            updates.push((id, target, row, key));
         }
-        moves.sort_by_key(|(id, target, _)| id != target);
-        for (id, target, key) in moves {
+        updates.sort_by_key(|(id, target, ..)| id != target);
+        for (id, target, _, key) in &updates {
             let state = host.state();
-            let current = data_of(&state, &id);
-            if current.as_deref() == Some(target.as_str()) {
+            let Some(profile) = state.profiles.get(id) else {
+                records.defer(key);
+                continue;
+            };
+            if profile.data_key() == target.as_str() {
                 continue;
             }
-            if let Some(source) = current.as_ref().and_then(|old| links.get(old))
-                && sharing_profiles(&state, &id).is_empty()
+            if let Some(source) = links.get(profile.data_key())
+                && sharing_profiles(&state, id).is_empty()
                 && visible
                     .values()
                     .any(|row| row["version"] == 1 && row["owner"] == source.sync_id)
@@ -175,7 +175,6 @@ impl Adapter for ProfileConfig {
                 continue;
             };
             if !state.settings.spaces_enabled
-                || !state.profiles.contains_key(&id)
                 || records.held()
                 || host
                     .dispatch_started_by_sync(Action::ShareProfileData {
@@ -183,7 +182,7 @@ impl Adapter for ProfileConfig {
                         with,
                     })
                     .is_err()
-                || data_of(&host.state(), &id).as_deref() != Some(target.as_str())
+                || data_of(&host.state(), id).as_deref() != Some(target.as_str())
             {
                 records.defer(key);
             }
@@ -194,7 +193,7 @@ impl Adapter for ProfileConfig {
         }
         let mut names = state.settings.local_profile_names.clone();
         let mut icons = state.settings.local_profile_icons.clone();
-        for (id, row, key) in metadata {
+        for (id, _, row, key) in updates {
             if representative(&state, id.as_str()).is_some() {
                 for (field, map) in [("name", &mut names), ("icon", &mut icons)] {
                     match row.get(field) {

@@ -66,6 +66,19 @@ impl SettingsWindowView {
             return false;
         };
         self.profile_edit = match id {
+            "clearBrowsingData" => {
+                let url = crate::pages::PageKind::History.page().url();
+                self.open_url(url.clone(), Some(profile.clone()), cx);
+                let state = self.host.store().snapshot();
+                if let Some(window) = state.main_window_for(Some(&profile))
+                    && let Some(tab) = state.active_tab(window.as_str())
+                    && tab.profile_id == profile
+                    && tab.url == url
+                {
+                    crate::pages::history::request_clear_data(window);
+                }
+                return true;
+            }
             "settings:resetIdentity" | "settings:deleteIdentity" => {
                 self.confirm_identity_change(profile, id == "settings:deleteIdentity", window, cx);
                 return true;

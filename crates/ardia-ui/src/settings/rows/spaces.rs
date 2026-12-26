@@ -61,9 +61,7 @@ impl Row {
     pub(super) fn workspace_visibility(&self, settings: &Settings) -> Option<bool> {
         Some(match self.id {
             "profiles.containers" | "profiles.containerIndicator" => settings.containers_enabled,
-            "profiles.shareTopApps" | "profiles.clearBrowsingData" if settings.spaces_enabled => {
-                false
-            }
+            "profiles.shareTopApps" => !settings.spaces_enabled,
             "profiles.localName" | "profiles.identities" => settings.spaces_enabled,
             _ => return None,
         })

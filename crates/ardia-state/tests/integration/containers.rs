@@ -1,7 +1,7 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, ActionError};
 use ardia_state::profiles::ColorChoice;
-use ardia_state::{ContainerId, ProfileId};
+use ardia_state::{ContainerId, ProfileId, TabId};
 
 fn first_container(w: &World, profile: &ProfileId, name: &str) -> ContainerId {
     w.state.profiles[profile]
@@ -13,15 +13,25 @@ fn first_container(w: &World, profile: &ProfileId, name: &str) -> ContainerId {
         .clone()
 }
 
-fn create_work_profile(w: &mut World) -> ProfileId {
-    w.create_profile("Side")
+fn assign(w: &mut World, tab: &TabId, container: &ContainerId) {
+    w.act(Action::MoveTabToContainer {
+        tab: tab.clone(),
+        container: Some(container.clone()),
+    });
+}
+
+fn share(w: &mut World, profile: &ProfileId, with: &ProfileId) {
+    w.act(Action::ShareProfileData {
+        profile: profile.clone(),
+        with: with.clone(),
+    });
 }
 
 #[test]
 fn the_default_profile_and_a_created_profile_both_start_with_four_containers() {
     let mut w = World::new();
     let home = w.default_profile();
-    let side = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
     for profile in [&home, &side] {
         let names: Vec<&str> = w.state.profiles[profile]
             .containers
@@ -74,10 +84,7 @@ fn deleting_a_container_leaves_its_tabs_open_on_the_default_data() {
     let home = w.default_profile();
     let work = first_container(&w, &home, "Work");
     let tab = w.open_tab(&window, "https://a.example");
-    w.act(Action::MoveTabToContainer {
-        tab: tab.clone(),
-        container: Some(work.clone()),
-    });
+    assign(&mut w, &tab, &work);
     assert_eq!(w.state.tabs[&tab].container_id, Some(work.clone()));
     w.act(Action::DeleteContainer {
         profile: home.clone(),
@@ -97,10 +104,7 @@ fn a_closed_tab_reopens_outside_a_container_deleted_while_it_was_closed() {
     let work = first_container(&w, &home, "Work");
     let tab = w.open_tab(&window, "https://a.example");
     w.open_tab(&window, "https://b.example");
-    w.act(Action::MoveTabToContainer {
-        tab: tab.clone(),
-        container: Some(work.clone()),
-    });
+    assign(&mut w, &tab, &work);
     w.act(Action::CloseTabs {
         tabs: vec![tab],
         last_closes_window: false,
@@ -151,10 +155,7 @@ fn a_link_opened_from_a_container_tab_inherits_the_container() {
     let home = w.default_profile();
     let shopping = first_container(&w, &home, "Shopping");
     let opener = w.open_tab(&window, "https://a.example");
-    w.act(Action::MoveTabToContainer {
-        tab: opener.clone(),
-        container: Some(shopping.clone()),
-    });
+    assign(&mut w, &opener, &shopping);
     let child = w.open_child(&window, &opener, "https://b.example", false);
     assert_eq!(w.state.tabs[&child].container_id, Some(shopping));
 }
@@ -166,11 +167,8 @@ fn a_tab_opened_from_an_opener_in_another_profile_gets_no_container() {
     let home = w.default_profile();
     let work = first_container(&w, &home, "Work");
     let opener = w.open_tab(&window, "https://a.example");
-    w.act(Action::MoveTabToContainer {
-        tab: opener.clone(),
-        container: Some(work),
-    });
-    let side = create_work_profile(&mut w);
+    assign(&mut w, &opener, &work);
+    let side = w.create_profile("Side");
     w.act(Action::SwitchProfile {
         window: window.clone(),
         profile: side.clone(),
@@ -270,7 +268,7 @@ fn a_container_from_another_profile_cannot_be_applied_to_a_tab() {
     let mut w = World::new();
     let window = w.open();
     let home = w.default_profile();
-    let side = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
     let foreign = first_container(&w, &side, "Work");
     let tab = w.open_tab(&window, "https://a.example");
     assert_eq!(w.state.tabs[&tab].profile_id, home);
@@ -292,10 +290,7 @@ fn a_container_tab_stays_on_chromium_even_when_webkit_is_the_only_engine() {
     w.set_setting("engineMode", "webkit");
     let tab = w.open_tab(&window, "https://mail.example/");
     assert_eq!(tab_engine(&w.state, tab.as_str()), PageEngine::Webkit);
-    w.act(Action::MoveTabToContainer {
-        tab: tab.clone(),
-        container: Some(work),
-    });
+    assign(&mut w, &tab, &work);
     assert_eq!(tab_engine(&w.state, tab.as_str()), PageEngine::Chromium);
 }
 
@@ -308,10 +303,7 @@ fn a_pinned_container_tab_is_mirrored_into_another_window_with_its_container() {
     let banking = first_container(&w, &home, "Banking");
     let work = first_container(&w, &home, "Work");
     let tab = w.open_tab(&first, "https://bank.example/");
-    w.act(Action::MoveTabToContainer {
-        tab: tab.clone(),
-        container: Some(banking.clone()),
-    });
+    assign(&mut w, &tab, &banking);
     w.set_pin(&tab, Some(TabPin::TILE));
     let second = w.open();
     let copy = |w: &World| {
@@ -323,10 +315,7 @@ fn a_pinned_container_tab_is_mirrored_into_another_window_with_its_container() {
             .expect("the pin is mirrored")
     };
     assert_eq!(w.state.tabs[&copy(&w)].container_id, Some(banking));
-    w.act(Action::MoveTabToContainer {
-        tab,
-        container: Some(work.clone()),
-    });
+    assign(&mut w, &tab, &work);
     assert_eq!(w.state.tabs[&copy(&w)].container_id, Some(work));
     check_invariants(&w.state);
 }
@@ -335,7 +324,7 @@ fn a_pinned_container_tab_is_mirrored_into_another_window_with_its_container() {
 fn a_tab_holding_a_container_its_profile_lacks_loses_it_on_its_next_change() {
     let mut w = World::new();
     let window = w.open();
-    let side = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
     let foreign = first_container(&w, &side, "Work");
     let tab = w.open_tab(&window, "https://planted.example/");
     let tabs = std::sync::Arc::make_mut(&mut w.state.tabs);
@@ -358,10 +347,7 @@ fn a_container_tab_offers_no_switch_to_webkit() {
     let work = first_container(&w, &home, "Work");
     let tab = w.open_tab(&window, "https://mail.example/");
     assert!(tab_menu_engine_item(&w.state, &w.state.tabs[&tab]).is_some());
-    w.act(Action::MoveTabToContainer {
-        tab: tab.clone(),
-        container: Some(work),
-    });
+    assign(&mut w, &tab, &work);
     let listed = w.state.tabs[&tab].clone();
     assert_eq!(tab_menu_engine_item(&w.state, &listed), None);
     assert!(!toggle_title(&w.state, Some(tab.as_str())).1);
@@ -375,14 +361,11 @@ fn a_container_tab_offers_no_switch_to_webkit() {
 fn containers_follow_the_identity_and_a_move_leaves_the_source_intact() {
     let mut w = World::new();
     let home = w.default_profile();
-    let side = create_work_profile(&mut w);
-    let other = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
+    let other = w.create_profile("Side");
     w.set_setting("spacesEnabled", true);
     w.set_setting("containersEnabled", true);
-    w.act(Action::ShareProfileData {
-        profile: side.clone(),
-        with: home.clone(),
-    });
+    share(&mut w, &side, &home);
     w.act(Action::CreateContainer {
         profile: side.clone(),
         name: "School".into(),
@@ -402,10 +385,7 @@ fn containers_follow_the_identity_and_a_move_leaves_the_source_intact() {
         })
         .tab
         .unwrap();
-    w.act(Action::ShareProfileData {
-        profile: side.clone(),
-        with: other.clone(),
-    });
+    share(&mut w, &side, &other);
     assert!(w.state.tabs[&tab].container_id.is_none());
     assert_eq!(
         w.state.profiles[&side].containers,
@@ -419,13 +399,10 @@ fn containers_follow_the_identity_and_a_move_leaves_the_source_intact() {
 fn enabling_spaces_keeps_both_work_partitions_even_without_tabs() {
     let mut w = World::new();
     let home = w.default_profile();
-    let side = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
     let partitions = [&home, &side].map(|id| first_container(&w, id, "Work"));
     assert_ne!(partitions[0], partitions[1]);
-    w.act(Action::ShareProfileData {
-        profile: side.clone(),
-        with: home.clone(),
-    });
+    share(&mut w, &side, &home);
     w.set_setting("spacesEnabled", true);
     for id in [&home, &side] {
         assert_eq!(first_container(&w, id, "Work"), partitions[0]);
@@ -438,12 +415,9 @@ fn enabling_spaces_keeps_both_work_partitions_even_without_tabs() {
 fn deleting_a_shared_container_queues_only_its_partition_once() {
     let mut w = World::new();
     let home = w.default_profile();
-    let side = create_work_profile(&mut w);
+    let side = w.create_profile("Side");
     w.set_setting("spacesEnabled", true);
-    w.act(Action::ShareProfileData {
-        profile: side.clone(),
-        with: home.clone(),
-    });
+    share(&mut w, &side, &home);
     let work = first_container(&w, &home, "Work");
     w.act(Action::DeleteContainer {
         profile: side.clone(),

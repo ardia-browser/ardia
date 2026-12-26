@@ -146,6 +146,7 @@ jobs:
       full: ${{ steps.depth.outputs.full }}
       package_build: ${{ steps.depth.outputs.package_build }}
       arm64_build: ${{ steps.depth.outputs.arm64_build }}
+      install_suites: ${{ steps.depth.outputs.install_suites }}
       main_thread_waits: ${{ steps.depth.outputs.main_thread_waits }}
       engine_history: ${{ steps.engine-history.outputs.keys }}
     steps:
@@ -195,6 +196,7 @@ jobs:
             let full = context.eventName === "workflow_call" || context.eventName === "workflow_dispatch";
             let build = full;
             let arm64 = full;
+            let fullCi = false;
             let draftSkipped = false;
             let waits = context.eventName === "push";
             const recorder = /^scripts\/(tripwire\/|(ci|lib)\/tripwire[^/]*\.mjs$|linux\/(main-thread-waits\.sh|launch-and-quit\.mjs)$)/;
@@ -206,7 +208,7 @@ jobs:
                 ? context.payload.pull_request
                 : (await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data;
               const labels = (pr.labels || []).map((label) => label.name);
-              const fullCi = labels.includes("full-ci");
+              fullCi = labels.includes("full-ci");
               const land = labels.includes("land");
               draftSkipped = Boolean(pr.draft) && !fullCi && !land;
               full = build = arm64 = fullCi;
@@ -236,9 +238,13 @@ jobs:
                 full = build = arm64 = true;
               }
             }
+            const allInstallSuites = ["deb", "rpm-fedora", "rpm-alma", "rpm-opensuse", "flatpak-ubuntu", "flatpak-fedora"];
+            const prInstallSuites = ["deb", "flatpak-ubuntu"];
+            const installSuites = context.eventName === "pull_request" && !fullCi ? prInstallSuites : allInstallSuites;
             core.setOutput("full", full ? "true" : "false");
             core.setOutput("package_build", build ? "true" : "false");
             core.setOutput("arm64_build", arm64 ? "true" : "false");
+            core.setOutput("install_suites", JSON.stringify(installSuites));
             core.setOutput("main_thread_waits", waits ? "true" : "false");
             core.info(draftSkipped ? "Draft pull request: Linux GPUI skips the release build, packaging and smoke test until ready for review, full-ci or land."
               : full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
@@ -1223,7 +1229,7 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/release-assets.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/location-check.test.mjs scripts/linux/release-assets.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
@@ -1558,12 +1564,18 @@ jobs:
               wait "$pid" || reauth_rc=1
             done
           fi
+          location_rc=0
+          if [ "$HAS_LOADER" = true ] && [ "$kind" = x11 ]; then
+            location_args=(--package "$package" --out "$RUNNER_TEMP/location")
+            if [ "$ENGINE_EXACT" != true ]; then location_args+=(--allow-old-engine); fi
+            run_timed location timeout -k 30s 5m scripts/linux/keyring-session node scripts/linux/location-check.mjs "${location_args[@]}" || location_rc=$?
+          fi
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
           fi
           printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          for kind in x11 wayland drm reauth-tar reauth-appimage; do
+          for kind in x11 wayland location drm reauth-tar reauth-appimage; do
             if [ -f "$logs/$kind.log" ]; then
               echo "::group::$kind"
               cat "$logs/$kind.log"
@@ -1584,6 +1596,9 @@ jobs:
           if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
             cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f "$RUNNER_TEMP/location/location-check.md" ]; then
+            cat "$RUNNER_TEMP/location/location-check.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
           for format in tar appimage; do
             if [ -f "$RUNNER_TEMP/reauth/$format/reauth-check.md" ]; then
               sed "s/^### Linux reauth check (no polkit)$/### Linux reauth check (no polkit, $format)/" "$RUNNER_TEMP/reauth/$format/reauth-check.md" >> "$GITHUB_STEP_SUMMARY"
@@ -1591,6 +1606,10 @@ jobs:
           done
           failed=0
           [ "$smoke_rc" = 0 ] || failed=1
+          if [ "$location_rc" != 0 ]; then
+            echo "::error::A site the user allows doesn't get the position GeoClue reports (location-check.md above)"
+            failed=1
+          fi
           if [ -n "$reauth_rc" ] && [ "$reauth_rc" != 0 ]; then
             echo "::error::Ardia didn't ask for the login password before showing the sync recovery phrase without polkit (reauth-check.md above)"
             failed=1
@@ -1642,11 +1661,13 @@ jobs:
             ${{ runner.temp }}/smoke-gpui/crash-backtrace.log
             ${{ runner.temp }}/smoke-gpui/x11-smoke.mp4
             ${{ runner.temp }}/smoke-gpui/x11-menu*.png
+            ${{ runner.temp }}/smoke-gpui/x11-command-bar*.png
             ${{ runner.temp }}/smoke-gpui/recorder.log
             ${{ runner.temp }}/smoke-gpui-wayland
             ${{ runner.temp }}/smoke-logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/drm
+            ${{ runner.temp }}/location
             ${{ runner.temp }}/reauth
             ${{ runner.temp }}/main-thread-waits/*.txt
             ${{ runner.temp }}/main-thread-waits/*.gz
@@ -1683,7 +1704,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [deb, rpm-fedora, rpm-alma, rpm-opensuse, flatpak-ubuntu, flatpak-fedora]
+        suite: ${{ fromJSON(needs.identity.outputs.install_suites) }}
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404

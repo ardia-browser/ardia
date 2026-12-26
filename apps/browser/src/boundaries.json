@@ -731,7 +731,7 @@
       "id": "page-script-listener-count:crates/ardia-engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 78,
+      "count": 81,
       "checks": [
         "crates/ardia-engine/src/page_script.js"
       ]

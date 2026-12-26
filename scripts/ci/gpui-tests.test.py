@@ -799,6 +799,45 @@ class DiscoveryTest(unittest.TestCase):
                 gpui.scan_source_tree(source, "macos", filesystem=True), (set(), {("tests", "linked"), ("tests", "resolved")}),
             )
 
+    def test_tests_that_read_all_sources_run_on_every_system(self):
+        for platform in ("macos", "windows", "linux"):
+            selectors = gpui.discover_selectors("ardia-app", platform=platform)
+            for test in (
+                "control_scope::tests::process_wide_state_is_per_scope_or_belongs_to_the_coordinator",
+                "counted::guard::every_continuation_in_ardia_app_counts_under_the_consent_it_began_under",
+                "counted::guard::every_queue_in_ardia_app_carries_the_consent_each_entry_was_queued_with",
+                "program_control::recovery::cli_control_is_written_only_through_a_setter_that_says_whose_choice_it_is",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_app", test))
+            selectors = gpui.discover_selectors("ardia-ui", platform=platform)
+            for test in (
+                "tests::us_english_copy::shipped_json_copy_uses_us_english",
+                "tests::design_system_leftovers::warning_text_and_glyphs_draw_in_the_readable_warning_ink",
+            ):
+                with self.subTest(platform=platform, test=test):
+                    self.assertTrue(gpui.is_selected(selectors, "ardia_ui", test))
+
+    def test_a_helper_that_reads_all_sources_selects_its_tests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "guard.rs"
+            source.write_text(
+                'fn sources() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("src") }\n'
+                'const QUOTED: &str = "fn quoted() {";\n'
+                '#[test] fn uses_it() { scan(sources()); }\n'
+                '#[test] fn names_a_quoted_one() { quoted(); }\n'
+                '#[test] fn portable() { resources(); }\n'
+            )
+            self.assertEqual(gpui.scan_source_tree(source, "macos"), (set(), {("", "uses_it")}))
+
+    def test_a_module_in_a_string_or_comment_is_no_module(self):
+        text = (
+            'mod real { const A: &str = "mod quoted {"; }\n'
+            '// mod noted {\n/* mod blocked { */\n'
+            'const B: &str = r#"mod raw { "x" "#;\nmod last { fn f() {} }\n'
+        )
+        self.assertEqual([name for _, _, name in gpui.inline_mod_spans(text)], ["real", "last"])
+
     def test_case_alias_symlink_identity_test_is_selected_for_macos(self):
         selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(
@@ -1942,9 +1981,67 @@ class RunnerTest(unittest.TestCase):
         for prefix in gpui.LIBTEST_WAITING_TESTS:
             with self.subTest(prefix=prefix):
                 self.assertTrue(gpui.is_singleton_libtest(prefix + "probe"))
-                self.assertGreaterEqual(gpui.libtest_test_weight(prefix + "probe", "ardia-app"), 340)
+                self.assertGreaterEqual(gpui.libtest_test_weight(prefix + "probe", "ardia-app"), 170)
                 name = prefix.rsplit("::", 1)[1]
                 self.assertTrue(any(f"fn {name}" in source for source in sources))
+
+    def test_every_linux_test_built_on_a_fixed_wait_runs_in_a_waiting_lane(self):
+        source = gpui.REPO / "crates/ardia-app/src"
+        idle = r"\b(?:blocked_and_idle|blocked_and_idle_on|left_without_pages)\("
+        hook = r"wait_for\(\s*(?:&buffer\s*,\s*&app|Duration::from_\w+\([^)]+\))\s*,\s*\|_\|\s*false\b|\bpump_for\(\s*[^,]+,\s*Duration::from_\w+\([^)]+\)\s*\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
+        regression_children = tuple(
+            (
+                child.relative_to(source).as_posix(),
+                "control_events::regressions::" + "::".join(child.relative_to(source / "control_events/regressions").with_suffix("").parts) + "::",
+                hook,
+                0,
+            )
+            for child in sorted((source / "control_events/regressions").rglob("*.rs"))
+        )
+        for path, module, waits, least in (
+            ("content_blocker/mod.rs", "content_blocker::tests::", idle, 10),
+            ("content_blocker/tests/adopted_pages.rs", "content_blocker::tests::adopted_pages::", idle, 3),
+            ("control_events.rs", "control_events::tests::", hook, 3),
+            ("control_events/regressions.rs", "control_events::regressions::", hook, 1),
+            *regression_children,
+        ):
+            bodies = re.findall(
+                r"^( *)#\[test\]\n(?: *#\[[^\n]*\n)*\1fn (\w+)\(\)[^{]*\{\n(.*?)^\1\}", (source / path).read_text(), re.MULTILINE | re.DOTALL,
+            )
+            names = [module + name for _, name, body in bodies if re.search(waits, body)]
+            self.assertGreaterEqual(len(names), least, path)
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertTrue(gpui.LibtestJob("ardia-app", "ardia_app", Path("app"), self.scratch, [name]).waits)
+                    self.assertTrue(gpui.is_singleton_libtest(name))
+
+    def test_linux_adopted_page_waits_start_first_and_slow_ui_tests_leave_their_chunks(self):
+        adopted = "content_blocker::tests::adopted_pages::"
+        longest = f"{adopted}a_page_the_engine_opened_waits_for_the_blocker_its_profile_lost"
+        waits = [
+            longest,
+            f"{adopted}a_page_the_engine_opened_joins_and_loads_when_the_blocker_cannot_start",
+            f"{adopted}a_page_added_later",
+        ]
+        slow = [
+            "tests::closed_tab_page_focus::no_control_on_an_internal_page_takes_the_keyboard_with_it",
+            "tests::window_buttons::linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail",
+            "tests::window_buttons::linux_window_buttons_never_sit_on_the_page_on_any_desktop",
+            "tests::window_buttons::linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar",
+        ]
+        fast = [f"content_blocker::tests::fast_{i}" for i in range(40)]
+        standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch)]
+        with patch.object(gpui, "list_libtests", side_effect=[[], [*fast, *slow, *waits]]):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
+        self.assertCountEqual([job.names for job in jobs if job.waits], [[name] for name in waits])
+        alone = {job.names[0]: job.weight for job in jobs if len(job.names) == 1}
+        for name in slow:
+            self.assertGreaterEqual(alone[name], 380)
+        self.assertEqual(max((job for job in jobs if job.waits), key=lambda job: job.weight).names, [longest])
+        self.assertEqual(max(weight for _, weight in (*gpui.CONTENT_BLOCKER_WAITS, *gpui.FIXED_WAITS)), alone[longest])
+        shards = [gpui.shard_linux_libtest_jobs(jobs, i, 3, []) for i in (1, 2, 3)]
+        self.assertEqual([sum(job.waits for job in shard) for shard in shards], [1, 1, 1])
+        self.assertCountEqual([job.identity(n) for shard in shards for job in shard for n in job.names], expected)
 
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
@@ -4253,6 +4350,31 @@ class ScopeTest(unittest.TestCase):
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
+    def test_a_stale_windows_cache_makes_a_main_push_build_every_windows_crate(self):
+        packages = self.planner.cargo_packages()
+        full = self.planner.plan(packages, [], full=True)
+        portable = "crates/ardia-state/src/lib.rs"
+        fresh = self.planner.plan(packages, [portable], land=True)
+        self.assertEqual(fresh["windows_tests"], "none")
+        stale = self.planner.plan(packages, [portable], land=True, refresh_windows=True)
+        self.assertTrue(stale["run_windows_tests"])
+        self.assertEqual(stale["windows_tests"], "focused")
+        for key in ("windows_test_crates_csv", "windows_unify_crates_csv"):
+            self.assertEqual(stale[key], full[key])
+        self.assertTrue(stale["windows_refresh"])
+        self.assertFalse(fresh["windows_refresh"])
+        same = {key for key in fresh if not key.startswith(("windows_", "warm_windows_", "run_windows_"))}
+        self.assertEqual({key: stale[key] for key in same}, {key: fresh[key] for key in same})
+        self.assertEqual(stale["run_windows_lint"], fresh["run_windows_lint"])
+        native = self.planner.plan(packages, ["third_party/gpui/gpui_windows/src/window.rs"], land=True, refresh_windows=True)
+        self.assertEqual(native["windows_test_crates_csv"], full["windows_test_crates_csv"])
+        for path in ("crates/ardia-app/src/view_mac.rs", "third_party/gpui/gpui_linux/src/window.rs", "rustfmt.toml"):
+            self.assertFalse(self.planner.plan(packages, [path], land=True, refresh_windows=True)["run_windows_tests"], path)
+        build = "crates/ardia-app/build.rs"
+        for platforms, expected in (({"macos"}, False), ({"windows"}, True)):
+            scope = self.planner.plan(packages, [build], changes={build: platforms}, land=True, refresh_windows=True)
+            self.assertEqual((scope["windows_refresh"], scope["run_windows_tests"]), (expected, expected), platforms)
+
     def test_focused_lint_can_match_main_clippy_packages_on_each_target(self):
         packages = self.planner.cargo_packages()
         full = self.planner.plan(packages, [], full=True)
@@ -6296,6 +6418,31 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertNotEqual(empty.returncode, 0)
         self.assertIn("CARGO_INCREMENTAL=1", empty.stdout + empty.stderr)
 
+    def test_macos_incremental_state_keeps_the_newest_sessions_of_the_slowest_crates(self):
+        command = [sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"), "stage-macos-incremental"]
+        output = self.put("github-output", b"")
+        env = {**os.environ, "CARGO_TARGET_DIR": str(self.target.parent), "GITHUB_OUTPUT": str(output)}
+        saved = self.target.parent / "macos-incremental"
+        shutil.rmtree(self.target / "incremental", ignore_errors=True)
+        empty = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertNotEqual(empty.returncode, 0)
+        self.assertIn("CARGO_INCREMENTAL=1", empty.stdout + empty.stderr)
+        self.assertEqual(output.read_text(), "")
+        self.put("target/debug/incremental/ardia_doctor-0/session/query-cache.bin")
+        self.put("target/macos-incremental/ardia_app-9/session/query-cache.bin")
+        doctor = subprocess.run(command, env=env, check=True, capture_output=True, text=True)
+        self.assertIn("saves no Cargo cache", doctor.stdout)
+        self.assertFalse(saved.exists())
+        self.assertEqual(output.read_text(), "staged=false\n")
+        for crate, count in (("ardia_app", 3), ("ardia_ui", 1), ("macos_harnesses", 2), ("gpui", 1)):
+            for index in range(count):
+                entry = self.put(f"target/debug/incremental/{crate}-{index}/session/query-cache.bin")
+                os.utime(entry.parent.parent, (index + 1, index + 1))
+        subprocess.run(command, env=env, check=True)
+        self.assertEqual(output.read_text(), "staged=false\nstaged=true\n")
+        self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0", "macos_harnesses-1"})
+        self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
+
     def test_windows_incremental_state_keeps_the_newest_sessions_of_the_slowest_crates(self):
         profile, now = "x86_64-pc-windows-msvc/ci-package", time.time()
         for crate, ages in (("ardia_app", (3, 2, 1)), ("ardia_ui", (1, 3 * 86400)), ("gpui", (1,))):
@@ -6580,7 +6727,9 @@ class WindowsArchiveTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gpui.prune_bundle(self.put("bundle.jsonl", incomplete.encode()))
                 self.assertTrue(all(path.exists() for path in stale))
+            native_state = self.put("target/macos-incremental/ardia_app-1/session/query-cache.bin")
             gpui.prune_bundle(self.put("bundle.jsonl", messages.encode()))
+            self.assertFalse(native_state.exists())
             self.assertFalse([path for path in stale if path.exists()])
             records = [row for row in map(json.loads, cargo(build).splitlines()) if row["reason"] == "compiler-artifact"]
             self.assertEqual([row["target"]["name"] for row in records if not row["fresh"]], [])

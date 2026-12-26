@@ -52,6 +52,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -62,7 +63,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/unload_controller.h"
-#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/common/pref_names.h"
 #include "content/public/browser/browser_context.h"
@@ -692,6 +692,10 @@ void Host::DetachWindow(HWND window) {
     hosted.parent = nullptr;
   }
   keyboard_wanted_.erase(window);
+  front_pages_.erase(window);
+  if (users_parent_ == window) {
+    users_parent_ = nullptr;
+  }
   for (const base::WeakPtr<content::WebContents>& contents :
        core_.OffersForParent(ParentId(window))) {
     if (contents) {
@@ -953,6 +957,10 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     return;
   }
   std::string profile_name = Text(args, "profile");
+  if (IsQuitting()) {
+    std::move(reply).Run(Error("Ardia is quitting"));
+    return;
+  }
   std::optional<uint64_t> attach_generation;
   if (auto found = attach_generation_.find(parent);
       found != attach_generation_.end()) {
@@ -975,6 +983,10 @@ void Host::CreateTabInProfile(std::string key,
                               std::optional<uint64_t> attach_generation,
                               Reply reply,
                               Profile* profile) {
+  if (IsQuitting()) {
+    std::move(reply).Run(Error("Ardia is quitting"));
+    return;
+  }
   if (!profile) {
     std::move(reply).Run(Error("the profile did not load"));
     return;
@@ -1100,6 +1112,10 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
   performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
   ardiacore::NoteTabInShownSlot(contents);
   ardiacore::NoteTabShownByHost(contents, true);
+  if (auto front = front_pages_.find(parent);
+      front != front_pages_.end() && front->second == key) {
+    ActivateFrontPage(parent);
+  }
   return Ok();
 }
 
@@ -1217,6 +1233,7 @@ base::DictValue Host::Info() {
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   result.Set("keepAlive", KeepAliveActive());
+  result.Set("pageInFront", true);
   result.Set("crashesStayInProfile", true);
   return result;
 }
@@ -1296,6 +1313,18 @@ void Host::DispatchWindowOp(const base::DictValue& args,
     std::move(reply).Run(base::Value(Ok()));
     return;
   }
+  if (op == "pageInFront") {
+    const std::string key = Text(args, "key");
+    if (!window || !::IsWindow(window) || !Find(key)) {
+      std::move(reply).Run(base::Value(Error("bad arguments")));
+      return;
+    }
+    WatchParent(window);
+    front_pages_[window] = key;
+    ActivateFrontPage(window);
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
   if (op == "openExtensionView") {
     OpenExtensionView(args, window, std::move(reply));
     return;
@@ -1371,8 +1400,7 @@ ardia::desktop::DesktopWindowOpHooks Host::WindowOpHooks() {
         return host->extension_views_.contains(key);
       },
       base::Unretained(this));
-  hooks.is_shutting_down = base::BindRepeating(
-      [] { return browser_shutdown::HasShutdownStarted(); });
+  hooks.is_shutting_down = base::BindRepeating(&IsQuitting);
   hooks.profile_directory = ProfileDirectoryMapping();
   return hooks;
 }
@@ -1415,7 +1443,7 @@ void Host::FinishOpenExtensionView(
     HWND parent,
     ValueReply reply,
     Profile* profile) {
-  if (browser_shutdown::HasShutdownStarted()) {
+  if (IsQuitting()) {
     std::move(reply).Run(base::Value(Error("Ardia is quitting")));
     return;
   }
@@ -1829,7 +1857,61 @@ void Host::GiveKeyboard(Browser* browser,
   contents->Focus();
 }
 
+bool Host::IsUsersParent(HWND parent) {
+  if (automation_parents_.contains(parent)) {
+    return false;
+  }
+  HWND front = ::GetForegroundWindow();
+  HWND owner = front ? ::GetAncestor(front, GA_ROOTOWNER) : nullptr;
+  if (owner && front_pages_.contains(owner) &&
+      !automation_parents_.contains(owner)) {
+    users_parent_ = owner;
+  }
+  if (!users_parent_ || !::IsWindow(users_parent_)) {
+    users_parent_ = parent;
+  }
+  return users_parent_ == parent;
+}
+
+void Host::ActivateFrontPage(HWND parent) {
+  auto front = front_pages_.find(parent);
+  if (front == front_pages_.end() || !IsUsersParent(parent)) {
+    return;
+  }
+  content::WebContents* contents = Find(front->second);
+  Browser* browser = contents ? BrowserOf(contents) : nullptr;
+  auto found = browser ? hosted_.find(browser) : hosted_.end();
+  if (found == hosted_.end() || found->second.parent != parent ||
+      found->second.shown != front->second || browser->IsDeleteScheduled() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return;
+  }
+  const bool last =
+      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() == browser;
+  if (last && ProfileManager::GetLastUsedProfileIfLoaded() ==
+                  browser->GetProfile()) {
+    return;
+  }
+  std::vector<Browser*> others;
+  for (const auto& [other, hosted] : hosted_) {
+    if (other != browser && !other->IsDeleteScheduled()) {
+      others.push_back(other);
+    }
+  }
+  for (Browser* other : others) {
+    BrowserActiveStateManager::From(other)->DidBecomeInactive();
+  }
+  BrowserActiveStateManager* state = BrowserActiveStateManager::From(browser);
+  state->DidBecomeInactive();
+  state->DidBecomeActive();
+}
+
 void Host::ParentActivated(HWND parent) {
+  if (front_pages_.contains(parent)) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Host::ActivateFrontPage,
+                                  weak_factory_.GetWeakPtr(), parent));
+  }
   if (!keyboard_wanted_.contains(parent)) {
     return;
   }

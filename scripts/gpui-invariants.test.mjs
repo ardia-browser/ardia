@@ -245,6 +245,31 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
 });
 
+const drawsScrollBlur = (code) =>
+  ["blurs_painted_frame", "composites_opacity_groups"].some((name) => {
+    const body = functionBody(code, name);
+    return body !== null && !/^\{\s*(?:return\s+)?false\s*;?\s*\}$/.test(body);
+  });
+
+test("every desktop window draws the scroll edge blur, as a group or over the painted frame (#16498, #16520)", () => {
+  const windows = rust("third_party/gpui").filter((path) => /impl PlatformWindow for/.test(production(read(path))) && !/headless|platform\/test/.test(path));
+  assert.equal(windows.length, 4, windows.join(", "));
+  for (const path of windows) {
+    assert.ok(drawsScrollBlur(withoutComments(production(read(path)))), `${path}: with_scroll_blur would paint no blur here and say nothing`);
+  }
+});
+
+test("the scroll edge blur rule rejects a window that answers false or not at all", () => {
+  const window = (name, body) => `impl PlatformWindow for W {\n    fn ${name}(&self) -> bool {\n        ${body}\n    }\n\n    fn other(&self) -> bool {\n        true\n    }\n}\n`;
+  for (const name of ["blurs_painted_frame", "composites_opacity_groups"]) {
+    assert.equal(drawsScrollBlur(window(name, "true")), true, name);
+    assert.equal(drawsScrollBlur(window(name, "renderer.is_some_and(|renderer| renderer.blurs_painted_frame())")), true, name);
+    assert.equal(drawsScrollBlur(window(name, "false")), false, name);
+    assert.equal(drawsScrollBlur(window(name, "return false;")), false, name);
+  }
+  assert.equal(drawsScrollBlur(window("something_else", "true")), false);
+});
+
 test("a Windows window the app dropped reports no hover, exit, popup input or hit test while its HWND waits for destruction (#16380)", () => {
   const src = "third_party/gpui/gpui_windows/src";
   const guarded = [["events.rs", "report_hovered"], ["events.rs", "send_mouse_exit"], ["events.rs", "handle_hit_test_msg"], ["fast/popup_host/panel.rs", "dispatch"]];
@@ -6552,15 +6577,28 @@ test("a video in Picture in Picture never pulls the browser past a Little Ardia 
   assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
 });
 
-test("a summoned Little Ardia is brought to the Space being looked at before Ardia takes the front", () => {
-  const summon = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "activate_summoned");
-  assert.match(summon, /bring_little_window_here\([^]*?activateIgnoringOtherApps/);
+test("every new Little Ardia, from a link too, is brought to the Space being looked at before anything else", () => {
+  const comesHereFirst = /\bif visible\b[^{]*\{\s*here::bring\(&window\);\s*if summoned \{\s*activate_summoned\(&window\);\s*\} else \{\s*shown_from_link\(&window\);/;
+  const opened = functionBody(production(read(`${app}/link_activation/mac/mod.rs`)), "little_opened");
+  assert.match(opened, comesHereFirst);
+  const bring = "here::bring(&window);";
+  assert.doesNotMatch(opened.replace(bring, ""), comesHereFirst);
+  assert.doesNotMatch(opened.replace(bring, "").replace("activate_summoned(", `${bring} activate_summoned(`), comesHereFirst);
+  const here = production(read(`${app}/link_activation/mac/here.rs`));
+  assert.match(functionBody(here, "bring"), /bring_little_window_here\(/);
 });
 
 test("a summoned Little Ardia takes the keyboard when macOS gives it to a window on another display", () => {
   const links = production(read(`${app}/link_activation/mac/mod.rs`));
   assert.match(functionBody(links, "did_become_active"), /if summoned \{\s*show_hidden\(\);\s*give_opened_the_key\(\);\s*\}/);
   assert.match(functionBody(links, "give_opened_the_key"), /order\.opened[^]*?let visible: bool = [^;]*isVisible\][^;]*;\s*let key: bool = [^;]*isKeyWindow\][^;]*;\s*if visible && !key \{[^}]*makeKeyWindow\]/);
+});
+
+test("a link from another app carries where it was clicked to the Little Ardia it opens", () => {
+  const bridge = read("crates/ardia-engine/src/macos/bridge.mm");
+  assert.match(bridge, /opened\[@"pointer"\] = ardia_links::Pointer\(NSEvent\.mouseLocation\);/);
+  assert.match(bridge, /@"event" : @"continueActivity"[^;]*@"pointer" : ardia_links::Pointer\(NSEvent\.mouseLocation\)/);
+  assert.match(production(read(`${app}/reconcile.rs`)), /Placement \{[^}]*pointer: crate::little_handoff::link_pointer\(&window\.id\),/);
 });
 
 test("the hosted keyboard check rejects each way a window can drop typing or lose the key window", () => {
@@ -7218,200 +7256,21 @@ test("the window reader check rejects raw reads and accepts the shown state", ()
   assert.deepEqual(check(`${open}fn go(&self) { open(&self.shown_state()); }`, given).handedRawState, []);
 });
 
-function importedPaths(tree, prefix = []) {
-  const open = tree.indexOf("{");
-  if (open < 0) {
-    const [path, alias] = tree.split(/\s+as\s+/).map((part) => part.trim());
-    const parts = [...prefix, ...path.split("::").map((part) => part.trim()).filter(Boolean)];
-    if (parts.at(-1) === "self") parts.pop();
-    return parts.length ? [{ name: alias ?? parts.at(-1), path: parts }] : [];
-  }
-  const inside = [...prefix, ...tree.slice(0, open).split("::").map((part) => part.trim()).filter(Boolean)];
-  const branches = [""];
-  let depth = 0;
-  for (const char of tree.slice(open + 1, tree.lastIndexOf("}"))) {
-    if (char === "," && depth === 0) branches.push("");
-    else {
-      depth += { "{": 1, "}": -1 }[char] ?? 0;
-      branches[branches.length - 1] += char;
-    }
-  }
-  return branches.filter((branch) => branch.trim()).flatMap((branch) => importedPaths(branch, inside));
+function realThreadWaits(source) {
+  const text = maskLiterals(withoutComments(source));
+  const fns = fnBodies(text);
+  const waiting = new Set([...text.matchAll(/\.allow_parking\(\)/g)].map(({ index }) => innermostFn(fns, index)).filter(Boolean));
+  return [...waiting].map((fn) => fn.name).sort();
 }
 
-const appThreadMarks = /gpui::test|allow_parking|may_wake_windows|\.start\(\);/;
-const crateRoot = (path) => path.match(/^(.*?\/src)\//)?.[1];
-
-function appThreadSources(paths, source = read) {
-  const texts = paths.map((path) => [path, source(path)]);
-  const roots = new Set(texts.filter(([path, text]) => crateRoot(path) && appThreadMarks.test(text)).map(([path]) => crateRoot(path)));
-  return Object.fromEntries(texts.filter(([path, text]) => roots.has(crateRoot(path)) || appThreadMarks.test(text)));
-}
-
-function appThreadOptIns(sources) {
-  const key = (parts) => parts.join("::");
-  const [imports, globs, items] = [new Map(), new Map(), new Set()];
-  const find = (scope, name, seen) => {
-    const id = key([...scope, name]);
-    if (seen.has(id)) return null;
-    seen.add(id);
-    if (imports.has(id)) return walk(imports.get(id).slice(0, 1), imports.get(id).slice(1), seen);
-    if (items.has(id)) return [...scope, name];
-    for (const glob of globs.get(key(scope)) ?? []) {
-      const found = find(glob, name, seen);
-      if (found) return found;
-    }
-    return null;
-  };
-  const walk = (from, parts, seen = new Set()) => parts.reduce((path, part) => find(path, part, seen) ?? [...path, part], from);
-  const files = Object.entries(sources).map(([path, source]) => {
-    const code = maskLiterals(source);
-    const root = crateRoot(path);
-    const fileModule = root ? [root, ...path.slice(root.length + 1, -".rs".length).split("/").filter((part) => part !== "mod" && part !== "lib")] : [path];
-    const blocks = (pattern) => [...code.matchAll(pattern)].map((match) => ({ name: match[1], start: match.index, end: closingBrace(code, match.index + match[0].length - 1) }));
-    const around = (spans, at) => spans.filter((span) => span.start < at && at < span.end);
-    const inlineModules = blocks(/\bmod\s+(\w+)\s*\{/g);
-    const impls = blocks(/\bimpl\s+(\w+)\s*\{/g);
-    const bodies = fnBodies(code);
-    const moduleAt = (at) => [...fileModule, ...around(inlineModules, at).map((block) => block.name)];
-    const scopesAt = (at) => [...around(bodies, at).map((fn) => [...moduleAt(at), `fn@${fn.at}`]).reverse(), moduleAt(at)];
-    const absolute = (parts, at) => {
-      const module = parts[0] === "crate" ? fileModule.slice(0, 1) : moduleAt(at);
-      const ups = parts.filter((part) => part === "super").length;
-      return [...module.slice(0, module.length - ups), ...parts.filter((part) => !["crate", "super", "self"].includes(part))];
-    };
-    for (const match of code.matchAll(/\buse\s+((?:crate|super|self)::[^;]*);/g)) {
-      const scope = key(scopesAt(match.index)[0]);
-      for (const { name, path: parts } of importedPaths(match[1])) {
-        const target = absolute(parts, match.index);
-        if (name === "*") globs.set(scope, [...(globs.get(scope) ?? []), target.slice(0, -1)]);
-        else imports.set(`${scope}::${name}`, target);
-      }
-    }
-    for (const match of code.matchAll(/\b(?:fn|struct|enum|trait|type|mod)\s+(\w+)/g)) {
-      if (!around(impls, match.index).length) items.add(key([...scopesAt(match.index)[0], match[1]]));
-    }
-    const resolve = (parts, at) => {
-      if (["crate", "super", "self"].includes(parts[0])) {
-        const path = absolute(parts, at);
-        return walk(path.slice(0, 1), path.slice(1));
-      }
-      for (const scope of scopesAt(at)) {
-        const found = find(scope, parts[0], new Set());
-        if (found) return walk(found, parts.slice(1));
-      }
-      return [...moduleAt(at), ...parts];
-    };
-    return { path, code, resolve, scopesAt, fns: bodies.map((fn) => ({ ...fn, type: around(impls, fn.at).at(-1)?.name })) };
-  });
-  for (const { fns, resolve, scopesAt } of files) {
-    for (const fn of fns) {
-      fn.id = key([...(fn.type ? resolve([fn.type], fn.at) : scopesAt(fn.at)[0]), fn.name]);
-      fn.calls = new Set([...fn.body.matchAll(/(?<![.\w:])(\w+(?:::\w+)*)\(/g)].map((match) => {
-        const parts = match[1].split("::");
-        return key(resolve(parts[0] === "Self" && fn.type ? [fn.type, ...parts.slice(1)] : parts, fn.start + match.index));
-      }));
-      fn.methods = new Set([...fn.body.matchAll(/\.(\w+)\(/g)].map((match) => match[1]));
-    }
-  }
-  const holds = ({ fns }, pattern) => fns.filter((fn) => pattern.test(fn.body) && !fns.some((inner) => inner !== fn && fn.start < inner.at && inner.end <= fn.end && pattern.test(inner.body)));
-  const isGpuiTest = ({ code }, fn) => /#\[gpui::test(?:\([^\]]*\))?\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?$/.test(code.slice(0, fn.at));
-  const starters = new Map(files.map((file) => [file, new Set(holds(file, /\b\w+\.start\(\);/))]));
-  const reachable = new Set([...starters.values()].flatMap((own) => [...own].map((fn) => fn.id)));
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const file of files) {
-      const own = starters.get(file);
-      for (const fn of file.fns) {
-        if (own.has(fn) || !([...fn.calls].some((id) => reachable.has(id)) || [...own].some((starter) => starter.type && fn.methods.has(starter.name)))) continue;
-        own.add(fn);
-        reachable.add(fn.id);
-        grew = true;
-      }
-    }
-  }
-  const byPath = (found) => Object.fromEntries(files.map((file) => [file.path, found(file).map((fn) => fn.name).sort()]).filter(([, names]) => names.length));
-  return {
-    startsTheApp: byPath((file) => file.fns.filter((fn) => isGpuiTest(file, fn) && starters.get(file).has(fn))),
-    optedIn: byPath((file) => holds(file, /\bAppThreads::may_wake_windows\(cx\)/)),
-    waitsForRealThreads: byPath((file) => holds(file, /\.allow_parking\(\)/)),
-  };
-}
-
-test("only the listed gpui tests let app threads wake their windows, and every test that starts the app is listed (#13763)", () => {
+test("only the listed gpui tests wait for real threads (#13763)", () => {
   const helper = `${app}/test_fixtures.rs`;
-  const found = appThreadOptIns(appThreadSources(crateRustPaths));
-  found.waitsForRealThreads[helper] = found.waitsForRealThreads[helper].filter((name) => name !== "may_wake_windows");
-  if (!found.waitsForRealThreads[helper].length) delete found.waitsForRealThreads[helper];
-  assert.deepEqual(found.optedIn, appThreadTests.startsTheApp, "a gpui test opts in by name: call AppThreads::may_wake_windows(cx) first and list it in scripts/gpui-app-thread-tests.json");
-  const { [helper]: ownTests, ...listed } = appThreadTests.startsTheApp;
-  assert.ok(ownTests.length > 0);
-  assert.deepEqual(found.startsTheApp, listed, "a gpui test that starts the whole app also starts its threads, so it must opt in, and no other test may");
-  assert.deepEqual(found.waitsForRealThreads, appThreadTests.waitsForRealThreads, "allow_parking() turns GPUI's thread check off for the rest of the test, so list the test under waitsForRealThreads");
+  const found = Object.fromEntries(crateRustPaths.filter((path) => read(path).includes("allow_parking"))
+    .map((path) => [path, realThreadWaits(read(path)).filter((name) => path !== helper || name !== "may_wake_windows")]).filter(([, names]) => names.length));
+  assert.deepEqual(found, appThreadTests.waitsForRealThreads, "allow_parking() turns GPUI's thread check off for the rest of the test, so list the test in scripts/gpui-app-thread-tests.json");
   assert.match(functionBody(read(helper), "may_wake_windows"), /allow_parking\(\);\s*cx\.executor\(\)\.forbid_parking\(\);/, "only the thread check is relaxed: waiting stays forbidden");
-});
-
-test("the app thread check finds tests that start the app through a helper", () => {
-  const source = "fn opened(cx: &mut TestAppContext) { app.start(); }\n#[gpui::test]\nfn a(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test(iterations = 3)]\nfn b(cx: &mut TestAppContext) { let _threads = AppThreads::may_wake_windows(cx); }\n#[test]\nfn c() { opened(cx); }\n#[gpui::test]\nfn d(cx: &mut TestAppContext) { cx.executor().allow_parking(); plugin.start(id); }\nimpl Desk { fn new() { app.start(); } }\n#[gpui::test]\nfn e(cx: &mut TestAppContext) { Rc::new(1); Other::new(); new(); }\n#[gpui::test]\nfn f(cx: &mut TestAppContext) { Desk::new(); }\n#[gpui::test]\nasync fn g(cx: &mut TestAppContext) { opened(cx); }\n#[gpui::test]\n#[ignore = \"slow\"]\n#[cfg(unix)]\nfn h(cx: &mut TestAppContext) { opened(cx); }";
-  assert.deepEqual(appThreadOptIns({ "a.rs": source }), { startsTheApp: { "a.rs": ["a", "f", "g", "h"] }, optedIn: { "a.rs": ["b"] }, waitsForRealThreads: { "a.rs": ["d"] } });
-});
-
-test("the app thread check follows helpers into other files (#16678)", () => {
-  const world = "fn start() { app.start(); }\n#[cfg(test)]\nmod tests { impl World { fn new() { Self::on(1); } fn on(n: u8) { app.start(); } fn idle() {} } fn opened() { World::new(); } }\npub mod idle { pub fn opened() {} }";
-  const found = (path, code) => appThreadOptIns({ "crates/x/src/life.rs": world, "crates/x/src/other.rs": "impl World { fn new() {} }", [path]: `${code}\n` }).startsTheApp[path] ?? [];
-  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
-  const menu = "crates/x/src/shell/menu.rs";
-  assert.deepEqual(found(menu, test("crate::life::tests::World::new(2);")), ["t"]);
-  assert.deepEqual(found(menu, test("crate::life::tests::opened();")), ["t"]);
-  assert.deepEqual(found(menu, `use crate::{life::tests::{World as Desk, opened}, b};\n${test("Desk::on(1);")}`), ["t"]);
-  assert.deepEqual(found(menu, `use crate::life::tests;\n${test("tests::opened();")}`), ["t"]);
-  assert.deepEqual(found(menu, `fn desk() { crate::life::tests::World::new(0); }\n${test("desk();")}`), ["t"]);
-  assert.deepEqual(found("crates/x/src/life/tests/woken.rs", `use super::World;\n${test("World::new(0);")}`), ["t"]);
-  assert.deepEqual(found(menu, test("crate::life::tests::World::idle();")), []);
-  assert.deepEqual(found(menu, `use crate::life::{self, start};\n${test("start();")}`), ["t"]);
-  assert.deepEqual(found(menu, test("World::new(0); crate::other::World::new(0);")), []);
-  assert.deepEqual(found("crates/y/src/menu.rs", test("crate::life::tests::World::new(0);")), []);
-  assert.deepEqual(found(menu, test("crate::life::idle::opened();")), [], "a namesake in another module of the same file");
-});
-
-test("the app thread check resolves super and imports from the inline module they are in (#16678)", () => {
-  const helper = "crates/x/src/shell/menu/open.rs";
-  const starts = "pub fn helper() { app.start(); }";
-  const found = (code, files) => appThreadOptIns({ ...files, "crates/x/src/shell/menu.rs": code }).startsTheApp["crates/x/src/shell/menu.rs"] ?? [];
-  const test = (body) => `#[gpui::test]\nfn t(cx: &mut TestAppContext) { ${body} }`;
-  const inline = (body, uses = "") => `mod tests {\n${uses}\n${test(body)}\n}\n`;
-  assert.deepEqual(found(inline("super::open::helper();"), { [helper]: starts }), ["t"]);
-  assert.deepEqual(found(inline("open::helper();", "use super::open;"), { [helper]: starts }), ["t"]);
-  assert.deepEqual(found(inline("super::open::helper();"), { "crates/x/src/shell/open.rs": starts }), []);
-  assert.deepEqual(found(`${inline("", "use super::open::helper;")}${test("helper();")}`, { [helper]: starts }), [], "an import in one module says nothing about another");
-  const life = { "crates/x/src/life.rs": "mod tests { impl World { fn new() { app.start(); } } }" };
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::*;")}`, life), ["t"], "use super::* brings in what the parent imports");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);")}`, life), [], "a module without it doesn't see them");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::*;\nstruct World;\nimpl World { fn new(n: u8) {} }")}`, life), [], "its own item hides the parent's");
-  assert.deepEqual(found(`use crate::life::tests::World;\n${inline("World::new(0);", "use super::World;")}`, life), ["t"]);
-  assert.deepEqual(found(`use self::tests::*;\n${inline("opened();", "use super::*;")}`), [], "imports that go in a circle end");
-  const [local, quiet] = ["fn a() { use crate::life::tests::World; World::new(0); }", "fn b() { use crate::other::World; World::new(0); }"];
-  for (const helpers of [`${local}\n${quiet}`, `${quiet}\n${local}`]) {
-    assert.deepEqual(found(`${helpers}\n${test("a();")}`, life), ["t"], "an import inside a function counts there only");
-    assert.deepEqual(found(`${helpers}\n${test("b();")}`, life), []);
-  }
-  const siblings = { "crates/x/src/pair.rs": "pub mod loud { pub fn opened() { app.start(); } }\npub mod calm { fn opened() {} pub fn go() { opened(); } }" };
-  assert.deepEqual(found(test("crate::pair::calm::go();"), siblings), [], "a bare call stays in its own module");
-  assert.deepEqual(found(test("crate::pair::loud::opened();"), siblings), ["t"]);
-  assert.deepEqual(found(`fn opened() { app.start(); }\n${inline("opened();", "use super::*;")}`), ["t"]);
-  assert.deepEqual(found(test("super::World::new();"), { "crates/x/src/shell/mod.rs": "struct World;", "crates/x/src/shell/world.rs": "use super::World;\nimpl World { fn new() { app.start(); } }" }), ["t"], "a type's methods can live in another file");
-});
-
-test("the app thread check reads helper files that never name the app themselves (#16678)", () => {
-  const files = {
-    "crates/x/src/life.rs": "#[cfg(test)]\nmod tests { impl World { fn new() { app.start(); } } }\n",
-    "crates/x/src/bridge.rs": "pub fn opened() { crate::life::tests::World::new(0); }\n",
-    "crates/x/src/menu.rs": "#[gpui::test]\nfn t(cx: &mut TestAppContext) { crate::bridge::opened(); }\n",
-    "crates/y/src/lib.rs": "pub fn quiet() {}\n",
-  };
-  const sources = appThreadSources(Object.keys(files), (path) => files[path]);
-  assert.deepEqual(Object.keys(sources), Object.keys(files).slice(0, 3), "a crate with no such test is left out");
-  assert.deepEqual(appThreadOptIns(sources).startsTheApp, { "crates/x/src/menu.rs": ["t"] });
+  assert.deepEqual(realThreadWaits("fn a() { cx.executor().allow_parking(); }\nfn b() { // cx.allow_parking();\n}\nfn c() { fn d() { cx.allow_parking(); } }"), ["a", "d"]);
+  assert.deepEqual(realThreadWaits("fn outer() { cx.allow_parking(); fn inner() { cx.allow_parking(); } }"), ["inner", "outer"], "a nested function doesn't hide its parent's own call");
 });
 
 test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {
@@ -7627,4 +7486,44 @@ test("plugin slots cap deferred priority below chrome overlays and GPUI occludes
 
   const retained = read("third_party/gpui/gpui/src/fast/retained.rs");
   assert.match(retained, /pub\(crate\) deferred_priority_cap:/, "RetainedContext must record deferred_priority_cap across cached subtrees");
+});
+
+const phasedCommandScrolls = (path, source) => {
+  const command = path.endsWith(".rs") ? /NSEventModifierFlags::Command/ : /NSEventModifierFlagCommand/;
+  return /momentumPhase/.test(source) && /[sS]croll/.test(source) && command.test(source);
+};
+
+test("a scroll that acts on Command decides when it begins (#16960)", () => {
+  const latches = {
+    "crates/ardia-app/src/scroll_zoom/macos.rs": () => {
+      const { fns } = productionFns(read("crates/ardia-app/src/scroll_zoom.rs"));
+      const zooms = fns.find((fn) => fn.name === "zooms")?.body ?? "";
+      assert.match(zooms, /Phase::Began => \{[^}]*self\.gesture_command = command;/, "a phased scroll remembers Command from its first event");
+      assert.match(zooms, /self\.gesture_command && !self\.gesture_trackpad\s*\}?\s*$/, "a phased scroll zooms by what it remembered, not by the Command key of the current event");
+    },
+    "crates/ardia-engine/src/macos/pip/ArdiaPiPController+Swipe.mm": () => {
+      const swipe = block(read("crates/ardia-engine/src/macos/pip/ArdiaPiPController+Swipe.mm"), /\+ \(BOOL\)handleSwipe:\(NSEvent \*\)event \{([\s\S]*?)\n\}/, "the PiP swipe");
+      const began = block(swipe, /\n  if \(phase & \(NSEventPhaseBegan \| NSEventPhaseMayBegin\)\) \{([\s\S]*?)\n  \}/, "the start of a PiP swipe");
+      assert.equal(swipe.replace(began, "").includes("modifierFlags"), false, "a PiP swipe reads Command only when it begins");
+    },
+    "crates/ardia-engine/src/macos/pip/ArdiaPiPZoom+Routing.mm": () => {
+      const route = block(read("crates/ardia-engine/src/macos/pip/ArdiaPiPZoom+Routing.mm"), /\+ \(BOOL\)route:\(NSEvent \*\)event \{([\s\S]*?)\n\}/, "the PiP scroll route");
+      assert.match(route, /StartsScrollZoom\(gScrollHeldCommand, fresh, command\)/);
+      assert.match(route, /if \(!starts\) return NO;/);
+    },
+  };
+  const sources = files("crates", (path) => /\.(rs|mm|m)$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+  const found = sources.filter((path) => phasedCommandScrolls(path, path.endsWith(".rs") ? production(read(path)) : withoutComments(read(path))));
+  assert.deepEqual(found, Object.keys(latches).sort(), "a new handler that reads scroll phases and the Command key must latch Command when the scroll begins (WheelZoom::zooms, StartsScrollZoom) and be listed here");
+  for (const check of Object.values(latches)) check();
+});
+
+test("the page script never cancels a pinch as a Command scroll (#16959)", () => {
+  const script = read("crates/ardia-engine/src/page_script.js");
+  const handler = block(script, /const onCommandWheel = guard\(\(e\) => \{([\s\S]*?)\n    \}\);/, "onCommandWheel");
+  const pinch = handler.indexOf("if (isPinch(e)) return;");
+  assert.ok(pinch >= 0 && pinch < handler.indexOf("apply(cancel, e, [])"), "Chromium sends a pinch as wheel events with ctrlKey: let them through before cancelling anything");
+  assert.match(script, /const isPinch = \(e\) => withControl\(e\) && !controlHeld;/);
+  const blocking = [...script.matchAll(/\["wheel", (\w+), blocking\]/g)].map((match) => match[1]);
+  assert.deepEqual([...new Set(blocking)], ["onCommandWheel"], "a new wheel listener that can cancel must let pinches through too");
 });

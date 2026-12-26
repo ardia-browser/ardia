@@ -10,7 +10,7 @@ use crate::windows::{BrowserWindow, WindowKind};
 mod leaving_pages;
 mod on_screen;
 pub use leaving_pages::leave_shared_pages;
-use on_screen::{on_screen_in_front, shown_in};
+use on_screen::{on_screen_in_front, pictures_of_pages_elsewhere, shown_in};
 
 pub fn holder_of_page(tab: Option<&Tab>) -> Option<&TabId> {
     match &tab?.page.kind {
@@ -590,6 +590,7 @@ pub fn settle_shared_pins(next: &BrowserState, prev: &BrowserState) -> Option<Br
         return None;
     }
     let owned = one_owner_per_pin(next, prev, rejoined);
+    let owned = pictures_of_pages_elsewhere(owned.as_ref().unwrap_or(next)).or(owned);
     let s = owned.as_ref().unwrap_or(next);
     let frozen = frozen_ids(s);
     let mut edited = s.frozen_count != frozen.len();

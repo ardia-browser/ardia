@@ -329,7 +329,7 @@ fn pair(a: &Node, b: &Node, folder: &Path) {
 }
 
 fn head_of(engine: &SyncEngine) -> super::store::Head {
-    engine.store.as_ref().unwrap().lock().head().clone()
+    engine.store_in_use().unwrap().lock().head().clone()
 }
 
 fn sample_of(cycle: usize, engine: &SyncEngine, vault: Option<&Path>) -> GrowthSample {

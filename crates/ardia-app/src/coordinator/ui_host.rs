@@ -717,8 +717,7 @@ impl UiHost for AppCoordinator {
         if self.is_control_plugin(&name) {
             if v3.is_some_and(|manager| manager.turn_on_installed_official(&name, Some(&reviewed)))
             {
-                self.set_control_by_user(true);
-                self.sync_control_server();
+                self.turn_on_program_control_with(&name);
             }
         } else {
             plugin_route(v3.as_ref()).turn_on(&name, &reviewed);
@@ -983,6 +982,10 @@ impl UiHost for AppCoordinator {
 
     fn window_sight(&self, window: &gpui::Window) -> ardia_ui::window::lost_screen::Sighting {
         platform::window_sight(self, window)
+    }
+
+    fn space_switches(&self) -> u64 {
+        platform::space_switches()
     }
 
     fn window_corner(&self, window: &gpui::Window) -> Option<ardia_ui::WindowCorner> {

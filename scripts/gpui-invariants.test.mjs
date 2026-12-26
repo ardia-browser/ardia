@@ -3008,6 +3008,22 @@ test("the click chain rule rejects the raw double-click reads it targets", () =>
   }
 });
 
+const nativeCaption = /\bWindowControlArea::(?:Drag\b|\*|\{[^}]*\bDrag\b)/;
+
+test("no surface in the UI is a native Windows caption, whose double-click maximizes the window", () => {
+  const offenders = rust(ui).filter((path) => nativeCaption.test(production(read(path))));
+  assert.deepEqual(offenders, [], "move the window with sidebar::header::frame_window_drag or window_drag instead of WindowControlArea::Drag (#7879)");
+});
+
+test("the native caption rule rejects the control areas it targets", () => {
+  for (const code of [".window_control_area(WindowControlArea::Drag)", ".window_control_area(gpui::WindowControlArea::Drag)", "use gpui::WindowControlArea::{Close, Drag};", "use gpui::WindowControlArea::*;"]) {
+    assert.ok(nativeCaption.test(code), code);
+  }
+  for (const code of ["Some(WindowControlArea::Close)", "WindowControlArea::Max", "frame_window_drag(div())"]) {
+    assert.ok(!nativeCaption.test(code), code);
+  }
+});
+
 test("native traffic lights scale both center coordinates before subtracting the fixed radius", () => {
   const source = maskLiterals(production(read(`${ui}/primitives/theme_bridge.rs`)));
   const body = functionBody(source, "traffic_light_origin")?.replace(/\s+/g, "");

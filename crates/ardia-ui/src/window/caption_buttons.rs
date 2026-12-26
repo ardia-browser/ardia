@@ -1125,13 +1125,12 @@ pub fn corner_captions(
     let first = corner_first(corner, shown.len());
     let plate = corner_plate(c.layout, shown.len()).map(|rect| {
         let radius = rect.h / 2.0;
-        div()
+        crate::sidebar::header::frame_window_drag(div())
             .debug_selector(|| "caption-corner-plate".into())
             .place_at(rect)
             .rounded(px(radius))
             .bg(c.p.card)
             .occlude()
-            .window_control_area(WindowControlArea::Drag)
             .child(crate::content::web_slot::page_hole(radius))
             .into_any_element()
     });

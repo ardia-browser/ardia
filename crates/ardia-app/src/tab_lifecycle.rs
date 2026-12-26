@@ -1961,6 +1961,15 @@ impl AppCoordinator {
                 Err(_) => Some(KeptAwake::NoPage),
             }
         };
+        self.settle_sleep_request(listed, kept_by, past_automatic)
+    }
+
+    pub(crate) fn settle_sleep_request(
+        &self,
+        listed: &Tab,
+        kept_by: Option<KeptAwake>,
+        past_automatic: bool,
+    ) -> bool {
         let slept = kept_by.is_none();
         let from_menu = self.bridge.lock().lifecycle.menu_sleeps.settle(
             &listed.id,

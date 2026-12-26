@@ -275,8 +275,15 @@ fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
         && !ardia_state::pin_share::open_pages(state, &tab.id).is_empty()
 }
 
-fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
+fn has_live_page(state: &BrowserState, tab: &Tab) -> bool {
     tab.live.engine_tab_id.is_some()
+        || (tab.page.has_page()
+            && ardia_state::engines::page_engine_of(state, tab)
+                == ardia_state::model::PageEngine::Webkit)
+}
+
+fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
+    has_live_page(state, tab)
         && !tab.url.is_empty()
         && !tab.live.discarded
         && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })

@@ -771,6 +771,131 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     assert!(!sleep_targets(&multi, "Sleep Other Tabs").0);
 }
 
+#[gpui::test]
+fn sleep_menus_include_live_webkit_tabs_routed_by_website_engines(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch(vec![
+                ("pageEngine".into(), serde_json::json!("chromium")),
+                ("engineMode".into(), serde_json::json!("automatic")),
+                (
+                    "websiteEngines".into(),
+                    serde_json::json!({ "https://youtube.com": "webkit" }),
+                ),
+            ]),
+            from_sync: false,
+        },
+    );
+    let active = browser.active();
+    let chromium_bg = browser.new_tab(cx, "https://example.org/bg");
+    let webkit_bg = browser.new_tab(cx, "https://youtube.com/watch?v=1");
+    let webkit_idle = browser.new_tab(cx, "https://youtube.com/watch?v=idle");
+    let webkit_tile = browser.new_tab(cx, "https://youtube.com/feed");
+    browser.set_pin(cx, &webkit_tile, Some(TabPin::TILE));
+    browser.act(
+        cx,
+        Action::ForgetPages {
+            tabs: vec![webkit_idle.clone()],
+        },
+    );
+    browser.activate_tab(cx, &active);
+    for (idx, tab) in [&active, &chromium_bg].iter().enumerate() {
+        browser.update_page(
+            cx,
+            tab,
+            ardia_state::PageUpdate {
+                engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                ..Default::default()
+            },
+        );
+    }
+
+    let sleep_targets = |entries: &[MenuEntry], title: &str| -> (bool, Vec<TabId>) {
+        let Some(MenuEntry::Item(item)) = find(entries, &[title]) else {
+            panic!("{title} missing");
+        };
+        let targets = item
+            .msgs
+            .iter()
+            .find_map(|msg| match msg {
+                Msg::SleepFromMenu(tabs) => Some(tabs.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        (item.enabled, targets)
+    };
+
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    assert!(
+        state
+            .tab(webkit_bg.as_str())
+            .expect("webkit tab")
+            .live
+            .engine_tab_id
+            .is_none()
+    );
+
+    let single_active = tab_or_selection(&state, &window, &active);
+    let (enabled, targets) = sleep_targets(&single_active, "Sleep Other Tabs");
+    assert!(enabled);
+    assert_eq!(targets, vec![chromium_bg.clone(), webkit_bg.clone()]);
+
+    let single_webkit = tab_or_selection(&state, &window, &webkit_bg);
+    let (wk_enabled, wk_targets) = sleep_targets(&single_webkit, "Sleep Tab");
+    assert!(wk_enabled);
+    assert_eq!(wk_targets, vec![webkit_bg.clone()]);
+
+    let single_idle = tab_or_selection(&state, &window, &webkit_idle);
+    assert!(find(&single_idle, &["Sleep Tab"]).is_none());
+
+    let selected = vec![
+        active.clone(),
+        webkit_bg.clone(),
+        webkit_idle.clone(),
+        webkit_tile,
+    ];
+    let multi = multi_tab_menu(&state, &window, &selected);
+    let (sel_enabled, sel_targets) = sleep_targets(&multi, "Sleep Selected Tabs");
+    assert!(sel_enabled);
+    assert_eq!(sel_targets, vec![webkit_bg.clone()]);
+    let (other_enabled, other_targets) = sleep_targets(&multi, "Sleep Other Tabs");
+    assert!(other_enabled);
+    assert_eq!(other_targets, vec![chromium_bg.clone()]);
+
+    browser.create_group(cx, vec![webkit_bg.clone(), webkit_idle], "Videos");
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let group: GroupId = state
+        .group_of(webkit_bg.as_str())
+        .expect("grouped")
+        .id
+        .clone();
+    let group_entries = group_menu(&state, &window, &group, false);
+    let (grp_enabled, grp_targets) = sleep_targets(&group_entries, "Sleep Tabs");
+    assert!(grp_enabled);
+    assert_eq!(grp_targets, vec![webkit_bg.clone()]);
+
+    browser.sleep_tabs(cx, vec![webkit_bg.clone()]);
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    assert!(
+        find(
+            &tab_or_selection(&state, &window, &webkit_bg),
+            &["Sleep Tab"]
+        )
+        .is_none()
+    );
+    let (after_enabled, after_targets) = sleep_targets(
+        &tab_or_selection(&state, &window, &active),
+        "Sleep Other Tabs",
+    );
+    assert!(after_enabled);
+    assert_eq!(after_targets, vec![chromium_bg]);
+}
+
 fn drawn_and_named_glyphs(
     entries: &[MenuEntry],
     out: &mut Vec<(String, Option<Icon>, Option<Icon>)>,

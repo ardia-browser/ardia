@@ -294,7 +294,7 @@ impl AppCoordinator {
             || self.bridge.lock().runtime(&tab.id).asleep();
         !tab.url.is_empty()
             && !asleep
-            && self.engine_tab(&tab.id).is_some()
+            && (self.engine_tab(&tab.id).is_some() || crate::webkit::page::has(&tab.id))
             && !shown.contains(&tab.id)
             && state.tab(tab.id.as_str()).is_some()
     }

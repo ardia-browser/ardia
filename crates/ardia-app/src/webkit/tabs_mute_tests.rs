@@ -210,3 +210,65 @@ fn closed_tabs_are_pruned_from_webkit_side_maps() {
         );
     }
 }
+
+#[test]
+fn webkit_menu_sleep_rests_idle_tabs_and_reports_busy_tabs() {
+    let world = World::new(2);
+    let [idle_wk, busy_wk] = [world.hidden[0].clone(), world.hidden[1].clone()];
+    for (tab, title) in [(&idle_wk, "Docs"), (&busy_wk, "YouTube")] {
+        world.app.bridge.lock().tabs.remove_left(tab);
+        world.app.dispatch_quietly(Action::SetEngine {
+            tab: tab.clone(),
+            engine: Some(PageEngine::Webkit),
+        });
+        world.app.dispatch_quietly(Action::RenameTab {
+            tab: tab.clone(),
+            title: Some(title.into()),
+        });
+    }
+    world.app.dispatch_quietly(Action::UpdatePage {
+        tab: busy_wk.clone(),
+        update: ardia_state::actions::PageUpdate {
+            audible: Some(true),
+            ..Default::default()
+        },
+    });
+    let shown = HashSet::from([world.front.clone()]);
+
+    world.app.bridge.lock().lifecycle.menu_sleeps.note(
+        &[idle_wk.clone(), busy_wk.clone()],
+        ardia_state::store::now_ms(),
+        crate::counted::token(),
+    );
+    world
+        .app
+        .dispatch_action(Action::SleepTabs {
+            tabs: vec![idle_wk.clone(), busy_wk.clone()],
+        })
+        .expect("sleep tabs");
+    let state = world.app.store().snapshot();
+    let idle_tab = state.tab(idle_wk.as_str()).expect("idle webkit tab");
+    let busy_tab = state.tab(busy_wk.as_str()).expect("busy webkit tab");
+    assert_eq!(idle_tab.page.kind, ardia_state::model::PageKind::Asleep);
+    assert_eq!(busy_tab.page.kind, ardia_state::model::PageKind::Asleep);
+
+    assert!(world.app.webkit_page_rests(idle_tab, &shown));
+    assert!(!world.app.webkit_page_rests(busy_tab, &shown));
+    world.app.tell_menu_sleeps_kept_awake();
+
+    let after = world.app.store().snapshot();
+    assert_eq!(
+        after.tab(idle_wk.as_str()).expect("idle").page.kind,
+        ardia_state::model::PageKind::Asleep
+    );
+    assert!(after.tab(busy_wk.as_str()).expect("busy").page.has_page());
+    let toasts: Vec<String> = after
+        .windows
+        .values()
+        .flat_map(|w| w.chrome.toasts.iter().map(|t| t.message.clone()))
+        .collect();
+    assert_eq!(
+        toasts,
+        ["“YouTube” stayed awake: something is playing or being shared"]
+    );
+}

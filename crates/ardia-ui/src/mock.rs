@@ -387,7 +387,7 @@ struct Recorded {
     access_disclosures: Vec<crate::plugins::disclosure::AccessDisclosure>,
     plugin_programs: Vec<crate::plugins::model::PluginPrograms>,
     official_failure: Option<String>,
-    plugin_removal: Option<plugins::HeldRemoval>,
+    held_plugin_work: plugins::HeldWork,
     site_pages: HashMap<TabId, crate::site::SitePage>,
     site_panels: HashMap<TabId, crate::site::SitePanel>,
     selections: HashMap<TabId, crate::site::model::PageSelection>,
@@ -1595,6 +1595,10 @@ impl UiHost for MockUiHost {
 
     fn plugin_programs(&self) -> Vec<crate::plugins::model::PluginPrograms> {
         self.recorded.lock().plugin_programs.clone()
+    }
+
+    fn relink_programs(&self, plugin: &str) -> Option<plugins::HeldRelink> {
+        self.take_held_relink(plugin)
     }
 
     fn access_disclosures(&self) -> Vec<crate::plugins::disclosure::AccessDisclosure> {

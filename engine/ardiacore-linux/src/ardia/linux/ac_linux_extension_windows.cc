@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_extension_windows_policy.h"
+#include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
 #include "base/strings/string_number_conversions.h"
 #include "chrome/browser/profiles/profile.h"
@@ -101,6 +102,8 @@ base::DictValue ExtensionWindows::Describe(const base::DictValue& args,
   }
   report.pinned = static_cast<size_t>(
       std::max(0, args.FindInt("pinned").value_or(0)));
+  report.size = gfx::Size(args.FindInt("widthDip").value_or(0),
+                          args.FindInt("heightDip").value_or(0));
   if (report.focused) {
     for (auto& [other, earlier] : reports_) {
       if (other != app_window) {
@@ -170,14 +173,13 @@ uint64_t ExtensionWindows::ParentOf(
 }
 
 gfx::Rect ExtensionWindows::BoundsOf(uint64_t app_window) const {
-  if (app_window == 0 || app_window > 0xFFFFFFFFu) {
-    return gfx::Rect();
+  if (!IsRunningOnWayland()) {
+    return X11WindowBoundsInScreen(app_window);
   }
-  const std::optional<WindowGeometry> geometry =
-      X11WindowGeometry(static_cast<uint32_t>(app_window));
-  return geometry ? gfx::Rect(geometry->x, geometry->y, geometry->width,
-                              geometry->height)
-                  : gfx::Rect();
+  auto found = reports_.find(app_window);
+  return found == reports_.end()
+             ? gfx::Rect()
+             : gfx::Rect(WaylandSizeInDip(found->second.size));
 }
 
 void ExtensionWindows::DescribeOffer(base::DictValue& offer,

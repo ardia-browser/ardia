@@ -55,3 +55,44 @@ fn linux_maximize_wakes_the_pump_and_a_plain_resize_does_not(cx: &mut gpui::Test
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
     assert!(host_window::geometry(&app, &id).unwrap().flags.is_zoomed());
 }
+
+#[gpui::test]
+fn linux_a_resize_reaches_extensions_once_per_interval(cx: &mut gpui::TestAppContext) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use ardia_engine::WindowCommand;
+    use ardia_engine::mock::MockCall;
+    use ardia_ui::UiHost;
+
+    let (app, engine, id) =
+        crate::extension_windows::tests::world_on(true, ardia_engine::EngineBackend::Linux);
+    let handle = cx.update(|cx| {
+        let handle =
+            crate::shell::open_placeholder(cx, &app, Some(id.clone()), "Ardia", None).unwrap();
+        app.register_gpui_window(id.clone(), handle);
+        host_window::backend::observe(&app, &id, handle, cx);
+        handle
+    });
+    crate::extension_windows::tests::settle(&app);
+    let sizes = |since: usize| -> Vec<Option<(i32, i32)>> {
+        engine.calls()[since..]
+            .iter()
+            .filter_map(|call| match call {
+                MockCall::Window(_, WindowCommand::ExtensionWindow { size, .. }) => Some(*size),
+                _ => None,
+            })
+            .collect()
+    };
+    let since = engine.calls().len();
+    for (width, height) in [(1200., 700.), (1300.4, 750.), (1503.6, 816.)] {
+        cx.simulate_window_resize(handle, gpui::size(gpui::px(width), gpui::px(height)));
+    }
+    assert_eq!(sizes(since), Vec::new());
+    let interval = std::time::Duration::from_millis(100);
+    cx.executor().advance_clock(interval);
+    cx.run_until_parked();
+    assert_eq!(sizes(since), vec![Some((1504, 816))]);
+    cx.simulate_window_resize(handle, gpui::size(gpui::px(800.), gpui::px(600.)));
+    cx.executor().advance_clock(interval);
+    cx.run_until_parked();
+    assert_eq!(sizes(since), vec![Some((1504, 816)), Some((800, 600))]);
+}

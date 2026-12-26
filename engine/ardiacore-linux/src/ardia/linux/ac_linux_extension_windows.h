@@ -12,6 +12,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/values.h"
 #include "chrome/browser/extensions/ardia_app_windows.h"
+#include "ui/gfx/geometry/size.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -90,6 +91,7 @@ class ExtensionWindows : public extensions::ardia_app_windows::Host {
     std::string state;
     std::string active;
     size_t pinned = 0;
+    gfx::Size size;
   };
 
   base::DictValue Describe(const base::DictValue& args, uint64_t app_window);

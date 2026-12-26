@@ -17,6 +17,7 @@ struct ExtensionWindow {
     state: ExtensionWindowState,
     active: Option<EngineTabId>,
     pinned: usize,
+    size: Option<(i32, i32)>,
 }
 
 const PENDING_LIFETIME: std::time::Duration = std::time::Duration::from_secs(5);
@@ -202,6 +203,12 @@ impl AppCoordinator {
         }
     }
 
+    fn extension_window_size(&self, window: &WindowId) -> Option<(i32, i32)> {
+        let frame = crate::host_window::geometry(self, window)?.frame;
+        let size = (frame.width.round() as i32, frame.height.round() as i32);
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    }
+
     pub(crate) fn sync_extension_windows_now(&self) {
         let Some(engine) = self.engine() else {
             return;
@@ -237,6 +244,11 @@ impl AppCoordinator {
         }
         let focused = self.extension_focused_window(state);
         let platform_focused = self.platform_focus_window();
+        let sizes: HashMap<WindowId, (i32, i32)> = state
+            .window_order
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.extension_window_size(id)?)))
+            .collect();
         let mut orphaned: Vec<String> = Vec::new();
         let mut changed: Vec<(WindowId, ExtensionWindow, Vec<String>)> = {
             let mut bridge = self.bridge.lock();
@@ -285,6 +297,7 @@ impl AppCoordinator {
                         active: state
                             .shown_page(id.as_str())
                             .and_then(|tab| bridge.tabs.by_left(&tab.id).copied()),
+                        size: sizes.get(id).copied(),
                     };
                     let done: Vec<String> = bridge
                         .extension_windows
@@ -316,6 +329,7 @@ impl AppCoordinator {
                     done: done.clone(),
                     active: wanted.active,
                     pinned: wanted.pinned,
+                    size: wanted.size,
                 },
             );
             match sent {
